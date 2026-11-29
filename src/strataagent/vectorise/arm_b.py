@@ -1,0 +1,113 @@
+"""Arm B deterministic hybrid controller (§16, §20 of research spec).
+
+Reconstructs an illustration into a `SceneGraph` by:
+1. Extracting connected ink regions.
+2. Proposing competing geometric primitives (line, circle, rect) alongside a local contour fallback.
+3. Selecting the simplest primitive that meets the active fidelity policy (`clean`, `facsimile`, `abstract`),
+   otherwise retaining the local contour fallback.
+4. Classifying selective residuals and keeping the best feasible scene."""
+
+import io
+from typing import Any
+
+import numpy as np
+from PIL import Image
+from strata_python.contracts import ApiModel
+
+from strataagent.vectorise.fitters import RegionCandidate, extract_regions, propose_candidates
+from strataagent.vectorise.metrics import VectorMetrics, compute_metrics
+from strataagent.vectorise.render import render_svg_to_png
+from strataagent.vectorise.residuals import ResidualRecord, classify_residuals
+from strataagent.vectorise.scene import PolicyName, SceneComponent, SceneGraph, compile_scene_to_svg
+
+POLICY_MIN_IOU: dict[PolicyName, float] = {
+    "clean": 0.78,
+    "facsimile": 0.90,
+    "abstract": 0.65,
+}
+
+
+class ArmBResult(ApiModel):
+    """Structured output of one Arm B deterministic vectorisation pass."""
+
+    scene: SceneGraph
+    svg: str
+    metrics: VectorMetrics
+    residuals: list[ResidualRecord]
+    decisions: list[dict[str, Any]]
+    primitive_count: int
+    fallback_count: int
+
+
+def _select_candidate(candidates: list[RegionCandidate], *, policy: PolicyName) -> tuple[RegionCandidate, str]:
+    """Choose the simplest geometric primitive clearing the policy IoU floor, else the best fallback."""
+    floor = POLICY_MIN_IOU[policy]
+    primitives = [c for c in candidates if c.component.kind != "fallback_svg" and c.local_iou >= floor]
+    if primitives:
+        # Prefer fewest geometric parameters; break ties by highest local IoU.
+        primitives.sort(key=lambda c: (c.param_count, -c.local_iou))
+        chosen = primitives[0]
+        return (
+            chosen,
+            f"primitive {chosen.component.kind} cleared {policy} IoU floor ({chosen.local_iou:.2f} >= {floor:.2f})",
+        )
+    fallback = next((c for c in candidates if c.component.kind == "fallback_svg"), candidates[0])
+    return fallback, f"no primitive cleared {policy} IoU floor ({floor:.2f}); kept local contour fallback"
+
+
+def run_arm_b(
+    source_png: bytes,
+    *,
+    policy: PolicyName = "clean",
+    ink_threshold: float = 0.5,
+) -> ArmBResult:
+    """Run the Arm B deterministic hybrid controller on `source_png` and return its scene, SVG, and metrics."""
+    with Image.open(io.BytesIO(source_png)) as im:
+        gray = im.convert("L")
+        width, height = gray.size
+        arr = np.asarray(gray, dtype=np.float32) / 255.0
+
+    ink_mask = (1.0 - arr) >= ink_threshold
+    regions = extract_regions(ink_mask, min_pixels=8)
+
+    components: list[SceneComponent] = []
+    decisions: list[dict[str, Any]] = []
+    primitive_count = 0
+    fallback_count = 0
+
+    for z_idx, region in enumerate(regions):
+        cands = propose_candidates(region, z_order=z_idx)
+        chosen, reason = _select_candidate(cands, policy=policy)
+        components.append(chosen.component)
+        if chosen.component.kind == "fallback_svg":
+            fallback_count += 1
+        else:
+            primitive_count += 1
+        decisions.append(
+            {
+                "region_id": region.region_id,
+                "chosen": chosen.component.provenance,
+                "kind": chosen.component.kind,
+                "local_iou": chosen.local_iou,
+                "param_count": chosen.param_count,
+                "candidates": len(cands),
+                "reason": reason,
+            }
+        )
+
+    scene = SceneGraph(version=1, width=width, height=height, policy=policy, components=components)
+    svg = compile_scene_to_svg(scene)
+    rendered = render_svg_to_png(svg, width=width, height=height)
+    residuals = classify_residuals(source_png, rendered, ink_threshold=ink_threshold)
+    scene.ignored_residuals = [r.model_dump(mode="json") for r in residuals if r.action == "ignore"]
+    metrics = compute_metrics(source_png, svg, rendered, ink_threshold=ink_threshold)
+
+    return ArmBResult(
+        scene=scene,
+        svg=svg,
+        metrics=metrics,
+        residuals=residuals,
+        decisions=decisions,
+        primitive_count=primitive_count,
+        fallback_count=fallback_count,
+    )

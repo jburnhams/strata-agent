@@ -11,6 +11,9 @@ import vtracer  # pyright: ignore[reportMissingTypeStubs]
 from PIL import Image
 from strata_python.contracts import ApiModel
 
+from strataagent.vectorise.arm_b import run_arm_b
+from strataagent.vectorise.scene import PolicyName
+
 
 class TracerPreset(ApiModel):
     """Named parameter preset for one vectorisation backend."""
@@ -214,11 +217,36 @@ class InkvecAdapter:
             return out_path.read_text(encoding="utf-8")
 
 
+class ArmBAdapter:
+    """Arm B deterministic hybrid controller (geometric fitters + selective residuals + local contour fallback)."""
+
+    name = "arm_b"
+
+    def available(self) -> bool:
+        return True
+
+    def version(self) -> str | None:
+        return "arm-b-v1"
+
+    def presets(self) -> list[TracerPreset]:
+        return [
+            TracerPreset(name="clean", params={"policy": "clean"}),
+            TracerPreset(name="facsimile", params={"policy": "facsimile"}),
+            TracerPreset(name="abstract", params={"policy": "abstract"}),
+        ]
+
+    def trace(self, source_png: bytes, params: dict[str, Any]) -> str:
+        raw_policy = str(params.get("policy", "clean"))
+        policy: PolicyName = raw_policy if raw_policy in ("clean", "facsimile", "abstract") else "clean"  # pyright: ignore[reportAssignmentType]
+        return run_arm_b(source_png, policy=policy).svg
+
+
 ALL_ADAPTERS: tuple[TracerAdapter, ...] = (
     VTracerAdapter(),
     PotraceAdapter(),
     AutoTraceAdapter(),
     InkvecAdapter(),
+    ArmBAdapter(),
 )
 
 

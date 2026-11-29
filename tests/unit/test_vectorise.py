@@ -102,7 +102,7 @@ def test_posix_external_tools_potrace_and_rsvg():
 def test_backends_audit_and_vtracer_smoke():
     info = backends.list_backends()
     names = [b.name for b in info]
-    assert names == ["vtracer", "potrace", "autotrace", "inkvec"]
+    assert names == ["vtracer", "potrace", "autotrace", "inkvec", "arm_b"]
     vt = backends.get_backend("vtracer")
     assert vt.available()
     assert vt.version()

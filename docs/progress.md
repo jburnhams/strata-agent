@@ -1,5 +1,10 @@
 # Progress log
 
+## 2026-11-29: M3b Scene graph, geometric fitters, selective residuals & Arm B controller
+
+- Implemented `src/strataagent/vectorise/scene.py` (`SceneGraph`, `SceneComponent`, `compile_scene_to_svg`, `scene_param_count`), `fitters.py` (8-connected region extraction + competing PCA line, circle/ring, rect/frame, and local `vtracer` contour fitters), `residuals.py` (signed residual classification separating `incidental_noise` and `explained_boundary` from `missing_structure`, `ambiguous`, and `excess_geometry`), and `arm_b.py` (deterministic hybrid controller across `clean`, `facsimile`, and `abstract` policies).
+- Wired `ArmBAdapter` into `backends.py` so Arm B runs alongside VTracer and Potrace in `vectorise sweep`, Pareto frontier comparisons, and the Web Comparison Gallery.
+
 ## 2026-11-29: M3a Vectorisation workbench (Phases 0–1)
 
 - Implemented `src/strataagent/vectorise/`: untrusted SVG safety guard & complexity analyser (`svg_guard.py`), deterministic `resvg-py` renderer (`render.py`), pixel/geometric/complexity metrics & signed residual diff renderer (`metrics.py`), 6 controlled synthetic known-vector fixtures with simulated scan degradation (`corpus.py`), interchangeable `TracerAdapter` backends for VTracer (`vtracer` wheel), Potrace, AutoTrace, and Inkvec (`backends.py`), and Keel `PipelineRun` baseline sweep runner + Pareto frontier (`sweep.py`).
