@@ -1,45 +1,183 @@
-// Sample data for the mock server (handlers.ts): the same records answer the unit and integration
-// tests, every Storybook story and the visual suite's screenshots, so a screen looks the same in
-// each. Dates are fixed, so screenshots do not change from day to day.
-import type { Sent, Settings, SystemStatus } from '../api'
+import type { EventRecord, RunSummary, Settings, SystemStatus, TemplateRecord } from '../api'
 
-export const defaultSettings: Settings = { greeting: 'Hello', style: 'excited' }
-
-const people = ['Grace', 'Alan', 'Ada', 'Linus', 'Margaret', 'Edsger', 'Barbara', 'Ken', 'Frances', 'Dennis', 'Radia', 'Tim']
-const words = ['Hello', 'Hello', 'Welcome', 'Good morning', 'Hello', 'Hi']
-
-/** `n` greetings, newest first, one every 97 minutes back from 09:12 UTC on 9 November 2026: the shape `GET /api/messages` returns. */
-export function makeMessages(n: number): Sent[] {
-  const newest = Date.UTC(2026, 10, 9, 9, 12)
-  return Array.from({ length: n }, (_, i) => {
-    const id = n - i
-    const name = people[id % people.length]
-    const greeting = words[id % words.length]
-    return { id, name, greeting, message: `${greeting}, ${name}!`, created: new Date(newest - i * 97 * 60_000).toISOString() }
-  })
+export const defaultSettings: Settings = {
+  models_url: 'http://127.0.0.1:8366',
+  default_model: 'claude-haiku',
+  default_priority: 'normal',
 }
 
-/** What the server holds in the healthy state: eight greetings. */
-export const initialMessages = makeMessages(8)
+export const initialTemplates: TemplateRecord[] = [
+  {
+    id: 2,
+    name: 'vectorise',
+    version: 2,
+    description: 'Hybrid plate vectorisation with bounded VLM choices',
+    spec: {
+      system_prompt: 'Select clean, editable vector candidates.',
+      model: 'claude-haiku',
+      priority: 'normal',
+      budgets: { max_turns: 15, max_tokens_in: 500_000, max_cost_usd: 2.5, overflow_stub_floor: 200 },
+      criteria: ['SVG renders cleanly', 'No raster embedding'],
+    },
+    digest: 'a'.repeat(64),
+    created: '2026-11-29T10:00:00Z',
+  },
+  {
+    id: 1,
+    name: 'vectorise',
+    version: 1,
+    description: '',
+    spec: {
+      system_prompt: 'Pick the best curve.',
+      model: 'claude-haiku',
+      priority: 'low',
+      budgets: { max_turns: 10, max_tokens_in: 500_000, max_cost_usd: 1.0, overflow_stub_floor: 200 },
+      criteria: [],
+    },
+    digest: 'b'.repeat(64),
+    created: '2026-11-28T18:00:00Z',
+  },
+]
 
-/** A long log, for paging: 75 greetings, so the Log screen needs four pages of 20. */
-export const longLog = makeMessages(75)
+export const initialRuns: RunSummary[] = [
+  {
+    id: 3,
+    template_name: 'vectorise',
+    template_version: 2,
+    status: 'waiting_llm',
+    priority: 'normal',
+    model: 'claude-haiku',
+    resolved_model: 'claude-haiku-4-5-20251001',
+    pending_llm_job_id: 412,
+    parent_run_id: null,
+    pipeline_run_id: 1,
+    stage_name: 'choose',
+    turns: 2,
+    tokens_in: 6200,
+    tokens_out: 480,
+    cache_read: 4000,
+    cache_write: 1200,
+    cost_usd: 0.0042,
+    outcome: null,
+    created: '2026-11-29T12:15:00Z',
+    updated: '2026-11-29T12:16:00Z',
+  },
+  {
+    id: 2,
+    template_name: 'vectorise',
+    template_version: 2,
+    status: 'done',
+    priority: 'high',
+    model: 'claude-haiku',
+    resolved_model: 'claude-haiku-4-5-20251001',
+    pending_llm_job_id: null,
+    parent_run_id: null,
+    pipeline_run_id: null,
+    stage_name: null,
+    turns: 4,
+    tokens_in: 14_200,
+    tokens_out: 1120,
+    cache_read: 10_000,
+    cache_write: 2000,
+    cost_usd: 0.0115,
+    outcome: { status: 'done', summary: 'Reconstructed 118 paths cleanly.' },
+    created: '2026-11-29T11:30:00Z',
+    updated: '2026-11-29T11:31:00Z',
+  },
+  {
+    id: 1,
+    template_name: 'adhoc',
+    template_version: 1,
+    status: 'failed',
+    priority: 'low',
+    model: 'claude-opus',
+    resolved_model: null,
+    pending_llm_job_id: null,
+    parent_run_id: null,
+    pipeline_run_id: null,
+    stage_name: null,
+    turns: 1,
+    tokens_in: 2000,
+    tokens_out: 0,
+    cache_read: 0,
+    cache_write: 0,
+    cost_usd: 0.03,
+    outcome: { error: 'over budget' },
+    created: '2026-11-29T09:00:00Z',
+    updated: '2026-11-29T09:00:30Z',
+  },
+]
 
-export const GB = 1e9
-
-const home = (total: number, free: number) => [{ name: 'home', path: '/home/ada/.app', exists: true, total_bytes: total, free_bytes: free }]
+export const initialEvents: Record<number, EventRecord[]> = {
+  2: [
+    {
+      id: 1,
+      run_id: 2,
+      seq: 1,
+      kind: 'run_started',
+      payload: { model: 'claude-haiku', priority: 'high', template: 'vectorise' },
+      created: '2026-11-29T11:30:00Z',
+    },
+    {
+      id: 2,
+      run_id: 2,
+      seq: 2,
+      kind: 'tool_result',
+      payload: { name: 'inspect', is_error: false, image_refs: ['c'.repeat(64)] },
+      created: '2026-11-29T11:30:10Z',
+    },
+    {
+      id: 3,
+      run_id: 2,
+      seq: 3,
+      kind: 'run_finished',
+      payload: { status: 'done' },
+      created: '2026-11-29T11:31:00Z',
+    },
+  ],
+  3: [
+    {
+      id: 4,
+      run_id: 3,
+      seq: 1,
+      kind: 'llm_submitted',
+      payload: { job_id: 412, priority: 'normal' },
+      created: '2026-11-29T12:15:05Z',
+    },
+  ],
+}
 
 export const systemStatus: SystemStatus = {
   version: '0.1.0',
-  commit: '1427b94c0ffee5ea1d2b3c4d5e6f708192a3b4c5',
-  python: '3.13.1',
-  platform: 'Linux-6.8.0-x86_64-with-glibc2.39',
-  started_at: '2026-11-09T08:00:00Z',
-  folders: home(512 * GB, 210.4 * GB),
+  commit: '772dc27abcdef1234',
+  started_at: '2026-11-29T08:00:00Z',
+  python: '3.13.18',
+  platform: 'Linux 6.18',
+  runs: initialRuns.length,
+  templates: initialTemplates.length,
+  artifacts: 4,
+  home_bytes: 2_400_000,
   services: [],
-  greetings: initialMessages.length,
-  home_bytes: 18_432,
+  folders: [
+    {
+      name: 'home',
+      path: '/home/ada/.strata-agent',
+      exists: true,
+      total_bytes: 512_000_000_000,
+      free_bytes: 210_400_000_000,
+    },
+  ],
 }
 
-/** The same server with its disk past the "nearly full" threshold. */
-export const systemNearlyFull: SystemStatus = { ...systemStatus, home_bytes: 2.4 * GB, folders: home(512 * GB, 20 * GB) }
+export const systemNearlyFull: SystemStatus = {
+  ...systemStatus,
+  folders: [
+    {
+      name: 'home',
+      path: '/home/ada/.strata-agent',
+      exists: true,
+      total_bytes: 512_000_000_000,
+      free_bytes: 18_000_000_000,
+    },
+  ],
+}

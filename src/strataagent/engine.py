@@ -1,0 +1,660 @@
+"""Keel Core resumable Turn Engine.
+
+Each run is an explicit state machine persisted in Postgres/SQLite (`AgentRun` + append-only `RunEvent`s):
+- `priority="high"`: calls `strata-models` synchronously.
+- `priority="normal" | "low"`: submits a `chat` job to `strata-models`, saves `pending_llm_job_id`, and parks
+  (`status="waiting_llm"`), so `strata-models`' `Batcher` sweeps waves of turns into Claude Message Batches.
+
+Built-in harness safeguards:
+- `PatchToolCalls` repairs dangling tool calls before every model request.
+- Turn / token / USD budgets inject a final-turn steer restricting the model to ending tools.
+- `ContextOverflowError` stubs the trailing batch of tool results into `<artifact>` refs and retries once.
+- `CacheTracker` records `cache_collapse` events when provider cache-reads drop unexpectedly."""
+
+import datetime
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, Literal, cast
+
+from pydantic import Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from strata_python.contracts import ApiModel
+
+from strataagent import artifacts, llm
+from strataagent.models import AgentRun, RunEvent
+from strataagent.tools import ToolContext, ToolGroup
+
+RunStatus = Literal["queued", "running", "waiting_llm", "waiting_human", "done", "failed", "blocked"]
+TERMINAL_STATUSES: frozenset[str] = frozenset({"done", "failed", "blocked"})
+
+
+class RunBudgets(ApiModel):
+    """Hard bounds for a single run."""
+
+    max_turns: int = 20
+    max_tokens_in: int = 500_000
+    max_cost_usd: float = 5.0
+    overflow_stub_floor: int = 200
+
+
+class RunSpec(ApiModel):
+    """Pinned configuration for one agent run."""
+
+    template_name: str = "adhoc"
+    template_version: int = 1
+    system_prompt: str = ""
+    model: str = "claude-haiku"
+    priority: llm.Priority = "high"
+    initial_user_message: str = ""
+    initial_image_refs: list[str] = Field(default_factory=list)
+    budgets: RunBudgets = Field(default_factory=RunBudgets)
+    criteria: list[str] = Field(default_factory=list)
+    max_tokens: int | None = None
+
+
+class RunSummary(ApiModel):
+    """API/CLI summary of an `AgentRun`."""
+
+    id: int
+    template_name: str
+    template_version: int
+    status: str
+    priority: str
+    model: str
+    resolved_model: str | None
+    pending_llm_job_id: int | None
+    parent_run_id: int | None
+    pipeline_run_id: int | None
+    stage_name: str | None
+    turns: int
+    tokens_in: int
+    tokens_out: int
+    cache_read: int
+    cache_write: int
+    cost_usd: float
+    outcome: dict[str, Any] | None
+    created: datetime.datetime
+    updated: datetime.datetime
+
+
+class EventRecord(ApiModel):
+    """One recorded `RunEvent`."""
+
+    id: int
+    run_id: int
+    seq: int
+    kind: str
+    payload: dict[str, Any]
+    created: datetime.datetime
+
+
+def _utc(dt: datetime.datetime) -> datetime.datetime:
+    return dt.replace(tzinfo=datetime.UTC) if dt.tzinfo is None else dt.astimezone(datetime.UTC)
+
+
+def summarize_run(run: AgentRun) -> RunSummary:
+    return RunSummary(
+        id=run.id,
+        template_name=run.template_name,
+        template_version=run.template_version,
+        status=run.status,
+        priority=run.priority,
+        model=run.model,
+        resolved_model=run.resolved_model,
+        pending_llm_job_id=run.pending_llm_job_id,
+        parent_run_id=run.parent_run_id,
+        pipeline_run_id=run.pipeline_run_id,
+        stage_name=run.stage_name,
+        turns=run.turns,
+        tokens_in=run.tokens_in,
+        tokens_out=run.tokens_out,
+        cache_read=run.cache_read,
+        cache_write=run.cache_write,
+        cost_usd=run.cost_usd,
+        outcome=json.loads(run.outcome_json) if run.outcome_json else None,
+        created=_utc(run.created),
+        updated=_utc(run.updated),
+    )
+
+
+def _emit(s: Session, run: AgentRun, state: dict[str, Any], kind: str, payload: dict[str, Any]) -> None:
+    seq = int(state.get("next_seq", 0)) + 1
+    state["next_seq"] = seq
+    s.add(
+        RunEvent(
+            run_id=run.id,
+            seq=seq,
+            kind=kind,
+            payload_json=json.dumps(payload, sort_keys=True, default=str),
+            created=datetime.datetime.now(datetime.UTC),
+        )
+    )
+
+
+def _patch_dangling_tool_calls(messages: list[dict[str, Any]]) -> int:
+    """Repair any assistant tool_calls that never received a matching tool result (e.g. after a crash)."""
+    answered = {m.get("tool_call_id") for m in messages if m.get("role") == "tool" and m.get("tool_call_id")}
+    patched = 0
+    repaired: list[dict[str, Any]] = []
+    for msg in messages:
+        repaired.append(msg)
+        if msg.get("role") == "assistant" and isinstance(msg.get("tool_calls"), list):
+            for tc in msg["tool_calls"]:
+                tc_id = tc.get("id")
+                if tc_id and tc_id not in answered:
+                    repaired.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc_id,
+                            "content": "Error: previous run was interrupted before this tool call finished.",
+                        }
+                    )
+                    answered.add(tc_id)
+                    patched += 1
+    if patched:
+        messages[:] = repaired
+    return patched
+
+
+def _stub_trailing_tool_batch(
+    s: Session,
+    run_id: int,
+    messages: list[dict[str, Any]],
+    *,
+    floor: int,
+    artifact_root: Path | None,
+) -> int:
+    """Offload trailing unseen tool results above `floor` chars into `<artifact>` stubs (Proposal 3)."""
+    stubbed = 0
+    for msg in reversed(messages):
+        if msg.get("role") != "tool":
+            break
+        content = msg.get("content")
+        if isinstance(content, str) and len(content) > floor and not content.startswith("<artifact "):
+            ref = artifacts.store_text(
+                s,
+                content,
+                kind="tool_output",
+                produced_by_run_id=run_id,
+                meta={"reason": "context_overflow_stub", "tool_call_id": msg.get("tool_call_id")},
+                root=artifact_root,
+            )
+            msg["content"] = artifacts.format_stub(ref, artifacts.preview_text(content))
+            stubbed += 1
+    return stubbed
+
+
+def _materialise_messages(
+    s: Session, messages: list[dict[str, Any]], *, artifact_root: Path | None
+) -> list[dict[str, Any]]:
+    """Expand `image_refs` on messages into base64 vision blocks at request time so raw blobs never bloat state."""
+    out: list[dict[str, Any]] = []
+    for msg in messages:
+        refs = msg.get("image_refs")
+        if isinstance(refs, list) and refs:
+            blocks: list[dict[str, Any]] = []
+            text = msg.get("content")
+            if isinstance(text, str) and text:
+                blocks.append({"type": "text", "text": text})
+            for sha in cast(list[Any], refs):
+                ref, data = artifacts.read_bytes(s, str(sha), root=artifact_root)
+                blocks.append(llm.encode_image_block(ref.media_type, data))
+            clean = {k: v for k, v in msg.items() if k != "image_refs"}
+            clean["content"] = blocks
+            out.append(clean)
+        else:
+            out.append({k: v for k, v in msg.items() if k != "image_refs"})
+    return out
+
+
+def _budget_reason(run: AgentRun, budgets: RunBudgets) -> str | None:
+    if run.turns >= budgets.max_turns:
+        return f"max_turns ({budgets.max_turns}) reached"
+    if run.tokens_in >= budgets.max_tokens_in:
+        return f"max_tokens_in ({budgets.max_tokens_in}) reached"
+    if run.cost_usd >= budgets.max_cost_usd:
+        return f"max_cost_usd ({budgets.max_cost_usd}) reached"
+    return None
+
+
+def create_run(
+    s: Session,
+    spec: RunSpec,
+    *,
+    parent_run_id: int | None = None,
+    pipeline_run_id: int | None = None,
+    stage_name: str | None = None,
+    initial_messages: list[dict[str, Any]] | None = None,
+) -> AgentRun:
+    """Create a new queued `AgentRun` and emit its `run_started` event."""
+    now = datetime.datetime.now(datetime.UTC)
+    if initial_messages is not None:
+        messages = list(initial_messages)
+    else:
+        first: dict[str, Any] = {"role": "user", "content": spec.initial_user_message}
+        if spec.initial_image_refs:
+            first["image_refs"] = list(spec.initial_image_refs)
+        messages = [first]
+    state: dict[str, Any] = {
+        "messages": messages,
+        "cache_established": 0,
+        "final_turn_steered": False,
+        "overflow_retried": False,
+        "next_seq": 0,
+    }
+    run = AgentRun(
+        template_name=spec.template_name,
+        template_version=spec.template_version,
+        status="queued",
+        priority=spec.priority,
+        model=spec.model,
+        resolved_model=None,
+        spec_json=spec.model_dump_json(),
+        state_json=json.dumps(state),
+        pending_llm_job_id=None,
+        parent_run_id=parent_run_id,
+        pipeline_run_id=pipeline_run_id,
+        stage_name=stage_name,
+        created=now,
+        updated=now,
+    )
+    s.add(run)
+    s.flush()
+    _emit(
+        s, run, state, "run_started", {"model": spec.model, "priority": spec.priority, "template": spec.template_name}
+    )
+    run.state_json = json.dumps(state)
+    s.commit()
+    return run
+
+
+def spawn_subagent(
+    s: Session,
+    parent_run_id: int,
+    task: str,
+    *,
+    mode: Literal["isolated", "fork"] = "isolated",
+    spec_override: RunSpec | None = None,
+) -> AgentRun:
+    """Create a child run linked to `parent_run_id`.
+
+    In `fork` mode the child inherits the parent's exact `system_prompt` and conversation history so it reuses the
+    parent's cached prompt prefix, with `task` appended as a user message."""
+    parent = s.get(AgentRun, parent_run_id)
+    if parent is None:
+        raise KeyError(f"There is no run {parent_run_id}.")
+    parent_spec = RunSpec.model_validate_json(parent.spec_json)
+    if mode == "fork":
+        parent_state = json.loads(parent.state_json)
+        messages = list(parent_state.get("messages") or [])
+        messages.append({"role": "user", "content": task})
+        child_spec = parent_spec.model_copy(
+            update={
+                "initial_user_message": task,
+                "initial_image_refs": [],
+                "priority": spec_override.priority if spec_override else parent_spec.priority,
+                "budgets": spec_override.budgets if spec_override else parent_spec.budgets,
+            }
+        )
+        return create_run(s, child_spec, parent_run_id=parent.id, initial_messages=messages)
+
+    child_spec = (spec_override or parent_spec).model_copy(update={"initial_user_message": task})
+    return create_run(s, child_spec, parent_run_id=parent.id)
+
+
+def _apply_response(
+    s: Session,
+    run: AgentRun,
+    spec: RunSpec,
+    state: dict[str, Any],
+    resp: llm.LlmResponse,
+    tools: ToolGroup,
+    *,
+    endings_only: bool,
+    artifact_root: Path | None,
+) -> None:
+    run.turns += 1
+    if resp.resolved_model:
+        run.resolved_model = resp.resolved_model
+    run.tokens_in += resp.usage.tokens_in
+    run.tokens_out += resp.usage.tokens_out
+    run.cache_read += resp.usage.cache_read
+    run.cache_write += resp.usage.cache_write
+    run.cost_usd = round(run.cost_usd + resp.usage.cost_usd, 6)
+    state["overflow_retried"] = False
+
+    tracker = llm.CacheTracker()
+    tracker.established_tokens = int(state.get("cache_established", 0))
+    collapse = tracker.observe(resp.usage)
+    state["cache_established"] = tracker.established_tokens
+    if collapse is not None:
+        _emit(
+            s,
+            run,
+            state,
+            "cache_collapse",
+            {
+                "reason": collapse.reason,
+                "established_tokens": collapse.established_tokens,
+                "cache_read_tokens": collapse.cache_read_tokens,
+                "missed_tokens": collapse.missed_tokens,
+                "model": run.resolved_model or run.model,
+            },
+        )
+
+    _emit(
+        s,
+        run,
+        state,
+        "llm_response",
+        {
+            "turn": run.turns,
+            "stop_reason": resp.stop_reason,
+            "resolved_model": resp.resolved_model,
+            "batch_id": resp.batch_id,
+            "usage": resp.usage.model_dump(),
+            "tool_call_count": len(resp.tool_calls),
+            "text_chars": len(resp.text),
+        },
+    )
+
+    assistant_msg: dict[str, Any] = {"role": "assistant", "content": resp.text}
+    if resp.tool_calls:
+        assistant_msg["tool_calls"] = [
+            {"id": tc.id, "type": "function", "function": {"name": tc.name, "arguments": json.dumps(tc.arguments)}}
+            for tc in resp.tool_calls
+        ]
+    state["messages"].append(assistant_msg)
+
+    if not resp.tool_calls:
+        if tools.ending_names():
+            if state.get("final_turn_steered"):
+                run.status = "failed"
+                run.outcome_json = json.dumps({"error": "stopped_without_ending_tool", "text": resp.text})
+                _emit(s, run, state, "run_finished", {"status": "failed", "reason": "stopped_without_ending_tool"})
+            else:
+                state["messages"].append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "You did not call a tool. Continue working or call one of the ending tools: "
+                            + ", ".join(sorted(tools.ending_names()))
+                        ),
+                    }
+                )
+            return
+        run.status = "done"
+        run.outcome_json = json.dumps({"status": "done", "summary": resp.text})
+        _emit(s, run, state, "run_finished", {"status": "done"})
+        return
+
+    ctx = ToolContext(session=s, run_id=run.id, artifact_root=artifact_root)
+    pending_images: list[str] = []
+    for tc in resp.tool_calls:
+        _emit(s, run, state, "tool_call", {"id": tc.id, "name": tc.name, "arguments": tc.arguments})
+        res = tools.execute(ctx, tc.name, tc.arguments, endings_only=endings_only)
+        _emit(
+            s,
+            run,
+            state,
+            "tool_result",
+            {
+                "id": tc.id,
+                "name": tc.name,
+                "is_error": res.is_error,
+                "normalisations": res.normalisations,
+                "artifacts": [a.sha256 for a in res.artifacts],
+                "image_refs": res.image_refs,
+                "ending_status": res.ending_status,
+            },
+        )
+        state["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": res.text})
+        pending_images.extend(res.image_refs)
+        if res.ending_status is not None:
+            run.status = res.ending_status
+            run.outcome_json = json.dumps(res.ending_payload or {"status": res.ending_status})
+            _emit(s, run, state, "run_finished", {"status": res.ending_status})
+            return
+
+    if pending_images:
+        # Attach vision artifacts in a compact user frame right after the tool results so OpenAI-format endpoints accept them.
+        state["messages"].append(
+            {
+                "role": "user",
+                "content": f"Attached {len(pending_images)} visual artifact(s) from the preceding tool call(s).",
+                "image_refs": pending_images,
+            }
+        )
+
+    if state.get("final_turn_steered") and run.status not in TERMINAL_STATUSES:
+        run.status = "failed"
+        run.outcome_json = json.dumps({"error": "budget_exhausted"})
+        _emit(s, run, state, "run_finished", {"status": "failed", "reason": "budget_exhausted"})
+
+
+def _handle_overflow(
+    s: Session, run: AgentRun, spec: RunSpec, state: dict[str, Any], *, artifact_root: Path | None
+) -> bool:
+    """Stub trailing tool results once on ContextOverflowError; return True if caller should retry."""
+    if not state.get("overflow_retried"):
+        stubbed = _stub_trailing_tool_batch(
+            s, run.id, state["messages"], floor=spec.budgets.overflow_stub_floor, artifact_root=artifact_root
+        )
+        state["overflow_retried"] = True
+        _emit(s, run, state, "context_overflow", {"stubbed_results": stubbed})
+        if stubbed > 0:
+            return True
+    if not state.get("final_turn_steered"):
+        state["final_turn_steered"] = True
+        state["messages"].append(
+            {"role": "user", "content": "Context limit reached. Call an ending tool now with your best status."}
+        )
+        return True
+    run.status = "failed"
+    run.outcome_json = json.dumps({"error": "context_overflow"})
+    _emit(s, run, state, "run_finished", {"status": "failed", "reason": "context_overflow"})
+    return False
+
+
+def step_run(
+    s: Session,
+    run_id: int,
+    *,
+    llm_client: llm.LlmClient,
+    tools: ToolGroup,
+    artifact_root: Path | None = None,
+) -> AgentRun:
+    """Advance one step of `run_id` and persist state. Parked `waiting_llm` runs poll `strata-models`."""
+    run = s.get(AgentRun, run_id)
+    if run is None:
+        raise KeyError(f"There is no run {run_id}.")
+    if run.status in TERMINAL_STATUSES or run.status == "waiting_human":
+        return run
+
+    spec = RunSpec.model_validate_json(run.spec_json)
+    state: dict[str, Any] = json.loads(run.state_json)
+    endings_only = bool(state.get("final_turn_steered"))
+
+    if run.status == "waiting_llm":
+        if run.pending_llm_job_id is None:  # pragma: no cover - invariant
+            raise RuntimeError(f"Run {run.id} is waiting_llm with no pending_llm_job_id.")
+        try:
+            polled = llm_client.poll_async(run.pending_llm_job_id)
+        except llm.ContextOverflowError:
+            run.pending_llm_job_id = None
+            run.status = "running"
+            _handle_overflow(s, run, spec, state, artifact_root=artifact_root)
+            run.state_json = json.dumps(state)
+            run.updated = datetime.datetime.now(datetime.UTC)
+            s.commit()
+            return run
+        except llm.LlmError as e:
+            run.pending_llm_job_id = None
+            run.status = "failed"
+            run.outcome_json = json.dumps({"error": str(e)})
+            _emit(s, run, state, "run_finished", {"status": "failed", "reason": str(e)})
+            run.state_json = json.dumps(state)
+            run.updated = datetime.datetime.now(datetime.UTC)
+            s.commit()
+            return run
+
+        if polled is None:
+            return run  # still queued or running in strata-models' Batcher
+        run.pending_llm_job_id = None
+        run.status = "running"
+        _apply_response(s, run, spec, state, polled, tools, endings_only=endings_only, artifact_root=artifact_root)
+        run.state_json = json.dumps(state)
+        run.updated = datetime.datetime.now(datetime.UTC)
+        s.commit()
+        return run
+
+    run.status = "running"
+    _patch_dangling_tool_calls(state["messages"])
+
+    exhausted = _budget_reason(run, spec.budgets)
+    if exhausted is not None:
+        if not state.get("final_turn_steered") and tools.ending_names():
+            state["final_turn_steered"] = True
+            endings_only = True
+            state["messages"].append(
+                {
+                    "role": "user",
+                    "content": (
+                        f"Budget exhausted ({exhausted}). This is your final turn: call one of "
+                        f"{', '.join(sorted(tools.ending_names()))} now."
+                    ),
+                }
+            )
+        else:
+            run.status = "failed"
+            run.outcome_json = json.dumps({"error": f"budget_exhausted: {exhausted}"})
+            _emit(s, run, state, "run_finished", {"status": "failed", "reason": exhausted})
+            run.state_json = json.dumps(state)
+            run.updated = datetime.datetime.now(datetime.UTC)
+            s.commit()
+            return run
+
+    def build_request() -> llm.LlmRequest:
+        return llm.LlmRequest(
+            model=spec.model,
+            priority=spec.priority,
+            system=spec.system_prompt,
+            messages=_materialise_messages(s, state["messages"], artifact_root=artifact_root),
+            tools=tools.advertised_schemas(endings_only=endings_only),
+            max_tokens=spec.max_tokens,
+            run_id=run.id,
+        )
+
+    if spec.priority in ("normal", "low"):
+        try:
+            job_id = llm_client.submit_async(build_request())
+        except llm.LlmError as e:
+            run.status = "failed"
+            run.outcome_json = json.dumps({"error": str(e)})
+            _emit(s, run, state, "run_finished", {"status": "failed", "reason": str(e)})
+        else:
+            run.pending_llm_job_id = job_id
+            run.status = "waiting_llm"
+            _emit(s, run, state, "llm_submitted", {"job_id": job_id, "priority": spec.priority})
+        run.state_json = json.dumps(state)
+        run.updated = datetime.datetime.now(datetime.UTC)
+        s.commit()
+        return run
+
+    # High-priority synchronous turn with one automatic overflow-stub retry.
+    for _attempt in range(2):
+        try:
+            resp = llm_client.complete(build_request())
+            break
+        except llm.ContextOverflowError:
+            if _handle_overflow(s, run, spec, state, artifact_root=artifact_root):
+                endings_only = bool(state.get("final_turn_steered"))
+                continue
+            run.state_json = json.dumps(state)
+            run.updated = datetime.datetime.now(datetime.UTC)
+            s.commit()
+            return run
+        except llm.LlmError as e:
+            run.status = "failed"
+            run.outcome_json = json.dumps({"error": str(e)})
+            _emit(s, run, state, "run_finished", {"status": "failed", "reason": str(e)})
+            run.state_json = json.dumps(state)
+            run.updated = datetime.datetime.now(datetime.UTC)
+            s.commit()
+            return run
+    else:
+        # Both attempts overflowed (first stubbed trailing tool results, second armed the final-turn steer);
+        # persist the updated state so the next step runs the final-turn steer rather than replaying unstubbed history.
+        run.state_json = json.dumps(state)
+        run.updated = datetime.datetime.now(datetime.UTC)
+        s.commit()
+        return run
+
+    _apply_response(s, run, spec, state, resp, tools, endings_only=endings_only, artifact_root=artifact_root)
+    run.state_json = json.dumps(state)
+    run.updated = datetime.datetime.now(datetime.UTC)
+    s.commit()
+    return run
+
+
+def drive_run(
+    s: Session,
+    run_id: int,
+    *,
+    llm_client: llm.LlmClient,
+    tools: ToolGroup,
+    artifact_root: Path | None = None,
+    max_steps: int = 100,
+) -> AgentRun:
+    """Drive `run_id` until it reaches a terminal status or parks (`waiting_llm` / `waiting_human`)."""
+    run = step_run(s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+    steps = 1
+    while run.status in ("queued", "running") and steps < max_steps:
+        run = step_run(s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+        steps += 1
+    return run
+
+
+def resume_waiting_runs(
+    s: Session,
+    *,
+    llm_client: llm.LlmClient,
+    tools_for_run: Callable[[AgentRun], ToolGroup],
+    artifact_root: Path | None = None,
+) -> list[AgentRun]:
+    """Poll every parked `waiting_llm` run and advance those whose `strata-models` batch job finished."""
+    waiting = list(s.scalars(select(AgentRun).where(AgentRun.status == "waiting_llm").order_by(AgentRun.id)).all())
+    advanced: list[AgentRun] = []
+    for run in waiting:
+        tools = tools_for_run(run)
+        updated = step_run(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+        if updated.status == "running":
+            updated = drive_run(s, updated.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+        advanced.append(updated)
+    return advanced
+
+
+def list_events(s: Session, run_id: int) -> list[EventRecord]:
+    """Return all recorded events for `run_id` in sequence order."""
+    if s.get(AgentRun, run_id) is None:
+        raise KeyError(f"There is no run {run_id}.")
+    rows = s.scalars(select(RunEvent).where(RunEvent.run_id == run_id).order_by(RunEvent.seq)).all()
+    return [
+        EventRecord(
+            id=r.id,
+            run_id=r.run_id,
+            seq=r.seq,
+            kind=r.kind,
+            payload=json.loads(r.payload_json),
+            created=_utc(r.created),
+        )
+        for r in rows
+    ]
+
+
+def export_trace_jsonl(s: Session, run_id: int) -> str:
+    """Serialise a run's event ledger as newline-delimited JSON (`traces.jsonl`)."""
+    events = list_events(s, run_id)
+    return "\n".join(e.model_dump_json() for e in events) + ("\n" if events else "")

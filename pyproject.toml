@@ -3,21 +3,21 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "python-app-template"
-version = "0.1.0"        # the single source of truth: `app.__version__` reads it back with importlib.metadata
-description = "Full-stack Python + React application template (FastAPI, CLI, strata-react)"
+name = "strata-agent"
+version = "0.1.0"        # the single source of truth: `strataagent.__version__` reads it back with importlib.metadata
+description = "Strata agent platform (Keel Core) on top of strata-models"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     # The shared server code (settings, web serving, CLI commands, contracts, the database, the test plugin and the gate).
     # It brings FastAPI, uvicorn and pydantic at the versions it was tested with; [db] adds SQLAlchemy, Alembic and psycopg.
     # While 0.x a minor release may break, so cap below the next minor; dependabot moves the lock inside the range.
-    "strata-python[db]>=0.2.7,<0.3",
+    "strata-python[db]>=0.2.30,<0.3",
     "tzdata; sys_platform == 'win32'",   # IANA timezone database, needed on Windows for zoneinfo
 ]
 
 [project.scripts]
-app = "app.cli:main"
+strata-agent = "strataagent.cli:main"
 
 [dependency-groups]
 dev = [
@@ -27,14 +27,14 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/app"]
+packages = ["src/strataagent"]
 # The React build is gitignored but must ship in the wheel: `cd web && npm run build` before `uv build`.
-artifacts = ["src/app/server/static/**"]
+artifacts = ["src/strataagent/server/static/**"]
 
 [tool.pytest.ini_options]
 pythonpath = ["tests/utils"]
-strata_env_prefix = "APP"                 # strata-python plugin: APP_HOME and APP_DATA point into a tmp dir for every test
-strata_tuning_vars = ["APP_GREETING", "APP_STYLE"]    # removed from the environment for every test
+strata_env_prefix = "STRATA_AGENT"        # strata-python plugin: STRATA_AGENT_HOME and STRATA_AGENT_DATA point into a tmp dir for every test
+strata_tuning_vars = ["STRATA_AGENT_MODELS_URL", "STRATA_AGENT_DEFAULT_MODEL", "STRATA_AGENT_DEFAULT_PRIORITY"]
 testpaths = ["tests/unit"]
 addopts = "-ra --timeout=300 --strict-markers --strict-config --import-mode=importlib"   # importlib: tests/unit and tests/integration may share file names
 filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`"]       # TestClient noise from the installed starlette; remove when the dependency moves on
@@ -44,7 +44,7 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["src/app"]
+source = ["src/strataagent"]
 branch = true
 omit = ["*/__main__.py"]
 
@@ -74,5 +74,5 @@ pythonVersion = "3.11"
 typeCheckingMode = "strict"
 
 [tool.strata-db]
-file = "src/app/strata-db.toml"
+file = "src/strataagent/strata-db.toml"
 

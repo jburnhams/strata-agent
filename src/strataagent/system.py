@@ -1,0 +1,26 @@
+"""What the System page adds to strata-python's `GET /api/system`: counts of Keel Core runs, templates, and artifacts,
+plus the size of the app's home folder."""
+
+import contextlib
+import os
+
+from strata_python.contracts import ApiModel
+
+
+class AppNumbers(ApiModel):
+    """The app's own fields in `GET /api/system`."""
+
+    runs: int
+    templates: int
+    artifacts: int
+    home_bytes: int
+
+
+def folder_bytes(path: str) -> int:
+    """Total size of the files under `path` (files that vanish or cannot be read mid-walk are skipped)."""
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            with contextlib.suppress(OSError):
+                total += os.path.getsize(os.path.join(root, name))
+    return total

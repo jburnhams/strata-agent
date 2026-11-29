@@ -1,0 +1,322 @@
+"""Keel Core tool surface: typed tools, `ToolGroup` grants/overrides, tolerant input normalisation, artifact offloading,
+and deterministic pre-completion gates (including the frozen acceptance-criteria check)."""
+
+import copy
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal, cast
+
+from sqlalchemy.orm import Session
+
+from strataagent.artifacts import ArtifactRef, format_stub, preview_text, store_text
+
+ToolUse = Literal["during", "finish", "both"]
+Visibility = Literal["loaded", "deferred", "hidden"]
+
+
+def _empty_refs() -> list[ArtifactRef]:
+    return []
+
+
+def _empty_strs() -> list[str]:
+    return []
+
+
+def _empty_str_dict() -> dict[str, str]:
+    return {}
+
+
+def _empty_any_dict() -> dict[str, Any]:
+    return {}
+
+
+def _empty_allowed() -> dict[str, list[Any]]:
+    return {}
+
+
+@dataclass
+class ToolContext:
+    """Execution context handed to every tool handler."""
+
+    session: Session
+    run_id: int
+    artifact_root: Path | None = None
+
+
+@dataclass
+class ToolResult:
+    """Normalised result returned by a tool handler."""
+
+    text: str
+    artifacts: list[ArtifactRef] = field(default_factory=_empty_refs)
+    image_refs: list[str] = field(default_factory=_empty_strs)
+    is_error: bool = False
+    ending_status: str | None = None
+    ending_payload: dict[str, Any] | None = None
+    normalisations: int = 0
+
+
+ToolHandler = Callable[[ToolContext, dict[str, Any]], ToolResult]
+
+
+@dataclass
+class ToolSpec:
+    """Definition of one callable tool."""
+
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    handler: ToolHandler
+    use: ToolUse = "during"
+    aliases: dict[str, str] = field(default_factory=_empty_str_dict)
+
+
+@dataclass
+class ToolOverride:
+    """Per-tool overrides inside a `ToolGroup` (Keel §0a / §4b): visibility, rename, fixed args, narrowed enums."""
+
+    rename: str | None = None
+    description: str | None = None
+    visibility: Visibility = "loaded"
+    fixed_args: dict[str, Any] = field(default_factory=_empty_any_dict)
+    allowed_values: dict[str, list[Any]] = field(default_factory=_empty_allowed)
+
+
+def _coerce_scalar(value: Any, expected_type: str | None) -> tuple[Any, bool]:
+    if not isinstance(value, str) or expected_type is None:
+        return value, False
+    stripped = value.strip()
+    if expected_type == "integer":
+        try:
+            return int(stripped), True
+        except ValueError:
+            return value, False
+    if expected_type == "number":
+        try:
+            return float(stripped), True
+        except ValueError:
+            return value, False
+    if expected_type == "boolean":
+        low = stripped.lower()
+        if low in ("true", "false"):
+            return low == "true", True
+    return value, False
+
+
+def _normalise_args(spec: ToolSpec, raw: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    """Apply declared parameter aliases and unambiguous stringified-scalar coercions without hiding unknown keys."""
+    props: dict[str, Any] = spec.parameters.get("properties") or {}
+    out: dict[str, Any] = {}
+    count = 0
+    for k, v in raw.items():
+        target = spec.aliases.get(k, k)
+        if target != k and target not in raw:
+            count += 1
+        elif target != k:
+            target = k
+        expected = props.get(target, {}).get("type") if isinstance(props.get(target), dict) else None
+        coerced, changed = _coerce_scalar(v, expected)
+        if changed:
+            count += 1
+        out[target] = coerced
+    return out, count
+
+
+class ToolGroup:
+    """A granted set of tools with per-tool overrides, structural enforcement, and oversized-result offloading."""
+
+    def __init__(
+        self,
+        specs: list[ToolSpec] | None = None,
+        *,
+        overrides: dict[str, ToolOverride] | None = None,
+        max_result_chars: int = 24_000,
+    ) -> None:
+        self._overrides: dict[str, ToolOverride] = dict(overrides or {})
+        self._by_public_name: dict[str, tuple[ToolSpec, ToolOverride]] = {}
+        self.max_result_chars = max_result_chars
+        for spec in specs or []:
+            self.add(spec, self._overrides.get(spec.name))
+
+    def add(self, spec: ToolSpec, override: ToolOverride | None = None) -> None:
+        ov = override or ToolOverride()
+        public = ov.rename or spec.name
+        if public in self._by_public_name:
+            raise ValueError(f"Duplicate tool name in ToolGroup: {public}")
+        self._by_public_name[public] = (spec, ov)
+
+    def ending_names(self) -> set[str]:
+        """Names of granted tools allowed to end a run (`use` in `finish` | `both`)."""
+        return {
+            name
+            for name, (spec, ov) in self._by_public_name.items()
+            if ov.visibility != "hidden" and spec.use in ("finish", "both")
+        }
+
+    def advertised_schemas(self, *, endings_only: bool = False) -> list[dict[str, Any]]:
+        """OpenAI-format tool definitions visible to the model (hiding `hidden`/`deferred` tools and `fixed_args`)."""
+        schemas: list[dict[str, Any]] = []
+        for public, (spec, ov) in self._by_public_name.items():
+            if ov.visibility != "loaded":
+                continue
+            if endings_only and spec.use not in ("finish", "both"):
+                continue
+            params = copy.deepcopy(spec.parameters)
+            props = params.get("properties")
+            if isinstance(props, dict):
+                props_d = cast(dict[str, Any], props)
+                for fixed_key in ov.fixed_args:
+                    props_d.pop(fixed_key, None)
+                for key, allowed in ov.allowed_values.items():
+                    if key in props_d and isinstance(props_d[key], dict):
+                        cast(dict[str, Any], props_d[key])["enum"] = list(allowed)
+            req = params.get("required")
+            if isinstance(req, list):
+                params["required"] = [r for r in cast(list[str], req) if r not in ov.fixed_args]
+            schemas.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": public,
+                        "description": ov.description or spec.description,
+                        "parameters": params,
+                    },
+                }
+            )
+        return schemas
+
+    def execute(
+        self, ctx: ToolContext, name: str, raw_args: dict[str, Any], *, endings_only: bool = False
+    ) -> ToolResult:
+        """Execute a tool call with structural grant/override checks and oversized-result artifact offloading."""
+        entry = self._by_public_name.get(name)
+        if entry is None:
+            return ToolResult(text=f"Error: tool '{name}' is not granted in this run.", is_error=True)
+        spec, ov = entry
+        if ov.visibility == "hidden":
+            return ToolResult(text=f"Error: tool '{name}' is not available.", is_error=True)
+        if endings_only and spec.use not in ("finish", "both"):
+            return ToolResult(
+                text=f"Error: budget exhausted; only ending tools ({', '.join(sorted(self.ending_names()))}) are allowed.",
+                is_error=True,
+            )
+
+        args, norm_count = _normalise_args(spec, raw_args)
+        # Fixed arguments are injected harness-side and cannot be overridden by model output.
+        for k, v in ov.fixed_args.items():
+            args[k] = v
+        for k, allowed in ov.allowed_values.items():
+            if k in args and args[k] not in allowed:
+                return ToolResult(
+                    text=f"Error: argument '{k}' must be one of {allowed}, got {args[k]!r}.",
+                    is_error=True,
+                    normalisations=norm_count,
+                )
+
+        try:
+            result = spec.handler(ctx, args)
+        except Exception as e:
+            return ToolResult(text=f"Error executing '{name}': {e}", is_error=True, normalisations=norm_count)
+
+        result.normalisations += norm_count
+        if len(result.text) > self.max_result_chars and result.ending_status is None:
+            ref = store_text(
+                ctx.session,
+                result.text,
+                kind="tool_output",
+                produced_by_run_id=ctx.run_id,
+                meta={"tool": name},
+                root=ctx.artifact_root,
+            )
+            result.artifacts.append(ref)
+            result.text = format_stub(ref, preview_text(result.text))
+        return result
+
+
+def make_complete_tool(
+    *,
+    criteria: list[str] | None = None,
+    check: Callable[[dict[str, Any]], list[str]] | None = None,
+) -> ToolSpec:
+    """Keel's structured `Complete` ending tool with frozen acceptance-criteria and deterministic post-checks."""
+    frozen = list(criteria or [])
+
+    def _handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        status = str(args.get("status") or "")
+        summary = str(args.get("summary") or "").strip()
+        if status not in ("done", "failed", "blocked"):
+            return ToolResult(text="Error: status must be one of 'done', 'failed', 'blocked'.", is_error=True)
+        if not summary:
+            return ToolResult(text="Error: summary must be non-empty.", is_error=True)
+
+        if status == "done" and frozen:
+            reported = args.get("criteria")
+            if not isinstance(reported, list):
+                return ToolResult(
+                    text=f"Error: status='done' requires a 'criteria' list covering all {len(frozen)} frozen criteria.",
+                    is_error=True,
+                )
+            by_text: dict[str, dict[str, Any]] = {}
+            for item in cast(list[Any], reported):
+                if isinstance(item, dict):
+                    item_d = cast(dict[str, Any], item)
+                    if isinstance(item_d.get("criterion"), str):
+                        by_text[item_d["criterion"]] = item_d
+            problems: list[str] = []
+            for req in frozen:
+                rec = by_text.get(req)
+                if rec is None:
+                    problems.append(f"missing criterion: {req!r}")
+                elif rec.get("status") != "met":
+                    problems.append(f"criterion not met ({rec.get('status')!r}): {req!r}")
+                elif not str(rec.get("evidence") or "").strip():
+                    problems.append(f"missing evidence for criterion: {req!r}")
+            if problems:
+                return ToolResult(
+                    text="Complete(done) rejected by criteria gate:\n- " + "\n- ".join(problems),
+                    is_error=True,
+                )
+
+        if status == "done" and check is not None:
+            check_errors = check(args)
+            if check_errors:
+                return ToolResult(
+                    text="Complete(done) rejected by verification check:\n- " + "\n- ".join(check_errors),
+                    is_error=True,
+                )
+
+        return ToolResult(
+            text=f"Completed with status={status}.",
+            ending_status=status,
+            ending_payload=dict(args),
+        )
+
+    props: dict[str, Any] = {
+        "status": {"type": "string", "enum": ["done", "failed", "blocked"]},
+        "summary": {"type": "string", "description": "Concise human-readable summary of the outcome."},
+    }
+    required = ["status", "summary"]
+    if frozen:
+        props["criteria"] = {
+            "type": "array",
+            "description": "One entry per frozen acceptance criterion (verbatim text, status, evidence).",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "criterion": {"type": "string"},
+                    "status": {"type": "string", "enum": ["met", "not_met", "not_verified"]},
+                    "evidence": {"type": "string"},
+                },
+                "required": ["criterion", "status", "evidence"],
+            },
+        }
+        required.append("criteria")
+
+    return ToolSpec(
+        name="Complete",
+        description="Finish the run with a structured status and summary.",
+        parameters={"type": "object", "properties": props, "required": required},
+        handler=_handle,
+        use="finish",
+    )

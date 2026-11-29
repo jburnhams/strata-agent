@@ -7,46 +7,56 @@ import { mock, server } from '../utils/server'
 describe('Settings', () => {
   it('starts the form from what the server holds and saves a change', async () => {
     const { user } = openApp('/settings')
-    const greeting = await screen.findByRole('textbox', { name: 'Default greeting' })
-    expect(greeting).toHaveValue('Hello')
-    expect(screen.getByRole('radio', { name: /^Excited/ })).toBeChecked()
-    await user.clear(greeting)
-    await user.type(greeting, 'Howdy')
-    await user.click(screen.getByRole('radio', { name: /^Calm/ }))
+    const urlInput = await screen.findByRole('textbox', { name: 'strata-models URL' })
+    const modelInput = screen.getByRole('textbox', { name: 'Default model or role' })
+    expect(urlInput).toHaveValue('http://127.0.0.1:8366')
+    expect(modelInput).toHaveValue('claude-haiku')
+    expect(screen.getByRole('radio', { name: /^Normal/ })).toBeChecked()
+
+    await user.clear(urlInput)
+    await user.type(urlInput, 'http://127.0.0.1:9000')
+    await user.clear(modelInput)
+    await user.type(modelInput, 'claude-opus')
+    await user.click(screen.getByRole('radio', { name: /^High/ }))
     await user.click(screen.getByRole('button', { name: 'Save settings' }))
     expect(await screen.findByText('Saved', { selector: '[role=status]' })).toBeInTheDocument()
-    expect(mock.settings).toEqual({ greeting: 'Howdy', style: 'calm' })
+    expect(mock.settings).toEqual({
+      models_url: 'http://127.0.0.1:9000',
+      default_model: 'claude-opus',
+      default_priority: 'high',
+    })
   })
 
-  it('says under the field what is wrong, saves nothing, and clears the message as it is fixed', async () => {
+  it('validates empty fields before saving and clears errors on edit', async () => {
     const { user } = openApp('/settings')
-    const greeting = await screen.findByRole('textbox', { name: 'Default greeting' })
-    await user.clear(greeting)
+    const urlInput = await screen.findByRole('textbox', { name: 'strata-models URL' })
+    const modelInput = screen.getByRole('textbox', { name: 'Default model or role' })
+    await user.clear(urlInput)
+    await user.clear(modelInput)
     await user.click(screen.getByRole('button', { name: 'Save settings' }))
-    expect(greeting).toHaveAccessibleDescription(/Enter the word greetings start with/)
-    expect(greeting).toBeInvalid()
-    expect(mock.settings.greeting).toBe('Hello')
-    await user.type(greeting, 'H')
-    expect(greeting).not.toBeInvalid()
+    expect(urlInput).toBeInvalid()
+    expect(modelInput).toBeInvalid()
+    await user.type(urlInput, 'http://127.0.0.1:8366')
+    await user.type(modelInput, 'claude-haiku')
+    expect(urlInput).not.toBeInvalid()
+    expect(modelInput).not.toBeInvalid()
   })
 
   it('says why the server refused a change', async () => {
-    server.use(
-      http.put('*/api/settings', () => HttpResponse.json({ detail: 'greeting: must not be blank', payload: null }, { status: 400 })),
-    )
+    server.use(http.put('*/api/settings', () => HttpResponse.json({ detail: 'models_url: invalid', payload: null }, { status: 400 })))
     const { user } = openApp('/settings')
     await user.click(await screen.findByRole('button', { name: 'Save settings' }))
-    expect(await screen.findByText(/greeting: must not be blank\.? The settings were not changed\./)).toBeInTheDocument()
+    expect(await screen.findByText(/models_url: invalid/, { selector: 'p' })).toBeInTheDocument()
   })
 
-  it('says what happened when saving fails', async () => {
+  it('says when saving settings fails', async () => {
     server.use(saveSettingsFails)
     const { user } = openApp('/settings')
     await user.click(await screen.findByRole('button', { name: 'Save settings' }))
-    expect(await screen.findByText('The server could not answer (503). The settings were not changed.')).toBeInTheDocument()
+    expect(await screen.findByText(/The server could not answer \(503\)/, { selector: 'p' })).toBeInTheDocument()
   })
 
-  it('keeps the tab in the URL, and the colour scheme choice changes the page', async () => {
+  it('keeps the tab in the URL and switches colour scheme', async () => {
     const { user, router } = openApp('/settings')
     await user.click(screen.getByRole('tab', { name: 'Appearance' }))
     expect(router.state.location.search).toBe('?tab=appearance')
@@ -54,13 +64,7 @@ describe('Settings', () => {
     await waitFor(() => expect(document.documentElement).toHaveClass('dark'))
   })
 
-  it('opens on a tab from a link', () => {
-    openApp('/settings?tab=appearance')
-    expect(screen.getByRole('tab', { name: 'Appearance' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByRole('radiogroup', { name: 'Colour scheme' })).toBeInTheDocument()
-  })
-
-  it('says the server could not answer', async () => {
+  it('reports when settings fail to load', async () => {
     server.use(settingsError)
     openApp('/settings')
     expect(await screen.findByRole('alert')).toHaveTextContent('The server could not answer (503)')

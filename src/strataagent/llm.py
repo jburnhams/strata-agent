@@ -1,0 +1,207 @@
+"""LLM seam to `strata-models` and prompt-cache collapse detection.
+
+Delegates HTTP transport, OpenAI chat payloads, and batch job submission/polling to `strata_python.clients.models`:
+- `priority="high"`: synchronous `POST /v1/chat/completions` (`clients.models.chat`).
+- `priority="normal" | "low"`: asynchronous `POST /api/jobs/bulk` on role `chat` (`clients.models.chat_submit`) +
+  non-blocking `GET /api/jobs/{id}?wait=0` (`clients.models.poll`)."""
+
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol
+
+from pydantic import Field
+from strata_python.clients import models as sm
+from strata_python.clients.models import encode_image_block as encode_image_block
+from strata_python.contracts import ApiModel
+
+Priority = Literal["high", "normal", "low"]
+
+
+def _empty_dict() -> dict[str, Any]:
+    return {}
+
+
+def _empty_dict_list() -> list[dict[str, Any]]:
+    return []
+
+
+def _empty_tool_calls() -> list["LlmToolCall"]:
+    return []
+
+
+class LlmError(RuntimeError):
+    """A model call failed at the provider or strata-models boundary."""
+
+
+class ContextOverflowError(LlmError):
+    """The provider refused the request because its input exceeded the context window."""
+
+
+class LlmToolCall(ApiModel):
+    """One tool invocation emitted by the model."""
+
+    id: str
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=_empty_dict)
+
+
+class LlmUsage(ApiModel):
+    """Token and cost accounting returned by `strata-models`."""
+
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cache_read: int = 0
+    cache_write: int = 0
+    cost_usd: float = 0.0
+
+
+class LlmRequest(ApiModel):
+    """Provider-neutral multi-turn chat request sent to `strata-models`."""
+
+    model: str
+    priority: Priority = "high"
+    system: str = ""
+    messages: list[dict[str, Any]] = Field(default_factory=_empty_dict_list)
+    tools: list[dict[str, Any]] = Field(default_factory=_empty_dict_list)
+    tool_choice: str | dict[str, Any] | None = None
+    max_tokens: int | None = None
+    run_id: int | None = None
+    app: str = "strata-agent"
+
+
+class LlmResponse(ApiModel):
+    """Normalised model response from either sync `/v1/chat/completions` or an async `strata-models` job."""
+
+    text: str = ""
+    tool_calls: list[LlmToolCall] = Field(default_factory=_empty_tool_calls)
+    stop_reason: str = "end_turn"
+    resolved_model: str = ""
+    usage: LlmUsage = Field(default_factory=LlmUsage)
+    batch_id: str | None = None
+
+
+class LlmClient(Protocol):
+    """Boundary between the Keel turn engine and `strata-models` (real HTTP or a test double)."""
+
+    def complete(self, req: LlmRequest) -> LlmResponse: ...
+
+    def submit_async(self, req: LlmRequest) -> int: ...
+
+    def poll_async(self, job_id: int) -> LlmResponse | None: ...
+
+
+@dataclass
+class CacheCollapse:
+    """Recorded when a provider's reported cache-read drops unexpectedly below the established prefix."""
+
+    established_tokens: int
+    cache_read_tokens: int
+    missed_tokens: int
+    reason: str = "unexpected"
+
+
+class CacheTracker:
+    """Tracks the established prompt-cache prefix across turns (proposal 2 in prompts/agent-design)."""
+
+    def __init__(self, *, min_drop_ratio: float = 0.05, min_missed_tokens: int = 2000) -> None:
+        self.min_drop_ratio = min_drop_ratio
+        self.min_missed_tokens = min_missed_tokens
+        self.established_tokens = 0
+
+    def observe(self, usage: LlmUsage) -> CacheCollapse | None:
+        """Update the high-water cached prefix and return a `CacheCollapse` if cache reads dropped sharply."""
+        collapse: CacheCollapse | None = None
+        if self.established_tokens > 0 and usage.cache_read < self.established_tokens:
+            missed = self.established_tokens - usage.cache_read
+            ratio = missed / self.established_tokens
+            if missed >= self.min_missed_tokens and ratio > self.min_drop_ratio:
+                collapse = CacheCollapse(
+                    established_tokens=self.established_tokens,
+                    cache_read_tokens=usage.cache_read,
+                    missed_tokens=missed,
+                )
+        confirmed = usage.cache_read + usage.cache_write
+        if confirmed > self.established_tokens:
+            self.established_tokens = confirmed
+        return collapse
+
+
+def _is_overflow(detail: str) -> bool:
+    low = detail.lower()
+    return "context" in low or "too long" in low or "maximum context length" in low
+
+
+def _from_chat_answer(ans: sm.ChatAnswer) -> LlmResponse:
+    return LlmResponse(
+        text=ans.text,
+        tool_calls=[LlmToolCall(id=tc.id, name=tc.name, arguments=tc.arguments) for tc in ans.tool_calls],
+        stop_reason=ans.stop_reason,
+        resolved_model=ans.model or "",
+        usage=LlmUsage(
+            tokens_in=ans.usage.tokens_in,
+            tokens_out=ans.usage.tokens_out,
+            cache_read=ans.usage.cache_read,
+            cache_write=ans.usage.cache_write,
+            cost_usd=ans.usage.cost_usd,
+        ),
+        batch_id=ans.batch_id,
+    )
+
+
+class StrataModelsClient:
+    """Thin adapter from `LlmClient` onto `strata_python.clients.models`."""
+
+    def __init__(self, base_url: str = "http://127.0.0.1:8366", *, timeout: float = 300.0) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+
+    def complete(self, req: LlmRequest) -> LlmResponse:
+        try:
+            raw = sm.chat(
+                req.messages,
+                app=req.app,
+                model=req.model or None,
+                system=req.system or None,
+                tools=req.tools or None,
+                tool_choice=req.tool_choice,
+                max_tokens=req.max_tokens,
+                priority=req.priority,
+                run_id=req.run_id,
+                timeout=self.timeout,
+                base_url=self.base_url,
+            )
+        except sm.JobFailed as e:
+            if _is_overflow(str(e)):
+                raise ContextOverflowError(str(e)) from e
+            raise LlmError(str(e)) from e
+        except sm.Unavailable as e:
+            raise LlmError(str(e)) from e
+        return _from_chat_answer(sm.ChatAnswer.from_json(raw))
+
+    def submit_async(self, req: LlmRequest) -> int:
+        try:
+            return sm.chat_submit(
+                req.messages,
+                app=req.app,
+                model=req.model or None,
+                system=req.system or None,
+                tools=req.tools or None,
+                tool_choice=req.tool_choice,
+                max_tokens=req.max_tokens,
+                priority=req.priority,
+                base_url=self.base_url,
+            )
+        except (sm.JobFailed, sm.Unavailable) as e:
+            raise LlmError(str(e)) from e
+
+    def poll_async(self, job_id: int) -> LlmResponse | None:
+        try:
+            raw = sm.poll(job_id, base_url=self.base_url, timeout=self.timeout)
+        except sm.JobFailed as e:
+            if _is_overflow(str(e)):
+                raise ContextOverflowError(str(e)) from e
+            raise LlmError(str(e)) from e
+        except sm.Unavailable as e:
+            raise LlmError(str(e)) from e
+        if raw is None:
+            return None
+        return _from_chat_answer(sm.ChatAnswer.from_json(raw))

@@ -1,0 +1,121 @@
+"""The application server: `./strata-agent serve` starts the FastAPI backend and serves the built React app.
+
+    ./strata-agent serve [--host 127.0.0.1] [--port 8360]
+
+From strata-python: GET /api/health, GET and PUT /api/settings, GET /api/system, /api/docs, /api/openapi.json,
+error answers ({detail, payload}), and the web app's pages. Keel Core routes:
+
+    GET    /api/templates                 every saved template, newest first
+    POST   /api/templates                 save a new immutable template version
+    DELETE /api/templates/{id}            remove a saved template
+    GET    /api/runs                      every run, newest first
+    GET    /api/runs/page?after=&limit=   cursor-paged runs (Page[RunSummary])
+    POST   /api/runs                      queue a new run (from a template or ad-hoc)
+    GET    /api/runs/{id}                 one run summary
+    DELETE /api/runs/{id}                 remove a run and its events
+    GET    /api/runs/{id}/events          ordered RunEvent ledger for a run
+    GET    /api/runs/{id}/trace           traces.jsonl export
+    GET    /api/artifacts/{sha256}        artifact metadata
+    GET    /api/artifacts/{sha256}/raw    raw artifact bytes with media_type"""
+
+import os
+from collections.abc import Sequence
+from typing import Annotated
+
+from fastapi import FastAPI, Query
+from fastapi.responses import PlainTextResponse, Response
+from sqlalchemy.orm import Session
+from strata_python import web
+from strata_python.contracts import Page
+from strata_python.db.web import DbSession, add_database
+
+from strataagent import __version__, artifacts, db, engine, settings, store, system, worker
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATIC = os.path.join(HERE, "static")
+LANDING = os.path.join(HERE, "landing.html")
+COMMIT = web.source_commit(__file__)  # None when installed from a wheel
+
+
+def create_app() -> FastAPI:
+    app = web.base_app("strata-agent", __version__, settings.SETTINGS, commit=COMMIT)
+    web.add_error_handlers(app)
+    records = add_database(app, db.PROJECT, default=db.default_url)
+
+    def numbers() -> system.AppNumbers:
+        with Session(records.engine()) as s:
+            runs, templates, arts = store.counts(s)
+        return system.AppNumbers(
+            runs=runs,
+            templates=templates,
+            artifacts=arts,
+            home_bytes=system.folder_bytes(settings.SETTINGS.home()),
+        )
+
+    web.add_system(app, __version__, commit=COMMIT, folders={"home": settings.SETTINGS.home}, extra=numbers)
+
+    @app.get("/api/templates")
+    def get_templates(s: DbSession) -> list[store.TemplateRecord]:
+        return store.list_templates(s)
+
+    @app.post("/api/templates")
+    def post_template(b: store.TemplateIn, s: DbSession) -> store.TemplateRecord:
+        return store.create_template(s, b)
+
+    @app.delete("/api/templates/{template_id}")
+    def delete_template(template_id: int, s: DbSession) -> store.TemplateRecord:
+        return store.delete_template(s, template_id)
+
+    @app.get("/api/runs")
+    def get_runs(s: DbSession) -> list[engine.RunSummary]:
+        return store.list_runs(s)
+
+    @app.get("/api/runs/page")
+    def get_runs_page(
+        s: DbSession, after: int | None = None, limit: Annotated[int, Query(ge=1, le=200)] = 20
+    ) -> Page[engine.RunSummary]:
+        return store.page_runs(s, after, limit)
+
+    @app.post("/api/runs")
+    def post_run(b: store.RunCreateIn, s: DbSession) -> engine.RunSummary:
+        return store.create_run_from_input(s, b)
+
+    @app.get("/api/runs/{run_id}")
+    def get_run(run_id: int, s: DbSession) -> engine.RunSummary:
+        return store.get_run(s, run_id)
+
+    @app.delete("/api/runs/{run_id}")
+    def delete_run(run_id: int, s: DbSession) -> engine.RunSummary:
+        return store.delete_run(s, run_id)
+
+    @app.post("/api/runs/{run_id}/step")
+    def post_run_step(run_id: int, s: DbSession) -> engine.RunSummary:
+        return worker.step_one(s, run_id)
+
+    @app.post("/api/worker/tick")
+    def post_worker_tick(s: DbSession) -> list[engine.RunSummary]:
+        return worker.tick(s)
+
+    @app.get("/api/runs/{run_id}/events")
+    def get_run_events(run_id: int, s: DbSession) -> list[engine.EventRecord]:
+        return engine.list_events(s, run_id)
+
+    @app.get("/api/runs/{run_id}/trace", response_class=PlainTextResponse)
+    def get_run_trace(run_id: int, s: DbSession) -> PlainTextResponse:
+        return PlainTextResponse(engine.export_trace_jsonl(s, run_id), media_type="application/x-ndjson")
+
+    @app.get("/api/artifacts/{sha256}")
+    def get_artifact(sha256: str, s: DbSession) -> artifacts.ArtifactRef:
+        return artifacts.get_meta(s, sha256)
+
+    @app.get("/api/artifacts/{sha256}/raw")
+    def get_artifact_raw(sha256: str, s: DbSession) -> Response:
+        ref, data = artifacts.read_bytes(s, sha256)
+        return Response(content=data, media_type=ref.media_type)
+
+    web.add_web(app, STATIC, LANDING)  # last: its catch-all serves the web app at every other path
+    return app
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    web.serve(create_app(), argv, default_port=8360, banner=f"settings and records: {settings.SETTINGS.home()}")

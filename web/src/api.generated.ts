@@ -3,6 +3,40 @@
 // regenerate with `strata-api-types <schema> -o <this file>`; CI runs it with --check.
 
 export interface paths {
+    "/api/artifacts/{sha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Artifact */
+        get: operations["get_artifact_api_artifacts__sha256__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{sha256}/raw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Artifact Raw */
+        get: operations["get_artifact_raw_api_artifacts__sha256__raw_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -20,15 +54,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/hello": {
+    "/api/runs": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Hello */
-        get: operations["get_hello_api_hello_get"];
+        /** Get Runs */
+        get: operations["get_runs_api_runs_get"];
+        put?: never;
+        /** Post Run */
+        post: operations["post_run_api_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Runs Page */
+        get: operations["get_runs_page_api_runs_page_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -37,34 +89,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/messages": {
+    "/api/runs/{run_id}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Messages */
-        get: operations["get_messages_api_messages_get"];
+        /** Get Run */
+        get: operations["get_run_api_runs__run_id__get"];
         put?: never;
-        /** Post Message */
-        post: operations["post_message_api_messages_post"];
-        /** Delete Messages */
-        delete: operations["delete_messages_api_messages_delete"];
+        post?: never;
+        /** Delete Run */
+        delete: operations["delete_run_api_runs__run_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/messages/page": {
+    "/api/runs/{run_id}/events": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Messages Page */
-        get: operations["get_messages_page_api_messages_page_get"];
+        /** Get Run Events */
+        get: operations["get_run_events_api_runs__run_id__events_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -73,7 +124,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/messages/{message_id}": {
+    "/api/runs/{run_id}/step": {
         parameters: {
             query?: never;
             header?: never;
@@ -82,9 +133,26 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Post Run Step */
+        post: operations["post_run_step_api_runs__run_id__step_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run Trace */
+        get: operations["get_run_trace_api_runs__run_id__trace_get"];
+        put?: never;
         post?: never;
-        /** Delete Message */
-        delete: operations["delete_message_api_messages__message_id__delete"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -125,24 +193,109 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Templates */
+        get: operations["get_templates_api_templates_get"];
+        put?: never;
+        /** Post Template */
+        post: operations["post_template_api_templates_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/templates/{template_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Template */
+        delete: operations["delete_template_api_templates__template_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/worker/tick": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Worker Tick */
+        post: operations["post_worker_tick_api_worker_tick_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** AppSettings */
-        AppSettings: {
-            /** Greeting */
-            greeting: string;
+        /**
+         * ArtifactRef
+         * @description Metadata for one stored artifact (returned by tools, API routes and run events).
+         */
+        ArtifactRef: {
             /**
-             * Style
-             * @enum {string}
+             * Created
+             * Format: date-time
              */
-            style: "excited" | "calm";
+            created: string;
+            /** Kind */
+            kind: string;
+            /** Media Type */
+            media_type: string;
+            /** Meta */
+            meta: {
+                [key: string]: unknown;
+            };
+            /** Produced By Run Id */
+            produced_by_run_id: number | null;
+            /** Sha256 */
+            sha256: string;
+            /** Size Bytes */
+            size_bytes: number;
         };
-        /** Cleared */
-        Cleared: {
-            /** Cleared */
-            cleared: number;
+        /**
+         * EventRecord
+         * @description One recorded `RunEvent`.
+         */
+        EventRecord: {
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Run Id */
+            run_id: number;
+            /** Seq */
+            seq: number;
         };
         /**
          * Folder
@@ -160,86 +313,123 @@ export interface components {
             /** Total Bytes */
             total_bytes: number | null;
         };
-        /**
-         * Greeting
-         * @description A formatted greeting.
-         */
-        Greeting: {
-            /** Greeting */
-            greeting: string;
-            /** Message */
-            message: string;
-            /** Name */
-            name: string;
-        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
-        /** MessageIn */
-        MessageIn: {
-            /** Greeting */
-            greeting?: string | null;
-            /**
-             * Name
-             * @default World
-             */
-            name: string;
-        };
-        /** Page[Sent] */
-        Page_Sent_: {
+        /** Page[RunSummary] */
+        Page_RunSummary_: {
             /** Items */
-            items: components["schemas"]["Sent"][];
+            items: components["schemas"]["RunSummary"][];
             /** Next */
             next: string | null;
             /** Total */
             total: number | null;
         };
-        /** PythonAppTemplateSystemInfo */
-        PythonAppTemplateSystemInfo: {
-            /** Commit */
-            commit: string | null;
-            /** Folders */
-            folders: components["schemas"]["Folder"][];
-            /** Greetings */
-            greetings: number;
-            /** Home Bytes */
-            home_bytes: number;
-            /** Platform */
-            platform: string;
-            /** Python */
-            python: string;
-            /** Services */
-            services: components["schemas"]["ServiceStatus"][];
+        /**
+         * RunBudgets
+         * @description Hard bounds for a single run.
+         */
+        RunBudgets: {
             /**
-             * Started At
-             * Format: date-time
+             * Max Cost Usd
+             * @default 5
              */
-            started_at: string;
-            /** Version */
-            version: string;
-        } & {
-            [key: string]: unknown;
+            max_cost_usd: number;
+            /**
+             * Max Tokens In
+             * @default 500000
+             */
+            max_tokens_in: number;
+            /**
+             * Max Turns
+             * @default 20
+             */
+            max_turns: number;
+            /**
+             * Overflow Stub Floor
+             * @default 200
+             */
+            overflow_stub_floor: number;
         };
         /**
-         * Sent
-         * @description A greeting that was sent and kept. Ids grow with time and are never reused.
+         * RunCreateIn
+         * @description Request body for queueing a new run (from a saved template or ad-hoc).
          */
-        Sent: {
+        RunCreateIn: {
+            /** Criteria */
+            criteria?: string[] | null;
+            /** Initial User Message */
+            initial_user_message: string;
+            /** Max Cost Usd */
+            max_cost_usd?: number | null;
+            /** Max Turns */
+            max_turns?: number | null;
+            /** Model */
+            model?: string | null;
+            /** Priority */
+            priority?: ("high" | "normal" | "low") | null;
+            /** System Prompt */
+            system_prompt?: string | null;
+            /** Template Name */
+            template_name?: string | null;
+            /** Template Version */
+            template_version?: number | null;
+        };
+        /**
+         * RunSummary
+         * @description API/CLI summary of an `AgentRun`.
+         */
+        RunSummary: {
+            /** Cache Read */
+            cache_read: number;
+            /** Cache Write */
+            cache_write: number;
+            /** Cost Usd */
+            cost_usd: number;
             /**
              * Created
              * Format: date-time
              */
             created: string;
-            /** Greeting */
-            greeting: string;
             /** Id */
             id: number;
-            /** Message */
-            message: string;
-            /** Name */
-            name: string;
+            /** Model */
+            model: string;
+            /** Outcome */
+            outcome: {
+                [key: string]: unknown;
+            } | null;
+            /** Parent Run Id */
+            parent_run_id: number | null;
+            /** Pending Llm Job Id */
+            pending_llm_job_id: number | null;
+            /** Pipeline Run Id */
+            pipeline_run_id: number | null;
+            /** Priority */
+            priority: string;
+            /** Resolved Model */
+            resolved_model: string | null;
+            /** Stage Name */
+            stage_name: string | null;
+            /** Status */
+            status: string;
+            /** Template Name */
+            template_name: string;
+            /** Template Version */
+            template_version: number;
+            /** Tokens In */
+            tokens_in: number;
+            /** Tokens Out */
+            tokens_out: number;
+            /** Turns */
+            turns: number;
+            /**
+             * Updated
+             * Format: date-time
+             */
+            updated: string;
         };
         /**
          * ServiceStatus
@@ -256,6 +446,129 @@ export interface components {
             url: string;
             /** Version */
             version: string | null;
+        };
+        /** StrataAgentSettings */
+        StrataAgentSettings: {
+            /** Default Model */
+            default_model: string;
+            /**
+             * Default Priority
+             * @enum {string}
+             */
+            default_priority: "high" | "normal" | "low";
+            /** Models Url */
+            models_url: string;
+        };
+        /** StrataAgentSystemInfo */
+        StrataAgentSystemInfo: {
+            /** Artifacts */
+            artifacts: number;
+            /** Commit */
+            commit: string | null;
+            /** Folders */
+            folders: components["schemas"]["Folder"][];
+            /** Home Bytes */
+            home_bytes: number;
+            /** Platform */
+            platform: string;
+            /** Python */
+            python: string;
+            /** Runs */
+            runs: number;
+            /** Services */
+            services: components["schemas"]["ServiceStatus"][];
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Templates */
+            templates: number;
+            /** Version */
+            version: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * TemplateIn
+         * @description Request body for saving a new template version.
+         */
+        TemplateIn: {
+            /** Criteria */
+            criteria?: string[];
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Max Cost Usd
+             * @default 5
+             */
+            max_cost_usd: number;
+            /**
+             * Max Turns
+             * @default 20
+             */
+            max_turns: number;
+            /** Model */
+            model?: string | null;
+            /** Name */
+            name: string;
+            /** Priority */
+            priority?: ("high" | "normal" | "low") | null;
+            /**
+             * System Prompt
+             * @default
+             */
+            system_prompt: string;
+        };
+        /**
+         * TemplateRecord
+         * @description A saved, versioned agent template.
+         */
+        TemplateRecord: {
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Description */
+            description: string;
+            /** Digest */
+            digest: string;
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            spec: components["schemas"]["TemplateSpec"];
+            /** Version */
+            version: number;
+        };
+        /**
+         * TemplateSpec
+         * @description Immutable spec stored inside an `AgentTemplate`.
+         */
+        TemplateSpec: {
+            budgets: components["schemas"]["RunBudgets"];
+            /** Criteria */
+            criteria: string[];
+            /**
+             * Model
+             * @default claude-haiku
+             */
+            model: string;
+            /**
+             * Priority
+             * @default normal
+             * @enum {string}
+             */
+            priority: "high" | "normal" | "low";
+            /**
+             * System Prompt
+             * @default
+             */
+            system_prompt: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -279,6 +592,68 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_artifact_api_artifacts__sha256__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sha256: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactRef"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_artifact_raw_api_artifacts__sha256__raw_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sha256: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_health_api_health_get: {
         parameters: {
             query?: never;
@@ -301,39 +676,7 @@ export interface operations {
             };
         };
     };
-    get_hello_api_hello_get: {
-        parameters: {
-            query?: {
-                name?: string;
-                greeting?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Greeting"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_messages_api_messages_get: {
+    get_runs_api_runs_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -348,12 +691,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Sent"][];
+                    "application/json": components["schemas"]["RunSummary"][];
                 };
             };
         };
     };
-    post_message_api_messages_post: {
+    post_run_api_runs_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -362,7 +705,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MessageIn"];
+                "application/json": components["schemas"]["RunCreateIn"];
             };
         };
         responses: {
@@ -372,7 +715,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Sent"];
+                    "application/json": components["schemas"]["RunSummary"];
                 };
             };
             /** @description Validation Error */
@@ -386,27 +729,7 @@ export interface operations {
             };
         };
     };
-    delete_messages_api_messages_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Cleared"];
-                };
-            };
-        };
-    };
-    get_messages_page_api_messages_page_get: {
+    get_runs_page_api_runs_page_get: {
         parameters: {
             query?: {
                 after?: number | null;
@@ -424,7 +747,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Page_Sent_"];
+                    "application/json": components["schemas"]["Page_RunSummary_"];
                 };
             };
             /** @description Validation Error */
@@ -438,12 +761,12 @@ export interface operations {
             };
         };
     };
-    delete_message_api_messages__message_id__delete: {
+    get_run_api_runs__run_id__get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                message_id: number;
+                run_id: number;
             };
             cookie?: never;
         };
@@ -455,7 +778,131 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Sent"];
+                    "application/json": components["schemas"]["RunSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_run_api_runs__run_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_events_api_runs__run_id__events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventRecord"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_run_step_api_runs__run_id__step_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_trace_api_runs__run_id__trace_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             /** @description Validation Error */
@@ -484,7 +931,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AppSettings"];
+                    "application/json": components["schemas"]["StrataAgentSettings"];
                 };
             };
         };
@@ -510,7 +957,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AppSettings"];
+                    "application/json": components["schemas"]["StrataAgentSettings"];
                 };
             };
             /** @description Validation Error */
@@ -539,7 +986,111 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PythonAppTemplateSystemInfo"];
+                    "application/json": components["schemas"]["StrataAgentSystemInfo"];
+                };
+            };
+        };
+    };
+    get_templates_api_templates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateRecord"][];
+                };
+            };
+        };
+    };
+    post_template_api_templates_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TemplateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_template_api_templates__template_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                template_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_worker_tick_api_worker_tick_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunSummary"][];
                 };
             };
         };

@@ -1,5 +1,11 @@
 # Progress log
 
+## 2026-11-29: M0 rename and M2 Keel Core (backend + strata-react UI)
+
+- Chose **Keel Core** over LangChain Deep Agents + LangGraph so `strata-agent` owns the turn-loop state machine in `strata-db`, supports native crash-durable parking on `strata-models` Claude Message Batch jobs (`waiting_llm` + `pending_llm_job_id`), stays strictly typed (`pyright strict` + `ty`), and fits hybrid deterministic-controller + bounded-VLM workloads like agentic vectorisation without fighting filesystem/shell harness defaults.
+- Implemented `models.py` (`templates`, `pipeline_runs`, `runs`, `run_events`, `artifacts`), `artifacts.py` (SHA-256 content-addressed store), `llm.py` (`StrataModelsClient` sync `/v1/chat/completions` + async `/api/jobs` + `CacheTracker`), `tools.py` (`ToolGroup` grants/overrides/offloading + frozen-criteria `Complete` gate), `engine.py` (resumable Turn Engine + `PatchToolCalls` + overflow stubbing + forked/isolated subagents), `pipelines.py` (deterministic + LLM stage wiring), `store.py`, FastAPI routes, CLI (`run`, `runs`, `trace`, `templates`), and `strata-react` screens (Runs, Run Detail with inline visual artifact previews, Templates, System, Settings).
+- No changes needed in `strata-python` or `strata-react` yet; every screen and route compiled cleanly onto `strata-python 0.2.7` and `strata-react 1.3.3`.
+
 ## 2026-11-23: strata-python 0.2.7, the last hand-written types go
 
 - The two gaps noted below were fixed in strata-python (#45, #46) and released as 0.2.7. `Page` and the other shared responses now list defaulted fields as required, so the Log screen's `?? null` went; `add_system` reads the `extra` callable's return annotation and names the merged model `PythonAppTemplateSystemInfo`, so `SystemStatus` comes from the schema. Mock pages now send `total: null`, as the server does, because the type requires it.

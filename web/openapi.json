@@ -1,39 +1,98 @@
 {
  "components": {
   "schemas": {
-   "AppSettings": {
+   "ArtifactRef": {
+    "description": "Metadata for one stored artifact (returned by tools, API routes and run events).",
     "properties": {
-     "greeting": {
-      "title": "Greeting",
+     "created": {
+      "format": "date-time",
+      "title": "Created",
       "type": "string"
      },
-     "style": {
-      "enum": [
-       "excited",
-       "calm"
-      ],
-      "title": "Style",
+     "kind": {
+      "title": "Kind",
       "type": "string"
-     }
-    },
-    "required": [
-     "greeting",
-     "style"
-    ],
-    "title": "AppSettings",
-    "type": "object"
-   },
-   "Cleared": {
-    "properties": {
-     "cleared": {
-      "title": "Cleared",
+     },
+     "media_type": {
+      "title": "Media Type",
+      "type": "string"
+     },
+     "meta": {
+      "additionalProperties": true,
+      "title": "Meta",
+      "type": "object"
+     },
+     "produced_by_run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Produced By Run Id"
+     },
+     "sha256": {
+      "title": "Sha256",
+      "type": "string"
+     },
+     "size_bytes": {
+      "title": "Size Bytes",
       "type": "integer"
      }
     },
     "required": [
-     "cleared"
+     "sha256",
+     "kind",
+     "media_type",
+     "size_bytes",
+     "produced_by_run_id",
+     "meta",
+     "created"
     ],
-    "title": "Cleared",
+    "title": "ArtifactRef",
+    "type": "object"
+   },
+   "EventRecord": {
+    "description": "One recorded `RunEvent`.",
+    "properties": {
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "payload": {
+      "additionalProperties": true,
+      "title": "Payload",
+      "type": "object"
+     },
+     "run_id": {
+      "title": "Run Id",
+      "type": "integer"
+     },
+     "seq": {
+      "title": "Seq",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "run_id",
+     "seq",
+     "kind",
+     "payload",
+     "created"
+    ],
+    "title": "EventRecord",
     "type": "object"
    },
    "Folder": {
@@ -84,30 +143,6 @@
     "title": "Folder",
     "type": "object"
    },
-   "Greeting": {
-    "description": "A formatted greeting.",
-    "properties": {
-     "greeting": {
-      "title": "Greeting",
-      "type": "string"
-     },
-     "message": {
-      "title": "Message",
-      "type": "string"
-     },
-     "name": {
-      "title": "Name",
-      "type": "string"
-     }
-    },
-    "required": [
-     "name",
-     "greeting",
-     "message"
-    ],
-    "title": "Greeting",
-    "type": "object"
-   },
    "HTTPValidationError": {
     "properties": {
      "detail": {
@@ -121,33 +156,11 @@
     "title": "HTTPValidationError",
     "type": "object"
    },
-   "MessageIn": {
-    "properties": {
-     "greeting": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Greeting"
-     },
-     "name": {
-      "default": "World",
-      "title": "Name",
-      "type": "string"
-     }
-    },
-    "title": "MessageIn",
-    "type": "object"
-   },
-   "Page_Sent_": {
+   "Page_RunSummary_": {
     "properties": {
      "items": {
       "items": {
-       "$ref": "#/components/schemas/Sent"
+       "$ref": "#/components/schemas/RunSummary"
       },
       "title": "Items",
       "type": "array"
@@ -180,13 +193,86 @@
      "next",
      "total"
     ],
-    "title": "Page[Sent]",
+    "title": "Page[RunSummary]",
     "type": "object"
    },
-   "PythonAppTemplateSystemInfo": {
-    "additionalProperties": true,
+   "RunBudgets": {
+    "description": "Hard bounds for a single run.",
     "properties": {
-     "commit": {
+     "max_cost_usd": {
+      "default": 5.0,
+      "title": "Max Cost Usd",
+      "type": "number"
+     },
+     "max_tokens_in": {
+      "default": 500000,
+      "title": "Max Tokens In",
+      "type": "integer"
+     },
+     "max_turns": {
+      "default": 20,
+      "title": "Max Turns",
+      "type": "integer"
+     },
+     "overflow_stub_floor": {
+      "default": 200,
+      "title": "Overflow Stub Floor",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "max_turns",
+     "max_tokens_in",
+     "max_cost_usd",
+     "overflow_stub_floor"
+    ],
+    "title": "RunBudgets",
+    "type": "object"
+   },
+   "RunCreateIn": {
+    "description": "Request body for queueing a new run (from a saved template or ad-hoc).",
+    "properties": {
+     "criteria": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Criteria"
+     },
+     "initial_user_message": {
+      "title": "Initial User Message",
+      "type": "string"
+     },
+     "max_cost_usd": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Cost Usd"
+     },
+     "max_turns": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Turns"
+     },
+     "model": {
       "anyOf": [
        {
         "type": "string"
@@ -195,95 +281,216 @@
         "type": "null"
        }
       ],
-      "title": "Commit"
+      "title": "Model"
      },
-     "folders": {
-      "items": {
-       "$ref": "#/components/schemas/Folder"
-      },
-      "title": "Folders",
-      "type": "array"
+     "priority": {
+      "anyOf": [
+       {
+        "enum": [
+         "high",
+         "normal",
+         "low"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Priority"
      },
-     "greetings": {
-      "title": "Greetings",
-      "type": "integer"
+     "system_prompt": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "System Prompt"
      },
-     "home_bytes": {
-      "title": "Home Bytes",
-      "type": "integer"
+     "template_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Template Name"
      },
-     "platform": {
-      "title": "Platform",
-      "type": "string"
-     },
-     "python": {
-      "title": "Python",
-      "type": "string"
-     },
-     "services": {
-      "items": {
-       "$ref": "#/components/schemas/ServiceStatus"
-      },
-      "title": "Services",
-      "type": "array"
-     },
-     "started_at": {
-      "format": "date-time",
-      "title": "Started At",
-      "type": "string"
-     },
-     "version": {
-      "title": "Version",
-      "type": "string"
+     "template_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Template Version"
      }
     },
     "required": [
-     "greetings",
-     "home_bytes",
-     "version",
-     "commit",
-     "python",
-     "platform",
-     "started_at",
-     "folders",
-     "services"
+     "initial_user_message"
     ],
-    "title": "PythonAppTemplateSystemInfo",
+    "title": "RunCreateIn",
     "type": "object"
    },
-   "Sent": {
-    "description": "A greeting that was sent and kept. Ids grow with time and are never reused.",
+   "RunSummary": {
+    "description": "API/CLI summary of an `AgentRun`.",
     "properties": {
+     "cache_read": {
+      "title": "Cache Read",
+      "type": "integer"
+     },
+     "cache_write": {
+      "title": "Cache Write",
+      "type": "integer"
+     },
+     "cost_usd": {
+      "title": "Cost Usd",
+      "type": "number"
+     },
      "created": {
       "format": "date-time",
       "title": "Created",
-      "type": "string"
-     },
-     "greeting": {
-      "title": "Greeting",
       "type": "string"
      },
      "id": {
       "title": "Id",
       "type": "integer"
      },
-     "message": {
-      "title": "Message",
+     "model": {
+      "title": "Model",
       "type": "string"
      },
-     "name": {
-      "title": "Name",
+     "outcome": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Outcome"
+     },
+     "parent_run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Parent Run Id"
+     },
+     "pending_llm_job_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pending Llm Job Id"
+     },
+     "pipeline_run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pipeline Run Id"
+     },
+     "priority": {
+      "title": "Priority",
+      "type": "string"
+     },
+     "resolved_model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resolved Model"
+     },
+     "stage_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stage Name"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "template_name": {
+      "title": "Template Name",
+      "type": "string"
+     },
+     "template_version": {
+      "title": "Template Version",
+      "type": "integer"
+     },
+     "tokens_in": {
+      "title": "Tokens In",
+      "type": "integer"
+     },
+     "tokens_out": {
+      "title": "Tokens Out",
+      "type": "integer"
+     },
+     "turns": {
+      "title": "Turns",
+      "type": "integer"
+     },
+     "updated": {
+      "format": "date-time",
+      "title": "Updated",
       "type": "string"
      }
     },
     "required": [
-     "name",
-     "greeting",
-     "message",
      "id",
-     "created"
+     "template_name",
+     "template_version",
+     "status",
+     "priority",
+     "model",
+     "resolved_model",
+     "pending_llm_job_id",
+     "parent_run_id",
+     "pipeline_run_id",
+     "stage_name",
+     "turns",
+     "tokens_in",
+     "tokens_out",
+     "cache_read",
+     "cache_write",
+     "cost_usd",
+     "outcome",
+     "created",
+     "updated"
     ],
-    "title": "Sent",
+    "title": "RunSummary",
     "type": "object"
    },
    "ServiceStatus": {
@@ -334,6 +541,268 @@
     "title": "ServiceStatus",
     "type": "object"
    },
+   "StrataAgentSettings": {
+    "properties": {
+     "default_model": {
+      "title": "Default Model",
+      "type": "string"
+     },
+     "default_priority": {
+      "enum": [
+       "high",
+       "normal",
+       "low"
+      ],
+      "title": "Default Priority",
+      "type": "string"
+     },
+     "models_url": {
+      "title": "Models Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "models_url",
+     "default_model",
+     "default_priority"
+    ],
+    "title": "StrataAgentSettings",
+    "type": "object"
+   },
+   "StrataAgentSystemInfo": {
+    "additionalProperties": true,
+    "properties": {
+     "artifacts": {
+      "title": "Artifacts",
+      "type": "integer"
+     },
+     "commit": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Commit"
+     },
+     "folders": {
+      "items": {
+       "$ref": "#/components/schemas/Folder"
+      },
+      "title": "Folders",
+      "type": "array"
+     },
+     "home_bytes": {
+      "title": "Home Bytes",
+      "type": "integer"
+     },
+     "platform": {
+      "title": "Platform",
+      "type": "string"
+     },
+     "python": {
+      "title": "Python",
+      "type": "string"
+     },
+     "runs": {
+      "title": "Runs",
+      "type": "integer"
+     },
+     "services": {
+      "items": {
+       "$ref": "#/components/schemas/ServiceStatus"
+      },
+      "title": "Services",
+      "type": "array"
+     },
+     "started_at": {
+      "format": "date-time",
+      "title": "Started At",
+      "type": "string"
+     },
+     "templates": {
+      "title": "Templates",
+      "type": "integer"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     }
+    },
+    "required": [
+     "runs",
+     "templates",
+     "artifacts",
+     "home_bytes",
+     "version",
+     "commit",
+     "python",
+     "platform",
+     "started_at",
+     "folders",
+     "services"
+    ],
+    "title": "StrataAgentSystemInfo",
+    "type": "object"
+   },
+   "TemplateIn": {
+    "description": "Request body for saving a new template version.",
+    "properties": {
+     "criteria": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Criteria",
+      "type": "array"
+     },
+     "description": {
+      "default": "",
+      "title": "Description",
+      "type": "string"
+     },
+     "max_cost_usd": {
+      "default": 5.0,
+      "title": "Max Cost Usd",
+      "type": "number"
+     },
+     "max_turns": {
+      "default": 20,
+      "title": "Max Turns",
+      "type": "integer"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "priority": {
+      "anyOf": [
+       {
+        "enum": [
+         "high",
+         "normal",
+         "low"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Priority"
+     },
+     "system_prompt": {
+      "default": "",
+      "title": "System Prompt",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "TemplateIn",
+    "type": "object"
+   },
+   "TemplateRecord": {
+    "description": "A saved, versioned agent template.",
+    "properties": {
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "description": {
+      "title": "Description",
+      "type": "string"
+     },
+     "digest": {
+      "title": "Digest",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "spec": {
+      "$ref": "#/components/schemas/TemplateSpec"
+     },
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "version",
+     "description",
+     "spec",
+     "digest",
+     "created"
+    ],
+    "title": "TemplateRecord",
+    "type": "object"
+   },
+   "TemplateSpec": {
+    "description": "Immutable spec stored inside an `AgentTemplate`.",
+    "properties": {
+     "budgets": {
+      "$ref": "#/components/schemas/RunBudgets"
+     },
+     "criteria": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Criteria",
+      "type": "array"
+     },
+     "model": {
+      "default": "claude-haiku",
+      "title": "Model",
+      "type": "string"
+     },
+     "priority": {
+      "default": "normal",
+      "enum": [
+       "high",
+       "normal",
+       "low"
+      ],
+      "title": "Priority",
+      "type": "string"
+     },
+     "system_prompt": {
+      "default": "",
+      "title": "System Prompt",
+      "type": "string"
+     }
+    },
+    "required": [
+     "system_prompt",
+     "model",
+     "priority",
+     "budgets",
+     "criteria"
+    ],
+    "title": "TemplateSpec",
+    "type": "object"
+   },
    "ValidationError": {
     "properties": {
      "ctx": {
@@ -377,11 +846,87 @@
   }
  },
  "info": {
-  "title": "python-app-template",
+  "title": "strata-agent",
   "version": "0.1.0"
  },
  "openapi": "3.1.0",
  "paths": {
+  "/api/artifacts/{sha256}": {
+   "get": {
+    "operationId": "get_artifact_api_artifacts__sha256__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "sha256",
+      "required": true,
+      "schema": {
+       "title": "Sha256",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ArtifactRef"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Artifact"
+   }
+  },
+  "/api/artifacts/{sha256}/raw": {
+   "get": {
+    "operationId": "get_artifact_raw_api_artifacts__sha256__raw_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "sha256",
+      "required": true,
+      "schema": {
+       "title": "Sha256",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Artifact Raw"
+   }
+  },
   "/api/health": {
    "get": {
     "operationId": "get_health_api_health_get",
@@ -402,90 +947,18 @@
     "summary": "Get Health"
    }
   },
-  "/api/hello": {
+  "/api/runs": {
    "get": {
-    "operationId": "get_hello_api_hello_get",
-    "parameters": [
-     {
-      "in": "query",
-      "name": "name",
-      "required": false,
-      "schema": {
-       "default": "World",
-       "title": "Name",
-       "type": "string"
-      }
-     },
-     {
-      "in": "query",
-      "name": "greeting",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Greeting"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/Greeting"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Get Hello"
-   }
-  },
-  "/api/messages": {
-   "delete": {
-    "operationId": "delete_messages_api_messages_delete",
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/Cleared"
-        }
-       }
-      },
-      "description": "Successful Response"
-     }
-    },
-    "summary": "Delete Messages"
-   },
-   "get": {
-    "operationId": "get_messages_api_messages_get",
+    "operationId": "get_runs_api_runs_get",
     "responses": {
      "200": {
       "content": {
        "application/json": {
         "schema": {
          "items": {
-          "$ref": "#/components/schemas/Sent"
+          "$ref": "#/components/schemas/RunSummary"
          },
-         "title": "Response Get Messages Api Messages Get",
+         "title": "Response Get Runs Api Runs Get",
          "type": "array"
         }
        }
@@ -493,15 +966,15 @@
       "description": "Successful Response"
      }
     },
-    "summary": "Get Messages"
+    "summary": "Get Runs"
    },
    "post": {
-    "operationId": "post_message_api_messages_post",
+    "operationId": "post_run_api_runs_post",
     "requestBody": {
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/MessageIn"
+        "$ref": "#/components/schemas/RunCreateIn"
        }
       }
      },
@@ -512,7 +985,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Sent"
+         "$ref": "#/components/schemas/RunSummary"
         }
        }
       },
@@ -529,12 +1002,12 @@
       "description": "Validation Error"
      }
     },
-    "summary": "Post Message"
+    "summary": "Post Run"
    }
   },
-  "/api/messages/page": {
+  "/api/runs/page": {
    "get": {
-    "operationId": "get_messages_page_api_messages_page_get",
+    "operationId": "get_runs_page_api_runs_page_get",
     "parameters": [
      {
       "in": "query",
@@ -570,7 +1043,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Page_Sent_"
+         "$ref": "#/components/schemas/Page_RunSummary_"
         }
        }
       },
@@ -587,19 +1060,19 @@
       "description": "Validation Error"
      }
     },
-    "summary": "Get Messages Page"
+    "summary": "Get Runs Page"
    }
   },
-  "/api/messages/{message_id}": {
+  "/api/runs/{run_id}": {
    "delete": {
-    "operationId": "delete_message_api_messages__message_id__delete",
+    "operationId": "delete_run_api_runs__run_id__delete",
     "parameters": [
      {
       "in": "path",
-      "name": "message_id",
+      "name": "run_id",
       "required": true,
       "schema": {
-       "title": "Message Id",
+       "title": "Run Id",
        "type": "integer"
       }
      }
@@ -609,7 +1082,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Sent"
+         "$ref": "#/components/schemas/RunSummary"
         }
        }
       },
@@ -626,7 +1099,165 @@
       "description": "Validation Error"
      }
     },
-    "summary": "Delete Message"
+    "summary": "Delete Run"
+   },
+   "get": {
+    "operationId": "get_run_api_runs__run_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "title": "Run Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RunSummary"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Run"
+   }
+  },
+  "/api/runs/{run_id}/events": {
+   "get": {
+    "operationId": "get_run_events_api_runs__run_id__events_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "title": "Run Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/EventRecord"
+         },
+         "title": "Response Get Run Events Api Runs  Run Id  Events Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Run Events"
+   }
+  },
+  "/api/runs/{run_id}/step": {
+   "post": {
+    "operationId": "post_run_step_api_runs__run_id__step_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "title": "Run Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RunSummary"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Run Step"
+   }
+  },
+  "/api/runs/{run_id}/trace": {
+   "get": {
+    "operationId": "get_run_trace_api_runs__run_id__trace_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "title": "Run Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "text/plain": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Run Trace"
    }
   },
   "/api/settings": {
@@ -637,7 +1268,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/AppSettings"
+         "$ref": "#/components/schemas/StrataAgentSettings"
         }
        }
       },
@@ -686,7 +1317,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/AppSettings"
+         "$ref": "#/components/schemas/StrataAgentSettings"
         }
        }
       },
@@ -714,7 +1345,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/PythonAppTemplateSystemInfo"
+         "$ref": "#/components/schemas/StrataAgentSystemInfo"
         }
        }
       },
@@ -722,6 +1353,125 @@
      }
     },
     "summary": "Get System"
+   }
+  },
+  "/api/templates": {
+   "get": {
+    "operationId": "get_templates_api_templates_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/TemplateRecord"
+         },
+         "title": "Response Get Templates Api Templates Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Templates"
+   },
+   "post": {
+    "operationId": "post_template_api_templates_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TemplateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TemplateRecord"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Template"
+   }
+  },
+  "/api/templates/{template_id}": {
+   "delete": {
+    "operationId": "delete_template_api_templates__template_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "template_id",
+      "required": true,
+      "schema": {
+       "title": "Template Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TemplateRecord"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Template"
+   }
+  },
+  "/api/worker/tick": {
+   "post": {
+    "operationId": "post_worker_tick_api_worker_tick_post",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/RunSummary"
+         },
+         "title": "Response Post Worker Tick Api Worker Tick Post",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Post Worker Tick"
    }
   }
  }

@@ -1,0 +1,347 @@
+import json
+from collections import deque
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy.orm import Session
+
+from strataagent import artifacts, engine, llm
+from strataagent.models import AgentRun
+from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
+
+
+class FakeLlm:
+    """In-memory LlmClient double supporting sync responses, exceptions, and async batch jobs."""
+
+    def __init__(self, responses: list[llm.LlmResponse | Exception] | None = None) -> None:
+        self.responses: deque[llm.LlmResponse | Exception] = deque(responses or [])
+        self.requests: list[llm.LlmRequest] = []
+        self.jobs: dict[int, llm.LlmResponse | Exception | None] = {}
+        self._next_job = 100
+
+    def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+        self.requests.append(req)
+        item = self.responses.popleft()
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def submit_async(self, req: llm.LlmRequest) -> int:
+        self.requests.append(req)
+        jid = self._next_job
+        self._next_job += 1
+        self.jobs[jid] = None
+        return jid
+
+    def finish_job(self, job_id: int, outcome: llm.LlmResponse | Exception) -> None:
+        self.jobs[job_id] = outcome
+
+    def poll_async(self, job_id: int) -> llm.LlmResponse | None:
+        val = self.jobs[job_id]
+        if isinstance(val, Exception):
+            raise val
+        return val
+
+
+def test_sync_run_with_multimodal_tool_and_trace_export(db_session: Session, tmp_path: Path):
+    def inspect_handler(ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        ref = artifacts.store_bytes(
+            ctx.session,
+            b"PNGDATA",
+            kind="image",
+            media_type="image/png",
+            produced_by_run_id=ctx.run_id,
+            root=ctx.artifact_root,
+        )
+        return ToolResult(text="crop ready", artifacts=[ref], image_refs=[ref.sha256])
+
+    tools = ToolGroup(
+        [
+            ToolSpec(
+                name="inspect",
+                description="Inspect region",
+                parameters={"type": "object", "properties": {}},
+                handler=inspect_handler,
+            ),
+            make_complete_tool(),
+        ]
+    )
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(
+                text="inspecting",
+                resolved_model="claude-haiku-4-5-20251001",
+                tool_calls=[llm.LlmToolCall(id="c1", name="inspect", arguments={})],
+                usage=llm.LlmUsage(tokens_in=5000, tokens_out=40, cache_write=5000, cost_usd=0.005),
+            ),
+            llm.LlmResponse(
+                text="finishing",
+                resolved_model="claude-haiku-4-5-20251001",
+                tool_calls=[
+                    llm.LlmToolCall(id="c2", name="Complete", arguments={"status": "done", "summary": "All good"})
+                ],
+                usage=llm.LlmUsage(tokens_in=6000, tokens_out=30, cache_read=1000, cache_write=5000, cost_usd=0.006),
+            ),
+        ]
+    )
+
+    src_img = artifacts.store_bytes(db_session, b"SRC", kind="image", media_type="image/png", root=tmp_path)
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            system_prompt="Be concise.",
+            model="claude-haiku",
+            priority="high",
+            initial_user_message="Vectorise plate 1",
+            initial_image_refs=[src_img.sha256],
+        ),
+    )
+    finished = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    summary = engine.summarize_run(finished)
+    assert summary.status == "done"
+    assert summary.turns == 2
+    assert summary.resolved_model == "claude-haiku-4-5-20251001"
+    assert summary.outcome == {"status": "done", "summary": "All good"}
+    assert summary.cost_usd == pytest.approx(0.011)
+
+    # First request carried initial image; second request carried tool's attached vision artifact.
+    assert isinstance(fake.requests[0].messages[0]["content"], list)
+    assert any(isinstance(m["content"], list) for m in fake.requests[1].messages[1:])
+
+    # Cache collapse was recorded on turn 2 (5000 -> 1000 cache_read).
+    events = engine.list_events(db_session, run.id)
+    assert any(e.kind == "cache_collapse" for e in events)
+    trace = engine.export_trace_jsonl(db_session, run.id)
+    assert len(trace.strip().splitlines()) == len(events)
+
+
+def test_batch_wave_parks_and_resumes_across_runs(db_session: Session, tmp_path: Path):
+    tools = ToolGroup([make_complete_tool()])
+    fake = FakeLlm()
+
+    r1 = engine.create_run(
+        db_session, engine.RunSpec(model="claude-haiku", priority="normal", initial_user_message="img 1")
+    )
+    r2 = engine.create_run(
+        db_session, engine.RunSpec(model="claude-haiku", priority="low", initial_user_message="img 2")
+    )
+
+    # Both runs submit async jobs to strata-models and park cleanly.
+    r1 = engine.drive_run(db_session, r1.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    r2 = engine.drive_run(db_session, r2.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    assert (r1.status, r2.status) == ("waiting_llm", "waiting_llm")
+    assert r1.pending_llm_job_id == 100
+    assert r2.pending_llm_job_id == 101
+
+    # Polling while still running leaves both parked.
+    resumed = engine.resume_waiting_runs(
+        db_session, llm_client=fake, tools_for_run=lambda _r: tools, artifact_root=tmp_path
+    )
+    assert [r.status for r in resumed] == ["waiting_llm", "waiting_llm"]
+
+    # Finish both jobs in the same batch wave.
+    fake.finish_job(
+        100,
+        llm.LlmResponse(
+            tool_calls=[llm.LlmToolCall(id="t1", name="Complete", arguments={"status": "done", "summary": "img 1 ok"})],
+            batch_id="msgbatch_wave1",
+        ),
+    )
+    fake.finish_job(101, llm.LlmError("over budget"))
+    resumed2 = engine.resume_waiting_runs(
+        db_session, llm_client=fake, tools_for_run=lambda _r: tools, artifact_root=tmp_path
+    )
+    assert [r.status for r in resumed2] == ["done", "failed"]
+
+
+def test_context_overflow_stubs_trailing_tool_batch_and_retries(db_session: Session, tmp_path: Path):
+    big_tool = ToolSpec(
+        name="read_big",
+        description="Read data",
+        parameters={"type": "object", "properties": {}},
+        handler=lambda _c, _a: ToolResult(text="A" * 500),
+    )
+    tools = ToolGroup([big_tool, make_complete_tool()], max_result_chars=10_000)
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="c1", name="read_big", arguments={})]),
+            llm.ContextOverflowError("prompt is too long"),
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(id="c2", name="Complete", arguments={"status": "done", "summary": "recovered"})
+                ]
+            ),
+        ]
+    )
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            model="claude-haiku",
+            priority="high",
+            initial_user_message="go",
+            budgets=engine.RunBudgets(overflow_stub_floor=100),
+        ),
+    )
+    finished = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    assert finished.status == "done"
+    # Retry request had the trailing tool result replaced by an <artifact> stub.
+    retry_tool_msg = next(m for m in fake.requests[2].messages if m.get("role") == "tool")
+    assert retry_tool_msg["content"].startswith("<artifact sha256=")
+    assert any(e.kind == "context_overflow" for e in engine.list_events(db_session, run.id))
+
+
+def test_patch_dangling_tool_calls_budget_steer_and_subagents(db_session: Session, tmp_path: Path):
+    tools = ToolGroup([make_complete_tool()])
+    # Run with a dangling tool call in persisted state (simulating crash mid-tool-execution).
+    dangling_messages = [
+        {"role": "user", "content": "start"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"id": "lost_1", "type": "function", "function": {"name": "x", "arguments": "{}"}}],
+        },
+    ]
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            system_prompt="SYS",
+            model="claude-haiku",
+            priority="high",
+            budgets=engine.RunBudgets(max_turns=1),
+        ),
+        initial_messages=dangling_messages,
+    )
+    fake = FakeLlm(
+        [
+            # Turn 1: model responds without calling an ending tool -> harness nudges; then turn budget hits 1 -> final steer.
+            llm.LlmResponse(text="thinking without tool"),
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="end1", name="Complete", arguments={"status": "blocked", "summary": "ran out of turns"}
+                    )
+                ]
+            ),
+        ]
+    )
+    finished = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    assert finished.status == "blocked"
+    # Dangling tool call was patched before the first LLM request.
+    assert any(m.get("role") == "tool" and m.get("tool_call_id") == "lost_1" for m in fake.requests[0].messages)
+
+    # Forked subagent inherits parent's exact system_prompt and history; isolated does not.
+    forked = engine.spawn_subagent(db_session, run.id, "check detail", mode="fork")
+    isolated = engine.spawn_subagent(db_session, run.id, "fresh check", mode="isolated")
+    assert forked.parent_run_id == run.id
+    assert isolated.parent_run_id == run.id
+    fork_spec = engine.RunSpec.model_validate_json(forked.spec_json)
+    assert fork_spec.system_prompt == "SYS"
+    assert len(json.loads(forked.state_json)["messages"]) > len(json.loads(isolated.state_json)["messages"])
+
+    with pytest.raises(KeyError, match="no run 999"):
+        engine.step_run(db_session, 999, llm_client=fake, tools=tools)
+    with pytest.raises(KeyError, match="no run 999"):
+        engine.list_events(db_session, 999)
+    with pytest.raises(KeyError, match="no run 999"):
+        engine.spawn_subagent(db_session, 999, "x")
+
+
+def test_plain_text_completion_without_ending_tools_and_error_paths(db_session: Session, tmp_path: Path):
+    # No ending tools -> plain assistant message completes the run.
+    empty_tools = ToolGroup([])
+    run = engine.create_run(db_session, engine.RunSpec(model="m", priority="high", initial_user_message="hi"))
+    done = engine.drive_run(
+        db_session,
+        run.id,
+        llm_client=FakeLlm([llm.LlmResponse(text="answer")]),
+        tools=empty_tools,
+        artifact_root=tmp_path,
+    )
+    assert done.status == "done"
+    assert json.loads(done.outcome_json or "{}")["summary"] == "answer"
+    # Stepping a terminal run is a no-op.
+    assert engine.step_run(db_session, done.id, llm_client=FakeLlm(), tools=empty_tools).status == "done"
+
+    # Sync LLM error fails cleanly.
+    r_err = engine.create_run(db_session, engine.RunSpec(model="m", priority="high", initial_user_message="hi"))
+    failed = engine.drive_run(db_session, r_err.id, llm_client=FakeLlm([llm.LlmError("down")]), tools=empty_tools)
+    assert failed.status == "failed"
+
+    # Async submit error fails cleanly.
+    class FailingSubmit(FakeLlm):
+        def submit_async(self, req: llm.LlmRequest) -> int:
+            raise llm.LlmError("queue full")
+
+    r_sub = engine.create_run(db_session, engine.RunSpec(model="m", priority="normal", initial_user_message="hi"))
+    assert engine.drive_run(db_session, r_sub.id, llm_client=FailingSubmit(), tools=empty_tools).status == "failed"
+
+    # Async overflow triggers overflow handling on poll.
+    r_ov = engine.create_run(db_session, engine.RunSpec(model="m", priority="normal", initial_user_message="hi"))
+    fake_ov = FakeLlm()
+    r_ov = engine.step_run(db_session, r_ov.id, llm_client=fake_ov, tools=empty_tools, artifact_root=tmp_path)
+    assert r_ov.pending_llm_job_id is not None
+    fake_ov.finish_job(r_ov.pending_llm_job_id, llm.ContextOverflowError("too long"))
+    r_ov = engine.step_run(db_session, r_ov.id, llm_client=fake_ov, tools=empty_tools, artifact_root=tmp_path)
+    assert r_ov.status == "running"
+
+    # Hard cost budget with no ending tools fails immediately.
+    r_cost = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            model="m", priority="high", initial_user_message="hi", budgets=engine.RunBudgets(max_cost_usd=0.0)
+        ),
+    )
+    assert engine.step_run(db_session, r_cost.id, llm_client=FakeLlm(), tools=empty_tools).status == "failed"
+
+    # Double overflow fails cleanly.
+    r_ov2 = engine.create_run(db_session, engine.RunSpec(model="m", priority="high", initial_user_message="hi"))
+    fake_ov2 = FakeLlm([llm.ContextOverflowError("too long"), llm.ContextOverflowError("still too long")])
+    assert (
+        engine.drive_run(db_session, r_ov2.id, llm_client=fake_ov2, tools=empty_tools, artifact_root=tmp_path).status
+        == "failed"
+    )
+
+    # Token budget check branch.
+    row = db_session.get(AgentRun, r_ov2.id)
+    assert row is not None
+    row.tokens_in = 1_000_000
+    assert engine._budget_reason(row, engine.RunBudgets(max_tokens_in=500)) is not None
+
+
+def test_double_overflow_after_stubbing_persists_recovery_state(db_session: Session, tmp_path: Path):
+    big_tool = ToolSpec(
+        name="read_big",
+        description="Read data",
+        parameters={"type": "object", "properties": {}},
+        handler=lambda _c, _a: ToolResult(text="B" * 500),
+    )
+    tools = ToolGroup([big_tool, make_complete_tool()], max_result_chars=10_000)
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="c1", name="read_big", arguments={})]),
+            # Attempt 1 overflows -> stubs trailing tool result; Attempt 2 overflows -> arms final_turn_steered and persists.
+            llm.ContextOverflowError("too long 1"),
+            llm.ContextOverflowError("too long 2"),
+            # Next step sees final_turn_steered=True persisted and ends cleanly without replaying unstubbed history.
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="c2", name="Complete", arguments={"status": "blocked", "summary": "context full"}
+                    )
+                ]
+            ),
+        ]
+    )
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            model="claude-haiku",
+            priority="high",
+            initial_user_message="go",
+            budgets=engine.RunBudgets(overflow_stub_floor=100),
+        ),
+    )
+    finished = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    assert finished.status == "blocked"
+    assert len(fake.requests) == 4

@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from app import system
+from strataagent import system
 
 
 def test_folder_bytes_sums_nested_files_and_skips_ones_that_vanish(tmp_path, monkeypatch: pytest.MonkeyPatch):

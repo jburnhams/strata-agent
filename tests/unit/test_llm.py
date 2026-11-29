@@ -1,0 +1,131 @@
+import pytest
+from strata_python.http_server import ScriptedServer
+
+from strataagent import llm
+
+
+def test_cache_tracker_flags_unexpected_drop_and_ignores_small_fluctuations():
+    t = llm.CacheTracker(min_drop_ratio=0.05, min_missed_tokens=2000)
+    assert t.observe(llm.LlmUsage(tokens_in=10_000, cache_write=10_000)) is None
+    assert t.established_tokens == 10_000
+    # Tiny drop under threshold: no collapse.
+    assert t.observe(llm.LlmUsage(tokens_in=10_000, cache_read=9_800)) is None
+    # Sharp drop: collapse reported.
+    c = t.observe(llm.LlmUsage(tokens_in=12_000, cache_read=2_000, cache_write=10_000))
+    assert c is not None
+    assert (c.established_tokens, c.cache_read_tokens, c.missed_tokens) == (10_000, 2_000, 8_000)
+    assert t.established_tokens == 12_000
+
+
+def test_encode_image_block():
+    blk = llm.encode_image_block("image/png", b"hi")
+    assert blk == {"type": "image_url", "image_url": {"url": "data:image/png;base64,aGk="}}
+
+
+def test_strata_models_client_sync_and_async_over_real_http(http_server: ScriptedServer):
+    http_server.route(
+        "POST",
+        "/v1/chat/completions",
+        {
+            "model": "claude-haiku-4-5-20251001",
+            "choices": [
+                {
+                    "finish_reason": "tool_calls",
+                    "message": {
+                        "content": "thinking",
+                        "tool_calls": [
+                            {
+                                "id": "tc_1",
+                                "type": "function",
+                                "function": {"name": "inspect", "arguments": '{"id": "r1"}'},
+                            }
+                        ],
+                    },
+                }
+            ],
+            "usage": {
+                "prompt_tokens": 500,
+                "completion_tokens": 50,
+                "cache_read_input_tokens": 400,
+                "cache_creation_input_tokens": 100,
+                "cost_usd": 0.002,
+            },
+        },
+        once=True,
+    )
+    http_server.route(
+        "POST",
+        "/v1/chat/completions",
+        {"detail": "prompt is too long: maximum context length exceeded"},
+        status=400,
+        once=True,
+    )
+    http_server.route("POST", "/v1/chat/completions", {"detail": "server failed"}, status=500, once=True)
+
+    http_server.route("POST", "/api/jobs/bulk", {"ids": [42]}, once=True)
+    http_server.route("GET", "/api/jobs/42", {"id": 42, "status": "running"}, once=True)
+    http_server.route(
+        "GET",
+        "/api/jobs/42",
+        {
+            "id": 42,
+            "status": "done",
+            "result": {
+                "text": "done in batch",
+                "resolved_model": "claude-haiku-4-5-20251001",
+                "batch_id": "msgbatch_1",
+                "usage": {"tokens_in": 100, "tokens_out": 20, "cost_usd": 0.0005},
+            },
+        },
+        once=True,
+    )
+    http_server.route("GET", "/api/jobs/43", {"id": 43, "status": "failed", "error": "context window too long"})
+    http_server.route("GET", "/api/jobs/44", {"id": 44, "status": "done", "result": "bad"})
+    http_server.route("GET", "/api/jobs/45", {"id": 45, "status": "failed", "error": "over budget"})
+
+    client = llm.StrataModelsClient(http_server.url)
+
+    resp = client.complete(
+        llm.LlmRequest(
+            model="claude-haiku",
+            priority="high",
+            system="You are helpful.",
+            messages=[{"role": "user", "content": "hi"}],
+            tools=[{"type": "function", "function": {"name": "inspect", "parameters": {}}}],
+            tool_choice="auto",
+            max_tokens=256,
+            run_id=7,
+        )
+    )
+    assert resp.resolved_model == "claude-haiku-4-5-20251001"
+    assert resp.text == "thinking"
+    assert len(resp.tool_calls) == 1
+    assert resp.tool_calls[0].arguments == {"id": "r1"}
+    assert (resp.usage.tokens_in, resp.usage.cache_read, resp.usage.cost_usd) == (500, 400, 0.002)
+    hdrs = {k.lower(): v for k, v in http_server.requests[0].headers.items()}
+    assert hdrs["x-strata-run-id"] == "7"
+
+    with pytest.raises(llm.ContextOverflowError):
+        client.complete(llm.LlmRequest(model="overflow"))
+    with pytest.raises(llm.LlmError, match="500"):
+        client.complete(llm.LlmRequest(model="boom"))
+
+    # Async batch job lifecycle: queued -> running -> done
+    jid = client.submit_async(llm.LlmRequest(model="ok-batch", priority="normal"))
+    assert jid == 42
+    assert client.poll_async(42) is None
+    batch_resp = client.poll_async(42)
+    assert batch_resp is not None
+    assert (batch_resp.text, batch_resp.batch_id) == ("done in batch", "msgbatch_1")
+
+    with pytest.raises(llm.ContextOverflowError):
+        client.poll_async(43)
+    with pytest.raises(llm.LlmError, match="without a dict result"):
+        client.poll_async(44)
+    with pytest.raises(llm.LlmError, match="over budget"):
+        client.poll_async(45)
+
+    # Unreachable server raises LlmError
+    bad_client = llm.StrataModelsClient("http://127.0.0.1:1")
+    with pytest.raises(llm.LlmError, match="not reachable"):
+        bad_client.complete(llm.LlmRequest(model="x"))
