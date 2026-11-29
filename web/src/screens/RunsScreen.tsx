@@ -28,7 +28,7 @@ export function describeRuns(runs: RunSummary[]): string {
   if (runs.length === 0) return 'No runs recorded yet. Queue the first one below.'
   const waiting = runs.filter(r => r.status === 'waiting_llm').length
   const totalCost = runs.reduce((acc, r) => acc + r.cost_usd, 0)
-  return `${format.count(runs.length, 'run')}, ${waiting} parked on strata-models batches, $${totalCost.toFixed(4)} total spend.`
+  return `${format.count(runs.length, 'run')}, ${waiting} parked on strata-models batches, ${format.currency(totalCost, { decimals: 4 })} total spend.`
 }
 
 export function RunsScreen() {
@@ -100,7 +100,7 @@ export function RunsScreen() {
     { key: 'model', header: 'Model', value: r => r.model, cell: r => <span className="font-mono">{r.model}</span> },
     { key: 'priority', header: 'Priority', value: r => r.priority },
     { key: 'turns', header: 'Turns', value: r => r.turns, numeric: true, cell: r => format.integer(r.turns) },
-    { key: 'cost', header: 'Cost', value: r => r.cost_usd, numeric: true, cell: r => `$${r.cost_usd.toFixed(4)}` },
+    { key: 'cost', header: 'Cost', value: r => r.cost_usd, numeric: true, cell: r => format.currency(r.cost_usd, { decimals: 4 }) },
     { key: 'created', header: 'Created', value: r => r.created, cell: r => format.dateTime(r.created) },
     {
       key: 'actions',
@@ -126,7 +126,7 @@ export function RunsScreen() {
         <MetricStrip label="Run summary">
           <Metric label="Runs" value={format.integer(visible.length)} />
           <Metric label="Parked on batch" value={format.integer(waitingCount)} />
-          <Metric label="Total spend" value={`$${totalCost.toFixed(4)}`} />
+          <Metric label="Total spend" value={format.currency(totalCost, { decimals: 4 })} />
         </MetricStrip>
       )}
 

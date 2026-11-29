@@ -1,18 +1,16 @@
 """LLM seam to `strata-models` and prompt-cache collapse detection.
 
-Two transport modes share one OpenAI-style chat payload:
-- `priority="high"`: synchronous `POST /v1/chat/completions` on `strata-models` (immediate answer).
-- `priority="normal" | "low"`: asynchronous `POST /api/jobs` (role `chat`) + `GET /api/jobs/{id}`, so
-  `strata-models`' existing `Batcher` sweeps waves of pending turns into Claude Message Batches at half price."""
+Delegates HTTP transport, OpenAI chat payloads, and batch job submission/polling to `strata_python.clients.models`:
+- `priority="high"`: synchronous `POST /v1/chat/completions` (`clients.models.chat`).
+- `priority="normal" | "low"`: asynchronous `POST /api/jobs/bulk` on role `chat` (`clients.models.chat_submit`) +
+  non-blocking `GET /api/jobs/{id}?wait=0` (`clients.models.poll`)."""
 
-import base64
-import json
-import urllib.error
-import urllib.request
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol, cast
+from typing import Any, Literal, Protocol
 
 from pydantic import Field
+from strata_python.clients import models as sm
+from strata_python.clients.models import encode_image_block as encode_image_block
 from strata_python.contracts import ApiModel
 
 Priority = Literal["high", "normal", "low"]
@@ -127,127 +125,83 @@ class CacheTracker:
         return collapse
 
 
-def encode_image_block(media_type: str, data: bytes) -> dict[str, Any]:
-    """Build an OpenAI-compatible `image_url` content block from raw bytes."""
-    b64 = base64.b64encode(data).decode("ascii")
-    return {"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{b64}"}}
-
-
-def _openai_payload(req: LlmRequest) -> dict[str, Any]:
-    msgs: list[dict[str, Any]] = []
-    if req.system:
-        msgs.append({"role": "system", "content": req.system})
-    msgs.extend(req.messages)
-    body: dict[str, Any] = {"model": req.model, "messages": msgs}
-    if req.tools:
-        body["tools"] = req.tools
-    if req.tool_choice is not None:
-        body["tool_choice"] = req.tool_choice
-    if req.max_tokens is not None:
-        body["max_tokens"] = req.max_tokens
-    return body
-
-
-def _parse_openai_response(data: dict[str, Any]) -> LlmResponse:
-    """Parse either an OpenAI `/v1/chat/completions` body or a `strata-models` chat job result."""
-    raw_choices = data.get("choices")
-    if isinstance(raw_choices, list) and raw_choices:
-        choice = cast(dict[str, Any], raw_choices[0])
-        msg = cast(dict[str, Any], choice.get("message") or {})
-        text = str(msg.get("content") or "")
-        raw_calls = cast(list[dict[str, Any]], msg.get("tool_calls") or [])
-        calls: list[LlmToolCall] = []
-        for idx, tc in enumerate(raw_calls):
-            fn = cast(dict[str, Any], tc.get("function") or {})
-            raw_args: Any = fn.get("arguments", "{}")
-            args: dict[str, Any] = (
-                json.loads(raw_args) if isinstance(raw_args, str) else dict(cast(dict[str, Any], raw_args))
-            )
-            calls.append(
-                LlmToolCall(id=str(tc.get("id") or f"call_{idx}"), name=str(fn.get("name") or ""), arguments=args)
-            )
-        raw_usage = cast(dict[str, Any], data.get("usage") or {})
-        prompt_details = cast(dict[str, Any], raw_usage.get("prompt_tokens_details") or {})
-        usage = LlmUsage(
-            tokens_in=int(raw_usage.get("prompt_tokens", raw_usage.get("tokens_in", 0)) or 0),
-            tokens_out=int(raw_usage.get("completion_tokens", raw_usage.get("tokens_out", 0)) or 0),
-            cache_read=int(raw_usage.get("cache_read_input_tokens", prompt_details.get("cached_tokens", 0)) or 0),
-            cache_write=int(raw_usage.get("cache_creation_input_tokens", 0) or 0),
-            cost_usd=float(raw_usage.get("cost_usd", 0.0) or 0.0),
-        )
-        return LlmResponse(
-            text=text,
-            tool_calls=calls,
-            stop_reason=str(choice.get("finish_reason") or "stop"),
-            resolved_model=str(data.get("model") or ""),
-            usage=usage,
-            batch_id=data.get("batch"),
-        )
-    # Direct normalised result shape (e.g. from strata-models chat job result).
-    return LlmResponse.model_validate(data)
-
-
-def _is_overflow(status: int, detail: str) -> bool:
+def _is_overflow(detail: str) -> bool:
     low = detail.lower()
-    return status == 400 and ("context" in low or "too long" in low or "maximum context length" in low)
+    return "context" in low or "too long" in low or "maximum context length" in low
+
+
+def _from_chat_answer(ans: sm.ChatAnswer) -> LlmResponse:
+    return LlmResponse(
+        text=ans.text,
+        tool_calls=[LlmToolCall(id=tc.id, name=tc.name, arguments=tc.arguments) for tc in ans.tool_calls],
+        stop_reason=ans.stop_reason,
+        resolved_model=ans.model or "",
+        usage=LlmUsage(
+            tokens_in=ans.usage.tokens_in,
+            tokens_out=ans.usage.tokens_out,
+            cache_read=ans.usage.cache_read,
+            cache_write=ans.usage.cache_write,
+            cost_usd=ans.usage.cost_usd,
+        ),
+        batch_id=ans.batch_id,
+    )
 
 
 class StrataModelsClient:
-    """Stdlib HTTP client talking to a local `strata-models` service."""
+    """Thin adapter from `LlmClient` onto `strata_python.clients.models`."""
 
     def __init__(self, base_url: str = "http://127.0.0.1:8366", *, timeout: float = 300.0) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
 
-    def _request_json(
-        self, method: str, path: str, body: dict[str, Any] | None = None, headers: dict[str, str] | None = None
-    ) -> dict[str, Any]:
-        hdrs = {"Content-Type": "application/json", **(headers or {})}
-        data = None if body is None else json.dumps(body).encode("utf-8")
-        req = urllib.request.Request(f"{self.base_url}{path}", data=data, method=method, headers=hdrs)  # noqa: S310
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", errors="replace")
-            if _is_overflow(e.code, detail):
-                raise ContextOverflowError(detail) from e
-            raise LlmError(f"strata-models HTTP {e.code}: {detail}") from e
-        except urllib.error.URLError as e:
-            raise LlmError(f"strata-models unreachable at {self.base_url}: {e.reason}") from e
-
     def complete(self, req: LlmRequest) -> LlmResponse:
-        headers = {"X-Strata-Priority": req.priority, "X-Strata-App": req.app}
-        if req.run_id is not None:
-            headers["X-Strata-Run-Id"] = str(req.run_id)
-        data = self._request_json("POST", "/v1/chat/completions", _openai_payload(req), headers=headers)
-        return _parse_openai_response(data)
+        try:
+            raw = sm.chat(
+                req.messages,
+                app=req.app,
+                model=req.model or None,
+                system=req.system or None,
+                tools=req.tools or None,
+                tool_choice=req.tool_choice,
+                max_tokens=req.max_tokens,
+                priority=req.priority,
+                run_id=req.run_id,
+                timeout=self.timeout,
+                base_url=self.base_url,
+            )
+        except sm.JobFailed as e:
+            if _is_overflow(str(e)):
+                raise ContextOverflowError(str(e)) from e
+            raise LlmError(str(e)) from e
+        except sm.Unavailable as e:
+            raise LlmError(str(e)) from e
+        return _from_chat_answer(sm.ChatAnswer.from_json(raw))
 
     def submit_async(self, req: LlmRequest) -> int:
-        # strata-models queues normal/low (batchable) work via POST /api/jobs/bulk, which routes Claude jobs through Batcher.
-        payload: dict[str, Any] = {
-            "role": "chat",
-            "priority": req.priority,
-            "app": req.app,
-            "items": [_openai_payload(req)],
-        }
-        if req.model:
-            payload["model"] = req.model
-        data = self._request_json("POST", "/api/jobs/bulk", payload)
-        ids = cast(list[int], data["ids"])
-        return int(ids[0])
+        try:
+            return sm.chat_submit(
+                req.messages,
+                app=req.app,
+                model=req.model or None,
+                system=req.system or None,
+                tools=req.tools or None,
+                tool_choice=req.tool_choice,
+                max_tokens=req.max_tokens,
+                priority=req.priority,
+                base_url=self.base_url,
+            )
+        except (sm.JobFailed, sm.Unavailable) as e:
+            raise LlmError(str(e)) from e
 
     def poll_async(self, job_id: int) -> LlmResponse | None:
-        data = self._request_json("GET", f"/api/jobs/{job_id}")
-        status = str(data.get("status") or "")
-        if status in ("queued", "running"):
+        try:
+            raw = sm.poll(job_id, base_url=self.base_url, timeout=self.timeout)
+        except sm.JobFailed as e:
+            if _is_overflow(str(e)):
+                raise ContextOverflowError(str(e)) from e
+            raise LlmError(str(e)) from e
+        except sm.Unavailable as e:
+            raise LlmError(str(e)) from e
+        if raw is None:
             return None
-        if status == "done":
-            result = data.get("result")
-            if not isinstance(result, dict):
-                raise LlmError(f"strata-models job {job_id} finished without a dict result")
-            return _parse_openai_response(cast(dict[str, Any], result))
-        err = str(data.get("error") or f"job {job_id} ended with status {status}")
-        if _is_overflow(400, err):
-            raise ContextOverflowError(err)
-        raise LlmError(err)
+        return _from_chat_answer(sm.ChatAnswer.from_json(raw))

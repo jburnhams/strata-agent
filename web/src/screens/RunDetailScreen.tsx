@@ -1,33 +1,19 @@
 // The one question: "What happened in run #N, step by step?"
 import { useParams } from 'react-router'
-import { ButtonLink, DataView, EmptyState, format, Metric, MetricStrip, PageHeader, Skeleton, Status, useLoad } from 'strata-react'
-import { api, type EventRecord, keys, statusTone } from '../api'
-
-function EventRow({ ev }: { ev: EventRecord }) {
-  const imageRefs = Array.isArray(ev.payload.image_refs) ? (ev.payload.image_refs as string[]) : []
-  return (
-    <li className="grid gap-2 border-b border-border py-3">
-      <div className="flex flex-wrap items-baseline gap-3 type-body-sm">
-        <span className="font-mono text-muted-foreground tabular-nums">#{ev.seq}</span>
-        <span className="font-mono font-medium">{ev.kind}</span>
-        <span className="text-muted-foreground tabular-nums">{format.dateTime(ev.created)}</span>
-      </div>
-      <pre className="overflow-x-auto rounded bg-muted p-2 font-mono type-body-sm">{JSON.stringify(ev.payload, null, 2)}</pre>
-      {imageRefs.length > 0 && (
-        <div className="flex flex-wrap gap-3">
-          {imageRefs.map(sha => (
-            <img
-              key={sha}
-              src={api.url(`/api/artifacts/${sha}/raw`)}
-              alt={`Artifact ${sha.slice(0, 8)}`}
-              className="max-h-40 rounded border border-border"
-            />
-          ))}
-        </div>
-      )}
-    </li>
-  )
-}
+import {
+  ButtonLink,
+  DataView,
+  EmptyState,
+  EventLog,
+  format,
+  Metric,
+  MetricStrip,
+  PageHeader,
+  Skeleton,
+  Status,
+  useLoad,
+} from 'strata-react'
+import { api, keys, statusTone } from '../api'
 
 export function RunDetailScreen() {
   const params = useParams()
@@ -79,7 +65,7 @@ export function RunDetailScreen() {
               <Metric label="Turns" value={format.integer(r.turns)} />
               <Metric label="Tokens in" value={format.integer(r.tokens_in)} />
               <Metric label="Cache read" value={format.integer(r.cache_read)} />
-              <Metric label="Cost" value={`$${r.cost_usd.toFixed(4)}`} />
+              <Metric label="Cost" value={format.currency(r.cost_usd, { decimals: 4 })} />
             </MetricStrip>
           </div>
         )}
@@ -96,11 +82,24 @@ export function RunDetailScreen() {
           empty={<EmptyState title="No events recorded">This run has no events yet.</EmptyState>}
         >
           {events => (
-            <ol className="grid">
-              {events.map(ev => (
-                <EventRow key={ev.id} ev={ev} />
-              ))}
-            </ol>
+            <EventLog
+              label="Run events"
+              entries={events.map(ev => {
+                const imageRefs = Array.isArray(ev.payload.image_refs) ? (ev.payload.image_refs as string[]) : []
+                return {
+                  id: ev.id,
+                  seq: ev.seq,
+                  kind: ev.kind,
+                  at: ev.created,
+                  payload: ev.payload,
+                  images: imageRefs.map(sha => ({
+                    src: api.url(`/api/artifacts/${sha}/raw`),
+                    alt: `Artifact ${sha.slice(0, 8)}`,
+                    href: api.url(`/api/artifacts/${sha}/raw`),
+                  })),
+                }
+              })}
+            />
           )}
         </DataView>
       </section>

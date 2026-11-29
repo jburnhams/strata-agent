@@ -107,7 +107,7 @@ def test_strata_models_client_sync_and_async_over_real_http(http_server: Scripte
 
     with pytest.raises(llm.ContextOverflowError):
         client.complete(llm.LlmRequest(model="overflow"))
-    with pytest.raises(llm.LlmError, match="HTTP 500"):
+    with pytest.raises(llm.LlmError, match="500"):
         client.complete(llm.LlmRequest(model="boom"))
 
     # Async batch job lifecycle: queued -> running -> done
@@ -127,5 +127,5 @@ def test_strata_models_client_sync_and_async_over_real_http(http_server: Scripte
 
     # Unreachable server raises LlmError
     bad_client = llm.StrataModelsClient("http://127.0.0.1:1")
-    with pytest.raises(llm.LlmError, match="unreachable"):
+    with pytest.raises(llm.LlmError, match="not reachable"):
         bad_client.complete(llm.LlmRequest(model="x"))
