@@ -4,11 +4,12 @@ Keel Core commands: `run` (queue a run), `runs` (list runs), `trace` (export tra
 import argparse
 import json
 import sys
-import time
+import threading
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from strata_python import cli as shared
+from strata_python.tasks import Ticker
 
 from strataagent import __version__, db, engine, settings, store, worker
 
@@ -52,7 +53,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_worker(args: argparse.Namespace) -> int:
-    while True:
+    def _pass() -> None:
         with db.session() as s:
             touched = worker.tick(s)
         if args.json:
@@ -60,9 +61,19 @@ def cmd_worker(args: argparse.Namespace) -> int:
         elif touched:
             for r in touched:
                 print(f"  #{r.id:<4} {r.status:<12} turns={r.turns} job={r.pending_llm_job_id}")
-        if args.once:
-            return 0
-        time.sleep(max(0.1, float(args.poll_s)))  # pragma: no cover - long-running loop
+
+    if args.once:
+        _pass()
+        return 0
+    ticker = Ticker(  # pragma: no cover - long-running loop
+        max(0.1, float(args.poll_s)), _pass, name="strata-agent-worker", immediately=True
+    )
+    ticker.start()  # pragma: no cover
+    try:  # pragma: no cover
+        threading.Event().wait()
+    except KeyboardInterrupt:  # pragma: no cover
+        ticker.stop()
+    return 0  # pragma: no cover
 
 
 def cmd_runs(args: argparse.Namespace) -> int:

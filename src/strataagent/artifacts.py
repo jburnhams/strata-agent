@@ -6,12 +6,12 @@ Images, SVGs, scene graphs and oversized tool results live here instead of insid
 import datetime
 import hashlib
 import json
-import os
 from pathlib import Path
 from typing import Any
 
 from pydantic import Field
 from sqlalchemy.orm import Session
+from strata_python import files
 from strata_python.contracts import ApiModel
 
 from strataagent import settings
@@ -69,11 +69,7 @@ def store_bytes(
     rel = f"{digest[:2]}/{digest}"
     dest = _artifact_root(root) / rel
     if not dest.exists():
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        # Write to a sibling temp file then replace so concurrent readers never observe a partial blob.
-        tmp = dest.with_name(f".{digest}.{os.getpid()}.tmp")
-        tmp.write_bytes(data)
-        tmp.replace(dest)
+        files.write_bytes_atomic(dest, data)
 
     existing = s.get(Artifact, digest)
     if existing is not None:
