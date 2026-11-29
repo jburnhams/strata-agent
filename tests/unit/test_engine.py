@@ -307,3 +307,41 @@ def test_plain_text_completion_without_ending_tools_and_error_paths(db_session: 
     assert row is not None
     row.tokens_in = 1_000_000
     assert engine._budget_reason(row, engine.RunBudgets(max_tokens_in=500)) is not None
+
+
+def test_double_overflow_after_stubbing_persists_recovery_state(db_session: Session, tmp_path: Path):
+    big_tool = ToolSpec(
+        name="read_big",
+        description="Read data",
+        parameters={"type": "object", "properties": {}},
+        handler=lambda _c, _a: ToolResult(text="B" * 500),
+    )
+    tools = ToolGroup([big_tool, make_complete_tool()], max_result_chars=10_000)
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="c1", name="read_big", arguments={})]),
+            # Attempt 1 overflows -> stubs trailing tool result; Attempt 2 overflows -> arms final_turn_steered and persists.
+            llm.ContextOverflowError("too long 1"),
+            llm.ContextOverflowError("too long 2"),
+            # Next step sees final_turn_steered=True persisted and ends cleanly without replaying unstubbed history.
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="c2", name="Complete", arguments={"status": "blocked", "summary": "context full"}
+                    )
+                ]
+            ),
+        ]
+    )
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            model="claude-haiku",
+            priority="high",
+            initial_user_message="go",
+            budgets=engine.RunBudgets(overflow_stub_floor=100),
+        ),
+    )
+    finished = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    assert finished.status == "blocked"
+    assert len(fake.requests) == 4

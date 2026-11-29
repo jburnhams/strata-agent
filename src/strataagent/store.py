@@ -8,7 +8,7 @@ import hashlib
 import json
 
 from pydantic import Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel, Page
 
@@ -221,11 +221,14 @@ def create_run_from_input(s: Session, body: RunCreateIn) -> engine.RunSummary:
 
 
 def delete_run(s: Session, run_id: int) -> engine.RunSummary:
-    """Remove a run and its recorded events, raising KeyError if missing."""
+    """Remove a run and its recorded events, detaching any referencing artifacts and child runs first."""
     row = s.get(AgentRun, run_id)
     if row is None:
         raise KeyError(f"There is no run {run_id}.")
     summary = engine.summarize_run(row)
+    # Content-addressed artifacts and child runs stay intact; only clear their FK back to the deleted run.
+    s.execute(update(Artifact).where(Artifact.produced_by_run_id == run_id).values(produced_by_run_id=None))
+    s.execute(update(AgentRun).where(AgentRun.parent_run_id == run_id).values(parent_run_id=None))
     s.execute(delete(RunEvent).where(RunEvent.run_id == run_id))
     s.delete(row)
     s.commit()

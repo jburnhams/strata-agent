@@ -29,7 +29,7 @@ from strata_python import web
 from strata_python.contracts import Page
 from strata_python.db.web import DbSession, add_database
 
-from strataagent import __version__, artifacts, db, engine, settings, store, system
+from strataagent import __version__, artifacts, db, engine, settings, store, system, worker
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
@@ -87,6 +87,14 @@ def create_app() -> FastAPI:
     @app.delete("/api/runs/{run_id}")
     def delete_run(run_id: int, s: DbSession) -> engine.RunSummary:
         return store.delete_run(s, run_id)
+
+    @app.post("/api/runs/{run_id}/step")
+    def post_run_step(run_id: int, s: DbSession) -> engine.RunSummary:
+        return worker.step_one(s, run_id)
+
+    @app.post("/api/worker/tick")
+    def post_worker_tick(s: DbSession) -> list[engine.RunSummary]:
+        return worker.tick(s)
 
     @app.get("/api/runs/{run_id}/events")
     def get_run_events(run_id: int, s: DbSession) -> list[engine.EventRecord]:

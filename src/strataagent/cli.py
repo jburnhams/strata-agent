@@ -4,12 +4,13 @@ Keel Core commands: `run` (queue a run), `runs` (list runs), `trace` (export tra
 import argparse
 import json
 import sys
+import time
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from strata_python import cli as shared
 
-from strataagent import __version__, db, engine, settings, store
+from strataagent import __version__, db, engine, settings, store, worker
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -39,13 +40,29 @@ def cmd_run(args: argparse.Namespace) -> int:
                     priority=args.priority,
                 ),
             )
+            if args.execute:
+                rec = worker.step_one(s, rec.id)
     except (ValueError, KeyError) as e:
         sys.exit(str(e))
     if args.json:
         print(rec.model_dump_json())
     else:
-        print(f"queued run #{rec.id} ({rec.model}, priority={rec.priority})")
+        print(f"{rec.status} run #{rec.id} ({rec.model}, priority={rec.priority})")
     return 0
+
+
+def cmd_worker(args: argparse.Namespace) -> int:
+    while True:
+        with db.session() as s:
+            touched = worker.tick(s)
+        if args.json:
+            print(json.dumps([r.model_dump(mode="json") for r in touched]))
+        elif touched:
+            for r in touched:
+                print(f"  #{r.id:<4} {r.status:<12} turns={r.turns} job={r.pending_llm_job_id}")
+        if args.once:
+            return 0
+        time.sleep(max(0.1, float(args.poll_s)))  # pragma: no cover - long-running loop
 
 
 def cmd_runs(args: argparse.Namespace) -> int:
@@ -92,13 +109,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     shared.add_doctor(
         sub, "strata-agent", __version__, ("fastapi", "uvicorn", "pydantic", "sqlalchemy", "strata_python")
     )
-    r = sub.add_parser("run", help="queue a new agent run")
+    r = sub.add_parser("run", help="queue (and optionally execute) a new agent run")
     r.add_argument("prompt", help="starting task instruction")
     r.add_argument("--template", help="saved template name")
     r.add_argument("--model", help="override model/role name")
     r.add_argument("--priority", choices=list(settings.PRIORITIES), help="override scheduling priority")
+    r.add_argument("--execute", action="store_true", help="immediately step/submit the run against strata-models")
     r.add_argument("--json", action="store_true")
     r.set_defaults(fn=cmd_run)
+
+    wk = sub.add_parser("worker", help="drive queued runs and poll parked strata-models batch jobs")
+    wk.add_argument("--once", action="store_true", help="run one pass and exit")
+    wk.add_argument("--poll-s", type=float, default=10.0, help="seconds between passes")
+    wk.add_argument("--json", action="store_true")
+    wk.set_defaults(fn=cmd_worker)
 
     rs = sub.add_parser("runs", help="list recorded runs")
     rs.add_argument("--json", action="store_true")

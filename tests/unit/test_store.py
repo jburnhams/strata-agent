@@ -60,11 +60,15 @@ def test_run_crud_paging_and_counts(db_session: Session):
     assert p2.next is None
 
     assert store.get_run(db_session, r1.id).id == r1.id
-    artifacts.store_text(db_session, "hello")
-    assert store.counts(db_session) == (3, 1, 1)
+    art = artifacts.store_text(db_session, "hello", produced_by_run_id=r2.id)
+    child = store.engine.spawn_subagent(db_session, r2.id, "subtask")
+    assert store.counts(db_session) == (4, 1, 1)
 
     removed = store.delete_run(db_session, r2.id)
     assert removed.id == r2.id
+    # Artifact and child run survive with their FKs detached.
+    assert artifacts.get_meta(db_session, art.sha256).produced_by_run_id is None
+    assert store.get_run(db_session, child.id).parent_run_id is None
     with pytest.raises(KeyError, match="no run"):
         store.get_run(db_session, r2.id)
     with pytest.raises(KeyError, match="no run"):

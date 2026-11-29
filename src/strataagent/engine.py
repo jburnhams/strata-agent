@@ -584,7 +584,12 @@ def step_run(
             run.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
             return run
-    else:  # pragma: no cover - loop always breaks or returns
+    else:
+        # Both attempts overflowed (first stubbed trailing tool results, second armed the final-turn steer);
+        # persist the updated state so the next step runs the final-turn steer rather than replaying unstubbed history.
+        run.state_json = json.dumps(state)
+        run.updated = datetime.datetime.now(datetime.UTC)
+        s.commit()
         return run
 
     _apply_response(s, run, spec, state, resp, tools, endings_only=endings_only, artifact_root=artifact_root)

@@ -1182,6 +1182,45 @@
     "summary": "Get Run Events"
    }
   },
+  "/api/runs/{run_id}/step": {
+   "post": {
+    "operationId": "post_run_step_api_runs__run_id__step_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "title": "Run Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RunSummary"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Run Step"
+   }
+  },
   "/api/runs/{run_id}/trace": {
    "get": {
     "operationId": "get_run_trace_api_runs__run_id__trace_get",
@@ -1411,6 +1450,28 @@
      }
     },
     "summary": "Delete Template"
+   }
+  },
+  "/api/worker/tick": {
+   "post": {
+    "operationId": "post_worker_tick_api_worker_tick_post",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/RunSummary"
+         },
+         "title": "Response Post Worker Tick Api Worker Tick Post",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Post Worker Tick"
    }
   }
  }
