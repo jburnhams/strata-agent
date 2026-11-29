@@ -50,7 +50,7 @@ export default defineConfig({
   base: './', // relative asset paths, so the app works at the server's root and behind a reverse proxy at a path (the server's <base> tag and api.ts BASE do the same for routes and the API)
   plugins: [react(), tailwindcss()],
   build: {
-    outDir: '../src/app/server/static',
+    outDir: '../src/strataagent/server/static',
     emptyOutDir: true,
     // One bundle of about 800 kB (245 kB gzipped), most of it React, React Aria, React Router, TanStack and Strata. A local app loads it once; split routes with lazy() when that stops being true.
     chunkSizeWarningLimit: 1000,

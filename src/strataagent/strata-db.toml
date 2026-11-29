@@ -1,0 +1,3 @@
+app = "strataagent"
+models = "strataagent.models:Base"
+migrations = "migrations"

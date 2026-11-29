@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from sqlalchemy.orm import Session
 from strata_python.db import Project, local_url
 
-from app import settings
+from strataagent import settings
 
 # Found by walking up from this file to src/app/strata-db.toml, so an installed wheel finds it too.
 PROJECT = Project.load(__file__)

@@ -2,6 +2,23 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-11-29
+
+**M0 rename (`strata-agent` / `strataagent`) and M2a–M2c Keel Core kernel**
+Renamed the `python-app-template` scaffold to `strata-agent` and implemented the Keel Core backend kernel on top of `strata-python[db]` with `strata-models` sync/batch LLM seams.
+
+- `pyproject.toml`, `uv.lock`, `strata-agent`, `strata-agent.cmd`, `deploy/strata-agent.service`, `src/strataagent/`: renamed package `app` -> `strataagent`, CLI `app` -> `strata-agent`, env prefix `APP` -> `STRATA_AGENT`, DB app `strataagent`.
+- `docs/overview.md`, `docs/implementation-plan.md`, `README.md`: documented Keel Core architecture, `strata-models` sync + Batch API seam, and the agentic vectorisation roadmap (M0–M3).
+- `src/strataagent/models.py`, `src/strataagent/migrations/20261129_5ce2bacb63b4_keel_core_tables.py` **new**: added `templates`, `pipeline_runs`, `runs`, `run_events`, and `artifacts` tables (verified on both SQLite and Postgres).
+- `src/strataagent/artifacts.py` **new**: SHA-256 content-addressed artifact store on disk + DB metadata, preview clipping, and `<artifact>` stub formatting.
+- `src/strataagent/llm.py` **new**: `LlmClient` protocol, `StrataModelsClient` (sync `/v1/chat/completions` + async `POST /api/jobs` / `GET /api/jobs/{id}` for batch waves), `ContextOverflowError`, and `CacheTracker` prompt-cache collapse detection.
+- `src/strataagent/tools.py` **new**: `ToolSpec`, `ToolOverride`, `ToolGroup` (grants, fixed args, narrowed enums, tolerant input normalisation, oversized result offloading), and `make_complete_tool` with frozen acceptance-criteria and deterministic verification gates.
+- `src/strataagent/engine.py` **new**: resumable Turn Engine supporting sync `high` turns and parked `normal`/`low` batch-job suspension (`waiting_llm`), `PatchToolCalls` repair, turn/token/cost budgets with final-turn steer, trailing-batch overflow stubbing, isolated/forked subagents, and `traces.jsonl` export.
+- `src/strataagent/pipelines.py` **new**: `DeterministicStage`, `AgentStage`, `Pipeline`, `start_pipeline`, and `advance_pipeline` wiring deterministic Python stages and batched LLM stages in one durable `PipelineRun`.
+- `src/strataagent/store.py` **new**, `src/strataagent/server/app.py`, `src/strataagent/cli.py`, `src/strataagent/settings.py`, `src/strataagent/system.py`, `src/strataagent/migrations/20261129_636627a6af2e_drop_legacy_greetings_table.py` **new**: replaced legacy greetings endpoints/CLI/settings with Keel Core `/api/templates`, `/api/runs`, `/api/runs/{id}/events`, `/api/runs/{id}/trace`, `/api/artifacts/{sha256}` (+ `/raw`), `strata-agent run|runs|trace|templates`, and `models_url`/`default_model`/`default_priority` settings.
+- `web/src/screens/{RunsScreen,RunDetailScreen,TemplatesScreen}.tsx` **new**, `web/src/screens/{Layout,SystemScreen,SettingsScreen,NotFoundScreen}.tsx`, `web/src/{api,routes}.tsx`, `web/src/mocks/{fixtures,handlers}.ts`, `web/stories/{runs,templates}.stories.tsx` **new**, `web/tests/**`: replaced template screens with Keel Core `strata-react` UI (Runs, Run Detail with inline visual artifact previews, Templates, System, Settings) and regenerated `web/openapi.json` + `web/src/api.generated.ts`.
+- `tests/unit/test_{artifacts,llm,tools,engine,pipelines,store}.py` **new**: full unit and integration test suites on SQLite, Postgres, and jsdom/MSW.
+
 ## 2026-11-26
 
 **Web toolchain on Vite+ (branch `claude/project-thread-wu2cpj`)**

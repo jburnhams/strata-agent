@@ -2,29 +2,28 @@
 
 ## 1. Goal
 
-Provide a clean, minimal starting point for full-stack local-first Python + React applications with the exact build, test, coverage-gate and multi-OS CI setup proven in `strata-360` and `strata-stills`.
+`strata-agent` is a local-first agent platform implementing **Keel Core** (the lean, Strata-native kernel of the Keel design in `prompts/agent-design/keel/`) on top of [strata-models](https://github.com/jburnhams/strata-models).
+
+`strata-models` remains the single owner of GPU VRAM, cloud API keys, spend budgets, ledgers, routing, and the Claude Message Batches API. `strata-agent` sits one layer above it: defining versioned agent templates and pipelines, executing resumable multi-turn runs (both streaming interactive runs and wave-batched background runs), managing content-addressed visual and text artifacts, enforcing structural tool/completion guards, and providing a web UI for traces, costs, and visual comparison galleries.
+
+The first real workload is **agentic vectorisation of scanned illustrations** ([agentic-vectorisation-research-spec.md](../agentic-vectorisation-research-spec.md)): a hybrid deterministic-controller + bounded-VLM harness that pairs cheap vision-language models (Haiku) with geometry/specialist backends and evaluates them against deterministic and frontier (Opus) baselines.
 
 ## 2. Architecture
 
-- **Python CLI and HTTP server (`src/app/`)**:
-  Everything shared (settings files, the web server's common routes and error answers, the CLI's common commands, the database plumbing, the test fixtures and the gate) is [strata-python](https://github.com/jburnhams/strata-python); this package is the app's own declarations and logic.
-  - `cli.py`: command-line interface (`doctor`, `hello`, `messages`, `set`, `serve`, `openapi`), invoked as `uv run app` (the `app` console script from `pyproject.toml`; `./app` and `app.cmd` wrap it).
-  - `server/app.py`: FastAPI application: strata-python's health, settings, system and docs routes and error answers, the app's typed `/api/*` routes, and the built React single-page app at every other path (falling back to `server/landing.html` when `web/` has not been built yet).
-  - `settings.py`: the app's settings declared on strata-python's `Settings` (`~/.app/settings.json`, `APP_HOME` override, a choice typed as an enum in the API).
-  - `models.py`, `migrations/`, `strata-db.toml`, `db.py`: the records (one SQLAlchemy table), their Alembic revisions and where the database is (a configured URL, else SQLite in the app home).
-  - `greet.py`: the "Hello, world!" business logic: formatting, and sending, listing, paging (a cursor, ids never reused) and removing kept greetings, answered as `ApiModel`s.
-  - `system.py`: the app's own numbers on the shared System page (greetings kept, size of its home).
-- **React frontend (`web/`)**, built on [strata-react](https://github.com/jburnhams/strata-react) (components, UX patterns, the token contract and the testing and screenshot tooling):
-  - React 19, TypeScript, Vite 8, Tailwind CSS v4 with Strata's token contract (Tailwind's stock colours, sizes and radii do not compile), a palette generated from the subject (`web/src/styles/`), bundled faces.
-  - React Router with real paths (`web/src/routes.tsx`, one tree shared by the app, the tests and the stories); URL state for sort and tabs. The server answers every page path with the app and a relative `<base>`, so one build works at `/` or behind a reverse proxy at `/<subpath>/` (`web.add_web` on the server, strata-react's `appBase()` and `createTypedApi` in the browser).
-  - Types from the server: `./app openapi` writes `web/openapi.json`, strata-react's `strata-api-types` writes `web/src/api.generated.ts`, and `createTypedApi<paths>()` checks every path, parameter, body and answer against it.
-  - Server data through TanStack Query (`useLoad`, `useInfiniteLoad` with `apiPage`), shown through `DataView`/`InfiniteList` so loading, empty and error states cannot be left out; writes through `useAsyncAction` with `validate` for field messages.
-  - Vite+ (`vp`) runs the web toolchain: Oxfmt formats and Oxlint (with type information) lints the web code, Vite 8 builds it and Vitest tests it. Its `vite`, `vitest` and `vite-plus` pins are npm `overrides` written by `vp migrate`.
-  - MSW handlers for every endpoint (`web/src/mocks/`) serve the jsdom tests, Storybook and the visual suite.
-  - `npm run build` outputs directly to `src/app/server/static/`.
+- **Keel Core backend (`src/strataagent/`)**, built on [strata-python](https://github.com/jburnhams/strata-python) (`strata-python[db]`):
+  - **Persistence (`models.py`, `migrations/`, `strata-db.toml`, `db.py`)**: SQLAlchemy + Alembic records in SQLite (`~/.strata-agent/strata-agent.db`, moved with `STRATA_AGENT_HOME`) or shared Postgres (`STRATA_DB_URL` / `STRATA_AGENT_DATABASE_URL`, schema `strataagent`). Core tables: `templates`, `runs`, `run_events`, `artifacts`, `pipeline_runs`.
+  - **Content-addressed artifact store (`artifacts.py`, planned M2)**: SHA-256 blobs on disk with DB provenance (`media_type`, `bytes`, `produced_by_run_id`, `kind`), so images, SVGs, scene graphs, and oversized tool results stay out of LLM context and are passed by reference.
+  - **Resumable Turn Engine (`engine.py`, planned M2)**: explicit state machine (`queued` -> `running` -> `waiting_llm` | `waiting_human` -> `done` | `failed` | `blocked`). High-priority runs call `strata-models`' sync OpenAI-compatible `/v1/chat/completions`; normal/low-priority runs submit a `chat` job to `strata-models`, persist `pending_llm_job_id`, and park so `strata-models`' `Batcher` sweeps waves of turns into single Claude Message Batches at 50% off. Includes turn/token/spend budgets, guaranteed final-turn steer, trailing-batch overflow stubbing, `PatchToolCalls` repair, and prompt-cache collapse detection.
+  - **Tool Surface (`tools.py`, planned M2)**: typed Python tool registry (MCP client later), `ToolGroup` grants and per-tool argument overrides/pinning, visibility (`loaded` / `deferred`), tolerant input normalisation, multimodal artifact resolution, and deterministic pre-completion gates (including frozen criteria lists).
+  - **Pipelines & Subagents (`pipelines.py`, planned M2)**: stage wiring combining deterministic Python stages and LLM stages in one `PipelineRun`, plus isolated and cache-preserving forked subagents.
+  - **CLI & FastAPI server (`cli.py`, `server/app.py`)**: typed `/api/*` routes exported to `web/openapi.json` (`./strata-agent openapi`) and `web/src/api.generated.ts`.
+- **React frontend (`web/`)**, built on [strata-react](https://github.com/jburnhams/strata-react):
+  - React 19, TypeScript, Vite 8, Tailwind CSS v4 with Strata's token contract, TanStack Query (`useLoad`/`useInfiniteLoad` -> `DataView`/`InfiniteList`), MSW handlers, Storybook, and `strata-visual` screenshot tests.
+  - Builds into `src/strataagent/server/static/` and is served at every non-API path.
 
 ## 3. Principles
 
-- **Hermetic tests by default**: every test run gets an isolated home and data directory outside `tmp_path`, stripped environment overrides, and a socket guard that blocks outbound network calls.
-- **Two-tier test suites**: fast unit tests (`tests/unit/`, `web/tests/unit/`) and end-to-end integration tests (`tests/integration/`, `web/tests/integration/`), with clear file ownership so parallel agent branches never conflict.
-- **Ratcheting coverage floors**: Python unit coverage (`fail_under` in `pyproject.toml`) and web combined coverage (`web/coverage-floor.json`) only ratchet up.
+- **Own the turn loop, delegate the models:** `strata-agent` owns state, artifacts, tools, budgets, and traces; `strata-models` owns local GPU/CPU execution, cloud API keys, spend limits, and batching.
+- **Structural gates over prompt-only rules:** tool grants, argument pinning, completion checks, and read/write boundaries are enforced in Python, not just in prompts.
+- **Hermetic tests by default:** isolated home and data directory per test, stripped environment overrides, outbound network blocked, real SQLite/Postgres and real HTTP over mocks.
+- **Strict types and ratcheting coverage:** `pyright` strict + `ty` + `ruff` + `fail_under` coverage gate in `pyproject.toml`.

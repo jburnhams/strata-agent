@@ -5,23 +5,21 @@ import uvicorn
 from fastapi.testclient import TestClient
 from strata_python.testing import assert_openapi_current
 
-from app import __version__
-from app.server import app as server_app
-from app.server.app import create_app
+from strataagent import __version__, artifacts, db
+from strataagent.server import app as server_app
+from strataagent.server.app import create_app
 
 OPENAPI = Path(__file__).parents[2] / "web" / "openapi.json"
 
 
 def test_the_committed_schema_is_what_the_server_answers():
-    # The web app's types are generated from this file (web/src/api.generated.ts); a route change without
-    # `./app openapi` (then `npm run api-types` in web/) fails here, before the types drift from the server.
     assert_openapi_current(create_app, OPENAPI)
 
 
-def test_landing_page_and_built_static_index(tmp_path, monkeypatch: pytest.MonkeyPatch, db_env: str):
+def test_landing_page_and_built_static_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, db_env: str):
     monkeypatch.setattr(server_app, "STATIC", str(tmp_path / "no_static"))
     with TestClient(create_app()) as c:
-        assert "Say hello" in c.get("/").text
+        assert "strata-agent" in c.get("/").text
         assert c.get("/api/health").json()["ok"] is True
 
     static = tmp_path / "static"
@@ -32,58 +30,66 @@ def test_landing_page_and_built_static_index(tmp_path, monkeypatch: pytest.Monke
     with TestClient(create_app()) as c:
         assert c.get("/").text == '<base href="./"><h1>built react app</h1>'
         assert "console.log(1)" in c.get("/assets/main.js").text
-        assert '<base href="../">' in c.get("/log/2026").text  # one level down: one step back up
+        assert '<base href="../">' in c.get("/runs/42").text
         assert c.get("/api/nope").json() == {"detail": "no such endpoint"}
 
 
-def test_hello_send_and_clear(client: TestClient):
-    assert client.get("/api/hello").json() == {"name": "World", "greeting": "Hello", "message": "Hello, World!"}
-    assert client.get("/api/hello", params={"name": "Ada", "greeting": "Hi"}).json()["message"] == "Hi, Ada!"
-    refused = client.get("/api/hello", params={"name": "x" * 121})
-    assert refused.status_code == 400
-    assert refused.json() == {"detail": "Use at most 120 characters for the name; this is 121.", "payload": None}
+def test_templates_runs_events_and_artifacts_api(client: TestClient):
+    assert client.get("/api/templates").json() == []
+    tpl = client.post("/api/templates", json={"name": "vectorise", "description": "Plate trace"}).json()
+    assert (tpl["name"], tpl["version"]) == ("vectorise", 1)
+    assert client.post("/api/templates", json={"name": "  "}).status_code == 400
 
-    assert client.get("/api/messages").json() == []
-    m = client.post("/api/messages", json={"name": "Ada", "greeting": "Hi"}).json()
-    assert (m["id"], m["message"]) == (1, "Hi, Ada!")
-    assert m["created"].endswith("Z") or m["created"].endswith("+00:00")
-    assert client.post("/api/messages", json={"name": "x" * 121}).status_code == 400
-    assert client.delete("/api/messages").json() == {"cleared": 1}
-    assert client.get("/api/messages").json() == []
+    assert client.get("/api/runs").json() == []
+    r1 = client.post("/api/runs", json={"initial_user_message": "plate 1", "template_name": "vectorise"}).json()
+    r2 = client.post("/api/runs", json={"initial_user_message": "plate 2", "priority": "high"}).json()
+    assert r1["status"] == "queued"
+    assert client.get(f"/api/runs/{r1['id']}").json()["id"] == r1["id"]
+    assert client.get("/api/runs/999").status_code == 404
+
+    page = client.get("/api/runs/page", params={"limit": 1}).json()
+    assert [item["id"] for item in page["items"]] == [r2["id"]]
+    assert page["next"] == str(r2["id"])
+    rest = client.get("/api/runs/page", params={"after": page["next"], "limit": 5}).json()
+    assert ([item["id"] for item in rest["items"]], rest["next"]) == ([r1["id"]], None)
+
+    events = client.get(f"/api/runs/{r1['id']}/events").json()
+    assert len(events) == 1
+    assert events[0]["kind"] == "run_started"
+    trace = client.get(f"/api/runs/{r1['id']}/trace")
+    assert trace.status_code == 200
+    assert "run_started" in trace.text
+
+    with db.session() as s:
+        ref = artifacts.store_bytes(s, b"SVGDATA", kind="svg", media_type="image/svg+xml")
+    assert client.get(f"/api/artifacts/{ref.sha256}").json()["kind"] == "svg"
+    raw = client.get(f"/api/artifacts/{ref.sha256}/raw")
+    assert raw.status_code == 200
+    assert raw.content == b"SVGDATA"
+    assert client.get(f"/api/artifacts/{'0' * 64}").status_code == 404
+
+    assert client.delete(f"/api/runs/{r2['id']}").json()["id"] == r2["id"]
+    assert client.delete(f"/api/runs/{r2['id']}").status_code == 404
+    assert client.delete(f"/api/templates/{tpl['id']}").json()["id"] == tpl["id"]
+    assert client.delete(f"/api/templates/{tpl['id']}").status_code == 404
+
+    sys_info = client.get("/api/system").json()
+    assert sys_info["version"] == __version__
+    assert (sys_info["runs"], sys_info["templates"], sys_info["artifacts"]) == (1, 0, 1)
 
 
-def test_paging_removing_and_the_system_page(client: TestClient):
-    for n in ("a", "b", "c"):
-        client.post("/api/messages", json={"name": n})
-    page = client.get("/api/messages/page", params={"limit": 2}).json()
-    assert [m["name"] for m in page["items"]] == ["c", "b"]
-    assert page["next"] == "2"
-    rest = client.get("/api/messages/page", params={"after": page["next"], "limit": 2}).json()
-    assert ([m["name"] for m in rest["items"]], rest["next"]) == (["a"], None)
-    assert client.get("/api/messages/page", params={"limit": 0}).status_code == 422
-    assert client.delete("/api/messages/2").json()["name"] == "b"
-    gone = client.delete("/api/messages/2")
-    assert (gone.status_code, gone.json()["detail"]) == (404, "There is no greeting 2.")
-
-    client.put("/api/settings", json={"greeting": "Hi"})
-    s = client.get("/api/system").json()
-    assert s["version"] == __version__
-    assert s["greetings"] == 2
-    (home,) = s["folders"]
-    assert s["home_bytes"] == (Path(home["path"]) / "settings.json").stat().st_size  # the test database is elsewhere
-    assert home["name"] == "home"
-    assert home["total_bytes"] >= home["free_bytes"] > 0
-
-
-def test_settings_roundtrip_with_choices_and_server_main(client: TestClient, monkeypatch: pytest.MonkeyPatch):
-    assert client.get("/api/settings").json() == {"greeting": "Hello", "style": "excited"}
-    assert client.put("/api/settings", json={"style": "loud"}).status_code == 400
-    assert client.put("/api/settings", json={"greeting": "Hey", "style": "calm"}).json() == {
-        "greeting": "Hey",
-        "style": "calm",
+def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    assert client.get("/api/settings").json() == {
+        "models_url": "http://127.0.0.1:8366",
+        "default_model": "claude-haiku",
+        "default_priority": "normal",
     }
-    assert client.get("/api/hello", params={"name": "Ada"}).json()["message"] == "Hey, Ada."
-    assert client.put("/api/settings", json={}).json() == {"greeting": "Hey", "style": "calm"}
+    assert client.put("/api/settings", json={"default_priority": "urgent"}).status_code == 400
+    assert client.put("/api/settings", json={"default_model": "claude-opus", "default_priority": "high"}).json() == {
+        "models_url": "http://127.0.0.1:8366",
+        "default_model": "claude-opus",
+        "default_priority": "high",
+    }
 
     runs: list[tuple[str, int, str]] = []
     monkeypatch.setattr(uvicorn, "run", lambda app, host, port, log_level: runs.append((host, port, log_level)))

@@ -1,0 +1,240 @@
+"""Database CRUD and query layer for Keel Core templates, runs, and system counts.
+
+Every function takes the caller's `Session` and returns typed `ApiModel`s so FastAPI routes, CLI commands, and tests
+share one validated contract."""
+
+import datetime
+import hashlib
+import json
+
+from pydantic import Field
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+from strata_python.contracts import ApiModel, Page
+
+from strataagent import engine, llm, settings
+from strataagent.models import AgentRun, AgentTemplate, Artifact, RunEvent
+
+MAX_NAME = 120
+MAX_DESCRIPTION = 500
+
+
+def _empty_strs() -> list[str]:
+    return []
+
+
+def _utc(dt: datetime.datetime) -> datetime.datetime:
+    return dt.replace(tzinfo=datetime.UTC) if dt.tzinfo is None else dt.astimezone(datetime.UTC)
+
+
+class TemplateSpec(ApiModel):
+    """Immutable spec stored inside an `AgentTemplate`."""
+
+    system_prompt: str = ""
+    model: str = "claude-haiku"
+    priority: llm.Priority = "normal"
+    budgets: engine.RunBudgets = Field(default_factory=engine.RunBudgets)
+    criteria: list[str] = Field(default_factory=_empty_strs)
+
+
+class TemplateRecord(ApiModel):
+    """A saved, versioned agent template."""
+
+    id: int
+    name: str
+    version: int
+    description: str
+    spec: TemplateSpec
+    digest: str
+    created: datetime.datetime
+
+
+class TemplateIn(ApiModel):
+    """Request body for saving a new template version."""
+
+    name: str
+    description: str = ""
+    system_prompt: str = ""
+    model: str | None = None
+    priority: llm.Priority | None = None
+    max_turns: int = 20
+    max_cost_usd: float = 5.0
+    criteria: list[str] = Field(default_factory=_empty_strs)
+
+
+class RunCreateIn(ApiModel):
+    """Request body for queueing a new run (from a saved template or ad-hoc)."""
+
+    initial_user_message: str
+    template_name: str | None = None
+    template_version: int | None = None
+    system_prompt: str | None = None
+    model: str | None = None
+    priority: llm.Priority | None = None
+    max_turns: int | None = None
+    max_cost_usd: float | None = None
+    criteria: list[str] | None = None
+
+
+def _to_template(row: AgentTemplate) -> TemplateRecord:
+    return TemplateRecord(
+        id=row.id,
+        name=row.name,
+        version=row.version,
+        description=row.description,
+        spec=TemplateSpec.model_validate_json(row.spec_json),
+        digest=row.digest,
+        created=_utc(row.created),
+    )
+
+
+def list_templates(s: Session) -> list[TemplateRecord]:
+    """Every saved template, newest first."""
+    rows = s.scalars(select(AgentTemplate).order_by(AgentTemplate.id.desc())).all()
+    return [_to_template(r) for r in rows]
+
+
+def create_template(s: Session, body: TemplateIn) -> TemplateRecord:
+    """Save a new immutable version of `body.name` (version auto-increments per name)."""
+    name = body.name.strip()
+    if not name:
+        raise ValueError("Enter a template name.")
+    if len(name) > MAX_NAME:
+        raise ValueError(f"Use at most {MAX_NAME} characters for the template name; this is {len(name)}.")
+    desc = body.description.strip()
+    if len(desc) > MAX_DESCRIPTION:
+        raise ValueError(f"Use at most {MAX_DESCRIPTION} characters for the description; this is {len(desc)}.")
+    if body.max_turns < 1:
+        raise ValueError("max_turns must be at least 1.")
+    if body.max_cost_usd < 0:
+        raise ValueError("max_cost_usd must be non-negative.")
+
+    spec = TemplateSpec(
+        system_prompt=body.system_prompt,
+        model=(body.model or "").strip() or settings.default_model(),
+        priority=body.priority or settings.default_priority(),
+        budgets=engine.RunBudgets(max_turns=body.max_turns, max_cost_usd=body.max_cost_usd),
+        criteria=[c.strip() for c in body.criteria if c.strip()],
+    )
+    canonical = json.dumps(spec.model_dump(mode="json"), sort_keys=True)
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    latest_ver = s.scalar(select(func.max(AgentTemplate.version)).where(AgentTemplate.name == name)) or 0
+    row = AgentTemplate(
+        name=name,
+        version=int(latest_ver) + 1,
+        description=desc,
+        spec_json=canonical,
+        digest=digest,
+        created=datetime.datetime.now(datetime.UTC),
+    )
+    s.add(row)
+    s.commit()
+    return _to_template(row)
+
+
+def delete_template(s: Session, template_id: int) -> TemplateRecord:
+    """Delete one saved template by id, raising KeyError if missing."""
+    row = s.get(AgentTemplate, template_id)
+    if row is None:
+        raise KeyError(f"There is no template {template_id}.")
+    rec = _to_template(row)
+    s.delete(row)
+    s.commit()
+    return rec
+
+
+def list_runs(s: Session) -> list[engine.RunSummary]:
+    """Every run, newest first."""
+    rows = s.scalars(select(AgentRun).order_by(AgentRun.id.desc())).all()
+    return [engine.summarize_run(r) for r in rows]
+
+
+def page_runs(s: Session, after: int | None = None, limit: int = 20) -> Page[engine.RunSummary]:
+    """Cursor-paged runs (`after=<last id>`), newest first."""
+    q = select(AgentRun).order_by(AgentRun.id.desc())
+    if after is not None:
+        q = q.where(AgentRun.id < after)
+    rows = list(s.scalars(q.limit(limit + 1)).all())
+    has_more = len(rows) > limit
+    items = [engine.summarize_run(r) for r in rows[:limit]]
+    nxt = str(items[-1].id) if has_more and items else None
+    return Page(items=items, next=nxt, total=None)
+
+
+def get_run(s: Session, run_id: int) -> engine.RunSummary:
+    """Return one run by id, raising KeyError if missing."""
+    row = s.get(AgentRun, run_id)
+    if row is None:
+        raise KeyError(f"There is no run {run_id}.")
+    return engine.summarize_run(row)
+
+
+def create_run_from_input(s: Session, body: RunCreateIn) -> engine.RunSummary:
+    """Queue a new run from a saved template (optional) plus per-run overrides."""
+    prompt = body.initial_user_message.strip()
+    if not prompt:
+        raise ValueError("Enter a task prompt for the run.")
+
+    tpl_spec: TemplateSpec | None = None
+    tpl_name = "adhoc"
+    tpl_ver = 1
+    if body.template_name and body.template_name.strip():
+        name = body.template_name.strip()
+        q = select(AgentTemplate).where(AgentTemplate.name == name)
+        if body.template_version is not None:
+            q = q.where(AgentTemplate.version == body.template_version)
+        else:
+            q = q.order_by(AgentTemplate.version.desc())
+        row = s.scalars(q.limit(1)).first()
+        if row is None:
+            raise KeyError(f"There is no template {name!r}.")
+        tpl_spec = TemplateSpec.model_validate_json(row.spec_json)
+        tpl_name = row.name
+        tpl_ver = row.version
+
+    base_budgets = tpl_spec.budgets if tpl_spec else engine.RunBudgets()
+    budgets = base_budgets.model_copy(
+        update={
+            "max_turns": body.max_turns if body.max_turns is not None else base_budgets.max_turns,
+            "max_cost_usd": body.max_cost_usd if body.max_cost_usd is not None else base_budgets.max_cost_usd,
+        }
+    )
+    if budgets.max_turns < 1:
+        raise ValueError("max_turns must be at least 1.")
+    if budgets.max_cost_usd < 0:
+        raise ValueError("max_cost_usd must be non-negative.")
+
+    spec = engine.RunSpec(
+        template_name=tpl_name,
+        template_version=tpl_ver,
+        system_prompt=body.system_prompt
+        if body.system_prompt is not None
+        else (tpl_spec.system_prompt if tpl_spec else ""),
+        model=(body.model or "").strip() or (tpl_spec.model if tpl_spec else settings.default_model()),
+        priority=body.priority or (tpl_spec.priority if tpl_spec else settings.default_priority()),
+        initial_user_message=prompt,
+        budgets=budgets,
+        criteria=body.criteria if body.criteria is not None else (tpl_spec.criteria if tpl_spec else []),
+    )
+    run = engine.create_run(s, spec)
+    return engine.summarize_run(run)
+
+
+def delete_run(s: Session, run_id: int) -> engine.RunSummary:
+    """Remove a run and its recorded events, raising KeyError if missing."""
+    row = s.get(AgentRun, run_id)
+    if row is None:
+        raise KeyError(f"There is no run {run_id}.")
+    summary = engine.summarize_run(row)
+    s.execute(delete(RunEvent).where(RunEvent.run_id == run_id))
+    s.delete(row)
+    s.commit()
+    return summary
+
+
+def counts(s: Session) -> tuple[int, int, int]:
+    """Return `(runs, templates, artifacts)` counts for `GET /api/system`."""
+    runs = int(s.scalar(select(func.count(AgentRun.id))) or 0)
+    templates = int(s.scalar(select(func.count(AgentTemplate.id))) or 0)
+    arts = int(s.scalar(select(func.count(Artifact.sha256))) or 0)
+    return runs, templates, arts
