@@ -163,6 +163,22 @@ def test_selective_residual_classifier_separates_noise_boundary_missing_and_exce
     assert "ambiguous" in cats
     assert "excess_geometry" in cats
 
+    # A separate parallel stroke 2px away from a rendered stroke must NOT be swallowed as explained_boundary
+    p_src = np.zeros((64, 64), dtype=np.bool_)
+    p_ren = np.zeros((64, 64), dtype=np.bool_)
+    p_src[20, 10:50] = True
+    p_src[22, 10:50] = True  # separate parallel 1px stroke, 2px away
+    p_ren[20, 10:50] = True
+    p_recs = residuals.classify_residuals(_png_from_mask(p_src), _png_from_mask(p_ren))
+    assert len(p_recs) == 1
+    assert p_recs[0].category == "missing_structure"
+
+    # A 7px stroke is preserved under clean and facsimile policies rather than dropped
+    small = np.zeros((64, 64), dtype=np.bool_)
+    small[30, 20:27] = True
+    res_small = arm_b.run_arm_b(_png_from_mask(small), policy="facsimile")
+    assert len(res_small.scene.components) == 1
+
 
 def test_arm_b_beats_or_matches_fixtures_and_runs_in_sweep(db_session: Session, tmp_path: Path):
     # dots_and_specks has 5 circles + 1 curved stem: Arm B recovers circles as primitives and falls back on stem

@@ -26,6 +26,12 @@ POLICY_MIN_IOU: dict[PolicyName, float] = {
     "abstract": 0.65,
 }
 
+POLICY_MIN_REGION_PX: dict[PolicyName, int] = {
+    "clean": 4,
+    "facsimile": 1,
+    "abstract": 8,
+}
+
 
 class ArmBResult(ApiModel):
     """Structured output of one Arm B deterministic vectorisation pass."""
@@ -68,7 +74,7 @@ def run_arm_b(
         arr = np.asarray(gray, dtype=np.float32) / 255.0
 
     ink_mask = (1.0 - arr) >= ink_threshold
-    regions = extract_regions(ink_mask, min_pixels=8)
+    regions = extract_regions(ink_mask, min_pixels=POLICY_MIN_REGION_PX[policy])
 
     components: list[SceneComponent] = []
     decisions: list[dict[str, Any]] = []

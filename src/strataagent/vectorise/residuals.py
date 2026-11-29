@@ -78,32 +78,36 @@ def classify_residuals(
 
     ren_band = _dilate(ren_mask, tolerance_px)
     src_band = _dilate(src_mask, tolerance_px)
+    ren_touch = _dilate(ren_mask, 1)
+    src_touch = _dilate(src_mask, 1)
 
     records: list[ResidualRecord] = []
     idx = 0
 
-    for sign_label, rmask, band in (
-        ("missing", missing_mask, ren_band),
-        ("excess", excess_mask, src_band),
+    for sign_label, rmask, band, touch in (
+        ("missing", missing_mask, ren_band, ren_touch),
+        ("excess", excess_mask, src_band, src_touch),
     ):
         sign: Literal["missing", "excess"] = "missing" if sign_label == "missing" else "excess"
         for reg in extract_regions(rmask, min_pixels=1):
             idx += 1
             rx, ry, rw, rh = reg.bbox
             band_crop = band[ry : ry + rh, rx : rx + rw]
+            touch_crop = touch[ry : ry + rh, rx : rx + rw]
             inside_band = int(np.logical_and(reg.local_mask, band_crop).sum())
+            touches_existing = bool(np.logical_and(reg.local_mask, touch_crop).any())
             band_share = inside_band / max(1, reg.pixel_count)
 
-            if reg.pixel_count <= noise_max_px and band_share < 0.25:
+            if reg.pixel_count <= noise_max_px and not touches_existing and band_share < 0.25:
                 cat: ResidualCategory = "incidental_noise"
                 action: ResidualAction = "ignore"
                 conf = 0.85
                 reason = f"Isolated {reg.pixel_count}px speck detached from reconstructed strokes."
-            elif band_share >= 0.85:
+            elif band_share >= 0.85 and touches_existing:
                 cat = "explained_boundary"
                 action = "ignore"
                 conf = round(band_share, 2)
-                reason = f"{int(band_share * 100)}% of pixels lie within {tolerance_px}px of existing ink."
+                reason = f"{int(band_share * 100)}% of pixels lie within {tolerance_px}px of and adjoin existing ink."
             elif sign == "missing":
                 if reg.pixel_count >= 20:
                     cat = "missing_structure"
