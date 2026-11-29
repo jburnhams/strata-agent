@@ -30,6 +30,12 @@ jobs:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
       - run: uv sync --locked
+      - name: Install vectorisation CLI tools (Ubuntu)
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y potrace librsvg2-bin
+      - name: Install vectorisation CLI tools (macOS)
+        if: matrix.os == 'macos-latest'
+        run: brew install potrace librsvg
       - name: Lockfile, lint, format and types (once, on the newest Python)
         if: matrix.python-version == '3.13' && matrix.os == 'ubuntu-latest'
         run: uv run --locked strata-check --fast

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
@@ -168,6 +168,9 @@ def import_raster_item(
     )
     existing = s.scalars(select(VectorItem).where(VectorItem.name == clean_name)).first()
     if existing is not None:
+        if existing.source_sha256 != src_ref.sha256:
+            s.execute(delete(VectorCandidate).where(VectorCandidate.item_id == existing.id))
+            existing.ground_truth_svg_sha256 = None
         existing.source_sha256 = src_ref.sha256
         existing.width = width
         existing.height = height
@@ -344,6 +347,9 @@ def run_baseline_sweep(
         llm_client=llm.StrataModelsClient(),
         artifact_root=root,
     )
+    if pr.status == "failed":
+        detail = pr.output_json or f"Baseline sweep pipeline #{pr.id} failed."
+        raise RuntimeError(f"Baseline sweep failed: {detail}")
     for cid in created_ids:
         row = s.get(VectorCandidate, cid)
         if row is not None:

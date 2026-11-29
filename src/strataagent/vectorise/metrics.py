@@ -74,8 +74,8 @@ def _edge_coords(mask: NDArray[np.bool_], *, max_points: int = 1200) -> NDArray[
     pts[:, 0] = ys
     pts[:, 1] = xs
     if len(pts) > max_points:
-        step = max(1, len(pts) // max_points)
-        pts = pts[::step][:max_points]
+        indices = [int(i * (len(pts) - 1) / (max_points - 1)) for i in range(max_points)]
+        pts = pts[indices]
     return pts
 
 

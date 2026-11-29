@@ -146,7 +146,7 @@ def cmd_vectorise(args: argparse.Namespace) -> int:
             for item in items:
                 try:
                     results.append(vec_sweep.run_baseline_sweep(s, item.id, backends=args.backend or None))
-                except (KeyError, ValueError) as e:
+                except (KeyError, ValueError, RuntimeError) as e:
                     sys.exit(str(e))
         if args.json:
             print(json.dumps([r.model_dump(mode="json") for r in results], indent=1))

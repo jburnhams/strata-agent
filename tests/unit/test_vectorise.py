@@ -2,8 +2,10 @@
 
 import io
 import json
+import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -75,9 +77,26 @@ def test_render_and_metrics_exact_vs_blank_and_diff_png():
         assert im.mode == "RGB"
         assert im.size == (64, 64)
 
-    if render.rsvg_convert_available():
-        alt = render.render_svg_with_rsvg(fix.svg, width=64, height=64)
-        assert alt[:8] == b"\x89PNG\r\n\x1a\n"
+    # Evenly spaced boundary sampling covers the full height when edges exceed max_points
+    tall = np.zeros((2000, 3), dtype=np.bool_)
+    tall[:, 1] = True
+    sampled = metrics._edge_coords(tall, max_points=1200)
+    assert len(sampled) == 1200
+    assert sampled[0, 0] == 0.0
+    assert sampled[-1, 0] == 1999.0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="potrace and rsvg-convert are POSIX system packages")
+def test_posix_external_tools_potrace_and_rsvg():
+    fix = corpus.STARTER_FIXTURES[5]
+    png = corpus.render_fixture_raster(fix)
+    pot = backends.get_backend("potrace")
+    assert pot.available()
+    psvg = pot.trace(png, pot.presets()[0].params)
+    assert svg_guard.validate_and_measure_svg(psvg).path_count >= 1
+    assert render.rsvg_convert_available()
+    alt = render.render_svg_with_rsvg(fix.svg, width=64, height=64)
+    assert alt[:8] == b"\x89PNG\r\n\x1a\n"
 
 
 def test_backends_audit_and_vtracer_smoke():
@@ -92,11 +111,6 @@ def test_backends_audit_and_vtracer_smoke():
     assert svg_guard.validate_and_measure_svg(svg).path_count >= 1
     with pytest.raises(KeyError):
         backends.get_backend("no-such-backend")
-
-    pot = backends.get_backend("potrace")
-    if pot.available():
-        psvg = pot.trace(png, pot.presets()[0].params)
-        assert svg_guard.validate_and_measure_svg(psvg).path_count >= 1
 
 
 def test_seed_import_and_baseline_sweep_with_pareto(db_session: Session, tmp_path: Path):
@@ -127,6 +141,11 @@ def test_seed_import_and_baseline_sweep_with_pareto(db_session: Session, tmp_pat
     # Re-running the same sweep updates candidates in place rather than duplicating
     detail2 = sweep.run_baseline_sweep(db_session, target_id, backends=["vtracer"], root=tmp_path)
     assert len(detail2.candidates) == 3
+
+    # Replacing the source raster invalidates stale candidates and clears ground_truth_svg_sha256
+    replaced = sweep.import_raster_item(db_session, items[0].name, _solid_png((240, 240, 240)), root=tmp_path)
+    assert replaced.candidate_count == 0
+    assert replaced.ground_truth_svg_sha256 is None
 
     with pytest.raises(KeyError):
         sweep.get_item_detail(db_session, 99999)
