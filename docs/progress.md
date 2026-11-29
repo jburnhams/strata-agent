@@ -1,5 +1,10 @@
 # Progress log
 
+## 2026-11-29: M3a Vectorisation workbench (Phases 0–1)
+
+- Implemented `src/strataagent/vectorise/`: untrusted SVG safety guard & complexity analyser (`svg_guard.py`), deterministic `resvg-py` renderer (`render.py`), pixel/geometric/complexity metrics & signed residual diff renderer (`metrics.py`), 6 controlled synthetic known-vector fixtures with simulated scan degradation (`corpus.py`), interchangeable `TracerAdapter` backends for VTracer (`vtracer` wheel), Potrace, AutoTrace, and Inkvec (`backends.py`), and Keel `PipelineRun` baseline sweep runner + Pareto frontier (`sweep.py`).
+- Added `vector_items` and `vector_candidates` tables (`20261129_dd374e99c37a_vector_workbench_tables.py`), FastAPI endpoints (`/api/vectorise/*`), CLI commands (`vectorise backends|seed|sweep`), and `strata-react` Comparison Gallery (`VectoriseScreen` + `VectoriseDetailScreen` using `<Compare>` with side/swipe/fade/blink/difference/ink-match modes).
+
 ## 2026-11-29: M0 rename and M2 Keel Core (backend + strata-react UI)
 
 - Chose **Keel Core** over LangChain Deep Agents + LangGraph so `strata-agent` owns the turn-loop state machine in `strata-db`, supports native crash-durable parking on `strata-models` Claude Message Batch jobs (`waiting_llm` + `pending_llm_job_id`), stays strictly typed (`pyright strict` + `ty`), and fits hybrid deterministic-controller + bounded-VLM workloads like agentic vectorisation without fighting filesystem/shell harness defaults.

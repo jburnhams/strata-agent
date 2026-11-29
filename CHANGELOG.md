@@ -4,6 +4,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-11-29
 
+**M3a Vectorisation workbench (Phases 0–1: corpus, `resvg-py` renderer, metrics, baseline sweeps, Comparison Gallery)**
+Implemented the Phase 0–1 evaluation workbench from `agentic-vectorisation-research-spec.md` on top of Keel Core pipelines, artifacts, and `strata-react`'s `<Compare>`.
+
+- `pyproject.toml`, `uv.lock`: added `pillow`, `numpy`, `resvg-py`, and `vtracer`.
+- `src/strataagent/vectorise/` **new**: `svg_guard.py` (untrusted SVG validator + `SvgComplexity`), `render.py` (`resvg-py` deterministic SVG→PNG + optional `rsvg-convert` interop), `metrics.py` (`VectorMetrics` + signed residual diff PNG), `corpus.py` (6 controlled synthetic known-vector fixtures with simulated scan degradation), `backends.py` (`VTracerAdapter`, `PotraceAdapter`, `AutoTraceAdapter`, `InkvecAdapter`), and `sweep.py` (Keel `PipelineRun` sweep runner + Pareto frontier).
+- `src/strataagent/models.py`, `src/strataagent/migrations/20261129_dd374e99c37a_vector_workbench_tables.py` **new**: `vector_items` and `vector_candidates` tables (verified on SQLite and Postgres).
+- `src/strataagent/server/app.py`, `src/strataagent/cli.py`: `/api/vectorise/*` routes and `strata-agent vectorise backends|seed|sweep` CLI commands; regenerated `web/openapi.json` and `web/src/api.generated.ts`.
+- `web/src/screens/{VectoriseScreen,VectoriseDetailScreen}.tsx` **new**, `web/src/screens/Layout.tsx`, `web/src/routes.tsx`, `web/src/mocks/{fixtures,handlers}.ts`, `web/stories/vectorise.stories.tsx` **new**, `web/tests/integration/VectoriseScreen.test.tsx` **new**, `web/strata-visual.config.ts`: Comparison Gallery with `<Compare>` (side/swipe/fade/blink/difference/ink-match), signed residual diff preview, and Pareto candidate table (100% web coverage).
+
 **M0 rename (`strata-agent` / `strataagent`) and M2a–M2c Keel Core kernel**
 Renamed the `python-app-template` scaffold to `strata-agent` and implemented the Keel Core backend kernel on top of `strata-python[db]` with `strata-models` sync/batch LLM seams.
 

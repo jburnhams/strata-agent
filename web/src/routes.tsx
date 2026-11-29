@@ -7,6 +7,8 @@ import { RunsScreen } from './screens/RunsScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
 import { SystemScreen } from './screens/SystemScreen'
 import { TemplatesScreen } from './screens/TemplatesScreen'
+import { VectoriseDetailScreen } from './screens/VectoriseDetailScreen'
+import { VectoriseScreen } from './screens/VectoriseScreen'
 
 export const routes: RouteObject[] = [
   {
@@ -14,6 +16,8 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <RunsScreen /> },
       { path: 'runs/:id', element: <RunDetailScreen /> },
+      { path: 'vectorise', element: <VectoriseScreen /> },
+      { path: 'vectorise/:id', element: <VectoriseDetailScreen /> },
       { path: 'templates', element: <TemplatesScreen /> },
       { path: 'system', element: <SystemScreen /> },
       { path: 'settings', element: <SettingsScreen /> },

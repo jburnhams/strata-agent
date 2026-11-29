@@ -10,6 +10,10 @@ export type RunPage = Schema<'Page_RunSummary_'>
 export type EventRecord = Schema<'EventRecord'>
 export type TemplateRecord = Schema<'TemplateRecord'>
 export type ArtifactRef = Schema<'ArtifactRef'>
+export type BackendInfo = Schema<'BackendInfo'>
+export type VectorItemSummary = Schema<'VectorItemSummary'>
+export type VectorCandidateRecord = Schema<'VectorCandidateRecord'>
+export type VectorItemDetail = Schema<'VectorItemDetail'>
 export type Folder = Schema<'Folder'>
 export type SystemStatus = Schema<'StrataAgentSystemInfo'>
 
@@ -23,6 +27,9 @@ export const keys = {
   run: (id: number) => ['runs', id] as const,
   runEvents: (id: number) => ['runs', id, 'events'] as const,
   templates: ['templates'],
+  vectoriseBackends: ['vectorise', 'backends'],
+  vectoriseItems: ['vectorise', 'items'],
+  vectoriseItem: (id: number) => ['vectorise', 'items', id] as const,
 } as const
 
 export const priorities: { value: Priority; label: string; detail: string }[] = [

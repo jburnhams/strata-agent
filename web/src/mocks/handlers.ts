@@ -1,12 +1,30 @@
 import { delay, HttpResponse, http } from 'msw'
-import type { EventRecord, RunSummary, Settings, TemplateRecord } from '../api'
-import { defaultSettings, initialEvents, initialRuns, initialTemplates, systemNearlyFull as nearlyFull, systemStatus } from './fixtures'
+import type { BackendInfo, EventRecord, RunSummary, Settings, TemplateRecord, VectorCandidateRecord, VectorItemSummary } from '../api'
+import {
+  defaultSettings,
+  initialEvents,
+  initialRuns,
+  initialTemplates,
+  initialVectorBackends,
+  initialVectorCandidates,
+  initialVectorItems,
+  systemNearlyFull as nearlyFull,
+  systemStatus,
+} from './fixtures'
+
+// Valid 1x1 white PNG for mocked /api/artifacts/:sha/raw image fetches in jsdom/Storybook/Playwright.
+const TINY_PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC'), c =>
+  c.charCodeAt(0),
+)
 
 export const mock = {
   settings: { ...defaultSettings } as Settings,
   runs: [...initialRuns] as RunSummary[],
   templates: [...initialTemplates] as TemplateRecord[],
   events: { ...initialEvents } as Record<number, EventRecord[]>,
+  vectorBackends: [...initialVectorBackends] as BackendInfo[],
+  vectorItems: [...initialVectorItems] as VectorItemSummary[],
+  vectorCandidates: { ...initialVectorCandidates } as Record<number, VectorCandidateRecord[]>,
 }
 
 export function resetMock() {
@@ -14,6 +32,9 @@ export function resetMock() {
   mock.runs = [...initialRuns]
   mock.templates = [...initialTemplates]
   mock.events = { ...initialEvents }
+  mock.vectorBackends = [...initialVectorBackends]
+  mock.vectorItems = [...initialVectorItems]
+  mock.vectorCandidates = { ...initialVectorCandidates }
 }
 
 const at = (path: string) => `*${path}`
@@ -27,6 +48,12 @@ export const paths = {
   runEvents: '/api/runs/:id/events',
   templates: '/api/templates',
   template: '/api/templates/:id',
+  artifactRaw: '/api/artifacts/:sha/raw',
+  vectorBackends: '/api/vectorise/backends',
+  vectorItems: '/api/vectorise/items',
+  vectorSeed: '/api/vectorise/items/seed',
+  vectorItem: '/api/vectorise/items/:id',
+  vectorSweep: '/api/vectorise/items/:id/sweep',
 } as const
 
 const refused = (detail: string, status = 400) => HttpResponse.json({ detail }, { status })
@@ -142,7 +169,38 @@ export const handlers = [
     mock.templates = mock.templates.filter(t => t !== found)
     return HttpResponse.json(found)
   }),
+  http.get(at(paths.artifactRaw), () => new HttpResponse(TINY_PNG, { headers: { 'Content-Type': 'image/png' } })),
+  http.get(at(paths.vectorBackends), () => HttpResponse.json(mock.vectorBackends)),
+  http.get(at(paths.vectorItems), () => HttpResponse.json(mock.vectorItems)),
+  http.post(at(paths.vectorSeed), () => {
+    if (mock.vectorItems.length === 0) mock.vectorItems = [...initialVectorItems]
+    return HttpResponse.json(mock.vectorItems)
+  }),
+  http.get(at(paths.vectorItem), ({ params }) => {
+    const id = Number(params.id)
+    const item = mock.vectorItems.find(i => i.id === id)
+    if (!item) return refused(`There is no vectorisation item #${String(params.id)}.`, 404)
+    return HttpResponse.json({ item, candidates: mock.vectorCandidates[id] ?? [] })
+  }),
+  http.post(at(paths.vectorSweep), ({ params }) => {
+    const id = Number(params.id)
+    const item = mock.vectorItems.find(i => i.id === id)
+    if (!item) return refused(`There is no vectorisation item #${String(params.id)}.`, 404)
+    const existing = mock.vectorCandidates[id] ?? []
+    const next = existing.length > 0 ? existing : (initialVectorCandidates[1] ?? []).map(c => ({ ...c, item_id: id }))
+    mock.vectorCandidates[id] = next
+    const updated: VectorItemSummary = {
+      ...item,
+      candidate_count: next.length,
+      best_iou: next[0]?.metrics.foreground_iou ?? null,
+      best_segments: next[0]?.metrics.complexity.segment_count ?? null,
+    }
+    mock.vectorItems = mock.vectorItems.map(i => (i.id === id ? updated : i))
+    return HttpResponse.json({ item: updated, candidates: next })
+  }),
 ]
+
+export const vectorItemsEmpty = http.get(at(paths.vectorItems), () => HttpResponse.json([]))
 
 export const runsEmpty = http.get(at(paths.runs), () => HttpResponse.json([]))
 export const runsSlow = http.get(at(paths.runs), async () => {
