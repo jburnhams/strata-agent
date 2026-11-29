@@ -54,6 +54,45 @@
     "title": "ArtifactRef",
     "type": "object"
    },
+   "BackendInfo": {
+    "description": "Phase 0 backend audit entry describing availability, version, and presets.",
+    "properties": {
+     "available": {
+      "title": "Available",
+      "type": "boolean"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "presets": {
+      "items": {
+       "$ref": "#/components/schemas/TracerPreset"
+      },
+      "title": "Presets",
+      "type": "array"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
+     }
+    },
+    "required": [
+     "name",
+     "available",
+     "version",
+     "presets"
+    ],
+    "title": "BackendInfo",
+    "type": "object"
+   },
    "EventRecord": {
     "description": "One recorded `RunEvent`.",
     "properties": {
@@ -647,6 +686,86 @@
     "title": "StrataAgentSystemInfo",
     "type": "object"
    },
+   "SvgComplexity": {
+    "description": "Structural and serialised complexity measurements for one SVG document.",
+    "properties": {
+     "clip_mask_count": {
+      "title": "Clip Mask Count",
+      "type": "integer"
+     },
+     "def_count": {
+      "title": "Def Count",
+      "type": "integer"
+     },
+     "element_count": {
+      "title": "Element Count",
+      "type": "integer"
+     },
+     "group_count": {
+      "title": "Group Count",
+      "type": "integer"
+     },
+     "gzip_bytes": {
+      "title": "Gzip Bytes",
+      "type": "integer"
+     },
+     "path_count": {
+      "title": "Path Count",
+      "type": "integer"
+     },
+     "primitive_count": {
+      "title": "Primitive Count",
+      "type": "integer"
+     },
+     "segment_count": {
+      "title": "Segment Count",
+      "type": "integer"
+     },
+     "svg_bytes": {
+      "title": "Svg Bytes",
+      "type": "integer"
+     },
+     "use_count": {
+      "title": "Use Count",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "svg_bytes",
+     "gzip_bytes",
+     "element_count",
+     "path_count",
+     "primitive_count",
+     "segment_count",
+     "group_count",
+     "def_count",
+     "use_count",
+     "clip_mask_count"
+    ],
+    "title": "SvgComplexity",
+    "type": "object"
+   },
+   "SweepRequest": {
+    "description": "Optional filter for which backends to run in a baseline sweep (defaults to all available).",
+    "properties": {
+     "backends": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Backends"
+     }
+    },
+    "title": "SweepRequest",
+    "type": "object"
+   },
    "TemplateIn": {
     "description": "Request body for saving a new template version.",
     "properties": {
@@ -803,6 +922,26 @@
     "title": "TemplateSpec",
     "type": "object"
    },
+   "TracerPreset": {
+    "description": "Named parameter preset for one vectorisation backend.",
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "params": {
+      "additionalProperties": true,
+      "title": "Params",
+      "type": "object"
+     }
+    },
+    "required": [
+     "name",
+     "params"
+    ],
+    "title": "TracerPreset",
+    "type": "object"
+   },
    "ValidationError": {
     "properties": {
      "ctx": {
@@ -841,6 +980,253 @@
      "type"
     ],
     "title": "ValidationError",
+    "type": "object"
+   },
+   "VectorCandidateRecord": {
+    "description": "One measured vectorisation candidate for a corpus item.",
+    "properties": {
+     "backend": {
+      "title": "Backend",
+      "type": "string"
+     },
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "diff_sha256": {
+      "title": "Diff Sha256",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "item_id": {
+      "title": "Item Id",
+      "type": "integer"
+     },
+     "metrics": {
+      "$ref": "#/components/schemas/VectorMetrics"
+     },
+     "params": {
+      "additionalProperties": true,
+      "title": "Params",
+      "type": "object"
+     },
+     "pareto": {
+      "title": "Pareto",
+      "type": "boolean"
+     },
+     "pipeline_run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pipeline Run Id"
+     },
+     "preset": {
+      "title": "Preset",
+      "type": "string"
+     },
+     "render_sha256": {
+      "title": "Render Sha256",
+      "type": "string"
+     },
+     "svg_sha256": {
+      "title": "Svg Sha256",
+      "type": "string"
+     },
+     "wall_ms": {
+      "title": "Wall Ms",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "item_id",
+     "pipeline_run_id",
+     "backend",
+     "preset",
+     "params",
+     "svg_sha256",
+     "render_sha256",
+     "diff_sha256",
+     "metrics",
+     "wall_ms",
+     "pareto",
+     "created"
+    ],
+    "title": "VectorCandidateRecord",
+    "type": "object"
+   },
+   "VectorItemDetail": {
+    "description": "Full corpus item with all measured candidates and Pareto flags.",
+    "properties": {
+     "candidates": {
+      "items": {
+       "$ref": "#/components/schemas/VectorCandidateRecord"
+      },
+      "title": "Candidates",
+      "type": "array"
+     },
+     "item": {
+      "$ref": "#/components/schemas/VectorItemSummary"
+     }
+    },
+    "required": [
+     "item",
+     "candidates"
+    ],
+    "title": "VectorItemDetail",
+    "type": "object"
+   },
+   "VectorItemSummary": {
+    "description": "Compact corpus item row for the workbench list.",
+    "properties": {
+     "best_iou": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Best Iou"
+     },
+     "best_segments": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Best Segments"
+     },
+     "candidate_count": {
+      "title": "Candidate Count",
+      "type": "integer"
+     },
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "description": {
+      "title": "Description",
+      "type": "string"
+     },
+     "ground_truth_svg_sha256": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ground Truth Svg Sha256"
+     },
+     "height": {
+      "title": "Height",
+      "type": "integer"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "source_sha256": {
+      "title": "Source Sha256",
+      "type": "string"
+     },
+     "stratum": {
+      "title": "Stratum",
+      "type": "string"
+     },
+     "width": {
+      "title": "Width",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "stratum",
+     "description",
+     "source_sha256",
+     "ground_truth_svg_sha256",
+     "width",
+     "height",
+     "candidate_count",
+     "best_iou",
+     "best_segments",
+     "created"
+    ],
+    "title": "VectorItemSummary",
+    "type": "object"
+   },
+   "VectorMetrics": {
+    "description": "Per-candidate quality and complexity measurements against a source raster.",
+    "properties": {
+     "chamfer_px": {
+      "title": "Chamfer Px",
+      "type": "number"
+     },
+     "complexity": {
+      "$ref": "#/components/schemas/SvgComplexity"
+     },
+     "excess_ink_ratio": {
+      "title": "Excess Ink Ratio",
+      "type": "number"
+     },
+     "foreground_iou": {
+      "title": "Foreground Iou",
+      "type": "number"
+     },
+     "hausdorff95_px": {
+      "title": "Hausdorff95 Px",
+      "type": "number"
+     },
+     "mae": {
+      "title": "Mae",
+      "type": "number"
+     },
+     "missing_ink_ratio": {
+      "title": "Missing Ink Ratio",
+      "type": "number"
+     },
+     "psnr": {
+      "title": "Psnr",
+      "type": "number"
+     },
+     "ssim": {
+      "title": "Ssim",
+      "type": "number"
+     }
+    },
+    "required": [
+     "foreground_iou",
+     "missing_ink_ratio",
+     "excess_ink_ratio",
+     "mae",
+     "psnr",
+     "ssim",
+     "chamfer_px",
+     "hausdorff95_px",
+     "complexity"
+    ],
+    "title": "VectorMetrics",
     "type": "object"
    }
   }
@@ -1450,6 +1836,167 @@
      }
     },
     "summary": "Delete Template"
+   }
+  },
+  "/api/vectorise/backends": {
+   "get": {
+    "operationId": "get_vectorise_backends_api_vectorise_backends_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/BackendInfo"
+         },
+         "title": "Response Get Vectorise Backends Api Vectorise Backends Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Vectorise Backends"
+   }
+  },
+  "/api/vectorise/items": {
+   "get": {
+    "operationId": "get_vectorise_items_api_vectorise_items_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/VectorItemSummary"
+         },
+         "title": "Response Get Vectorise Items Api Vectorise Items Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Vectorise Items"
+   }
+  },
+  "/api/vectorise/items/seed": {
+   "post": {
+    "operationId": "post_vectorise_seed_api_vectorise_items_seed_post",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/VectorItemSummary"
+         },
+         "title": "Response Post Vectorise Seed Api Vectorise Items Seed Post",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Post Vectorise Seed"
+   }
+  },
+  "/api/vectorise/items/{item_id}": {
+   "get": {
+    "operationId": "get_vectorise_item_api_vectorise_items__item_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item_id",
+      "required": true,
+      "schema": {
+       "title": "Item Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VectorItemDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Vectorise Item"
+   }
+  },
+  "/api/vectorise/items/{item_id}/sweep": {
+   "post": {
+    "operationId": "post_vectorise_sweep_api_vectorise_items__item_id__sweep_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item_id",
+      "required": true,
+      "schema": {
+       "title": "Item Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/SweepRequest"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "B"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VectorItemDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Vectorise Sweep"
    }
   },
   "/api/worker/tick": {

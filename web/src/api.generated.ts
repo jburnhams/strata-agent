@@ -228,6 +228,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vectorise/backends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Vectorise Backends */
+        get: operations["get_vectorise_backends_api_vectorise_backends_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vectorise/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Vectorise Items */
+        get: operations["get_vectorise_items_api_vectorise_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vectorise/items/seed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Vectorise Seed */
+        post: operations["post_vectorise_seed_api_vectorise_items_seed_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vectorise/items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Vectorise Item */
+        get: operations["get_vectorise_item_api_vectorise_items__item_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vectorise/items/{item_id}/sweep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Vectorise Sweep */
+        post: operations["post_vectorise_sweep_api_vectorise_items__item_id__sweep_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/worker/tick": {
         parameters: {
             query?: never;
@@ -273,6 +358,20 @@ export interface components {
             sha256: string;
             /** Size Bytes */
             size_bytes: number;
+        };
+        /**
+         * BackendInfo
+         * @description Phase 0 backend audit entry describing availability, version, and presets.
+         */
+        BackendInfo: {
+            /** Available */
+            available: boolean;
+            /** Name */
+            name: string;
+            /** Presets */
+            presets: components["schemas"]["TracerPreset"][];
+            /** Version */
+            version: string | null;
         };
         /**
          * EventRecord
@@ -490,6 +589,40 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * SvgComplexity
+         * @description Structural and serialised complexity measurements for one SVG document.
+         */
+        SvgComplexity: {
+            /** Clip Mask Count */
+            clip_mask_count: number;
+            /** Def Count */
+            def_count: number;
+            /** Element Count */
+            element_count: number;
+            /** Group Count */
+            group_count: number;
+            /** Gzip Bytes */
+            gzip_bytes: number;
+            /** Path Count */
+            path_count: number;
+            /** Primitive Count */
+            primitive_count: number;
+            /** Segment Count */
+            segment_count: number;
+            /** Svg Bytes */
+            svg_bytes: number;
+            /** Use Count */
+            use_count: number;
+        };
+        /**
+         * SweepRequest
+         * @description Optional filter for which backends to run in a baseline sweep (defaults to all available).
+         */
+        SweepRequest: {
+            /** Backends */
+            backends?: string[] | null;
+        };
+        /**
          * TemplateIn
          * @description Request body for saving a new template version.
          */
@@ -570,6 +703,18 @@ export interface components {
              */
             system_prompt: string;
         };
+        /**
+         * TracerPreset
+         * @description Named parameter preset for one vectorisation backend.
+         */
+        TracerPreset: {
+            /** Name */
+            name: string;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -582,6 +727,107 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * VectorCandidateRecord
+         * @description One measured vectorisation candidate for a corpus item.
+         */
+        VectorCandidateRecord: {
+            /** Backend */
+            backend: string;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Diff Sha256 */
+            diff_sha256: string;
+            /** Id */
+            id: number;
+            /** Item Id */
+            item_id: number;
+            metrics: components["schemas"]["VectorMetrics"];
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /** Pareto */
+            pareto: boolean;
+            /** Pipeline Run Id */
+            pipeline_run_id: number | null;
+            /** Preset */
+            preset: string;
+            /** Render Sha256 */
+            render_sha256: string;
+            /** Svg Sha256 */
+            svg_sha256: string;
+            /** Wall Ms */
+            wall_ms: number;
+        };
+        /**
+         * VectorItemDetail
+         * @description Full corpus item with all measured candidates and Pareto flags.
+         */
+        VectorItemDetail: {
+            /** Candidates */
+            candidates: components["schemas"]["VectorCandidateRecord"][];
+            item: components["schemas"]["VectorItemSummary"];
+        };
+        /**
+         * VectorItemSummary
+         * @description Compact corpus item row for the workbench list.
+         */
+        VectorItemSummary: {
+            /** Best Iou */
+            best_iou: number | null;
+            /** Best Segments */
+            best_segments: number | null;
+            /** Candidate Count */
+            candidate_count: number;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Description */
+            description: string;
+            /** Ground Truth Svg Sha256 */
+            ground_truth_svg_sha256: string | null;
+            /** Height */
+            height: number;
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+            /** Source Sha256 */
+            source_sha256: string;
+            /** Stratum */
+            stratum: string;
+            /** Width */
+            width: number;
+        };
+        /**
+         * VectorMetrics
+         * @description Per-candidate quality and complexity measurements against a source raster.
+         */
+        VectorMetrics: {
+            /** Chamfer Px */
+            chamfer_px: number;
+            complexity: components["schemas"]["SvgComplexity"];
+            /** Excess Ink Ratio */
+            excess_ink_ratio: number;
+            /** Foreground Iou */
+            foreground_iou: number;
+            /** Hausdorff95 Px */
+            hausdorff95_px: number;
+            /** Mae */
+            mae: number;
+            /** Missing Ink Ratio */
+            missing_ink_ratio: number;
+            /** Psnr */
+            psnr: number;
+            /** Ssim */
+            ssim: number;
         };
     };
     responses: never;
@@ -1062,6 +1308,132 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TemplateRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_vectorise_backends_api_vectorise_backends_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackendInfo"][];
+                };
+            };
+        };
+    };
+    get_vectorise_items_api_vectorise_items_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorItemSummary"][];
+                };
+            };
+        };
+    };
+    post_vectorise_seed_api_vectorise_items_seed_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorItemSummary"][];
+                };
+            };
+        };
+    };
+    get_vectorise_item_api_vectorise_items__item_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorItemDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_vectorise_sweep_api_vectorise_items__item_id__sweep_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SweepRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorItemDetail"];
                 };
             };
             /** @description Validation Error */

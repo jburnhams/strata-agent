@@ -12,6 +12,8 @@ from strata_python import cli as shared
 from strata_python.tasks import Ticker
 
 from strataagent import __version__, db, engine, settings, store, worker
+from strataagent.vectorise import backends as vec_backends
+from strataagent.vectorise import sweep as vec_sweep
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -114,6 +116,48 @@ def cmd_templates(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_vectorise(args: argparse.Namespace) -> int:
+    if args.vec_cmd == "backends":
+        info = vec_backends.list_backends()
+        if args.json:
+            print(json.dumps([b.model_dump(mode="json") for b in info], indent=1))
+            return 0
+        for b in info:
+            status = b.version or "available" if b.available else "missing"
+            print(f"  {b.name:<12} {status}")
+        return 0
+    if args.vec_cmd == "seed":
+        with db.session() as s:
+            items = vec_sweep.seed_starter_corpus(s)
+        if args.json:
+            print(json.dumps([i.model_dump(mode="json") for i in items], indent=1))
+            return 0
+        for i in items:
+            print(f"  #{i.id:<4} {i.name:<18} {i.stratum:<12} {i.width}x{i.height}")
+        return 0
+    if args.vec_cmd == "sweep":
+        with db.session() as s:
+            items = vec_sweep.list_items(s)
+            if args.item:
+                items = [i for i in items if i.name == args.item]
+                if not items:
+                    sys.exit(f"No vectorisation item named {args.item!r}.")
+            results: list[vec_sweep.VectorItemDetail] = []
+            for item in items:
+                try:
+                    results.append(vec_sweep.run_baseline_sweep(s, item.id, backends=args.backend or None))
+                except (KeyError, ValueError) as e:
+                    sys.exit(str(e))
+        if args.json:
+            print(json.dumps([r.model_dump(mode="json") for r in results], indent=1))
+            return 0
+        for r in results:
+            best = f"{r.item.best_iou:.3f}" if r.item.best_iou is not None else "n/a"
+            print(f"  #{r.item.id:<4} {r.item.name:<18} candidates={len(r.candidates)} best_iou={best}")
+        return 0
+    return 0  # pragma: no cover
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="strata-agent")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -146,6 +190,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     tp = sub.add_parser("templates", help="list saved templates")
     tp.add_argument("--json", action="store_true")
     tp.set_defaults(fn=cmd_templates)
+
+    vec = sub.add_parser("vectorise", help="M3 vectorisation workbench (backends, seed, sweep)")
+    vsub = vec.add_subparsers(dest="vec_cmd", required=True)
+    vb = vsub.add_parser("backends", help="audit available vectorisation backends")
+    vb.add_argument("--json", action="store_true")
+    vb.set_defaults(fn=cmd_vectorise)
+    vs = vsub.add_parser("seed", help="seed the starter synthetic corpus")
+    vs.add_argument("--json", action="store_true")
+    vs.set_defaults(fn=cmd_vectorise)
+    vw = vsub.add_parser("sweep", help="run baseline sweeps on corpus items")
+    vw.add_argument("--item", help="limit sweep to one item name")
+    vw.add_argument("--backend", action="append", help="backend name (repeatable; default all available)")
+    vw.add_argument("--json", action="store_true")
+    vw.set_defaults(fn=cmd_vectorise)
 
     shared.add_set(sub, settings.SETTINGS)
     shared.add_serve(sub, run_server, default_port=8360)

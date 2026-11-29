@@ -30,6 +30,8 @@ from strata_python.contracts import Page
 from strata_python.db.web import DbSession, add_database
 
 from strataagent import __version__, artifacts, db, engine, settings, store, system, worker
+from strataagent.vectorise import backends as vec_backends
+from strataagent.vectorise import sweep as vec_sweep
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
@@ -112,6 +114,29 @@ def create_app() -> FastAPI:
     def get_artifact_raw(sha256: str, s: DbSession) -> Response:
         ref, data = artifacts.read_bytes(s, sha256)
         return Response(content=data, media_type=ref.media_type)
+
+    @app.get("/api/vectorise/backends")
+    def get_vectorise_backends() -> list[vec_backends.BackendInfo]:
+        return vec_backends.list_backends()
+
+    @app.get("/api/vectorise/items")
+    def get_vectorise_items(s: DbSession) -> list[vec_sweep.VectorItemSummary]:
+        return vec_sweep.list_items(s)
+
+    @app.post("/api/vectorise/items/seed")
+    def post_vectorise_seed(s: DbSession) -> list[vec_sweep.VectorItemSummary]:
+        return vec_sweep.seed_starter_corpus(s)
+
+    @app.get("/api/vectorise/items/{item_id}")
+    def get_vectorise_item(item_id: int, s: DbSession) -> vec_sweep.VectorItemDetail:
+        return vec_sweep.get_item_detail(s, item_id)
+
+    @app.post("/api/vectorise/items/{item_id}/sweep")
+    def post_vectorise_sweep(
+        item_id: int, s: DbSession, b: vec_sweep.SweepRequest | None = None
+    ) -> vec_sweep.VectorItemDetail:
+        req = b or vec_sweep.SweepRequest()
+        return vec_sweep.run_baseline_sweep(s, item_id, backends=req.backends)
 
     web.add_web(app, STATIC, LANDING)  # last: its catch-all serves the web app at every other path
     return app
