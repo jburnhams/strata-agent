@@ -4,6 +4,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-11-29
 
+**M3b Scene graph, geometric fitters, selective residuals, and Arm B deterministic controller (Phase 2)**
+Implemented the deterministic hybrid vectorisation stack (`Arm B`) from `agentic-vectorisation-research-spec.md` and wired it directly into the M3 baseline sweep and Pareto comparison workbench.
+
+- `src/strataagent/vectorise/scene.py` **new**: versioned `SceneGraph`, `SceneComponent` (`line`, `circle`, `rect`, `ellipse`, `polyline`, `fallback_svg`), `component_param_count` / `scene_param_count`, and deterministic `compile_scene_to_svg`.
+- `src/strataagent/vectorise/fitters.py` **new**: pure-NumPy 8-connected `extract_regions`, competing geometric fitters (PCA line, circle/disk/ring, axis-aligned rect/frame), and local `vtracer` contour fallback (`propose_candidates`).
+- `src/strataagent/vectorise/residuals.py` **new**: `classify_residuals` separating `incidental_noise` and `explained_boundary` from `missing_structure`, `ambiguous`, and `excess_geometry` using tolerance bands on signed ink residuals.
+- `src/strataagent/vectorise/arm_b.py` **new**, `src/strataagent/vectorise/backends.py`: `run_arm_b` deterministic controller (`clean`, `facsimile`, `abstract`) registered as `ArmBAdapter` (`arm_b`) alongside `vtracer` and `potrace`.
+- `tests/unit/test_arm_b.py` **new**: unit tests covering scene compilation, primitive recovery, all 5 residual categories, fixture benchmarks, and Pareto sweep integration.
+
 **M3a Vectorisation workbench (Phases 0–1: corpus, `resvg-py` renderer, metrics, baseline sweeps, Comparison Gallery)**
 Implemented the Phase 0–1 evaluation workbench from `agentic-vectorisation-research-spec.md` on top of Keel Core pipelines, artifacts, and `strata-react`'s `<Compare>`.
 
