@@ -52,6 +52,9 @@ class RunSpec(ApiModel):
     budgets: RunBudgets = Field(default_factory=RunBudgets)
     criteria: list[str] = Field(default_factory=list)
     max_tokens: int | None = None
+    # Workload context a worker uses to rebuild tools after a restart or a parked batch resume (e.g. `{"workload":
+    # "vectorise", "item_id": 3, "arm": "arm_g_haiku_harness", "policy": "clean"}`). Empty for generic runs.
+    context: dict[str, Any] = Field(default_factory=dict)
 
 
 class RunSummary(ApiModel):

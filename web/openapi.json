@@ -1,6 +1,149 @@
 {
  "components": {
   "schemas": {
+   "AgentArmRequest": {
+    "description": "Request body for running an agentic vectorisation arm on a corpus item.",
+    "properties": {
+     "arm": {
+      "default": "arm_g_haiku_harness",
+      "enum": [
+       "arm_c_haiku_direct",
+       "arm_d_opus_direct",
+       "arm_g_haiku_harness",
+       "arm_h_opus_harness"
+      ],
+      "title": "Arm",
+      "type": "string"
+     },
+     "max_turns": {
+      "default": 6,
+      "title": "Max Turns",
+      "type": "integer"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "policy": {
+      "default": "clean",
+      "enum": [
+       "clean",
+       "facsimile",
+       "abstract"
+      ],
+      "title": "Policy",
+      "type": "string"
+     },
+     "priority": {
+      "default": "high",
+      "enum": [
+       "high",
+       "normal",
+       "low"
+      ],
+      "title": "Priority",
+      "type": "string"
+     }
+    },
+    "title": "AgentArmRequest",
+    "type": "object"
+   },
+   "AgentArmResult": {
+    "description": "Outcome of running or queueing an agentic vectorisation arm.",
+    "properties": {
+     "arm": {
+      "enum": [
+       "arm_c_haiku_direct",
+       "arm_d_opus_direct",
+       "arm_g_haiku_harness",
+       "arm_h_opus_harness"
+      ],
+      "title": "Arm",
+      "type": "string"
+     },
+     "candidate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/VectorCandidateRecord"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "item_id": {
+      "title": "Item Id",
+      "type": "integer"
+     },
+     "run": {
+      "$ref": "#/components/schemas/RunSummary"
+     }
+    },
+    "required": [
+     "arm",
+     "item_id",
+     "run",
+     "candidate"
+    ],
+    "title": "AgentArmResult",
+    "type": "object"
+   },
+   "ArmAggregate": {
+    "description": "Quality/complexity summary for one backend:preset across the corpus.",
+    "properties": {
+     "backend": {
+      "title": "Backend",
+      "type": "string"
+     },
+     "items": {
+      "title": "Items",
+      "type": "integer"
+     },
+     "mean_gzip_bytes": {
+      "title": "Mean Gzip Bytes",
+      "type": "number"
+     },
+     "mean_iou": {
+      "title": "Mean Iou",
+      "type": "number"
+     },
+     "mean_segments": {
+      "title": "Mean Segments",
+      "type": "number"
+     },
+     "mean_ssim": {
+      "title": "Mean Ssim",
+      "type": "number"
+     },
+     "pareto_count": {
+      "title": "Pareto Count",
+      "type": "integer"
+     },
+     "preset": {
+      "title": "Preset",
+      "type": "string"
+     }
+    },
+    "required": [
+     "backend",
+     "preset",
+     "items",
+     "pareto_count",
+     "mean_iou",
+     "mean_ssim",
+     "mean_segments",
+     "mean_gzip_bytes"
+    ],
+    "title": "ArmAggregate",
+    "type": "object"
+   },
    "ArtifactRef": {
     "description": "Metadata for one stored artifact (returned by tools, API routes and run events).",
     "properties": {
@@ -233,6 +376,33 @@
      "total"
     ],
     "title": "Page[RunSummary]",
+    "type": "object"
+   },
+   "PilotReport": {
+    "description": "Corpus-wide quality/complexity/cost frontier summary across all baselines and agent arms.",
+    "properties": {
+     "arms": {
+      "items": {
+       "$ref": "#/components/schemas/ArmAggregate"
+      },
+      "title": "Arms",
+      "type": "array"
+     },
+     "total_candidates": {
+      "title": "Total Candidates",
+      "type": "integer"
+     },
+     "total_items": {
+      "title": "Total Items",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "total_items",
+     "total_candidates",
+     "arms"
+    ],
+    "title": "PilotReport",
     "type": "object"
    },
    "RunBudgets": {
@@ -1943,6 +2113,62 @@
     "summary": "Get Vectorise Item"
    }
   },
+  "/api/vectorise/items/{item_id}/agent": {
+   "post": {
+    "operationId": "post_vectorise_agent_api_vectorise_items__item_id__agent_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item_id",
+      "required": true,
+      "schema": {
+       "title": "Item Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/AgentArmRequest"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "B"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AgentArmResult"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Vectorise Agent"
+   }
+  },
   "/api/vectorise/items/{item_id}/sweep": {
    "post": {
     "operationId": "post_vectorise_sweep_api_vectorise_items__item_id__sweep_post",
@@ -1997,6 +2223,24 @@
      }
     },
     "summary": "Post Vectorise Sweep"
+   }
+  },
+  "/api/vectorise/report": {
+   "get": {
+    "operationId": "get_vectorise_report_api_vectorise_report_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PilotReport"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Vectorise Report"
    }
   },
   "/api/worker/tick": {

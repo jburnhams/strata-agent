@@ -1,5 +1,10 @@
 # Progress log
 
+## 2026-11-30: M3c Agentic vectorisation harness (Phase 6: Arms C, D, G, H + PilotReport)
+
+- Implemented `src/strataagent/vectorise/agent_harness.py`: `VectorSession` (transactional versioned scene state, rollback history, best-state retention), `build_direct_tool_group` (Arms C/D `submit_svg` + `Complete`), `build_harness_tool_group` (Arms G/H `inspect_scene`, `propose_reconstructions`, `apply_candidate`, `classify_residuals`, `rollback`, `Complete` with visual `image_refs`), `run_agent_arm` (sync `high` or batch-parked `normal`/`low` on `strata-models`, persisting into `VectorCandidate` + Pareto frontier), and `build_pilot_report`.
+- Added `POST /api/vectorise/items/{id}/agent`, `GET /api/vectorise/report`, and CLI `strata-agent vectorise agent|report`.
+
 ## 2026-11-29: M3b Scene graph, geometric fitters, selective residuals & Arm B controller
 
 - Implemented `src/strataagent/vectorise/scene.py` (`SceneGraph`, `SceneComponent`, `compile_scene_to_svg`, `scene_param_count`), `fitters.py` (8-connected region extraction + competing PCA line, circle/ring, rect/frame, and local `vtracer` contour fitters), `residuals.py` (signed residual classification separating `incidental_noise` and `explained_boundary` from `missing_structure`, `ambiguous`, and `excess_geometry`), and `arm_b.py` (deterministic hybrid controller across `clean`, `facsimile`, and `abstract` policies).

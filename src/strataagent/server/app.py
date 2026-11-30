@@ -30,6 +30,7 @@ from strata_python.contracts import Page
 from strata_python.db.web import DbSession, add_database
 
 from strataagent import __version__, artifacts, db, engine, settings, store, system, worker
+from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
 from strataagent.vectorise import sweep as vec_sweep
 
@@ -137,6 +138,25 @@ def create_app() -> FastAPI:
     ) -> vec_sweep.VectorItemDetail:
         req = b or vec_sweep.SweepRequest()
         return vec_sweep.run_baseline_sweep(s, item_id, backends=req.backends)
+
+    @app.post("/api/vectorise/items/{item_id}/agent")
+    def post_vectorise_agent(
+        item_id: int, s: DbSession, b: vec_agent.AgentArmRequest | None = None
+    ) -> vec_agent.AgentArmResult:
+        req = b or vec_agent.AgentArmRequest()
+        return vec_agent.run_agent_arm(
+            s,
+            item_id,
+            arm=req.arm,
+            policy=req.policy,
+            model=req.model,
+            priority=req.priority,
+            max_turns=req.max_turns,
+        )
+
+    @app.get("/api/vectorise/report")
+    def get_vectorise_report(s: DbSession) -> vec_agent.PilotReport:
+        return vec_agent.build_pilot_report(s)
 
     web.add_web(app, STATIC, LANDING)  # last: its catch-all serves the web app at every other path
     return app

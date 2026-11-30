@@ -12,11 +12,14 @@ from sqlalchemy.orm import Session
 from strataagent import engine, llm, settings
 from strataagent.models import AgentRun
 from strataagent.tools import ToolGroup, make_complete_tool
+from strataagent.vectorise import agent_harness
 
 
-def default_tools_for_run(run: AgentRun) -> ToolGroup:
-    """Default tool group for a generic run: adds `Complete` when frozen criteria were configured."""
+def default_tools_for_run(run: AgentRun, artifact_root: Path | None = None) -> ToolGroup:
+    """Tool group for a run: rebuilt from its workload context (vectorisation), else `Complete` for frozen criteria."""
     spec = engine.RunSpec.model_validate_json(run.spec_json)
+    if spec.context.get("workload") == agent_harness.WORKLOAD:
+        return agent_harness.tools_for_vectorise_run(run, root=artifact_root)
     if spec.criteria:
         return ToolGroup([make_complete_tool(criteria=spec.criteria)])
     return ToolGroup([])
@@ -27,12 +30,32 @@ def default_client() -> llm.StrataModelsClient:
     return llm.StrataModelsClient(settings.models_url())
 
 
+def _finish(s: Session, run: AgentRun, artifact_root: Path | None) -> engine.RunSummary:
+    """Summarise `run`, first recording a finished workload run's result (a vectorisation candidate) when it has one."""
+    if run.status in engine.TERMINAL_STATUSES:
+        agent_harness.finalize_run(s, run, root=artifact_root)
+    return engine.summarize_run(run)
+
+
+def _resolve_tools_for_run(
+    tools_for_run: Callable[[AgentRun], ToolGroup] | None,
+    artifact_root: Path | None,
+) -> Callable[[AgentRun], ToolGroup]:
+    if tools_for_run is not None:
+        return tools_for_run
+
+    def _default(run: AgentRun) -> ToolGroup:
+        return default_tools_for_run(run, artifact_root)
+
+    return _default
+
+
 def step_one(
     s: Session,
     run_id: int,
     *,
     llm_client: llm.LlmClient | None = None,
-    tools_for_run: Callable[[AgentRun], ToolGroup] = default_tools_for_run,
+    tools_for_run: Callable[[AgentRun], ToolGroup] | None = None,
     artifact_root: Path | None = None,
 ) -> engine.RunSummary:
     """Advance or drive one run against `strata-models` and return its updated summary."""
@@ -40,27 +63,28 @@ def step_one(
     if row is None:
         raise KeyError(f"There is no run {run_id}.")
     client = llm_client or default_client()
-    tools = tools_for_run(row)
+    tools = _resolve_tools_for_run(tools_for_run, artifact_root)(row)
     updated = engine.drive_run(s, run_id, llm_client=client, tools=tools, artifact_root=artifact_root)
-    return engine.summarize_run(updated)
+    return _finish(s, updated, artifact_root)
 
 
 def tick(
     s: Session,
     *,
     llm_client: llm.LlmClient | None = None,
-    tools_for_run: Callable[[AgentRun], ToolGroup] = default_tools_for_run,
+    tools_for_run: Callable[[AgentRun], ToolGroup] | None = None,
     artifact_root: Path | None = None,
 ) -> list[engine.RunSummary]:
     """One worker pass: resume finished `waiting_llm` batch jobs, then drive all `queued` runs."""
     client = llm_client or default_client()
     touched: list[engine.RunSummary] = []
+    resolver = _resolve_tools_for_run(tools_for_run, artifact_root)
 
-    resumed = engine.resume_waiting_runs(s, llm_client=client, tools_for_run=tools_for_run, artifact_root=artifact_root)
-    touched.extend(engine.summarize_run(r) for r in resumed)
+    resumed = engine.resume_waiting_runs(s, llm_client=client, tools_for_run=resolver, artifact_root=artifact_root)
+    touched.extend(_finish(s, r, artifact_root) for r in resumed)
 
     queued = list(s.scalars(select(AgentRun).where(AgentRun.status == "queued").order_by(AgentRun.id)).all())
     for row in queued:
-        updated = engine.drive_run(s, row.id, llm_client=client, tools=tools_for_run(row), artifact_root=artifact_root)
-        touched.append(engine.summarize_run(updated))
+        updated = engine.drive_run(s, row.id, llm_client=client, tools=resolver(row), artifact_root=artifact_root)
+        touched.append(_finish(s, updated, artifact_root))
     return touched

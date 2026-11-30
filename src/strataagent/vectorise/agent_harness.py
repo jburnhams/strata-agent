@@ -1,0 +1,671 @@
+"""Phase 6 Agentic Vectorisation Harness (Arms C, D, G, H) on top of Keel Core (§15, §20 of research spec).
+
+Wires the vectorisation domain tools (`inspect_scene`, `propose_reconstructions`, `apply_candidate`,
+`classify_residuals`, `rollback`, plus direct `submit_svg` for Arms C/D) into Keel `ToolGroup`s with
+visual `image_refs`, frozen completion criteria, and best-state retention, then records the resulting
+vectorisation into `VectorCandidate` and recomputes the Pareto frontier."""
+
+import datetime
+import io
+import json
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal, cast
+
+import numpy as np
+from PIL import Image
+from sqlalchemy import select
+from sqlalchemy.orm import Session, object_session
+from strata_python.contracts import ApiModel
+
+from strataagent import artifacts, engine, llm, settings, store
+from strataagent.models import AgentRun, RunEvent, VectorCandidate, VectorItem
+from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
+from strataagent.vectorise import arm_b, fitters, metrics, render, residuals, scene, svg_guard, sweep
+
+WORKLOAD = "vectorise"
+# State-changing tools whose successful calls are replayed to rebuild a session from the event ledger.
+REPLAYED_TOOLS: frozenset[str] = frozenset({"apply_candidate", "rollback", "submit_svg"})
+
+ArmId = Literal[
+    "arm_c_haiku_direct",
+    "arm_d_opus_direct",
+    "arm_g_haiku_harness",
+    "arm_h_opus_harness",
+]
+
+ARM_DEFAULT_MODEL: dict[ArmId, str] = {
+    "arm_c_haiku_direct": "claude-haiku-5-5-api",
+    "arm_d_opus_direct": "claude-opus-5-5-api",
+    "arm_g_haiku_harness": "claude-haiku-5-5-api",
+    "arm_h_opus_harness": "claude-opus-5-5-api",
+}
+
+DIRECT_ARMS: frozenset[ArmId] = frozenset({"arm_c_haiku_direct", "arm_d_opus_direct"})
+
+
+class AgentArmRequest(ApiModel):
+    """Request body for running an agentic vectorisation arm on a corpus item."""
+
+    arm: ArmId = "arm_g_haiku_harness"
+    policy: scene.PolicyName = "clean"
+    model: str | None = None
+    priority: llm.Priority = "high"
+    max_turns: int = 6
+
+
+class AgentArmResult(ApiModel):
+    """Outcome of running or queueing an agentic vectorisation arm."""
+
+    arm: ArmId
+    item_id: int
+    run: engine.RunSummary
+    candidate: sweep.VectorCandidateRecord | None = None
+
+
+class ArmAggregate(ApiModel):
+    """Quality/complexity summary for one backend:preset across the corpus."""
+
+    backend: str
+    preset: str
+    items: int
+    pareto_count: int
+    mean_iou: float
+    mean_ssim: float
+    mean_segments: float
+    mean_gzip_bytes: float
+
+
+class PilotReport(ApiModel):
+    """Corpus-wide quality/complexity/cost frontier summary across all baselines and agent arms."""
+
+    total_items: int
+    total_candidates: int
+    arms: list[ArmAggregate]
+
+
+def _empty_decisions() -> list[dict[str, Any]]:
+    return []
+
+
+@dataclass
+class VectorSession:
+    """Transactional working state for one agentic vectorisation run (with history and best-state retention)."""
+
+    item_id: int
+    item_name: str
+    source_png: bytes
+    source_sha256: str
+    width: int
+    height: int
+    policy: scene.PolicyName
+    regions: list[fitters.RegionMask]
+    proposals: dict[str, list[fitters.RegionCandidate]]
+    current: scene.SceneGraph
+    history: list[scene.SceneGraph]
+    best_svg: str
+    best_rendered: bytes
+    best_metrics: metrics.VectorMetrics
+    submitted_direct: bool = False
+    decisions: list[dict[str, Any]] = field(default_factory=_empty_decisions)
+
+    def score_and_track(self, svg: str) -> tuple[bytes, metrics.VectorMetrics, bool]:
+        rendered = render.render_svg_to_png(svg, width=self.width, height=self.height)
+        m = metrics.compute_metrics(self.source_png, svg, rendered)
+        improved = m.foreground_iou > self.best_metrics.foreground_iou or (
+            m.foreground_iou >= self.best_metrics.foreground_iou - 0.01
+            and m.complexity.segment_count < self.best_metrics.complexity.segment_count
+        )
+        if improved:
+            self.best_svg = svg
+            self.best_rendered = rendered
+            self.best_metrics = m
+        return rendered, m, improved
+
+
+def _init_session(
+    s: Session,
+    item: VectorItem,
+    *,
+    policy: scene.PolicyName,
+    root: Path | None,
+) -> VectorSession:
+    _, source_png = artifacts.read_bytes(s, item.source_sha256, root=root)
+    baseline = arm_b.run_arm_b(source_png, policy=policy)
+    with Image.open(io.BytesIO(source_png)) as im:
+        arr = np.asarray(im.convert("L"), dtype=np.float32) / 255.0
+    ink_mask = (1.0 - arr) >= 0.5
+    regions = fitters.extract_regions(ink_mask, min_pixels=arm_b.POLICY_MIN_REGION_PX[policy])
+    proposals: dict[str, list[fitters.RegionCandidate]] = {
+        reg.region_id: fitters.propose_candidates(reg, z_order=idx) for idx, reg in enumerate(regions)
+    }
+    rendered = render.render_svg_to_png(baseline.svg, width=item.width, height=item.height)
+    return VectorSession(
+        item_id=item.id,
+        item_name=item.name,
+        source_png=source_png,
+        source_sha256=item.source_sha256,
+        width=item.width,
+        height=item.height,
+        policy=policy,
+        regions=regions,
+        proposals=proposals,
+        current=baseline.scene.model_copy(deep=True),
+        history=[baseline.scene.model_copy(deep=True)],
+        best_svg=baseline.svg,
+        best_rendered=rendered,
+        best_metrics=baseline.metrics,
+    )
+
+
+def _cand_id(region_id: str, idx: int, cand: fitters.RegionCandidate) -> str:
+    return f"{region_id}:{idx}:{cand.component.provenance.replace(':', '_')}"
+
+
+def build_direct_tool_group(vs: VectorSession) -> ToolGroup:
+    """ToolGroup for Arms C & D (direct SVG generation with common validity & render check)."""
+
+    def handle_submit_svg(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        svg = str(args.get("svg") or "").strip()
+        try:
+            svg_guard.validate_and_measure_svg(svg, pure_vector=True)
+        except svg_guard.SvgValidationError as e:
+            return ToolResult(text=f"Invalid SVG: {e}", is_error=True)
+        rendered = render.render_svg_to_png(svg, width=vs.width, height=vs.height)
+        m = metrics.compute_metrics(vs.source_png, svg, rendered)
+        if not vs.submitted_direct or m.foreground_iou >= vs.best_metrics.foreground_iou:
+            vs.best_svg = svg
+            vs.best_rendered = rendered
+            vs.best_metrics = m
+        vs.submitted_direct = True
+        ren_ref = artifacts.store_bytes(
+            ctx.session,
+            rendered,
+            kind="agent_render",
+            media_type="image/png",
+            produced_by_run_id=ctx.run_id,
+            root=ctx.artifact_root,
+        )
+        diff_ref = artifacts.store_bytes(
+            ctx.session,
+            metrics.render_diff_png(vs.source_png, rendered),
+            kind="agent_diff",
+            media_type="image/png",
+            produced_by_run_id=ctx.run_id,
+            root=ctx.artifact_root,
+        )
+        return ToolResult(
+            text=json.dumps({"metrics": m.model_dump(mode="json")}, sort_keys=True),
+            artifacts=[ren_ref, diff_ref],
+            image_refs=[ren_ref.sha256, diff_ref.sha256],
+        )
+
+    def check_direct(_args: dict[str, Any]) -> list[str]:
+        return [] if vs.submitted_direct else ["Call submit_svg with a valid pure-vector SVG before completing."]
+
+    submit_spec = ToolSpec(
+        name="submit_svg",
+        description="Validate, render, and score a pure-vector SVG reconstruction of the source illustration.",
+        parameters={
+            "type": "object",
+            "properties": {"svg": {"type": "string", "description": "Complete pure-vector <svg> document"}},
+            "required": ["svg"],
+        },
+        handler=handle_submit_svg,
+    )
+    complete_spec = make_complete_tool(
+        criteria=["A valid pure-vector SVG has been submitted and rendered via submit_svg."],
+        check=check_direct,
+    )
+    return ToolGroup([submit_spec, complete_spec])
+
+
+def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
+    """ToolGroup for Arms G & H (candidate-based scene editing + selective residuals + visual feedback)."""
+
+    def handle_inspect_scene(ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        svg = scene.compile_scene_to_svg(vs.current)
+        rendered = render.render_svg_to_png(svg, width=vs.width, height=vs.height)
+        m = metrics.compute_metrics(vs.source_png, svg, rendered)
+        ren_ref = artifacts.store_bytes(
+            ctx.session,
+            rendered,
+            kind="agent_render",
+            media_type="image/png",
+            produced_by_run_id=ctx.run_id,
+            root=ctx.artifact_root,
+        )
+        diff_ref = artifacts.store_bytes(
+            ctx.session,
+            metrics.render_diff_png(vs.source_png, rendered),
+            kind="agent_diff",
+            media_type="image/png",
+            produced_by_run_id=ctx.run_id,
+            root=ctx.artifact_root,
+        )
+        summary = {
+            "scene_version": vs.current.version,
+            "policy": vs.policy,
+            "regions": [{"region_id": r.region_id, "bbox": list(r.bbox), "area_px": r.pixel_count} for r in vs.regions],
+            "components": [
+                {"id": c.id, "kind": c.kind, "provenance": c.provenance, "bbox": list(c.bbox)}
+                for c in vs.current.components
+            ],
+            "metrics": m.model_dump(mode="json"),
+        }
+        return ToolResult(
+            text=json.dumps(summary, sort_keys=True),
+            artifacts=[ren_ref, diff_ref],
+            image_refs=[ren_ref.sha256, diff_ref.sha256],
+        )
+
+    def handle_propose(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        rid = str(args.get("region_id") or "")
+        cands = vs.proposals.get(rid)
+        if cands is None:
+            return ToolResult(text=f"Unknown region_id {rid!r}.", is_error=True)
+        rows = [
+            {
+                "candidate_id": _cand_id(rid, idx, c),
+                "kind": c.component.kind,
+                "provenance": c.component.provenance,
+                "local_iou": c.local_iou,
+                "param_count": c.param_count,
+            }
+            for idx, c in enumerate(cands)
+        ]
+        return ToolResult(
+            text=json.dumps({"region_id": rid, "scene_version": vs.current.version, "candidates": rows}, sort_keys=True)
+        )
+
+    def handle_apply(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        rid = str(args.get("region_id") or "")
+        cid = str(args.get("candidate_id") or "")
+        expected_version = int(args.get("expected_version", -1))
+        if expected_version != vs.current.version:
+            return ToolResult(
+                text=f"Version conflict: expected {expected_version}, current is {vs.current.version}.",
+                is_error=True,
+            )
+        cands = vs.proposals.get(rid)
+        if cands is None:
+            return ToolResult(text=f"Unknown region_id {rid!r}.", is_error=True)
+        chosen = next((c for idx, c in enumerate(cands) if _cand_id(rid, idx, c) == cid), None)
+        if chosen is None:
+            return ToolResult(text=f"Unknown candidate_id {cid!r} for region {rid!r}.", is_error=True)
+
+        next_scene = vs.current.model_copy(deep=True)
+        next_scene.version = vs.current.version + 1
+        target_comp_id = f"c_{rid}"
+        replaced = False
+        for i, existing in enumerate(next_scene.components):
+            if existing.id == target_comp_id:
+                next_scene.components[i] = chosen.component.model_copy(deep=True)
+                replaced = True
+                break
+        if not replaced:
+            next_scene.components.append(chosen.component.model_copy(deep=True))
+
+        svg = scene.compile_scene_to_svg(next_scene)
+        svg_guard.validate_and_measure_svg(svg, pure_vector=True)
+        rendered, m, improved = vs.score_and_track(svg)
+        vs.current = next_scene
+        vs.history.append(next_scene.model_copy(deep=True))
+        vs.decisions.append(
+            {"action": "apply_candidate", "region_id": rid, "candidate_id": cid, "version": next_scene.version}
+        )
+
+        diff_ref = artifacts.store_bytes(
+            ctx.session,
+            metrics.render_diff_png(vs.source_png, rendered),
+            kind="agent_diff",
+            media_type="image/png",
+            produced_by_run_id=ctx.run_id,
+            root=ctx.artifact_root,
+        )
+        return ToolResult(
+            text=json.dumps(
+                {"scene_version": next_scene.version, "improved_best": improved, "metrics": m.model_dump(mode="json")},
+                sort_keys=True,
+            ),
+            artifacts=[diff_ref],
+            image_refs=[diff_ref.sha256],
+        )
+
+    def handle_classify_residuals(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        svg = scene.compile_scene_to_svg(vs.current)
+        rendered = render.render_svg_to_png(svg, width=vs.width, height=vs.height)
+        recs = residuals.classify_residuals(vs.source_png, rendered)
+        return ToolResult(
+            text=json.dumps(
+                {
+                    "scene_version": vs.current.version,
+                    "residuals": [r.model_dump(mode="json") for r in recs],
+                },
+                sort_keys=True,
+            )
+        )
+
+    def handle_rollback(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        version = int(args.get("version", -1))
+        found = next((h for h in vs.history if h.version == version), None)
+        if found is None:
+            return ToolResult(text=f"Unknown scene version {version}.", is_error=True)
+        restored = found.model_copy(deep=True)
+        restored.version = vs.current.version + 1
+        vs.current = restored
+        vs.history.append(restored.model_copy(deep=True))
+        return ToolResult(
+            text=json.dumps({"scene_version": restored.version, "restored_from": version}, sort_keys=True)
+        )
+
+    specs = [
+        ToolSpec(
+            name="inspect_scene",
+            description="Inspect current scene version, regions, components, metrics, and render/diff images.",
+            parameters={"type": "object", "properties": {}},
+            handler=handle_inspect_scene,
+        ),
+        ToolSpec(
+            name="propose_reconstructions",
+            description="List competing geometric and contour fallback candidates for one region without mutating.",
+            parameters={
+                "type": "object",
+                "properties": {"region_id": {"type": "string"}},
+                "required": ["region_id"],
+            },
+            handler=handle_propose,
+        ),
+        ToolSpec(
+            name="apply_candidate",
+            description="Transactionally replace a region's component with a proposed candidate at expected_version.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "region_id": {"type": "string"},
+                    "candidate_id": {"type": "string"},
+                    "expected_version": {"type": "integer"},
+                },
+                "required": ["region_id", "candidate_id", "expected_version"],
+            },
+            handler=handle_apply,
+        ),
+        ToolSpec(
+            name="classify_residuals",
+            description="Classify signed ink residuals into noise, explained boundary, missing structure, or excess.",
+            parameters={"type": "object", "properties": {}},
+            handler=handle_classify_residuals,
+        ),
+        ToolSpec(
+            name="rollback",
+            description="Restore an earlier scene version as a new revision.",
+            parameters={
+                "type": "object",
+                "properties": {"version": {"type": "integer"}},
+                "required": ["version"],
+            },
+            handler=handle_rollback,
+        ),
+        make_complete_tool(
+            criteria=[
+                "Current scene is valid pure-vector SVG and best feasible reconstruction is retained.",
+            ]
+        ),
+    ]
+    return ToolGroup(specs)
+
+
+def _record_candidate(
+    s: Session,
+    vs: VectorSession,
+    *,
+    arm: ArmId,
+    wall_ms: int,
+    root: Path | None,
+) -> sweep.VectorCandidateRecord:
+    svg_ref = artifacts.store_text(
+        s,
+        vs.best_svg,
+        kind="candidate_svg",
+        media_type="image/svg+xml",
+        meta={"item_id": vs.item_id, "backend": arm, "preset": vs.policy},
+        root=root,
+    )
+    ren_ref = artifacts.store_bytes(
+        s,
+        vs.best_rendered,
+        kind="candidate_render",
+        media_type="image/png",
+        meta={"item_id": vs.item_id, "backend": arm, "preset": vs.policy},
+        root=root,
+    )
+    diff_ref = artifacts.store_bytes(
+        s,
+        metrics.render_diff_png(vs.source_png, vs.best_rendered),
+        kind="candidate_diff",
+        media_type="image/png",
+        meta={"item_id": vs.item_id, "backend": arm, "preset": vs.policy},
+        root=root,
+    )
+    existing = s.scalars(
+        select(VectorCandidate).where(
+            VectorCandidate.item_id == vs.item_id,
+            VectorCandidate.backend == arm,
+            VectorCandidate.preset == vs.policy,
+        )
+    ).first()
+    params_json = json.dumps({"policy": vs.policy, "decisions": len(vs.decisions)}, sort_keys=True)
+    if existing is not None:
+        existing.params_json = params_json
+        existing.svg_sha256 = svg_ref.sha256
+        existing.render_sha256 = ren_ref.sha256
+        existing.diff_sha256 = diff_ref.sha256
+        existing.metrics_json = vs.best_metrics.model_dump_json()
+        existing.wall_ms = wall_ms
+        existing.created = datetime.datetime.now(datetime.UTC)
+        s.commit()
+        cid = existing.id
+    else:
+        cand = VectorCandidate(
+            item_id=vs.item_id,
+            pipeline_run_id=None,
+            backend=arm,
+            preset=vs.policy,
+            params_json=params_json,
+            svg_sha256=svg_ref.sha256,
+            render_sha256=ren_ref.sha256,
+            diff_sha256=diff_ref.sha256,
+            metrics_json=vs.best_metrics.model_dump_json(),
+            wall_ms=wall_ms,
+        )
+        s.add(cand)
+        s.commit()
+        cid = cand.id
+    sweep.mark_pareto_frontier(s, vs.item_id)
+    detail = sweep.get_item_detail(s, vs.item_id)
+    return next(c for c in detail.candidates if c.id == cid)
+
+
+def run_agent_arm(
+    s: Session,
+    item_id: int,
+    *,
+    arm: ArmId = "arm_g_haiku_harness",
+    policy: scene.PolicyName = "clean",
+    model: str | None = None,
+    priority: llm.Priority = "high",
+    max_turns: int = 6,
+    llm_client: llm.LlmClient | None = None,
+    root: Path | None = None,
+) -> AgentArmResult:
+    """Execute (for `priority='high'`) or submit/park (for `normal`/`low`) one agentic vectorisation arm."""
+    item = s.get(VectorItem, item_id)
+    if item is None:
+        raise KeyError(f"There is no vectorisation item #{item_id}.")
+    t0 = time.monotonic()
+    vs = _init_session(s, item, policy=policy, root=root)
+    is_direct = arm in DIRECT_ARMS
+    tools = build_direct_tool_group(vs) if is_direct else build_harness_tool_group(vs)
+
+    resolved_model = model or ARM_DEFAULT_MODEL[arm]
+    if is_direct:
+        system_prompt = (
+            "You are reconstructing a scanned illustration as a compact, pure-vector SVG. "
+            "Call submit_svg with a valid <svg> document (no scripts, no embedded images), inspect the metrics, "
+            "and then call Complete."
+        )
+        user_msg = f"Vectorise item '{item.name}' ({item.width}x{item.height}, policy={policy})."
+    else:
+        system_prompt = (
+            "You are guiding a deterministic vectorisation harness. Prefer compact geometric primitives over "
+            "dense contours when fidelity meets policy. Use inspect_scene, propose_reconstructions, "
+            "classify_residuals, apply_candidate, and rollback, then call Complete."
+        )
+        user_msg = (
+            f"Inspect and refine the Arm B scene for '{item.name}' ({item.width}x{item.height}, policy={policy}). "
+            f"Initial IoU={vs.best_metrics.foreground_iou:.3f}, segments={vs.best_metrics.complexity.segment_count}."
+        )
+
+    spec = engine.RunSpec(
+        template_name=arm,
+        template_version=1,
+        system_prompt=system_prompt,
+        model=resolved_model,
+        priority=priority,
+        initial_user_message=user_msg,
+        initial_image_refs=[vs.source_sha256],
+        budgets=engine.RunBudgets(max_turns=max_turns),
+        context={"workload": WORKLOAD, "item_id": item.id, "arm": arm, "policy": policy},
+    )
+    run = engine.create_run(s, spec)
+    client = llm_client or llm.StrataModelsClient(base_url=str(settings.SETTINGS.get("models_url")))
+
+    run_row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
+    while run_row.status in ("queued", "running"):
+        run_row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
+
+    cand = finalize_run(s, run_row, vs=vs, root=root, wall_ms=int((time.monotonic() - t0) * 1000))
+    return AgentArmResult(arm=arm, item_id=item.id, run=store.get_run(s, run_row.id), candidate=cand)
+
+
+def _should_record(vs: VectorSession, arm: ArmId, status: str) -> bool:
+    """Whether a finished run produced agent-attributable output worth recording as a candidate.
+
+    A direct arm counts only once it submitted an SVG; a harness arm counts when it finished or applied at least one
+    decision. Otherwise `best_svg` is still the Arm B baseline and recording it would credit Arm B's output to the model.
+    """
+    if status not in engine.TERMINAL_STATUSES:
+        return False
+    if arm in DIRECT_ARMS:
+        return vs.submitted_direct
+    return status == "done" or bool(vs.decisions)
+
+
+def finalize_run(
+    s: Session,
+    run: AgentRun,
+    *,
+    vs: VectorSession | None = None,
+    root: Path | None = None,
+    wall_ms: int | None = None,
+) -> sweep.VectorCandidateRecord | None:
+    """Record the best feasible scene of a finished vectorisation run as a `VectorCandidate` (idempotent).
+
+    Called inline by `run_agent_arm` and by the worker when a parked batch run reaches a terminal status. Without `vs`,
+    the session is rebuilt from the run's context and replayed from its event ledger.
+    """
+    spec = engine.RunSpec.model_validate_json(run.spec_json)
+    if spec.context.get("workload") != WORKLOAD:
+        return None
+    arm = _arm_of(spec)
+    if vs is None:
+        vs = rebuild_session(s, run, spec, root=root)
+    if not _should_record(vs, arm, run.status):
+        return None
+    if wall_ms is None:
+        wall_ms = int(max(0.0, (_utc(run.updated) - _utc(run.created)).total_seconds()) * 1000)
+    return _record_candidate(s, vs, arm=arm, wall_ms=wall_ms, root=root)
+
+
+def _utc(dt: datetime.datetime) -> datetime.datetime:
+    return dt.replace(tzinfo=datetime.UTC) if dt.tzinfo is None else dt.astimezone(datetime.UTC)
+
+
+def _arm_of(spec: engine.RunSpec) -> ArmId:
+    arm = str(spec.context.get("arm") or "")
+    if arm not in ARM_DEFAULT_MODEL:
+        raise ValueError(f"Run context names an unknown vectorisation arm {arm!r}.")
+    return arm
+
+
+def rebuild_session(s: Session, run: AgentRun, spec: engine.RunSpec, *, root: Path | None = None) -> VectorSession:
+    """Rebuild a run's `VectorSession` from its context, replaying successful state-changing tool calls in order.
+
+    Proposals and the Arm B baseline are deterministic, so replaying `apply_candidate`, `rollback`, and `submit_svg`
+    calls from the append-only event ledger restores the exact scene, history, and best state after a crash, restart,
+    or parked-batch resume.
+    """
+    ctx_d = spec.context
+    item = s.get(VectorItem, int(ctx_d["item_id"]))
+    if item is None:
+        raise KeyError(f"There is no vectorisation item #{ctx_d['item_id']}.")
+    policy = cast(scene.PolicyName, str(ctx_d.get("policy") or "clean"))
+    vs = _init_session(s, item, policy=policy, root=root)
+    arm = _arm_of(spec)
+    tools = build_direct_tool_group(vs) if arm in DIRECT_ARMS else build_harness_tool_group(vs)
+
+    events = list(s.scalars(select(RunEvent).where(RunEvent.run_id == run.id).order_by(RunEvent.seq.asc())))
+    failed_calls: set[str] = set()
+    for ev in events:
+        if ev.kind == "tool_result":
+            payload = cast(dict[str, Any], json.loads(ev.payload_json))
+            if payload.get("is_error"):
+                failed_calls.add(str(payload.get("id")))
+    tctx = ToolContext(session=s, run_id=run.id, artifact_root=root)
+    for ev in events:
+        if ev.kind != "tool_call":
+            continue
+        call = cast(dict[str, Any], json.loads(ev.payload_json))
+        if str(call.get("id")) in failed_calls or call.get("name") not in REPLAYED_TOOLS:
+            continue
+        tools.execute(tctx, str(call["name"]), cast(dict[str, Any], call.get("arguments") or {}), endings_only=False)
+    return vs
+
+
+def tools_for_vectorise_run(run: AgentRun, *, root: Path | None = None) -> ToolGroup:
+    """Worker hook: the tool group for a vectorisation run, with session state rebuilt from the ledger."""
+    s = object_session(run)
+    if s is None:
+        raise RuntimeError("A vectorisation run must be attached to a session to rebuild its tools.")
+    spec = engine.RunSpec.model_validate_json(run.spec_json)
+    vs = rebuild_session(s, run, spec, root=root)
+    return build_direct_tool_group(vs) if _arm_of(spec) in DIRECT_ARMS else build_harness_tool_group(vs)
+
+
+def build_pilot_report(s: Session) -> PilotReport:
+    """Aggregate quality, complexity, and Pareto counts across all corpus items and backends/arms."""
+    items = sweep.list_items(s)
+    rows = list(s.scalars(select(VectorCandidate)))
+    buckets: dict[tuple[str, str], list[tuple[VectorCandidate, metrics.VectorMetrics]]] = {}
+    for row in rows:
+        key = (row.backend, row.preset)
+        buckets.setdefault(key, []).append((row, metrics.VectorMetrics.model_validate_json(row.metrics_json)))
+
+    arms: list[ArmAggregate] = []
+    for (backend, preset), entries in sorted(buckets.items()):
+        n = len(entries)
+        arms.append(
+            ArmAggregate(
+                backend=backend,
+                preset=preset,
+                items=n,
+                pareto_count=sum(1 for r, _ in entries if r.pareto),
+                mean_iou=round(sum(m.foreground_iou for _, m in entries) / n, 4),
+                mean_ssim=round(sum(m.ssim for _, m in entries) / n, 4),
+                mean_segments=round(sum(m.complexity.segment_count for _, m in entries) / n, 1),
+                mean_gzip_bytes=round(sum(m.complexity.gzip_bytes for _, m in entries) / n, 1),
+            )
+        )
+    arms.sort(key=lambda a: (-a.pareto_count, -a.mean_iou, a.mean_segments))
+    return PilotReport(total_items=len(items), total_candidates=len(rows), arms=arms)

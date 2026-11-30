@@ -296,6 +296,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vectorise/items/{item_id}/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Vectorise Agent */
+        post: operations["post_vectorise_agent_api_vectorise_items__item_id__agent_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vectorise/items/{item_id}/sweep": {
         parameters: {
             query?: never;
@@ -307,6 +324,23 @@ export interface paths {
         put?: never;
         /** Post Vectorise Sweep */
         post: operations["post_vectorise_sweep_api_vectorise_items__item_id__sweep_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vectorise/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Vectorise Report */
+        get: operations["get_vectorise_report_api_vectorise_report_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -334,6 +368,74 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AgentArmRequest
+         * @description Request body for running an agentic vectorisation arm on a corpus item.
+         */
+        AgentArmRequest: {
+            /**
+             * Arm
+             * @default arm_g_haiku_harness
+             * @enum {string}
+             */
+            arm: "arm_c_haiku_direct" | "arm_d_opus_direct" | "arm_g_haiku_harness" | "arm_h_opus_harness";
+            /**
+             * Max Turns
+             * @default 6
+             */
+            max_turns: number;
+            /** Model */
+            model?: string | null;
+            /**
+             * Policy
+             * @default clean
+             * @enum {string}
+             */
+            policy: "clean" | "facsimile" | "abstract";
+            /**
+             * Priority
+             * @default high
+             * @enum {string}
+             */
+            priority: "high" | "normal" | "low";
+        };
+        /**
+         * AgentArmResult
+         * @description Outcome of running or queueing an agentic vectorisation arm.
+         */
+        AgentArmResult: {
+            /**
+             * Arm
+             * @enum {string}
+             */
+            arm: "arm_c_haiku_direct" | "arm_d_opus_direct" | "arm_g_haiku_harness" | "arm_h_opus_harness";
+            candidate: components["schemas"]["VectorCandidateRecord"] | null;
+            /** Item Id */
+            item_id: number;
+            run: components["schemas"]["RunSummary"];
+        };
+        /**
+         * ArmAggregate
+         * @description Quality/complexity summary for one backend:preset across the corpus.
+         */
+        ArmAggregate: {
+            /** Backend */
+            backend: string;
+            /** Items */
+            items: number;
+            /** Mean Gzip Bytes */
+            mean_gzip_bytes: number;
+            /** Mean Iou */
+            mean_iou: number;
+            /** Mean Segments */
+            mean_segments: number;
+            /** Mean Ssim */
+            mean_ssim: number;
+            /** Pareto Count */
+            pareto_count: number;
+            /** Preset */
+            preset: string;
+        };
         /**
          * ArtifactRef
          * @description Metadata for one stored artifact (returned by tools, API routes and run events).
@@ -425,6 +527,18 @@ export interface components {
             next: string | null;
             /** Total */
             total: number | null;
+        };
+        /**
+         * PilotReport
+         * @description Corpus-wide quality/complexity/cost frontier summary across all baselines and agent arms.
+         */
+        PilotReport: {
+            /** Arms */
+            arms: components["schemas"]["ArmAggregate"][];
+            /** Total Candidates */
+            total_candidates: number;
+            /** Total Items */
+            total_items: number;
         };
         /**
          * RunBudgets
@@ -1412,6 +1526,41 @@ export interface operations {
             };
         };
     };
+    post_vectorise_agent_api_vectorise_items__item_id__agent_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AgentArmRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentArmResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     post_vectorise_sweep_api_vectorise_items__item_id__sweep_post: {
         parameters: {
             query?: never;
@@ -1443,6 +1592,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_vectorise_report_api_vectorise_report_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PilotReport"];
                 };
             };
         };
