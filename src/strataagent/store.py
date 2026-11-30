@@ -31,7 +31,7 @@ class TemplateSpec(ApiModel):
     """Immutable spec stored inside an `AgentTemplate`."""
 
     system_prompt: str = ""
-    model: str = "claude-haiku"
+    model: str = "claude-haiku-5-5-api"
     priority: llm.Priority = "normal"
     budgets: engine.RunBudgets = Field(default_factory=engine.RunBudgets)
     criteria: list[str] = Field(default_factory=_empty_strs)

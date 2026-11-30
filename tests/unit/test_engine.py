@@ -112,6 +112,8 @@ def test_sync_run_with_multimodal_tool_and_trace_export(db_session: Session, tmp
     # Cache collapse was recorded on turn 2 (5000 -> 1000 cache_read).
     events = engine.list_events(db_session, run.id)
     assert any(e.kind == "cache_collapse" for e in events)
+    # The ledger keeps what each tool answered, so a trace explains the next decision.
+    assert next(e.payload["text"] for e in events if e.kind == "tool_result") == "crop ready"
     trace = engine.export_trace_jsonl(db_session, run.id)
     assert len(trace.strip().splitlines()) == len(events)
 

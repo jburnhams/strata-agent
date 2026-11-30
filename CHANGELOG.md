@@ -4,6 +4,18 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-11-30
 
+**First trial against the live strata-models: potrace sweep, Complete criteria, tool answers in the ledger**
+Asked for: deploy strata-agent, try the vectorisation agent end to end with Haiku through strata-models, and use shared code from strata-python and strata-react. Running it for real found three faults the unit suite could not see.
+
+- `src/strataagent/vectorise/backends.py`: potrace's SVG says `width="256.000000pt"`, which resvg-py refuses ("SVG has an invalid size"), so `vectorise sweep` failed on its first potrace candidate. The size is now unitless (the viewBox already maps one unit to one pixel). `tests/unit/test_vectorise.py` renders potrace's output with resvg.
+- `src/strataagent/tools.py`: `Complete`'s frozen criteria were checked by exact text but never shown to the model; Haiku invented its own and `Complete(done)` was refused (arm C), or it gave up as `blocked` (arm G). The tool's description lists them and `criterion` is an enum of them. `tests/unit/test_tools.py`.
+- `src/strataagent/engine.py`: `tool_result` events carry the tool's answer (`text`, clipped at 2000 characters), so a trace shows what the model saw before its next step. `tests/unit/test_engine.py`.
+- `src/strataagent/cli.py`: `vectorise agent` printed `iou=parked` for a run that had finished without a candidate; it now says `none`.
+- `src/strataagent/settings.py`, `engine.py`, `store.py`: the default model is `claude-haiku-5-5-api` (strata-models' key for Haiku and the `chat` role's model) instead of `claude-haiku`, which strata-models did not know and silently replaced with the role's model.
+- `web/src/screens/RunDetailScreen.tsx`: the trace download is strata-react's `ButtonLink` (`href`, `download`) instead of a hand-styled `<a>`; event rows name the tool and mark a failed tool step `error` (EventLog `summary`/`status`). `web/src/mocks/fixtures.ts`, `web/tests/integration/RunsScreen.test.tsx`.
+- `web/openapi.json`, `web/src/api.generated.ts`: the new default.
+- `docs/progress.md`: what the trial showed.
+
 **M3c Agentic vectorisation harness (Phase 6: Arms C, D, G, H + PilotReport)**
 Wired the vectorisation domain tools into Keel Core `ToolGroup`s with visual feedback (`image_refs`), transactional versioning, rollback, best-state retention, and batch parking on `strata-models`.
 

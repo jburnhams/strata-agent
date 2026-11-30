@@ -176,7 +176,12 @@ def cmd_vectorise(args: argparse.Namespace) -> int:
         if args.json:
             print(res.model_dump_json(indent=1))
             return 0
-        iou = f"{res.candidate.metrics.foreground_iou:.3f}" if res.candidate else "parked"
+        # No candidate means the run is parked on a batch job, or ended without agent-attributable output (a harness
+        # run that applied nothing records nothing, so the baseline is not credited to the model).
+        if res.candidate:
+            iou = f"{res.candidate.metrics.foreground_iou:.3f}"
+        else:
+            iou = "parked" if res.run.status in ("queued", "running", "waiting_llm") else "none"
         print(f"  run #{res.run.id} {res.arm} status={res.run.status} iou={iou} cost=${res.run.cost_usd:.4f}")
         return 0
     if args.vec_cmd == "report":

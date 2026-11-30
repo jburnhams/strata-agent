@@ -304,7 +304,7 @@ def make_complete_tool(
             "items": {
                 "type": "object",
                 "properties": {
-                    "criterion": {"type": "string"},
+                    "criterion": {"type": "string", "enum": frozen},
                     "status": {"type": "string", "enum": ["met", "not_met", "not_verified"]},
                     "evidence": {"type": "string"},
                 },
@@ -313,9 +313,18 @@ def make_complete_tool(
         }
         required.append("criteria")
 
+    # The criteria are frozen at spawn and the gate matches them verbatim, so the model must see their exact text:
+    # without it, a trial run on Haiku invented its own criteria and status='done' was refused by the gate.
+    description = "Finish the run with a structured status and summary."
+    if frozen:
+        listed = "\n".join(f"- {c}" for c in frozen)
+        description += (
+            " status='done' needs one `criteria` entry per acceptance criterion below, with `criterion` copied"
+            f" verbatim, status 'met' and evidence:\n{listed}"
+        )
     return ToolSpec(
         name="Complete",
-        description="Finish the run with a structured status and summary.",
+        description=description,
         parameters={"type": "object", "properties": props, "required": required},
         handler=_handle,
         use="finish",

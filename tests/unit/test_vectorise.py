@@ -94,6 +94,8 @@ def test_posix_external_tools_potrace_and_rsvg():
     assert pot.available()
     psvg = pot.trace(png, pot.presets()[0].params)
     assert svg_guard.validate_and_measure_svg(psvg).path_count >= 1
+    # The sweep renders every candidate with resvg, which refused potrace's `pt` sizes until they were made unitless.
+    assert render.render_svg_to_png(psvg, width=256, height=256)[:8] == b"\x89PNG\r\n\x1a\n"
     assert render.rsvg_convert_available()
     alt = render.render_svg_with_rsvg(fix.svg, width=64, height=64)
     assert alt[:8] == b"\x89PNG\r\n\x1a\n"

@@ -1,5 +1,21 @@
 # Progress log
 
+## 2026-11-30: first trial against the live strata-models (Haiku)
+
+- Setup: the six synthetic starter items (`vectorise seed`), the baseline sweep, then arms C (Haiku writes SVG directly) and G (Haiku steers the Arm B harness) at `high` priority (synchronous `/v1/chat/completions`), and one arm G run at `normal` (parked on a Claude Message Batch, resumed by `strata-agent worker`). strata-models' `chat` role is `claude-haiku-5-5-api`.
+- Faults found and fixed (see the changelog): potrace's `pt` sizes crashed the sweep in resvg; `Complete`'s frozen criteria were never shown to the model, so no run could finish `done`.
+- After the fixes (max 10 turns, policy `clean`), IoU against the source:
+
+  | item | arm C (direct SVG) | arm G (harness) | best baseline |
+  |---|---|---|---|
+  | junction_cross | 0.518 | 0.817 | 0.939 (potrace) |
+  | circle_and_arc | 0.762 | 0.957 | — |
+  | nested_holes | 0.943 | 0.961 | — |
+
+  Each run cost $0.0006–0.0021 and took 5–20 s.
+- What the model did: arm C wrote a few strokes and curves by eye (11 segments for junction_cross) and improved them once from the diff image; arm G called `inspect_scene` and `propose_reconstructions`, saw that the single-primitive fitters scored 0.09–0.12 local IoU on a region that is several crossing strokes, and kept the Arm B scene without applying anything. So arm G's numbers are Arm B's.
+- What that says about the harness rather than the model: a region is one connected component, and every fitter proposes one primitive for the whole region, so any figure whose strokes touch has no geometric option but the contour fallback. Arm B's fallback is vtracer's default, which is worse than potrace on every item (mean IoU 0.865 against 0.948). Next: split a region into strokes before fitting (skeleton junctions), and offer potrace as the contour fallback.
+
 ## 2026-11-30: M3c Agentic vectorisation harness (Phase 6: Arms C, D, G, H + PilotReport)
 
 - Implemented `src/strataagent/vectorise/agent_harness.py`: `VectorSession` (transactional versioned scene state, rollback history, best-state retention), `build_direct_tool_group` (Arms C/D `submit_svg` + `Complete`), `build_harness_tool_group` (Arms G/H `inspect_scene`, `propose_reconstructions`, `apply_candidate`, `classify_residuals`, `rollback`, `Complete` with visual `image_refs`), `run_agent_arm` (sync `high` or batch-parked `normal`/`low` on `strata-models`, persisting into `VectorCandidate` + Pareto frontier), and `build_pilot_report`.

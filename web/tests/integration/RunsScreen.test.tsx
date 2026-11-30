@@ -33,6 +33,9 @@ describe('Runs and Run Detail', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Run #2' })).toBeInTheDocument()
     expect(await screen.findByAltText(/Artifact cccccccc/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'traces.jsonl' })).toHaveAttribute('href', '/api/runs/2/trace')
+    // A failed tool step says so in words, beside the tool's name.
+    expect(screen.getByText('apply_candidate')).toBeInTheDocument()
+    expect(screen.getByText('error')).toBeInTheDocument()
     await waitFor(() => expect(mock.runs.find(r => r.id === 1)).toBeUndefined())
   })
 

@@ -28,6 +28,8 @@ from strataagent.tools import ToolContext, ToolGroup
 
 RunStatus = Literal["queued", "running", "waiting_llm", "waiting_human", "done", "failed", "blocked"]
 TERMINAL_STATUSES: frozenset[str] = frozenset({"done", "failed", "blocked"})
+# Longest tool answer copied into a `tool_result` event.
+TOOL_TEXT_EVENT_CHARS = 2000
 
 
 class RunBudgets(ApiModel):
@@ -45,7 +47,7 @@ class RunSpec(ApiModel):
     template_name: str = "adhoc"
     template_version: int = 1
     system_prompt: str = ""
-    model: str = "claude-haiku"
+    model: str = "claude-haiku-5-5-api"
     priority: llm.Priority = "high"
     initial_user_message: str = ""
     initial_image_refs: list[str] = Field(default_factory=list)
@@ -411,6 +413,9 @@ def _apply_response(
                 "artifacts": [a.sha256 for a in res.artifacts],
                 "image_refs": res.image_refs,
                 "ending_status": res.ending_status,
+                # What the model was told, clipped: without it the ledger shows that a tool ran but not what it
+                # answered, and a trace cannot explain the next decision (the full text stays in the run state).
+                "text": res.text if len(res.text) <= TOOL_TEXT_EVENT_CHARS else res.text[:TOOL_TEXT_EVENT_CHARS] + "…",
             },
         )
         state["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": res.text})
