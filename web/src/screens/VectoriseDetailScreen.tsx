@@ -125,7 +125,7 @@ export function VectoriseDetailScreen() {
         title={detailLoad.status === 'ready' ? detailLoad.data.item.name : `Item #${itemId}`}
         scope={detailLoad.status === 'ready' ? detailLoad.data.item.description : 'Baseline vectorisation comparison gallery'}
         actions={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <ButtonLink to="/vectorise" variant="outline">
               All items
             </ButtonLink>
