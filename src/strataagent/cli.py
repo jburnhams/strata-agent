@@ -12,6 +12,7 @@ from strata_python import cli as shared
 from strata_python.tasks import Ticker
 
 from strataagent import __version__, db, engine, settings, store, worker
+from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
 from strataagent.vectorise import sweep as vec_sweep
 
@@ -155,6 +156,42 @@ def cmd_vectorise(args: argparse.Namespace) -> int:
             best = f"{r.item.best_iou:.3f}" if r.item.best_iou is not None else "n/a"
             print(f"  #{r.item.id:<4} {r.item.name:<18} candidates={len(r.candidates)} best_iou={best}")
         return 0
+    if args.vec_cmd == "agent":
+        with db.session() as s:
+            items = [i for i in vec_sweep.list_items(s) if i.name == args.item]
+            if not items:
+                sys.exit(f"No vectorisation item named {args.item!r}.")
+            try:
+                res = vec_agent.run_agent_arm(
+                    s,
+                    items[0].id,
+                    arm=args.arm,
+                    policy=args.policy,
+                    model=args.model,
+                    priority=args.priority,
+                    max_turns=args.max_turns,
+                )
+            except (KeyError, ValueError, RuntimeError) as e:
+                sys.exit(str(e))
+        if args.json:
+            print(res.model_dump_json(indent=1))
+            return 0
+        iou = f"{res.candidate.metrics.foreground_iou:.3f}" if res.candidate else "parked"
+        print(f"  run #{res.run.id} {res.arm} status={res.run.status} iou={iou} cost=${res.run.cost_usd:.4f}")
+        return 0
+    if args.vec_cmd == "report":
+        with db.session() as s:
+            rep = vec_agent.build_pilot_report(s)
+        if args.json:
+            print(rep.model_dump_json(indent=1))
+            return 0
+        print(f"Corpus: {rep.total_items} items, {rep.total_candidates} candidates")
+        for a in rep.arms:
+            print(
+                f"  {a.backend}:{a.preset:<12} n={a.items:<3} pareto={a.pareto_count:<3} "
+                f"iou={a.mean_iou:.3f} segs={a.mean_segments:.1f} gzip={a.mean_gzip_bytes:.0f}B"
+            )
+        return 0
     return 0  # pragma: no cover
 
 
@@ -204,6 +241,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     vw.add_argument("--backend", action="append", help="backend name (repeatable; default all available)")
     vw.add_argument("--json", action="store_true")
     vw.set_defaults(fn=cmd_vectorise)
+    va = vsub.add_parser("agent", help="run an agentic vectorisation arm (C/D direct or G/H harness)")
+    va.add_argument("--item", required=True, help="corpus item name")
+    va.add_argument(
+        "--arm",
+        choices=list(vec_agent.ARM_DEFAULT_MODEL.keys()),
+        default="arm_g_haiku_harness",
+        help="experimental arm id",
+    )
+    va.add_argument("--policy", choices=["clean", "facsimile", "abstract"], default="clean")
+    va.add_argument("--model", help="override strata-models model id")
+    va.add_argument("--priority", choices=list(settings.PRIORITIES), default="high")
+    va.add_argument("--max-turns", type=int, default=6)
+    va.add_argument("--json", action="store_true")
+    va.set_defaults(fn=cmd_vectorise)
+    vr = vsub.add_parser("report", help="print quality/complexity frontier summary across all arms")
+    vr.add_argument("--json", action="store_true")
+    vr.set_defaults(fn=cmd_vectorise)
 
     shared.add_set(sub, settings.SETTINGS)
     shared.add_serve(sub, run_server, default_port=8360)

@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-11-30
+
+**M3c Agentic vectorisation harness (Phase 6: Arms C, D, G, H + PilotReport)**
+Wired the vectorisation domain tools into Keel Core `ToolGroup`s with visual feedback (`image_refs`), transactional versioning, rollback, best-state retention, and batch parking on `strata-models`.
+
+- `src/strataagent/vectorise/agent_harness.py` **new**: `VectorSession`, `build_direct_tool_group` (`submit_svg` + `Complete`), `build_harness_tool_group` (`inspect_scene`, `propose_reconstructions`, `apply_candidate`, `classify_residuals`, `rollback`, `Complete`), `run_agent_arm` (`arm_c_haiku_direct`, `arm_d_opus_direct`, `arm_g_haiku_harness`, `arm_h_opus_harness`), and `build_pilot_report`.
+- `src/strataagent/server/app.py`, `src/strataagent/cli.py`, `web/openapi.json`, `web/src/api.generated.ts`: added `POST /api/vectorise/items/{item_id}/agent`, `GET /api/vectorise/report`, and `strata-agent vectorise agent|report`.
+- `tests/unit/test_agent_harness.py` **new**: unit tests for Arms G/H harness tools, version conflict/rollback, Arms C/D direct SVG validation, batch parking (`waiting_llm`), `PilotReport`, API, and CLI.
+
 ## 2026-11-29
 
 **M3b Scene graph, geometric fitters, selective residuals, and Arm B deterministic controller (Phase 2)**
