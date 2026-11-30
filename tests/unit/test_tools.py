@@ -187,3 +187,14 @@ def test_complete_tool_frozen_criteria_and_deterministic_check(db_session: Sessi
     assert ok.ending_status == "done"
     assert ok.ending_payload is not None
     assert ok.ending_payload["path_count"] == 120
+
+
+def test_complete_tool_shows_frozen_criteria_verbatim():
+    # The gate matches criteria by exact text, so the model has to be shown that text (trial run 2026-11-30: Haiku
+    # invented its own criteria when they were hidden, and Complete(done) was refused).
+    frozen = ["The SVG renders.", "IoU is at least 0.9."]
+    spec = make_complete_tool(criteria=frozen)
+    for c in frozen:
+        assert c in spec.description
+    assert spec.parameters["properties"]["criteria"]["items"]["properties"]["criterion"]["enum"] == frozen
+    assert "criteria" not in make_complete_tool().parameters["properties"]

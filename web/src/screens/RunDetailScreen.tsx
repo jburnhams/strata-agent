@@ -37,12 +37,9 @@ export function RunDetailScreen() {
             <ButtonLink to="/" variant="outline">
               All runs
             </ButtonLink>
-            <a
-              href={api.url(`/api/runs/${runId}/trace`)}
-              className="inline-flex h-(--control-h) items-center rounded border border-border px-3 type-body-sm"
-            >
+            <ButtonLink href={api.url(`/api/runs/${runId}/trace`)} download variant="outline">
               traces.jsonl
-            </a>
+            </ButtonLink>
           </div>
         }
       />
@@ -86,10 +83,16 @@ export function RunDetailScreen() {
               label="Run events"
               entries={events.map(ev => {
                 const imageRefs = Array.isArray(ev.payload.image_refs) ? (ev.payload.image_refs as string[]) : []
+                // A tool step reads as its name and, for a failure, a status word; the rest stays in the payload.
+                const name = typeof ev.payload.name === 'string' ? ev.payload.name : undefined
+                const failed = ev.kind === 'tool_result' && ev.payload.is_error === true
                 return {
                   id: ev.id,
                   seq: ev.seq,
                   kind: ev.kind,
+                  summary: name,
+                  status: failed ? 'error' : undefined,
+                  tone: failed ? 'danger' : undefined,
                   at: ev.created,
                   payload: ev.payload,
                   images: imageRefs.map(sha => ({

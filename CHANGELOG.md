@@ -4,6 +4,27 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-11-30
 
+**Deployed trial on real scans: Complete alone in its turn, harness answers that fit, import and Haiku buttons**
+Asked for: the same trial on the deployed app. Engravings from a scanned Punch and Judy book showed three more faults.
+
+- `src/strataagent/engine.py`, `tools.py` (`finish_only_names`): Keel §5 `terminal_not_exclusive`. Haiku sent `submit_svg` and `Complete(done)` in one turn and finished on a score it had not seen (IoU 0.16 reported as done). An ending tool sent with other calls is now refused with that code; the other calls run. `tests/unit/test_engine.py`.
+- `src/strataagent/vectorise/agent_harness.py`: on a scan `inspect_scene` answered 129 KB and `classify_residuals` 3.7 MB, which were offloaded to artifacts the model has no tool to read, so it worked blind. Both now list the 25 largest regions or residuals with totals (`LIST_LIMIT`), and residuals are counted per category. `region_id` also accepts a component id (`c_r_001`), which Haiku passed. `tests/unit/test_agent_harness.py`.
+- `src/strataagent/vectorise/sweep.py` (`max_side`), `src/strataagent/cli.py`: `strata-agent vectorise import PATH...` adds pictures to the corpus, scaled to 1024 px a side by default. `tests/unit/test_vectorise.py`.
+- `web/src/screens/VectoriseDetailScreen.tsx`, `web/src/api.ts`: "Haiku draws SVG" (arm C) and "Haiku steers harness" (arm G) buttons run an arm at high priority and link to its run; "Download SVG" is a `TextLink`. The header's four buttons wrap (`flex-wrap`): in one row they made the phone page 563 px wide, which the visual suite caught. `web/src/mocks/handlers.ts`, `web/tests/integration/VectoriseScreen.test.tsx`.
+- `docs/progress.md`: the deployed results.
+
+**First trial against the live strata-models: potrace sweep, Complete criteria, tool answers in the ledger**
+Asked for: deploy strata-agent, try the vectorisation agent end to end with Haiku through strata-models, and use shared code from strata-python and strata-react. Running it for real found three faults the unit suite could not see.
+
+- `src/strataagent/vectorise/backends.py`: potrace's SVG says `width="256.000000pt"`, which resvg-py refuses ("SVG has an invalid size"), so `vectorise sweep` failed on its first potrace candidate. The size is now unitless (the viewBox already maps one unit to one pixel). `tests/unit/test_vectorise.py` renders potrace's output with resvg.
+- `src/strataagent/tools.py`: `Complete`'s frozen criteria were checked by exact text but never shown to the model; Haiku invented its own and `Complete(done)` was refused (arm C), or it gave up as `blocked` (arm G). The tool's description lists them and `criterion` is an enum of them. `tests/unit/test_tools.py`.
+- `src/strataagent/engine.py`: `tool_result` events carry the tool's answer (`text`, clipped at 2000 characters), so a trace shows what the model saw before its next step. `tests/unit/test_engine.py`.
+- `src/strataagent/cli.py`: `vectorise agent` printed `iou=parked` for a run that had finished without a candidate; it now says `none`.
+- `src/strataagent/settings.py`, `engine.py`, `store.py`: the default model is `claude-haiku-5-5-api` (strata-models' key for Haiku and the `chat` role's model) instead of `claude-haiku`, which strata-models did not know and silently replaced with the role's model.
+- `web/src/screens/RunDetailScreen.tsx`: the trace download is strata-react's `ButtonLink` (`href`, `download`) instead of a hand-styled `<a>`; event rows name the tool and mark a failed tool step `error` (EventLog `summary`/`status`). `web/src/mocks/fixtures.ts`, `web/tests/integration/RunsScreen.test.tsx`.
+- `web/openapi.json`, `web/src/api.generated.ts`: the new default.
+- `docs/progress.md`: what the trial showed.
+
 **M3c Agentic vectorisation harness (Phase 6: Arms C, D, G, H + PilotReport)**
 Wired the vectorisation domain tools into Keel Core `ToolGroup`s with visual feedback (`image_refs`), transactional versioning, rollback, best-state retention, and batch parking on `strata-models`.
 

@@ -18,11 +18,12 @@ import {
   RowAction,
   Skeleton,
   Status,
+  TextLink,
   Thumbnail,
   useAsyncAction,
   useLoad,
 } from 'strata-react'
-import { api, keys, type VectorCandidateRecord } from '../api'
+import { type AgentArmResult, api, keys, type VectorCandidateRecord } from '../api'
 
 export function VectoriseDetailScreen() {
   const params = useParams()
@@ -41,6 +42,22 @@ export function VectoriseDetailScreen() {
     await queryClient.invalidateQueries({ queryKey: keys.vectoriseItem(itemId) })
     await queryClient.invalidateQueries({ queryKey: keys.vectoriseItems })
   })
+
+  // Haiku through strata-models, synchronously (priority high): a run takes seconds and costs a fraction of a cent, so the
+  // page waits for it and then shows the arm's candidate beside the baselines, with a link to the run's step-by-step trace.
+  const [lastRun, setLastRun] = useState<AgentArmResult | null>(null)
+  const runArm = (arm: AgentArmResult['arm']) => async () => {
+    const res = await api.post('/api/vectorise/items/{item_id}/agent', {
+      path: { item_id: itemId },
+      json: { arm, policy: 'clean', priority: 'high', max_turns: 10 },
+    })
+    setLastRun(res)
+    if (res.candidate) setSelectedId(res.candidate.id)
+    await queryClient.invalidateQueries({ queryKey: keys.vectoriseItem(itemId) })
+    await queryClient.invalidateQueries({ queryKey: keys.runs })
+  }
+  const direct = useAsyncAction(runArm('arm_c_haiku_direct'))
+  const harness = useAsyncAction(runArm('arm_g_haiku_harness'))
 
   const columns: Column<VectorCandidateRecord>[] = [
     {
@@ -108,7 +125,7 @@ export function VectoriseDetailScreen() {
         title={detailLoad.status === 'ready' ? detailLoad.data.item.name : `Item #${itemId}`}
         scope={detailLoad.status === 'ready' ? detailLoad.data.item.description : 'Baseline vectorisation comparison gallery'}
         actions={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <ButtonLink to="/vectorise" variant="outline">
               All items
             </ButtonLink>
@@ -119,9 +136,31 @@ export function VectoriseDetailScreen() {
               onClick={() => void sweep.run()}
               labels={{ idle: 'Run baseline sweep', pending: 'Sweeping…', done: 'Swept' }}
             />
+            <AsyncButton
+              variant="outline"
+              phase={direct.phase}
+              error={direct.error}
+              onClick={() => void direct.run()}
+              labels={{ idle: 'Haiku draws SVG', pending: 'Haiku drawing…', done: 'Drawn' }}
+            />
+            <AsyncButton
+              variant="outline"
+              phase={harness.phase}
+              error={harness.error}
+              onClick={() => void harness.run()}
+              labels={{ idle: 'Haiku steers harness', pending: 'Haiku steering…', done: 'Steered' }}
+            />
           </div>
         }
       />
+
+      {lastRun && (
+        <p className="type-body-sm">
+          {lastRun.arm}: run #{lastRun.run.id} {lastRun.run.status}
+          {lastRun.candidate ? `, ${format.percent(lastRun.candidate.metrics.foreground_iou)} IoU` : ', no candidate recorded'},{' '}
+          {format.currency(lastRun.run.cost_usd, { decimals: 4 })}. <TextLink to={`/runs/${lastRun.run.id}`}>See each step</TextLink>
+        </p>
+      )}
 
       <DataView
         state={detailLoad}
@@ -147,14 +186,9 @@ export function VectoriseDetailScreen() {
                     <h2 id="compare-heading" className="type-heading">
                       Comparison: {active.backend}:{active.preset}
                     </h2>
-                    <a
-                      href={api.url(`/api/artifacts/${active.svg_sha256}/raw`)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="type-body-sm underline"
-                    >
+                    <TextLink href={api.url(`/api/artifacts/${active.svg_sha256}/raw`)} newTab>
                       Download SVG
-                    </a>
+                    </TextLink>
                   </div>
                   <Compare
                     label={`Compare source and ${active.backend}:${active.preset}`}

@@ -3,7 +3,7 @@
 `STRATA_AGENT_MODELS_URL`, `STRATA_AGENT_DEFAULT_MODEL`, and `STRATA_AGENT_DEFAULT_PRIORITY` override the file:
 
   models_url        base URL of the local strata-models service (default: `http://127.0.0.1:8366`).
-  default_model     default model or role name for new runs (default: `claude-haiku`).
+  default_model     default strata-models model key for new runs (default: `claude-haiku-5-5-api`, the `chat` role's model).
   default_priority  default scheduling priority: `high` (sync), `normal` (batched), or `low` (batched evals)."""
 
 from typing import Literal, cast
@@ -17,7 +17,7 @@ SETTINGS = Settings(
     "strata-agent",
     [
         Setting("models_url", default="http://127.0.0.1:8366", normalise=non_empty),
-        Setting("default_model", default="claude-haiku", normalise=non_empty),
+        Setting("default_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("default_priority", default="normal", choices=list(PRIORITIES)),
     ],
 )

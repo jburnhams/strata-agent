@@ -24,10 +24,12 @@ from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, llm
 from strataagent.models import AgentRun, RunEvent
-from strataagent.tools import ToolContext, ToolGroup
+from strataagent.tools import ToolContext, ToolGroup, ToolResult
 
 RunStatus = Literal["queued", "running", "waiting_llm", "waiting_human", "done", "failed", "blocked"]
 TERMINAL_STATUSES: frozenset[str] = frozenset({"done", "failed", "blocked"})
+# Longest tool answer copied into a `tool_result` event.
+TOOL_TEXT_EVENT_CHARS = 2000
 
 
 class RunBudgets(ApiModel):
@@ -45,7 +47,7 @@ class RunSpec(ApiModel):
     template_name: str = "adhoc"
     template_version: int = 1
     system_prompt: str = ""
-    model: str = "claude-haiku"
+    model: str = "claude-haiku-5-5-api"
     priority: llm.Priority = "high"
     initial_user_message: str = ""
     initial_image_refs: list[str] = Field(default_factory=list)
@@ -395,9 +397,23 @@ def _apply_response(
 
     ctx = ToolContext(session=s, run_id=run.id, artifact_root=artifact_root)
     pending_images: list[str] = []
+    # Keel §5 `terminal_not_exclusive`: an ending tool must be the only call in its turn. Haiku otherwise sends
+    # `submit_svg` and `Complete(done)` together and finishes on a result it has not seen (trial on omarchy, 2026-11-30:
+    # IoU 0.16, reported as done). The other calls run; the ending call is refused and the model ends next turn.
+    finish_only = tools.finish_only_names()
+    not_exclusive = len(resp.tool_calls) > 1 and any(tc.name in finish_only for tc in resp.tool_calls)
     for tc in resp.tool_calls:
         _emit(s, run, state, "tool_call", {"id": tc.id, "name": tc.name, "arguments": tc.arguments})
-        res = tools.execute(ctx, tc.name, tc.arguments, endings_only=endings_only)
+        if not_exclusive and tc.name in finish_only:
+            res = ToolResult(
+                text=(
+                    f"Error (terminal_not_exclusive): {tc.name} must be the only tool call in its turn. The other calls "
+                    f"in this turn ran; read their results, then call {tc.name} on its own if you are finished."
+                ),
+                is_error=True,
+            )
+        else:
+            res = tools.execute(ctx, tc.name, tc.arguments, endings_only=endings_only)
         _emit(
             s,
             run,
@@ -411,6 +427,9 @@ def _apply_response(
                 "artifacts": [a.sha256 for a in res.artifacts],
                 "image_refs": res.image_refs,
                 "ending_status": res.ending_status,
+                # What the model was told, clipped: without it the ledger shows that a tool ran but not what it
+                # answered, and a trace cannot explain the next decision (the full text stays in the run state).
+                "text": res.text if len(res.text) <= TOOL_TEXT_EVENT_CHARS else res.text[:TOOL_TEXT_EVENT_CHARS] + "…",
             },
         )
         state["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": res.text})

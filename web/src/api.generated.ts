@@ -802,7 +802,7 @@ export interface components {
             criteria: string[];
             /**
              * Model
-             * @default claude-haiku
+             * @default claude-haiku-5-5-api
              */
             model: string;
             /**

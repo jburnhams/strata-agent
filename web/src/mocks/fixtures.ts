@@ -136,9 +136,17 @@ export const initialEvents: Record<number, EventRecord[]> = {
       created: '2026-11-29T11:30:10Z',
     },
     {
-      id: 3,
+      id: 5,
       run_id: 2,
       seq: 3,
+      kind: 'tool_result',
+      payload: { name: 'apply_candidate', is_error: true, text: 'Version conflict: expected 1, current is 2.' },
+      created: '2026-11-29T11:30:40Z',
+    },
+    {
+      id: 3,
+      run_id: 2,
+      seq: 4,
       kind: 'run_finished',
       payload: { status: 'done' },
       created: '2026-11-29T11:31:00Z',

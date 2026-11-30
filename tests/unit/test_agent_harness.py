@@ -337,3 +337,43 @@ def test_vectorise_report_api_and_cli():
     rep_json = json.loads(run_cli(cli.main, "vectorise", "report", "--json").stdout)
     assert rep_json["total_candidates"] == 3
     assert run_cli(cli.main, "vectorise", "agent", "--item", "missing_item", check=False).code != 0
+
+
+def test_harness_answers_stay_small_on_a_busy_picture_and_accept_component_ids(db_session: Session, tmp_path: Path):
+    # A scanned engraving has thousands of regions and residuals; listing all of them made answers of 129 KB and 3.7 MB
+    # that were offloaded where the model could not read them (trial on omarchy, 2026-11-30).
+    import io
+
+    from PIL import Image, ImageDraw
+
+    from strataagent.tools import ToolContext
+
+    im = Image.new("RGB", (240, 240), "white")
+    draw = ImageDraw.Draw(im)
+    for y in range(4, 236, 8):
+        for x in range(4, 236, 8):
+            draw.rectangle((x, y, x + 3, y + 3), fill="black")  # 29 x 29 separate dots
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    item = sweep.import_raster_item(db_session, "dots", buf.getvalue(), root=tmp_path)
+    row = db_session.get(agent_harness.VectorItem, item.id)
+    assert row is not None
+    vs = agent_harness._init_session(db_session, row, policy="clean", root=tmp_path)
+    assert len(vs.regions) > agent_harness.LIST_LIMIT
+    tools = agent_harness.build_harness_tool_group(vs)
+    run = engine.create_run(db_session, engine.RunSpec(initial_user_message="inspect"))
+    ctx = ToolContext(session=db_session, run_id=run.id, artifact_root=tmp_path)
+
+    scene = json.loads(tools.execute(ctx, "inspect_scene", {}).text)
+    assert scene["region_count"] == len(vs.regions)
+    assert len(scene["regions"]) == agent_harness.LIST_LIMIT
+    assert len(scene["components"]) <= agent_harness.LIST_LIMIT
+
+    res = json.loads(tools.execute(ctx, "classify_residuals", {}).text)
+    assert len(res["residuals"]) <= agent_harness.LIST_LIMIT
+    assert sum(c["count"] for c in res["by_category"].values()) == res["residual_count"]
+
+    rid = scene["regions"][0]["region_id"]
+    by_component = tools.execute(ctx, "propose_reconstructions", {"region_id": f"c_{rid}"})
+    assert not by_component.is_error
+    assert json.loads(by_component.text)["region_id"] == rid

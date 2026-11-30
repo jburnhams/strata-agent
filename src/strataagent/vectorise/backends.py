@@ -1,6 +1,7 @@
 """Interchangeable Phase 1 baseline tracer adapters (VTracer, Potrace, AutoTrace, Inkvec)."""
 
 import io
+import re
 import shutil
 import subprocess
 import tempfile
@@ -153,7 +154,9 @@ class PotraceAdapter:
                 str(in_path),
             ]
             subprocess.run(cmd, check=True, capture_output=True, timeout=30)  # noqa: S603
-            return out_path.read_text(encoding="utf-8")
+            # Potrace writes `width="256.000000pt"`; resvg-py rejects `pt` sizes ("SVG has an invalid size"), and the
+            # viewBox already maps one unit to one source pixel, so the unitless size is the same picture.
+            return re.sub(r'(width|height)="([0-9.]+)pt"', r'\1="\2"', out_path.read_text(encoding="utf-8"))
 
 
 class AutoTraceAdapter:

@@ -81,7 +81,7 @@ def test_templates_runs_events_and_artifacts_api(client: TestClient):
 def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     assert client.get("/api/settings").json() == {
         "models_url": "http://127.0.0.1:8366",
-        "default_model": "claude-haiku",
+        "default_model": "claude-haiku-5-5-api",
         "default_priority": "normal",
     }
     assert client.put("/api/settings", json={"default_priority": "urgent"}).status_code == 400
