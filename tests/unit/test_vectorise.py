@@ -186,3 +186,17 @@ def test_vectorise_api_and_cli():
     res_json = run_cli(cli.main, "vectorise", "sweep", "--item", "circle_and_arc", "--backend", "vtracer", "--json")
     assert len(json.loads(res_json.stdout)[0]["candidates"]) == 3
     assert run_cli(cli.main, "vectorise", "sweep", "--item", "missing_item", check=False).code != 0
+
+
+def test_import_scales_a_large_scan_down_and_the_cli_adds_files(tmp_path: Path):
+    big = tmp_path / "plate_big.png"
+    Image.new("RGB", (2000, 1000), (255, 255, 255)).save(big)
+    small = tmp_path / "plate_small.jpg"
+    Image.new("RGB", (300, 200), (200, 200, 200)).save(small)
+    out = json.loads(run_cli(cli.main, "vectorise", "import", str(big), str(small), "--json").stdout)
+    assert [(i["name"], i["width"], i["height"]) for i in out] == [("plate_big", 1024, 512), ("plate_small", 300, 200)]
+    named = run_cli(cli.main, "vectorise", "import", str(small), "--name", "punch", "--max-side", "100")
+    assert "punch" in named.stdout
+    assert "100x67" in named.stdout
+    assert run_cli(cli.main, "vectorise", "import", str(tmp_path / "missing.png"), check=False).code != 0
+    assert run_cli(cli.main, "vectorise", "import", str(small), "--max-side", "4", check=False).code != 0

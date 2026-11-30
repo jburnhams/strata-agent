@@ -32,6 +32,35 @@ describe('Vectorise workbench', () => {
     expect(await screen.findByRole('heading', { name: 'Comparison: vtracer:tight' })).toBeInTheDocument()
   })
 
+  it('runs a Haiku arm and links to its run', async () => {
+    const { user } = openApp('/vectorise/1')
+
+    expect(await screen.findByRole('heading', { name: 'Comparison: vtracer:tight' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Haiku steers harness' }))
+    expect(await screen.findByRole('heading', { name: 'Comparison: arm_g_haiku_harness:clean' })).toBeInTheDocument()
+    expect(screen.getByText(/arm_g_haiku_harness: run #\d+ done/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Haiku draws SVG' }))
+    expect(await screen.findByText(/arm_c_haiku_direct: run #\d+ done/)).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'See each step' }))
+    expect(await screen.findByRole('heading', { level: 1, name: /Run #\d+/ })).toBeInTheDocument()
+  })
+
+  it('says when a Haiku run recorded no candidate', async () => {
+    server.use(
+      http.post('*/api/vectorise/items/:id/agent', () =>
+        HttpResponse.json({
+          arm: 'arm_g_haiku_harness',
+          item_id: 1,
+          run: { ...mock.runs[0], id: 77, status: 'blocked', cost_usd: 0.0021 },
+          candidate: null,
+        }),
+      ),
+    )
+    const { user } = openApp('/vectorise/1')
+    await user.click(await screen.findByRole('button', { name: 'Haiku steers harness' }))
+    expect(await screen.findByText(/run #77 blocked, no candidate recorded/)).toBeInTheDocument()
+  })
+
   it('shows empty backends cleanly', async () => {
     server.use(
       vectorItemsEmpty,

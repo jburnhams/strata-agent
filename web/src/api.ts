@@ -14,6 +14,7 @@ export type BackendInfo = Schema<'BackendInfo'>
 export type VectorItemSummary = Schema<'VectorItemSummary'>
 export type VectorCandidateRecord = Schema<'VectorCandidateRecord'>
 export type VectorItemDetail = Schema<'VectorItemDetail'>
+export type AgentArmResult = Schema<'AgentArmResult'>
 export type Folder = Schema<'Folder'>
 export type SystemStatus = Schema<'StrataAgentSystemInfo'>
 

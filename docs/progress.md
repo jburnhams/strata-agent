@@ -1,5 +1,24 @@
 # Progress log
 
+## 2026-11-30: deployed trial, synthetic items and four scanned engravings
+
+- Running as a service with the records in Postgres. Corpus: the six synthetic items and four engravings from a scanned Punch and Judy book (strata-scan figures, scaled to 768 px), imported with `vectorise import`. Sweep of all ten: 87 s.
+- Further faults, fixed (see the changelog): Haiku sent `Complete` in the same turn as `submit_svg`; harness answers on a scan were too large to reach the model; component ids passed as region ids.
+- After the fixes, arm C and arm G on each item through the deployed API (`priority=high`, ≤10 turns):
+
+  | item | arm C IoU / segments | arm G IoU / segments | best baseline IoU (potrace:tight) |
+  |---|---|---|---|
+  | junction_cross | 0.279 / 11 | 0.817 / 74 | 0.939 |
+  | circle_and_arc | 0.656 / 6 | 0.957 / 32 | 0.973 |
+  | punch_fig145 (Punch's head) | 0.194 / 65 | 0.794 / 40,688 | 0.898 |
+  | punch_fig88 (stage) | 0.136 / 78 | 0.742 / 44,059 (blocked) | 0.839 |
+  | punch_fig110 (stage) | 0.113 / 60 | 0.700 / 36,609 (blocked) | 0.819 |
+  | punch_fig221 (crowd) | 0.474 / 43 | 0.927 / 14,496 | 0.965 |
+
+  Runs took 8–45 s and cost $0.0008–0.0049 each; arm G on a scan used 17–43 k input tokens. One run at `normal` priority went through a Claude batch and was finished by the worker ($0.0006).
+- Behaviour: arm C draws a few dozen strokes by eye; on an engraving that is a cartoon of it (IoU 0.1–0.5). Arm G now reads the scene, asks for alternatives for the largest region, sees that the only geometric option is one line at local IoU ~0.3, tries the contour fallback, sees no improvement, rolls back and ends `done` or `blocked`, which is the honest answer with these tools. On every item, potrace beats Arm B (whose fallback is vtracer) and so beats arm G.
+- What would let the model do better, in order: potrace as the harness's contour fallback (an immediate gain on every item); splitting a region into strokes before fitting, so geometric candidates exist for touching strokes; a read tool for offloaded tool results (Keel offloads large answers but gives the model no way to page through them); hatching detection for engravings, where most of the ink is regular hatch lines a primitive could replace.
+
 ## 2026-11-30: first trial against the live strata-models (Haiku)
 
 - Setup: the six synthetic starter items (`vectorise seed`), the baseline sweep, then arms C (Haiku writes SVG directly) and G (Haiku steers the Arm B harness) at `high` priority (synchronous `/v1/chat/completions`), and one arm G run at `normal` (parked on a Claude Message Batch, resumed by `strata-agent worker`). strata-models' `chat` role is `claude-haiku-5-5-api`.

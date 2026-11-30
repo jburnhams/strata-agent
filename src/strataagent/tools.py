@@ -154,6 +154,10 @@ class ToolGroup:
             if ov.visibility != "hidden" and spec.use in ("finish", "both")
         }
 
+    def finish_only_names(self) -> set[str]:
+        """Names of granted tools that can only end a run (`use` = `finish`, such as `Complete`)."""
+        return {name for name, (spec, _ov) in self._by_public_name.items() if spec.use == "finish"}
+
     def advertised_schemas(self, *, endings_only: bool = False) -> list[dict[str, Any]]:
         """OpenAI-format tool definitions visible to the model (hiding `hidden`/`deferred` tools and `fixed_args`)."""
         schemas: list[dict[str, Any]] = []

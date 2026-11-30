@@ -1,5 +1,14 @@
 import { delay, HttpResponse, http } from 'msw'
-import type { BackendInfo, EventRecord, RunSummary, Settings, TemplateRecord, VectorCandidateRecord, VectorItemSummary } from '../api'
+import type {
+  AgentArmResult,
+  BackendInfo,
+  EventRecord,
+  RunSummary,
+  Settings,
+  TemplateRecord,
+  VectorCandidateRecord,
+  VectorItemSummary,
+} from '../api'
 import {
   defaultSettings,
   initialEvents,
@@ -54,6 +63,7 @@ export const paths = {
   vectorSeed: '/api/vectorise/items/seed',
   vectorItem: '/api/vectorise/items/:id',
   vectorSweep: '/api/vectorise/items/:id/sweep',
+  vectorAgent: '/api/vectorise/items/:id/agent',
 } as const
 
 const refused = (detail: string, status = 400) => HttpResponse.json({ detail }, { status })
@@ -197,6 +207,29 @@ export const handlers = [
     }
     mock.vectorItems = mock.vectorItems.map(i => (i.id === id ? updated : i))
     return HttpResponse.json({ item: updated, candidates: next })
+  }),
+  // A Haiku arm: a new run, and the arm's candidate added to the item (as the server records the best scene).
+  http.post(at(paths.vectorAgent), async ({ params, request }) => {
+    const id = Number(params.id)
+    const item = mock.vectorItems.find(i => i.id === id)
+    if (!item) return refused(`There is no vectorisation item #${String(params.id)}.`, 404)
+    const b = (await request.json()) as { arm: AgentArmResult['arm'] }
+    const runId = Math.max(0, ...mock.runs.map(r => r.id)) + 1
+    const run: RunSummary = {
+      ...(mock.runs[0] as RunSummary),
+      id: runId,
+      template_name: b.arm,
+      status: 'done',
+      priority: 'high',
+      model: 'claude-haiku-5-5-api',
+      resolved_model: 'claude-haiku-5-5',
+    }
+    mock.runs = [run, ...mock.runs]
+    const base = (initialVectorCandidates[1] ?? [])[0] as VectorCandidateRecord
+    const candidate: VectorCandidateRecord = { ...base, id: 900 + runId, item_id: id, backend: b.arm, preset: 'clean', pareto: true }
+    mock.vectorCandidates[id] = [candidate, ...(mock.vectorCandidates[id] ?? [])]
+    const result: AgentArmResult = { arm: b.arm, item_id: id, run, candidate }
+    return HttpResponse.json(result)
   }),
 ]
 

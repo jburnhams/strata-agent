@@ -347,3 +347,41 @@ def test_double_overflow_after_stubbing_persists_recovery_state(db_session: Sess
     finished = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
     assert finished.status == "blocked"
     assert len(fake.requests) == 4
+
+
+def test_an_ending_tool_sent_with_other_calls_is_refused_until_it_comes_alone(db_session: Session, tmp_path: Path):
+    # Keel §5 terminal_not_exclusive: Haiku sent submit + Complete(done) in one turn and finished on a score it never saw.
+    seen: list[str] = []
+
+    def submit(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        seen.append("submit")
+        return ToolResult(text="IoU 0.16")
+
+    tools = ToolGroup(
+        [
+            ToolSpec(
+                name="submit", description="Submit", parameters={"type": "object", "properties": {}}, handler=submit
+            ),
+            make_complete_tool(),
+        ]
+    )
+    done = {"status": "done", "summary": "ok"}
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(id="a", name="submit", arguments={}),
+                    llm.LlmToolCall(id="b", name="Complete", arguments=done),
+                ]
+            ),
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="c", name="Complete", arguments=done)]),
+        ]
+    )
+    run = engine.create_run(db_session, engine.RunSpec(priority="high", initial_user_message="go"))
+    finished = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    assert finished.status == "done"
+    assert finished.turns == 2
+    assert seen == ["submit"]
+    results = [e.payload for e in engine.list_events(db_session, run.id) if e.kind == "tool_result"]
+    assert [(r["name"], r["is_error"]) for r in results] == [("submit", False), ("Complete", True), ("Complete", False)]
+    assert "terminal_not_exclusive" in results[1]["text"]

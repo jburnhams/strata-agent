@@ -150,14 +150,22 @@ def import_raster_item(
     *,
     stratum: str = "real_scan",
     description: str = "",
+    max_side: int | None = None,
     root: Path | None = None,
 ) -> VectorItemSummary:
-    """Normalise an uploaded or local raster image to RGB PNG and register it in `vector_items`."""
+    """Normalise an uploaded or local raster image to RGB PNG and register it in `vector_items`.
+
+    `max_side` scales a larger picture down first: a page scan is thousands of pixels a side, and every metric, render and
+    vision call in a run is paid per pixel."""
     clean_name = name.strip()
     if not clean_name:
         raise ValueError("Item name must not be empty.")
+    if max_side is not None and max_side < 16:
+        raise ValueError("max_side must be at least 16 pixels.")
     with Image.open(io.BytesIO(data)) as im:
         rgb = im.convert("RGB")
+        if max_side is not None and max(rgb.size) > max_side:
+            rgb.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
         width, height = rgb.size
         buf = io.BytesIO()
         rgb.save(buf, format="PNG", optimize=True)

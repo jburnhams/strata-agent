@@ -6,6 +6,7 @@ import json
 import sys
 import threading
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from strata_python import cli as shared
@@ -136,6 +137,26 @@ def cmd_vectorise(args: argparse.Namespace) -> int:
         for i in items:
             print(f"  #{i.id:<4} {i.name:<18} {i.stratum:<12} {i.width}x{i.height}")
         return 0
+    if args.vec_cmd == "import":
+        added: list[vec_sweep.VectorItemSummary] = []
+        with db.session() as s:
+            for path in args.path:
+                name = args.name if args.name and len(args.path) == 1 else Path(path).stem
+                try:
+                    data = Path(path).read_bytes()
+                    added.append(
+                        vec_sweep.import_raster_item(
+                            s, name, data, stratum=args.stratum, description=args.description, max_side=args.max_side
+                        )
+                    )
+                except (OSError, ValueError) as e:
+                    sys.exit(f"{path}: {e}")
+        if args.json:
+            print(json.dumps([i.model_dump(mode="json") for i in added], indent=1))
+            return 0
+        for i in added:
+            print(f"  #{i.id:<4} {i.name:<18} {i.stratum:<12} {i.width}x{i.height}")
+        return 0
     if args.vec_cmd == "sweep":
         with db.session() as s:
             items = vec_sweep.list_items(s)
@@ -233,7 +254,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     tp.add_argument("--json", action="store_true")
     tp.set_defaults(fn=cmd_templates)
 
-    vec = sub.add_parser("vectorise", help="M3 vectorisation workbench (backends, seed, sweep)")
+    vec = sub.add_parser("vectorise", help="M3 vectorisation workbench (backends, seed, import, sweep, agent, report)")
     vsub = vec.add_subparsers(dest="vec_cmd", required=True)
     vb = vsub.add_parser("backends", help="audit available vectorisation backends")
     vb.add_argument("--json", action="store_true")
@@ -241,6 +262,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     vs = vsub.add_parser("seed", help="seed the starter synthetic corpus")
     vs.add_argument("--json", action="store_true")
     vs.set_defaults(fn=cmd_vectorise)
+    vi = vsub.add_parser("import", help="add raster pictures (PNG, JPEG, ...) to the corpus, named after the file")
+    vi.add_argument("path", nargs="+")
+    vi.add_argument("--name", help="item name (one path only; default the file name without its extension)")
+    vi.add_argument("--stratum", default="real_scan")
+    vi.add_argument("--description", default="")
+    vi.add_argument("--max-side", type=int, default=1024, help="scale larger pictures down to this many pixels a side")
+    vi.add_argument("--json", action="store_true")
+    vi.set_defaults(fn=cmd_vectorise)
     vw = vsub.add_parser("sweep", help="run baseline sweeps on corpus items")
     vw.add_argument("--item", help="limit sweep to one item name")
     vw.add_argument("--backend", action="append", help="backend name (repeatable; default all available)")

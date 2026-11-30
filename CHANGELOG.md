@@ -4,6 +4,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-11-30
 
+**Deployed trial on real scans: Complete alone in its turn, harness answers that fit, import and Haiku buttons**
+Asked for: the same trial on the deployed app. Engravings from a scanned Punch and Judy book showed three more faults.
+
+- `src/strataagent/engine.py`, `tools.py` (`finish_only_names`): Keel §5 `terminal_not_exclusive`. Haiku sent `submit_svg` and `Complete(done)` in one turn and finished on a score it had not seen (IoU 0.16 reported as done). An ending tool sent with other calls is now refused with that code; the other calls run. `tests/unit/test_engine.py`.
+- `src/strataagent/vectorise/agent_harness.py`: on a scan `inspect_scene` answered 129 KB and `classify_residuals` 3.7 MB, which were offloaded to artifacts the model has no tool to read, so it worked blind. Both now list the 25 largest regions or residuals with totals (`LIST_LIMIT`), and residuals are counted per category. `region_id` also accepts a component id (`c_r_001`), which Haiku passed. `tests/unit/test_agent_harness.py`.
+- `src/strataagent/vectorise/sweep.py` (`max_side`), `src/strataagent/cli.py`: `strata-agent vectorise import PATH...` adds pictures to the corpus, scaled to 1024 px a side by default. `tests/unit/test_vectorise.py`.
+- `web/src/screens/VectoriseDetailScreen.tsx`, `web/src/api.ts`: "Haiku draws SVG" (arm C) and "Haiku steers harness" (arm G) buttons run an arm at high priority and link to its run; "Download SVG" is a `TextLink`. `web/src/mocks/handlers.ts`, `web/tests/integration/VectoriseScreen.test.tsx`.
+- `docs/progress.md`: the deployed results.
+
 **First trial against the live strata-models: potrace sweep, Complete criteria, tool answers in the ledger**
 Asked for: deploy strata-agent, try the vectorisation agent end to end with Haiku through strata-models, and use shared code from strata-python and strata-react. Running it for real found three faults the unit suite could not see.
 

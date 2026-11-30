@@ -159,6 +159,16 @@ def _init_session(
     )
 
 
+# Most regions or residuals one tool answer lists; the rest are counted.
+LIST_LIMIT = 25
+
+
+def _region_id(args: dict[str, Any]) -> str:
+    """The region a call names. A component's id is `c_` + its region's id, and Haiku passed one (`c_r_001`) as
+    `region_id` on a real scan, so both are accepted."""
+    return str(args.get("region_id") or "").removeprefix("c_")
+
+
 def _cand_id(region_id: str, idx: int, cand: fitters.RegionCandidate) -> str:
     return f"{region_id}:{idx}:{cand.component.provenance.replace(':', '_')}"
 
@@ -244,14 +254,22 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
             produced_by_run_id=ctx.run_id,
             root=ctx.artifact_root,
         )
+        # A scanned engraving has thousands of regions: listing them all made a 129 KB answer that was offloaded to an
+        # artifact the model could not read (trial 2026-11-30). The largest LIST_LIMIT are listed, with the totals.
+        largest = sorted(vs.regions, key=lambda r: -r.pixel_count)[:LIST_LIMIT]
+        listed = {r.region_id for r in largest}
         summary = {
             "scene_version": vs.current.version,
             "policy": vs.policy,
-            "regions": [{"region_id": r.region_id, "bbox": list(r.bbox), "area_px": r.pixel_count} for r in vs.regions],
+            "region_count": len(vs.regions),
+            "regions_listed": f"the {len(largest)} largest by area",
+            "regions": [{"region_id": r.region_id, "bbox": list(r.bbox), "area_px": r.pixel_count} for r in largest],
+            "component_count": len(vs.current.components),
             "components": [
                 {"id": c.id, "kind": c.kind, "provenance": c.provenance, "bbox": list(c.bbox)}
                 for c in vs.current.components
-            ],
+                if c.id.removeprefix("c_") in listed or not c.id.startswith("c_r_")
+            ][:LIST_LIMIT],
             "metrics": m.model_dump(mode="json"),
         }
         return ToolResult(
@@ -261,7 +279,7 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
         )
 
     def handle_propose(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-        rid = str(args.get("region_id") or "")
+        rid = _region_id(args)
         cands = vs.proposals.get(rid)
         if cands is None:
             return ToolResult(text=f"Unknown region_id {rid!r}.", is_error=True)
@@ -280,7 +298,7 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
         )
 
     def handle_apply(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-        rid = str(args.get("region_id") or "")
+        rid = _region_id(args)
         cid = str(args.get("candidate_id") or "")
         expected_version = int(args.get("expected_version", -1))
         if expected_version != vs.current.version:
@@ -337,11 +355,21 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
         svg = scene.compile_scene_to_svg(vs.current)
         rendered = render.render_svg_to_png(svg, width=vs.width, height=vs.height)
         recs = residuals.classify_residuals(vs.source_png, rendered)
+        # Totals per category, then the largest residuals: a scan gave 3.7 MB of residual records in one answer.
+        by_category: dict[str, dict[str, int]] = {}
+        for r in recs:
+            agg = by_category.setdefault(r.category, {"count": 0, "area_px": 0})
+            agg["count"] += 1
+            agg["area_px"] += r.area_px
+        largest = sorted(recs, key=lambda r: -r.area_px)[:LIST_LIMIT]
         return ToolResult(
             text=json.dumps(
                 {
                     "scene_version": vs.current.version,
-                    "residuals": [r.model_dump(mode="json") for r in recs],
+                    "residual_count": len(recs),
+                    "by_category": by_category,
+                    "residuals_listed": f"the {len(largest)} largest by area",
+                    "residuals": [r.model_dump(mode="json") for r in largest],
                 },
                 sort_keys=True,
             )
@@ -372,7 +400,9 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
             description="List competing geometric and contour fallback candidates for one region without mutating.",
             parameters={
                 "type": "object",
-                "properties": {"region_id": {"type": "string"}},
+                "properties": {
+                    "region_id": {"type": "string", "description": "a region id from inspect_scene, e.g. r_001"}
+                },
                 "required": ["region_id"],
             },
             handler=handle_propose,
