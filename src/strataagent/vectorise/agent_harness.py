@@ -11,18 +11,22 @@ import json
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import numpy as np
 from PIL import Image
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, engine, llm, settings, store
-from strataagent.models import VectorCandidate, VectorItem
+from strataagent.models import AgentRun, RunEvent, VectorCandidate, VectorItem
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 from strataagent.vectorise import arm_b, fitters, metrics, render, residuals, scene, svg_guard, sweep
+
+WORKLOAD = "vectorise"
+# State-changing tools whose successful calls are replayed to rebuild a session from the event ledger.
+REPLAYED_TOOLS: frozenset[str] = frozenset({"apply_candidate", "rollback", "submit_svg"})
 
 ArmId = Literal[
     "arm_c_haiku_direct",
@@ -532,6 +536,7 @@ def run_agent_arm(
         initial_user_message=user_msg,
         initial_image_refs=[vs.source_sha256],
         budgets=engine.RunBudgets(max_turns=max_turns),
+        context={"workload": WORKLOAD, "item_id": item.id, "arm": arm, "policy": policy},
     )
     run = engine.create_run(s, spec)
     client = llm_client or llm.StrataModelsClient(base_url=str(settings.SETTINGS.get("models_url")))
@@ -540,12 +545,102 @@ def run_agent_arm(
     while run_row.status in ("queued", "running"):
         run_row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
 
-    cand: sweep.VectorCandidateRecord | None = None
-    if run_row.status in engine.TERMINAL_STATUSES:
-        wall_ms = int((time.monotonic() - t0) * 1000)
-        cand = _record_candidate(s, vs, arm=arm, wall_ms=wall_ms, root=root)
-
+    cand = finalize_run(s, run_row, vs=vs, root=root, wall_ms=int((time.monotonic() - t0) * 1000))
     return AgentArmResult(arm=arm, item_id=item.id, run=store.get_run(s, run_row.id), candidate=cand)
+
+
+def _should_record(vs: VectorSession, arm: ArmId, status: str) -> bool:
+    """Whether a finished run produced agent-attributable output worth recording as a candidate.
+
+    A direct arm counts only once it submitted an SVG; a harness arm counts when it finished or applied at least one
+    decision. Otherwise `best_svg` is still the Arm B baseline and recording it would credit Arm B's output to the model.
+    """
+    if status not in engine.TERMINAL_STATUSES:
+        return False
+    if arm in DIRECT_ARMS:
+        return vs.submitted_direct
+    return status == "done" or bool(vs.decisions)
+
+
+def finalize_run(
+    s: Session,
+    run: AgentRun,
+    *,
+    vs: VectorSession | None = None,
+    root: Path | None = None,
+    wall_ms: int | None = None,
+) -> sweep.VectorCandidateRecord | None:
+    """Record the best feasible scene of a finished vectorisation run as a `VectorCandidate` (idempotent).
+
+    Called inline by `run_agent_arm` and by the worker when a parked batch run reaches a terminal status. Without `vs`,
+    the session is rebuilt from the run's context and replayed from its event ledger.
+    """
+    spec = engine.RunSpec.model_validate_json(run.spec_json)
+    if spec.context.get("workload") != WORKLOAD:
+        return None
+    arm = _arm_of(spec)
+    if vs is None:
+        vs = rebuild_session(s, run, spec, root=root)
+    if not _should_record(vs, arm, run.status):
+        return None
+    if wall_ms is None:
+        wall_ms = int(max(0.0, (_utc(run.updated) - _utc(run.created)).total_seconds()) * 1000)
+    return _record_candidate(s, vs, arm=arm, wall_ms=wall_ms, root=root)
+
+
+def _utc(dt: datetime.datetime) -> datetime.datetime:
+    return dt.replace(tzinfo=datetime.UTC) if dt.tzinfo is None else dt.astimezone(datetime.UTC)
+
+
+def _arm_of(spec: engine.RunSpec) -> ArmId:
+    arm = str(spec.context.get("arm") or "")
+    if arm not in ARM_DEFAULT_MODEL:
+        raise ValueError(f"Run context names an unknown vectorisation arm {arm!r}.")
+    return arm
+
+
+def rebuild_session(s: Session, run: AgentRun, spec: engine.RunSpec, *, root: Path | None = None) -> VectorSession:
+    """Rebuild a run's `VectorSession` from its context, replaying successful state-changing tool calls in order.
+
+    Proposals and the Arm B baseline are deterministic, so replaying `apply_candidate`, `rollback`, and `submit_svg`
+    calls from the append-only event ledger restores the exact scene, history, and best state after a crash, restart,
+    or parked-batch resume.
+    """
+    ctx_d = spec.context
+    item = s.get(VectorItem, int(ctx_d["item_id"]))
+    if item is None:
+        raise KeyError(f"There is no vectorisation item #{ctx_d['item_id']}.")
+    policy = cast(scene.PolicyName, str(ctx_d.get("policy") or "clean"))
+    vs = _init_session(s, item, policy=policy, root=root)
+    arm = _arm_of(spec)
+    tools = build_direct_tool_group(vs) if arm in DIRECT_ARMS else build_harness_tool_group(vs)
+
+    events = list(s.scalars(select(RunEvent).where(RunEvent.run_id == run.id).order_by(RunEvent.seq.asc())))
+    failed_calls: set[str] = set()
+    for ev in events:
+        if ev.kind == "tool_result":
+            payload = cast(dict[str, Any], json.loads(ev.payload_json))
+            if payload.get("is_error"):
+                failed_calls.add(str(payload.get("id")))
+    tctx = ToolContext(session=s, run_id=run.id, artifact_root=root)
+    for ev in events:
+        if ev.kind != "tool_call":
+            continue
+        call = cast(dict[str, Any], json.loads(ev.payload_json))
+        if str(call.get("id")) in failed_calls or call.get("name") not in REPLAYED_TOOLS:
+            continue
+        tools.execute(tctx, str(call["name"]), cast(dict[str, Any], call.get("arguments") or {}), endings_only=False)
+    return vs
+
+
+def tools_for_vectorise_run(run: AgentRun, *, root: Path | None = None) -> ToolGroup:
+    """Worker hook: the tool group for a vectorisation run, with session state rebuilt from the ledger."""
+    s = object_session(run)
+    if s is None:
+        raise RuntimeError("A vectorisation run must be attached to a session to rebuild its tools.")
+    spec = engine.RunSpec.model_validate_json(run.spec_json)
+    vs = rebuild_session(s, run, spec, root=root)
+    return build_direct_tool_group(vs) if _arm_of(spec) in DIRECT_ARMS else build_harness_tool_group(vs)
 
 
 def build_pilot_report(s: Session) -> PilotReport:
