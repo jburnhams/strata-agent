@@ -1,0 +1,434 @@
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy.orm import Session
+
+from strataagent import artifacts, builtins, cli, db, engine, llm, store
+from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
+
+
+def _png_bytes(width: int = 32, height: int = 24, color: tuple[int, int, int] = (20, 40, 200)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (width, height), color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+class _RecordingLlm:
+    """Scripted LLM that records every `messages` payload sent to `complete`."""
+
+    def __init__(self, responses: list[llm.LlmResponse]) -> None:
+        self._responses = list(responses)
+        self.recorded_messages: list[list[dict[str, Any]]] = []
+
+    def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+        self.recorded_messages.append(req.messages)
+        return self._responses.pop(0)
+
+    def submit_async(self, req: llm.LlmRequest) -> int:
+        del req
+        raise AssertionError("unexpected async call")
+
+    def poll_async(self, job_id: int) -> llm.LlmResponse | None:
+        del job_id
+        raise AssertionError("unexpected poll call")
+
+
+def test_parse_artifact_ref_variants():
+    sha = "a" * 64
+    p0 = artifacts.parse_artifact_ref(sha)
+    assert p0.sha256 == sha
+    assert not p0.has_selector
+
+    p1 = artifacts.parse_artifact_ref(f"artifact://{sha}:10-25")
+    assert p1.sha256 == sha
+    assert p1.start_line == 10
+    assert p1.end_line == 25
+    assert p1.has_selector
+
+    p2 = artifacts.parse_artifact_ref(f"artifact://{sha}:10-")
+    assert p2.start_line == 10
+    assert p2.end_line is None
+
+    p3 = artifacts.parse_artifact_ref(f"artifact://{sha}:7")
+    assert p3.start_line == 7
+    assert p3.end_line == 7
+
+    p4 = artifacts.parse_artifact_ref(f"artifact://{sha}:raw")
+    assert p4.raw
+    assert p4.has_selector
+
+    for bad in ("", "not-a-sha", f"artifact://{sha}:0-5", f"artifact://{sha}:10-5", f"artifact://{sha}:nope"):
+        with pytest.raises(ValueError, match=r"."):
+            artifacts.parse_artifact_ref(bad)
+
+
+def test_read_and_grep_over_spilled_artifact(db_session: Session, tmp_path: Path):
+    run = engine.create_run(db_session, engine.RunSpec(template_name="t", initial_user_message="go"))
+    big_text = "\n".join(f"line_{i:04d} payload value={i * 3}" for i in range(1, 201))
+
+    def _noisy(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        return ToolResult(text=big_text)
+
+    group = ToolGroup(
+        [
+            ToolSpec(
+                name="noisy", description="big output", parameters={"type": "object", "properties": {}}, handler=_noisy
+            ),
+            builtins.make_read_tool(max_chars=500),
+            builtins.make_grep_tool(),
+        ],
+        max_result_chars=500,
+    )
+    ctx = ToolContext(session=db_session, run_id=run.id, artifact_root=tmp_path)
+
+    spilled = group.execute(ctx, "noisy", {})
+    assert len(spilled.artifacts) == 1
+    sha = spilled.artifacts[0].sha256
+    assert f"artifact://{sha}" in spilled.text
+    assert 'lines="200"' in spilled.text
+    assert "Call Read(" in spilled.text
+
+    # Unranged read of oversized artifact returns stub idempotently without re-spilling (artifacts.md §4a).
+    unranged = group.execute(ctx, "Read", {"ref": f"artifact://{sha}"})
+    assert not unranged.is_error
+    assert unranged.truncated
+    assert len(unranged.artifacts) == 0
+    assert "Call Read(" in unranged.text
+
+    # Ranged read returns line-numbered lines and continuation footer.
+    ranged = group.execute(ctx, "Read", {"ref": f"artifact://{sha}:10-15"})
+    assert not ranged.is_error
+    assert "10\tline_0010 payload value=30" in ranged.text
+    assert "15\tline_0015 payload value=45" in ranged.text
+    assert "16-200" in ranged.text
+
+    # Grep jumps straight to matching lines with context.
+    found = group.execute(ctx, "Grep", {"ref": f"artifact://{sha}", "pattern": "line_0150", "context_lines": 1})
+    assert not found.is_error
+    assert "149\tline_0149" in found.text
+    assert "150\tline_0150" in found.text
+    assert "151\tline_0151" in found.text
+
+    # Non-matching grep and invalid regex.
+    none = group.execute(ctx, "Grep", {"ref": f"artifact://{sha}", "pattern": "does_not_exist"})
+    assert not none.is_error
+    assert "No matches" in none.text
+    bad_re = group.execute(ctx, "Grep", {"ref": f"artifact://{sha}", "pattern": "[unclosed"})
+    assert bad_re.is_error
+
+    # Reading an image artifact points the model to InspectImage.
+    img_ref = artifacts.store_bytes(db_session, _png_bytes(), kind="img", media_type="image/png", root=tmp_path)
+    img_read = group.execute(ctx, "Read", {"ref": f"artifact://{img_ref.sha256}"})
+    assert img_read.is_error
+    assert "InspectImage" in img_read.text
+
+    # Reading a missing artifact, invalid ref, bad range, empty artifact, and beyond-EOF.
+    missing = group.execute(ctx, "Read", {"ref": f"artifact://{'0' * 64}"})
+    assert missing.is_error
+    assert group.execute(ctx, "Read", {"ref": "not-a-ref"}).is_error
+    assert group.execute(ctx, "Read", {"ref": f"artifact://{sha}", "start_line": 0}).is_error
+    assert group.execute(ctx, "Read", {"ref": f"artifact://{sha}", "start_line": 20, "end_line": 10}).is_error
+    beyond = group.execute(ctx, "Read", {"ref": f"artifact://{sha}:999-1000"})
+    assert not beyond.is_error
+    assert "exceeds total lines" in beyond.text
+    empty_ref = artifacts.store_text(db_session, "", kind="tool_output", root=tmp_path)
+    empty_res = group.execute(ctx, "Read", {"ref": f"artifact://{empty_ref.sha256}"})
+    assert not empty_res.is_error
+    assert "Empty artifact" in empty_res.text
+
+    # Grep error paths: empty pattern, bad ref, missing artifact, binary/image, truncated matches.
+    assert group.execute(ctx, "Grep", {"ref": f"artifact://{sha}", "pattern": ""}).is_error
+    assert group.execute(ctx, "Grep", {"ref": "bad-ref", "pattern": "x"}).is_error
+    assert group.execute(ctx, "Grep", {"ref": f"artifact://{'0' * 64}", "pattern": "x"}).is_error
+    assert group.execute(ctx, "Grep", {"ref": f"artifact://{img_ref.sha256}", "pattern": "x"}).is_error
+    many = group.execute(ctx, "Grep", {"ref": f"artifact://{sha}", "pattern": "line_", "max_matches": 2})
+    assert many.truncated
+    assert "Showed first 2 of 200" in many.text
+
+    # InspectImage error paths: bad op, bad ref, missing, non-image, bad region.
+    inspect_group = ToolGroup([builtins.make_inspect_image_tool()])
+    assert inspect_group.execute(ctx, "InspectImage", {"id": f"artifact://{img_ref.sha256}", "op": "ask"}).is_error
+    assert inspect_group.execute(ctx, "InspectImage", {"id": "bad", "op": "view"}).is_error
+    assert inspect_group.execute(ctx, "InspectImage", {"id": f"artifact://{'0' * 64}", "op": "view"}).is_error
+    assert inspect_group.execute(ctx, "InspectImage", {"id": f"artifact://{sha}", "op": "view"}).is_error
+    assert inspect_group.execute(ctx, "InspectImage", {"id": f"artifact://{img_ref.sha256}", "region": "nope"}).is_error
+    assert inspect_group.execute(
+        ctx, "InspectImage", {"id": f"artifact://{img_ref.sha256}", "region": {"x": 0}}
+    ).is_error
+    assert inspect_group.execute(
+        ctx, "InspectImage", {"id": f"artifact://{img_ref.sha256}", "region": {"x": 0, "y": 0, "width": 0, "height": 5}}
+    ).is_error
+
+    # format_stub with image dimensions in meta (distinct bytes so content-addressed store creates a fresh row).
+    dims_img = artifacts.store_bytes(
+        db_session,
+        _png_bytes(32, 24, (1, 2, 3)),
+        kind="source",
+        media_type="image/png",
+        meta={"width": 32, "height": 24},
+        root=tmp_path,
+    )
+    stub = artifacts.format_stub(dims_img, "")
+    assert 'dims="32x24"' in stub
+    assert "InspectImage" in stub
+
+
+def test_inspect_image_crop_and_one_turn_eviction(db_session: Session, tmp_path: Path):
+    spec_img = artifacts.store_bytes(
+        db_session, _png_bytes(40, 30, (255, 0, 0)), kind="source", media_type="image/png", root=tmp_path
+    )
+    extra_img = artifacts.store_bytes(
+        db_session, _png_bytes(40, 30, (0, 255, 0)), kind="diff", media_type="image/png", root=tmp_path
+    )
+
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            template_name="vision_test",
+            initial_user_message="Inspect the image.",
+            initial_image_refs=[spec_img.sha256],
+        ),
+    )
+
+    tools = ToolGroup([builtins.make_inspect_image_tool(), make_complete_tool()])
+    client = _RecordingLlm(
+        [
+            # Turn 1: call InspectImage with a crop (ephemeral one-turn).
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="tc1",
+                        name="InspectImage",
+                        arguments={
+                            "id": f"artifact://{extra_img.sha256}",
+                            "op": "view",
+                            "region": {"x": 4, "y": 5, "width": 10, "height": 8},
+                        },
+                    )
+                ]
+            ),
+            # Turn 2: call InspectImage with pin=True on extra_img (kept in later turns).
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="tc2",
+                        name="InspectImage",
+                        arguments={"id": f"artifact://{extra_img.sha256}", "op": "view", "pin": True},
+                    )
+                ]
+            ),
+            # Turn 3: complete.
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(id="tc3", name="Complete", arguments={"status": "done", "summary": "Inspected."})
+                ]
+            ),
+        ]
+    )
+
+    final = engine.drive_run(db_session, run.id, llm_client=client, tools=tools, artifact_root=tmp_path)
+    assert final.status == "done"
+    assert len(client.recorded_messages) == 3
+
+    # Turn 2 saw the cropped image as an image_url block (immediately preceding turn).
+    turn2_msgs = client.recorded_messages[1]
+    assert isinstance(turn2_msgs[0]["content"], list)  # initial spec image is pinned
+    assert isinstance(turn2_msgs[-1]["content"], list)  # one-turn crop is materialised on turn 2
+
+    # Turn 3: the earlier one-turn crop was evicted to a text note, while initial spec + pinned image remain lists!
+    turn3_msgs = client.recorded_messages[2]
+    assert isinstance(turn3_msgs[0]["content"], list)  # initial spec image still pinned
+    evicted_frames = [
+        m for m in turn3_msgs if isinstance(m.get("content"), str) and "Evicted one-turn image" in m["content"]
+    ]
+    assert len(evicted_frames) == 1
+    assert isinstance(turn3_msgs[-1]["content"], list)  # newly pinned image is materialised
+
+
+def test_report_problem_validation_persistence_api_and_cli(client: TestClient, capsys: pytest.CaptureFixture[str]):
+    group = ToolGroup([builtins.make_report_problem_tool()])
+    with db.session() as s:
+        run = engine.create_run(s, engine.RunSpec(template_name="arm_g", initial_user_message="vectorise"))
+        run_id = run.id
+        ctx = ToolContext(session=s, run_id=run_id)
+
+        # Validation guards.
+        assert group.execute(
+            ctx,
+            "ReportProblem",
+            {
+                "subject_kind": "nope",
+                "subject_name": "x",
+                "priority": "note",
+                "problem": "p",
+                "expected": "e",
+                "evidence": "ev",
+                "workaround": "w",
+            },
+        ).is_error
+        assert group.execute(
+            ctx,
+            "ReportProblem",
+            {
+                "subject_kind": "tool",
+                "subject_name": "",
+                "priority": "note",
+                "problem": "p",
+                "expected": "e",
+                "evidence": "ev",
+                "workaround": "w",
+            },
+        ).is_error
+        assert group.execute(
+            ctx,
+            "ReportProblem",
+            {
+                "subject_kind": "tool",
+                "subject_name": "x",
+                "priority": "urgent",
+                "problem": "p",
+                "expected": "e",
+                "evidence": "ev",
+                "workaround": "w",
+            },
+        ).is_error
+        assert group.execute(
+            ctx,
+            "ReportProblem",
+            {
+                "subject_kind": "tool",
+                "subject_name": "x",
+                "priority": "note",
+                "problem": "",
+                "expected": "e",
+                "evidence": "ev",
+                "workaround": "w",
+            },
+        ).is_error
+
+        # Anti-lazy-blocker guard: blocker must omit workaround; impairment must include workaround.
+        bad_blocker = group.execute(
+            ctx,
+            "ReportProblem",
+            {
+                "subject_kind": "tool",
+                "subject_name": "propose_reconstructions",
+                "priority": "blocker",
+                "problem": "Only fits one primitive per region",
+                "expected": "Split touching strokes first",
+                "workaround": "Fell back to vtracer",
+                "evidence": "local_iou=0.12",
+            },
+        )
+        assert bad_blocker.is_error
+        assert "impairment" in bad_blocker.text
+
+        bad_impairment = group.execute(
+            ctx,
+            "ReportProblem",
+            {
+                "subject_kind": "tool",
+                "subject_name": "propose_reconstructions",
+                "priority": "impairment",
+                "problem": "Only fits one primitive per region",
+                "expected": "Split touching strokes first",
+                "evidence": "local_iou=0.12",
+            },
+        )
+        assert bad_impairment.is_error
+        assert "workaround" in bad_impairment.text
+
+        # Valid impairment report persists and instructs model to continue.
+        ok_imp = group.execute(
+            ctx,
+            "ReportProblem",
+            {
+                "subject_kind": "capability",
+                "subject_name": "stroke_splitting",
+                "priority": "impairment",
+                "problem": "Touching strokes form one connected component.",
+                "expected": "A tool to split junctions before fitting.",
+                "workaround": "Kept contour fallback.",
+                "evidence": "region r_001 local_iou=0.12",
+            },
+        )
+        assert not ok_imp.is_error
+        assert "Continue with the task" in ok_imp.text
+
+        # Valid blocker report (no workaround).
+        ok_blk = group.execute(
+            ctx,
+            "ReportProblem",
+            {
+                "subject_kind": "harness",
+                "subject_name": "potrace_fallback",
+                "priority": "blocker",
+                "problem": "Potrace is not offered as a fallback candidate.",
+                "expected": "Offer potrace alongside vtracer.",
+                "evidence": "Only vtracer in propose_reconstructions",
+            },
+        )
+        assert not ok_blk.is_error
+
+    # API list + filter + triage PATCH.
+    r = client.get("/api/problems")
+    assert r.status_code == 200
+    rows = r.json()
+    assert len(rows) == 2
+    assert rows[0]["priority"] == "blocker"
+    assert rows[0]["workaround"] is None
+    assert rows[1]["priority"] == "impairment"
+    assert rows[1]["workaround"] == "Kept contour fallback."
+
+    pid = rows[0]["id"]
+    p = client.patch(f"/api/problems/{pid}", json={"status": "resolved"})
+    assert p.status_code == 200
+    assert p.json()["status"] == "resolved"
+
+    assert (
+        len(client.get("/api/problems", params={"status": "open", "run_id": run_id, "priority": "impairment"}).json())
+        == 1
+    )
+    assert client.patch("/api/problems/9999", json={"status": "triaged"}).status_code == 404
+
+    # CLI listing.
+    assert cli.main(["problems", "--json"]) == 0
+    cli_rows = json.loads(capsys.readouterr().out)
+    assert len(cli_rows) == 2
+    assert cli.main(["problems", "--status", "open"]) == 0
+    assert "stroke_splitting" in capsys.readouterr().out
+
+    # Deleting the run detaches problem reports rather than failing FK constraints.
+    with db.session() as s:
+        store.delete_run(s, run_id)
+        remaining = store.list_problems(s)
+        assert len(remaining) == 2
+        assert all(item.run_id is None for item in remaining)
+
+
+def test_unread_tracks_failed_read_only_tools_on_outcome(db_session: Session, tmp_path: Path):
+    run = engine.create_run(db_session, engine.RunSpec(template_name="unread_test", initial_user_message="read"))
+    tools = ToolGroup([builtins.make_read_tool(), make_complete_tool()])
+    client = _RecordingLlm(
+        [
+            llm.LlmResponse(
+                tool_calls=[llm.LlmToolCall(id="tc1", name="Read", arguments={"ref": f"artifact://{'f' * 64}"})]
+            ),
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(id="tc2", name="Complete", arguments={"status": "done", "summary": "Done anyway."})
+                ]
+            ),
+        ]
+    )
+    final = engine.drive_run(db_session, run.id, llm_client=client, tools=tools, artifact_root=tmp_path)
+    assert final.status == "done"
+    assert final.outcome_json is not None
+    outcome = json.loads(final.outcome_json)
+    assert len(outcome["unread"]) == 1
+    assert outcome["unread"][0]["tool"] == "Read"

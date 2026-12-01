@@ -1,6 +1,7 @@
 import type {
   BackendInfo,
   EventRecord,
+  ProblemReportOut,
   RunSummary,
   Settings,
   SystemStatus,
@@ -314,3 +315,34 @@ export const initialVectorCandidates: Record<number, VectorCandidateRecord[]> = 
   ],
   2: [],
 }
+
+export const initialProblems: ProblemReportOut[] = [
+  {
+    id: 2,
+    run_id: 2,
+    template_name: 'arm_g_haiku_harness',
+    subject_kind: 'capability',
+    subject_name: 'stroke_splitting',
+    priority: 'impairment',
+    status: 'open',
+    problem: 'Touching strokes are merged into one connected component so geometric fitters score ~0.12 local IoU.',
+    expected: 'A tool to split a region at skeleton junctions before proposing primitives.',
+    workaround: 'Kept contour fallback for region r_001.',
+    evidence: 'propose_reconstructions(r_001) best primitive local_iou=0.12',
+    created: '2026-11-30T15:12:00Z',
+  },
+  {
+    id: 1,
+    run_id: null,
+    template_name: 'arm_g_haiku_harness',
+    subject_kind: 'tool',
+    subject_name: 'propose_reconstructions',
+    priority: 'note',
+    status: 'resolved',
+    problem: 'Component ids (c_r_001) were rejected when passed as region_id.',
+    expected: 'Accept either r_001 or c_r_001.',
+    workaround: 'Stripped c_ prefix manually.',
+    evidence: "Unknown region_id 'c_r_001'",
+    created: '2026-11-30T12:00:00Z',
+  },
+]

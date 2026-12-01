@@ -33,6 +33,7 @@ export default defineVisualConfig({
       { name: 'run-detail', path: '/runs/2' },
       { name: 'vectorise', path: '/vectorise' },
       { name: 'vectorise-detail', path: '/vectorise/1' },
+      { name: 'problems', path: '/problems' },
       { name: 'templates', path: '/templates' },
       { name: 'system', path: '/system' },
       { name: 'settings', path: '/settings', states: { general: [], appearance: { path: '/settings?tab=appearance' } } },

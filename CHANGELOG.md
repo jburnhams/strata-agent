@@ -2,6 +2,19 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-01
+
+**Keel Core built-in artifact tools (`Read`, `Grep`, `InspectImage`), `ReportProblem` triage queue, one-turn image retention, and `unread` tracking**
+Asked for: use the vectorisation workload to drive general Keel Core agent improvements grounded in `prompts/agent-design/` (`artifacts.md`, `vision.md`, `memory.md` §6, `keel/outputs.md` §7a).
+
+- `src/strataagent/artifacts.py`: added `parse_artifact_ref` (`artifact://<sha256>[:start-end|:raw]`), line-numbered `read_text_range`, regex `grep_text`, and self-describing `<artifact>` stub footers naming the exact next `Read`/`Grep`/`InspectImage` call.
+- `src/strataagent/builtins.py` **new**, `src/strataagent/tools.py`: added `keel_builtin_tools()` (`Read`, `Grep`, `InspectImage` with pixel `region` crop and `pin`, and `ReportProblem` with the anti-lazy-blocker `workaround` guard), plus `ToolSpec.read_only` / `no_spill` and `ToolResult.pinned_image_refs` / `truncated`.
+- `src/strataagent/engine.py`: implemented one-turn image eviction (`artifacts.md` §5.6 / `vision.md` §1a) so unpinned tool-result images collapse to `artifact://` notes after the model answers, and recorded failed read-only tool calls in `outcome.unread` (`keel/outputs.md` §7a).
+- `src/strataagent/models.py`, `src/strataagent/migrations/20261201_3d1576f28ea0_problem_reports_table.py` **new**, `src/strataagent/store.py`, `src/strataagent/server/app.py`, `src/strataagent/cli.py`: added `problem_reports` table, `GET /api/problems`, `PATCH /api/problems/{id}`, and `strata-agent problems`.
+- `src/strataagent/vectorise/agent_harness.py`, `src/strataagent/worker.py`: granted `keel_builtin_tools()` to Arms C/D/G/H and generic criteria runs, and exposed `artifact://` refs for source/render/diff images so agents can crop fine detail with `InspectImage` and report tool friction via `ReportProblem`.
+- `web/src/screens/ProblemsScreen.tsx` **new**, `web/src/screens/Layout.tsx`, `web/src/routes.tsx`, `web/src/api.ts`, `web/openapi.json`, `web/src/api.generated.ts`, `web/stories/problems.stories.tsx` **new**, `web/tests/integration/ProblemsScreen.test.tsx` **new**: Problems triage screen built from `strata-react` components.
+- `tests/unit/test_builtins.py` **new**: 100% coverage on `builtins.py` and `store.py`, verified on SQLite and Postgres.
+
 ## 2026-11-30
 
 **Deployed trial on real scans: Complete alone in its turn, harness answers that fit, import and Haiku buttons**

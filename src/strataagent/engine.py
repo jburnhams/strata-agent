@@ -194,23 +194,39 @@ def _stub_trailing_tool_batch(
 def _materialise_messages(
     s: Session, messages: list[dict[str, Any]], *, artifact_root: Path | None
 ) -> list[dict[str, Any]]:
-    """Expand `image_refs` on messages into base64 vision blocks at request time so raw blobs never bloat state."""
+    """Expand `image_refs` into base64 vision blocks at request time.
+
+    Pinned frames (`pinned_images=True`, including the initial specification message) stay materialised on every turn;
+    unpinned tool-result images (`pinned_images=False`) are materialised only until the assistant has answered them,
+    then collapse to an `artifact://` note (Keel artifacts.md §5.6 / vision.md §1a)."""
+    last_assistant = max((idx for idx, m in enumerate(messages) if m.get("role") == "assistant"), default=-1)
     out: list[dict[str, Any]] = []
-    for msg in messages:
+    for idx, msg in enumerate(messages):
         refs = msg.get("image_refs")
+        pinned = bool(msg.get("pinned_images", True))
+        clean = {k: v for k, v in msg.items() if k not in ("image_refs", "pinned_images")}
         if isinstance(refs, list) and refs:
-            blocks: list[dict[str, Any]] = []
-            text = msg.get("content")
-            if isinstance(text, str) and text:
-                blocks.append({"type": "text", "text": text})
-            for sha in cast(list[Any], refs):
-                ref, data = artifacts.read_bytes(s, str(sha), root=artifact_root)
-                blocks.append(llm.encode_image_block(ref.media_type, data))
-            clean = {k: v for k, v in msg.items() if k != "image_refs"}
-            clean["content"] = blocks
+            ref_strs = [str(sha) for sha in cast(list[Any], refs)]
+            if pinned or idx > last_assistant:
+                blocks: list[dict[str, Any]] = []
+                text = msg.get("content")
+                if isinstance(text, str) and text:
+                    blocks.append({"type": "text", "text": text})
+                for sha in ref_strs:
+                    ref, data = artifacts.read_bytes(s, sha, root=artifact_root)
+                    blocks.append(llm.encode_image_block(ref.media_type, data))
+                clean["content"] = blocks
+            else:
+                listed = ", ".join(f"artifact://{sha}" for sha in ref_strs)
+                text = msg.get("content")
+                prefix = f"{text}\n" if isinstance(text, str) and text else ""
+                clean["content"] = (
+                    f"{prefix}[Evicted one-turn image(s) from earlier turn: {listed}. "
+                    "Call InspectImage to view again or crop a region.]"
+                )
             out.append(clean)
         else:
-            out.append({k: v for k, v in msg.items() if k != "image_refs"})
+            out.append(clean)
     return out
 
 
@@ -241,12 +257,14 @@ def create_run(
         first: dict[str, Any] = {"role": "user", "content": spec.initial_user_message}
         if spec.initial_image_refs:
             first["image_refs"] = list(spec.initial_image_refs)
+            first["pinned_images"] = True
         messages = [first]
     state: dict[str, Any] = {
         "messages": messages,
         "cache_established": 0,
         "final_turn_steered": False,
         "overflow_retried": False,
+        "unread": [],
         "next_seq": 0,
     }
     run = AgentRun(
@@ -397,6 +415,8 @@ def _apply_response(
 
     ctx = ToolContext(session=s, run_id=run.id, artifact_root=artifact_root)
     pending_images: list[str] = []
+    pinned_images: list[str] = []
+    unread: list[dict[str, Any]] = state.setdefault("unread", [])
     # Keel §5 `terminal_not_exclusive`: an ending tool must be the only call in its turn. Haiku otherwise sends
     # `submit_svg` and `Complete(done)` together and finishes on a result it has not seen (trial on omarchy, 2026-11-30:
     # IoU 0.16, reported as done). The other calls run; the ending call is refused and the model ends next turn.
@@ -414,6 +434,9 @@ def _apply_response(
             )
         else:
             res = tools.execute(ctx, tc.name, tc.arguments, endings_only=endings_only)
+        if res.is_error and tools.is_read_only(tc.name):
+            unread.append({"tool": tc.name, "args": tc.arguments, "reason": res.text[:240]})
+        all_images = [*res.image_refs, *res.pinned_image_refs]
         _emit(
             s,
             run,
@@ -423,9 +446,10 @@ def _apply_response(
                 "id": tc.id,
                 "name": tc.name,
                 "is_error": res.is_error,
+                "truncated": res.truncated,
                 "normalisations": res.normalisations,
                 "artifacts": [a.sha256 for a in res.artifacts],
-                "image_refs": res.image_refs,
+                "image_refs": all_images,
                 "ending_status": res.ending_status,
                 # What the model was told, clipped: without it the ledger shows that a tool ran but not what it
                 # answered, and a trace cannot explain the next decision (the full text stays in the run state).
@@ -434,19 +458,33 @@ def _apply_response(
         )
         state["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": res.text})
         pending_images.extend(res.image_refs)
+        pinned_images.extend(res.pinned_image_refs)
         if res.ending_status is not None:
             run.status = res.ending_status
-            run.outcome_json = json.dumps(res.ending_payload or {"status": res.ending_status})
-            _emit(s, run, state, "run_finished", {"status": res.ending_status})
+            outcome: dict[str, Any] = dict(res.ending_payload or {"status": res.ending_status})
+            if unread:
+                outcome["unread"] = list(unread)
+            run.outcome_json = json.dumps(outcome)
+            _emit(s, run, state, "run_finished", {"status": res.ending_status, "unread_count": len(unread)})
             return
 
     if pending_images:
-        # Attach vision artifacts in a compact user frame right after the tool results so OpenAI-format endpoints accept them.
+        # One-turn visual frame: materialised for the next LLM call, then collapsed to an `artifact://` note.
         state["messages"].append(
             {
                 "role": "user",
-                "content": f"Attached {len(pending_images)} visual artifact(s) from the preceding tool call(s).",
+                "content": f"Attached {len(pending_images)} one-turn visual artifact(s) from the preceding tool call(s).",
                 "image_refs": pending_images,
+                "pinned_images": False,
+            }
+        )
+    if pinned_images:
+        state["messages"].append(
+            {
+                "role": "user",
+                "content": f"Pinned {len(pinned_images)} visual artifact(s) in context.",
+                "image_refs": pinned_images,
+                "pinned_images": True,
             }
         )
 

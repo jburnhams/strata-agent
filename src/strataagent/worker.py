@@ -10,18 +10,19 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from strataagent import engine, llm, settings
+from strataagent.builtins import keel_builtin_tools
 from strataagent.models import AgentRun
 from strataagent.tools import ToolGroup, make_complete_tool
 from strataagent.vectorise import agent_harness
 
 
 def default_tools_for_run(run: AgentRun, artifact_root: Path | None = None) -> ToolGroup:
-    """Tool group for a run: rebuilt from its workload context (vectorisation), else `Complete` for frozen criteria."""
+    """Tool group for a run: rebuilt from its workload context (vectorisation), else Keel built-ins (+ `Complete`)."""
     spec = engine.RunSpec.model_validate_json(run.spec_json)
     if spec.context.get("workload") == agent_harness.WORKLOAD:
         return agent_harness.tools_for_vectorise_run(run, root=artifact_root)
     if spec.criteria:
-        return ToolGroup([make_complete_tool(criteria=spec.criteria)])
+        return ToolGroup([*keel_builtin_tools(), make_complete_tool(criteria=spec.criteria)])
     return ToolGroup([])
 
 

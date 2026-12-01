@@ -6,6 +6,7 @@ share one validated contract."""
 import datetime
 import hashlib
 import json
+from typing import Literal
 
 from pydantic import Field
 from sqlalchemy import delete, func, select, update
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel, Page
 
 from strataagent import engine, llm, settings
-from strataagent.models import AgentRun, AgentTemplate, Artifact, RunEvent
+from strataagent.models import AgentRun, AgentTemplate, Artifact, ProblemReport, RunEvent
 
 MAX_NAME = 120
 MAX_DESCRIPTION = 500
@@ -226,13 +227,86 @@ def delete_run(s: Session, run_id: int) -> engine.RunSummary:
     if row is None:
         raise KeyError(f"There is no run {run_id}.")
     summary = engine.summarize_run(row)
-    # Content-addressed artifacts and child runs stay intact; only clear their FK back to the deleted run.
+    # Content-addressed artifacts, problem reports, and child runs stay intact; only clear their FK back to the deleted run.
     s.execute(update(Artifact).where(Artifact.produced_by_run_id == run_id).values(produced_by_run_id=None))
+    s.execute(update(ProblemReport).where(ProblemReport.run_id == run_id).values(run_id=None))
     s.execute(update(AgentRun).where(AgentRun.parent_run_id == run_id).values(parent_run_id=None))
     s.execute(delete(RunEvent).where(RunEvent.run_id == run_id))
     s.delete(row)
     s.commit()
     return summary
+
+
+ProblemStatus = Literal["open", "triaged", "resolved", "wontfix"]
+
+
+class ProblemReportOut(ApiModel):
+    """One structured agent problem report queued for human triage (`ReportProblem`, memory.md §6)."""
+
+    id: int
+    run_id: int | None = None
+    template_name: str
+    subject_kind: str
+    subject_name: str
+    priority: str
+    status: str
+    problem: str
+    expected: str
+    workaround: str | None = None
+    evidence: str
+    created: datetime.datetime
+
+
+class ProblemReportUpdateIn(ApiModel):
+    """Triage status update for a `ProblemReport`."""
+
+    status: ProblemStatus
+
+
+def _problem_out(row: ProblemReport) -> ProblemReportOut:
+    return ProblemReportOut(
+        id=row.id,
+        run_id=row.run_id,
+        template_name=row.template_name,
+        subject_kind=row.subject_kind,
+        subject_name=row.subject_name,
+        priority=row.priority,
+        status=row.status,
+        problem=row.problem,
+        expected=row.expected,
+        workaround=row.workaround,
+        evidence=row.evidence,
+        created=_utc(row.created),
+    )
+
+
+def list_problems(
+    s: Session,
+    *,
+    run_id: int | None = None,
+    priority: str | None = None,
+    status: str | None = None,
+    limit: int = 100,
+) -> list[ProblemReportOut]:
+    """Return problem reports newest first, optionally filtered by run, priority, or triage status."""
+    q = select(ProblemReport).order_by(ProblemReport.id.desc())
+    if run_id is not None:
+        q = q.where(ProblemReport.run_id == run_id)
+    if priority:
+        q = q.where(ProblemReport.priority == priority)
+    if status:
+        q = q.where(ProblemReport.status == status)
+    return [_problem_out(r) for r in s.scalars(q.limit(limit)).all()]
+
+
+def update_problem_status(s: Session, problem_id: int, status: ProblemStatus) -> ProblemReportOut:
+    """Update a problem report's triage status, raising KeyError if unknown."""
+    row = s.get(ProblemReport, problem_id)
+    if row is None:
+        raise KeyError(f"There is no problem report {problem_id}.")
+    row.status = status
+    s.commit()
+    return _problem_out(row)
 
 
 def counts(s: Session) -> tuple[int, int, int]:

@@ -15,6 +15,8 @@ export type VectorItemSummary = Schema<'VectorItemSummary'>
 export type VectorCandidateRecord = Schema<'VectorCandidateRecord'>
 export type VectorItemDetail = Schema<'VectorItemDetail'>
 export type AgentArmResult = Schema<'AgentArmResult'>
+export type ProblemReportOut = Schema<'ProblemReportOut'>
+export type ProblemStatus = Schema<'ProblemReportUpdateIn'>['status']
 export type Folder = Schema<'Folder'>
 export type SystemStatus = Schema<'StrataAgentSystemInfo'>
 
@@ -27,6 +29,7 @@ export const keys = {
   runs: ['runs'],
   run: (id: number) => ['runs', id] as const,
   runEvents: (id: number) => ['runs', id, 'events'] as const,
+  problems: ['problems'] as const,
   templates: ['templates'],
   vectoriseBackends: ['vectorise', 'backends'],
   vectoriseItems: ['vectorise', 'items'],
@@ -42,9 +45,9 @@ export const priorities: { value: Priority; label: string; detail: string }[] = 
 export type StatusTone = 'success' | 'warning' | 'danger' | 'neutral'
 
 export function statusTone(status: string): StatusTone {
-  if (status === 'done') return 'success'
-  if (status === 'failed' || status === 'blocked') return 'danger'
-  if (status === 'waiting_llm' || status === 'waiting_human') return 'warning'
+  if (status === 'done' || status === 'resolved') return 'success'
+  if (status === 'failed' || status === 'blocked' || status === 'blocker') return 'danger'
+  if (status === 'waiting_llm' || status === 'waiting_human' || status === 'impairment' || status === 'open') return 'warning'
   return 'neutral'
 }
 

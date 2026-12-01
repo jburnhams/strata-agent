@@ -1,5 +1,13 @@
 # Progress log
 
+## 2026-12-01: Keel Core artifact tools (`Read`, `Grep`, `InspectImage`), `ReportProblem`, and one-turn image retention
+
+- Turned the live-trial lessons into general Keel Core capabilities from `prompts/agent-design/`:
+  - **Artifacts as agent functionality** (`artifacts.md`, `vision.md`): built-in `Read` (line-numbered ranges, non-spilling), `Grep` (regex search with context), and `InspectImage` (whole or pixel-cropped `region`, with `pin` and one-turn eviction by default in `engine.py` so tool-result images don't accumulate in every later turn's token bill).
+  - **Agent self-feedback** (`memory.md` §6): built-in `ReportProblem` ("report and continue", anti-lazy-blocker `workaround` guard) persisted to `problem_reports` (never fed back into model context), surfaced via `GET/PATCH /api/problems`, `strata-agent problems`, and the new `Problems` triage screen.
+  - **`unread` tracking** (`keel/outputs.md` §7a): failed read-only tool calls are recorded on `run.outcome.unread`.
+- Granted all four built-ins to vectorisation Arms C/D/G/H and generic criteria runs, with `artifact://` refs for source/render/diff images included in prompts and tool responses.
+
 ## 2026-11-30: deployed trial, synthetic items and four scanned engravings
 
 - Running as a service with the records in Postgres. Corpus: the six synthetic items and four engravings from a scanned Punch and Judy book (strata-scan figures, scaled to 768 px), imported with `vectorise import`. Sweep of all ten: 87 s.
