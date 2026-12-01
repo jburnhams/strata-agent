@@ -16,11 +16,13 @@ from strataagent.tools import ToolGroup, make_complete_tool
 from strataagent.vectorise import agent_harness
 
 
-def default_tools_for_run(run: AgentRun, artifact_root: Path | None = None) -> ToolGroup:
+def default_tools_for_run(
+    run: AgentRun, artifact_root: Path | None = None, *, llm_client: llm.LlmClient | None = None
+) -> ToolGroup:
     """Tool group for a run: rebuilt from its workload context (vectorisation), else Keel built-ins (+ `Complete`)."""
     spec = engine.RunSpec.model_validate_json(run.spec_json)
     if spec.context.get("workload") == agent_harness.WORKLOAD:
-        return agent_harness.tools_for_vectorise_run(run, root=artifact_root)
+        return agent_harness.tools_for_vectorise_run(run, root=artifact_root, llm_client=llm_client)
     if spec.criteria:
         return ToolGroup([*keel_builtin_tools(), make_complete_tool(criteria=spec.criteria)])
     return ToolGroup([])
@@ -41,12 +43,13 @@ def _finish(s: Session, run: AgentRun, artifact_root: Path | None) -> engine.Run
 def _resolve_tools_for_run(
     tools_for_run: Callable[[AgentRun], ToolGroup] | None,
     artifact_root: Path | None,
+    llm_client: llm.LlmClient | None = None,
 ) -> Callable[[AgentRun], ToolGroup]:
     if tools_for_run is not None:
         return tools_for_run
 
     def _default(run: AgentRun) -> ToolGroup:
-        return default_tools_for_run(run, artifact_root)
+        return default_tools_for_run(run, artifact_root, llm_client=llm_client)
 
     return _default
 
@@ -64,7 +67,7 @@ def step_one(
     if row is None:
         raise KeyError(f"There is no run {run_id}.")
     client = llm_client or default_client()
-    tools = _resolve_tools_for_run(tools_for_run, artifact_root)(row)
+    tools = _resolve_tools_for_run(tools_for_run, artifact_root, client)(row)
     updated = engine.drive_run(s, run_id, llm_client=client, tools=tools, artifact_root=artifact_root)
     return _finish(s, updated, artifact_root)
 
@@ -79,7 +82,7 @@ def tick(
     """One worker pass: resume finished `waiting_llm` batch jobs, then drive all `queued` runs."""
     client = llm_client or default_client()
     touched: list[engine.RunSummary] = []
-    resolver = _resolve_tools_for_run(tools_for_run, artifact_root)
+    resolver = _resolve_tools_for_run(tools_for_run, artifact_root, client)
 
     resumed = engine.resume_waiting_runs(s, llm_client=client, tools_for_run=resolver, artifact_root=artifact_root)
     touched.extend(_finish(s, r, artifact_root) for r in resumed)

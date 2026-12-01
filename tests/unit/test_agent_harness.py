@@ -6,10 +6,12 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python.testing import run_cli
 
 from strataagent import cli, engine, llm, worker
+from strataagent.models import RunEvent
 from strataagent.server.app import create_app
 from strataagent.vectorise import agent_harness, sweep
 
@@ -598,6 +600,7 @@ def test_export_vectorise_eval_pushes_dataset_spec_and_outputs(db_session: Sessi
     out_rec = calls[2][1]["records"][0]
     assert out_rec["item_id"] == "junction_cross"
     assert out_rec["output"]["svg"].startswith("<svg")
+    assert out_rec["output"]["nodes"] == out_rec["output"]["metrics"]["complexity"]["segment_count"]
     assert Path(out_rec["output"]["path"]).is_file()
 
     # Real HTTP end-to-end path through `_default_put` (`strata_python.clients.models.request`) and CLI `export-eval`.
@@ -643,3 +646,107 @@ def test_export_vectorise_eval_pushes_dataset_spec_and_outputs(db_session: Sessi
         "/api/evals/vec-http/spec",
         "/api/evals/vec-http/outputs/arm_b",
     ]
+    assert isinstance(http_calls[2][1]["records"][0]["output"]["nodes"], int)
+
+
+def test_harness_spawn_subagent_read_only_delegation(db_session: Session, tmp_path: Path):
+    items = sweep.seed_starter_corpus(db_session, root=tmp_path)
+    cross = next(i for i in items if i.name == "junction_cross")
+
+    # Sequence of LLM responses across parent -> child (sync inside SpawnSubagent) -> parent:
+    # 1. Parent spawns an isolated read-only subagent to inspect the scene.
+    # 2. Child calls `inspect_scene` (allowed) and tries `apply_candidate` (rejected: not in child's read-only tools).
+    # 3. Child completes with a summary.
+    # 4. Parent completes cleanly.
+    fake = ScriptedLlm(
+        [
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="p1",
+                        name="SpawnSubagent",
+                        arguments={
+                            "task": "Inspect the current scene and report region count.",
+                            "mode": "isolated",
+                            "max_turns": 3,
+                        },
+                    )
+                ]
+            ),
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(id="c1", name="inspect_scene", arguments={}),
+                    llm.LlmToolCall(
+                        id="c2",
+                        name="apply_candidate",
+                        arguments={"region_id": "r_001", "candidate_id": "cand_0", "expected_version": 1},
+                    ),
+                ]
+            ),
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="c3",
+                        name="Complete",
+                        arguments={"status": "done", "summary": "Inspected scene: 1 region."},
+                    )
+                ]
+            ),
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="p2",
+                        name="Complete",
+                        arguments={
+                            "status": "done",
+                            "summary": "Subagent confirmed scene is clean.",
+                            "criteria": [
+                                {
+                                    "criterion": "Current scene is valid pure-vector SVG and best feasible reconstruction is retained.",
+                                    "status": "met",
+                                    "evidence": "subagent inspection",
+                                }
+                            ],
+                        },
+                    )
+                ]
+            ),
+        ]
+    )
+
+    res = agent_harness.run_agent_arm(
+        db_session,
+        cross.id,
+        arm="arm_g_haiku_harness",
+        policy="clean",
+        priority="high",
+        llm_client=fake,
+        root=tmp_path,
+    )
+    assert res.run.status == "done"
+    assert res.run.digest is not None
+    assert res.run.digest.subagents_spawned == 1
+
+    # Verify child run was recorded with parent_run_id and could not mutate via apply_candidate.
+    parent_events = list(
+        db_session.scalars(select(RunEvent).where(RunEvent.run_id == res.run.id).order_by(RunEvent.seq.asc())).all()
+    )
+    spawn_res = next(
+        json.loads(ev.payload_json)
+        for ev in parent_events
+        if ev.kind == "tool_result" and json.loads(ev.payload_json).get("id") == "p1"
+    )
+    spawn_payload = json.loads(spawn_res["text"])
+    assert spawn_payload["status"] == "done"
+    child_events = list(
+        db_session.scalars(
+            select(RunEvent).where(RunEvent.run_id == int(spawn_payload["child_run_id"])).order_by(RunEvent.seq.asc())
+        ).all()
+    )
+    c2_res = next(
+        json.loads(ev.payload_json)
+        for ev in child_events
+        if ev.kind == "tool_result" and json.loads(ev.payload_json).get("id") == "c2"
+    )
+    assert c2_res["is_error"] is True
+    assert "not granted" in c2_res["text"]

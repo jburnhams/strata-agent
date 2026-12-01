@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session, object_session
 from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, engine, llm, settings, store
-from strataagent.builtins import keel_builtin_tools
+from strataagent.builtins import keel_builtin_tools, make_spawn_subagent_tool
 from strataagent.models import AgentRun, RunEvent, VectorCandidate, VectorItem
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 from strataagent.vectorise import arm_b, fitters, metrics, render, residuals, scene, svg_guard, sweep
@@ -235,7 +235,7 @@ def build_direct_tool_group(vs: VectorSession) -> ToolGroup:
     return ToolGroup([submit_spec, *keel_builtin_tools(), complete_spec])
 
 
-def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
+def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | None = None) -> ToolGroup:
     """ToolGroup for Arms G & H (candidate-based scene editing + selective residuals + visual feedback)."""
 
     def handle_inspect_scene(ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
@@ -526,7 +526,7 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
             text=json.dumps({"scene_version": restored.version, "restored_from": version}, sort_keys=True)
         )
 
-    specs = [
+    domain_specs = [
         ToolSpec(
             name="inspect_scene",
             description="Inspect current scene version, regions, components, metrics, and render/diff images.",
@@ -610,6 +610,9 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
             },
             handler=handle_rollback,
         ),
+    ]
+    specs: list[ToolSpec] = [
+        *domain_specs,
         *keel_builtin_tools(),
         make_complete_tool(
             criteria=[
@@ -617,6 +620,19 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
             ]
         ),
     ]
+    if llm_client is not None:
+        read_only_domain = [s for s in domain_specs if s.read_only]
+
+        def _child_tools(_child: AgentRun) -> ToolGroup:
+            return ToolGroup([*read_only_domain, *keel_builtin_tools(), make_complete_tool()])
+
+        specs.append(
+            make_spawn_subagent_tool(
+                llm_client=llm_client,
+                tools_for_child=_child_tools,
+                max_depth=1,
+            )
+        )
     return ToolGroup(specs)
 
 
@@ -719,7 +735,8 @@ def run_agent_arm(
     t0 = time.monotonic()
     vs = _init_session(s, item, policy=policy, root=root)
     is_direct = arm in DIRECT_ARMS
-    tools = build_direct_tool_group(vs) if is_direct else build_harness_tool_group(vs)
+    client = llm_client or llm.StrataModelsClient(base_url=str(settings.SETTINGS.get("models_url")))
+    tools = build_direct_tool_group(vs) if is_direct else build_harness_tool_group(vs, llm_client=client)
 
     resolved_model = model or ARM_DEFAULT_MODEL[arm]
     if is_direct:
@@ -739,7 +756,8 @@ def run_agent_arm(
             "dense contours when fidelity meets policy. Use inspect_scene, propose_reconstructions, split_region "
             "(to separate touching strokes at skeleton junctions), classify_residuals, apply_candidate, and rollback, "
             "then call Complete. Use InspectImage(region=...) to zoom into fine detail on the source/render/diff "
-            "artifacts, Read/Grep for any offloaded artifact stubs, and ReportProblem (report and continue) whenever "
+            "artifacts, Read/Grep for any offloaded artifact stubs, SpawnSubagent to delegate focused read-only "
+            "region/residual inspection when helpful, and ReportProblem (report and continue) whenever "
             "a tool behaves unexpectedly or lacks a capability you need."
         )
         user_msg = (
@@ -761,7 +779,6 @@ def run_agent_arm(
         context={"workload": WORKLOAD, "item_id": item.id, "arm": arm, "policy": policy},
     )
     run = engine.create_run(s, spec)
-    client = llm_client or llm.StrataModelsClient(base_url=str(settings.SETTINGS.get("models_url")))
 
     run_row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
     while run_row.status in ("queued", "running"):
@@ -858,14 +875,20 @@ def rebuild_session(s: Session, run: AgentRun, spec: engine.RunSpec, *, root: Pa
     return vs
 
 
-def tools_for_vectorise_run(run: AgentRun, *, root: Path | None = None) -> ToolGroup:
+def tools_for_vectorise_run(
+    run: AgentRun, *, root: Path | None = None, llm_client: llm.LlmClient | None = None
+) -> ToolGroup:
     """Worker hook: the tool group for a vectorisation run, with session state rebuilt from the ledger."""
     s = object_session(run)
     if s is None:
         raise RuntimeError("A vectorisation run must be attached to a session to rebuild its tools.")
     spec = engine.RunSpec.model_validate_json(run.spec_json)
     vs = rebuild_session(s, run, spec, root=root)
-    return build_direct_tool_group(vs) if _arm_of(spec) in DIRECT_ARMS else build_harness_tool_group(vs)
+    return (
+        build_direct_tool_group(vs)
+        if _arm_of(spec) in DIRECT_ARMS
+        else build_harness_tool_group(vs, llm_client=llm_client)
+    )
 
 
 def build_pilot_report(s: Session) -> PilotReport:
