@@ -133,6 +133,12 @@ def _translate_component(comp: SceneComponent, dx: float, dy: float) -> SceneCom
     elif comp.kind == "rect":
         p["x"] = float(p["x"]) + dx
         p["y"] = float(p["y"]) + dy
+    elif comp.kind == "hatch":
+        p["lines"] = [
+            [float(s[0]) + dx, float(s[1]) + dy, float(s[2]) + dx, float(s[3]) + dy] for s in p.get("lines", [])
+        ]
+        p["offset_x"] = float(p.get("offset_x", 0.0)) + dx
+        p["offset_y"] = float(p.get("offset_y", 0.0)) + dy
     elif comp.kind == "fallback_svg":
         p["offset_x"] = float(p.get("offset_x", 0.0)) + dx
         p["offset_y"] = float(p.get("offset_y", 0.0)) + dy
@@ -403,10 +409,10 @@ def _fit_potrace_contour(region: RegionMask, comp_id: str, z_order: int, *, pad:
 
 
 def propose_candidates(region: RegionMask, *, z_order: int = 0) -> list[RegionCandidate]:
-    """Generate competing geometric and fallback contour candidates (Potrace + VTracer) for one ink region."""
+    """Generate competing geometric (line, circle, rect, hatch) and fallback contour (Potrace, VTracer) candidates."""
     comp_id = f"c_{region.region_id}"
     out: list[RegionCandidate] = []
-    for fitter in (_fit_line, _fit_circle, _fit_rect):
+    for fitter in (_fit_line, _fit_circle, _fit_rect, _fit_hatch):
         cand = fitter(region, comp_id, z_order)
         if cand is not None:
             out.append(cand)
@@ -657,13 +663,15 @@ class HatchFieldReport:
     coverage_ratio: float
 
 
-def detect_hatch_field(region: RegionMask, *, min_lines: int = 4) -> HatchFieldReport | None:
-    """Detect whether `region` contains a regular parallel hatch-line field (e.g. engraving shading)."""
+def _extract_hatch_cluster(
+    region: RegionMask, *, min_lines: int = 4
+) -> tuple[HatchFieldReport, list[tuple[RegionMask, tuple[float, float, float, float]]]] | None:
+    """Detect a regular parallel hatch-line field and return `(report, [(sub_region, (x1, y1, x2, y2)), ...])`."""
     subs = split_region_strokes(region)
     if len(subs) < min_lines:
         return None
 
-    linear: list[tuple[RegionMask, float, float, float, float, float]] = []
+    linear: list[tuple[RegionMask, float, float, float, float, tuple[float, float, float, float]]] = []
     for sub in subs:
         cand = _fit_line(sub, f"c_{sub.region_id}", 0)
         if cand is None or cand.local_iou < 0.58:
@@ -675,13 +683,13 @@ def detect_hatch_field(region: RegionMask, *, min_lines: int = 4) -> HatchFieldR
             continue
         ang = math.degrees(math.atan2(y2 - y1, x2 - x1)) % 180.0
         cx, cy = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
-        linear.append((sub, ang, cx, cy, cand.component.stroke_width, length))
+        linear.append((sub, ang, cx, cy, cand.component.stroke_width, (x1, y1, x2, y2)))
 
     if len(linear) < min_lines:
         return None
 
-    best_cluster: list[tuple[RegionMask, float, float, float, float, float]] = []
-    for _sub, ref_ang, _cx, _cy, _sw, _ln in linear:
+    best_cluster: list[tuple[RegionMask, float, float, float, float, tuple[float, float, float, float]]] = []
+    for _sub, ref_ang, _cx, _cy, _sw, _seg in linear:
         cluster = [item for item in linear if min(abs(item[1] - ref_ang), 180.0 - abs(item[1] - ref_ang)) <= 10.0]
         if len(cluster) > len(best_cluster):
             best_cluster = cluster
@@ -708,7 +716,7 @@ def detect_hatch_field(region: RegionMask, *, min_lines: int = 4) -> HatchFieldR
 
     hatch_px = sum(item[0].pixel_count for item in best_cluster)
     mean_sw = sum(item[4] for item in best_cluster) / len(best_cluster)
-    return HatchFieldReport(
+    report = HatchFieldReport(
         region_id=region.region_id,
         line_count=len(best_cluster),
         angle_deg=round(mean_ang, 1),
@@ -717,3 +725,75 @@ def detect_hatch_field(region: RegionMask, *, min_lines: int = 4) -> HatchFieldR
         mean_stroke_width=round(mean_sw, 2),
         coverage_ratio=round(hatch_px / max(1, region.pixel_count), 3),
     )
+    return report, [(item[0], item[5]) for item in best_cluster]
+
+
+def detect_hatch_field(region: RegionMask, *, min_lines: int = 4) -> HatchFieldReport | None:
+    """Detect whether `region` contains a regular parallel hatch-line field (e.g. engraving shading)."""
+    found = _extract_hatch_cluster(region, min_lines=min_lines)
+    return found[0] if found is not None else None
+
+
+def _fit_hatch(region: RegionMask, comp_id: str, z_order: int, *, pad: int = 4) -> RegionCandidate | None:
+    """Fit a compact `hatch` primitive (parallel `<line>` elements + optional border contour) for engraving regions."""
+    found = _extract_hatch_cluster(region)
+    if found is None:
+        return None
+    report, items = found
+
+    rx, ry, rw, rh = region.bbox
+    rem_mask = region.local_mask.copy()
+    lines_out: list[list[float]] = []
+    # Extend each hatch line slightly (half stroke width) so endpoints meet any surrounding border cleanly.
+    ext = max(1.0, report.mean_stroke_width * 0.5)
+    for sub, (x1, y1, x2, y2) in items:
+        sx, sy, sw_b, sh_b = sub.bbox
+        lx0, ly0 = sx - rx, sy - ry
+        rem_mask[ly0 : ly0 + sh_b, lx0 : lx0 + sw_b] &= ~sub.local_mask
+        dx, dy = x2 - x1, y2 - y1
+        ln = math.hypot(dx, dy)
+        if ln > 1e-6:
+            ux, uy = dx / ln, dy / ln
+            lines_out.append(
+                [round(x1 - ux * ext, 2), round(y1 - uy * ext, 2), round(x2 + ux * ext, 2), round(y2 + uy * ext, 2)]
+            )
+        else:
+            lines_out.append([round(x1, 2), round(y1, 2), round(x2, 2), round(y2, 2)])
+
+    border_paths: list[dict[str, Any]] = []
+    border_segment_count = 0
+    if int(rem_mask.sum()) >= 8:
+        rem_region = RegionMask(
+            region_id=f"{region.region_id}_border",
+            bbox=(rx, ry, rw, rh),
+            pixel_count=int(rem_mask.sum()),
+            local_mask=rem_mask,
+        )
+        border_cand = _fit_potrace_contour(rem_region, f"{comp_id}_b", z_order, pad=pad) or _fit_fallback_contour(
+            rem_region, f"{comp_id}_b", z_order, pad=pad
+        )
+        border_paths = list(border_cand.component.params.get("paths", []))
+        border_segment_count = int(border_cand.component.params.get("segment_count", 0))
+
+    comp = SceneComponent(
+        id=comp_id,
+        z_order=z_order,
+        kind="hatch",
+        bbox=region.bbox,
+        params={
+            "lines": lines_out,
+            "angle_deg": report.angle_deg,
+            "spacing_px": report.mean_spacing_px,
+            "line_count": len(lines_out),
+            "offset_x": float(rx - pad),
+            "offset_y": float(ry - pad),
+            "border_paths": border_paths,
+            "border_segment_count": border_segment_count,
+        },
+        fill=None,
+        stroke="#111111",
+        stroke_width=report.mean_stroke_width,
+        provenance="fitter:hatch_field",
+    )
+    iou = _score_component_local(comp, region, pad=pad)
+    return RegionCandidate(component=comp, local_iou=iou, param_count=component_param_count(comp))

@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-01
 
+**Hatch-field primitive fitter (`fitter:hatch_field`, closing agent-reported Problem #1)**
+Asked for: close Problem #1 filed by Haiku on `hatch_patch` (`propose_reconstructions` offered no hatch-field candidate).
+
+- `src/strataagent/vectorise/scene.py`: added `"hatch"` `ComponentKind`, `component_param_count`, and pure-vector SVG compilation (`<g>` of parallel `<line>` strokes + optional translated border contour).
+- `src/strataagent/vectorise/fitters.py`: added `_extract_hatch_cluster`, `_fit_hatch` (`fitter:hatch_field`), and `hatch` translation in `_translate_component`, wired into `propose_candidates`. On `hatch_patch` (`clean` policy), Arm B now chooses `fitter:hatch_field` (IoU 0.838, 30 segments, 78 params vs. 126 segments / 500 params for Potrace and 0.792 / 2,136 params for VTracer).
+- `tests/unit/test_arm_b.py`: unit test asserting `arm_b` recovers the compact `hatch` primitive on `hatch_patch`.
+
 **Keel Core `RunDigest` friction telemetry, multi-junction stroke merging, and engraving hatch-field detection**
 Asked for: iterate on general Keel Core agent telemetry and vectorisation tools using live Haiku traces on `strata-models`.
 

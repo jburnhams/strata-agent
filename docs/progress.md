@@ -1,5 +1,11 @@
 # Progress log
 
+## 2026-12-01: Closed agent-reported Problem #1 (`fitter:hatch_field` primitive)
+
+- Live Haiku trial on `hatch_patch` used `detect_hatching` (`51.4°`, 21 lines, `10.98 px` spacing) and autonomously filed **Problem #1** (`capability:propose_reconstructions`: no hatch-field candidate offered).
+- Added `"hatch"` `ComponentKind` in `scene.py` and `_fit_hatch` (`fitter:hatch_field`) in `fitters.py`: extracts the parallel hatch `<line>` cluster + traces only the non-hatch remainder mask (the outer border) into a compact pure-vector `<g>`.
+- On `hatch_patch` (`clean` policy), Arm B now selects `fitter:hatch_field` automatically: **IoU 0.838 / 30 segments / 78 params** (down from 126 segments / 500 params for Potrace and beating VTracer's 0.792 / 2,136 params).
+
 ## 2026-12-01: Live Haiku trial, `ReportProblem` eval, `RunDigest`, multi-junction merging, and hatch detection
 
 - Live Haiku trial (`arm_g_haiku_harness`, `claude-haiku-5-5-api`, `$0.0022–$0.0028`/run) confirmed one-turn image eviction kept input tokens flat with 0 cache collapses, and caught two harness bugs: unbounded `split_region` `sub_regions` (+5.7k tokens on `hatch_patch`) and single-centroid junction merging (leaving `junction_cross`'s vertical bar split in two).

@@ -20,7 +20,7 @@ def _empty_residuals() -> list[dict[str, Any]]:
 
 
 PolicyName = Literal["clean", "facsimile", "abstract"]
-ComponentKind = Literal["line", "circle", "rect", "ellipse", "polyline", "fallback_svg"]
+ComponentKind = Literal["line", "circle", "rect", "ellipse", "polyline", "hatch", "fallback_svg"]
 
 
 class SceneComponent(ApiModel):
@@ -62,6 +62,11 @@ def component_param_count(comp: SceneComponent) -> int:
     if comp.kind == "polyline":
         pts: list[Any] = comp.params.get("points", [])
         return max(4, len(pts) * 2)
+    if comp.kind == "hatch":
+        lines_list: list[Any] = comp.params.get("lines", [])
+        border_segs = int(comp.params.get("border_segment_count", 0))
+        # Each stored hatch line carries 4 independent endpoint coordinates (x1, y1, x2, y2) plus shared stroke_width.
+        return 1 + len(lines_list) * 4 + border_segs * 4
     # fallback_svg: approximate parameter count from stored segment count
     return max(8, int(comp.params.get("segment_count", 16)) * 4)
 
@@ -116,6 +121,28 @@ def _render_component(comp: SceneComponent) -> str:
             f'  <polyline id="{cid}" points="{pts_str}" fill="none" '
             f'stroke="{stroke}" stroke-width="{sw}" stroke-linecap="round" stroke-linejoin="round"/>'
         )
+    if comp.kind == "hatch":
+        inner_h: list[str] = []
+        for seg in p.get("lines", []):
+            x1, y1, x2, y2 = float(seg[0]), float(seg[1]), float(seg[2]), float(seg[3])
+            inner_h.append(
+                f'    <line x1="{x1:.2f}" y1="{y1:.2f}" x2="{x2:.2f}" y2="{y2:.2f}" '
+                f'stroke="{stroke}" stroke-width="{sw}" stroke-linecap="round"/>'
+            )
+        border_paths = p.get("border_paths", [])
+        if border_paths:
+            box_x = float(p.get("offset_x", 0.0))
+            box_y = float(p.get("offset_y", 0.0))
+            inner_h.append(f'    <g transform="translate({box_x:.2f},{box_y:.2f})">')
+            for item in border_paths:
+                d = escape(str(item["d"]))
+                pfill = escape(str(item.get("fill") or "#111111"))
+                tx = item.get("transform")
+                t_attr = f' transform="{escape(str(tx))}"' if tx else ""
+                inner_h.append(f'      <path d="{d}" fill="{pfill}"{t_attr}/>')
+            inner_h.append("    </g>")
+        body_h = "\n".join(inner_h)
+        return f'  <g id="{cid}">\n{body_h}\n  </g>'
     # fallback_svg: list of (d, fill, transform) path tuples translated into global coordinates
     ox = float(p.get("offset_x", 0.0))
     oy = float(p.get("offset_y", 0.0))
