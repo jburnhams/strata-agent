@@ -20,7 +20,7 @@ def _empty_residuals() -> list[dict[str, Any]]:
 
 
 PolicyName = Literal["clean", "facsimile", "abstract"]
-ComponentKind = Literal["line", "circle", "rect", "ellipse", "polyline", "hatch", "fallback_svg"]
+ComponentKind = Literal["line", "circle", "rect", "ellipse", "polyline", "bezier", "hatch", "fallback_svg"]
 
 
 class SceneComponent(ApiModel):
@@ -62,6 +62,8 @@ def component_param_count(comp: SceneComponent) -> int:
     if comp.kind == "polyline":
         pts: list[Any] = comp.params.get("points", [])
         return max(4, len(pts) * 2)
+    if comp.kind == "bezier":
+        return 9  # x0, y0, x1, y1, x2, y2, x3, y3, stroke_width
     if comp.kind == "hatch":
         lines_list: list[Any] = comp.params.get("lines", [])
         border_segs = int(comp.params.get("border_segment_count", 0))
@@ -120,6 +122,14 @@ def _render_component(comp: SceneComponent) -> str:
         return (
             f'  <polyline id="{cid}" points="{pts_str}" fill="none" '
             f'stroke="{stroke}" stroke-width="{sw}" stroke-linecap="round" stroke-linejoin="round"/>'
+        )
+    if comp.kind == "bezier":
+        return (
+            f'  <path id="{cid}" d="M {float(p["x0"]):.2f} {float(p["y0"]):.2f} '
+            f"C {float(p['x1']):.2f} {float(p['y1']):.2f} "
+            f"{float(p['x2']):.2f} {float(p['y2']):.2f} "
+            f'{float(p["x3"]):.2f} {float(p["y3"]):.2f}" '
+            f'fill="none" stroke="{stroke}" stroke-width="{sw}" stroke-linecap="round"/>'
         )
     if comp.kind == "hatch":
         inner_h: list[str] = []

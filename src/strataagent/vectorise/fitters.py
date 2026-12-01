@@ -133,6 +133,10 @@ def _translate_component(comp: SceneComponent, dx: float, dy: float) -> SceneCom
     elif comp.kind == "rect":
         p["x"] = float(p["x"]) + dx
         p["y"] = float(p["y"]) + dy
+    elif comp.kind == "bezier":
+        for i in range(4):
+            p[f"x{i}"] = float(p[f"x{i}"]) + dx
+            p[f"y{i}"] = float(p[f"y{i}"]) + dy
     elif comp.kind == "hatch":
         p["lines"] = [
             [float(s[0]) + dx, float(s[1]) + dy, float(s[2]) + dx, float(s[3]) + dy] for s in p.get("lines", [])
@@ -408,11 +412,125 @@ def _fit_potrace_contour(region: RegionMask, comp_id: str, z_order: int, *, pad:
     return _fallback_candidate_from_svg(region, comp_id, z_order, svg, provenance="fallback:potrace", pad=pad)
 
 
+def _longest_skeleton_path(skel: NDArray[np.bool_]) -> list[tuple[int, int]]:
+    """Return the longest simple geodesic path `(x, y)` through an 8-connected skeleton via two-pass BFS."""
+    ys, xs = np.nonzero(skel)
+    if len(xs) < 8:
+        return []
+    nodes: set[tuple[int, int]] = {(int(x), int(y)) for x, y in zip(xs.tolist(), ys.tolist(), strict=True)}
+
+    def _bfs(start: tuple[int, int]) -> tuple[tuple[int, int], dict[tuple[int, int], tuple[int, int] | None]]:
+        q: deque[tuple[int, int]] = deque([start])
+        parent: dict[tuple[int, int], tuple[int, int] | None] = {start: None}
+        far = start
+        while q:
+            cur = q.popleft()
+            far = cur
+            cx, cy = cur
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    if dx == 0 and dy == 0:
+                        continue
+                    nb = (cx + dx, cy + dy)
+                    if nb in nodes and nb not in parent:
+                        parent[nb] = cur
+                        q.append(nb)
+        return far, parent
+
+    seed = next(iter(nodes))
+    end_a, _ = _bfs(seed)
+    end_b, parent_map = _bfs(end_a)
+    path: list[tuple[int, int]] = []
+    cur: tuple[int, int] | None = end_b
+    while cur is not None:
+        path.append(cur)
+        cur = parent_map[cur]
+    path.reverse()
+    return path
+
+
+def _fit_bezier(region: RegionMask, comp_id: str, z_order: int) -> RegionCandidate | None:
+    """Single-stroke cubic Bézier fitter from skeleton centerline (closes Problem #2 on curved strokes)."""
+    if region.pixel_count < 16:
+        return None
+    skel = skeletonize(region.local_mask)
+    skel_count = int(skel.sum())
+    if skel_count < 10:
+        return None
+    path = _longest_skeleton_path(skel)
+    # Require the centerline path to explain most of the skeleton so multi-branch junctions aren't misfit as one stroke.
+    if len(path) < 10 or len(path) < int(0.6 * skel_count):
+        return None
+
+    rx, ry, _, _ = region.bbox
+    pts = np.array([(rx + x + 0.5, ry + y + 0.5) for x, y in path], dtype=np.float64)
+    cum_list: list[float] = [0.0]
+    for idx in range(1, len(path)):
+        x0_p, y0_p = path[idx - 1]
+        x1_p, y1_p = path[idx]
+        cum_list.append(cum_list[-1] + math.hypot(x1_p - x0_p, y1_p - y0_p))
+    arc_len = cum_list[-1]
+    if arc_len < 6.0:
+        return None
+    t = np.array(cum_list, dtype=np.float64) / arc_len
+
+    p0 = pts[0]
+    p3 = pts[-1]
+    u = 1.0 - t
+    b0 = u * u * u
+    b1 = 3.0 * u * u * t
+    b2 = 3.0 * u * t * t
+    b3 = t * t * t
+
+    a11 = float(np.sum(b1 * b1))
+    a12 = float(np.sum(b1 * b2))
+    a22 = float(np.sum(b2 * b2))
+    det = a11 * a22 - a12 * a12
+    if abs(det) < 1e-9:
+        return None
+
+    rhs = pts - np.outer(b0, p0) - np.outer(b3, p3)
+    c1 = np.sum(b1[:, None] * rhs, axis=0)
+    c2 = np.sum(b2[:, None] * rhs, axis=0)
+    p1 = (a22 * c1 - a12 * c2) / det
+    p2 = (-a12 * c1 + a11 * c2) / det
+
+    base_w = max(1.0, min(20.0, estimate_mean_width(region.local_mask)))
+    params = {
+        "x0": float(p0[0]),
+        "y0": float(p0[1]),
+        "x1": float(p1[0]),
+        "y1": float(p1[1]),
+        "x2": float(p2[0]),
+        "y2": float(p2[1]),
+        "x3": float(p3[0]),
+        "y3": float(p3[1]),
+    }
+    best_cand: RegionCandidate | None = None
+    for sw in (base_w, base_w + 0.6, max(1.0, base_w - 0.5)):
+        comp = SceneComponent(
+            id=comp_id,
+            z_order=z_order,
+            kind="bezier",
+            bbox=region.bbox,
+            params=params,
+            fill=None,
+            stroke="#111111",
+            stroke_width=round(sw, 2),
+            provenance="fitter:bezier",
+        )
+        iou = _score_component_local(comp, region)
+        cand = RegionCandidate(component=comp, local_iou=iou, param_count=component_param_count(comp))
+        if best_cand is None or cand.local_iou > best_cand.local_iou:
+            best_cand = cand
+    return best_cand
+
+
 def propose_candidates(region: RegionMask, *, z_order: int = 0) -> list[RegionCandidate]:
-    """Generate competing geometric (line, circle, rect, hatch) and fallback contour (Potrace, VTracer) candidates."""
+    """Generate competing geometric (line, circle, rect, bezier, hatch) and fallback contour (Potrace, VTracer) candidates."""
     comp_id = f"c_{region.region_id}"
     out: list[RegionCandidate] = []
-    for fitter in (_fit_line, _fit_circle, _fit_rect, _fit_hatch):
+    for fitter in (_fit_line, _fit_circle, _fit_rect, _fit_bezier, _fit_hatch):
         cand = fitter(region, comp_id, z_order)
         if cand is not None:
             out.append(cand)
