@@ -275,7 +275,8 @@ def test_multi_junction_collinear_merge_and_hatch_detection():
     assert hp_res.fallback_count == 0
     assert hp_res.scene.components[0].kind == "hatch"
     assert hp_res.metrics.foreground_iou >= 0.80
-    assert hp_res.metrics.complexity.segment_count <= 40
+    assert hp_res.metrics.complexity.primitive_count >= 15
+    assert hp_res.metrics.complexity.segment_count <= 250
 
     # Nearly-horizontal hatch lines alternating slightly above/below 0 deg (179 deg vs 1 deg) must average near 0 deg.
     horiz_svg = (

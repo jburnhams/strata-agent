@@ -65,7 +65,8 @@ def component_param_count(comp: SceneComponent) -> int:
     if comp.kind == "hatch":
         lines_list: list[Any] = comp.params.get("lines", [])
         border_segs = int(comp.params.get("border_segment_count", 0))
-        return 4 + len(lines_list) * 2 + border_segs * 4
+        # Each stored hatch line carries 4 independent endpoint coordinates (x1, y1, x2, y2) plus shared stroke_width.
+        return 1 + len(lines_list) * 4 + border_segs * 4
     # fallback_svg: approximate parameter count from stored segment count
     return max(8, int(comp.params.get("segment_count", 16)) * 4)
 
