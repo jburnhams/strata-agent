@@ -464,13 +464,16 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
             produced_by_run_id=ctx.run_id,
             root=ctx.artifact_root,
         )
+        largest_subs = sorted(sub_summaries, key=lambda item: -int(item["area_px"]))[:LIST_LIMIT]
         return ToolResult(
             text=json.dumps(
                 {
                     "region_id": rid,
                     "split": True,
                     "scene_version": next_scene.version,
-                    "sub_regions": sub_summaries,
+                    "sub_region_count": len(sub_summaries),
+                    "sub_regions_listed": f"the {len(largest_subs)} largest by area",
+                    "sub_regions": largest_subs,
                     "improved_best": improved,
                     "metrics": m.model_dump(mode="json"),
                     "diff_artifact": f"artifact://{diff_ref.sha256}",
@@ -479,6 +482,30 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
             ),
             artifacts=[diff_ref],
             image_refs=[diff_ref.sha256],
+        )
+
+    def handle_detect_hatching(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        rid = _region_id(args)
+        reg = next((r for r in vs.regions if r.region_id == rid), None)
+        if reg is None:
+            return ToolResult(text=f"Unknown region_id {rid!r}.", is_error=True)
+        report = fitters.detect_hatch_field(reg)
+        if report is None:
+            return ToolResult(text=json.dumps({"region_id": rid, "detected": False}, sort_keys=True))
+        return ToolResult(
+            text=json.dumps(
+                {
+                    "region_id": rid,
+                    "detected": True,
+                    "line_count": report.line_count,
+                    "angle_deg": report.angle_deg,
+                    "mean_spacing_px": report.mean_spacing_px,
+                    "spacing_cv": report.spacing_cv,
+                    "mean_stroke_width": report.mean_stroke_width,
+                    "coverage_ratio": report.coverage_ratio,
+                },
+                sort_keys=True,
+            )
         )
 
     def handle_rollback(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
@@ -556,6 +583,22 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
                 "required": ["region_id", "expected_version"],
             },
             handler=handle_split_region,
+        ),
+        ToolSpec(
+            name="detect_hatching",
+            description=(
+                "Analyze a region for a regular parallel engraving hatch-line field (angle, spacing, line count, "
+                "stroke width, coverage ratio) without mutating the scene."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "region_id": {"type": "string", "description": "a region id from inspect_scene, e.g. r_001"}
+                },
+                "required": ["region_id"],
+            },
+            handler=handle_detect_hatching,
+            read_only=True,
         ),
         ToolSpec(
             name="rollback",

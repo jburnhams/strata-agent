@@ -244,3 +244,27 @@ def test_potrace_fallback_on_posix():
     assert backends.PotraceAdapter().available()
     cands = fitters.propose_candidates(regions[0])
     assert any(c.component.provenance == "fallback:potrace" for c in cands)
+
+
+def test_multi_junction_collinear_merge_and_hatch_detection():
+    # junction_cross has multiple junctions: vertical bar (y=24..232) must merge into a single full-height stroke.
+    jc = next(f for f in corpus.STARTER_FIXTURES if f.name == "junction_cross")
+    jc_png = corpus.render_fixture_raster(jc)
+    with Image.open(io.BytesIO(jc_png)) as im:
+        jc_mask = (1.0 - np.asarray(im.convert("L"), dtype=np.float32) / 255.0) >= 0.5
+    jc_reg = fitters.extract_regions(jc_mask, min_pixels=4)[0]
+    jc_subs = fitters.split_region_strokes(jc_reg)
+    assert any(s.bbox[3] >= 200 and s.bbox[2] <= 12 for s in jc_subs)
+    assert fitters.detect_hatch_field(jc_reg) is None
+
+    # hatch_patch has regular ~51.5-deg parallel diagonal hatch lines inside a frame.
+    hp = next(f for f in corpus.STARTER_FIXTURES if f.name == "hatch_patch")
+    hp_png = corpus.render_fixture_raster(hp)
+    with Image.open(io.BytesIO(hp_png)) as im:
+        hp_mask = (1.0 - np.asarray(im.convert("L"), dtype=np.float32) / 255.0) >= 0.5
+    hp_reg = fitters.extract_regions(hp_mask, min_pixels=4)[0]
+    report = fitters.detect_hatch_field(hp_reg)
+    assert report is not None
+    assert report.line_count >= 10
+    assert 45.0 <= report.angle_deg <= 58.0
+    assert 8.0 <= report.mean_spacing_px <= 15.0

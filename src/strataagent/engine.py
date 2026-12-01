@@ -18,12 +18,12 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, llm
-from strataagent.models import AgentRun, RunEvent
+from strataagent.models import AgentRun, ProblemReport, RunEvent
 from strataagent.tools import ToolContext, ToolGroup, ToolResult
 
 RunStatus = Literal["queued", "running", "waiting_llm", "waiting_human", "done", "failed", "blocked"]
@@ -93,6 +93,100 @@ class EventRecord(ApiModel):
     kind: str
     payload: dict[str, Any]
     created: datetime.datetime
+
+
+class RunDigest(ApiModel):
+    """Deterministic run-level friction telemetry computed from the event ledger (`memory.md` §3d)."""
+
+    tool_calls: int = 0
+    tool_errors: int = 0
+    normalisations: int = 0
+    rollbacks: int = 0
+    cache_collapses: int = 0
+    context_overflows: int = 0
+    unread_count: int = 0
+    problems_reported: int = 0
+    max_tool_result_chars: int = 0
+    high_friction: bool = False
+
+
+def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> RunDigest:
+    """Compute a deterministic `RunDigest` for `run_id` from its persisted `RunEvent`s and `ProblemReport`s."""
+    rows = s.scalars(select(RunEvent).where(RunEvent.run_id == run_id).order_by(RunEvent.seq)).all()
+    tool_calls = 0
+    tool_errors = 0
+    normalisations = 0
+    rollbacks = 0
+    cache_collapses = 0
+    context_overflows = 0
+    max_tool_result_chars = 0
+    for row in rows:
+        p = cast(dict[str, Any], json.loads(row.payload_json))
+        if row.kind == "tool_call":
+            tool_calls += 1
+            if p.get("name") == "rollback":
+                rollbacks += 1
+        elif row.kind == "tool_result":
+            if p.get("is_error") is True:
+                tool_errors += 1
+            normalisations += int(p.get("normalisations") or 0)
+            tc = int(p.get("text_chars") or len(str(p.get("text") or "")))
+            if tc > max_tool_result_chars:
+                max_tool_result_chars = tc
+        elif row.kind == "cache_collapse":
+            cache_collapses += 1
+        elif row.kind == "context_overflow":
+            context_overflows += 1
+
+    problems = int(s.scalar(select(func.count(ProblemReport.id)).where(ProblemReport.run_id == run_id)) or 0)
+    high_friction = any(
+        (
+            tool_errors > 0,
+            rollbacks > 0,
+            cache_collapses > 0,
+            context_overflows > 0,
+            unread_count > 0,
+            problems > 0,
+        )
+    )
+    return RunDigest(
+        tool_calls=tool_calls,
+        tool_errors=tool_errors,
+        normalisations=normalisations,
+        rollbacks=rollbacks,
+        cache_collapses=cache_collapses,
+        context_overflows=context_overflows,
+        unread_count=unread_count,
+        problems_reported=problems,
+        max_tool_result_chars=max_tool_result_chars,
+        high_friction=high_friction,
+    )
+
+
+def _finish_run(
+    s: Session,
+    run: AgentRun,
+    state: dict[str, Any],
+    *,
+    status: str,
+    outcome: dict[str, Any],
+    reason: str | None = None,
+) -> None:
+    unread: list[dict[str, Any]] = list(state.get("unread") or [])
+    if unread:
+        outcome["unread"] = unread
+    digest = compute_run_digest(s, run.id, unread_count=len(unread))
+    outcome["digest"] = digest.model_dump(mode="json")
+    run.status = status
+    run.outcome_json = json.dumps(outcome)
+    ev_payload: dict[str, Any] = {
+        "status": status,
+        "unread_count": len(unread),
+        "high_friction": digest.high_friction,
+    }
+    if reason is not None:
+        ev_payload["reason"] = reason
+    _emit(s, run, state, "run_finished", ev_payload)
 
 
 def _utc(dt: datetime.datetime) -> datetime.datetime:
@@ -394,9 +488,14 @@ def _apply_response(
     if not resp.tool_calls:
         if tools.ending_names():
             if state.get("final_turn_steered"):
-                run.status = "failed"
-                run.outcome_json = json.dumps({"error": "stopped_without_ending_tool", "text": resp.text})
-                _emit(s, run, state, "run_finished", {"status": "failed", "reason": "stopped_without_ending_tool"})
+                _finish_run(
+                    s,
+                    run,
+                    state,
+                    status="failed",
+                    outcome={"error": "stopped_without_ending_tool", "text": resp.text},
+                    reason="stopped_without_ending_tool",
+                )
             else:
                 state["messages"].append(
                     {
@@ -408,9 +507,7 @@ def _apply_response(
                     }
                 )
             return
-        run.status = "done"
-        run.outcome_json = json.dumps({"status": "done", "summary": resp.text})
-        _emit(s, run, state, "run_finished", {"status": "done"})
+        _finish_run(s, run, state, status="done", outcome={"status": "done", "summary": resp.text})
         return
 
     ctx = ToolContext(session=s, run_id=run.id, artifact_root=artifact_root)
@@ -451,6 +548,7 @@ def _apply_response(
                 "artifacts": [a.sha256 for a in res.artifacts],
                 "image_refs": all_images,
                 "ending_status": res.ending_status,
+                "text_chars": len(res.text),
                 # What the model was told, clipped: without it the ledger shows that a tool ran but not what it
                 # answered, and a trace cannot explain the next decision (the full text stays in the run state).
                 "text": res.text if len(res.text) <= TOOL_TEXT_EVENT_CHARS else res.text[:TOOL_TEXT_EVENT_CHARS] + "…",
@@ -460,12 +558,8 @@ def _apply_response(
         pending_images.extend(res.image_refs)
         pinned_images.extend(res.pinned_image_refs)
         if res.ending_status is not None:
-            run.status = res.ending_status
             outcome: dict[str, Any] = dict(res.ending_payload or {"status": res.ending_status})
-            if unread:
-                outcome["unread"] = list(unread)
-            run.outcome_json = json.dumps(outcome)
-            _emit(s, run, state, "run_finished", {"status": res.ending_status, "unread_count": len(unread)})
+            _finish_run(s, run, state, status=res.ending_status, outcome=outcome)
             return
 
     if pending_images:
@@ -489,9 +583,7 @@ def _apply_response(
         )
 
     if state.get("final_turn_steered") and run.status not in TERMINAL_STATUSES:
-        run.status = "failed"
-        run.outcome_json = json.dumps({"error": "budget_exhausted"})
-        _emit(s, run, state, "run_finished", {"status": "failed", "reason": "budget_exhausted"})
+        _finish_run(s, run, state, status="failed", outcome={"error": "budget_exhausted"}, reason="budget_exhausted")
 
 
 def _handle_overflow(
@@ -512,9 +604,7 @@ def _handle_overflow(
             {"role": "user", "content": "Context limit reached. Call an ending tool now with your best status."}
         )
         return True
-    run.status = "failed"
-    run.outcome_json = json.dumps({"error": "context_overflow"})
-    _emit(s, run, state, "run_finished", {"status": "failed", "reason": "context_overflow"})
+    _finish_run(s, run, state, status="failed", outcome={"error": "context_overflow"}, reason="context_overflow")
     return False
 
 

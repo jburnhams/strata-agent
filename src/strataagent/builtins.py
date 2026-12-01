@@ -413,8 +413,9 @@ def make_report_problem_tool() -> ToolSpec:
     return ToolSpec(
         name="ReportProblem",
         description=(
-            "Report a defect, unexpected tool behaviour, or missing capability in the harness or tools that you "
-            "cannot fix yourself (e.g. 'I want to do X but have no tool for it' or 'tool Y did not behave as expected'). "
+            "Report a defect, unexpected tool behaviour, OR a missing capability / quality ceiling in the harness "
+            "or tools (not just crashes — also use this whenever you had to roll back or keep a suboptimal fallback "
+            "because a needed capability like stroke merging, hatching, or curve fitting is missing). "
             "Report and continue the task — this does not end the run."
         ),
         parameters={

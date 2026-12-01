@@ -102,7 +102,11 @@ def test_sync_run_with_multimodal_tool_and_trace_export(db_session: Session, tmp
     assert summary.status == "done"
     assert summary.turns == 2
     assert summary.resolved_model == "claude-haiku-4-5-20251001"
-    assert summary.outcome == {"status": "done", "summary": "All good"}
+    assert summary.outcome is not None
+    assert summary.outcome["status"] == "done"
+    assert summary.outcome["summary"] == "All good"
+    assert summary.outcome["digest"]["cache_collapses"] == 1
+    assert summary.outcome["digest"]["high_friction"] is True
     assert summary.cost_usd == pytest.approx(0.011)
 
     # First request carried initial image; second request carried tool's attached vision artifact.

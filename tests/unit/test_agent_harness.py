@@ -400,19 +400,13 @@ def test_split_region_harness_tool(db_session: Session, tmp_path: Path):
     assert {r.region_id for r in auto_vs.regions} == {c.id.removeprefix("c_") for c in auto_vs.current.components}
     assert len(auto_vs.regions) == 2
 
-    # 2. A straight stroke crossing an open circle stays unsplit under Arm B (the circle arc isn't a single primitive),
-    # so the agent can call split_region on demand and roll it back cleanly.
-    im = Image.new("RGB", (128, 128), "white")
-    draw = ImageDraw.Draw(im)
-    draw.rectangle((14, 60, 114, 66), fill="black")  # horizontal bar crossing a ring
-    draw.ellipse((36, 36, 92, 92), outline="black", width=5)
-    draw.rectangle((108, 10, 120, 22), fill="black")  # separate small non-splittable square
-    buf = io.BytesIO()
-    im.save(buf, format="PNG")
-    item = sweep.import_raster_item(db_session, "bar_and_ring", buf.getvalue(), root=tmp_path)
-    row = db_session.get(agent_harness.VectorItem, item.id)
-    assert row is not None
-    vs = agent_harness._init_session(db_session, row, policy="clean", root=tmp_path)
+    # 2. junction_cross has cubic S-curves crossing straight lines so Arm B keeps it as 1 fallback region;
+    # the agent can call split_region on demand, roll it back cleanly, and run detect_hatching.
+    items = sweep.seed_starter_corpus(db_session, root=tmp_path)
+    jc_item = next(i for i in items if i.name == "junction_cross")
+    jc_row = db_session.get(agent_harness.VectorItem, jc_item.id)
+    assert jc_row is not None
+    vs = agent_harness._init_session(db_session, jc_row, policy="clean", root=tmp_path)
     tools = agent_harness.build_harness_tool_group(vs)
     run = engine.create_run(db_session, engine.RunSpec(initial_user_message="split"))
     ctx = ToolContext(session=db_session, run_id=run.id, artifact_root=tmp_path)
@@ -421,21 +415,32 @@ def test_split_region_harness_tool(db_session: Session, tmp_path: Path):
     assert tools.execute(ctx, "split_region", {"region_id": "r_001", "expected_version": 99}).is_error
     assert tools.execute(ctx, "split_region", {"region_id": "r_999", "expected_version": 1}).is_error
 
-    # Non-splittable small square returns split=False cleanly.
-    small_reg = min(vs.regions, key=lambda r: r.pixel_count)
-    no_split = tools.execute(ctx, "split_region", {"region_id": small_reg.region_id, "expected_version": 1})
+    # Non-splittable single-bar region returns split=False cleanly.
+    small_im = Image.new("RGB", (64, 64), "white")
+    ImageDraw.Draw(small_im).rectangle((10, 26, 54, 34), fill="black")
+    small_buf = io.BytesIO()
+    small_im.save(small_buf, format="PNG")
+    small_item = sweep.import_raster_item(db_session, "plain_bar", small_buf.getvalue(), root=tmp_path)
+    small_row = db_session.get(agent_harness.VectorItem, small_item.id)
+    assert small_row is not None
+    small_vs = agent_harness._init_session(db_session, small_row, policy="clean", root=tmp_path)
+    small_tools = agent_harness.build_harness_tool_group(small_vs)
+    no_split = small_tools.execute(
+        ctx, "split_region", {"region_id": small_vs.regions[0].region_id, "expected_version": 1}
+    )
     assert not no_split.is_error
     assert json.loads(no_split.text)["split"] is False
 
-    # Splittable hooked cross separates into stroke sub-regions and increments scene_version.
-    cross_reg = max(vs.regions, key=lambda r: r.pixel_count)
+    # Splittable junction_cross separates into stroke sub-regions and increments scene_version.
+    cross_reg = vs.regions[0]
     pre_split_ids = {r.region_id for r in vs.regions}
     did_split = tools.execute(ctx, "split_region", {"region_id": cross_reg.region_id, "expected_version": 1})
     assert not did_split.is_error
     payload = json.loads(did_split.text)
     assert payload["split"] is True
     assert payload["scene_version"] == 2
-    assert len(payload["sub_regions"]) >= 2
+    assert payload["sub_region_count"] >= 2
+    assert len(payload["sub_regions"]) <= agent_harness.LIST_LIMIT
     assert "diff_artifact" in payload
     assert cross_reg.region_id not in vs.proposals
 
@@ -444,3 +449,20 @@ def test_split_region_harness_tool(db_session: Session, tmp_path: Path):
     assert not rb.is_error
     assert {r.region_id for r in vs.regions} == pre_split_ids
     assert cross_reg.region_id in vs.proposals
+
+    # detect_hatching tool reports detected=False on non-hatch region and detected=True on hatch_patch.
+    no_hatch = tools.execute(ctx, "detect_hatching", {"region_id": cross_reg.region_id})
+    assert not no_hatch.is_error
+    assert json.loads(no_hatch.text)["detected"] is False
+    assert tools.execute(ctx, "detect_hatching", {"region_id": "r_999"}).is_error
+
+    hp_item = next(i for i in items if i.name == "hatch_patch")
+    hp_row = db_session.get(agent_harness.VectorItem, hp_item.id)
+    assert hp_row is not None
+    hp_vs = agent_harness._init_session(db_session, hp_row, policy="clean", root=tmp_path)
+    hp_tools = agent_harness.build_harness_tool_group(hp_vs)
+    yes_hatch = hp_tools.execute(ctx, "detect_hatching", {"region_id": hp_vs.regions[0].region_id})
+    assert not yes_hatch.is_error
+    hp_data = json.loads(yes_hatch.text)
+    assert hp_data["detected"] is True
+    assert hp_data["line_count"] >= 10

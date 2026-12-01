@@ -539,9 +539,11 @@ def split_region_strokes(region: RegionMask, *, min_branch_pixels: int = 6) -> l
         dirs.append(_branch_direction(xs_f, ys_f))
         centroids.append((float(xs_f.mean()), float(ys_f.mean())))
 
-    # Merge pairs of opposite collinear branches across a junction so crossing bars stay whole.
+    # Merge pairs of opposite collinear branches that straddle any junction pixel so multi-junction crossing bars stay whole.
     j_ys, j_xs = np.nonzero(junctions)
-    jx_c, jy_c = float(j_xs.mean()), float(j_ys.mean())
+    j_xs_f = j_xs.astype(np.float64)
+    j_ys_f = j_ys.astype(np.float64)
+    perp_tol = max(3.5, mean_w * 1.2)
     parent = list(range(len(raw_branches)))
 
     def _find(i: int) -> int:
@@ -565,10 +567,14 @@ def split_region_strokes(region: RegionMask, *, min_branch_pixels: int = 6) -> l
             ux, uy = del_x / dist, del_y / dist
             if abs(ux * dix + uy * diy) < 0.88 or abs(ux * djx + uy * djy) < 0.88:
                 continue
-            vx, vy = jx_c - cix, jy_c - ciy
+            vx = j_xs_f - cix
+            vy = j_ys_f - ciy
             proj = vx * ux + vy * uy
-            perp = math.hypot(vx - proj * ux, vy - proj * uy)
-            if perp <= max(3.0, mean_w * 1.2):
+            between = (proj >= -float(cut_radius)) & (proj <= dist + float(cut_radius))
+            if not bool(between.any()):
+                continue
+            perp = np.hypot(vx[between] - proj[between] * ux, vy[between] - proj[between] * uy)
+            if float(perp.min()) <= perp_tol:
                 ri, rj = _find(i), _find(j)
                 if ri != rj:
                     parent[rj] = ri
@@ -636,3 +642,75 @@ def estimate_mean_width(mask: NDArray[np.bool_]) -> float:
         edges[1:-1, 1:-1] &= ~interior
     perim = max(1, int(edges.sum()))
     return round(min(float(area), 2.0 * area / perim), 2)
+
+
+@dataclass(frozen=True)
+class HatchFieldReport:
+    """Detected regular parallel hatch-line field inside a region (e.g. engraving shading)."""
+
+    region_id: str
+    line_count: int
+    angle_deg: float
+    mean_spacing_px: float
+    spacing_cv: float
+    mean_stroke_width: float
+    coverage_ratio: float
+
+
+def detect_hatch_field(region: RegionMask, *, min_lines: int = 4) -> HatchFieldReport | None:
+    """Detect whether `region` contains a regular parallel hatch-line field (e.g. engraving shading)."""
+    subs = split_region_strokes(region)
+    if len(subs) < min_lines:
+        return None
+
+    linear: list[tuple[RegionMask, float, float, float, float, float]] = []
+    for sub in subs:
+        cand = _fit_line(sub, f"c_{sub.region_id}", 0)
+        if cand is None or cand.local_iou < 0.72:
+            continue
+        p = cand.component.params
+        x1, y1, x2, y2 = float(p["x1"]), float(p["y1"]), float(p["x2"]), float(p["y2"])
+        length = math.hypot(x2 - x1, y2 - y1)
+        if length < 10.0:
+            continue
+        ang = math.degrees(math.atan2(y2 - y1, x2 - x1)) % 180.0
+        cx, cy = 0.5 * (x1 + x2), 0.5 * (y1 + y2)
+        linear.append((sub, ang, cx, cy, cand.component.stroke_width, length))
+
+    if len(linear) < min_lines:
+        return None
+
+    best_cluster: list[tuple[RegionMask, float, float, float, float, float]] = []
+    for _sub, ref_ang, _cx, _cy, _sw, _ln in linear:
+        cluster = [item for item in linear if min(abs(item[1] - ref_ang), 180.0 - abs(item[1] - ref_ang)) <= 10.0]
+        if len(cluster) > len(best_cluster):
+            best_cluster = cluster
+
+    if len(best_cluster) < min_lines:
+        return None
+
+    mean_ang = sum(item[1] for item in best_cluster) / len(best_cluster)
+    rad = math.radians(mean_ang)
+    nx, ny = -math.sin(rad), math.cos(rad)
+    offsets = sorted(item[2] * nx + item[3] * ny for item in best_cluster)
+    gaps = [offsets[k + 1] - offsets[k] for k in range(len(offsets) - 1) if offsets[k + 1] - offsets[k] >= 2.0]
+    if len(gaps) < min_lines - 1:
+        return None
+
+    mean_gap = sum(gaps) / len(gaps)
+    var_gap = sum((g - mean_gap) ** 2 for g in gaps) / len(gaps)
+    cv = math.sqrt(var_gap) / max(1e-6, mean_gap)
+    if cv > 0.55:
+        return None
+
+    hatch_px = sum(item[0].pixel_count for item in best_cluster)
+    mean_sw = sum(item[4] for item in best_cluster) / len(best_cluster)
+    return HatchFieldReport(
+        region_id=region.region_id,
+        line_count=len(best_cluster),
+        angle_deg=round(mean_ang, 1),
+        mean_spacing_px=round(mean_gap, 2),
+        spacing_cv=round(cv, 3),
+        mean_stroke_width=round(mean_sw, 2),
+        coverage_ratio=round(hatch_px / max(1, region.pixel_count), 3),
+    )

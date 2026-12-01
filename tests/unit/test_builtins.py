@@ -465,3 +465,9 @@ def test_unread_tracks_failed_read_only_tools_on_outcome(db_session: Session, tm
     outcome = json.loads(final.outcome_json)
     assert len(outcome["unread"]) == 1
     assert outcome["unread"][0]["tool"] == "Read"
+    digest = outcome["digest"]
+    assert digest["tool_calls"] == 2
+    assert digest["tool_errors"] == 1
+    assert digest["unread_count"] == 1
+    assert digest["high_friction"] is True
+    assert digest["max_tool_result_chars"] > 0
