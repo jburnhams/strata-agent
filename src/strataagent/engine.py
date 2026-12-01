@@ -642,9 +642,7 @@ def step_run(
             return run
         except llm.LlmError as e:
             run.pending_llm_job_id = None
-            run.status = "failed"
-            run.outcome_json = json.dumps({"error": str(e)})
-            _emit(s, run, state, "run_finished", {"status": "failed", "reason": str(e)})
+            _finish_run(s, run, state, status="failed", outcome={"error": str(e)}, reason=str(e))
             run.state_json = json.dumps(state)
             run.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
@@ -678,9 +676,9 @@ def step_run(
                 }
             )
         else:
-            run.status = "failed"
-            run.outcome_json = json.dumps({"error": f"budget_exhausted: {exhausted}"})
-            _emit(s, run, state, "run_finished", {"status": "failed", "reason": exhausted})
+            _finish_run(
+                s, run, state, status="failed", outcome={"error": f"budget_exhausted: {exhausted}"}, reason=exhausted
+            )
             run.state_json = json.dumps(state)
             run.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
@@ -701,9 +699,7 @@ def step_run(
         try:
             job_id = llm_client.submit_async(build_request())
         except llm.LlmError as e:
-            run.status = "failed"
-            run.outcome_json = json.dumps({"error": str(e)})
-            _emit(s, run, state, "run_finished", {"status": "failed", "reason": str(e)})
+            _finish_run(s, run, state, status="failed", outcome={"error": str(e)}, reason=str(e))
         else:
             run.pending_llm_job_id = job_id
             run.status = "waiting_llm"
@@ -727,9 +723,7 @@ def step_run(
             s.commit()
             return run
         except llm.LlmError as e:
-            run.status = "failed"
-            run.outcome_json = json.dumps({"error": str(e)})
-            _emit(s, run, state, "run_finished", {"status": "failed", "reason": str(e)})
+            _finish_run(s, run, state, status="failed", outcome={"error": str(e)}, reason=str(e))
             run.state_json = json.dumps(state)
             run.updated = datetime.datetime.now(datetime.UTC)
             s.commit()

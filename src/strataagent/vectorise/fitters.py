@@ -666,7 +666,7 @@ def detect_hatch_field(region: RegionMask, *, min_lines: int = 4) -> HatchFieldR
     linear: list[tuple[RegionMask, float, float, float, float, float]] = []
     for sub in subs:
         cand = _fit_line(sub, f"c_{sub.region_id}", 0)
-        if cand is None or cand.local_iou < 0.72:
+        if cand is None or cand.local_iou < 0.58:
             continue
         p = cand.component.params
         x1, y1, x2, y2 = float(p["x1"]), float(p["y1"]), float(p["x2"]), float(p["y2"])
@@ -689,7 +689,10 @@ def detect_hatch_field(region: RegionMask, *, min_lines: int = 4) -> HatchFieldR
     if len(best_cluster) < min_lines:
         return None
 
-    mean_ang = sum(item[1] for item in best_cluster) / len(best_cluster)
+    # Axial circular mean modulo 180 deg so nearly-horizontal strokes at 179 deg and 1 deg average to 0 deg, not 90 deg.
+    sin2 = sum(math.sin(2.0 * math.radians(item[1])) for item in best_cluster)
+    cos2 = sum(math.cos(2.0 * math.radians(item[1])) for item in best_cluster)
+    mean_ang = (0.5 * math.degrees(math.atan2(sin2, cos2))) % 180.0
     rad = math.radians(mean_ang)
     nx, ny = -math.sin(rad), math.cos(rad)
     offsets = sorted(item[2] * nx + item[3] * ny for item in best_cluster)

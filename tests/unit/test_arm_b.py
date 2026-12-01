@@ -268,3 +268,24 @@ def test_multi_junction_collinear_merge_and_hatch_detection():
     assert report.line_count >= 10
     assert 45.0 <= report.angle_deg <= 58.0
     assert 8.0 <= report.mean_spacing_px <= 15.0
+
+    # Nearly-horizontal hatch lines alternating slightly above/below 0 deg (179 deg vs 1 deg) must average near 0 deg.
+    horiz_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120" viewBox="0 0 160 120">'
+        '<rect width="160" height="120" fill="#fff"/>'
+        '<rect x="16" y="16" width="128" height="88" fill="none" stroke="#111" stroke-width="3"/>'
+        '<line x1="16" y1="30" x2="144" y2="32" stroke="#111" stroke-width="2.5"/>'
+        '<line x1="16" y1="46" x2="144" y2="44" stroke="#111" stroke-width="2.5"/>'
+        '<line x1="16" y1="60" x2="144" y2="62" stroke="#111" stroke-width="2.5"/>'
+        '<line x1="16" y1="76" x2="144" y2="74" stroke="#111" stroke-width="2.5"/>'
+        '<line x1="16" y1="90" x2="144" y2="92" stroke="#111" stroke-width="2.5"/>'
+        "</svg>"
+    )
+    horiz_png = render.render_svg_to_png(horiz_svg, width=160, height=120)
+    with Image.open(io.BytesIO(horiz_png)) as im:
+        h_mask = (1.0 - np.asarray(im.convert("L"), dtype=np.float32) / 255.0) >= 0.5
+    h_reg = fitters.extract_regions(h_mask, min_pixels=4)[0]
+    h_report = fitters.detect_hatch_field(h_reg)
+    assert h_report is not None
+    assert h_report.line_count >= 5
+    assert min(h_report.angle_deg, 180.0 - h_report.angle_deg) <= 5.0
