@@ -7,7 +7,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 **Bump `strata-python>=0.3.0`, populate `vec_nodes` in eval export, and wire `SpawnSubagent` into vectorisation harness**
 Asked for: adopt `strata-python`'s new `clients.models.put_eval_*` helpers directly, populate `vec_nodes` in `strata-models` eval reports, and wire Keel's `SpawnSubagent` into the vectorisation harness with read-only child tools.
 
-- `pyproject.toml`, `uv.lock`: upgraded `strata-python[db]` to `>=0.3.0,<0.4`.
+- `pyproject.toml`, `uv.lock`, `AGENTS.md`: upgraded `strata-python[db]` to `>=0.3.0,<0.4`.
 - `src/strataagent/vectorise/eval_export.py`: switched default HTTP export path to `strata_python.clients.models.put_eval_dataset` / `put_eval_spec` / `put_eval_outputs`, and included `"nodes"` (`complexity.segment_count`) in exported candidate outputs so `strata-models`'s `vec_nodes` metric populates.
 - `src/strataagent/vectorise/agent_harness.py`, `src/strataagent/worker.py`: wired `make_spawn_subagent_tool` (`max_depth=1`, read-only domain child tools `inspect_scene` / `propose_reconstructions` / `classify_residuals` / `detect_hatching` + `keel_builtin_tools()` + `Complete`) into `build_harness_tool_group`, `run_agent_arm`, `tools_for_vectorise_run`, and `worker` tool resolution.
 - `tests/unit/test_agent_harness.py`: unit tests verifying `"nodes"` export over real HTTP and read-only `SpawnSubagent` delegation inside `arm_g_haiku_harness`.
