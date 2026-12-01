@@ -91,3 +91,45 @@ def test_pipeline_failure_paths(db_session: Session):
 
     with pytest.raises(KeyError, match="no pipeline run 999"):
         pipelines.advance_pipeline(db_session, 999, p2, llm_client=FakeLlm())
+
+
+def test_pipeline_budget_exhausted_is_terminal_on_resume(db_session: Session):
+    from sqlalchemy import select
+
+    from strataagent import builtins
+    from strataagent.models import AgentRun
+
+    p = pipelines.Pipeline(
+        name="budget-agent",
+        stages=[
+            pipelines.AgentStage(
+                name="work",
+                build_spec=lambda _d: engine.RunSpec(
+                    model="m",
+                    priority="high",
+                    initial_user_message="go",
+                    budgets=engine.RunBudgets(max_turns=1),
+                ),
+                build_tools=lambda _d: ToolGroup([builtins.make_read_tool(), make_complete_tool()]),
+            )
+        ],
+    )
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(
+                tool_calls=[llm.LlmToolCall(id="c1", name="Read", arguments={"ref": f"artifact://{'0' * 64}"})]
+            ),
+            llm.LlmResponse(
+                tool_calls=[llm.LlmToolCall(id="c2", name="Read", arguments={"ref": f"artifact://{'0' * 64}"})]
+            ),
+        ]
+    )
+    pr = pipelines.start_pipeline(db_session, p, {}, llm_client=fake)
+    assert pr.status == "budget_exhausted"
+    runs_before = len(db_session.scalars(select(AgentRun)).all())
+    assert runs_before == 1
+
+    # Resuming a budget-exhausted pipeline must be a no-op (no second AgentRun created).
+    resumed = pipelines.advance_pipeline(db_session, pr.id, p, llm_client=FakeLlm([]))
+    assert resumed.status == "budget_exhausted"
+    assert len(db_session.scalars(select(AgentRun)).all()) == 1

@@ -179,3 +179,25 @@ class ProblemReport(Base):
     created: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
     )
+
+
+class LearningCandidate(Base):
+    """In-session candidate learning (`Retrospect`, memory.md §3b): accumulated for review/promotion, never auto-loaded."""
+
+    __tablename__ = "learning_candidates"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - SQLAlchemy reads it from the class
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    run_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("runs.id"), nullable=True, index=True)
+    template_name: Mapped[str] = mapped_column(String(120))
+    category: Mapped[str] = mapped_column(String(32))
+    subject_kind: Mapped[str] = mapped_column(String(32))
+    subject_name: Mapped[str] = mapped_column(String(120))
+    observation: Mapped[str] = mapped_column(Text)
+    implication: Mapped[str] = mapped_column(Text)
+    evidence: Mapped[str] = mapped_column(Text)
+    confidence: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16), default="candidate")
+    created: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
+    )

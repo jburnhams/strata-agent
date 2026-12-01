@@ -291,14 +291,14 @@ def test_plain_text_completion_without_ending_tools_and_error_paths(db_session: 
     r_ov = engine.step_run(db_session, r_ov.id, llm_client=fake_ov, tools=empty_tools, artifact_root=tmp_path)
     assert r_ov.status == "running"
 
-    # Hard cost budget with no ending tools fails immediately.
+    # Hard cost budget with no ending tools terminates immediately as budget_exhausted.
     r_cost = engine.create_run(
         db_session,
         engine.RunSpec(
             model="m", priority="high", initial_user_message="hi", budgets=engine.RunBudgets(max_cost_usd=0.0)
         ),
     )
-    assert engine.step_run(db_session, r_cost.id, llm_client=FakeLlm(), tools=empty_tools).status == "failed"
+    assert engine.step_run(db_session, r_cost.id, llm_client=FakeLlm(), tools=empty_tools).status == "budget_exhausted"
 
     # Double overflow fails cleanly.
     r_ov2 = engine.create_run(db_session, engine.RunSpec(model="m", priority="high", initial_user_message="hi"))

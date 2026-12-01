@@ -471,3 +471,182 @@ def test_unread_tracks_failed_read_only_tools_on_outcome(db_session: Session, tm
     assert digest["unread_count"] == 1
     assert digest["high_friction"] is True
     assert digest["max_tool_result_chars"] > 0
+
+
+def test_retrospect_validation_persistence_api_cli_and_final_turn(
+    client: TestClient, capsys: pytest.CaptureFixture[str]
+):
+    group = ToolGroup([*builtins.keel_builtin_tools(), make_complete_tool()])
+    # Final-turn steer advertises Complete, ReportProblem, and Retrospect (not Read/Grep/InspectImage).
+    final_names = {s["function"]["name"] for s in group.advertised_schemas(endings_only=True)}
+    assert final_names == {"Complete", "ReportProblem", "Retrospect"}
+
+    with db.session() as s:
+        run = engine.create_run(s, engine.RunSpec(template_name="arm_g", initial_user_message="vectorise"))
+        run_id = run.id
+        ctx = ToolContext(session=s, run_id=run_id)
+
+        # Validation guards.
+        base: dict[str, Any] = {
+            "category": "procedure",
+            "subject_kind": "tool",
+            "subject_name": "detect_hatching",
+            "observation": "hatch_patch has 21 parallel lines at 51.4 deg.",
+            "implication": "Call detect_hatching before split_region on engraving regions.",
+            "evidence": "detect_hatching(r_001) spacing_cv=0.011",
+            "confidence": "observed_once",
+        }
+        assert group.execute(ctx, "Retrospect", {**base, "category": "bogus"}).is_error
+        assert group.execute(ctx, "Retrospect", {**base, "subject_kind": "bogus"}).is_error
+        assert group.execute(ctx, "Retrospect", {**base, "subject_name": ""}).is_error
+        assert group.execute(ctx, "Retrospect", {**base, "evidence": ""}).is_error
+        assert group.execute(ctx, "Retrospect", {**base, "confidence": "guess"}).is_error
+
+        # Valid call works even under endings_only=True (final-turn steer).
+        res = group.execute(ctx, "Retrospect", base, endings_only=True)
+        assert not res.is_error
+        assert "Recorded learning candidate #" in res.text
+
+        # Second learning for pagination check.
+        res2 = group.execute(
+            ctx, "Retrospect", {**base, "category": "success_shield", "confidence": "observed_repeatedly"}
+        )
+        assert not res2.is_error
+
+        digest = engine.compute_run_digest(s, run_id)
+        assert digest.learnings_captured == 2
+
+    # API list, filter, cursor pagination, and PATCH status.
+    rows = client.get("/api/learnings").json()
+    assert len(rows) == 2
+    assert (
+        len(
+            client.get(
+                "/api/learnings", params={"run_id": run_id, "category": "procedure", "status": "candidate"}
+            ).json()
+        )
+        == 1
+    )
+    p1 = client.get("/api/learnings/page", params={"limit": 1}).json()
+    assert len(p1["items"]) == 1
+    assert p1["next"] == str(p1["items"][0]["id"])
+    p2 = client.get("/api/learnings/page", params={"limit": 1, "after": int(p1["next"])}).json()
+    assert len(p2["items"]) == 1
+    assert p2["next"] is None
+
+    lid = rows[0]["id"]
+    upd = client.patch(f"/api/learnings/{lid}", json={"status": "promoted"})
+    assert upd.status_code == 200
+    assert upd.json()["status"] == "promoted"
+    assert client.patch("/api/learnings/9999", json={"status": "rejected"}).status_code == 404
+
+    # CLI listing.
+    assert cli.main(["learnings", "--json"]) == 0
+    assert len(json.loads(capsys.readouterr().out)) == 2
+    assert cli.main(["learnings", "--status", "promoted"]) == 0
+    assert "detect_hatching" in capsys.readouterr().out
+
+    # Deleting the run detaches learning candidates cleanly.
+    with db.session() as s:
+        store.delete_run(s, run_id)
+        remaining = store.list_learnings(s)
+        assert len(remaining) == 2
+        assert all(item.run_id is None for item in remaining)
+
+
+def test_budget_exhausted_is_distinct_terminal_status(db_session: Session):
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            template_name="budget_test",
+            initial_user_message="go",
+            budgets=engine.RunBudgets(max_turns=1),
+        ),
+    )
+    tools = ToolGroup([builtins.make_read_tool(), make_complete_tool()])
+    client = _RecordingLlm(
+        [
+            llm.LlmResponse(
+                tool_calls=[llm.LlmToolCall(id="tc1", name="Read", arguments={"ref": f"artifact://{'0' * 64}"})]
+            ),
+            # Final-turn steer fires; model tries a non-ending tool again -> terminates as budget_exhausted (not failed).
+            llm.LlmResponse(
+                tool_calls=[llm.LlmToolCall(id="tc2", name="Read", arguments={"ref": f"artifact://{'0' * 64}"})]
+            ),
+        ]
+    )
+    final = engine.drive_run(db_session, run.id, llm_client=client, tools=tools)
+    assert final.status == "budget_exhausted"
+    assert final.outcome_json is not None
+    outcome = json.loads(final.outcome_json)
+    assert outcome["error"] == "budget_exhausted"
+    assert outcome["digest"]["high_friction"] is True
+
+
+def test_final_turn_retrospect_preserves_completion_turn(db_session: Session):
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            template_name="retrospect_final_turn",
+            initial_user_message="go",
+            budgets=engine.RunBudgets(max_turns=1),
+        ),
+    )
+    tools = ToolGroup([*builtins.keel_builtin_tools(), make_complete_tool()])
+    advertised_per_turn: list[list[str]] = []
+
+    class _SchemaCapturingLlm(llm.LlmClient):
+        def __init__(self, responses: list[llm.LlmResponse]) -> None:
+            self._responses = list(responses)
+
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            advertised_per_turn.append(sorted(t["function"]["name"] for t in req.tools))
+            return self._responses.pop(0)
+
+    client = _SchemaCapturingLlm(
+        [
+            # Turn 1: hits max_turns=1.
+            llm.LlmResponse(
+                tool_calls=[llm.LlmToolCall(id="tc1", name="Read", arguments={"ref": f"artifact://{'0' * 64}"})]
+            ),
+            # Turn 2 (budget-steered final turn): calls Retrospect + Complete together; Retrospect succeeds,
+            # Complete hits terminal_not_exclusive, and engine reserves one completion-only turn.
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="tc2",
+                        name="Retrospect",
+                        arguments={
+                            "category": "procedure",
+                            "subject_kind": "tool",
+                            "subject_name": "detect_hatching",
+                            "observation": "Running detect_hatching before proposing avoids wasted turns.",
+                            "implication": "Always run detect_hatching first on dense parallel strokes.",
+                            "evidence": "Single run on hatch_patch",
+                            "confidence": "observed_once",
+                        },
+                    ),
+                    llm.LlmToolCall(id="tc3", name="Complete", arguments={"status": "done", "summary": "Too early"}),
+                ]
+            ),
+            # Turn 3 (completion-only follow-up): only Complete is advertised; model completes cleanly.
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="tc4",
+                        name="Complete",
+                        arguments={"status": "done", "summary": "Finished cleanly after retrospect."},
+                    )
+                ]
+            ),
+        ]
+    )
+
+    final = engine.drive_run(db_session, run.id, llm_client=client, tools=tools)
+    assert final.status == "done"
+    assert final.outcome_json is not None
+    outcome = json.loads(final.outcome_json)
+    assert outcome["summary"] == "Finished cleanly after retrospect."
+    assert outcome["digest"]["learnings_captured"] == 1
+    assert advertised_per_turn[1] == ["Complete", "ReportProblem", "Retrospect"]
+    assert advertised_per_turn[2] == ["Complete"]

@@ -233,6 +233,20 @@ def cmd_problems(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_learnings(a: argparse.Namespace) -> int:
+    with db.session() as s:
+        items = store.list_learnings(s, run_id=a.run_id, category=a.category, status=a.status)
+    if a.json:
+        print(json.dumps([item.model_dump(mode="json") for item in items], indent=2))
+    else:
+        for item in items:
+            run_tag = f"run=#{item.run_id}" if item.run_id is not None else "run=detached"
+            print(
+                f"#{item.id}\t{item.category}\t{item.status}\t{item.subject_kind}:{item.subject_name}\t{run_tag}\t{item.implication}"
+            )
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="strata-agent")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -272,6 +286,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     pr.add_argument("--status", choices=["open", "triaged", "resolved", "wontfix"], help="filter by triage status")
     pr.add_argument("--json", action="store_true")
     pr.set_defaults(fn=cmd_problems)
+
+    lr = sub.add_parser("learnings", help="list in-session candidate learnings captured via Retrospect")
+    lr.add_argument("--run-id", type=int, help="filter by run id")
+    lr.add_argument(
+        "--category",
+        choices=["repo_fact", "procedure", "failure_shield", "success_shield", "review_signal"],
+        help="filter by category",
+    )
+    lr.add_argument("--status", choices=["candidate", "promoted", "rejected"], help="filter by review status")
+    lr.add_argument("--json", action="store_true")
+    lr.set_defaults(fn=cmd_learnings)
 
     vec = sub.add_parser("vectorise", help="M3 vectorisation workbench (backends, seed, import, sweep, agent, report)")
     vsub = vec.add_subparsers(dest="vec_cmd", required=True)

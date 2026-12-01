@@ -54,6 +54,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/learnings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Learnings */
+        get: operations["get_learnings_api_learnings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/learnings/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Learnings Page */
+        get: operations["get_learnings_page_api_learnings_page_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/learnings/{learning_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Learning */
+        patch: operations["patch_learning_api_learnings__learning_id__patch"];
+        trace?: never;
+    };
     "/api/problems": {
         parameters: {
             query?: never;
@@ -569,6 +620,59 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * LearningCandidateOut
+         * @description One in-session candidate learning captured via `Retrospect` (`memory.md` §3b).
+         */
+        LearningCandidateOut: {
+            /** Category */
+            category: string;
+            /** Confidence */
+            confidence: string;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Evidence */
+            evidence: string;
+            /** Id */
+            id: number;
+            /** Implication */
+            implication: string;
+            /** Observation */
+            observation: string;
+            /** Run Id */
+            run_id: number | null;
+            /** Status */
+            status: string;
+            /** Subject Kind */
+            subject_kind: string;
+            /** Subject Name */
+            subject_name: string;
+            /** Template Name */
+            template_name: string;
+        };
+        /**
+         * LearningStatusUpdateIn
+         * @description Promotion/rejection status update for a `LearningCandidate`.
+         */
+        LearningStatusUpdateIn: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "candidate" | "promoted" | "rejected";
+        };
+        /** Page[LearningCandidateOut] */
+        Page_LearningCandidateOut_: {
+            /** Items */
+            items: components["schemas"]["LearningCandidateOut"][];
+            /** Next */
+            next: string | null;
+            /** Total */
+            total: number | null;
         };
         /** Page[ProblemReportOut] */
         Page_ProblemReportOut_: {
@@ -1136,6 +1240,111 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    get_learnings_api_learnings_get: {
+        parameters: {
+            query?: {
+                run_id?: number | null;
+                category?: string | null;
+                status?: string | null;
+                after?: number | null;
+                limit?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearningCandidateOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_learnings_page_api_learnings_page_get: {
+        parameters: {
+            query?: {
+                run_id?: number | null;
+                category?: string | null;
+                status?: string | null;
+                after?: number | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_LearningCandidateOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_learning_api_learnings__learning_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                learning_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LearningStatusUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearningCandidateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

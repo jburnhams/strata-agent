@@ -1,5 +1,10 @@
 # Progress log
 
+## 2026-12-01: Keel Core `Retrospect` (`memory.md` §3b) and distinct `budget_exhausted` status
+
+- Implemented `memory.md` §8 Build Order #3: built-in `Retrospect` tool capturing structured evidence-backed candidate learnings (`category`, `subject`, `observation`, `implication`, `evidence`, `confidence`) into `learning_candidates` (`GET /api/learnings`, `/api/learnings/page`, `PATCH /api/learnings/{id}`, `strata-agent learnings`) with no automatic read path yet.
+- Allowed `Retrospect` and `ReportProblem` during final-turn steer (`ToolSpec.allow_on_final_turn=True`), added `learnings_captured` to `RunDigest`, and separated `budget_exhausted` as its own terminal status distinct from `failed`.
+
 ## 2026-12-01: Closed agent-reported Problem #1 (`fitter:hatch_field` primitive)
 
 - Live Haiku trial on `hatch_patch` used `detect_hatching` (`51.4°`, 21 lines, `10.98 px` spacing) and autonomously filed **Problem #1** (`capability:propose_reconstructions`: no hatch-field candidate offered).

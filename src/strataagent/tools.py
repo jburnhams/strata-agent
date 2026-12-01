@@ -74,6 +74,7 @@ class ToolSpec:
     aliases: dict[str, str] = field(default_factory=_empty_str_dict)
     read_only: bool = False
     no_spill: bool = False
+    allow_on_final_turn: bool = False
 
 
 @dataclass
@@ -167,13 +168,24 @@ class ToolGroup:
         entry = self._by_public_name.get(public_name)
         return entry is not None and entry[0].read_only
 
-    def advertised_schemas(self, *, endings_only: bool = False) -> list[dict[str, Any]]:
+    def is_final_turn_bookkeeping(self, public_name: str) -> bool:
+        """Whether `public_name` is a non-ending tool permitted on the budget-steered final turn."""
+        entry = self._by_public_name.get(public_name)
+        return entry is not None and entry[0].allow_on_final_turn and entry[0].use not in ("finish", "both")
+
+    def advertised_schemas(
+        self, *, endings_only: bool = False, allow_final_turn_bookkeeping: bool = True
+    ) -> list[dict[str, Any]]:
         """OpenAI-format tool definitions visible to the model (hiding `hidden`/`deferred` tools and `fixed_args`)."""
         schemas: list[dict[str, Any]] = []
         for public, (spec, ov) in self._by_public_name.items():
             if ov.visibility != "loaded":
                 continue
-            if endings_only and spec.use not in ("finish", "both"):
+            if (
+                endings_only
+                and spec.use not in ("finish", "both")
+                and not (allow_final_turn_bookkeeping and spec.allow_on_final_turn)
+            ):
                 continue
             params = copy.deepcopy(spec.parameters)
             props = params.get("properties")
@@ -200,7 +212,13 @@ class ToolGroup:
         return schemas
 
     def execute(
-        self, ctx: ToolContext, name: str, raw_args: dict[str, Any], *, endings_only: bool = False
+        self,
+        ctx: ToolContext,
+        name: str,
+        raw_args: dict[str, Any],
+        *,
+        endings_only: bool = False,
+        allow_final_turn_bookkeeping: bool = True,
     ) -> ToolResult:
         """Execute a tool call with structural grant/override checks and oversized-result artifact offloading."""
         entry = self._by_public_name.get(name)
@@ -209,7 +227,11 @@ class ToolGroup:
         spec, ov = entry
         if ov.visibility == "hidden":
             return ToolResult(text=f"Error: tool '{name}' is not available.", is_error=True)
-        if endings_only and spec.use not in ("finish", "both"):
+        if (
+            endings_only
+            and spec.use not in ("finish", "both")
+            and not (allow_final_turn_bookkeeping and spec.allow_on_final_turn)
+        ):
             return ToolResult(
                 text=f"Error: budget exhausted; only ending tools ({', '.join(sorted(self.ending_names()))}) are allowed.",
                 is_error=True,
@@ -259,8 +281,10 @@ def make_complete_tool(
     def _handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         status = str(args.get("status") or "")
         summary = str(args.get("summary") or "").strip()
-        if status not in ("done", "failed", "blocked"):
-            return ToolResult(text="Error: status must be one of 'done', 'failed', 'blocked'.", is_error=True)
+        if status not in ("done", "failed", "blocked", "budget_exhausted"):
+            return ToolResult(
+                text="Error: status must be one of 'done', 'failed', 'blocked', 'budget_exhausted'.", is_error=True
+            )
         if not summary:
             return ToolResult(text="Error: summary must be non-empty.", is_error=True)
 
@@ -307,7 +331,7 @@ def make_complete_tool(
         )
 
     props: dict[str, Any] = {
-        "status": {"type": "string", "enum": ["done", "failed", "blocked"]},
+        "status": {"type": "string", "enum": ["done", "failed", "blocked", "budget_exhausted"]},
         "summary": {"type": "string", "description": "Concise human-readable summary of the outcome."},
     }
     required = ["status", "summary"]
