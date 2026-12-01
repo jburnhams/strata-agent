@@ -1,5 +1,10 @@
 # Progress log
 
+## 2026-12-01: `strata-python>=0.3.0` eval helpers, `vec_nodes` export, and harness `SpawnSubagent` wiring
+
+- Upgraded `strata-agent` to `strata-python>=0.3.0` (`clients.models.put_eval_dataset` / `put_eval_spec` / `put_eval_outputs`) and included `"nodes"` (`complexity.segment_count`) in `vectorise/eval_export.py` so `vec_nodes` populates in `strata-models` reports.
+- Wired `builtins.make_spawn_subagent_tool` (`max_depth=1`, read-only domain child tools so subagents can inspect scenes/residuals without mutating the parent's transactional scene) into `vectorise/agent_harness.py` and `worker.py`.
+
 ## 2026-12-01: Live 6-fixture Haiku trial + `strata-models` eval export verification, and `fitter:bezier` (closing Problem #2)
 
 - Ran a live 6-fixture Haiku (`claude-haiku-5-5-api`) trial (`$0.01563` total) across the full starter corpus (`junction_cross` 0.9155 / 16 segs with rollback preserved, `near_parallel` 0.8981 / 13 segs, `hatch_patch` `budget_exhausted` 0.8915 / 105 segs, `circle_and_arc` 0.9612 / 18 segs, `dots_and_specks` 0.9263 / 16 segs, `nested_holes` 0.9924 / 16 segs) and verified `export_vectorise_eval` end-to-end against `strata-models`'s HTTP evals API (`vec_ink_f1 = 0.9996 [0.9989, 1.0000]`, `vec_ssim = 0.9634`, `vec_kb = 1.8385`, `failed = 0.00%`).

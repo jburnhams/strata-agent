@@ -44,13 +44,6 @@ class EvalExportSummary(ApiModel):
     recorded_outputs: int
 
 
-def _default_put(base_url: str) -> HttpPutFn:
-    def _put(path: str, body: dict[str, Any]) -> dict[str, Any]:
-        return sm.request("PUT", path, body, base_url=base_url)
-
-    return _put
-
-
 def export_vectorise_eval(
     s: Session,
     *,
@@ -107,15 +100,7 @@ def export_vectorise_eval(
         )
 
     url = base_url or str(settings.SETTINGS.get("models_url"))
-    do_put = put_fn or _default_put(url)
-
-    q_ds = urllib.parse.quote(ds_name, safe="")
-    q_exp = urllib.parse.quote(experiment_name, safe="")
-    do_put(
-        f"/api/evals/datasets/{q_ds}",
-        {"description": f"Exported from strata-agent ({len(ds_items)} vectorise items)", "items": ds_items},
-    )
-
+    description = f"Exported from strata-agent ({len(ds_items)} vectorise items)"
     spec_body: dict[str, Any] = {
         "question": f"Vectorisation comparison exported from strata-agent ({experiment_name})",
         "role": "vectorise",
@@ -124,7 +109,15 @@ def export_vectorise_eval(
         "decision": {"primary": "vec_ink_f1", "baseline": chosen_baseline, "min_effect": 0.01},
         "candidates": [{"name": label, "model": f"strata-agent:{label}"} for label in sorted_labels],
     }
-    do_put(f"/api/evals/{q_exp}/spec", spec_body)
+
+    if put_fn is not None:
+        q_ds = urllib.parse.quote(ds_name, safe="")
+        q_exp = urllib.parse.quote(experiment_name, safe="")
+        put_fn(f"/api/evals/datasets/{q_ds}", {"description": description, "items": ds_items})
+        put_fn(f"/api/evals/{q_exp}/spec", spec_body)
+    else:
+        sm.put_eval_dataset(ds_name, ds_items, description=description, base_url=url)
+        sm.put_eval_spec(experiment_name, spec_body, base_url=url)
 
     recorded_total = 0
     for label in sorted_labels:
@@ -134,20 +127,31 @@ def export_vectorise_eval(
             _svg_ref, svg_bytes = artifacts.read_bytes(s, c.svg_sha256, root=root)
             render_path = artifacts.artifact_path(s, c.render_sha256, root=root)
             svg_text = svg_bytes.decode("utf-8")
+            metrics_obj: dict[str, Any] = json.loads(c.metrics_json)
+            output: dict[str, Any] = {
+                "svg": svg_text,
+                "path": str(render_path),
+                "bytes": len(svg_bytes),
+                "metrics": metrics_obj,
+            }
+            complexity = metrics_obj.get("complexity")
+            if isinstance(complexity, dict):
+                seg_count: Any = complexity.get("segment_count")  # pyright: ignore[reportUnknownMemberType,reportUnknownVariableType]
+                if isinstance(seg_count, int):
+                    output["nodes"] = seg_count
             records.append(
                 {
                     "item_id": item.name,
-                    "output": {
-                        "svg": svg_text,
-                        "path": str(render_path),
-                        "bytes": len(svg_bytes),
-                        "metrics": json.loads(c.metrics_json),
-                    },
+                    "output": output,
                     "run_s": round(c.wall_ms / 1000.0, 4),
                 }
             )
-        q_cand = urllib.parse.quote(label, safe="")
-        do_put(f"/api/evals/{q_exp}/outputs/{q_cand}", {"records": records})
+        if put_fn is not None:
+            q_exp = urllib.parse.quote(experiment_name, safe="")
+            q_cand = urllib.parse.quote(label, safe="")
+            put_fn(f"/api/evals/{q_exp}/outputs/{q_cand}", {"records": records})
+        else:
+            sm.put_eval_outputs(experiment_name, label, records, base_url=url)
         recorded_total += len(records)
 
     return EvalExportSummary(
