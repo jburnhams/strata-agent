@@ -386,15 +386,30 @@ def test_split_region_harness_tool(db_session: Session, tmp_path: Path):
 
     from strataagent.tools import ToolContext
 
-    # Draw a '+' cross (splittable) and a separate small square (non-splittable).
+    # 1. Clean '+' cross is auto-split by Arm B; _init_session reconciles regions/proposals with the adopted split.
+    im_auto = Image.new("RGB", (96, 96), "white")
+    draw_auto = ImageDraw.Draw(im_auto)
+    draw_auto.rectangle((12, 44, 84, 52), fill="black")
+    draw_auto.rectangle((44, 12, 52, 84), fill="black")
+    buf_auto = io.BytesIO()
+    im_auto.save(buf_auto, format="PNG")
+    auto_item = sweep.import_raster_item(db_session, "auto_split_cross", buf_auto.getvalue(), root=tmp_path)
+    auto_row = db_session.get(agent_harness.VectorItem, auto_item.id)
+    assert auto_row is not None
+    auto_vs = agent_harness._init_session(db_session, auto_row, policy="clean", root=tmp_path)
+    assert {r.region_id for r in auto_vs.regions} == {c.id.removeprefix("c_") for c in auto_vs.current.components}
+    assert len(auto_vs.regions) == 2
+
+    # 2. A straight stroke crossing an open circle stays unsplit under Arm B (the circle arc isn't a single primitive),
+    # so the agent can call split_region on demand and roll it back cleanly.
     im = Image.new("RGB", (128, 128), "white")
     draw = ImageDraw.Draw(im)
-    draw.rectangle((16, 58, 96, 66), fill="black")
-    draw.rectangle((52, 22, 60, 102), fill="black")
-    draw.rectangle((106, 10, 118, 22), fill="black")
+    draw.rectangle((14, 60, 114, 66), fill="black")  # horizontal bar crossing a ring
+    draw.ellipse((36, 36, 92, 92), outline="black", width=5)
+    draw.rectangle((108, 10, 120, 22), fill="black")  # separate small non-splittable square
     buf = io.BytesIO()
     im.save(buf, format="PNG")
-    item = sweep.import_raster_item(db_session, "cross_and_box", buf.getvalue(), root=tmp_path)
+    item = sweep.import_raster_item(db_session, "bar_and_ring", buf.getvalue(), root=tmp_path)
     row = db_session.get(agent_harness.VectorItem, item.id)
     assert row is not None
     vs = agent_harness._init_session(db_session, row, policy="clean", root=tmp_path)
@@ -412,12 +427,20 @@ def test_split_region_harness_tool(db_session: Session, tmp_path: Path):
     assert not no_split.is_error
     assert json.loads(no_split.text)["split"] is False
 
-    # Splittable cross separates into 2 stroke sub-regions and increments scene_version.
+    # Splittable hooked cross separates into stroke sub-regions and increments scene_version.
     cross_reg = max(vs.regions, key=lambda r: r.pixel_count)
+    pre_split_ids = {r.region_id for r in vs.regions}
     did_split = tools.execute(ctx, "split_region", {"region_id": cross_reg.region_id, "expected_version": 1})
     assert not did_split.is_error
     payload = json.loads(did_split.text)
     assert payload["split"] is True
     assert payload["scene_version"] == 2
-    assert len(payload["sub_regions"]) == 2
+    assert len(payload["sub_regions"]) >= 2
     assert "diff_artifact" in payload
+    assert cross_reg.region_id not in vs.proposals
+
+    # Rolling back to version 1 restores both the scene AND the pre-split regions/proposals catalog!
+    rb = tools.execute(ctx, "rollback", {"version": 1})
+    assert not rb.is_error
+    assert {r.region_id for r in vs.regions} == pre_split_ids
+    assert cross_reg.region_id in vs.proposals

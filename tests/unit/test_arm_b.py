@@ -1,9 +1,11 @@
 """Unit tests for M3b: SceneGraph, geometric fitters, selective residual classifier, and Arm B controller."""
 
 import io
+import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 from sqlalchemy.orm import Session
 
@@ -227,9 +229,18 @@ def test_split_region_strokes_and_potrace_fallback():
     bar_reg = fitters.extract_regions(bar, min_pixels=4)[0]
     assert len(fitters.split_region_strokes(bar_reg)) == 1
 
-    # propose_candidates offers potrace fallback whenever potrace is installed on PATH.
+    # propose_candidates always offers vtracer fallback.
     cands = fitters.propose_candidates(regions[0])
     provs = {c.component.provenance for c in cands}
     assert "fallback:vtracer" in provs
-    if backends.PotraceAdapter().available():
-        assert "fallback:potrace" in provs
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="potrace is a POSIX system package")
+def test_potrace_fallback_on_posix():
+    cross = np.zeros((96, 96), dtype=np.bool_)
+    cross[44:52, 12:84] = True
+    cross[12:84, 44:52] = True
+    regions = fitters.extract_regions(cross, min_pixels=4)
+    assert backends.PotraceAdapter().available()
+    cands = fitters.propose_candidates(regions[0])
+    assert any(c.component.provenance == "fallback:potrace" for c in cands)
