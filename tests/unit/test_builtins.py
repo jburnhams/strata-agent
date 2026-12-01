@@ -581,3 +581,72 @@ def test_budget_exhausted_is_distinct_terminal_status(db_session: Session):
     outcome = json.loads(final.outcome_json)
     assert outcome["error"] == "budget_exhausted"
     assert outcome["digest"]["high_friction"] is True
+
+
+def test_final_turn_retrospect_preserves_completion_turn(db_session: Session):
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            template_name="retrospect_final_turn",
+            initial_user_message="go",
+            budgets=engine.RunBudgets(max_turns=1),
+        ),
+    )
+    tools = ToolGroup([*builtins.keel_builtin_tools(), make_complete_tool()])
+    advertised_per_turn: list[list[str]] = []
+
+    class _SchemaCapturingLlm(llm.LlmClient):
+        def __init__(self, responses: list[llm.LlmResponse]) -> None:
+            self._responses = list(responses)
+
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            advertised_per_turn.append(sorted(t["function"]["name"] for t in req.tools))
+            return self._responses.pop(0)
+
+    client = _SchemaCapturingLlm(
+        [
+            # Turn 1: hits max_turns=1.
+            llm.LlmResponse(
+                tool_calls=[llm.LlmToolCall(id="tc1", name="Read", arguments={"ref": f"artifact://{'0' * 64}"})]
+            ),
+            # Turn 2 (budget-steered final turn): calls Retrospect + Complete together; Retrospect succeeds,
+            # Complete hits terminal_not_exclusive, and engine reserves one completion-only turn.
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="tc2",
+                        name="Retrospect",
+                        arguments={
+                            "category": "procedure",
+                            "subject_kind": "tool",
+                            "subject_name": "detect_hatching",
+                            "observation": "Running detect_hatching before proposing avoids wasted turns.",
+                            "implication": "Always run detect_hatching first on dense parallel strokes.",
+                            "evidence": "Single run on hatch_patch",
+                            "confidence": "observed_once",
+                        },
+                    ),
+                    llm.LlmToolCall(id="tc3", name="Complete", arguments={"status": "done", "summary": "Too early"}),
+                ]
+            ),
+            # Turn 3 (completion-only follow-up): only Complete is advertised; model completes cleanly.
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="tc4",
+                        name="Complete",
+                        arguments={"status": "done", "summary": "Finished cleanly after retrospect."},
+                    )
+                ]
+            ),
+        ]
+    )
+
+    final = engine.drive_run(db_session, run.id, llm_client=client, tools=tools)
+    assert final.status == "done"
+    assert final.outcome_json is not None
+    outcome = json.loads(final.outcome_json)
+    assert outcome["summary"] == "Finished cleanly after retrospect."
+    assert outcome["digest"]["learnings_captured"] == 1
+    assert advertised_per_turn[1] == ["Complete", "ReportProblem", "Retrospect"]
+    assert advertised_per_turn[2] == ["Complete"]

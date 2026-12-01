@@ -82,7 +82,7 @@ def advance_pipeline(
     pr = s.get(PipelineRun, pipeline_run_id)
     if pr is None:
         raise KeyError(f"There is no pipeline run {pipeline_run_id}.")
-    if pr.status in ("done", "failed", "blocked"):
+    if pr.status in engine.TERMINAL_STATUSES:
         return pr
 
     pstate: dict[str, Any] = json.loads(pr.state_json)

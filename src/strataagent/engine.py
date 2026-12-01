@@ -524,6 +524,8 @@ def _apply_response(
     # IoU 0.16, reported as done). The other calls run; the ending call is refused and the model ends next turn.
     finish_only = tools.finish_only_names()
     not_exclusive = len(resp.tool_calls) > 1 and any(tc.name in finish_only for tc in resp.tool_calls)
+    allow_bookkeeping = not bool(state.get("final_turn_bookkeeping_done"))
+    bookkeeping_recorded = False
     for tc in resp.tool_calls:
         _emit(s, run, state, "tool_call", {"id": tc.id, "name": tc.name, "arguments": tc.arguments})
         if not_exclusive and tc.name in finish_only:
@@ -535,7 +537,15 @@ def _apply_response(
                 is_error=True,
             )
         else:
-            res = tools.execute(ctx, tc.name, tc.arguments, endings_only=endings_only)
+            res = tools.execute(
+                ctx,
+                tc.name,
+                tc.arguments,
+                endings_only=endings_only,
+                allow_final_turn_bookkeeping=allow_bookkeeping,
+            )
+        if not res.is_error and tools.is_final_turn_bookkeeping(tc.name):
+            bookkeeping_recorded = True
         if res.is_error and tools.is_read_only(tc.name):
             unread.append({"tool": tc.name, "args": tc.arguments, "reason": res.text[:240]})
         all_images = [*res.image_refs, *res.pinned_image_refs]
@@ -588,9 +598,28 @@ def _apply_response(
         )
 
     if state.get("final_turn_steered") and run.status not in TERMINAL_STATUSES:
-        _finish_run(
-            s, run, state, status="budget_exhausted", outcome={"error": "budget_exhausted"}, reason="budget_exhausted"
-        )
+        if bookkeeping_recorded and allow_bookkeeping and tools.ending_names():
+            # Final-turn bookkeeping (e.g. Retrospect / ReportProblem) succeeded: reserve one completion-only turn
+            # so the model can still submit its ending summary/status without conflicting with terminal_not_exclusive.
+            state["final_turn_bookkeeping_done"] = True
+            state["final_turn_awaiting_ending"] = True
+            state["messages"].append(
+                {
+                    "role": "user",
+                    "content": (
+                        f"Bookkeeping recorded. Call one of {', '.join(sorted(tools.ending_names()))} now to finish."
+                    ),
+                }
+            )
+        else:
+            _finish_run(
+                s,
+                run,
+                state,
+                status="budget_exhausted",
+                outcome={"error": "budget_exhausted"},
+                reason="budget_exhausted",
+            )
 
 
 def _handle_overflow(
@@ -670,7 +699,10 @@ def step_run(
 
     exhausted = _budget_reason(run, spec.budgets)
     if exhausted is not None:
-        if not state.get("final_turn_steered") and tools.ending_names():
+        if state.get("final_turn_awaiting_ending") and tools.ending_names():
+            state["final_turn_awaiting_ending"] = False
+            endings_only = True
+        elif not state.get("final_turn_steered") and tools.ending_names():
             state["final_turn_steered"] = True
             endings_only = True
             state["messages"].append(
@@ -702,7 +734,10 @@ def step_run(
             priority=spec.priority,
             system=spec.system_prompt,
             messages=_materialise_messages(s, state["messages"], artifact_root=artifact_root),
-            tools=tools.advertised_schemas(endings_only=endings_only),
+            tools=tools.advertised_schemas(
+                endings_only=endings_only,
+                allow_final_turn_bookkeeping=not bool(state.get("final_turn_bookkeeping_done")),
+            ),
             max_tokens=spec.max_tokens,
             run_id=run.id,
         )
