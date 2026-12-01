@@ -1,6 +1,7 @@
 """Connected-component region proposals and competing geometric fitters (§11-12 of research spec)."""
 
 import io
+import math
 import xml.etree.ElementTree as ET
 from collections import deque
 from dataclasses import dataclass
@@ -296,31 +297,52 @@ def _fit_rect(region: RegionMask, comp_id: str, z_order: int) -> RegionCandidate
     return candidates[0]
 
 
-def _fit_fallback_contour(region: RegionMask, comp_id: str, z_order: int, *, pad: int = 4) -> RegionCandidate:
-    """Local contour fallback using `vtracer` on the isolated region mask."""
-    rx, ry, rw, rh = region.bbox
+def _extract_svg_paths(svg: str) -> list[dict[str, Any]]:
+    """Extract `<path>` elements from a validated SVG while preserving inherited `<g>` transforms and fills."""
+    root = ET.fromstring(svg)  # noqa: S314 - already validated by svg_guard
+    paths: list[dict[str, Any]] = []
+
+    def _walk(el: ET.Element, inherited_tx: str | None, inherited_fill: str | None) -> None:
+        tag = el.tag.rsplit("}", 1)[-1].lower()
+        own_tx = (el.attrib.get("transform") or "").strip() or None
+        tx = f"{inherited_tx} {own_tx}" if inherited_tx and own_tx else (own_tx or inherited_tx)
+        own_fill = (el.attrib.get("fill") or "").strip() or None
+        fill = own_fill or inherited_fill
+        if tag == "path":
+            d = el.attrib.get("d", "").strip()
+            if d:
+                paths.append({"d": d, "fill": fill or "#111111", "transform": tx})
+        for child in el:
+            _walk(child, tx, fill)
+
+    _walk(root, None, None)
+    return paths
+
+
+def _padded_region_png(region: RegionMask, *, pad: int) -> bytes:
+    _rx, _ry, rw, rh = region.bbox
     cw, ch = rw + 2 * pad, rh + 2 * pad
     arr = np.full((ch, cw, 3), 255, dtype=np.uint8)
     arr[pad : pad + rh, pad : pad + rw][region.local_mask] = (17, 17, 17)
     buf = io.BytesIO()
     Image.fromarray(arr, mode="RGB").save(buf, format="PNG")
-    svg = vtracer.convert_raw_image_to_svg(
-        buf.getvalue(), img_format="png", colormode="binary", mode="spline", filter_speckle=1
-    )
+    return buf.getvalue()
+
+
+def _fallback_candidate_from_svg(
+    region: RegionMask,
+    comp_id: str,
+    z_order: int,
+    svg: str,
+    *,
+    provenance: str,
+    pad: int,
+) -> RegionCandidate | None:
     comp_stats = validate_and_measure_svg(svg)
-    root = ET.fromstring(svg)  # noqa: S314 - already validated by svg_guard
-    paths: list[dict[str, Any]] = []
-    for el in root.iter():
-        if el.tag.rsplit("}", 1)[-1].lower() == "path":
-            d = el.attrib.get("d", "").strip()
-            if d:
-                paths.append(
-                    {
-                        "d": d,
-                        "fill": el.attrib.get("fill", "#111111"),
-                        "transform": el.attrib.get("transform"),
-                    }
-                )
+    paths = _extract_svg_paths(svg)
+    if not paths:
+        return None
+    rx, ry, _rw, _rh = region.bbox
     comp = SceneComponent(
         id=comp_id,
         z_order=z_order,
@@ -335,23 +357,272 @@ def _fit_fallback_contour(region: RegionMask, comp_id: str, z_order: int, *, pad
         fill="#111111",
         stroke=None,
         stroke_width=0.0,
-        provenance="fallback:vtracer",
+        provenance=provenance,
     )
     iou = _score_component_local(comp, region, pad=pad)
     return RegionCandidate(component=comp, local_iou=iou, param_count=component_param_count(comp))
 
 
+def _fit_fallback_contour(region: RegionMask, comp_id: str, z_order: int, *, pad: int = 4) -> RegionCandidate:
+    """Local contour fallback using `vtracer` on the isolated region mask."""
+    png_bytes = _padded_region_png(region, pad=pad)
+    svg = vtracer.convert_raw_image_to_svg(
+        png_bytes, img_format="png", colormode="binary", mode="spline", filter_speckle=1
+    )
+    cand = _fallback_candidate_from_svg(region, comp_id, z_order, svg, provenance="fallback:vtracer", pad=pad)
+    if cand is not None:
+        return cand
+    rx, ry, _rw, _rh = region.bbox
+    empty = SceneComponent(
+        id=comp_id,
+        z_order=z_order,
+        kind="fallback_svg",
+        bbox=region.bbox,
+        params={"offset_x": float(rx - pad), "offset_y": float(ry - pad), "paths": [], "segment_count": 0},
+        fill="#111111",
+        stroke=None,
+        stroke_width=0.0,
+        provenance="fallback:vtracer",
+    )
+    return RegionCandidate(component=empty, local_iou=0.0, param_count=component_param_count(empty))
+
+
+def _fit_potrace_contour(region: RegionMask, comp_id: str, z_order: int, *, pad: int = 4) -> RegionCandidate | None:
+    """Local contour fallback using `potrace` when available on PATH (sharper & more compact than vtracer)."""
+    from strataagent.vectorise.backends import PotraceAdapter
+
+    adapter = PotraceAdapter()
+    if not adapter.available():
+        return None
+    png_bytes = _padded_region_png(region, pad=pad)
+    try:
+        svg = adapter.trace(png_bytes, {"turdsize": 1, "alphamax": 1.0, "opttolerance": 0.15})
+    except Exception:
+        return None
+    return _fallback_candidate_from_svg(region, comp_id, z_order, svg, provenance="fallback:potrace", pad=pad)
+
+
 def propose_candidates(region: RegionMask, *, z_order: int = 0) -> list[RegionCandidate]:
-    """Generate competing geometric and fallback contour candidates for one ink region."""
+    """Generate competing geometric and fallback contour candidates (Potrace + VTracer) for one ink region."""
     comp_id = f"c_{region.region_id}"
     out: list[RegionCandidate] = []
     for fitter in (_fit_line, _fit_circle, _fit_rect):
         cand = fitter(region, comp_id, z_order)
         if cand is not None:
             out.append(cand)
+    potrace_cand = _fit_potrace_contour(region, comp_id, z_order)
+    if potrace_cand is not None:
+        out.append(potrace_cand)
     out.append(_fit_fallback_contour(region, comp_id, z_order))
     out.sort(key=lambda c: (-c.local_iou, c.param_count))
     return out
+
+
+def _pad_u8(mask: NDArray[np.bool_]) -> NDArray[np.uint8]:
+    h, w = mask.shape
+    padded = np.zeros((h + 2, w + 2), dtype=np.uint8)
+    padded[1:-1, 1:-1] = mask.astype(np.uint8)
+    return padded
+
+
+def skeletonize(mask: NDArray[np.bool_], *, max_iters: int = 64) -> NDArray[np.bool_]:
+    """Pure-NumPy Zhang-Suen binary thinning returning a 1-pixel-wide skeleton of `mask`."""
+    img = _pad_u8(mask)
+    for _ in range(max_iters):
+        changed = False
+        for step in (0, 1):
+            p2 = img[0:-2, 1:-1]
+            p3 = img[0:-2, 2:]
+            p4 = img[1:-1, 2:]
+            p5 = img[2:, 2:]
+            p6 = img[2:, 1:-1]
+            p7 = img[2:, 0:-2]
+            p8 = img[1:-1, 0:-2]
+            p9 = img[0:-2, 0:-2]
+
+            neighbors = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9
+            transitions = (
+                ((p2 == 0) & (p3 == 1)).astype(np.uint8)
+                + ((p3 == 0) & (p4 == 1)).astype(np.uint8)
+                + ((p4 == 0) & (p5 == 1)).astype(np.uint8)
+                + ((p5 == 0) & (p6 == 1)).astype(np.uint8)
+                + ((p6 == 0) & (p7 == 1)).astype(np.uint8)
+                + ((p7 == 0) & (p8 == 1)).astype(np.uint8)
+                + ((p8 == 0) & (p9 == 1)).astype(np.uint8)
+                + ((p9 == 0) & (p2 == 1)).astype(np.uint8)
+            )
+            cond_m = (
+                (p2 * p4 * p6 == 0) & (p4 * p6 * p8 == 0) if step == 0 else (p2 * p4 * p8 == 0) & (p2 * p6 * p8 == 0)
+            )
+            remove = (img[1:-1, 1:-1] == 1) & (neighbors >= 2) & (neighbors <= 6) & (transitions == 1) & cond_m
+            if bool(remove.any()):
+                img[1:-1, 1:-1][remove] = 0
+                changed = True
+        if not changed:
+            break
+    return img[1:-1, 1:-1].astype(np.bool_)
+
+
+def _dilate_square(mask: NDArray[np.bool_], radius: int) -> NDArray[np.bool_]:
+    h, w = mask.shape
+    out = mask.copy()
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            if dy == 0 and dx == 0:
+                continue
+            y0_s = max(0, -dy)
+            y1_s = min(h, h - dy)
+            x0_s = max(0, -dx)
+            x1_s = min(w, w - dx)
+            out[y0_s + dy : y1_s + dy, x0_s + dx : x1_s + dx] |= mask[y0_s:y1_s, x0_s:x1_s]
+    return out
+
+
+def _branch_direction(xs: NDArray[np.float64], ys: NDArray[np.float64]) -> tuple[float, float]:
+    """Principal unit direction vector `(dx, dy)` of a 2D point cloud via closed-form 2x2 covariance eigensystem."""
+    if len(xs) < 2:
+        return (1.0, 0.0)
+    dx = xs - float(xs.mean())
+    dy = ys - float(ys.mean())
+    cxx = float((dx * dx).mean())
+    cyy = float((dy * dy).mean())
+    cxy = float((dx * dy).mean())
+    angle = 0.5 * math.atan2(2.0 * cxy, cxx - cyy)
+    return (math.cos(angle), math.sin(angle))
+
+
+def split_region_strokes(region: RegionMask, *, min_branch_pixels: int = 6) -> list[RegionMask]:
+    """Split a connected-component region at skeleton junctions into separate stroke sub-regions.
+
+    Opposite collinear branches meeting at a junction (e.g. the two crossing bars of a `+` or `X`) are merged
+    into a single continuous stroke so geometric fitters can recover clean crossing lines instead of half-arms."""
+    h, w = region.local_mask.shape
+    if h < 8 or w < 8 or region.pixel_count < 24:
+        return [region]
+
+    skel = skeletonize(region.local_mask)
+    padded = _pad_u8(skel)
+    nbrs = (
+        padded[0:-2, 0:-2]
+        + padded[0:-2, 1:-1]
+        + padded[0:-2, 2:]
+        + padded[1:-1, 0:-2]
+        + padded[1:-1, 2:]
+        + padded[2:, 0:-2]
+        + padded[2:, 1:-1]
+        + padded[2:, 2:]
+    )
+    junctions = skel & (nbrs >= 3)
+    if not bool(junctions.any()):
+        return [region]
+
+    mean_w = estimate_mean_width(region.local_mask)
+    cut_radius = max(2, min(8, round(mean_w * 0.65)))
+    cut_mask = _dilate_square(junctions, cut_radius)
+    branches_mask = skel & ~cut_mask
+    raw_branches = extract_regions(branches_mask, min_pixels=3)
+    if len(raw_branches) < 2:
+        return [region]
+
+    # Collect skeleton coordinates in local region coordinates for each branch.
+    branch_points: list[tuple[NDArray[np.intp], NDArray[np.intp]]] = []
+    dirs: list[tuple[float, float]] = []
+    centroids: list[tuple[float, float]] = []
+    for b in raw_branches:
+        bx, by, _bw, _bh = b.bbox
+        ys_local, xs_local = np.nonzero(b.local_mask)
+        xs = xs_local + bx
+        ys = ys_local + by
+        branch_points.append((xs, ys))
+        xs_f = xs.astype(np.float64)
+        ys_f = ys.astype(np.float64)
+        dirs.append(_branch_direction(xs_f, ys_f))
+        centroids.append((float(xs_f.mean()), float(ys_f.mean())))
+
+    # Merge pairs of opposite collinear branches across a junction so crossing bars stay whole.
+    j_ys, j_xs = np.nonzero(junctions)
+    jx_c, jy_c = float(j_xs.mean()), float(j_ys.mean())
+    parent = list(range(len(raw_branches)))
+
+    def _find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i in range(len(raw_branches)):
+        dix, diy = dirs[i]
+        cix, ciy = centroids[i]
+        for j in range(i + 1, len(raw_branches)):
+            djx, djy = dirs[j]
+            if abs(dix * djx + diy * djy) < 0.90:
+                continue
+            cjx, cjy = centroids[j]
+            del_x, del_y = cjx - cix, cjy - ciy
+            dist = math.hypot(del_x, del_y)
+            if dist < 2.0:
+                continue
+            ux, uy = del_x / dist, del_y / dist
+            if abs(ux * dix + uy * diy) < 0.88 or abs(ux * djx + uy * djy) < 0.88:
+                continue
+            vx, vy = jx_c - cix, jy_c - ciy
+            proj = vx * ux + vy * uy
+            perp = math.hypot(vx - proj * ux, vy - proj * uy)
+            if perp <= max(3.0, mean_w * 1.2):
+                ri, rj = _find(i), _find(j)
+                if ri != rj:
+                    parent[rj] = ri
+
+    groups: dict[int, list[tuple[NDArray[np.intp], NDArray[np.intp]]]] = {}
+    for idx, pts in enumerate(branch_points):
+        groups.setdefault(_find(idx), []).append(pts)
+    if len(groups) < 2:
+        return [region]
+
+    # Assign every foreground pixel of `region.local_mask` to its nearest stroke group via multi-source BFS (O(H*W)).
+    labels = np.full((h, w), -1, dtype=np.int32)
+    q: deque[tuple[int, int, int]] = deque()
+    for g_idx, pts_list in enumerate(groups.values()):
+        for xs, ys in pts_list:
+            for xi_np, yi_np in zip(xs.tolist(), ys.tolist(), strict=True):
+                xi, yi = int(xi_np), int(yi_np)
+                if labels[yi, xi] == -1:
+                    labels[yi, xi] = g_idx
+                    q.append((yi, xi, g_idx))
+
+    while q:
+        cy, cx, lbl = q.popleft()
+        for dy in (-1, 0, 1):
+            ny = cy + dy
+            if ny < 0 or ny >= h:
+                continue
+            for dx in (-1, 0, 1):
+                if dy == 0 and dx == 0:
+                    continue
+                nx = cx + dx
+                if 0 <= nx < w and bool(region.local_mask[ny, nx]) and labels[ny, nx] == -1:
+                    labels[ny, nx] = lbl
+                    q.append((ny, nx, lbl))
+
+    rx, ry, _rw, _rh = region.bbox
+    sub_regions: list[RegionMask] = []
+    for g_idx in range(len(groups)):
+        sub_mask = labels == g_idx
+        px = int(sub_mask.sum())
+        if px < min_branch_pixels:
+            continue
+        ys, xs = np.nonzero(sub_mask)
+        x0, x1 = int(xs.min()), int(xs.max())
+        y0, y1 = int(ys.min()), int(ys.max())
+        sub_regions.append(
+            RegionMask(
+                region_id=f"{region.region_id}_s{len(sub_regions) + 1:02d}",
+                bbox=(rx + x0, ry + y0, x1 - x0 + 1, y1 - y0 + 1),
+                pixel_count=px,
+                local_mask=sub_mask[y0 : y1 + 1, x0 : x1 + 1].copy(),
+            )
+        )
+    return sub_regions if len(sub_regions) >= 2 else [region]
 
 
 def estimate_mean_width(mask: NDArray[np.bool_]) -> float:

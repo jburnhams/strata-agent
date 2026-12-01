@@ -1,9 +1,11 @@
 """Unit tests for M3b: SceneGraph, geometric fitters, selective residual classifier, and Arm B controller."""
 
 import io
+import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 from sqlalchemy.orm import Session
 
@@ -203,3 +205,42 @@ def test_arm_b_beats_or_matches_fixtures_and_runs_in_sweep(db_session: Session, 
     assert len(detail.candidates) == 6
     assert any(c.backend == "arm_b" for c in detail.candidates)
     assert any(c.pareto for c in detail.candidates)
+
+
+def test_split_region_strokes_and_potrace_fallback():
+    # A '+' cross is one connected component; split_region_strokes separates it into 2 crossing strokes.
+    cross = np.zeros((96, 96), dtype=np.bool_)
+    cross[44:52, 12:84] = True  # horizontal bar
+    cross[12:84, 44:52] = True  # vertical bar
+    regions = fitters.extract_regions(cross, min_pixels=4)
+    assert len(regions) == 1
+    subs = fitters.split_region_strokes(regions[0])
+    assert len(subs) == 2
+
+    # Arm B uses split_region_strokes automatically on a cross, recovering 2 clean line primitives instead of fallback!
+    res = arm_b.run_arm_b(_png_from_mask(cross), policy="clean")
+    assert res.primitive_count == 2
+    assert res.fallback_count == 0
+    assert res.metrics.foreground_iou > 0.85
+
+    # Single straight bar has no junctions -> split_region_strokes returns it unchanged.
+    bar = np.zeros((64, 64), dtype=np.bool_)
+    bar[28:34, 8:56] = True
+    bar_reg = fitters.extract_regions(bar, min_pixels=4)[0]
+    assert len(fitters.split_region_strokes(bar_reg)) == 1
+
+    # propose_candidates always offers vtracer fallback.
+    cands = fitters.propose_candidates(regions[0])
+    provs = {c.component.provenance for c in cands}
+    assert "fallback:vtracer" in provs
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="potrace is a POSIX system package")
+def test_potrace_fallback_on_posix():
+    cross = np.zeros((96, 96), dtype=np.bool_)
+    cross[44:52, 12:84] = True
+    cross[12:84, 44:52] = True
+    regions = fitters.extract_regions(cross, min_pixels=4)
+    assert backends.PotraceAdapter().available()
+    cands = fitters.propose_candidates(regions[0])
+    assert any(c.component.provenance == "fallback:potrace" for c in cands)
