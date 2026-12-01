@@ -1,5 +1,10 @@
 # Progress log
 
+## 2026-12-01: Live 6-fixture Haiku trial + `strata-models` eval export verification, and `fitter:bezier` (closing Problem #2)
+
+- Ran a live 6-fixture Haiku (`claude-haiku-5-5-api`) trial (`$0.01563` total) across the full starter corpus (`junction_cross` 0.9155 / 16 segs with rollback preserved, `near_parallel` 0.8981 / 13 segs, `hatch_patch` `budget_exhausted` 0.8915 / 105 segs, `circle_and_arc` 0.9612 / 18 segs, `dots_and_specks` 0.9263 / 16 segs, `nested_holes` 0.9924 / 16 segs) and verified `export_vectorise_eval` end-to-end against `strata-models`'s HTTP evals API (`vec_ink_f1 = 0.9996 [0.9989, 1.0000]`, `vec_ssim = 0.9634`, `vec_kb = 1.8385`, `failed = 0.00%`).
+- Closed Problem #2 (`capability:propose_reconstructions` on curved strokes): added `"bezier"` `ComponentKind` in `scene.py` and least-squares skeleton-centerline `_fit_bezier` (`fitter:bezier`) in `fitters.py`. Under `arm_b` (`clean` policy), `near_parallel` now compiles to 4 pure `bezier` primitives (**IoU 0.828, 9 segments, 304 B gzip** vs. 13 segments / 695 B Potrace fallback) and `dots_and_specks` reaches 100% geometric primitives (curved stem recovered as `bezier`, 0 fallbacks).
+
 ## 2026-12-01: Live v4 memory-loop trial, `strata-models` HTTP eval bridge, and `SpawnSubagent` tool
 
 - Live v4 trial (`claude-haiku-5-5-api` + `gemini-3.5-flash-lite-api`, `$0.00821` total across 6 runs, 0 errors / 0 cache collapses) confirmed promoted learnings cut turns and cost by 33–39% on `junction_cross` and `hatch_patch` across both models, and Haiku autonomously filed Problem #2 (`capability:propose_reconstructions`: no curved Bézier stroke fitter on `near_parallel`) + a `Retrospect` learning in the same run.

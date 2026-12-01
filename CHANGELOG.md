@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-01
 
+**Cubic Bézier curved-stroke fitter (`fitter:bezier`, closing agent-reported Problem #2)**
+Asked for: close Problem #2 filed by Haiku on `near_parallel` (`propose_reconstructions` offered no curved stroke fitter).
+
+- `src/strataagent/vectorise/scene.py`: added `"bezier"` `ComponentKind`, `component_param_count` (`9` params), and `<path d="M ... C ...">` SVG compilation.
+- `src/strataagent/vectorise/fitters.py`: added pure-NumPy two-pass BFS `_longest_skeleton_path`, least-squares cubic Bézier fitter `_fit_bezier` (`fitter:bezier`) with pixel-center offset and stroke-width sweep, `"bezier"` translation in `_translate_component`, and wired `_fit_bezier` into `propose_candidates`. On `near_parallel` (`clean` policy), Arm B now recovers all 4 curved strokes as `bezier` primitives (**IoU 0.828, 9 segments, 304 B gzip** vs. 13 segments / 695 B Potrace fallback); on `dots_and_specks`, the curved stem is also recovered as `bezier` (100% geometric primitives, 0 fallbacks).
+- `tests/unit/test_arm_b.py`: unit test asserting `fitter:bezier` recovery on `near_parallel` and `dots_and_specks`, param counts, translation, and tiny-region guards.
+
 **Keel Core `SpawnSubagent` built-in tool and `strata-models` HTTP eval exporter**
 Asked for: bridge `strata-agent` vectorisation runs directly into `strata-models`'s evals framework (instead of duplicating eval machinery) and expose Keel subagent delegation to agents.
 

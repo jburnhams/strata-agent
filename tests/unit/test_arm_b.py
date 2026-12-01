@@ -298,3 +298,41 @@ def test_multi_junction_collinear_merge_and_hatch_detection():
     assert h_report is not None
     assert h_report.line_count >= 5
     assert min(h_report.angle_deg, 180.0 - h_report.angle_deg) <= 5.0
+
+
+def test_bezier_stroke_fitter_recovers_curved_strokes():
+    # near_parallel has 4 close curved strokes: Arm B recovers all 4 as cubic Bézier primitives (closing Problem #2).
+    np_fix = next(f for f in corpus.STARTER_FIXTURES if f.name == "near_parallel")
+    np_png = corpus.render_fixture_raster(np_fix)
+    np_res = arm_b.run_arm_b(np_png, policy="clean")
+    assert len(np_res.scene.components) == 4
+    assert all(c.kind == "bezier" for c in np_res.scene.components)
+    assert all(c.provenance == "fitter:bezier" for c in np_res.scene.components)
+    assert np_res.fallback_count == 0
+    assert np_res.metrics.foreground_iou >= 0.80
+    assert np_res.metrics.complexity.segment_count <= 10
+
+    # dots_and_specks curved stem is also recovered as bezier -> 100% geometric primitives, 0 fallbacks.
+    dots_fix = next(f for f in corpus.STARTER_FIXTURES if f.name == "dots_and_specks")
+    dots_png = corpus.render_fixture_raster(dots_fix)
+    dots_res = arm_b.run_arm_b(dots_png, policy="clean")
+    assert any(c.kind == "bezier" for c in dots_res.scene.components)
+    assert dots_res.fallback_count == 0
+    assert dots_res.metrics.foreground_iou >= 0.80
+
+    # SceneGraph param count + SVG compilation + translation for bezier components.
+    bz = np_res.scene.components[0]
+    assert scene.component_param_count(bz) == 9
+    shifted = fitters._translate_component(bz, 5.0, -3.0)
+    assert shifted.params["x0"] == pytest.approx(float(bz.params["x0"]) + 5.0)
+    assert shifted.params["y3"] == pytest.approx(float(bz.params["y3"]) - 3.0)
+
+    # Edge cases: tiny skeleton / tiny region return empty / None.
+    assert fitters._longest_skeleton_path(np.zeros((8, 8), dtype=np.bool_)) == []
+    tiny = fitters.RegionMask(
+        region_id="tiny",
+        bbox=(0, 0, 4, 4),
+        pixel_count=4,
+        local_mask=np.ones((4, 4), dtype=np.bool_),
+    )
+    assert fitters._fit_bezier(tiny, "c_tiny", 0) is None
