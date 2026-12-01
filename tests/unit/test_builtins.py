@@ -776,3 +776,67 @@ def test_promoted_learning_injection_and_digest_calibration(db_session: Session)
     d2 = engine.compute_run_digest(db_session, run.id)
     assert d2.rollbacks == 2
     assert d2.high_friction is True
+
+
+def test_spawn_subagent_isolated_fork_and_depth_guard(db_session: Session):
+    child_llm = _RecordingLlm(
+        [
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(id="c1", name="Complete", arguments={"status": "done", "summary": "Isolated ok."})
+                ]
+            ),
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(id="c2", name="Complete", arguments={"status": "done", "summary": "Forked ok."})
+                ]
+            ),
+        ]
+    )
+    parent = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            template_name="parent",
+            system_prompt="Parent sys.",
+            initial_user_message="start",
+            priority="normal",
+            budgets=engine.RunBudgets(max_turns=2),
+        ),
+    )
+    spawn_tool = builtins.make_spawn_subagent_tool(llm_client=child_llm, max_depth=1, default_max_turns=6)
+    group = ToolGroup([spawn_tool])
+    ctx = ToolContext(session=db_session, run_id=parent.id)
+
+    # Validation guards.
+    assert group.execute(ctx, "SpawnSubagent", {"task": ""}).is_error
+    assert group.execute(ctx, "SpawnSubagent", {"task": "work", "mode": "bad"}).is_error
+    assert group.execute(ctx, "SpawnSubagent", {"task": "work", "max_turns": "nope"}).is_error
+
+    # Isolated child runs synchronously (even though parent has priority="normal") and caps default turns to parent's 2.
+    r1 = group.execute(ctx, "SpawnSubagent", {"task": "check region r_001", "mode": "isolated"})
+    assert not r1.is_error
+    p1 = json.loads(r1.text)
+    assert p1["mode"] == "isolated"
+    assert p1["status"] == "done"
+    assert p1["outcome"]["summary"] == "Isolated ok."
+    child1 = db_session.get(models.AgentRun, p1["child_run_id"])
+    assert child1 is not None
+    assert child1.priority == "high"
+    assert engine.RunSpec.model_validate_json(child1.spec_json).budgets.max_turns == 2
+
+    # Forked child inherits parent's conversation prefix.
+    r2 = group.execute(ctx, "SpawnSubagent", {"task": "verify corners", "mode": "fork"})
+    assert not r2.is_error
+    p2 = json.loads(r2.text)
+    assert p2["mode"] == "fork"
+    assert p2["status"] == "done"
+
+    # Depth guard rejects spawning from inside a child run when max_depth=1.
+    child_ctx = ToolContext(session=db_session, run_id=p1["child_run_id"])
+    r_deep = group.execute(child_ctx, "SpawnSubagent", {"task": "nested"})
+    assert r_deep.is_error
+    assert "depth limit" in r_deep.text
+
+    # RunDigest counts spawned subagents.
+    digest = engine.compute_run_digest(db_session, parent.id)
+    assert digest.subagents_spawned == 2

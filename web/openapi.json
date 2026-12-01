@@ -871,6 +871,11 @@
       "title": "Rollbacks",
       "type": "integer"
      },
+     "subagents_spawned": {
+      "default": 0,
+      "title": "Subagents Spawned",
+      "type": "integer"
+     },
      "tool_calls": {
       "default": 0,
       "title": "Tool Calls",
@@ -897,6 +902,7 @@
      "unread_count",
      "problems_reported",
      "learnings_captured",
+     "subagents_spawned",
      "max_tool_result_chars",
      "high_friction"
     ],

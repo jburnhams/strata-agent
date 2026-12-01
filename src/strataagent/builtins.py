@@ -8,14 +8,16 @@ Design references in `prompts/agent-design/`:
 
 import datetime
 import io
+import json
 import re
-from typing import Any, cast
+from collections.abc import Callable
+from typing import Any, Literal, cast
 
 from PIL import Image
 
-from strataagent import artifacts
+from strataagent import artifacts, llm
 from strataagent.models import AgentRun, LearningCandidate, ProblemReport
-from strataagent.tools import ToolContext, ToolResult, ToolSpec
+from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
 VALID_SUBJECT_KINDS = ("tool", "harness", "convention", "setup", "capability")
 VALID_PROBLEM_PRIORITIES = ("note", "impairment", "blocker")
@@ -572,6 +574,115 @@ def make_retrospect_tool() -> ToolSpec:
         handler=_handle,
         read_only=False,
         allow_on_final_turn=True,
+    )
+
+
+def make_spawn_subagent_tool(
+    *,
+    llm_client: llm.LlmClient,
+    tools_for_child: Callable[[AgentRun], ToolGroup] | None = None,
+    max_depth: int = 2,
+    default_max_turns: int = 6,
+) -> ToolSpec:
+    """Delegate a focused sub-task to a child `AgentRun` (`isolated` or prompt-cache-sharing `fork`)."""
+
+    def _run_depth(ctx: ToolContext, run_id: int) -> int:
+        depth = 0
+        cur_id: int = run_id
+        seen: set[int] = set()
+        while cur_id not in seen:
+            seen.add(cur_id)
+            row = ctx.session.get(AgentRun, cur_id)
+            if row is None or row.parent_run_id is None:
+                break
+            depth += 1
+            cur_id = row.parent_run_id
+        return depth
+
+    def _handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        from strataagent import engine
+
+        task = str(args.get("task") or "").strip()
+        mode_raw = str(args.get("mode") or "isolated").strip()
+        if not task:
+            return ToolResult(text="Error: task must be non-empty.", is_error=True)
+        if mode_raw not in ("isolated", "fork"):
+            return ToolResult(text=f"Error: mode must be 'isolated' or 'fork', got {mode_raw!r}.", is_error=True)
+        mode: Literal["isolated", "fork"] = "fork" if mode_raw == "fork" else "isolated"
+
+        depth = _run_depth(ctx, ctx.run_id)
+        if depth >= max_depth:
+            return ToolResult(
+                text=f"Error: subagent nesting depth limit ({max_depth}) reached; complete the task directly.",
+                is_error=True,
+            )
+
+        parent = ctx.session.get(AgentRun, ctx.run_id)
+        if parent is None:  # pragma: no cover - invariant
+            return ToolResult(text=f"Error: parent run #{ctx.run_id} not found.", is_error=True)
+        parent_spec = engine.RunSpec.model_validate_json(parent.spec_json)
+        req_turns = args.get("max_turns")
+        raw_turns = default_max_turns
+        if req_turns is not None:
+            try:
+                raw_turns = int(req_turns)
+            except (TypeError, ValueError):
+                return ToolResult(text=f"Error: max_turns must be an integer, got {req_turns!r}.", is_error=True)
+        child_turns = max(1, min(raw_turns, parent_spec.budgets.max_turns))
+
+        # Delegated children run synchronously (`priority="high"`) so their outcome is returned in this tool result
+        # even when the parent itself runs on the normal/low batch queue.
+        override = parent_spec.model_copy(
+            update={
+                "priority": "high",
+                "budgets": parent_spec.budgets.model_copy(update={"max_turns": child_turns}),
+            }
+        )
+        child = engine.spawn_subagent(ctx.session, ctx.run_id, task, mode=mode, spec_override=override)
+        child_tools = (
+            tools_for_child(child)
+            if tools_for_child is not None
+            else ToolGroup([*keel_builtin_tools(), make_complete_tool()])
+        )
+        finished = engine.drive_run(
+            ctx.session, child.id, llm_client=llm_client, tools=child_tools, artifact_root=ctx.artifact_root
+        )
+        outcome: dict[str, Any] | None = json.loads(finished.outcome_json) if finished.outcome_json else None
+        payload = {
+            "child_run_id": finished.id,
+            "mode": mode,
+            "status": finished.status,
+            "turns": finished.turns,
+            "cost_usd": round(finished.cost_usd, 6),
+            "outcome": outcome,
+        }
+        return ToolResult(text=json.dumps(payload, sort_keys=True))
+
+    return ToolSpec(
+        name="SpawnSubagent",
+        description=(
+            "Delegate a bounded sub-task to a child agent run. Use mode='isolated' for a fresh context, or "
+            "mode='fork' to inherit this run's conversation and cached prompt prefix."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "task": {"type": "string", "description": "Clear, self-contained task description for the subagent."},
+                "mode": {
+                    "type": "string",
+                    "enum": ["isolated", "fork"],
+                    "description": "Context mode: 'isolated' (clean slate) or 'fork' (inherits parent prefix).",
+                },
+                "max_turns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Optional turn budget for the child run (capped by parent budget).",
+                },
+            },
+            "required": ["task"],
+        },
+        handler=_handle,
+        read_only=False,
     )
 
 
