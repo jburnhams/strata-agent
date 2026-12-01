@@ -622,15 +622,21 @@ def make_spawn_subagent_tool(
             return ToolResult(text=f"Error: parent run #{ctx.run_id} not found.", is_error=True)
         parent_spec = engine.RunSpec.model_validate_json(parent.spec_json)
         req_turns = args.get("max_turns")
-        child_turns = default_max_turns
+        raw_turns = default_max_turns
         if req_turns is not None:
             try:
-                child_turns = max(1, min(int(req_turns), parent_spec.budgets.max_turns))
+                raw_turns = int(req_turns)
             except (TypeError, ValueError):
                 return ToolResult(text=f"Error: max_turns must be an integer, got {req_turns!r}.", is_error=True)
+        child_turns = max(1, min(raw_turns, parent_spec.budgets.max_turns))
 
+        # Delegated children run synchronously (`priority="high"`) so their outcome is returned in this tool result
+        # even when the parent itself runs on the normal/low batch queue.
         override = parent_spec.model_copy(
-            update={"budgets": parent_spec.budgets.model_copy(update={"max_turns": child_turns})}
+            update={
+                "priority": "high",
+                "budgets": parent_spec.budgets.model_copy(update={"max_turns": child_turns}),
+            }
         )
         child = engine.spawn_subagent(ctx.session, ctx.run_id, task, mode=mode, spec_override=override)
         child_tools = (

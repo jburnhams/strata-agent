@@ -599,3 +599,47 @@ def test_export_vectorise_eval_pushes_dataset_spec_and_outputs(db_session: Sessi
     assert out_rec["item_id"] == "junction_cross"
     assert out_rec["output"]["svg"].startswith("<svg")
     assert Path(out_rec["output"]["path"]).is_file()
+
+    # Real HTTP end-to-end path through `_default_put` (`strata_python.clients.models.request`) and CLI `export-eval`.
+    import http.server
+    import threading
+
+    http_calls: list[tuple[str, dict[str, Any]]] = []
+
+    class _EvalStub(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+        def do_PUT(self) -> None:
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
+            http_calls.append((self.path, body))
+            raw = json.dumps({"ok": True}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _EvalStub)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    base_url = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        real_summary = eval_export.export_vectorise_eval(
+            db_session,
+            experiment_name="vec-http",
+            policy="clean",
+            base_url=base_url,
+            root=tmp_path,
+        )
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    assert real_summary.recorded_outputs == 1
+    assert [p for p, _ in http_calls] == [
+        "/api/evals/datasets/vec-http",
+        "/api/evals/vec-http/spec",
+        "/api/evals/vec-http/outputs/arm_b",
+    ]

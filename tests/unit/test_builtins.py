@@ -795,9 +795,15 @@ def test_spawn_subagent_isolated_fork_and_depth_guard(db_session: Session):
     )
     parent = engine.create_run(
         db_session,
-        engine.RunSpec(template_name="parent", system_prompt="Parent sys.", initial_user_message="start"),
+        engine.RunSpec(
+            template_name="parent",
+            system_prompt="Parent sys.",
+            initial_user_message="start",
+            priority="normal",
+            budgets=engine.RunBudgets(max_turns=2),
+        ),
     )
-    spawn_tool = builtins.make_spawn_subagent_tool(llm_client=child_llm, max_depth=1)
+    spawn_tool = builtins.make_spawn_subagent_tool(llm_client=child_llm, max_depth=1, default_max_turns=6)
     group = ToolGroup([spawn_tool])
     ctx = ToolContext(session=db_session, run_id=parent.id)
 
@@ -806,13 +812,17 @@ def test_spawn_subagent_isolated_fork_and_depth_guard(db_session: Session):
     assert group.execute(ctx, "SpawnSubagent", {"task": "work", "mode": "bad"}).is_error
     assert group.execute(ctx, "SpawnSubagent", {"task": "work", "max_turns": "nope"}).is_error
 
-    # Isolated child runs and returns structured JSON summary.
-    r1 = group.execute(ctx, "SpawnSubagent", {"task": "check region r_001", "mode": "isolated", "max_turns": 3})
+    # Isolated child runs synchronously (even though parent has priority="normal") and caps default turns to parent's 2.
+    r1 = group.execute(ctx, "SpawnSubagent", {"task": "check region r_001", "mode": "isolated"})
     assert not r1.is_error
     p1 = json.loads(r1.text)
     assert p1["mode"] == "isolated"
     assert p1["status"] == "done"
     assert p1["outcome"]["summary"] == "Isolated ok."
+    child1 = db_session.get(models.AgentRun, p1["child_run_id"])
+    assert child1 is not None
+    assert child1.priority == "high"
+    assert engine.RunSpec.model_validate_json(child1.spec_json).budgets.max_turns == 2
 
     # Forked child inherits parent's conversation prefix.
     r2 = group.execute(ctx, "SpawnSubagent", {"task": "verify corners", "mode": "fork"})
