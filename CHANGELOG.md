@@ -4,6 +4,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-01
 
+**Keel Core `Retrospect` candidate-learning capture (`memory.md` §3b) and distinct `budget_exhausted` status**
+Asked for: next Keel Core milestone (`memory.md` §8 Build Order #3 + `agent-design/README.md` distinct `budget_exhausted` status).
+
+- `src/strataagent/models.py`, `src/strataagent/migrations/20261201_4bb6add43243_learning_candidates_table.py` **new**: added `learning_candidates` table for evidence-backed in-session learning proposals (accumulated for human review/promotion; never auto-injected into model context).
+- `src/strataagent/builtins.py`, `src/strataagent/tools.py`: added `make_retrospect_tool()` (`Retrospect`) to `keel_builtin_tools()`, added `ToolSpec.allow_on_final_turn` so `Retrospect` and `ReportProblem` remain callable alongside `Complete` during final-turn steer (`memory.md` §3b), and added `budget_exhausted` to `Complete` statuses.
+- `src/strataagent/engine.py`: added `"budget_exhausted"` to `TERMINAL_STATUSES`, emitted `status="budget_exhausted"` on budget exhaustion instead of conflating with `failed`, and tracked `learnings_captured` on `RunDigest`.
+- `src/strataagent/store.py`, `src/strataagent/server/app.py`, `src/strataagent/cli.py`, `web/openapi.json`, `web/src/api.generated.ts`, `web/src/api.ts`: added `GET /api/learnings`, `GET /api/learnings/page`, `PATCH /api/learnings/{id}`, `strata-agent learnings`, and `statusTone` mappings for `budget_exhausted`, `promoted`, and `rejected`.
+- `tests/unit/test_builtins.py`, `web/tests/unit/logic.test.ts`: unit tests for `Retrospect`, final-turn steer permissions, `budget_exhausted`, pagination, and tone mapping.
+
 **Hatch-field primitive fitter (`fitter:hatch_field`, closing agent-reported Problem #1)**
 Asked for: close Problem #1 filed by Haiku on `hatch_patch` (`propose_reconstructions` offered no hatch-field candidate).
 

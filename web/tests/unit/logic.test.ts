@@ -7,10 +7,13 @@ import { describeDisk, homeDisk, ofSize } from '../../src/screens/SystemScreen'
 describe('api helpers', () => {
   it('maps run statuses to Strata tones', () => {
     expect(statusTone('done')).toBe('success')
+    expect(statusTone('promoted')).toBe('success')
     expect(statusTone('failed')).toBe('danger')
     expect(statusTone('blocked')).toBe('danger')
+    expect(statusTone('rejected')).toBe('danger')
     expect(statusTone('waiting_llm')).toBe('warning')
     expect(statusTone('waiting_human')).toBe('warning')
+    expect(statusTone('budget_exhausted')).toBe('warning')
     expect(statusTone('queued')).toBe('neutral')
   })
 

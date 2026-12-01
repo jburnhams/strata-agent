@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel, Page
 
 from strataagent import engine, llm, settings
-from strataagent.models import AgentRun, AgentTemplate, Artifact, ProblemReport, RunEvent
+from strataagent.models import AgentRun, AgentTemplate, Artifact, LearningCandidate, ProblemReport, RunEvent
 
 MAX_NAME = 120
 MAX_DESCRIPTION = 500
@@ -227,9 +227,10 @@ def delete_run(s: Session, run_id: int) -> engine.RunSummary:
     if row is None:
         raise KeyError(f"There is no run {run_id}.")
     summary = engine.summarize_run(row)
-    # Content-addressed artifacts, problem reports, and child runs stay intact; only clear their FK back to the deleted run.
+    # Content-addressed artifacts, problem reports, learning candidates, and child runs stay intact; only clear FK.
     s.execute(update(Artifact).where(Artifact.produced_by_run_id == run_id).values(produced_by_run_id=None))
     s.execute(update(ProblemReport).where(ProblemReport.run_id == run_id).values(run_id=None))
+    s.execute(update(LearningCandidate).where(LearningCandidate.run_id == run_id).values(run_id=None))
     s.execute(update(AgentRun).where(AgentRun.parent_run_id == run_id).values(parent_run_id=None))
     s.execute(delete(RunEvent).where(RunEvent.run_id == run_id))
     s.delete(row)
@@ -329,6 +330,100 @@ def update_problem_status(s: Session, problem_id: int, status: ProblemStatus) ->
     row.status = status
     s.commit()
     return _problem_out(row)
+
+
+LearningStatus = Literal["candidate", "promoted", "rejected"]
+
+
+class LearningCandidateOut(ApiModel):
+    """One in-session candidate learning captured via `Retrospect` (`memory.md` §3b)."""
+
+    id: int
+    run_id: int | None = None
+    template_name: str
+    category: str
+    subject_kind: str
+    subject_name: str
+    observation: str
+    implication: str
+    evidence: str
+    confidence: str
+    status: str
+    created: datetime.datetime
+
+
+class LearningStatusUpdateIn(ApiModel):
+    """Promotion/rejection status update for a `LearningCandidate`."""
+
+    status: LearningStatus
+
+
+def _learning_out(row: LearningCandidate) -> LearningCandidateOut:
+    return LearningCandidateOut(
+        id=row.id,
+        run_id=row.run_id,
+        template_name=row.template_name,
+        category=row.category,
+        subject_kind=row.subject_kind,
+        subject_name=row.subject_name,
+        observation=row.observation,
+        implication=row.implication,
+        evidence=row.evidence,
+        confidence=row.confidence,
+        status=row.status,
+        created=_utc(row.created),
+    )
+
+
+def list_learnings(
+    s: Session,
+    *,
+    run_id: int | None = None,
+    category: str | None = None,
+    status: str | None = None,
+    after: int | None = None,
+    limit: int | None = None,
+) -> list[LearningCandidateOut]:
+    """Return candidate learnings newest first, optionally filtered and cursor-paginated."""
+    q = select(LearningCandidate).order_by(LearningCandidate.id.desc())
+    if run_id is not None:
+        q = q.where(LearningCandidate.run_id == run_id)
+    if category:
+        q = q.where(LearningCandidate.category == category)
+    if status:
+        q = q.where(LearningCandidate.status == status)
+    if after is not None:
+        q = q.where(LearningCandidate.id < after)
+    if limit is not None:
+        q = q.limit(limit)
+    return [_learning_out(r) for r in s.scalars(q).all()]
+
+
+def page_learnings(
+    s: Session,
+    *,
+    run_id: int | None = None,
+    category: str | None = None,
+    status: str | None = None,
+    after: int | None = None,
+    limit: int = 50,
+) -> Page[LearningCandidateOut]:
+    """Cursor-paged candidate learnings (`after=<last id>`), newest first."""
+    rows = list_learnings(s, run_id=run_id, category=category, status=status, after=after, limit=limit + 1)
+    has_more = len(rows) > limit
+    items = rows[:limit]
+    nxt = str(items[-1].id) if has_more and items else None
+    return Page(items=items, next=nxt, total=None)
+
+
+def update_learning_status(s: Session, learning_id: int, status: LearningStatus) -> LearningCandidateOut:
+    """Update a learning candidate's status (`candidate` | `promoted` | `rejected`), raising KeyError if unknown."""
+    row = s.get(LearningCandidate, learning_id)
+    if row is None:
+        raise KeyError(f"There is no learning candidate {learning_id}.")
+    row.status = status
+    s.commit()
+    return _learning_out(row)
 
 
 def counts(s: Session) -> tuple[int, int, int]:

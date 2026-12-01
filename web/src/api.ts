@@ -45,9 +45,17 @@ export const priorities: { value: Priority; label: string; detail: string }[] = 
 export type StatusTone = 'success' | 'warning' | 'danger' | 'neutral'
 
 export function statusTone(status: string): StatusTone {
-  if (status === 'done' || status === 'resolved') return 'success'
-  if (status === 'failed' || status === 'blocked' || status === 'blocker') return 'danger'
-  if (status === 'waiting_llm' || status === 'waiting_human' || status === 'impairment' || status === 'open') return 'warning'
+  if (status === 'done' || status === 'resolved' || status === 'promoted') return 'success'
+  if (status === 'failed' || status === 'blocked' || status === 'blocker' || status === 'rejected') return 'danger'
+  if (
+    status === 'waiting_llm' ||
+    status === 'waiting_human' ||
+    status === 'budget_exhausted' ||
+    status === 'impairment' ||
+    status === 'open'
+  ) {
+    return 'warning'
+  }
   return 'neutral'
 }
 

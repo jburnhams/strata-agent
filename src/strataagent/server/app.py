@@ -188,6 +188,36 @@ def create_app() -> FastAPI:
     ) -> store.ProblemReportOut:
         return store.update_problem_status(s, problem_id, b.status)
 
+    @app.get("/api/learnings")
+    def get_learnings(
+        s: DbSession,
+        run_id: int | None = None,
+        category: str | None = None,
+        status: str | None = None,
+        after: int | None = None,
+        limit: int | None = None,
+    ) -> list[store.LearningCandidateOut]:
+        return store.list_learnings(s, run_id=run_id, category=category, status=status, after=after, limit=limit)
+
+    @app.get("/api/learnings/page")
+    def get_learnings_page(
+        s: DbSession,
+        run_id: int | None = None,
+        category: str | None = None,
+        status: str | None = None,
+        after: int | None = None,
+        limit: int = 50,
+    ) -> Page[store.LearningCandidateOut]:
+        return store.page_learnings(s, run_id=run_id, category=category, status=status, after=after, limit=limit)
+
+    @app.patch("/api/learnings/{learning_id}")
+    def patch_learning(
+        learning_id: int,
+        b: store.LearningStatusUpdateIn,
+        s: DbSession,
+    ) -> store.LearningCandidateOut:
+        return store.update_learning_status(s, learning_id, b.status)
+
     web.add_web(app, STATIC, LANDING)  # last: its catch-all serves the web app at every other path
     return app
 

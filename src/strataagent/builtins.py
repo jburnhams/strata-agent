@@ -14,11 +14,13 @@ from typing import Any, cast
 from PIL import Image
 
 from strataagent import artifacts
-from strataagent.models import AgentRun, ProblemReport
+from strataagent.models import AgentRun, LearningCandidate, ProblemReport
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 VALID_SUBJECT_KINDS = ("tool", "harness", "convention", "setup", "capability")
 VALID_PROBLEM_PRIORITIES = ("note", "impairment", "blocker")
+VALID_LEARNING_CATEGORIES = ("repo_fact", "procedure", "failure_shield", "success_shield", "review_signal")
+VALID_LEARNING_CONFIDENCES = ("observed_once", "observed_repeatedly", "confirmed_by_human")
 
 
 def _is_text_media(media_type: str) -> bool:
@@ -453,14 +455,132 @@ def make_report_problem_tool() -> ToolSpec:
         },
         handler=_handle,
         read_only=False,
+        allow_on_final_turn=True,
+    )
+
+
+def make_retrospect_tool() -> ToolSpec:
+    """Keel built-in `Retrospect` (`memory.md` §3b): record one evidence-backed candidate learning before completing."""
+
+    def _handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        category = str(args.get("category") or "").strip()
+        subject_kind = str(args.get("subject_kind") or "").strip()
+        subject_name = str(args.get("subject_name") or "").strip()
+        observation = str(args.get("observation") or "").strip()
+        implication = str(args.get("implication") or "").strip()
+        evidence = str(args.get("evidence") or "").strip()
+        confidence = str(args.get("confidence") or "").strip()
+
+        if category not in VALID_LEARNING_CATEGORIES:
+            return ToolResult(
+                text=f"Error: category must be one of {list(VALID_LEARNING_CATEGORIES)}, got {category!r}.",
+                is_error=True,
+            )
+        if subject_kind not in VALID_SUBJECT_KINDS:
+            return ToolResult(
+                text=f"Error: subject_kind must be one of {list(VALID_SUBJECT_KINDS)}, got {subject_kind!r}.",
+                is_error=True,
+            )
+        if not subject_name:
+            return ToolResult(text="Error: subject_name must be non-empty.", is_error=True)
+        if not observation or not implication or not evidence:
+            return ToolResult(
+                text="Error: observation, implication, and evidence must all be non-empty.",
+                is_error=True,
+            )
+        if confidence not in VALID_LEARNING_CONFIDENCES:
+            return ToolResult(
+                text=f"Error: confidence must be one of {list(VALID_LEARNING_CONFIDENCES)}, got {confidence!r}.",
+                is_error=True,
+            )
+
+        run_row = ctx.session.get(AgentRun, ctx.run_id)
+        template_name = run_row.template_name if run_row is not None else "unknown"
+        row = LearningCandidate(
+            run_id=run_row.id if run_row is not None else None,
+            template_name=template_name,
+            category=category,
+            subject_kind=subject_kind,
+            subject_name=subject_name,
+            observation=observation,
+            implication=implication,
+            evidence=evidence,
+            confidence=confidence,
+            status="candidate",
+            created=datetime.datetime.now(datetime.UTC),
+        )
+        ctx.session.add(row)
+        ctx.session.commit()
+        return ToolResult(
+            text=(
+                f"Recorded learning candidate #{row.id} (category={category}, subject={subject_kind}:{subject_name}). "
+                "Candidates are reviewed before promotion; continue or call Complete."
+            )
+        )
+
+    return ToolSpec(
+        name="Retrospect",
+        description=(
+            "Record one evidence-backed candidate learning from this run before completing (`memory.md` §3b). "
+            "Candidates are proposals for future runs, not immediate memories — recording nothing is the normal outcome."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string",
+                    "enum": list(VALID_LEARNING_CATEGORIES),
+                    "description": "Kind of learning: repo_fact, procedure, failure_shield, success_shield, or review_signal.",
+                },
+                "subject_kind": {
+                    "type": "string",
+                    "enum": list(VALID_SUBJECT_KINDS),
+                    "description": "Category of the subject: tool, harness, convention, setup, or capability.",
+                },
+                "subject_name": {
+                    "type": "string",
+                    "description": "Specific tool, subsystem, or workload name.",
+                },
+                "observation": {
+                    "type": "string",
+                    "description": "What was observed in this run as fact (not what should be done about it).",
+                },
+                "implication": {
+                    "type": "string",
+                    "description": "What a future run should do differently. One implication per call.",
+                },
+                "evidence": {
+                    "type": "string",
+                    "description": "Exact tool call, measurement, or artifact ref confirming the observation.",
+                },
+                "confidence": {
+                    "type": "string",
+                    "enum": list(VALID_LEARNING_CONFIDENCES),
+                    "description": "Recurrence signal: observed_once, observed_repeatedly, or confirmed_by_human.",
+                },
+            },
+            "required": [
+                "category",
+                "subject_kind",
+                "subject_name",
+                "observation",
+                "implication",
+                "evidence",
+                "confidence",
+            ],
+        },
+        handler=_handle,
+        read_only=False,
+        allow_on_final_turn=True,
     )
 
 
 def keel_builtin_tools() -> list[ToolSpec]:
-    """The standard Keel Core built-in tool bundle (`Read`, `Grep`, `InspectImage`, `ReportProblem`)."""
+    """The standard Keel Core built-in tool bundle (`Read`, `Grep`, `InspectImage`, `ReportProblem`, `Retrospect`)."""
     return [
         make_read_tool(),
         make_grep_tool(),
         make_inspect_image_tool(),
         make_report_problem_tool(),
+        make_retrospect_tool(),
     ]
