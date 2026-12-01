@@ -724,11 +724,29 @@ def test_promoted_learning_injection_and_digest_calibration(db_session: Session)
         ),
     )
     frozen_spec = engine.RunSpec.model_validate_json(run.spec_json)
-    assert "Promoted Learnings" in frozen_spec.system_prompt
-    assert "Hatch fitter misses rounded corners." in frozen_spec.system_prompt
-    assert "Unreviewed candidate." not in frozen_spec.system_prompt
-    assert "Rejected candidate." not in frozen_spec.system_prompt
-    assert "Other template learning." not in frozen_spec.system_prompt
+    assert frozen_spec.system_prompt == "Base prompt."
+    effective_prompt = json.loads(run.state_json)["effective_system_prompt"]
+    assert "Promoted Learnings" in effective_prompt
+    assert "Hatch fitter misses rounded corners." in effective_prompt
+    assert "Unreviewed candidate." not in effective_prompt
+    assert "Rejected candidate." not in effective_prompt
+    assert "Other template learning." not in effective_prompt
+
+    # Isolated child refreshes learnings once without duplicating them; forked child keeps the exact parent snapshot.
+    isolated = engine.spawn_subagent(db_session, run.id, "subtask", mode="isolated")
+    iso_prompt = json.loads(isolated.state_json)["effective_system_prompt"]
+    assert iso_prompt.count("Promoted Learnings") == 1
+    assert iso_prompt.count("Hatch fitter misses rounded corners.") == 1
+
+    # Reject the promoted learning: forked child still inherits parent's cached snapshot; new isolated child drops it.
+    promoted_row = db_session.query(models.LearningCandidate).filter_by(status="promoted", template_name="arm_g").one()
+    store.update_learning_status(db_session, promoted_row.id, "rejected")
+
+    forked = engine.spawn_subagent(db_session, run.id, "forked subtask", mode="fork")
+    assert json.loads(forked.state_json)["effective_system_prompt"] == effective_prompt
+
+    isolated_after_reject = engine.spawn_subagent(db_session, run.id, "fresh subtask", mode="isolated")
+    assert json.loads(isolated_after_reject.state_json)["effective_system_prompt"] == "Base prompt."
 
     # Single exploratory rollback is not high_friction; two rollbacks is high_friction.
     db_session.add(

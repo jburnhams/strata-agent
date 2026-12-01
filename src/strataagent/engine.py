@@ -374,14 +374,17 @@ def create_run(
     pipeline_run_id: int | None = None,
     stage_name: str | None = None,
     initial_messages: list[dict[str, Any]] | None = None,
+    effective_system_prompt: str | None = None,
 ) -> AgentRun:
     """Create a new queued `AgentRun` and emit its `run_started` event."""
     now = datetime.datetime.now(datetime.UTC)
-    if spec.inject_promoted_learnings and initial_messages is None:
+    if effective_system_prompt is not None:
+        resolved_system_prompt = effective_system_prompt
+    elif spec.inject_promoted_learnings:
         promoted = format_promoted_learnings(s, template_name=spec.template_name)
-        if promoted:
-            merged_prompt = f"{spec.system_prompt}\n\n{promoted}".strip()
-            spec = spec.model_copy(update={"system_prompt": merged_prompt})
+        resolved_system_prompt = f"{spec.system_prompt}\n\n{promoted}".strip() if promoted else spec.system_prompt
+    else:
+        resolved_system_prompt = spec.system_prompt
     if initial_messages is not None:
         messages = list(initial_messages)
     else:
@@ -392,6 +395,7 @@ def create_run(
         messages = [first]
     state: dict[str, Any] = {
         "messages": messages,
+        "effective_system_prompt": resolved_system_prompt,
         "cache_established": 0,
         "final_turn_steered": False,
         "overflow_retried": False,
@@ -452,7 +456,14 @@ def spawn_subagent(
                 "budgets": spec_override.budgets if spec_override else parent_spec.budgets,
             }
         )
-        return create_run(s, child_spec, parent_run_id=parent.id, initial_messages=messages)
+        parent_effective = str(parent_state.get("effective_system_prompt") or parent_spec.system_prompt)
+        return create_run(
+            s,
+            child_spec,
+            parent_run_id=parent.id,
+            initial_messages=messages,
+            effective_system_prompt=parent_effective,
+        )
 
     child_spec = (spec_override or parent_spec).model_copy(update={"initial_user_message": task})
     return create_run(s, child_spec, parent_run_id=parent.id)
@@ -764,7 +775,7 @@ def step_run(
         return llm.LlmRequest(
             model=spec.model,
             priority=spec.priority,
-            system=spec.system_prompt,
+            system=str(state.get("effective_system_prompt") or spec.system_prompt),
             messages=_materialise_messages(s, state["messages"], artifact_root=artifact_root),
             tools=tools.advertised_schemas(
                 endings_only=endings_only,
