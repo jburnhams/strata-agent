@@ -828,6 +828,81 @@
     "title": "RunCreateIn",
     "type": "object"
    },
+   "RunDigest": {
+    "description": "Deterministic run-level friction telemetry computed from the event ledger (`memory.md` §3d).",
+    "properties": {
+     "cache_collapses": {
+      "default": 0,
+      "title": "Cache Collapses",
+      "type": "integer"
+     },
+     "context_overflows": {
+      "default": 0,
+      "title": "Context Overflows",
+      "type": "integer"
+     },
+     "high_friction": {
+      "default": false,
+      "title": "High Friction",
+      "type": "boolean"
+     },
+     "learnings_captured": {
+      "default": 0,
+      "title": "Learnings Captured",
+      "type": "integer"
+     },
+     "max_tool_result_chars": {
+      "default": 0,
+      "title": "Max Tool Result Chars",
+      "type": "integer"
+     },
+     "normalisations": {
+      "default": 0,
+      "title": "Normalisations",
+      "type": "integer"
+     },
+     "problems_reported": {
+      "default": 0,
+      "title": "Problems Reported",
+      "type": "integer"
+     },
+     "rollbacks": {
+      "default": 0,
+      "title": "Rollbacks",
+      "type": "integer"
+     },
+     "tool_calls": {
+      "default": 0,
+      "title": "Tool Calls",
+      "type": "integer"
+     },
+     "tool_errors": {
+      "default": 0,
+      "title": "Tool Errors",
+      "type": "integer"
+     },
+     "unread_count": {
+      "default": 0,
+      "title": "Unread Count",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "tool_calls",
+     "tool_errors",
+     "normalisations",
+     "rollbacks",
+     "cache_collapses",
+     "context_overflows",
+     "unread_count",
+     "problems_reported",
+     "learnings_captured",
+     "max_tool_result_chars",
+     "high_friction"
+    ],
+    "title": "RunDigest",
+    "type": "object"
+   },
    "RunSummary": {
     "description": "API/CLI summary of an `AgentRun`.",
     "properties": {
@@ -847,6 +922,16 @@
       "format": "date-time",
       "title": "Created",
       "type": "string"
+     },
+     "digest": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RunDigest"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "id": {
       "title": "Id",
@@ -976,6 +1061,7 @@
      "cache_write",
      "cost_usd",
      "outcome",
+     "digest",
      "created",
      "updated"
     ],

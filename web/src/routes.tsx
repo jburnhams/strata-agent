@@ -1,6 +1,7 @@
 // The app's route tree, shared by main.tsx, jsdom tests, and Storybook stories.
 import type { RouteObject } from 'react-router'
 import { Layout } from './screens/Layout'
+import { LearningsScreen } from './screens/LearningsScreen'
 import { NotFoundScreen } from './screens/NotFoundScreen'
 import { ProblemsScreen } from './screens/ProblemsScreen'
 import { RunDetailScreen } from './screens/RunDetailScreen'
@@ -20,6 +21,7 @@ export const routes: RouteObject[] = [
       { path: 'vectorise', element: <VectoriseScreen /> },
       { path: 'vectorise/:id', element: <VectoriseDetailScreen /> },
       { path: 'problems', element: <ProblemsScreen /> },
+      { path: 'learnings', element: <LearningsScreen /> },
       { path: 'templates', element: <TemplatesScreen /> },
       { path: 'system', element: <SystemScreen /> },
       { path: 'settings', element: <SettingsScreen /> },

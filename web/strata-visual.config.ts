@@ -34,6 +34,7 @@ export default defineVisualConfig({
       { name: 'vectorise', path: '/vectorise' },
       { name: 'vectorise-detail', path: '/vectorise/1' },
       { name: 'problems', path: '/problems' },
+      { name: 'learnings', path: '/learnings' },
       { name: 'templates', path: '/templates' },
       { name: 'system', path: '/system' },
       { name: 'settings', path: '/settings', states: { general: [], appearance: { path: '/settings?tab=appearance' } } },

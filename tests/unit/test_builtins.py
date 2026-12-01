@@ -1,3 +1,4 @@
+import datetime
 import io
 import json
 from pathlib import Path
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy.orm import Session
 
-from strataagent import artifacts, builtins, cli, db, engine, llm, store
+from strataagent import artifacts, builtins, cli, db, engine, llm, models, store
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
 
@@ -650,3 +651,128 @@ def test_final_turn_retrospect_preserves_completion_turn(db_session: Session):
     assert outcome["digest"]["learnings_captured"] == 1
     assert advertised_per_turn[1] == ["Complete", "ReportProblem", "Retrospect"]
     assert advertised_per_turn[2] == ["Complete"]
+
+
+def test_promoted_learning_injection_and_digest_calibration(db_session: Session):
+    # Seed 3 learnings for template 'arm_g': 1 promoted, 1 candidate, 1 rejected, plus 1 promoted for another template.
+    now = datetime.datetime.now(datetime.UTC)
+    db_session.add_all(
+        [
+            models.LearningCandidate(
+                run_id=None,
+                template_name="arm_g",
+                category="procedure",
+                subject_kind="tool",
+                subject_name="detect_hatching",
+                observation="Hatch fitter misses rounded corners.",
+                implication="Compare against Potrace when corners are rounded.",
+                evidence="hatch_patch",
+                confidence="observed_once",
+                status="promoted",
+                created=now,
+            ),
+            models.LearningCandidate(
+                run_id=None,
+                template_name="arm_g",
+                category="procedure",
+                subject_kind="tool",
+                subject_name="split_region",
+                observation="Unreviewed candidate.",
+                implication="Should not be injected.",
+                evidence="x",
+                confidence="observed_once",
+                status="candidate",
+                created=now,
+            ),
+            models.LearningCandidate(
+                run_id=None,
+                template_name="arm_g",
+                category="procedure",
+                subject_kind="tool",
+                subject_name="rollback",
+                observation="Rejected candidate.",
+                implication="Should not be injected.",
+                evidence="x",
+                confidence="observed_once",
+                status="rejected",
+                created=now,
+            ),
+            models.LearningCandidate(
+                run_id=None,
+                template_name="other_template",
+                category="repo_fact",
+                subject_kind="harness",
+                subject_name="other",
+                observation="Other template learning.",
+                implication="Not for arm_g.",
+                evidence="x",
+                confidence="observed_once",
+                status="promoted",
+                created=now,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            template_name="arm_g",
+            system_prompt="Base prompt.",
+            initial_user_message="go",
+            inject_promoted_learnings=True,
+        ),
+    )
+    frozen_spec = engine.RunSpec.model_validate_json(run.spec_json)
+    assert frozen_spec.system_prompt == "Base prompt."
+    effective_prompt = json.loads(run.state_json)["effective_system_prompt"]
+    assert "Promoted Learnings" in effective_prompt
+    assert "Hatch fitter misses rounded corners." in effective_prompt
+    assert "Unreviewed candidate." not in effective_prompt
+    assert "Rejected candidate." not in effective_prompt
+    assert "Other template learning." not in effective_prompt
+
+    # Isolated child refreshes learnings once without duplicating them; forked child keeps the exact parent snapshot.
+    isolated = engine.spawn_subagent(db_session, run.id, "subtask", mode="isolated")
+    iso_prompt = json.loads(isolated.state_json)["effective_system_prompt"]
+    assert iso_prompt.count("Promoted Learnings") == 1
+    assert iso_prompt.count("Hatch fitter misses rounded corners.") == 1
+
+    # Reject the promoted learning: forked child still inherits parent's cached snapshot; new isolated child drops it.
+    promoted_row = db_session.query(models.LearningCandidate).filter_by(status="promoted", template_name="arm_g").one()
+    store.update_learning_status(db_session, promoted_row.id, "rejected")
+
+    forked = engine.spawn_subagent(db_session, run.id, "forked subtask", mode="fork")
+    assert json.loads(forked.state_json)["effective_system_prompt"] == effective_prompt
+
+    isolated_after_reject = engine.spawn_subagent(db_session, run.id, "fresh subtask", mode="isolated")
+    assert json.loads(isolated_after_reject.state_json)["effective_system_prompt"] == "Base prompt."
+
+    # Single exploratory rollback is not high_friction; two rollbacks is high_friction.
+    db_session.add(
+        models.RunEvent(
+            run_id=run.id,
+            seq=10,
+            kind="tool_call",
+            payload_json=json.dumps({"id": "r1", "name": "rollback", "arguments": {"version": 1}}),
+            created=now,
+        )
+    )
+    db_session.commit()
+    d1 = engine.compute_run_digest(db_session, run.id)
+    assert d1.rollbacks == 1
+    assert d1.high_friction is False
+
+    db_session.add(
+        models.RunEvent(
+            run_id=run.id,
+            seq=11,
+            kind="tool_call",
+            payload_json=json.dumps({"id": "r2", "name": "rollback", "arguments": {"version": 1}}),
+            created=now,
+        )
+    )
+    db_session.commit()
+    d2 = engine.compute_run_digest(db_session, run.id)
+    assert d2.rollbacks == 2
+    assert d2.high_friction is True

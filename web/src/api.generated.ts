@@ -799,6 +799,67 @@ export interface components {
             template_version?: number | null;
         };
         /**
+         * RunDigest
+         * @description Deterministic run-level friction telemetry computed from the event ledger (`memory.md` §3d).
+         */
+        RunDigest: {
+            /**
+             * Cache Collapses
+             * @default 0
+             */
+            cache_collapses: number;
+            /**
+             * Context Overflows
+             * @default 0
+             */
+            context_overflows: number;
+            /**
+             * High Friction
+             * @default false
+             */
+            high_friction: boolean;
+            /**
+             * Learnings Captured
+             * @default 0
+             */
+            learnings_captured: number;
+            /**
+             * Max Tool Result Chars
+             * @default 0
+             */
+            max_tool_result_chars: number;
+            /**
+             * Normalisations
+             * @default 0
+             */
+            normalisations: number;
+            /**
+             * Problems Reported
+             * @default 0
+             */
+            problems_reported: number;
+            /**
+             * Rollbacks
+             * @default 0
+             */
+            rollbacks: number;
+            /**
+             * Tool Calls
+             * @default 0
+             */
+            tool_calls: number;
+            /**
+             * Tool Errors
+             * @default 0
+             */
+            tool_errors: number;
+            /**
+             * Unread Count
+             * @default 0
+             */
+            unread_count: number;
+        };
+        /**
          * RunSummary
          * @description API/CLI summary of an `AgentRun`.
          */
@@ -814,6 +875,7 @@ export interface components {
              * Format: date-time
              */
             created: string;
+            digest: components["schemas"]["RunDigest"] | null;
             /** Id */
             id: number;
             /** Model */

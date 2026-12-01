@@ -627,10 +627,19 @@ def _record_candidate(
     arm: ArmId,
     wall_ms: int,
     root: Path | None,
+    use_current_scene: bool = False,
 ) -> sweep.VectorCandidateRecord:
+    if use_current_scene:
+        svg_text = scene.compile_scene_to_svg(vs.current)
+        rendered_png = render.render_svg_to_png(svg_text, width=vs.width, height=vs.height)
+        cand_metrics = metrics.compute_metrics(vs.source_png, svg_text, rendered_png)
+    else:
+        svg_text = vs.best_svg
+        rendered_png = vs.best_rendered
+        cand_metrics = vs.best_metrics
     svg_ref = artifacts.store_text(
         s,
-        vs.best_svg,
+        svg_text,
         kind="candidate_svg",
         media_type="image/svg+xml",
         meta={"item_id": vs.item_id, "backend": arm, "preset": vs.policy},
@@ -638,7 +647,7 @@ def _record_candidate(
     )
     ren_ref = artifacts.store_bytes(
         s,
-        vs.best_rendered,
+        rendered_png,
         kind="candidate_render",
         media_type="image/png",
         meta={"item_id": vs.item_id, "backend": arm, "preset": vs.policy},
@@ -646,7 +655,7 @@ def _record_candidate(
     )
     diff_ref = artifacts.store_bytes(
         s,
-        metrics.render_diff_png(vs.source_png, vs.best_rendered),
+        metrics.render_diff_png(vs.source_png, rendered_png),
         kind="candidate_diff",
         media_type="image/png",
         meta={"item_id": vs.item_id, "backend": arm, "preset": vs.policy},
@@ -665,7 +674,7 @@ def _record_candidate(
         existing.svg_sha256 = svg_ref.sha256
         existing.render_sha256 = ren_ref.sha256
         existing.diff_sha256 = diff_ref.sha256
-        existing.metrics_json = vs.best_metrics.model_dump_json()
+        existing.metrics_json = cand_metrics.model_dump_json()
         existing.wall_ms = wall_ms
         existing.created = datetime.datetime.now(datetime.UTC)
         s.commit()
@@ -680,7 +689,7 @@ def _record_candidate(
             svg_sha256=svg_ref.sha256,
             render_sha256=ren_ref.sha256,
             diff_sha256=diff_ref.sha256,
-            metrics_json=vs.best_metrics.model_dump_json(),
+            metrics_json=cand_metrics.model_dump_json(),
             wall_ms=wall_ms,
         )
         s.add(cand)
@@ -748,6 +757,7 @@ def run_agent_arm(
         initial_user_message=user_msg,
         initial_image_refs=[vs.source_sha256],
         budgets=engine.RunBudgets(max_turns=max_turns),
+        inject_promoted_learnings=True,
         context={"workload": WORKLOAD, "item_id": item.id, "arm": arm, "policy": policy},
     )
     run = engine.create_run(s, spec)
@@ -797,7 +807,10 @@ def finalize_run(
         return None
     if wall_ms is None:
         wall_ms = int(max(0.0, (_utc(run.updated) - _utc(run.created)).total_seconds()) * 1000)
-    return _record_candidate(s, vs, arm=arm, wall_ms=wall_ms, root=root)
+    # Respect the agent's final chosen scene when a harness run finishes cleanly (e.g. after a deliberate rollback);
+    # keep `best_svg` as the safety net for direct arms and abnormal exits (budget_exhausted / failed / blocked).
+    use_current = run.status == "done" and arm not in DIRECT_ARMS
+    return _record_candidate(s, vs, arm=arm, wall_ms=wall_ms, root=root, use_current_scene=use_current)
 
 
 def _utc(dt: datetime.datetime) -> datetime.datetime:

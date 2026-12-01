@@ -56,9 +56,28 @@ class RunSpec(ApiModel):
     budgets: RunBudgets = Field(default_factory=RunBudgets)
     criteria: list[str] = Field(default_factory=list)
     max_tokens: int | None = None
+    # Keel memory.md §3c: when True, create_run appends human-promoted LearningCandidates for this template to the
+    # frozen system_prompt snapshot so prompt caching stays stable across turns.
+    inject_promoted_learnings: bool = False
     # Workload context a worker uses to rebuild tools after a restart or a parked batch resume (e.g. `{"workload":
     # "vectorise", "item_id": 3, "arm": "arm_g_haiku_harness", "policy": "clean"}`). Empty for generic runs.
     context: dict[str, Any] = Field(default_factory=dict)
+
+
+class RunDigest(ApiModel):
+    """Deterministic run-level friction telemetry computed from the event ledger (`memory.md` §3d)."""
+
+    tool_calls: int = 0
+    tool_errors: int = 0
+    normalisations: int = 0
+    rollbacks: int = 0
+    cache_collapses: int = 0
+    context_overflows: int = 0
+    unread_count: int = 0
+    problems_reported: int = 0
+    learnings_captured: int = 0
+    max_tool_result_chars: int = 0
+    high_friction: bool = False
 
 
 class RunSummary(ApiModel):
@@ -82,6 +101,7 @@ class RunSummary(ApiModel):
     cache_write: int
     cost_usd: float
     outcome: dict[str, Any] | None
+    digest: RunDigest | None = None
     created: datetime.datetime
     updated: datetime.datetime
 
@@ -95,22 +115,6 @@ class EventRecord(ApiModel):
     kind: str
     payload: dict[str, Any]
     created: datetime.datetime
-
-
-class RunDigest(ApiModel):
-    """Deterministic run-level friction telemetry computed from the event ledger (`memory.md` §3d)."""
-
-    tool_calls: int = 0
-    tool_errors: int = 0
-    normalisations: int = 0
-    rollbacks: int = 0
-    cache_collapses: int = 0
-    context_overflows: int = 0
-    unread_count: int = 0
-    problems_reported: int = 0
-    learnings_captured: int = 0
-    max_tool_result_chars: int = 0
-    high_friction: bool = False
 
 
 def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> RunDigest:
@@ -146,7 +150,7 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
     high_friction = any(
         (
             tool_errors > 0,
-            rollbacks > 0,
+            rollbacks >= 2,
             cache_collapses > 0,
             context_overflows > 0,
             unread_count > 0,
@@ -198,7 +202,29 @@ def _utc(dt: datetime.datetime) -> datetime.datetime:
     return dt.replace(tzinfo=datetime.UTC) if dt.tzinfo is None else dt.astimezone(datetime.UTC)
 
 
+def format_promoted_learnings(s: Session, *, template_name: str | None = None, limit: int = 20) -> str:
+    """Format human-promoted `LearningCandidate` rows for deterministic system-prompt injection (`memory.md` §3c)."""
+    q = (
+        select(LearningCandidate)
+        .where(LearningCandidate.status == "promoted")
+        .order_by(LearningCandidate.id.asc())
+        .limit(limit)
+    )
+    if template_name:
+        q = q.where(LearningCandidate.template_name.in_([template_name, "unknown"]))
+    rows = s.scalars(q).all()
+    if not rows:
+        return ""
+    lines = ["## Promoted Learnings (from prior reviewed runs)"]
+    for r in rows:
+        lines.append(f"- [{r.category}] {r.subject_kind}:{r.subject_name} — {r.observation} -> {r.implication}")
+    return "\n".join(lines)
+
+
 def summarize_run(run: AgentRun) -> RunSummary:
+    outcome: dict[str, Any] | None = json.loads(run.outcome_json) if run.outcome_json else None
+    raw_digest = outcome.get("digest") if isinstance(outcome, dict) else None
+    digest = RunDigest.model_validate(raw_digest) if isinstance(raw_digest, dict) else None
     return RunSummary(
         id=run.id,
         template_name=run.template_name,
@@ -217,7 +243,8 @@ def summarize_run(run: AgentRun) -> RunSummary:
         cache_read=run.cache_read,
         cache_write=run.cache_write,
         cost_usd=run.cost_usd,
-        outcome=json.loads(run.outcome_json) if run.outcome_json else None,
+        outcome=outcome,
+        digest=digest,
         created=_utc(run.created),
         updated=_utc(run.updated),
     )
@@ -347,9 +374,17 @@ def create_run(
     pipeline_run_id: int | None = None,
     stage_name: str | None = None,
     initial_messages: list[dict[str, Any]] | None = None,
+    effective_system_prompt: str | None = None,
 ) -> AgentRun:
     """Create a new queued `AgentRun` and emit its `run_started` event."""
     now = datetime.datetime.now(datetime.UTC)
+    if effective_system_prompt is not None:
+        resolved_system_prompt = effective_system_prompt
+    elif spec.inject_promoted_learnings:
+        promoted = format_promoted_learnings(s, template_name=spec.template_name)
+        resolved_system_prompt = f"{spec.system_prompt}\n\n{promoted}".strip() if promoted else spec.system_prompt
+    else:
+        resolved_system_prompt = spec.system_prompt
     if initial_messages is not None:
         messages = list(initial_messages)
     else:
@@ -360,6 +395,7 @@ def create_run(
         messages = [first]
     state: dict[str, Any] = {
         "messages": messages,
+        "effective_system_prompt": resolved_system_prompt,
         "cache_established": 0,
         "final_turn_steered": False,
         "overflow_retried": False,
@@ -420,7 +456,14 @@ def spawn_subagent(
                 "budgets": spec_override.budgets if spec_override else parent_spec.budgets,
             }
         )
-        return create_run(s, child_spec, parent_run_id=parent.id, initial_messages=messages)
+        parent_effective = str(parent_state.get("effective_system_prompt") or parent_spec.system_prompt)
+        return create_run(
+            s,
+            child_spec,
+            parent_run_id=parent.id,
+            initial_messages=messages,
+            effective_system_prompt=parent_effective,
+        )
 
     child_spec = (spec_override or parent_spec).model_copy(update={"initial_user_message": task})
     return create_run(s, child_spec, parent_run_id=parent.id)
@@ -732,7 +775,7 @@ def step_run(
         return llm.LlmRequest(
             model=spec.model,
             priority=spec.priority,
-            system=spec.system_prompt,
+            system=str(state.get("effective_system_prompt") or spec.system_prompt),
             messages=_materialise_messages(s, state["messages"], artifact_root=artifact_root),
             tools=tools.advertised_schemas(
                 endings_only=endings_only,
