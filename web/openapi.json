@@ -338,6 +338,46 @@
     "title": "HTTPValidationError",
     "type": "object"
    },
+   "Page_ProblemReportOut_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ProblemReportOut"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next"
+     },
+     "total": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Total"
+     }
+    },
+    "required": [
+     "items",
+     "next",
+     "total"
+    ],
+    "title": "Page[ProblemReportOut]",
+    "type": "object"
+   },
    "Page_RunSummary_": {
     "properties": {
      "items": {
@@ -403,6 +443,110 @@
      "arms"
     ],
     "title": "PilotReport",
+    "type": "object"
+   },
+   "ProblemReportOut": {
+    "description": "One structured agent problem report queued for human triage (`ReportProblem`, memory.md §6).",
+    "properties": {
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "evidence": {
+      "title": "Evidence",
+      "type": "string"
+     },
+     "expected": {
+      "title": "Expected",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "priority": {
+      "title": "Priority",
+      "type": "string"
+     },
+     "problem": {
+      "title": "Problem",
+      "type": "string"
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Id"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "subject_kind": {
+      "title": "Subject Kind",
+      "type": "string"
+     },
+     "subject_name": {
+      "title": "Subject Name",
+      "type": "string"
+     },
+     "template_name": {
+      "title": "Template Name",
+      "type": "string"
+     },
+     "workaround": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Workaround"
+     }
+    },
+    "required": [
+     "id",
+     "run_id",
+     "template_name",
+     "subject_kind",
+     "subject_name",
+     "priority",
+     "status",
+     "problem",
+     "expected",
+     "workaround",
+     "evidence",
+     "created"
+    ],
+    "title": "ProblemReportOut",
+    "type": "object"
+   },
+   "ProblemReportUpdateIn": {
+    "description": "Triage status update for a `ProblemReport`.",
+    "properties": {
+     "status": {
+      "enum": [
+       "open",
+       "triaged",
+       "resolved",
+       "wontfix"
+      ],
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "status"
+    ],
+    "title": "ProblemReportUpdateIn",
     "type": "object"
    },
    "RunBudgets": {
@@ -1501,6 +1645,273 @@
      }
     },
     "summary": "Get Health"
+   }
+  },
+  "/api/problems": {
+   "get": {
+    "operationId": "get_problems_api_problems_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "run_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Run Id"
+      }
+     },
+     {
+      "in": "query",
+      "name": "priority",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Priority"
+      }
+     },
+     {
+      "in": "query",
+      "name": "status",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "After"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ProblemReportOut"
+         },
+         "title": "Response Get Problems Api Problems Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Problems"
+   }
+  },
+  "/api/problems/page": {
+   "get": {
+    "operationId": "get_problems_page_api_problems_page_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "run_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Run Id"
+      }
+     },
+     {
+      "in": "query",
+      "name": "priority",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Priority"
+      }
+     },
+     {
+      "in": "query",
+      "name": "status",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "After"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_ProblemReportOut_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Problems Page"
+   }
+  },
+  "/api/problems/{problem_id}": {
+   "patch": {
+    "operationId": "patch_problem_api_problems__problem_id__patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "problem_id",
+      "required": true,
+      "schema": {
+       "title": "Problem Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProblemReportUpdateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProblemReportOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Patch Problem"
    }
   },
   "/api/runs": {

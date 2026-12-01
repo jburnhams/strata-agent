@@ -1,0 +1,465 @@
+"""Keel Core built-in tools: artifact reading (`Read`, `Grep`), visual inspection (`InspectImage`), and structured
+agent-to-maintainer problem reporting (`ReportProblem`).
+
+Design references in `prompts/agent-design/`:
+- `artifacts.md` §2-§5.4: one `artifact://` address space, ranged selectors, non-spilling reads, self-describing stubs.
+- `vision.md` §3 & `artifacts.md` §5.6: `InspectImage` with pixel `region` crops and one-turn retention by default.
+- `memory.md` §6: `ReportProblem` ("report and continue", never fed back into model context, queued for human triage)."""
+
+import datetime
+import io
+import re
+from typing import Any, cast
+
+from PIL import Image
+
+from strataagent import artifacts
+from strataagent.models import AgentRun, ProblemReport
+from strataagent.tools import ToolContext, ToolResult, ToolSpec
+
+VALID_SUBJECT_KINDS = ("tool", "harness", "convention", "setup", "capability")
+VALID_PROBLEM_PRIORITIES = ("note", "impairment", "blocker")
+
+
+def _is_text_media(media_type: str) -> bool:
+    base = media_type.split(";", 1)[0].strip().lower()
+    if base.startswith("text/"):
+        return True
+    return base in ("application/json", "application/xml", "image/svg+xml", "application/x-ndjson")
+
+
+def make_read_tool(*, max_chars: int = 16_000) -> ToolSpec:
+    """Keel built-in `Read` over `artifact://<sha256>[:start-end]` refs (never re-spills)."""
+
+    def _handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        raw_ref = str(args.get("ref") or "").strip()
+        try:
+            parsed = artifacts.parse_artifact_ref(raw_ref)
+        except ValueError as e:
+            return ToolResult(text=f"Error: {e}", is_error=True)
+
+        try:
+            meta, data = artifacts.read_bytes(ctx.session, parsed.sha256, root=ctx.artifact_root)
+        except KeyError as e:
+            return ToolResult(text=f"Error: {e}", is_error=True)
+
+        if not _is_text_media(meta.media_type):
+            hint = (
+                f'Call InspectImage(id="artifact://{meta.sha256}", op="view") to look at this image.'
+                if meta.media_type.startswith("image/")
+                else "This artifact is binary and cannot be read as text."
+            )
+            return ToolResult(
+                text=f"Error: artifact://{meta.sha256} has media_type={meta.media_type!r} (not text). {hint}",
+                is_error=True,
+            )
+
+        text = data.decode("utf-8", errors="replace")
+        raw_char_offset = args.get("char_offset")
+        if raw_char_offset is not None:
+            if not isinstance(raw_char_offset, int) or raw_char_offset < 0:
+                return ToolResult(text="Error: char_offset must be an integer >= 0.", is_error=True)
+            formatted, truncated = artifacts.read_raw_slice(
+                text, meta, char_offset=raw_char_offset, max_chars=max_chars
+            )
+            return ToolResult(text=formatted, truncated=truncated)
+        if parsed.raw:
+            formatted, truncated = artifacts.read_raw_slice(text, meta, char_offset=0, max_chars=max_chars)
+            return ToolResult(text=formatted, truncated=truncated)
+
+        arg_start = args.get("start_line")
+        arg_end = args.get("end_line")
+        start_line = int(arg_start) if isinstance(arg_start, int) else parsed.start_line
+        end_line = int(arg_end) if isinstance(arg_end, int) else parsed.end_line
+
+        if start_line is not None and start_line < 1:
+            return ToolResult(text="Error: start_line must be >= 1.", is_error=True)
+        if end_line is not None and start_line is not None and end_line < start_line:
+            return ToolResult(text=f"Error: end_line ({end_line}) is before start_line ({start_line}).", is_error=True)
+
+        has_range = parsed.has_selector or start_line is not None or end_line is not None
+        # Keel artifacts.md §4a: an unranged read of an oversized artifact returns the stub idempotently
+        # rather than spilling a second copy or flooding context.
+        if not has_range and len(text) > max_chars:
+            total_lines = len(text.splitlines())
+            return ToolResult(
+                text=artifacts.format_stub(meta, artifacts.preview_text(text), total_lines=total_lines),
+                truncated=True,
+            )
+
+        formatted, truncated = artifacts.read_text_range(
+            text,
+            meta,
+            start_line=start_line or 1,
+            end_line=end_line,
+            max_chars=max_chars,
+        )
+        return ToolResult(text=formatted, truncated=truncated)
+
+    return ToolSpec(
+        name="Read",
+        description=(
+            "Read a stored text/JSON/SVG artifact by ref (`artifact://<sha256>`, `artifact://<sha256>:1-200`, or "
+            "`artifact://<sha256>:raw` with `char_offset` for unclipped character pagination of long lines). "
+            "Always pass a line range or `char_offset` for large artifacts."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "ref": {
+                    "type": "string",
+                    "description": "Artifact ref, e.g. 'artifact://<sha256>:1-200' or 'artifact://<sha256>:raw'.",
+                },
+                "start_line": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Optional 1-based inclusive start line.",
+                },
+                "end_line": {"type": "integer", "minimum": 1, "description": "Optional 1-based inclusive end line."},
+                "char_offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Optional 0-based character offset for unclipped raw pagination of long lines.",
+                },
+            },
+            "required": ["ref"],
+        },
+        handler=_handle,
+        aliases={"id": "ref", "path": "ref", "sha256": "ref"},
+        read_only=True,
+        no_spill=True,
+    )
+
+
+def make_grep_tool(*, default_max_matches: int = 50, max_chars: int = 16_000) -> ToolSpec:
+    """Keel built-in `Grep` over `artifact://<sha256>` text/JSON/SVG artifacts (character-bounded)."""
+
+    def _handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        raw_ref = str(args.get("ref") or "").strip()
+        pattern = str(args.get("pattern") or "")
+        if not pattern:
+            return ToolResult(text="Error: pattern must be non-empty.", is_error=True)
+
+        try:
+            parsed = artifacts.parse_artifact_ref(raw_ref)
+        except ValueError as e:
+            return ToolResult(text=f"Error: {e}", is_error=True)
+
+        try:
+            meta, data = artifacts.read_bytes(ctx.session, parsed.sha256, root=ctx.artifact_root)
+        except KeyError as e:
+            return ToolResult(text=f"Error: {e}", is_error=True)
+
+        if not _is_text_media(meta.media_type):
+            return ToolResult(
+                text=f"Error: artifact://{meta.sha256} has media_type={meta.media_type!r} and cannot be searched with Grep.",
+                is_error=True,
+            )
+
+        ignore_case = bool(args.get("ignore_case", False))
+        context_lines = max(0, min(5, int(args.get("context_lines", 0))))
+        max_matches = max(1, min(200, int(args.get("max_matches", default_max_matches))))
+        text = data.decode("utf-8", errors="replace")
+        try:
+            out, truncated = artifacts.grep_text(
+                text,
+                meta,
+                pattern,
+                ignore_case=ignore_case,
+                context_lines=context_lines,
+                max_matches=max_matches,
+                max_chars=max_chars,
+            )
+        except re.error as e:
+            return ToolResult(text=f"Error: invalid regex {pattern!r}: {e}", is_error=True)
+        return ToolResult(text=out, truncated=truncated)
+
+    return ToolSpec(
+        name="Grep",
+        description=(
+            "Search a stored text/JSON/SVG artifact with a regular expression (`artifact://<sha256>`). "
+            "Returns matching line numbers and lines so you can jump straight to the relevant slice with Read."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "ref": {"type": "string", "description": "Artifact ref (`artifact://<sha256>` or bare sha256)."},
+                "pattern": {"type": "string", "description": "Python regular expression to search for."},
+                "ignore_case": {"type": "boolean", "description": "Case-insensitive search (default false)."},
+                "context_lines": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 5,
+                    "description": "Lines of surrounding context per match (0..5, default 0).",
+                },
+                "max_matches": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200,
+                    "description": "Maximum matching lines to return (default 50).",
+                },
+            },
+            "required": ["ref", "pattern"],
+        },
+        handler=_handle,
+        aliases={"id": "ref", "path": "ref", "sha256": "ref"},
+        read_only=True,
+        no_spill=True,
+    )
+
+
+def make_inspect_image_tool() -> ToolSpec:
+    """Keel built-in `InspectImage`: view an image artifact (whole or pixel-cropped `region`), one-turn by default."""
+
+    def _handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        raw_id = str(args.get("id") or "").strip()
+        op = str(args.get("op") or "view").strip()
+        if op != "view":
+            return ToolResult(text=f"Error: unsupported op {op!r}; use op='view'.", is_error=True)
+
+        try:
+            parsed = artifacts.parse_artifact_ref(raw_id)
+        except ValueError as e:
+            return ToolResult(text=f"Error: {e}", is_error=True)
+
+        try:
+            meta, data = artifacts.read_bytes(ctx.session, parsed.sha256, root=ctx.artifact_root)
+        except KeyError as e:
+            return ToolResult(text=f"Error: {e}", is_error=True)
+
+        if not meta.media_type.startswith("image/") or meta.media_type == "image/svg+xml":
+            return ToolResult(
+                text=f"Error: artifact://{meta.sha256} has media_type={meta.media_type!r}; InspectImage requires a raster image.",
+                is_error=True,
+            )
+
+        with Image.open(io.BytesIO(data)) as im:
+            img_w, img_h = im.size
+            region_raw = args.get("region")
+            pin = bool(args.get("pin", False))
+
+            if region_raw is not None:
+                if not isinstance(region_raw, dict):
+                    return ToolResult(text="Error: region must be an object {x, y, width, height}.", is_error=True)
+                region = cast(dict[str, Any], region_raw)
+                try:
+                    x = int(region["x"])
+                    y = int(region["y"])
+                    w = int(region["width"])
+                    h = int(region["height"])
+                except (KeyError, TypeError, ValueError):
+                    return ToolResult(
+                        text="Error: region requires integer fields x, y, width, height.",
+                        is_error=True,
+                    )
+                if w < 1 or h < 1:
+                    return ToolResult(text="Error: region width and height must be >= 1.", is_error=True)
+                x0 = max(0, min(img_w - 1, x))
+                y0 = max(0, min(img_h - 1, y))
+                x1 = max(x0 + 1, min(img_w, x + w))
+                y1 = max(y0 + 1, min(img_h, y + h))
+                cropped = im.crop((x0, y0, x1, y1))
+                buf = io.BytesIO()
+                cropped.save(buf, format="PNG")
+                crop_ref = artifacts.store_bytes(
+                    ctx.session,
+                    buf.getvalue(),
+                    kind="image_crop",
+                    media_type="image/png",
+                    produced_by_run_id=ctx.run_id,
+                    meta={
+                        "source_sha256": meta.sha256,
+                        "region": {"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0},
+                        "width": x1 - x0,
+                        "height": y1 - y0,
+                    },
+                    root=ctx.artifact_root,
+                )
+                target_sha = crop_ref.sha256
+                detail = (
+                    f"Cropped artifact://{meta.sha256} ({img_w}x{img_h}) to "
+                    f"x={x0}, y={y0}, width={x1 - x0}, height={y1 - y0} -> artifact://{crop_ref.sha256}."
+                )
+                out_artifacts = [crop_ref]
+            else:
+                target_sha = meta.sha256
+                detail = f"Loaded artifact://{meta.sha256} ({img_w}x{img_h})."
+                out_artifacts = []
+
+        retention = (
+            "Pinned in context for subsequent turns."
+            if pin
+            else "Visible for this turn only; note what you observe now or pass pin=true to keep it."
+        )
+        return ToolResult(
+            text=f"{detail} {retention}",
+            artifacts=out_artifacts,
+            image_refs=[] if pin else [target_sha],
+            pinned_image_refs=[target_sha] if pin else [],
+        )
+
+    return ToolSpec(
+        name="InspectImage",
+        description=(
+            "View a raster image artifact (`artifact://<sha256>`), optionally cropped to a pixel `region` "
+            "{x, y, width, height} to inspect fine detail at full resolution. Images are attached for one turn "
+            "unless `pin: true` is passed."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Image artifact ref (`artifact://<sha256>` or bare sha256)."},
+                "op": {
+                    "type": "string",
+                    "enum": ["view"],
+                    "description": "Operation: 'view' attaches the image to context.",
+                },
+                "region": {
+                    "type": "object",
+                    "description": "Optional pixel crop {x, y, width, height} in the image's coordinate space.",
+                    "properties": {
+                        "x": {"type": "integer", "minimum": 0},
+                        "y": {"type": "integer", "minimum": 0},
+                        "width": {"type": "integer", "minimum": 1},
+                        "height": {"type": "integer", "minimum": 1},
+                    },
+                    "required": ["x", "y", "width", "height"],
+                },
+                "pin": {
+                    "type": "boolean",
+                    "description": "Keep the image in context for later turns (default false: one-turn only).",
+                },
+            },
+            "required": ["id"],
+        },
+        handler=_handle,
+        aliases={"ref": "id", "sha256": "id"},
+        read_only=True,
+        no_spill=True,
+    )
+
+
+def make_report_problem_tool() -> ToolSpec:
+    """Keel built-in `ReportProblem` (memory.md §6): structured defect / missing-capability report for human triage."""
+
+    def _handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        subject_kind = str(args.get("subject_kind") or "").strip()
+        subject_name = str(args.get("subject_name") or "").strip()
+        priority = str(args.get("priority") or "").strip()
+        problem = str(args.get("problem") or "").strip()
+        expected = str(args.get("expected") or "").strip()
+        evidence = str(args.get("evidence") or "").strip()
+        raw_workaround = args.get("workaround")
+        workaround = str(raw_workaround).strip() if raw_workaround is not None else ""
+
+        if subject_kind not in VALID_SUBJECT_KINDS:
+            return ToolResult(
+                text=f"Error: subject_kind must be one of {list(VALID_SUBJECT_KINDS)}, got {subject_kind!r}.",
+                is_error=True,
+            )
+        if not subject_name:
+            return ToolResult(text="Error: subject_name must be non-empty.", is_error=True)
+        if priority not in VALID_PROBLEM_PRIORITIES:
+            return ToolResult(
+                text=f"Error: priority must be one of {list(VALID_PROBLEM_PRIORITIES)}, got {priority!r}.",
+                is_error=True,
+            )
+        if not problem or not expected or not evidence:
+            return ToolResult(text="Error: problem, expected, and evidence must all be non-empty.", is_error=True)
+
+        # memory.md §6a: enforce the workaround conditional in tool code (not JSON Schema if/then) with an
+        # actionable prompt so "this was hard" doesn't lazily become "blocker".
+        if priority == "blocker" and workaround:
+            return ToolResult(
+                text=(
+                    "Error: priority='blocker' asserts that no workaround exists, so 'workaround' must be omitted. "
+                    "If you worked around it, use priority='impairment'."
+                ),
+                is_error=True,
+            )
+        if priority in ("note", "impairment") and not workaround:
+            return ToolResult(
+                text=(
+                    f"Error: 'workaround' is required when priority={priority!r} "
+                    "(describe what you did instead, or 'none needed' for a note)."
+                ),
+                is_error=True,
+            )
+
+        run_row = ctx.session.get(AgentRun, ctx.run_id)
+        template_name = run_row.template_name if run_row is not None else "unknown"
+        report = ProblemReport(
+            run_id=run_row.id if run_row is not None else None,
+            template_name=template_name,
+            subject_kind=subject_kind,
+            subject_name=subject_name,
+            priority=priority,
+            problem=problem,
+            expected=expected,
+            status="open",
+            workaround=workaround or None,
+            evidence=evidence,
+            created=datetime.datetime.now(datetime.UTC),
+        )
+        ctx.session.add(report)
+        ctx.session.commit()
+        return ToolResult(
+            text=(
+                f"Recorded problem report #{report.id} (priority={priority}, subject={subject_kind}:{subject_name}). "
+                "Continue with the task; do not try to fix harness or tool defects yourself."
+            )
+        )
+
+    return ToolSpec(
+        name="ReportProblem",
+        description=(
+            "Report a defect, unexpected tool behaviour, or missing capability in the harness or tools that you "
+            "cannot fix yourself (e.g. 'I want to do X but have no tool for it' or 'tool Y did not behave as expected'). "
+            "Report and continue the task — this does not end the run."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "subject_kind": {
+                    "type": "string",
+                    "enum": list(VALID_SUBJECT_KINDS),
+                    "description": "Category of the subject: tool, harness, convention, setup, or capability.",
+                },
+                "subject_name": {
+                    "type": "string",
+                    "description": "Specific tool or subsystem name (e.g. 'propose_reconstructions', 'Read', 'vectorise').",
+                },
+                "priority": {
+                    "type": "string",
+                    "enum": list(VALID_PROBLEM_PRIORITIES),
+                    "description": (
+                        "note: worth knowing, cost nothing. impairment: you worked around it at a cost in turns or quality. "
+                        "blocker: you cannot finish and no workaround exists (omit workaround)."
+                    ),
+                },
+                "problem": {"type": "string", "description": "What is wrong or missing, as observed."},
+                "expected": {"type": "string", "description": "What you expected or wanted to do instead, and why."},
+                "workaround": {
+                    "type": "string",
+                    "description": "What you did instead. Required for note/impairment; must be omitted for blocker.",
+                },
+                "evidence": {
+                    "type": "string",
+                    "description": "Exact tool call, error, artifact ref, or measurement demonstrating the problem.",
+                },
+            },
+            "required": ["subject_kind", "subject_name", "priority", "problem", "expected", "evidence"],
+        },
+        handler=_handle,
+        read_only=False,
+    )
+
+
+def keel_builtin_tools() -> list[ToolSpec]:
+    """The standard Keel Core built-in tool bundle (`Read`, `Grep`, `InspectImage`, `ReportProblem`)."""
+    return [
+        make_read_tool(),
+        make_grep_tool(),
+        make_inspect_image_tool(),
+        make_report_problem_tool(),
+    ]

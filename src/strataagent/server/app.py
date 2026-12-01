@@ -158,6 +158,36 @@ def create_app() -> FastAPI:
     def get_vectorise_report(s: DbSession) -> vec_agent.PilotReport:
         return vec_agent.build_pilot_report(s)
 
+    @app.get("/api/problems")
+    def get_problems(
+        s: DbSession,
+        run_id: int | None = None,
+        priority: str | None = None,
+        status: str | None = None,
+        after: int | None = None,
+        limit: int | None = None,
+    ) -> list[store.ProblemReportOut]:
+        return store.list_problems(s, run_id=run_id, priority=priority, status=status, after=after, limit=limit)
+
+    @app.get("/api/problems/page")
+    def get_problems_page(
+        s: DbSession,
+        run_id: int | None = None,
+        priority: str | None = None,
+        status: str | None = None,
+        after: int | None = None,
+        limit: int = 50,
+    ) -> Page[store.ProblemReportOut]:
+        return store.page_problems(s, run_id=run_id, priority=priority, status=status, after=after, limit=limit)
+
+    @app.patch("/api/problems/{problem_id}")
+    def patch_problem(
+        problem_id: int,
+        b: store.ProblemReportUpdateIn,
+        s: DbSession,
+    ) -> store.ProblemReportOut:
+        return store.update_problem_status(s, problem_id, b.status)
+
     web.add_web(app, STATIC, LANDING)  # last: its catch-all serves the web app at every other path
     return app
 

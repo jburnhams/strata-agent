@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, object_session
 from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, engine, llm, settings, store
+from strataagent.builtins import keel_builtin_tools
 from strataagent.models import AgentRun, RunEvent, VectorCandidate, VectorItem
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 from strataagent.vectorise import arm_b, fitters, metrics, render, residuals, scene, svg_guard, sweep
@@ -228,7 +229,7 @@ def build_direct_tool_group(vs: VectorSession) -> ToolGroup:
         criteria=["A valid pure-vector SVG has been submitted and rendered via submit_svg."],
         check=check_direct,
     )
-    return ToolGroup([submit_spec, complete_spec])
+    return ToolGroup([submit_spec, *keel_builtin_tools(), complete_spec])
 
 
 def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
@@ -271,6 +272,8 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
                 if c.id.removeprefix("c_") in listed or not c.id.startswith("c_r_")
             ][:LIST_LIMIT],
             "metrics": m.model_dump(mode="json"),
+            "render_artifact": f"artifact://{ren_ref.sha256}",
+            "diff_artifact": f"artifact://{diff_ref.sha256}",
         }
         return ToolResult(
             text=json.dumps(summary, sort_keys=True),
@@ -344,7 +347,12 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
         )
         return ToolResult(
             text=json.dumps(
-                {"scene_version": next_scene.version, "improved_best": improved, "metrics": m.model_dump(mode="json")},
+                {
+                    "scene_version": next_scene.version,
+                    "improved_best": improved,
+                    "metrics": m.model_dump(mode="json"),
+                    "diff_artifact": f"artifact://{diff_ref.sha256}",
+                },
                 sort_keys=True,
             ),
             artifacts=[diff_ref],
@@ -394,6 +402,7 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
             description="Inspect current scene version, regions, components, metrics, and render/diff images.",
             parameters={"type": "object", "properties": {}},
             handler=handle_inspect_scene,
+            read_only=True,
         ),
         ToolSpec(
             name="propose_reconstructions",
@@ -406,6 +415,7 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
                 "required": ["region_id"],
             },
             handler=handle_propose,
+            read_only=True,
         ),
         ToolSpec(
             name="apply_candidate",
@@ -426,6 +436,7 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
             description="Classify signed ink residuals into noise, explained boundary, missing structure, or excess.",
             parameters={"type": "object", "properties": {}},
             handler=handle_classify_residuals,
+            read_only=True,
         ),
         ToolSpec(
             name="rollback",
@@ -437,6 +448,7 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
             },
             handler=handle_rollback,
         ),
+        *keel_builtin_tools(),
         make_complete_tool(
             criteria=[
                 "Current scene is valid pure-vector SVG and best feasible reconstruction is retained.",
@@ -543,17 +555,25 @@ def run_agent_arm(
         system_prompt = (
             "You are reconstructing a scanned illustration as a compact, pure-vector SVG. "
             "Call submit_svg with a valid <svg> document (no scripts, no embedded images), inspect the metrics, "
-            "and then call Complete."
+            "and then call Complete. Use InspectImage(region=...) to zoom into fine detail if needed, Read/Grep for "
+            "any offloaded artifact stubs, and ReportProblem if a tool behaves unexpectedly or lacks a capability you need."
         )
-        user_msg = f"Vectorise item '{item.name}' ({item.width}x{item.height}, policy={policy})."
+        user_msg = (
+            f"Vectorise item '{item.name}' ({item.width}x{item.height}, policy={policy}). "
+            f"Source image ref: artifact://{vs.source_sha256}."
+        )
     else:
         system_prompt = (
             "You are guiding a deterministic vectorisation harness. Prefer compact geometric primitives over "
             "dense contours when fidelity meets policy. Use inspect_scene, propose_reconstructions, "
-            "classify_residuals, apply_candidate, and rollback, then call Complete."
+            "classify_residuals, apply_candidate, and rollback, then call Complete. "
+            "Use InspectImage(region=...) to zoom into fine detail on the source/render/diff artifacts, Read/Grep for "
+            "any offloaded artifact stubs, and ReportProblem (report and continue) whenever a tool behaves unexpectedly "
+            "or lacks a capability you need (e.g. splitting touching strokes or a missing fitter)."
         )
         user_msg = (
             f"Inspect and refine the Arm B scene for '{item.name}' ({item.width}x{item.height}, policy={policy}). "
+            f"Source image ref: artifact://{vs.source_sha256}. "
             f"Initial IoU={vs.best_metrics.foreground_iou:.3f}, segments={vs.best_metrics.complexity.segment_count}."
         )
 

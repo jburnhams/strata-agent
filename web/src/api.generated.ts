@@ -54,6 +54,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Problems */
+        get: operations["get_problems_api_problems_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/problems/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Problems Page */
+        get: operations["get_problems_page_api_problems_page_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/problems/{problem_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Problem */
+        patch: operations["patch_problem_api_problems__problem_id__patch"];
+        trace?: never;
+    };
     "/api/runs": {
         parameters: {
             query?: never;
@@ -519,6 +570,15 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** Page[ProblemReportOut] */
+        Page_ProblemReportOut_: {
+            /** Items */
+            items: components["schemas"]["ProblemReportOut"][];
+            /** Next */
+            next: string | null;
+            /** Total */
+            total: number | null;
+        };
         /** Page[RunSummary] */
         Page_RunSummary_: {
             /** Items */
@@ -539,6 +599,50 @@ export interface components {
             total_candidates: number;
             /** Total Items */
             total_items: number;
+        };
+        /**
+         * ProblemReportOut
+         * @description One structured agent problem report queued for human triage (`ReportProblem`, memory.md §6).
+         */
+        ProblemReportOut: {
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Evidence */
+            evidence: string;
+            /** Expected */
+            expected: string;
+            /** Id */
+            id: number;
+            /** Priority */
+            priority: string;
+            /** Problem */
+            problem: string;
+            /** Run Id */
+            run_id: number | null;
+            /** Status */
+            status: string;
+            /** Subject Kind */
+            subject_kind: string;
+            /** Subject Name */
+            subject_name: string;
+            /** Template Name */
+            template_name: string;
+            /** Workaround */
+            workaround: string | null;
+        };
+        /**
+         * ProblemReportUpdateIn
+         * @description Triage status update for a `ProblemReport`.
+         */
+        ProblemReportUpdateIn: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "triaged" | "resolved" | "wontfix";
         };
         /**
          * RunBudgets
@@ -1032,6 +1136,111 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    get_problems_api_problems_get: {
+        parameters: {
+            query?: {
+                run_id?: number | null;
+                priority?: string | null;
+                status?: string | null;
+                after?: number | null;
+                limit?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemReportOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_problems_page_api_problems_page_get: {
+        parameters: {
+            query?: {
+                run_id?: number | null;
+                priority?: string | null;
+                status?: string | null;
+                after?: number | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ProblemReportOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_problem_api_problems__problem_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                problem_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProblemReportUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemReportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -6,6 +6,8 @@ Images, SVGs, scene graphs and oversized tool results live here instead of insid
 import datetime
 import hashlib
 import json
+import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -146,11 +148,276 @@ def preview_text(text: str, *, head_lines: int = 5, tail_lines: int = 5, max_lin
     return "\n".join([*head, f"... ({omitted} lines omitted) ...", *tail])
 
 
-def format_stub(ref: ArtifactRef, preview: str) -> str:
-    """Render an `<artifact>` stub that tells the model where full content lives without bloating context."""
+def format_stub(
+    ref: ArtifactRef,
+    preview: str,
+    *,
+    total_lines: int | None = None,
+    showed_lines: tuple[int, int] | None = None,
+) -> str:
+    """Render an `<artifact>` stub that tells the model where full content lives and the exact next call to read it."""
+    attrs = [
+        f'sha256="{ref.sha256}"',
+        f'id="artifact://{ref.sha256}"',
+        f'kind="{ref.kind}"',
+        f'media_type="{ref.media_type}"',
+        f'bytes="{ref.size_bytes}"',
+    ]
+    if total_lines is not None:
+        attrs.append(f'lines="{total_lines}"')
+    width = ref.meta.get("width")
+    height = ref.meta.get("height")
+    if isinstance(width, int) and isinstance(height, int):
+        attrs.append(f'dims="{width}x{height}"')
+
+    footer_lines: list[str] = []
+    if ref.media_type.startswith("image/"):
+        footer_lines.append(
+            f'! Image artifact. Call InspectImage(id="artifact://{ref.sha256}", op="view")'
+            " or pass region={x, y, width, height} to crop."
+        )
+    elif total_lines is not None:
+        start, end = showed_lines or (1, min(5, total_lines))
+        next_start = min(end + 1, total_lines)
+        next_end = min(next_start + 199, total_lines)
+        footer_lines.append(
+            f'! Showed lines {start}-{end} of {total_lines}. Call Read(ref="artifact://{ref.sha256}:{next_start}-{next_end}")'
+            f' to read more, or Grep(ref="artifact://{ref.sha256}", pattern="...") to search.'
+        )
+    else:
+        footer_lines.append(
+            f'! Stored off-context. Call Read(ref="artifact://{ref.sha256}:1-200")'
+            f' or Grep(ref="artifact://{ref.sha256}", pattern="...") to inspect.'
+        )
+
+    body_parts = [p for p in (preview, *footer_lines) if p]
+    return f"<artifact {' '.join(attrs)}>\n" + "\n".join(body_parts) + "\n</artifact>"
+
+
+_SHA_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_RANGE_RE = re.compile(r"^(\d+)(?:-(\d*))?$")
+
+
+@dataclass(frozen=True)
+class ParsedArtifactRef:
+    """Parsed `artifact://<sha256>[:<selector>]` reference (Keel artifacts.md §2)."""
+
+    sha256: str
+    start_line: int | None = None
+    end_line: int | None = None
+    raw: bool = False
+
+    @property
+    def has_selector(self) -> bool:
+        return self.start_line is not None or self.end_line is not None or self.raw
+
+
+def parse_artifact_ref(value: str) -> ParsedArtifactRef:
+    """Parse a bare SHA-256 or `artifact://<sha256>[:<selector>]` string into its components."""
+    text = value.strip()
+    if text.startswith("artifact://"):
+        text = text[len("artifact://") :]
+    if not text:
+        raise ValueError("Artifact ref must not be empty.")
+
+    sha_part, sep, selector = text.partition(":")
+    if not _SHA_RE.match(sha_part):
+        raise ValueError(
+            f"Invalid artifact ref {value!r}: expected a 64-character hex sha256 (with optional 'artifact://')."
+        )
+    sha = sha_part.lower()
+    if not sep or not selector:
+        return ParsedArtifactRef(sha256=sha)
+    if selector == "raw":
+        return ParsedArtifactRef(sha256=sha, raw=True)
+    m = _RANGE_RE.match(selector)
+    if not m:
+        raise ValueError(
+            f"Invalid selector {selector!r} in {value!r}: expected ':START-END', ':START-', ':LINE', or ':raw'."
+        )
+    start = int(m.group(1))
+    if start < 1:
+        raise ValueError(f"Line numbers are 1-based; got start={start} in {value!r}.")
+    if "-" not in selector:
+        end: int | None = start
+    elif m.group(2):
+        end = int(m.group(2))
+        if end < start:
+            raise ValueError(f"End line {end} is before start line {start} in {value!r}.")
+    else:
+        end = None
+    return ParsedArtifactRef(sha256=sha, start_line=start, end_line=end)
+
+
+def read_raw_slice(
+    text: str,
+    ref: ArtifactRef,
+    *,
+    char_offset: int = 0,
+    max_chars: int = 16_000,
+) -> tuple[str, bool]:
+    """Return `(formatted_text, truncated)` for an unclipped character slice `[char_offset, char_offset + max_chars)`."""
+    total_chars = len(text)
+    if total_chars == 0:
+        return f'<artifact id="artifact://{ref.sha256}:raw" chars="0">\n! Empty artifact.\n</artifact>', False
+    if char_offset >= total_chars:
+        return (
+            f'<artifact id="artifact://{ref.sha256}:raw" chars="{total_chars}">\n'
+            f"! Requested char_offset={char_offset} reaches or exceeds total chars ({total_chars}).\n"
+            f"</artifact>",
+            False,
+        )
+    end_char = min(total_chars, char_offset + max_chars)
+    chunk = text[char_offset:end_char]
+    truncated = end_char < total_chars
+    if truncated:
+        footer = (
+            f"! Showed chars {char_offset}-{end_char} of {total_chars}. "
+            f'Call Read(ref="artifact://{ref.sha256}:raw", char_offset={end_char}) to continue.'
+        )
+    else:
+        footer = f"! Showed chars {char_offset}-{end_char} of {total_chars} (end of artifact)."
     return (
-        f'<artifact sha256="{ref.sha256}" kind="{ref.kind}" '
-        f'media_type="{ref.media_type}" bytes="{ref.size_bytes}">\n'
-        f"{preview}\n"
-        f"</artifact>"
+        f'<artifact id="artifact://{ref.sha256}:raw" chars="{total_chars}">\n{chunk}\n{footer}\n</artifact>',
+        truncated,
     )
+
+
+def read_text_range(
+    text: str,
+    ref: ArtifactRef,
+    *,
+    start_line: int = 1,
+    end_line: int | None = None,
+    max_chars: int = 16_000,
+    max_line_chars: int = 1000,
+) -> tuple[str, bool]:
+    """Return `(formatted_text, truncated)` for 1-based inclusive `[start_line, end_line]` with `lineno\\tline` prefixes."""
+    lines = text.splitlines()
+    total = len(lines)
+    if total == 0:
+        return f'<artifact id="artifact://{ref.sha256}" lines="0">\n! Empty artifact.\n</artifact>', False
+    if start_line > total:
+        return (
+            f'<artifact id="artifact://{ref.sha256}" lines="{total}">\n'
+            f"! Requested start_line={start_line} exceeds total lines ({total}).\n"
+            f"</artifact>",
+            False,
+        )
+
+    stop = min(total, end_line) if end_line is not None else total
+    out_lines: list[str] = []
+    used_chars = 0
+    last_shown = start_line - 1
+    truncated = False
+    clipped_lines = 0
+
+    for lineno in range(start_line, stop + 1):
+        raw_line = lines[lineno - 1]
+        if len(raw_line) <= max_line_chars:
+            clipped = raw_line
+        else:
+            clipped = f"{raw_line[:max_line_chars]}…[+{len(raw_line) - max_line_chars} chars]"
+            clipped_lines += 1
+        formatted = f"{lineno}\t{clipped}"
+        if out_lines and used_chars + len(formatted) + 1 > max_chars:
+            truncated = True
+            break
+        out_lines.append(formatted)
+        used_chars += len(formatted) + 1
+        last_shown = lineno
+
+    if clipped_lines > 0:
+        truncated = True
+
+    footer: list[str] = []
+    if last_shown < total:
+        next_start = last_shown + 1
+        next_end = min(next_start + 199, total)
+        footer.append(
+            f"! Showed lines {start_line}-{last_shown} of {total}. "
+            f'Call Read(ref="artifact://{ref.sha256}:{next_start}-{next_end}") to continue.'
+        )
+    else:
+        footer.append(f"! Showed lines {start_line}-{last_shown} of {total} (end of artifact).")
+    if clipped_lines > 0:
+        footer.append(
+            f"! {clipped_lines} long line(s) clipped at {max_line_chars} chars. "
+            f'Call Read(ref="artifact://{ref.sha256}:raw", char_offset=0) to paginate unclipped text.'
+        )
+
+    body = "\n".join([*out_lines, *footer])
+    return f'<artifact id="artifact://{ref.sha256}" lines="{total}">\n{body}\n</artifact>', truncated
+
+
+def grep_text(
+    text: str,
+    ref: ArtifactRef,
+    pattern: str,
+    *,
+    ignore_case: bool = False,
+    context_lines: int = 0,
+    max_matches: int = 50,
+    max_line_chars: int = 500,
+    max_chars: int = 16_000,
+) -> tuple[str, bool]:
+    """Search UTF-8 artifact text with a regex and return line-numbered matches within `max_chars`."""
+    flags = re.IGNORECASE if ignore_case else 0
+    compiled = re.compile(pattern, flags)
+    lines = text.splitlines()
+    total = len(lines)
+    matched_indices = [idx for idx, line in enumerate(lines) if compiled.search(line)]
+    total_matches = len(matched_indices)
+    if total_matches == 0:
+        return (
+            f'<artifact id="artifact://{ref.sha256}" lines="{total}">\n! No matches for /{pattern}/.\n</artifact>',
+            False,
+        )
+
+    shown_matches = matched_indices[:max_matches]
+    truncated = total_matches > max_matches
+    included: set[int] = set()
+    for idx in shown_matches:
+        lo = max(0, idx - context_lines)
+        hi = min(total - 1, idx + context_lines)
+        included.update(range(lo, hi + 1))
+
+    out_lines: list[str] = []
+    used_chars = 0
+    char_capped = False
+    prev_idx: int | None = None
+    for idx in sorted(included):
+        sep_line = "--" if prev_idx is not None and idx > prev_idx + 1 else None
+        raw_line = lines[idx]
+        clipped = (
+            raw_line
+            if len(raw_line) <= max_line_chars
+            else f"{raw_line[:max_line_chars]}…[+{len(raw_line) - max_line_chars} chars]"
+        )
+        formatted = f"{idx + 1}\t{clipped}"
+        addition = len(formatted) + 1 + (len(sep_line) + 1 if sep_line is not None else 0)
+        if out_lines and used_chars + addition > max_chars:
+            char_capped = True
+            truncated = True
+            break
+        if sep_line is not None:
+            out_lines.append(sep_line)
+            used_chars += len(sep_line) + 1
+        out_lines.append(formatted)
+        used_chars += len(formatted) + 1
+        prev_idx = idx
+
+    if char_capped:
+        out_lines.append(
+            f"! Output capped at {max_chars} chars (from {total_matches} matching lines). "
+            "Narrow pattern, reduce context_lines/max_matches, or Read specific line ranges."
+        )
+    elif truncated:
+        out_lines.append(
+            f"! Showed first {len(shown_matches)} of {total_matches} matching lines. Narrow pattern or raise max_matches."
+        )
+    else:
+        out_lines.append(f"! {total_matches} matching line(s) in {total} total lines.")
+
+    body = "\n".join(out_lines)
+    return f'<artifact id="artifact://{ref.sha256}" lines="{total}">\n{body}\n</artifact>', truncated

@@ -221,6 +221,18 @@ def cmd_vectorise(args: argparse.Namespace) -> int:
     return 0  # pragma: no cover
 
 
+def cmd_problems(a: argparse.Namespace) -> int:
+    with db.session() as s:
+        items = store.list_problems(s, run_id=a.run_id, priority=a.priority, status=a.status)
+    if a.json:
+        print(json.dumps([p.model_dump(mode="json") for p in items], indent=2))
+    else:
+        for p in items:
+            run_tag = f"run=#{p.run_id}" if p.run_id is not None else "run=detached"
+            print(f"#{p.id}\t{p.priority}\t{p.status}\t{p.subject_kind}:{p.subject_name}\t{run_tag}\t{p.problem}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="strata-agent")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -253,6 +265,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     tp = sub.add_parser("templates", help="list saved templates")
     tp.add_argument("--json", action="store_true")
     tp.set_defaults(fn=cmd_templates)
+
+    pr = sub.add_parser("problems", help="list agent-reported problems queued for triage")
+    pr.add_argument("--run-id", type=int, help="filter by run id")
+    pr.add_argument("--priority", choices=["note", "impairment", "blocker"], help="filter by priority")
+    pr.add_argument("--status", choices=["open", "triaged", "resolved", "wontfix"], help="filter by triage status")
+    pr.add_argument("--json", action="store_true")
+    pr.set_defaults(fn=cmd_problems)
 
     vec = sub.add_parser("vectorise", help="M3 vectorisation workbench (backends, seed, import, sweep, agent, report)")
     vsub = vec.add_subparsers(dest="vec_cmd", required=True)

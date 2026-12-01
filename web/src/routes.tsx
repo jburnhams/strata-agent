@@ -2,6 +2,7 @@
 import type { RouteObject } from 'react-router'
 import { Layout } from './screens/Layout'
 import { NotFoundScreen } from './screens/NotFoundScreen'
+import { ProblemsScreen } from './screens/ProblemsScreen'
 import { RunDetailScreen } from './screens/RunDetailScreen'
 import { RunsScreen } from './screens/RunsScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
@@ -18,6 +19,7 @@ export const routes: RouteObject[] = [
       { path: 'runs/:id', element: <RunDetailScreen /> },
       { path: 'vectorise', element: <VectoriseScreen /> },
       { path: 'vectorise/:id', element: <VectoriseDetailScreen /> },
+      { path: 'problems', element: <ProblemsScreen /> },
       { path: 'templates', element: <TemplatesScreen /> },
       { path: 'system', element: <SystemScreen /> },
       { path: 'settings', element: <SettingsScreen /> },

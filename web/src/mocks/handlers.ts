@@ -3,6 +3,8 @@ import type {
   AgentArmResult,
   BackendInfo,
   EventRecord,
+  ProblemReportOut,
+  ProblemStatus,
   RunSummary,
   Settings,
   TemplateRecord,
@@ -12,6 +14,7 @@ import type {
 import {
   defaultSettings,
   initialEvents,
+  initialProblems,
   initialRuns,
   initialTemplates,
   initialVectorBackends,
@@ -31,6 +34,7 @@ export const mock = {
   runs: [...initialRuns] as RunSummary[],
   templates: [...initialTemplates] as TemplateRecord[],
   events: { ...initialEvents } as Record<number, EventRecord[]>,
+  problems: [...initialProblems] as ProblemReportOut[],
   vectorBackends: [...initialVectorBackends] as BackendInfo[],
   vectorItems: [...initialVectorItems] as VectorItemSummary[],
   vectorCandidates: { ...initialVectorCandidates } as Record<number, VectorCandidateRecord[]>,
@@ -41,6 +45,7 @@ export function resetMock() {
   mock.runs = [...initialRuns]
   mock.templates = [...initialTemplates]
   mock.events = { ...initialEvents }
+  mock.problems = [...initialProblems]
   mock.vectorBackends = [...initialVectorBackends]
   mock.vectorItems = [...initialVectorItems]
   mock.vectorCandidates = { ...initialVectorCandidates }
@@ -64,6 +69,8 @@ export const paths = {
   vectorItem: '/api/vectorise/items/:id',
   vectorSweep: '/api/vectorise/items/:id/sweep',
   vectorAgent: '/api/vectorise/items/:id/agent',
+  problems: '/api/problems',
+  problem: '/api/problems/:id',
 } as const
 
 const refused = (detail: string, status = 400) => HttpResponse.json({ detail }, { status })
@@ -231,7 +238,24 @@ export const handlers = [
     const result: AgentArmResult = { arm: b.arm, item_id: id, run, candidate }
     return HttpResponse.json(result)
   }),
+  http.get(at(paths.problems), ({ request }) => {
+    const url = new URL(request.url)
+    const runIdParam = url.searchParams.get('run_id')
+    const rows = runIdParam ? mock.problems.filter(p => p.run_id === Number(runIdParam)) : mock.problems
+    return HttpResponse.json(rows)
+  }),
+  http.patch(at(paths.problem), async ({ params, request }) => {
+    const id = Number(params.id)
+    const b = (await request.json()) as { status: ProblemStatus }
+    const found = mock.problems.find(p => p.id === id)
+    if (!found) return refused(`There is no problem report ${String(params.id)}.`, 404)
+    const updated: ProblemReportOut = { ...found, status: b.status }
+    mock.problems = mock.problems.map(p => (p.id === id ? updated : p))
+    return HttpResponse.json(updated)
+  }),
 ]
+
+export const problemsEmpty = http.get(at(paths.problems), () => HttpResponse.json([]))
 
 export const vectorItemsEmpty = http.get(at(paths.vectorItems), () => HttpResponse.json([]))
 

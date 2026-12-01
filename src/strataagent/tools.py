@@ -51,7 +51,9 @@ class ToolResult:
     text: str
     artifacts: list[ArtifactRef] = field(default_factory=_empty_refs)
     image_refs: list[str] = field(default_factory=_empty_strs)
+    pinned_image_refs: list[str] = field(default_factory=_empty_strs)
     is_error: bool = False
+    truncated: bool = False
     ending_status: str | None = None
     ending_payload: dict[str, Any] | None = None
     normalisations: int = 0
@@ -70,6 +72,8 @@ class ToolSpec:
     handler: ToolHandler
     use: ToolUse = "during"
     aliases: dict[str, str] = field(default_factory=_empty_str_dict)
+    read_only: bool = False
+    no_spill: bool = False
 
 
 @dataclass
@@ -158,6 +162,11 @@ class ToolGroup:
         """Names of granted tools that can only end a run (`use` = `finish`, such as `Complete`)."""
         return {name for name, (spec, _ov) in self._by_public_name.items() if spec.use == "finish"}
 
+    def is_read_only(self, public_name: str) -> bool:
+        """Whether `public_name` is a granted read-only tool (used for Keel §7a `unread` tracking)."""
+        entry = self._by_public_name.get(public_name)
+        return entry is not None and entry[0].read_only
+
     def advertised_schemas(self, *, endings_only: bool = False) -> list[dict[str, Any]]:
         """OpenAI-format tool definitions visible to the model (hiding `hidden`/`deferred` tools and `fixed_args`)."""
         schemas: list[dict[str, Any]] = []
@@ -224,17 +233,18 @@ class ToolGroup:
             return ToolResult(text=f"Error executing '{name}': {e}", is_error=True, normalisations=norm_count)
 
         result.normalisations += norm_count
-        if len(result.text) > self.max_result_chars and result.ending_status is None:
+        if len(result.text) > self.max_result_chars and result.ending_status is None and not spec.no_spill:
+            total_lines = len(result.text.splitlines())
             ref = store_text(
                 ctx.session,
                 result.text,
                 kind="tool_output",
                 produced_by_run_id=ctx.run_id,
-                meta={"tool": name},
+                meta={"tool": name, "lines": total_lines},
                 root=ctx.artifact_root,
             )
             result.artifacts.append(ref)
-            result.text = format_stub(ref, preview_text(result.text))
+            result.text = format_stub(ref, preview_text(result.text), total_lines=total_lines)
         return result
 
 
