@@ -1,5 +1,15 @@
 # Progress log
 
+## 2026-12-01: Phase B vectorisation harness (Potrace fallback + skeleton-junction stroke splitting)
+
+- Added `fallback:potrace` alongside `fallback:vtracer` in `fitters.py` (preserving inherited `<g transform>` attributes), pure-NumPy Zhang-Suen `skeletonize` + `split_region_strokes` (merging collinear crossing arms across junctions), automatic split evaluation in `arm_b.py`, and the transactional `split_region` tool in `agent_harness.py`.
+- Synthetic starter corpus (`arm_b`, policy `clean`, with `potrace` on `PATH`):
+  - `junction_cross`: IoU **0.915** / 16 segments (up from 0.817 / 74 segments)
+  - `circle_and_arc`: IoU **0.961** / 18 segments, 2 primitives (up from 0.957 / 32 segments)
+  - `nested_holes`: IoU **0.992** / 16 segments (up from 0.961)
+  - `near_parallel`: IoU **0.898** / 13 segments; `hatch_patch`: IoU **0.962** / 126 segments; `dots_and_specks`: IoU **0.924** / 9 segments, 5 primitives.
+  - Mean IoU across the 6 starter items rose from **0.865** to **0.942**.
+
 ## 2026-12-01: Keel Core artifact tools (`Read`, `Grep`, `InspectImage`), `ReportProblem`, and one-turn image retention
 
 - Turned the live-trial lessons into general Keel Core capabilities from `prompts/agent-design/`:

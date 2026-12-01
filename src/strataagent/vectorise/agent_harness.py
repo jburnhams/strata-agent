@@ -27,7 +27,7 @@ from strataagent.vectorise import arm_b, fitters, metrics, render, residuals, sc
 
 WORKLOAD = "vectorise"
 # State-changing tools whose successful calls are replayed to rebuild a session from the event ledger.
-REPLAYED_TOOLS: frozenset[str] = frozenset({"apply_candidate", "rollback", "submit_svg"})
+REPLAYED_TOOLS: frozenset[str] = frozenset({"apply_candidate", "split_region", "rollback", "submit_svg"})
 
 ArmId = Literal[
     "arm_c_haiku_direct",
@@ -383,6 +383,99 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
             )
         )
 
+    def handle_split_region(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        rid = _region_id(args)
+        expected_version = int(args.get("expected_version", -1))
+        if expected_version != vs.current.version:
+            return ToolResult(
+                text=f"Version conflict: expected {expected_version}, current is {vs.current.version}.",
+                is_error=True,
+            )
+        reg = next((r for r in vs.regions if r.region_id == rid), None)
+        if reg is None:
+            return ToolResult(text=f"Unknown region_id {rid!r}.", is_error=True)
+
+        sub_regions = fitters.split_region_strokes(reg)
+        if len(sub_regions) < 2:
+            return ToolResult(
+                text=json.dumps(
+                    {
+                        "region_id": rid,
+                        "split": False,
+                        "scene_version": vs.current.version,
+                        "reason": "No separable stroke junctions found in this region.",
+                    },
+                    sort_keys=True,
+                )
+            )
+
+        next_scene = vs.current.model_copy(deep=True)
+        next_scene.version = vs.current.version + 1
+        target_comp_id = f"c_{rid}"
+        kept_components = [c for c in next_scene.components if c.id != target_comp_id]
+        sub_summaries: list[dict[str, Any]] = []
+        new_proposals: dict[str, list[fitters.RegionCandidate]] = {}
+
+        for sub in sub_regions:
+            cands = fitters.propose_candidates(sub, z_order=len(kept_components))
+            new_proposals[sub.region_id] = cands
+            chosen, _reason = arm_b._select_candidate(cands, policy=vs.policy)  # pyright: ignore[reportPrivateUsage]
+            kept_components.append(chosen.component.model_copy(deep=True))
+            sub_summaries.append(
+                {
+                    "region_id": sub.region_id,
+                    "bbox": list(sub.bbox),
+                    "area_px": sub.pixel_count,
+                    "chosen_kind": chosen.component.kind,
+                    "provenance": chosen.component.provenance,
+                    "local_iou": chosen.local_iou,
+                }
+            )
+
+        next_scene.components = kept_components
+        svg = scene.compile_scene_to_svg(next_scene)
+        svg_guard.validate_and_measure_svg(svg, pure_vector=True)
+        rendered, m, improved = vs.score_and_track(svg)
+
+        vs.regions = [r for r in vs.regions if r.region_id != rid] + sub_regions
+        vs.proposals.pop(rid, None)
+        vs.proposals.update(new_proposals)
+        vs.current = next_scene
+        vs.history.append(next_scene.model_copy(deep=True))
+        vs.decisions.append(
+            {
+                "action": "split_region",
+                "region_id": rid,
+                "sub_regions": [s["region_id"] for s in sub_summaries],
+                "version": next_scene.version,
+            }
+        )
+
+        diff_ref = artifacts.store_bytes(
+            ctx.session,
+            metrics.render_diff_png(vs.source_png, rendered),
+            kind="agent_diff",
+            media_type="image/png",
+            produced_by_run_id=ctx.run_id,
+            root=ctx.artifact_root,
+        )
+        return ToolResult(
+            text=json.dumps(
+                {
+                    "region_id": rid,
+                    "split": True,
+                    "scene_version": next_scene.version,
+                    "sub_regions": sub_summaries,
+                    "improved_best": improved,
+                    "metrics": m.model_dump(mode="json"),
+                    "diff_artifact": f"artifact://{diff_ref.sha256}",
+                },
+                sort_keys=True,
+            ),
+            artifacts=[diff_ref],
+            image_refs=[diff_ref.sha256],
+        )
+
     def handle_rollback(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         version = int(args.get("version", -1))
         found = next((h for h in vs.history if h.version == version), None)
@@ -437,6 +530,22 @@ def build_harness_tool_group(vs: VectorSession) -> ToolGroup:
             parameters={"type": "object", "properties": {}},
             handler=handle_classify_residuals,
             read_only=True,
+        ),
+        ToolSpec(
+            name="split_region",
+            description=(
+                "Split a connected-component region at skeleton junctions into separate stroke sub-regions, "
+                "re-fitting each stroke with geometric primitives and Potrace/VTracer fallbacks at expected_version."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "region_id": {"type": "string", "description": "a region id from inspect_scene, e.g. r_001"},
+                    "expected_version": {"type": "integer"},
+                },
+                "required": ["region_id", "expected_version"],
+            },
+            handler=handle_split_region,
         ),
         ToolSpec(
             name="rollback",
@@ -565,11 +674,11 @@ def run_agent_arm(
     else:
         system_prompt = (
             "You are guiding a deterministic vectorisation harness. Prefer compact geometric primitives over "
-            "dense contours when fidelity meets policy. Use inspect_scene, propose_reconstructions, "
-            "classify_residuals, apply_candidate, and rollback, then call Complete. "
-            "Use InspectImage(region=...) to zoom into fine detail on the source/render/diff artifacts, Read/Grep for "
-            "any offloaded artifact stubs, and ReportProblem (report and continue) whenever a tool behaves unexpectedly "
-            "or lacks a capability you need (e.g. splitting touching strokes or a missing fitter)."
+            "dense contours when fidelity meets policy. Use inspect_scene, propose_reconstructions, split_region "
+            "(to separate touching strokes at skeleton junctions), classify_residuals, apply_candidate, and rollback, "
+            "then call Complete. Use InspectImage(region=...) to zoom into fine detail on the source/render/diff "
+            "artifacts, Read/Grep for any offloaded artifact stubs, and ReportProblem (report and continue) whenever "
+            "a tool behaves unexpectedly or lacks a capability you need."
         )
         user_msg = (
             f"Inspect and refine the Arm B scene for '{item.name}' ({item.width}x{item.height}, policy={policy}). "

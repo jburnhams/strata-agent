@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-01
 
+**Phase B vectorisation harness: Potrace contour fallback and skeleton-junction stroke splitting**
+Asked for: next phase after PR #7 — upgrade the vectorisation harness with the top two improvements identified in the live trials (`docs/progress.md`).
+
+- `src/strataagent/vectorise/fitters.py`: added `_extract_svg_paths` (preserving inherited `<g transform>` and `fill`), `_fit_potrace_contour` (`fallback:potrace` alongside `fallback:vtracer` whenever `potrace` is on `PATH`), pure-NumPy Zhang-Suen `skeletonize`, and `split_region_strokes` (junction detection, branch separation, opposite-collinear stroke merging, and multi-source BFS pixel assignment).
+- `src/strataagent/vectorise/arm_b.py`: tries `split_region_strokes` when no single geometric primitive clears the policy IoU floor, adopting split primitives when all sub-regions clear the floor and otherwise selecting the highest-IoU contour fallback (Potrace or VTracer).
+- `src/strataagent/vectorise/agent_harness.py`: added transactional `split_region(region_id, expected_version)` tool to the harness `ToolGroup` and `REPLAYED_TOOLS` so agents can decompose touching-stroke regions on demand.
+- `tests/unit/test_arm_b.py`, `tests/unit/test_agent_harness.py`: unit tests for stroke splitting, Potrace fallback, and the `split_region` harness tool.
+
 **Keel Core built-in artifact tools (`Read`, `Grep`, `InspectImage`), `ReportProblem` triage queue, one-turn image retention, and `unread` tracking**
 Asked for: use the vectorisation workload to drive general Keel Core agent improvements grounded in `prompts/agent-design/` (`artifacts.md`, `vision.md`, `memory.md` §6, `keel/outputs.md` §7a).
 

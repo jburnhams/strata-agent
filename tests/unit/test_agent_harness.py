@@ -377,3 +377,47 @@ def test_harness_answers_stay_small_on_a_busy_picture_and_accept_component_ids(d
     by_component = tools.execute(ctx, "propose_reconstructions", {"region_id": f"c_{rid}"})
     assert not by_component.is_error
     assert json.loads(by_component.text)["region_id"] == rid
+
+
+def test_split_region_harness_tool(db_session: Session, tmp_path: Path):
+    import io
+
+    from PIL import Image, ImageDraw
+
+    from strataagent.tools import ToolContext
+
+    # Draw a '+' cross (splittable) and a separate small square (non-splittable).
+    im = Image.new("RGB", (128, 128), "white")
+    draw = ImageDraw.Draw(im)
+    draw.rectangle((16, 58, 96, 66), fill="black")
+    draw.rectangle((52, 22, 60, 102), fill="black")
+    draw.rectangle((106, 10, 118, 22), fill="black")
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    item = sweep.import_raster_item(db_session, "cross_and_box", buf.getvalue(), root=tmp_path)
+    row = db_session.get(agent_harness.VectorItem, item.id)
+    assert row is not None
+    vs = agent_harness._init_session(db_session, row, policy="clean", root=tmp_path)
+    tools = agent_harness.build_harness_tool_group(vs)
+    run = engine.create_run(db_session, engine.RunSpec(initial_user_message="split"))
+    ctx = ToolContext(session=db_session, run_id=run.id, artifact_root=tmp_path)
+
+    # Version conflict guard & unknown region guard.
+    assert tools.execute(ctx, "split_region", {"region_id": "r_001", "expected_version": 99}).is_error
+    assert tools.execute(ctx, "split_region", {"region_id": "r_999", "expected_version": 1}).is_error
+
+    # Non-splittable small square returns split=False cleanly.
+    small_reg = min(vs.regions, key=lambda r: r.pixel_count)
+    no_split = tools.execute(ctx, "split_region", {"region_id": small_reg.region_id, "expected_version": 1})
+    assert not no_split.is_error
+    assert json.loads(no_split.text)["split"] is False
+
+    # Splittable cross separates into 2 stroke sub-regions and increments scene_version.
+    cross_reg = max(vs.regions, key=lambda r: r.pixel_count)
+    did_split = tools.execute(ctx, "split_region", {"region_id": cross_reg.region_id, "expected_version": 1})
+    assert not did_split.is_error
+    payload = json.loads(did_split.text)
+    assert payload["split"] is True
+    assert payload["scene_version"] == 2
+    assert len(payload["sub_regions"]) == 2
+    assert "diff_artifact" in payload

@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image
 from strata_python.contracts import ApiModel
 
-from strataagent.vectorise.fitters import RegionCandidate, extract_regions, propose_candidates
+from strataagent.vectorise.fitters import RegionCandidate, extract_regions, propose_candidates, split_region_strokes
 from strataagent.vectorise.metrics import VectorMetrics, compute_metrics
 from strataagent.vectorise.render import render_svg_to_png
 from strataagent.vectorise.residuals import ResidualRecord, classify_residuals
@@ -81,9 +81,39 @@ def run_arm_b(
     primitive_count = 0
     fallback_count = 0
 
-    for z_idx, region in enumerate(regions):
-        cands = propose_candidates(region, z_order=z_idx)
+    for region in regions:
+        cands = propose_candidates(region, z_order=len(components))
         chosen, reason = _select_candidate(cands, policy=policy)
+        if chosen.component.kind == "fallback_svg":
+            # Try splitting touching strokes at skeleton junctions so crossing bars can recover clean primitives.
+            sub_regions = split_region_strokes(region)
+            if len(sub_regions) >= 2:
+                sub_picks: list[tuple[RegionCandidate, str, str]] = []
+                all_primitive = True
+                for sub_idx, sub in enumerate(sub_regions):
+                    sub_cands = propose_candidates(sub, z_order=len(components) + sub_idx)
+                    sub_chosen, sub_reason = _select_candidate(sub_cands, policy=policy)
+                    if sub_chosen.component.kind == "fallback_svg":
+                        all_primitive = False
+                        break
+                    sub_picks.append((sub_chosen, sub_reason, sub.region_id))
+                if all_primitive and sub_picks:
+                    for sub_chosen, sub_reason, sub_rid in sub_picks:
+                        components.append(sub_chosen.component)
+                        primitive_count += 1
+                        decisions.append(
+                            {
+                                "region_id": sub_rid,
+                                "parent_region_id": region.region_id,
+                                "chosen": sub_chosen.component.provenance,
+                                "kind": sub_chosen.component.kind,
+                                "local_iou": sub_chosen.local_iou,
+                                "param_count": sub_chosen.param_count,
+                                "reason": f"split from {region.region_id}: {sub_reason}",
+                            }
+                        )
+                    continue
+
         components.append(chosen.component)
         if chosen.component.kind == "fallback_svg":
             fallback_count += 1
