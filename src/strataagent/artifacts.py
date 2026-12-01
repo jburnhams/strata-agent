@@ -122,6 +122,17 @@ def get_meta(s: Session, sha256: str) -> ArtifactRef:
     return _to_ref(row)
 
 
+def artifact_path(s: Session, sha256: str, *, root: Path | None = None) -> Path:
+    """Return the resolved on-disk path for a stored artifact, raising KeyError if missing."""
+    row = s.get(Artifact, sha256)
+    if row is None:
+        raise KeyError(f"There is no artifact {sha256}.")
+    path = (_artifact_root(root) / row.rel_path).resolve()
+    if not path.is_file():
+        raise KeyError(f"Artifact blob {sha256} is missing on disk.")
+    return path
+
+
 def read_bytes(s: Session, sha256: str, *, root: Path | None = None) -> tuple[ArtifactRef, bytes]:
     """Return `(ArtifactRef, bytes)` for a stored artifact, raising KeyError if missing from DB or disk."""
     row = s.get(Artifact, sha256)

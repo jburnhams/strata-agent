@@ -844,6 +844,11 @@ export interface components {
              */
             rollbacks: number;
             /**
+             * Subagents Spawned
+             * @default 0
+             */
+            subagents_spawned: number;
+            /**
              * Tool Calls
              * @default 0
              */

@@ -15,6 +15,7 @@ from strata_python.tasks import Ticker
 from strataagent import __version__, db, engine, settings, store, worker
 from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
+from strataagent.vectorise import eval_export as vec_eval_export
 from strataagent.vectorise import sweep as vec_sweep
 
 if TYPE_CHECKING:
@@ -218,6 +219,28 @@ def cmd_vectorise(args: argparse.Namespace) -> int:
                 f"iou={a.mean_iou:.3f} segs={a.mean_segments:.1f} gzip={a.mean_gzip_bytes:.0f}B"
             )
         return 0
+    if args.vec_cmd == "export-eval":
+        with db.session() as s:
+            try:
+                summary = vec_eval_export.export_vectorise_eval(
+                    s,
+                    experiment_name=args.name,
+                    dataset_name=args.dataset,
+                    baseline=args.baseline,
+                    candidates=args.candidate or None,
+                    policy=args.policy,
+                    base_url=args.models_url,
+                )
+            except (KeyError, ValueError, RuntimeError) as e:
+                sys.exit(str(e))
+        if args.json:
+            print(summary.model_dump_json(indent=1))
+            return 0
+        print(
+            f"Exported eval {summary.experiment!r} (dataset={summary.dataset!r}, items={summary.items}, "
+            f"baseline={summary.baseline!r}, candidates={summary.candidates}, outputs={summary.recorded_outputs})"
+        )
+        return 0
     return 0  # pragma: no cover
 
 
@@ -336,6 +359,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     vr = vsub.add_parser("report", help="print quality/complexity frontier summary across all arms")
     vr.add_argument("--json", action="store_true")
     vr.set_defaults(fn=cmd_vectorise)
+    ve = vsub.add_parser("export-eval", help="export corpus items and candidates to strata-models evals over HTTP")
+    ve.add_argument("name", help="strata-models experiment name")
+    ve.add_argument("--dataset", help="override dataset name (defaults to experiment name)")
+    ve.add_argument("--baseline", help="baseline candidate name (defaults to first sorted candidate)")
+    ve.add_argument("--candidate", action="append", help="filter to specific candidate/backend (repeatable)")
+    ve.add_argument("--policy", choices=["clean", "facsimile", "abstract"], help="filter to one policy preset")
+    ve.add_argument("--models-url", help="override strata-models base URL")
+    ve.add_argument("--json", action="store_true")
+    ve.set_defaults(fn=cmd_vectorise)
 
     shared.add_set(sub, settings.SETTINGS)
     shared.add_serve(sub, run_server, default_port=8360)

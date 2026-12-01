@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-01
 
+**Keel Core `SpawnSubagent` built-in tool and `strata-models` HTTP eval exporter**
+Asked for: bridge `strata-agent` vectorisation runs directly into `strata-models`'s evals framework (instead of duplicating eval machinery) and expose Keel subagent delegation to agents.
+
+- `src/strataagent/builtins.py`, `src/strataagent/engine.py`: added `make_spawn_subagent_tool()` (`SpawnSubagent` supporting `isolated` and prompt-cache-sharing `fork` modes, `max_depth` recursion guard, and bounded `max_turns`) and tracked `subagents_spawned` on `RunDigest`.
+- `src/strataagent/artifacts.py`, `src/strataagent/vectorise/eval_export.py` **new**, `src/strataagent/cli.py`: added `artifacts.artifact_path()`, `export_vectorise_eval()`, and `strata-agent vectorise export-eval` pushing datasets, `vectorise` specs, and recorded SVG/PNG candidate outputs to `strata-models` over HTTP (`PUT /api/evals/datasets/{name}`, `PUT /api/evals/{name}/spec`, `PUT /api/evals/{name}/outputs/{candidate}`).
+- `tests/unit/test_builtins.py`, `tests/unit/test_agent_harness.py`: unit tests for `SpawnSubagent` (`isolated`/`fork`/depth guard) and `export_vectorise_eval`.
+
 **Keel Core promoted-learning injection, `LearningsScreen` + `RunDigest` UI, and rollback authority fix**
 Asked for: close the Keel memory loop (`memory.md` §3c), surface `Learnings` + `RunDigest` in the `strata-react` UI, and fix the rollback override caught in the live Haiku v3 trial.
 

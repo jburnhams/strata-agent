@@ -1,5 +1,11 @@
 # Progress log
 
+## 2026-12-01: Live v4 memory-loop trial, `strata-models` HTTP eval bridge, and `SpawnSubagent` tool
+
+- Live v4 trial (`claude-haiku-5-5-api` + `gemini-3.5-flash-lite-api`, `$0.00821` total across 6 runs, 0 errors / 0 cache collapses) confirmed promoted learnings cut turns and cost by 33–39% on `junction_cross` and `hatch_patch` across both models, and Haiku autonomously filed Problem #2 (`capability:propose_reconstructions`: no curved Bézier stroke fitter on `near_parallel`) + a `Retrospect` learning in the same run.
+- Extended `strata-models` (`#200`: `PUT /api/evals/datasets/{name}` + `PUT /api/evals/{name}/outputs/{candidate}`) and `strata-python` (`#121`: `put_eval_dataset`/`put_eval_spec`/`put_eval_outputs`/`run_eval`/`get_eval`/`get_eval_report`) so any app can push datasets and recorded outputs into `strata-models` over HTTP.
+- Added `strata-agent vectorise export-eval` (`vectorise/eval_export.py`) and the Keel Core `SpawnSubagent` built-in tool (`builtins.make_spawn_subagent_tool` + `RunDigest.subagents_spawned`).
+
 ## 2026-12-01: Live Haiku v3 trial, `Retrospect` light-model eval, promoted-learning injection, and `Learnings` / `RunDigest` UI
 
 - Live Haiku v3 trial (`claude-haiku-5-5-api`, `$0.00579` total across 3 fixtures, 0 tool errors / 0 cache collapses):

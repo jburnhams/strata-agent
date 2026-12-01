@@ -76,6 +76,7 @@ class RunDigest(ApiModel):
     unread_count: int = 0
     problems_reported: int = 0
     learnings_captured: int = 0
+    subagents_spawned: int = 0
     max_tool_result_chars: int = 0
     high_friction: bool = False
 
@@ -147,6 +148,7 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
 
     problems = int(s.scalar(select(func.count(ProblemReport.id)).where(ProblemReport.run_id == run_id)) or 0)
     learnings = int(s.scalar(select(func.count(LearningCandidate.id)).where(LearningCandidate.run_id == run_id)) or 0)
+    subagents = int(s.scalar(select(func.count(AgentRun.id)).where(AgentRun.parent_run_id == run_id)) or 0)
     high_friction = any(
         (
             tool_errors > 0,
@@ -167,6 +169,7 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
         unread_count=unread_count,
         problems_reported=problems,
         learnings_captured=learnings,
+        subagents_spawned=subagents,
         max_tool_result_chars=max_tool_result_chars,
         high_friction=high_friction,
     )
