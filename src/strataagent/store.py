@@ -286,9 +286,10 @@ def list_problems(
     run_id: int | None = None,
     priority: str | None = None,
     status: str | None = None,
-    limit: int = 100,
+    after: int | None = None,
+    limit: int | None = None,
 ) -> list[ProblemReportOut]:
-    """Return problem reports newest first, optionally filtered by run, priority, or triage status."""
+    """Return problem reports newest first, optionally filtered and cursor-paginated (`after=<last id>`)."""
     q = select(ProblemReport).order_by(ProblemReport.id.desc())
     if run_id is not None:
         q = q.where(ProblemReport.run_id == run_id)
@@ -296,7 +297,28 @@ def list_problems(
         q = q.where(ProblemReport.priority == priority)
     if status:
         q = q.where(ProblemReport.status == status)
-    return [_problem_out(r) for r in s.scalars(q.limit(limit)).all()]
+    if after is not None:
+        q = q.where(ProblemReport.id < after)
+    if limit is not None:
+        q = q.limit(limit)
+    return [_problem_out(r) for r in s.scalars(q).all()]
+
+
+def page_problems(
+    s: Session,
+    *,
+    run_id: int | None = None,
+    priority: str | None = None,
+    status: str | None = None,
+    after: int | None = None,
+    limit: int = 50,
+) -> Page[ProblemReportOut]:
+    """Cursor-paged problem reports (`after=<last id>`), newest first."""
+    rows = list_problems(s, run_id=run_id, priority=priority, status=status, after=after, limit=limit + 1)
+    has_more = len(rows) > limit
+    items = rows[:limit]
+    nxt = str(items[-1].id) if has_more and items else None
+    return Page(items=items, next=nxt, total=None)
 
 
 def update_problem_status(s: Session, problem_id: int, status: ProblemStatus) -> ProblemReportOut:

@@ -164,8 +164,21 @@ def create_app() -> FastAPI:
         run_id: int | None = None,
         priority: str | None = None,
         status: str | None = None,
+        after: int | None = None,
+        limit: int | None = None,
     ) -> list[store.ProblemReportOut]:
-        return store.list_problems(s, run_id=run_id, priority=priority, status=status)
+        return store.list_problems(s, run_id=run_id, priority=priority, status=status, after=after, limit=limit)
+
+    @app.get("/api/problems/page")
+    def get_problems_page(
+        s: DbSession,
+        run_id: int | None = None,
+        priority: str | None = None,
+        status: str | None = None,
+        after: int | None = None,
+        limit: int = 50,
+    ) -> Page[store.ProblemReportOut]:
+        return store.page_problems(s, run_id=run_id, priority=priority, status=status, after=after, limit=limit)
 
     @app.patch("/api/problems/{problem_id}")
     def patch_problem(

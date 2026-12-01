@@ -55,6 +55,18 @@ def make_read_tool(*, max_chars: int = 16_000) -> ToolSpec:
             )
 
         text = data.decode("utf-8", errors="replace")
+        raw_char_offset = args.get("char_offset")
+        if raw_char_offset is not None:
+            if not isinstance(raw_char_offset, int) or raw_char_offset < 0:
+                return ToolResult(text="Error: char_offset must be an integer >= 0.", is_error=True)
+            formatted, truncated = artifacts.read_raw_slice(
+                text, meta, char_offset=raw_char_offset, max_chars=max_chars
+            )
+            return ToolResult(text=formatted, truncated=truncated)
+        if parsed.raw:
+            formatted, truncated = artifacts.read_raw_slice(text, meta, char_offset=0, max_chars=max_chars)
+            return ToolResult(text=formatted, truncated=truncated)
+
         arg_start = args.get("start_line")
         arg_end = args.get("end_line")
         start_line = int(arg_start) if isinstance(arg_start, int) else parsed.start_line
@@ -87,15 +99,16 @@ def make_read_tool(*, max_chars: int = 16_000) -> ToolSpec:
     return ToolSpec(
         name="Read",
         description=(
-            "Read a stored text/JSON/SVG artifact by ref (`artifact://<sha256>` or `artifact://<sha256>:1-200`). "
-            "Returns line-numbered content (`lineno\\tline`). Always pass a line range for large artifacts."
+            "Read a stored text/JSON/SVG artifact by ref (`artifact://<sha256>`, `artifact://<sha256>:1-200`, or "
+            "`artifact://<sha256>:raw` with `char_offset` for unclipped character pagination of long lines). "
+            "Always pass a line range or `char_offset` for large artifacts."
         ),
         parameters={
             "type": "object",
             "properties": {
                 "ref": {
                     "type": "string",
-                    "description": "Artifact ref, e.g. 'artifact://<sha256>' or 'artifact://<sha256>:1-200'.",
+                    "description": "Artifact ref, e.g. 'artifact://<sha256>:1-200' or 'artifact://<sha256>:raw'.",
                 },
                 "start_line": {
                     "type": "integer",
@@ -103,6 +116,11 @@ def make_read_tool(*, max_chars: int = 16_000) -> ToolSpec:
                     "description": "Optional 1-based inclusive start line.",
                 },
                 "end_line": {"type": "integer", "minimum": 1, "description": "Optional 1-based inclusive end line."},
+                "char_offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Optional 0-based character offset for unclipped raw pagination of long lines.",
+                },
             },
             "required": ["ref"],
         },
@@ -113,8 +131,8 @@ def make_read_tool(*, max_chars: int = 16_000) -> ToolSpec:
     )
 
 
-def make_grep_tool(*, default_max_matches: int = 50) -> ToolSpec:
-    """Keel built-in `Grep` over `artifact://<sha256>` text/JSON/SVG artifacts."""
+def make_grep_tool(*, default_max_matches: int = 50, max_chars: int = 16_000) -> ToolSpec:
+    """Keel built-in `Grep` over `artifact://<sha256>` text/JSON/SVG artifacts (character-bounded)."""
 
     def _handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         raw_ref = str(args.get("ref") or "").strip()
@@ -150,6 +168,7 @@ def make_grep_tool(*, default_max_matches: int = 50) -> ToolSpec:
                 ignore_case=ignore_case,
                 context_lines=context_lines,
                 max_matches=max_matches,
+                max_chars=max_chars,
             )
         except re.error as e:
             return ToolResult(text=f"Error: invalid regex {pattern!r}: {e}", is_error=True)

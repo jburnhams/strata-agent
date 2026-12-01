@@ -177,6 +177,31 @@ def test_read_and_grep_over_spilled_artifact(db_session: Session, tmp_path: Path
     assert 'dims="32x24"' in stub
     assert "InspectImage" in stub
 
+    # Long single-line artifact: normal Read marks truncated=True and :raw + char_offset paginates unclipped tail.
+    long_line = "A" * 1200 + "TAIL_MARKER_XYZ"
+    long_ref = artifacts.store_text(db_session, long_line, kind="tool_output", root=tmp_path)
+    wide_read = ToolGroup([builtins.make_read_tool(max_chars=5000)])
+    clipped_res = wide_read.execute(ctx, "Read", {"ref": f"artifact://{long_ref.sha256}:1-1"})
+    assert clipped_res.truncated
+    assert "clipped at 1000 chars" in clipped_res.text
+    raw_head = group.execute(ctx, "Read", {"ref": f"artifact://{long_ref.sha256}:raw"})
+    assert raw_head.truncated
+    assert "char_offset=500" in raw_head.text
+    raw_tail = group.execute(ctx, "Read", {"ref": f"artifact://{long_ref.sha256}:raw", "char_offset": 1000})
+    assert not raw_tail.truncated
+    assert "TAIL_MARKER_XYZ" in raw_tail.text
+    assert group.execute(ctx, "Read", {"ref": f"artifact://{long_ref.sha256}:raw", "char_offset": -1}).is_error
+    past_eof = group.execute(ctx, "Read", {"ref": f"artifact://{long_ref.sha256}:raw", "char_offset": 99_999})
+    assert not past_eof.truncated
+    assert "reaches or exceeds" in past_eof.text
+
+    # Grep respects total max_chars cap even with no_spill=True.
+    tight_grep = ToolGroup([builtins.make_grep_tool(max_chars=120)])
+    capped = tight_grep.execute(ctx, "Grep", {"ref": f"artifact://{sha}", "pattern": "line_", "max_matches": 200})
+    assert capped.truncated
+    assert "Output capped at 120 chars" in capped.text
+    assert len(capped.text) < 400
+
 
 def test_inspect_image_crop_and_one_turn_eviction(db_session: Session, tmp_path: Path):
     spec_img = artifacts.store_bytes(
@@ -395,6 +420,14 @@ def test_report_problem_validation_persistence_api_and_cli(client: TestClient, c
         == 1
     )
     assert client.patch("/api/problems/9999", json={"status": "triaged"}).status_code == 404
+
+    # Cursor pagination via /api/problems/page and /api/problems?after=...&limit=...
+    page1 = client.get("/api/problems/page", params={"limit": 1}).json()
+    assert len(page1["items"]) == 1
+    assert page1["next"] == str(page1["items"][0]["id"])
+    page2 = client.get("/api/problems/page", params={"limit": 1, "after": int(page1["next"])}).json()
+    assert len(page2["items"]) == 1
+    assert page2["next"] is None
 
     # CLI listing.
     assert cli.main(["problems", "--json"]) == 0

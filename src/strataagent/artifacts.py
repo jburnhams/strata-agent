@@ -249,6 +249,40 @@ def parse_artifact_ref(value: str) -> ParsedArtifactRef:
     return ParsedArtifactRef(sha256=sha, start_line=start, end_line=end)
 
 
+def read_raw_slice(
+    text: str,
+    ref: ArtifactRef,
+    *,
+    char_offset: int = 0,
+    max_chars: int = 16_000,
+) -> tuple[str, bool]:
+    """Return `(formatted_text, truncated)` for an unclipped character slice `[char_offset, char_offset + max_chars)`."""
+    total_chars = len(text)
+    if total_chars == 0:
+        return f'<artifact id="artifact://{ref.sha256}:raw" chars="0">\n! Empty artifact.\n</artifact>', False
+    if char_offset >= total_chars:
+        return (
+            f'<artifact id="artifact://{ref.sha256}:raw" chars="{total_chars}">\n'
+            f"! Requested char_offset={char_offset} reaches or exceeds total chars ({total_chars}).\n"
+            f"</artifact>",
+            False,
+        )
+    end_char = min(total_chars, char_offset + max_chars)
+    chunk = text[char_offset:end_char]
+    truncated = end_char < total_chars
+    if truncated:
+        footer = (
+            f"! Showed chars {char_offset}-{end_char} of {total_chars}. "
+            f'Call Read(ref="artifact://{ref.sha256}:raw", char_offset={end_char}) to continue.'
+        )
+    else:
+        footer = f"! Showed chars {char_offset}-{end_char} of {total_chars} (end of artifact)."
+    return (
+        f'<artifact id="artifact://{ref.sha256}:raw" chars="{total_chars}">\n{chunk}\n{footer}\n</artifact>',
+        truncated,
+    )
+
+
 def read_text_range(
     text: str,
     ref: ArtifactRef,
@@ -276,14 +310,15 @@ def read_text_range(
     used_chars = 0
     last_shown = start_line - 1
     truncated = False
+    clipped_lines = 0
 
     for lineno in range(start_line, stop + 1):
         raw_line = lines[lineno - 1]
-        clipped = (
-            raw_line
-            if len(raw_line) <= max_line_chars
-            else f"{raw_line[:max_line_chars]}…[+{len(raw_line) - max_line_chars} chars]"
-        )
+        if len(raw_line) <= max_line_chars:
+            clipped = raw_line
+        else:
+            clipped = f"{raw_line[:max_line_chars]}…[+{len(raw_line) - max_line_chars} chars]"
+            clipped_lines += 1
         formatted = f"{lineno}\t{clipped}"
         if out_lines and used_chars + len(formatted) + 1 > max_chars:
             truncated = True
@@ -291,6 +326,9 @@ def read_text_range(
         out_lines.append(formatted)
         used_chars += len(formatted) + 1
         last_shown = lineno
+
+    if clipped_lines > 0:
+        truncated = True
 
     footer: list[str] = []
     if last_shown < total:
@@ -302,6 +340,11 @@ def read_text_range(
         )
     else:
         footer.append(f"! Showed lines {start_line}-{last_shown} of {total} (end of artifact).")
+    if clipped_lines > 0:
+        footer.append(
+            f"! {clipped_lines} long line(s) clipped at {max_line_chars} chars. "
+            f'Call Read(ref="artifact://{ref.sha256}:raw", char_offset=0) to paginate unclipped text.'
+        )
 
     body = "\n".join([*out_lines, *footer])
     return f'<artifact id="artifact://{ref.sha256}" lines="{total}">\n{body}\n</artifact>', truncated
@@ -316,8 +359,9 @@ def grep_text(
     context_lines: int = 0,
     max_matches: int = 50,
     max_line_chars: int = 500,
+    max_chars: int = 16_000,
 ) -> tuple[str, bool]:
-    """Search UTF-8 artifact text with a regex and return line-numbered matches."""
+    """Search UTF-8 artifact text with a regex and return line-numbered matches within `max_chars`."""
     flags = re.IGNORECASE if ignore_case else 0
     compiled = re.compile(pattern, flags)
     lines = text.splitlines()
@@ -339,20 +383,36 @@ def grep_text(
         included.update(range(lo, hi + 1))
 
     out_lines: list[str] = []
+    used_chars = 0
+    char_capped = False
     prev_idx: int | None = None
     for idx in sorted(included):
-        if prev_idx is not None and idx > prev_idx + 1:
-            out_lines.append("--")
+        sep_line = "--" if prev_idx is not None and idx > prev_idx + 1 else None
         raw_line = lines[idx]
         clipped = (
             raw_line
             if len(raw_line) <= max_line_chars
             else f"{raw_line[:max_line_chars]}…[+{len(raw_line) - max_line_chars} chars]"
         )
-        out_lines.append(f"{idx + 1}\t{clipped}")
+        formatted = f"{idx + 1}\t{clipped}"
+        addition = len(formatted) + 1 + (len(sep_line) + 1 if sep_line is not None else 0)
+        if out_lines and used_chars + addition > max_chars:
+            char_capped = True
+            truncated = True
+            break
+        if sep_line is not None:
+            out_lines.append(sep_line)
+            used_chars += len(sep_line) + 1
+        out_lines.append(formatted)
+        used_chars += len(formatted) + 1
         prev_idx = idx
 
-    if truncated:
+    if char_capped:
+        out_lines.append(
+            f"! Output capped at {max_chars} chars (from {total_matches} matching lines). "
+            "Narrow pattern, reduce context_lines/max_matches, or Read specific line ranges."
+        )
+    elif truncated:
         out_lines.append(
             f"! Showed first {len(shown_matches)} of {total_matches} matching lines. Narrow pattern or raise max_matches."
         )
