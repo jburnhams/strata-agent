@@ -17,6 +17,9 @@ export type VectorItemDetail = Schema<'VectorItemDetail'>
 export type AgentArmResult = Schema<'AgentArmResult'>
 export type ProblemReportOut = Schema<'ProblemReportOut'>
 export type ProblemStatus = Schema<'ProblemReportUpdateIn'>['status']
+export type LearningCandidateOut = Schema<'LearningCandidateOut'>
+export type LearningStatus = Schema<'LearningStatusUpdateIn'>['status']
+export type RunDigest = Schema<'RunDigest'>
 export type Folder = Schema<'Folder'>
 export type SystemStatus = Schema<'StrataAgentSystemInfo'>
 
@@ -30,6 +33,7 @@ export const keys = {
   run: (id: number) => ['runs', id] as const,
   runEvents: (id: number) => ['runs', id, 'events'] as const,
   problems: ['problems'] as const,
+  learnings: ['learnings'] as const,
   templates: ['templates'],
   vectoriseBackends: ['vectorise', 'backends'],
   vectoriseItems: ['vectorise', 'items'],

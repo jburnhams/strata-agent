@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-01
 
+**Keel Core promoted-learning injection, `LearningsScreen` + `RunDigest` UI, and rollback authority fix**
+Asked for: close the Keel memory loop (`memory.md` §3c), surface `Learnings` + `RunDigest` in the `strata-react` UI, and fix the rollback override caught in the live Haiku v3 trial.
+
+- `src/strataagent/engine.py`: added `RunSpec.inject_promoted_learnings` and `format_promoted_learnings()` (appending human-promoted `LearningCandidate` rows for the template to the frozen `system_prompt` snapshot at run creation so prompt caching stays stable); exposed `RunDigest` directly on `RunSummary.digest`; calibrated `RunDigest.high_friction` so a single exploratory rollback is not flagged as friction (`rollbacks >= 2`).
+- `src/strataagent/vectorise/agent_harness.py`: enabled `inject_promoted_learnings=True` on vectorisation arms; respected the agent's final `vs.current` scene on clean `done` completion (preventing `best_svg` from silently overriding a deliberate `rollback`, while keeping `best_svg` as the safety net on `budget_exhausted` / `failed` / `blocked`).
+- `web/src/screens/LearningsScreen.tsx` **new**, `web/src/screens/Layout.tsx`, `web/src/routes.tsx`, `web/src/screens/RunsScreen.tsx`, `web/src/screens/RunDetailScreen.tsx`, `web/stories/learnings.stories.tsx` **new**, `web/tests/integration/LearningsScreen.test.tsx` **new**, `web/tests/visual/baselines/`: added the `strata-react` `Learnings` review queue (`Promote` / `Reject` / `Reset`), surfaced `RunDigest` friction badges on `RunsScreen` and digest metrics on `RunDetailScreen`, and updated visual baselines.
+- `tests/unit/test_builtins.py`, `tests/unit/test_agent_harness.py`: unit tests for promoted-learning injection, rollback friction calibration, and deliberate rollback preservation.
+
 **Keel Core `Retrospect` candidate-learning capture (`memory.md` §3b) and distinct `budget_exhausted` status**
 Asked for: next Keel Core milestone (`memory.md` §8 Build Order #3 + `agent-design/README.md` distinct `budget_exhausted` status).
 

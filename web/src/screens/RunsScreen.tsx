@@ -92,9 +92,12 @@ export function RunsScreen() {
       header: 'Status',
       value: r => r.status,
       cell: r => (
-        <Status tone={statusTone(r.status)}>
-          {r.status === 'waiting_llm' && r.pending_llm_job_id !== null ? `waiting_llm (#${r.pending_llm_job_id})` : r.status}
-        </Status>
+        <div className="flex flex-wrap items-center gap-2">
+          <Status tone={statusTone(r.status)}>
+            {r.status === 'waiting_llm' && r.pending_llm_job_id !== null ? `waiting_llm (#${r.pending_llm_job_id})` : r.status}
+          </Status>
+          {r.digest?.high_friction && <Status tone="warning">friction</Status>}
+        </div>
       ),
     },
     { key: 'model', header: 'Model', value: r => r.model, cell: r => <span className="font-mono">{r.model}</span> },

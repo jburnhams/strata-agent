@@ -3,6 +3,8 @@ import type {
   AgentArmResult,
   BackendInfo,
   EventRecord,
+  LearningCandidateOut,
+  LearningStatus,
   ProblemReportOut,
   ProblemStatus,
   RunSummary,
@@ -14,6 +16,7 @@ import type {
 import {
   defaultSettings,
   initialEvents,
+  initialLearnings,
   initialProblems,
   initialRuns,
   initialTemplates,
@@ -35,6 +38,7 @@ export const mock = {
   templates: [...initialTemplates] as TemplateRecord[],
   events: { ...initialEvents } as Record<number, EventRecord[]>,
   problems: [...initialProblems] as ProblemReportOut[],
+  learnings: [...initialLearnings] as LearningCandidateOut[],
   vectorBackends: [...initialVectorBackends] as BackendInfo[],
   vectorItems: [...initialVectorItems] as VectorItemSummary[],
   vectorCandidates: { ...initialVectorCandidates } as Record<number, VectorCandidateRecord[]>,
@@ -46,6 +50,7 @@ export function resetMock() {
   mock.templates = [...initialTemplates]
   mock.events = { ...initialEvents }
   mock.problems = [...initialProblems]
+  mock.learnings = [...initialLearnings]
   mock.vectorBackends = [...initialVectorBackends]
   mock.vectorItems = [...initialVectorItems]
   mock.vectorCandidates = { ...initialVectorCandidates }
@@ -71,6 +76,8 @@ export const paths = {
   vectorAgent: '/api/vectorise/items/:id/agent',
   problems: '/api/problems',
   problem: '/api/problems/:id',
+  learnings: '/api/learnings',
+  learning: '/api/learnings/:id',
 } as const
 
 const refused = (detail: string, status = 400) => HttpResponse.json({ detail }, { status })
@@ -117,6 +124,7 @@ export const handlers = [
       cache_write: 0,
       cost_usd: 0,
       outcome: null,
+      digest: null,
       created: '2026-11-29T13:00:00Z',
       updated: '2026-11-29T13:00:00Z',
     }
@@ -253,9 +261,25 @@ export const handlers = [
     mock.problems = mock.problems.map(p => (p.id === id ? updated : p))
     return HttpResponse.json(updated)
   }),
+  http.get(at(paths.learnings), ({ request }) => {
+    const url = new URL(request.url)
+    const runIdParam = url.searchParams.get('run_id')
+    const rows = runIdParam ? mock.learnings.filter(l => l.run_id === Number(runIdParam)) : mock.learnings
+    return HttpResponse.json(rows)
+  }),
+  http.patch(at(paths.learning), async ({ params, request }) => {
+    const id = Number(params.id)
+    const b = (await request.json()) as { status: LearningStatus }
+    const found = mock.learnings.find(l => l.id === id)
+    if (!found) return refused(`There is no learning candidate ${String(params.id)}.`, 404)
+    const updated: LearningCandidateOut = { ...found, status: b.status }
+    mock.learnings = mock.learnings.map(l => (l.id === id ? updated : l))
+    return HttpResponse.json(updated)
+  }),
 ]
 
 export const problemsEmpty = http.get(at(paths.problems), () => HttpResponse.json([]))
+export const learningsEmpty = http.get(at(paths.learnings), () => HttpResponse.json([]))
 
 export const vectorItemsEmpty = http.get(at(paths.vectorItems), () => HttpResponse.json([]))
 

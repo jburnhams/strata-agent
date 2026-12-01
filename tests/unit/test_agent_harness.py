@@ -466,3 +466,62 @@ def test_split_region_harness_tool(db_session: Session, tmp_path: Path):
     hp_data = json.loads(yes_hatch.text)
     assert hp_data["detected"] is True
     assert hp_data["line_count"] >= 10
+
+
+def test_harness_clean_completion_respects_deliberate_rollback(db_session: Session, tmp_path: Path):
+    items = sweep.seed_starter_corpus(db_session, root=tmp_path)
+    cross = next(i for i in items if i.name == "junction_cross")
+    row = db_session.get(agent_harness.VectorItem, cross.id)
+    assert row is not None
+    baseline_vs = agent_harness._init_session(db_session, row, policy="clean", root=tmp_path)
+    baseline_segs = baseline_vs.best_metrics.complexity.segment_count
+
+    # Agent splits r_001 (which may raise IoU and segment count), then deliberately rolls back to v1 and completes.
+    fake = ScriptedLlm(
+        [
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="rb1",
+                        name="split_region",
+                        arguments={"region_id": "r_001", "expected_version": 1},
+                    )
+                ]
+            ),
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="rb2", name="rollback", arguments={"version": 1})]),
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="rb3",
+                        name="Complete",
+                        arguments={
+                            "status": "done",
+                            "summary": "Rolled back split because clean policy prefers simpler trace.",
+                            "criteria": [
+                                {
+                                    "criterion": "Current scene is valid pure-vector SVG and best feasible reconstruction is retained.",
+                                    "status": "met",
+                                    "evidence": "rolled back to v1",
+                                }
+                            ],
+                        },
+                    )
+                ]
+            ),
+        ]
+    )
+    res = agent_harness.run_agent_arm(
+        db_session,
+        cross.id,
+        arm="arm_g_haiku_harness",
+        policy="clean",
+        priority="high",
+        llm_client=fake,
+        root=tmp_path,
+    )
+    assert res.run.status == "done"
+    assert res.run.digest is not None
+    assert res.run.digest.rollbacks == 1
+    assert res.run.digest.high_friction is False
+    assert res.candidate is not None
+    assert res.candidate.metrics.complexity.segment_count == baseline_segs

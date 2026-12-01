@@ -1,5 +1,14 @@
 # Progress log
 
+## 2026-12-01: Live Haiku v3 trial, `Retrospect` light-model eval, promoted-learning injection, and `Learnings` / `RunDigest` UI
+
+- Live Haiku v3 trial (`claude-haiku-5-5-api`, `$0.00579` total across 3 fixtures, 0 tool errors / 0 cache collapses):
+  - `hatch_patch`: Problem #1 verified closed (Arm B opens with `fitter:hatch_field` at 0.838 / 30 segs; Haiku compared against Potrace and kept 0.962 / 126 segs because `fitter:hatch_field` missed the rounded outline corners; 0 problems filed).
+  - `junction_cross`: caught a harness authority bug where Haiku tried `split_region` (+0.005 IoU for 3× segments) and deliberately called `rollback(1)`, but `finalize_run` silently saved `best_svg` (50 segs) instead of the rolled-back scene. Fixed `finalize_run` to respect `vs.current` on clean `done` completion, and calibrated `RunDigest.high_friction` to `rollbacks >= 2`.
+  - `nested_holes`: 3 turns, `$0.00090`, IoU 0.9924 in 16 segments.
+- Light-model `Retrospect` A/B eval (`claude-haiku-5-5-api` + `gemini-3.5-flash-lite-api`, 12 calls, `$0.00352`): `V0_current` scored **4/4** (2/2 signal capture, 2/2 routine skip), while adding `"ONLY if / skip"` caveats in either tool description or system prompt dropped signal recall to **0/2** on both models. Kept `V0_current` unchanged.
+- Closed the Keel memory loop (`memory.md` §3c): added `RunSpec.inject_promoted_learnings` + `format_promoted_learnings()`, exposed `RunSummary.digest`, and built `LearningsScreen` + `RunDigest` UI badges/metrics using `strata-react` with updated visual baselines.
+
 ## 2026-12-01: Keel Core `Retrospect` (`memory.md` §3b) and distinct `budget_exhausted` status
 
 - Implemented `memory.md` §8 Build Order #3: built-in `Retrospect` tool capturing structured evidence-backed candidate learnings (`category`, `subject`, `observation`, `implication`, `evidence`, `confidence`) into `learning_candidates` (`GET /api/learnings`, `/api/learnings/page`, `PATCH /api/learnings/{id}`, `strata-agent learnings`) with no automatic read path yet.

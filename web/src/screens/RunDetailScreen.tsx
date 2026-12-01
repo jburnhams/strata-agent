@@ -54,6 +54,7 @@ export function RunDetailScreen() {
           <div className="grid gap-4">
             <div className="flex flex-wrap items-center gap-3">
               <Status tone={statusTone(r.status)}>{r.status}</Status>
+              {r.digest?.high_friction && <Status tone="warning">high friction</Status>}
               <span className="font-mono type-body-sm">
                 {r.template_name}@{r.template_version} · {r.resolved_model ?? r.model} ({r.priority})
               </span>
@@ -64,6 +65,15 @@ export function RunDetailScreen() {
               <Metric label="Cache read" value={format.integer(r.cache_read)} />
               <Metric label="Cost" value={format.currency(r.cost_usd, { decimals: 4 })} />
             </MetricStrip>
+            {r.digest && (
+              <MetricStrip label="Run digest">
+                <Metric label="Tool calls" value={format.integer(r.digest.tool_calls)} />
+                <Metric label="Tool errors" value={format.integer(r.digest.tool_errors)} />
+                <Metric label="Rollbacks" value={format.integer(r.digest.rollbacks)} />
+                <Metric label="Problems" value={format.integer(r.digest.problems_reported)} />
+                <Metric label="Learnings" value={format.integer(r.digest.learnings_captured)} />
+              </MetricStrip>
+            )}
           </div>
         )}
       </DataView>

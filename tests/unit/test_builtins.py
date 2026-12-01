@@ -1,3 +1,4 @@
+import datetime
 import io
 import json
 from pathlib import Path
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy.orm import Session
 
-from strataagent import artifacts, builtins, cli, db, engine, llm, store
+from strataagent import artifacts, builtins, cli, db, engine, llm, models, store
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
 
@@ -650,3 +651,110 @@ def test_final_turn_retrospect_preserves_completion_turn(db_session: Session):
     assert outcome["digest"]["learnings_captured"] == 1
     assert advertised_per_turn[1] == ["Complete", "ReportProblem", "Retrospect"]
     assert advertised_per_turn[2] == ["Complete"]
+
+
+def test_promoted_learning_injection_and_digest_calibration(db_session: Session):
+    # Seed 3 learnings for template 'arm_g': 1 promoted, 1 candidate, 1 rejected, plus 1 promoted for another template.
+    now = datetime.datetime.now(datetime.UTC)
+    db_session.add_all(
+        [
+            models.LearningCandidate(
+                run_id=None,
+                template_name="arm_g",
+                category="procedure",
+                subject_kind="tool",
+                subject_name="detect_hatching",
+                observation="Hatch fitter misses rounded corners.",
+                implication="Compare against Potrace when corners are rounded.",
+                evidence="hatch_patch",
+                confidence="observed_once",
+                status="promoted",
+                created=now,
+            ),
+            models.LearningCandidate(
+                run_id=None,
+                template_name="arm_g",
+                category="procedure",
+                subject_kind="tool",
+                subject_name="split_region",
+                observation="Unreviewed candidate.",
+                implication="Should not be injected.",
+                evidence="x",
+                confidence="observed_once",
+                status="candidate",
+                created=now,
+            ),
+            models.LearningCandidate(
+                run_id=None,
+                template_name="arm_g",
+                category="procedure",
+                subject_kind="tool",
+                subject_name="rollback",
+                observation="Rejected candidate.",
+                implication="Should not be injected.",
+                evidence="x",
+                confidence="observed_once",
+                status="rejected",
+                created=now,
+            ),
+            models.LearningCandidate(
+                run_id=None,
+                template_name="other_template",
+                category="repo_fact",
+                subject_kind="harness",
+                subject_name="other",
+                observation="Other template learning.",
+                implication="Not for arm_g.",
+                evidence="x",
+                confidence="observed_once",
+                status="promoted",
+                created=now,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            template_name="arm_g",
+            system_prompt="Base prompt.",
+            initial_user_message="go",
+            inject_promoted_learnings=True,
+        ),
+    )
+    frozen_spec = engine.RunSpec.model_validate_json(run.spec_json)
+    assert "Promoted Learnings" in frozen_spec.system_prompt
+    assert "Hatch fitter misses rounded corners." in frozen_spec.system_prompt
+    assert "Unreviewed candidate." not in frozen_spec.system_prompt
+    assert "Rejected candidate." not in frozen_spec.system_prompt
+    assert "Other template learning." not in frozen_spec.system_prompt
+
+    # Single exploratory rollback is not high_friction; two rollbacks is high_friction.
+    db_session.add(
+        models.RunEvent(
+            run_id=run.id,
+            seq=10,
+            kind="tool_call",
+            payload_json=json.dumps({"id": "r1", "name": "rollback", "arguments": {"version": 1}}),
+            created=now,
+        )
+    )
+    db_session.commit()
+    d1 = engine.compute_run_digest(db_session, run.id)
+    assert d1.rollbacks == 1
+    assert d1.high_friction is False
+
+    db_session.add(
+        models.RunEvent(
+            run_id=run.id,
+            seq=11,
+            kind="tool_call",
+            payload_json=json.dumps({"id": "r2", "name": "rollback", "arguments": {"version": 1}}),
+            created=now,
+        )
+    )
+    db_session.commit()
+    d2 = engine.compute_run_digest(db_session, run.id)
+    assert d2.rollbacks == 2
+    assert d2.high_friction is True
