@@ -1,5 +1,11 @@
 # Progress log
 
+## 2026-12-01: Live Haiku trial, `ReportProblem` eval, `RunDigest`, multi-junction merging, and hatch detection
+
+- Live Haiku trial (`arm_g_haiku_harness`, `claude-haiku-5-5-api`, `$0.0022–$0.0028`/run) confirmed one-turn image eviction kept input tokens flat with 0 cache collapses, and caught two harness bugs: unbounded `split_region` `sub_regions` (+5.7k tokens on `hatch_patch`) and single-centroid junction merging (leaving `junction_cross`'s vertical bar split in two).
+- 3-variant `ReportProblem` eval on `strata-models` (system-prompt rules, `rollback` tool-result note, and pre-`Complete` digest gate) showed Haiku treats "tool defect" strictly as crashes/spec violations, validating `memory.md` §8 Build Order #2: added deterministic `RunDigest` friction telemetry on every finished run (`outcome.digest`) alongside sharper `ReportProblem` wording for capability gaps.
+- Fixed per-junction collinearity merging in `fitters.split_region_strokes` (`junction_cross` vertical bar merges into one 212px stroke, 6 total sub-regions), capped `split_region` output to `LIST_LIMIT`, and added `detect_hatch_field` / `detect_hatching` (`hatch_patch` detected at 51.5°, 11.61px spacing, 18 parallel lines).
+
 ## 2026-12-01: Phase B vectorisation harness (Potrace fallback + skeleton-junction stroke splitting)
 
 - Added `fallback:potrace` alongside `fallback:vtracer` in `fitters.py` (preserving inherited `<g transform>` attributes), pure-NumPy Zhang-Suen `skeletonize` + `split_region_strokes` (merging collinear crossing arms across junctions), automatic split evaluation in `arm_b.py`, and the transactional `split_region` tool in `agent_harness.py`.

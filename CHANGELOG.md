@@ -4,6 +4,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-01
 
+**Keel Core `RunDigest` friction telemetry, multi-junction stroke merging, and engraving hatch-field detection**
+Asked for: iterate on general Keel Core agent telemetry and vectorisation tools using live Haiku traces on `strata-models`.
+
+- `src/strataagent/engine.py`: added `RunDigest` and `compute_run_digest` (`memory.md` §3d) computing deterministic run-level friction (`tool_calls`, `tool_errors`, `normalisations`, `rollbacks`, `cache_collapses`, `context_overflows`, `unread_count`, `problems_reported`, `max_tool_result_chars`, `high_friction`) and storing it in `outcome.digest` on every finished run; recorded `text_chars` on `tool_result` events.
+- `src/strataagent/builtins.py`: sharpened `ReportProblem` description to explicitly include capability gaps / quality ceilings alongside crashes.
+- `src/strataagent/vectorise/fitters.py`: upgraded `split_region_strokes` collinearity merging to check per-junction proximity (merging multi-junction crossing bars like `junction_cross`'s full vertical stroke) and added `HatchFieldReport` / `detect_hatch_field` (recovering `hatch_patch`'s 51.5° diagonal hatch field).
+- `src/strataagent/vectorise/agent_harness.py`: capped `split_region`'s `sub_regions` output to `LIST_LIMIT` (25) with totals and added the read-only `detect_hatching` tool.
+- `tests/unit/test_{builtins,arm_b,agent_harness}.py`: unit tests for `RunDigest`, multi-junction collinear merging, and hatch-field detection.
+
 **Phase B vectorisation harness: Potrace contour fallback and skeleton-junction stroke splitting**
 Asked for: next phase after PR #7 — upgrade the vectorisation harness with the top two improvements identified in the live trials (`docs/progress.md`).
 

@@ -244,3 +244,48 @@ def test_potrace_fallback_on_posix():
     assert backends.PotraceAdapter().available()
     cands = fitters.propose_candidates(regions[0])
     assert any(c.component.provenance == "fallback:potrace" for c in cands)
+
+
+def test_multi_junction_collinear_merge_and_hatch_detection():
+    # junction_cross has multiple junctions: vertical bar (y=24..232) must merge into a single full-height stroke.
+    jc = next(f for f in corpus.STARTER_FIXTURES if f.name == "junction_cross")
+    jc_png = corpus.render_fixture_raster(jc)
+    with Image.open(io.BytesIO(jc_png)) as im:
+        jc_mask = (1.0 - np.asarray(im.convert("L"), dtype=np.float32) / 255.0) >= 0.5
+    jc_reg = fitters.extract_regions(jc_mask, min_pixels=4)[0]
+    jc_subs = fitters.split_region_strokes(jc_reg)
+    assert any(s.bbox[3] >= 200 and s.bbox[2] <= 12 for s in jc_subs)
+    assert fitters.detect_hatch_field(jc_reg) is None
+
+    # hatch_patch has regular ~51.5-deg parallel diagonal hatch lines inside a frame.
+    hp = next(f for f in corpus.STARTER_FIXTURES if f.name == "hatch_patch")
+    hp_png = corpus.render_fixture_raster(hp)
+    with Image.open(io.BytesIO(hp_png)) as im:
+        hp_mask = (1.0 - np.asarray(im.convert("L"), dtype=np.float32) / 255.0) >= 0.5
+    hp_reg = fitters.extract_regions(hp_mask, min_pixels=4)[0]
+    report = fitters.detect_hatch_field(hp_reg)
+    assert report is not None
+    assert report.line_count >= 10
+    assert 45.0 <= report.angle_deg <= 58.0
+    assert 8.0 <= report.mean_spacing_px <= 15.0
+
+    # Nearly-horizontal hatch lines alternating slightly above/below 0 deg (179 deg vs 1 deg) must average near 0 deg.
+    horiz_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120" viewBox="0 0 160 120">'
+        '<rect width="160" height="120" fill="#fff"/>'
+        '<rect x="16" y="16" width="128" height="88" fill="none" stroke="#111" stroke-width="3"/>'
+        '<line x1="16" y1="30" x2="144" y2="32" stroke="#111" stroke-width="2.5"/>'
+        '<line x1="16" y1="46" x2="144" y2="44" stroke="#111" stroke-width="2.5"/>'
+        '<line x1="16" y1="60" x2="144" y2="62" stroke="#111" stroke-width="2.5"/>'
+        '<line x1="16" y1="76" x2="144" y2="74" stroke="#111" stroke-width="2.5"/>'
+        '<line x1="16" y1="90" x2="144" y2="92" stroke="#111" stroke-width="2.5"/>'
+        "</svg>"
+    )
+    horiz_png = render.render_svg_to_png(horiz_svg, width=160, height=120)
+    with Image.open(io.BytesIO(horiz_png)) as im:
+        h_mask = (1.0 - np.asarray(im.convert("L"), dtype=np.float32) / 255.0) >= 0.5
+    h_reg = fitters.extract_regions(h_mask, min_pixels=4)[0]
+    h_report = fitters.detect_hatch_field(h_reg)
+    assert h_report is not None
+    assert h_report.line_count >= 5
+    assert min(h_report.angle_deg, 180.0 - h_report.angle_deg) <= 5.0
