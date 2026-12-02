@@ -649,8 +649,9 @@ def test_final_turn_retrospect_preserves_completion_turn(db_session: Session):
     outcome = json.loads(final.outcome_json)
     assert outcome["summary"] == "Finished cleanly after retrospect."
     assert outcome["digest"]["learnings_captured"] == 1
-    assert advertised_per_turn[1] == ["Complete", "ReportProblem", "Retrospect"]
-    assert advertised_per_turn[2] == ["Complete"]
+    # Advertised tool schemas stay byte-identical across all turns so Anthropic's prompt cache never busts;
+    # final-turn permissions (`endings_only` / `allow_final_turn_bookkeeping`) are enforced at execution time.
+    assert advertised_per_turn[0] == advertised_per_turn[1] == advertised_per_turn[2]
 
 
 def test_promoted_learning_injection_and_digest_calibration(db_session: Session):
