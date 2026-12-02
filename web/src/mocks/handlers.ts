@@ -65,6 +65,7 @@ export const paths = {
   runs: '/api/runs',
   run: '/api/runs/:id',
   runEvents: '/api/runs/:id/events',
+  runChildren: '/api/runs/:id/children',
   templates: '/api/templates',
   template: '/api/templates/:id',
   artifactRaw: '/api/artifacts/:sha/raw',
@@ -157,6 +158,12 @@ export const handlers = [
     if (!found) return refused(`There is no run ${String(params.id)}.`, 404)
     return HttpResponse.json(mock.events[id] ?? [])
   }),
+  http.get(at(paths.runChildren), ({ params }) => {
+    const id = Number(params.id)
+    const found = mock.runs.find(r => r.id === id)
+    if (!found) return refused(`There is no run ${String(params.id)}.`, 404)
+    return HttpResponse.json(mock.runs.filter(r => r.parent_run_id === id))
+  }),
   http.get(at(paths.templates), () => HttpResponse.json(mock.templates)),
   http.post(at(paths.templates), async ({ request }) => {
     const b = (await request.json()) as {
@@ -179,7 +186,13 @@ export const handlers = [
         system_prompt: b.system_prompt ?? '',
         model: b.model?.trim() || mock.settings.default_model,
         priority: b.priority ?? mock.settings.default_priority,
-        budgets: { max_turns: 20, max_tokens_in: 500_000, max_cost_usd: 5.0, overflow_stub_floor: 200 },
+        budgets: {
+          max_turns: 20,
+          max_tokens_in: 500_000,
+          max_cost_usd: 5.0,
+          overflow_stub_floor: 200,
+          consecutive_error_note_threshold: 3,
+        },
         criteria: [],
       },
       digest: 'd'.repeat(64),

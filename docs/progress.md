@@ -1,5 +1,10 @@
 # Progress log
 
+## 2026-12-02: Keel Core `consecutive_tool_errors` monitor and `RunDetailScreen` subagent tree
+
+- Implemented `agent-design/tools.md` §425 (`consecutive_tool_errors` monitor): tracks per-tool error streaks in `engine.py`, injects a `<system-reminder>` steer note at `consecutive_error_note_threshold` (default 3) without hard-stopping, resets on success, and records `monitor_notes` on `RunDigest`.
+- Added `GET /api/runs/{run_id}/children` (`store.list_child_runs`), surfaced `Subagents` + `Monitor notes` in `RunDetailScreen`'s digest strip, and added the clickable `Subagents` table and `Parent run #N` navigation link in the `strata-react` UI.
+
 ## 2026-12-02: Lenient-batch & self-correcting errors across all harness tools (`propose_reconstructions`, `detect_hatching`, `split_region`, `rollback`)
 
 - Documented the tool-semantics principle in `prompts/agent-design/tools.md` (`prompts#57`): lenient when intent is unambiguous (single-or-batch inputs, ordered overlapping batches), strict with resubmittable errors otherwise.

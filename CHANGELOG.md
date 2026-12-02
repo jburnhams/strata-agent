@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-02
 
+**Keel Core `consecutive_tool_errors` monitor and `RunDetailScreen` subagent tree**
+Asked for: next Keel Core milestone (`agent-design/tools.md` §425 consecutive-error monitor note + parent/child `SpawnSubagent` visibility in API and UI).
+
+- `src/strataagent/engine.py`: added `RunBudgets.consecutive_error_note_threshold` (default `3`), per-tool consecutive error streak tracking in `_apply_response` emitting a `monitor_note` event + `<system-reminder>` steer note without hard-stopping, and `RunDigest.monitor_notes` (included in `high_friction`).
+- `src/strataagent/store.py`, `src/strataagent/server/app.py`, `web/openapi.json`, `web/src/api.generated.ts`, `web/src/api.ts`: added `store.list_child_runs()` and `GET /api/runs/{run_id}/children`.
+- `web/src/screens/RunDetailScreen.tsx`, `web/src/mocks/{fixtures,handlers}.ts`, `web/tests/integration/RunsScreen.test.tsx`, `web/tests/visual/baselines/`: surfaced `Subagents` and `Monitor notes` in the `Run digest` strip, added a `Subagents` table linking to child runs and a `Parent run #N` link on child runs, and updated visual baselines.
+- `tests/unit/test_engine.py`, `tests/unit/test_builtins.py`: unit tests for `consecutive_tool_errors` monitor note injection + streak reset and `/api/runs/{id}/children`.
+
 **Lenient-batch and self-correcting errors across all vectorisation harness tools**
 Asked for: apply the lenient-when-unambiguous / batch-capable / strict-with-resubmittable-errors principle (documented in `prompts/agent-design/tools.md`) across every tool in the vectorisation harness, then verify with a live trial.
 

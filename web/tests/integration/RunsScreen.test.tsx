@@ -66,4 +66,24 @@ describe('Runs and Run Detail', () => {
     expect(await screen.findByText('No events recorded')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByText(/claude-opus/)).toBeInTheDocument())
   })
+
+  it('shows spawned subagents table and parent link when navigating into a child run', async () => {
+    const childRun = {
+      ...mock.runs[1],
+      id: 99,
+      parent_run_id: 2,
+      resolved_model: null,
+      model: 'claude-haiku-5-5-api',
+      turns: 2,
+      cost_usd: 0.0012,
+    }
+    mock.runs = [...mock.runs, childRun]
+    mock.events[99] = []
+    const { user } = openApp('/runs/2')
+    expect(await screen.findByRole('heading', { level: 2, name: 'Subagents' })).toBeInTheDocument()
+    const childLink = await screen.findByRole('link', { name: '#99' })
+    await user.click(childLink)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Run #99' })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'Parent run #2' })).toHaveAttribute('href', '/runs/2')
+  })
 })

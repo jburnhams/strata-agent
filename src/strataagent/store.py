@@ -150,6 +150,14 @@ def list_runs(s: Session) -> list[engine.RunSummary]:
     return [engine.summarize_run(r) for r in rows]
 
 
+def list_child_runs(s: Session, parent_run_id: int) -> list[engine.RunSummary]:
+    """Direct child (`SpawnSubagent`) runs of `parent_run_id`, oldest first."""
+    if s.get(AgentRun, parent_run_id) is None:
+        raise KeyError(f"There is no run {parent_run_id}.")
+    rows = s.scalars(select(AgentRun).where(AgentRun.parent_run_id == parent_run_id).order_by(AgentRun.id.asc())).all()
+    return [engine.summarize_run(r) for r in rows]
+
+
 def page_runs(s: Session, after: int | None = None, limit: int = 20) -> Page[engine.RunSummary]:
     """Cursor-paged runs (`after=<last id>`), newest first."""
     q = select(AgentRun).order_by(AgentRun.id.desc())

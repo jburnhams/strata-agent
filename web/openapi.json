@@ -688,6 +688,11 @@
    "RunBudgets": {
     "description": "Hard bounds for a single run.",
     "properties": {
+     "consecutive_error_note_threshold": {
+      "default": 3,
+      "title": "Consecutive Error Note Threshold",
+      "type": "integer"
+     },
      "max_cost_usd": {
       "default": 5.0,
       "title": "Max Cost Usd",
@@ -713,7 +718,8 @@
      "max_turns",
      "max_tokens_in",
      "max_cost_usd",
-     "overflow_stub_floor"
+     "overflow_stub_floor",
+     "consecutive_error_note_threshold"
     ],
     "title": "RunBudgets",
     "type": "object"
@@ -856,6 +862,11 @@
       "title": "Max Tool Result Chars",
       "type": "integer"
      },
+     "monitor_notes": {
+      "default": 0,
+      "title": "Monitor Notes",
+      "type": "integer"
+     },
      "normalisations": {
       "default": 0,
       "title": "Normalisations",
@@ -903,6 +914,7 @@
      "problems_reported",
      "learnings_captured",
      "subagents_spawned",
+     "monitor_notes",
      "max_tool_result_chars",
      "high_friction"
     ],
@@ -2599,6 +2611,49 @@
      }
     },
     "summary": "Get Run"
+   }
+  },
+  "/api/runs/{run_id}/children": {
+   "get": {
+    "operationId": "get_run_children_api_runs__run_id__children_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "title": "Run Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/RunSummary"
+         },
+         "title": "Response Get Run Children Api Runs  Run Id  Children Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Run Children"
    }
   },
   "/api/runs/{run_id}/events": {

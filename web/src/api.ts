@@ -32,6 +32,7 @@ export const keys = {
   runs: ['runs'],
   run: (id: number) => ['runs', id] as const,
   runEvents: (id: number) => ['runs', id, 'events'] as const,
+  runChildren: (id: number) => ['runs', id, 'children'] as const,
   problems: ['problems'] as const,
   learnings: ['learnings'] as const,
   templates: ['templates'],
