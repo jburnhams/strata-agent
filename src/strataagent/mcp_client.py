@@ -1,194 +1,40 @@
-"""Keel Core MCP tool client (Streamable HTTP JSON-RPC 2.0).
+"""Keel Core MCP tool adapter backed by `strata_python.mcp.McpHttpClient` (MCP `2026-07-28` + Tasks).
 
 Allows `strata-agent` to stay focused on platform features (engine, memory, feedback, artifacts, subagents) while
-agents discover and invoke domain tools hosted on external services (`strata-models`, `strata-scan`, etc.) over MCP."""
+agents discover and invoke domain tools hosted on external services (`strata-models`, `strata-scan`, etc.) over MCP.
+Long-running tools that declare `execution.taskSupport` (`optional` or `required`) automatically run via MCP Tasks
+(`io.modelcontextprotocol/tasks`) so slow GPU/LLM jobs never hold open blocking HTTP requests."""
 
 from __future__ import annotations
 
 import base64
 import json
-import urllib.error
-import urllib.request
 from typing import Any, cast
+
+from strata_python.mcp import (
+    MCP_PROTOCOL_VERSION,
+    McpError,
+    McpHttpClient,
+    McpTask,
+    McpToolInfo,
+)
 
 from strataagent import artifacts
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
-MCP_PROTOCOL_VERSION = "2025-03-26"
 # `agent-design/tools.md` §230: MCP descriptions are untrusted external context; cap upfront descriptions at 4,096 chars.
 MAX_MCP_DESCRIPTION_CHARS = 4096
 
-
-class McpError(RuntimeError):
-    """Raised when an MCP server cannot be reached or returns a malformed JSON-RPC envelope."""
-
-
-class McpHttpClient:
-    """Minimal stdlib-only Streamable HTTP MCP client (`initialize`, `tools/list`, `tools/call`)."""
-
-    def __init__(self, url: str, *, timeout: float = 60.0, headers: dict[str, str] | None = None) -> None:
-        if not url.startswith(("http://", "https://")):
-            raise McpError(f"MCP server URL must use http:// or https://, got {url!r}")
-        self.url = url
-        self.timeout = timeout
-        self._headers = dict(headers or {})
-        self._next_id = 1
-        self._session_id: str | None = None
-        self._initialized = False
-
-    def _build_headers(self) -> dict[str, str]:
-        hdrs = {
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-            **self._headers,
-        }
-        if self._session_id:
-            hdrs["Mcp-Session-Id"] = self._session_id
-        return hdrs
-
-    def _notify(self, method: str, params: dict[str, Any] | None = None) -> None:
-        """Send a JSON-RPC 2.0 notification (no `id`; servers typically reply 202 Accepted with an empty body)."""
-        payload: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
-        if params is not None:
-            payload["params"] = params
-        req = urllib.request.Request(  # noqa: S310
-            self.url, data=json.dumps(payload).encode("utf-8"), headers=self._build_headers(), method="POST"
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
-                sid = resp.headers.get("Mcp-Session-Id")
-                if sid:
-                    self._session_id = sid
-        except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", errors="replace")[:400]
-            raise McpError(f"MCP HTTP {e.code} from {self.url} on {method}: {detail}") from e
-        except urllib.error.URLError as e:
-            raise McpError(f"MCP connection error to {self.url}: {e.reason}") from e
-        except (TimeoutError, OSError) as e:
-            raise McpError(f"MCP connection error to {self.url}: {e}") from e
-
-    def _rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        req_id = self._next_id
-        self._next_id += 1
-        payload: dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "method": method}
-        if params is not None:
-            payload["params"] = params
-        raw = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(self.url, data=raw, headers=self._build_headers(), method="POST")  # noqa: S310
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
-                sid = resp.headers.get("Mcp-Session-Id")
-                if sid:
-                    self._session_id = sid
-                ctype = (resp.headers.get("Content-Type") or "").lower()
-                if "text/event-stream" in ctype:
-                    data = _read_sse_response(resp, req_id)
-                else:
-                    data = _parse_json_response(resp.read().decode("utf-8", errors="replace"))
-        except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", errors="replace")[:400]
-            raise McpError(f"MCP HTTP {e.code} from {self.url}: {detail}") from e
-        except urllib.error.URLError as e:
-            raise McpError(f"MCP connection error to {self.url}: {e.reason}") from e
-        except (TimeoutError, OSError) as e:
-            raise McpError(f"MCP connection error to {self.url}: {e}") from e
-
-        if "error" in data and data["error"] is not None:
-            err = data["error"]
-            msg = str(cast(dict[str, Any], err).get("message", err)) if isinstance(err, dict) else str(err)
-            raise McpError(f"MCP JSON-RPC error on {method}: {msg}")
-        result = data.get("result")
-        if not isinstance(result, dict):
-            raise McpError(f"MCP {method} returned non-object result: {result!r}")
-        return cast(dict[str, Any], result)
-
-    def ensure_initialized(self) -> None:
-        if self._initialized:
-            return
-        self._rpc(
-            "initialize",
-            {
-                "protocolVersion": MCP_PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "strata-agent", "version": "0.1.0"},
-            },
-        )
-        # MCP Streamable HTTP lifecycle requires `notifications/initialized` before normal requests (`tools/list`).
-        self._notify("notifications/initialized")
-        self._initialized = True
-
-    def list_tools(self) -> list[dict[str, Any]]:
-        self.ensure_initialized()
-        tools: list[dict[str, Any]] = []
-        cursor: str | None = None
-        while True:
-            params: dict[str, Any] = {"cursor": cursor} if cursor else {}
-            res = self._rpc("tools/list", params)
-            batch = res.get("tools")
-            if isinstance(batch, list):
-                for entry in cast(list[Any], batch):
-                    if isinstance(entry, dict):
-                        tools.append(cast(dict[str, Any], entry))
-            nxt = res.get("nextCursor")
-            if isinstance(nxt, str) and nxt:
-                cursor = nxt
-            else:
-                break
-        return tools
-
-    def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        self.ensure_initialized()
-        return self._rpc("tools/call", {"name": name, "arguments": arguments})
-
-
-def _parse_json_response(body: str) -> dict[str, Any]:
-    try:
-        parsed = json.loads(body)
-    except json.JSONDecodeError as e:
-        raise McpError(f"MCP response was not valid JSON: {e}") from e
-    if not isinstance(parsed, dict):
-        raise McpError(f"MCP response was not a JSON object: {parsed!r}")
-    return cast(dict[str, Any], parsed)
-
-
-def _read_sse_response(resp: Any, req_id: int) -> dict[str, Any]:
-    """Read SSE lines incrementally and return as soon as the JSON-RPC response for `req_id` arrives."""
-    data_lines: list[str] = []
-    last_obj: dict[str, Any] | None = None
-
-    def _flush() -> dict[str, Any] | None:
-        nonlocal last_obj
-        if not data_lines:
-            return None
-        chunk = "\n".join(data_lines).strip()
-        data_lines.clear()
-        if not chunk or chunk == "[DONE]":
-            return None
-        try:
-            parsed = json.loads(chunk)
-        except json.JSONDecodeError as e:
-            raise McpError(f"MCP SSE event was not valid JSON: {e}") from e
-        if isinstance(parsed, dict):
-            obj = cast(dict[str, Any], parsed)
-            last_obj = obj
-            if obj.get("id") == req_id and ("result" in obj or "error" in obj):
-                return obj
-        return None
-
-    for raw_line in resp:
-        line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
-        if line == "":
-            matched = _flush()
-            if matched is not None:
-                return matched
-        elif line.startswith("data:"):
-            data_lines.append(line[5:].lstrip())
-    matched = _flush()
-    if matched is not None:
-        return matched
-    if last_obj is not None:
-        return last_obj
-    raise McpError("MCP SSE response contained no JSON-RPC data event.")
+__all__ = [
+    "MAX_MCP_DESCRIPTION_CHARS",
+    "MCP_PROTOCOL_VERSION",
+    "McpError",
+    "McpHttpClient",
+    "McpTask",
+    "McpToolInfo",
+    "load_mcp_tools",
+    "make_deferred_mcp_tools",
+]
 
 
 def _mcp_result_to_tool_result(ctx: ToolContext, res: dict[str, Any]) -> ToolResult:
@@ -261,32 +107,27 @@ def load_mcp_tools(
     server_url: str,
     *,
     timeout: float = 60.0,
+    task_max_wait_s: float = 600.0,
     name_prefix: str = "",
     headers: dict[str, str] | None = None,
 ) -> list[ToolSpec]:
-    """Discover tools from an MCP server over Streamable HTTP and wrap them as Keel `ToolSpec`s."""
-    client = McpHttpClient(server_url, timeout=timeout, headers=headers)
+    """Discover tools from an MCP server over Streamable HTTP and wrap them as Keel `ToolSpec`s.
+
+    Tools on servers advertising `io.modelcontextprotocol/tasks` with `taskSupport` of `'optional'` or `'required'`
+    are automatically invoked as durable MCP Tasks and polled up to `task_max_wait_s` seconds."""
+    client = McpHttpClient(server_url, timeout=timeout, headers=headers, client_name="strata-agent")
     remote_tools = client.list_tools()
     specs: list[ToolSpec] = []
     for entry in remote_tools:
-        remote_name = str(entry.get("name") or "").strip()
-        if not remote_name:
-            continue
-        public_name = f"{name_prefix}{remote_name}" if name_prefix else remote_name
-        description = _cap_description(str(entry.get("description") or f"Remote MCP tool `{remote_name}`."))
-        raw_schema = entry.get("inputSchema")
-        schema: dict[str, Any] = (
-            cast(dict[str, Any], raw_schema) if isinstance(raw_schema, dict) else {"type": "object", "properties": {}}
-        )
-        ann = entry.get("annotations")
-        read_only = bool(isinstance(ann, dict) and cast(dict[str, Any], ann).get("readOnlyHint") is True)
+        public_name = f"{name_prefix}{entry.name}" if name_prefix else entry.name
+        description = _cap_description(entry.description or f"Remote MCP tool `{entry.name}`.")
 
         def _make_handler(tname: str) -> Any:
             def _handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
                 try:
-                    res = client.call_tool(tname, args)
+                    res = client.call_tool(tname, args, max_wait_s=task_max_wait_s)
                 except McpError as e:
-                    # Surface transport/RPC failures as actionable tool-execution errors so the model can recover.
+                    # Surface transport/RPC/task failures as actionable tool-execution errors so the model can recover.
                     return ToolResult(text=f"Error calling MCP tool '{tname}': {e}", is_error=True)
                 return _mcp_result_to_tool_result(ctx, res)
 
@@ -296,9 +137,9 @@ def load_mcp_tools(
             ToolSpec(
                 name=public_name,
                 description=description,
-                parameters=schema,
-                handler=_make_handler(remote_name),
-                read_only=read_only,
+                parameters=entry.input_schema,
+                handler=_make_handler(entry.name),
+                read_only=bool(entry.annotations and entry.annotations.get("readOnlyHint") is True),
             )
         )
     return specs
@@ -308,17 +149,16 @@ def make_deferred_mcp_tools(
     server_url: str,
     *,
     timeout: float = 60.0,
+    task_max_wait_s: float = 600.0,
     headers: dict[str, str] | None = None,
 ) -> list[ToolSpec]:
     """Progressive-disclosure MCP surface (`agent-design/tools.md` §195-222) for servers with many tools.
 
     Exposes two constant-schema tools (`SearchMcpTools` and `CallMcpTool`) so remote tool schemas stay out of the
     cached prompt prefix until the model asks for them."""
-    client = McpHttpClient(server_url, timeout=timeout, headers=headers)
+    client = McpHttpClient(server_url, timeout=timeout, headers=headers, client_name="strata-agent")
     catalog = client.list_tools()
-    by_name: dict[str, dict[str, Any]] = {
-        str(t["name"]): t for t in catalog if isinstance(t.get("name"), str) and t["name"].strip()
-    }
+    by_name: dict[str, McpToolInfo] = {t.name: t for t in catalog}
 
     def _handle_search(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         query = str(args.get("query") or "").strip().lower()
@@ -330,13 +170,13 @@ def make_deferred_mcp_tools(
                     text=f"Unknown MCP tool {exact!r}. Available tools: {', '.join(sorted(by_name))}.",
                     is_error=True,
                 )
-            desc = _cap_description(str(entry.get("description") or ""))
-            schema = json.dumps(entry.get("inputSchema") or {"type": "object", "properties": {}}, sort_keys=True)
+            desc = _cap_description(entry.description)
+            schema = json.dumps(entry.input_schema, sort_keys=True)
             return ToolResult(text=f'<mcp_tool name="{exact}">\n{desc}\ninputSchema: {schema}\n</mcp_tool>')
         lines: list[str] = []
         for name in sorted(by_name):
             entry = by_name[name]
-            desc = (_cap_description(str(entry.get("description") or ""), limit=160).splitlines() or [""])[0]
+            desc = (_cap_description(entry.description, limit=160).splitlines() or [""])[0]
             if not query or query in name.lower() or query in desc.lower():
                 lines.append(f" {name}: {desc}")
         if not lines:
@@ -362,7 +202,7 @@ def make_deferred_mcp_tools(
         raw_args = args.get("arguments")
         call_args: dict[str, Any] = cast(dict[str, Any], raw_args) if isinstance(raw_args, dict) else {}
         try:
-            res = client.call_tool(name, call_args)
+            res = client.call_tool(name, call_args, max_wait_s=task_max_wait_s)
         except McpError as e:
             return ToolResult(text=f"Error calling MCP tool '{name}': {e}", is_error=True)
         return _mcp_result_to_tool_result(ctx, res)

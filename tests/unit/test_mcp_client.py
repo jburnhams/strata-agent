@@ -319,18 +319,8 @@ def test_mcp_client_discovers_calls_images_sse_errors_and_worker_integration(db_
     # Non-HTTP scheme and connection failure (against the now-closed server port) raise McpError during discovery.
     with pytest.raises(mcp_client.McpError, match="http:// or https://"):
         mcp_client.load_mcp_tools("file:///etc/passwd")
-    with pytest.raises(mcp_client.McpError, match="connection error"):
+    with pytest.raises(mcp_client.McpError, match=r"transport error|connection error"):
         mcp_client.load_mcp_tools(url, timeout=1.0)
-
-    # Malformed JSON / SSE / non-object responses normalize to McpError; helper content branches stay covered.
-    with pytest.raises(mcp_client.McpError, match="not valid JSON"):
-        mcp_client._parse_json_response("not-json")
-    with pytest.raises(mcp_client.McpError, match="not a JSON object"):
-        mcp_client._parse_json_response("[]")
-    with pytest.raises(mcp_client.McpError, match="SSE event was not valid JSON"):
-        mcp_client._read_sse_response([b"data: {bad\n", b"\n"], 1)
-    with pytest.raises(mcp_client.McpError, match="no JSON-RPC data event"):
-        mcp_client._read_sse_response([b"data: [DONE]\n", b"\n"], 1)
 
     res_rl = mcp_client._mcp_result_to_tool_result(
         ctx,
@@ -359,3 +349,146 @@ def test_mcp_client_discovers_calls_images_sse_errors_and_worker_integration(db_
     step_failed = worker.step_one(db_session, bad_step.id, llm_client=fake, artifact_root=tmp_path)
     assert step_failed.status == "failed"
     assert engine.fail_run(db_session, mcp_run.id, "ignored").status == "done"
+
+
+def test_mcp_client_auto_uses_2026_tasks_for_slow_tools(db_session: Session, tmp_path: Path):
+    """Tools advertising execution.taskSupport='optional' on a 2026-07-28 Tasks server auto-run via MCP Tasks."""
+    polls: dict[str, int] = {}
+    methods_seen: list[str] = []
+
+    class _TasksHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            req = json.loads(self.rfile.read(length).decode("utf-8"))
+            method = str(req.get("method") or "")
+            methods_seen.append(method)
+            req_id = req.get("id")
+            params = req.get("params") or {}
+
+            if method == "initialize":
+                self._send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "resultType": "complete",
+                            "protocolVersion": "2026-07-28",
+                            "capabilities": {
+                                "tools": {},
+                                "extensions": {"io.modelcontextprotocol/tasks": {}},
+                            },
+                        },
+                    }
+                )
+            elif method == "notifications/initialized":
+                self.send_response(202)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            elif method == "tools/list":
+                self._send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "resultType": "complete",
+                            "tools": [
+                                {
+                                    "name": "slow_vectorise",
+                                    "description": "Slow GPU vectorisation job.",
+                                    "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}},
+                                    "execution": {"taskSupport": "optional"},
+                                }
+                            ],
+                        },
+                    }
+                )
+            elif method == "tools/call":
+                assert "_meta" in params
+                assert "io.modelcontextprotocol/tasks" in params["_meta"]
+                polls["t-1"] = 0
+                self._send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "resultType": "task",
+                            "taskId": "t-1",
+                            "status": "working",
+                            "pollInterval": 10,
+                            "ttl": 30000,
+                        },
+                    }
+                )
+            elif method == "tasks/get":
+                tid = str(params.get("taskId") or "")
+                polls[tid] = polls.get(tid, 0) + 1
+                if polls[tid] < 2:
+                    self._send(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "resultType": "complete",
+                                "taskId": tid,
+                                "status": "working",
+                                "pollInterval": 10,
+                            },
+                        }
+                    )
+                else:
+                    self._send(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "resultType": "complete",
+                                "taskId": tid,
+                                "status": "completed",
+                                "result": {
+                                    "content": [
+                                        {"type": "text", "text": '<vectorise paths="42"/>'},
+                                        {"type": "image", "mimeType": "image/png", "data": TINY_PNG_B64},
+                                    ],
+                                    "isError": False,
+                                },
+                            },
+                        }
+                    )
+            else:
+                self._send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": "unknown"}})
+
+        def _send(self, obj: dict[str, Any]) -> None:
+            raw = json.dumps(obj).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _TasksHandler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{port}/mcp"
+    try:
+        run = engine.create_run(db_session, engine.RunSpec(template_name="tasks_test", initial_user_message="go"))
+        ctx = ToolContext(session=db_session, run_id=run.id, artifact_root=tmp_path)
+
+        specs = mcp_client.load_mcp_tools(url, task_max_wait_s=5.0)
+        group = ToolGroup(specs)
+        res = group.execute(ctx, "slow_vectorise", {"path": "/tmp/plate.png"})
+        assert not res.is_error
+        assert '<vectorise paths="42"/>' in res.text
+        assert len(res.image_refs) == 1
+        assert "tasks/get" in methods_seen
+
+        # Deferred surface (CallMcpTool) also executes via MCP Tasks automatically.
+        def_group = ToolGroup(mcp_client.make_deferred_mcp_tools(url, task_max_wait_s=5.0))
+        res2 = def_group.execute(ctx, "CallMcpTool", {"name": "slow_vectorise", "arguments": {"path": "/tmp/a.png"}})
+        assert not res2.is_error
+        assert '<vectorise paths="42"/>' in res2.text
+    finally:
+        srv.shutdown()
+        srv.server_close()

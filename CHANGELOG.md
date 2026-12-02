@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-02
 
+**Migrate `mcp_client.py` onto `strata_python.mcp.McpHttpClient` (MCP `2026-07-28` + Tasks)**
+Asked for: ensure the agent MCP stack uses the latest MCP spec (`2026-07-28` + `io.modelcontextprotocol/tasks`) via shared `strata-python` code so slow model runs execute as durable MCP Tasks instead of blocking HTTP connections.
+
+- `src/strataagent/mcp_client.py`: removed local HTTP/SSE/JSON-RPC transport boilerplate and delegated to `strata_python.mcp.McpHttpClient`, preserving Keel-specific `<artifact>` stubs, description capping, `load_mcp_tools`, and `make_deferred_mcp_tools` (`SearchMcpTools` / `CallMcpTool`), while automatically using MCP Tasks (`max_wait_s=600.0`) for tools advertising `execution.taskSupport` (`optional` / `required`).
+- `tests/unit/test_mcp_client.py`: added `test_mcp_client_auto_uses_2026_tasks_for_slow_tools` verifying automatic `2026-07-28` MCP Task polling (`resultType: "task"` -> `tasks/get`) for both eager and deferred MCP tools.
+- `pyproject.toml`: bumped `strata-python` to `>=0.4.0,<0.5`.
+
 **`InspectImage` local file ingestion, magic-byte sniffing, and announced downscaling**
 Asked for: allow models to zoom into parts of images passed either by artifact ref or local file path (including MCP `<artifact kind="image" path="..."/>` previews), following `prompts/agent-design/vision.md` §3 & §7.
 
