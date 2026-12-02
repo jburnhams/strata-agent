@@ -66,6 +66,9 @@ class RunSpec(ApiModel):
     context: dict[str, Any] = Field(default_factory=dict)
     # External Streamable HTTP MCP server URLs whose tools are discovered and attached to this run's ToolGroup.
     mcp_servers: list[str] = Field(default_factory=list)
+    # Progressive-disclosure threshold (`agent-design/tools.md` §195-222): when an MCP server advertises more than
+    # this many tools (or `0` to always defer), expose `SearchMcpTools` + `CallMcpTool` instead of eager schemas.
+    mcp_defer_threshold: int = Field(default=8, ge=0)
 
 
 class RunDigest(ApiModel):
@@ -617,7 +620,8 @@ def _apply_response(
             streaks[tc.name] = 0
         if not res.is_error and tools.is_final_turn_bookkeeping(tc.name):
             bookkeeping_recorded = True
-        if res.is_error and tools.is_read_only(tc.name):
+        is_read = res.read_only if res.read_only is not None else tools.is_read_only(tc.name)
+        if res.is_error and is_read:
             unread.append({"tool": tc.name, "args": tc.arguments, "reason": res.text[:240]})
         all_images = [*res.image_refs, *res.pinned_image_refs]
         _emit(

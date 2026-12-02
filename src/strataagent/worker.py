@@ -17,12 +17,21 @@ from strataagent.vectorise import agent_harness
 
 
 def _attach_mcp_tools(group: ToolGroup, spec: engine.RunSpec) -> None:
-    """Attach tools from `spec.mcp_servers`, deterministically namespacing colliding tool names (`mcp{i}_<name>`)."""
+    """Attach tools from `spec.mcp_servers`, auto-deferring large catalogs and namespacing colliding names."""
     if not spec.mcp_servers:
         return
     existing = {s["function"]["name"] for s in group.advertised_schemas()}
     for idx, url in enumerate(spec.mcp_servers, start=1):
-        for remote_spec in mcp_client.load_mcp_tools(url):
+        deferred_prefix = ""
+        if "SearchMcpTools" in existing or "CallMcpTool" in existing:
+            deferred_prefix = f"mcp{idx}_"
+            suffix = 2
+            while f"{deferred_prefix}SearchMcpTools" in existing or f"{deferred_prefix}CallMcpTool" in existing:
+                deferred_prefix = f"mcp{idx}_{suffix}_"
+                suffix += 1
+        for remote_spec in mcp_client.load_mcp_tools_auto(
+            url, defer_threshold=spec.mcp_defer_threshold, deferred_prefix=deferred_prefix
+        ):
             public = remote_spec.name
             if public in existing:
                 public = f"mcp{idx}_{remote_spec.name}"

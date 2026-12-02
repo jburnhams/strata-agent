@@ -57,6 +57,8 @@ class ToolResult:
     ending_status: str | None = None
     ending_payload: dict[str, Any] | None = None
     normalisations: int = 0
+    # Optional per-call override for read-only classification (e.g. deferred MCP CallMcpTool forwarding readOnlyHint).
+    read_only: bool | None = None
 
 
 ToolHandler = Callable[[ToolContext, dict[str, Any]], ToolResult]
