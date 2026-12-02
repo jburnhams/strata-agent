@@ -479,3 +479,12 @@ def test_consecutive_tool_errors_monitor_injects_note_and_resets_on_success(db_s
     digest = engine.compute_run_digest(db_session, run.id)
     assert digest.monitor_notes == 1
     assert digest.high_friction is True
+
+    # Overflow recovery must still stub oversized trailing tool results even when a monitor_note follows them.
+    msgs: list[dict[str, Any]] = [
+        {"role": "assistant", "content": "trying"},
+        {"role": "tool", "tool_call_id": "t1", "content": "E" * 500},
+        {"role": "user", "monitor_note": True, "content": "<system-reminder>Monitor note</system-reminder>"},
+    ]
+    assert engine._stub_trailing_tool_batch(db_session, run.id, msgs, floor=100, artifact_root=tmp_path) == 1
+    assert msgs[1]["content"].startswith("<artifact ")

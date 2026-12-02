@@ -310,9 +310,14 @@ def _stub_trailing_tool_batch(
 ) -> int:
     """Offload trailing unseen tool results above `floor` chars into `<artifact>` stubs (Proposal 3)."""
     stubbed = 0
+    seen_tool = False
     for msg in reversed(messages):
         if msg.get("role") != "tool":
+            # Skip harness-injected trailing frames (monitor notes or attached image frames) that follow the tool batch.
+            if not seen_tool and msg.get("role") == "user" and (msg.get("monitor_note") or msg.get("image_refs")):
+                continue
             break
+        seen_tool = True
         content = msg.get("content")
         if isinstance(content, str) and len(content) > floor and not content.startswith("<artifact "):
             ref = artifacts.store_text(
@@ -652,6 +657,7 @@ def _apply_response(
         state["messages"].append(
             {
                 "role": "user",
+                "monitor_note": True,
                 "content": (
                     f"<system-reminder>Monitor note (consecutive_tool_errors): `{tool_name}` has failed "
                     f"{streak} consecutive times. Re-read the error message carefully, fix the failing arguments "
