@@ -321,3 +321,41 @@ def test_mcp_client_discovers_calls_images_sse_errors_and_worker_integration(db_
         mcp_client.load_mcp_tools("file:///etc/passwd")
     with pytest.raises(mcp_client.McpError, match="connection error"):
         mcp_client.load_mcp_tools(url, timeout=1.0)
+
+    # Malformed JSON / SSE / non-object responses normalize to McpError; helper content branches stay covered.
+    with pytest.raises(mcp_client.McpError, match="not valid JSON"):
+        mcp_client._parse_json_response("not-json")
+    with pytest.raises(mcp_client.McpError, match="not a JSON object"):
+        mcp_client._parse_json_response("[]")
+    with pytest.raises(mcp_client.McpError, match="SSE event was not valid JSON"):
+        mcp_client._read_sse_response([b"data: {bad\n", b"\n"], 1)
+    with pytest.raises(mcp_client.McpError, match="no JSON-RPC data event"):
+        mcp_client._read_sse_response([b"data: [DONE]\n", b"\n"], 1)
+
+    res_rl = mcp_client._mcp_result_to_tool_result(
+        ctx,
+        {
+            "content": [
+                {"type": "resource_link", "uri": "artifact://abc", "name": "out.svg", "mimeType": "image/svg+xml"},
+                {"type": "image", "mimeType": "image/png", "data": "!!!not-base64!!!"},
+                {"type": "custom", "value": 1},
+            ]
+        },
+    )
+    assert '<artifact id="artifact://abc"' in res_rl.text
+    assert "invalid base64" in res_rl.text
+    assert '"value": 1' in res_rl.text
+
+    res_sc = mcp_client._mcp_result_to_tool_result(ctx, {"structuredContent": {"nodes": 12}})
+    assert '"nodes": 12' in res_sc.text
+
+    # worker.step_one preserves already-terminal runs and isolates McpError on queued runs.
+    done_again = worker.step_one(db_session, mcp_run.id, llm_client=fake, artifact_root=tmp_path)
+    assert done_again.status == "done"
+    bad_step = engine.create_run(
+        db_session,
+        engine.RunSpec(template_name="bad_step", initial_user_message="go", mcp_servers=["file:///nope"]),
+    )
+    step_failed = worker.step_one(db_session, bad_step.id, llm_client=fake, artifact_root=tmp_path)
+    assert step_failed.status == "failed"
+    assert engine.fail_run(db_session, mcp_run.id, "ignored").status == "done"

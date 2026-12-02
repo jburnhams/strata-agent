@@ -84,7 +84,7 @@ class McpHttpClient:
                 if "text/event-stream" in ctype:
                     data = _read_sse_response(resp, req_id)
                 else:
-                    data = _parse_json_response(resp.read().decode("utf-8"))
+                    data = _parse_json_response(resp.read().decode("utf-8", errors="replace"))
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", errors="replace")[:400]
             raise McpError(f"MCP HTTP {e.code} from {self.url}: {detail}") from e
@@ -142,7 +142,10 @@ class McpHttpClient:
 
 
 def _parse_json_response(body: str) -> dict[str, Any]:
-    parsed = json.loads(body)
+    try:
+        parsed = json.loads(body)
+    except json.JSONDecodeError as e:
+        raise McpError(f"MCP response was not valid JSON: {e}") from e
     if not isinstance(parsed, dict):
         raise McpError(f"MCP response was not a JSON object: {parsed!r}")
     return cast(dict[str, Any], parsed)
@@ -161,7 +164,10 @@ def _read_sse_response(resp: Any, req_id: int) -> dict[str, Any]:
         data_lines.clear()
         if not chunk or chunk == "[DONE]":
             return None
-        parsed = json.loads(chunk)
+        try:
+            parsed = json.loads(chunk)
+        except json.JSONDecodeError as e:
+            raise McpError(f"MCP SSE event was not valid JSON: {e}") from e
         if isinstance(parsed, dict):
             obj = cast(dict[str, Any], parsed)
             last_obj = obj
