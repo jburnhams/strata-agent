@@ -64,6 +64,8 @@ class McpHttpClient:
             raise McpError(f"MCP HTTP {e.code} from {self.url} on {method}: {detail}") from e
         except urllib.error.URLError as e:
             raise McpError(f"MCP connection error to {self.url}: {e.reason}") from e
+        except (TimeoutError, OSError) as e:
+            raise McpError(f"MCP connection error to {self.url}: {e}") from e
 
     def _rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         req_id = self._next_id
@@ -88,6 +90,8 @@ class McpHttpClient:
             raise McpError(f"MCP HTTP {e.code} from {self.url}: {detail}") from e
         except urllib.error.URLError as e:
             raise McpError(f"MCP connection error to {self.url}: {e.reason}") from e
+        except (TimeoutError, OSError) as e:
+            raise McpError(f"MCP connection error to {self.url}: {e}") from e
 
         if "error" in data and data["error"] is not None:
             err = data["error"]

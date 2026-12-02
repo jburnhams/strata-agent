@@ -282,14 +282,14 @@ def test_mcp_client_discovers_calls_images_sse_errors_and_worker_integration(db_
         assert "vectorise_region" in multi_names
         assert "mcp2_vectorise_region" in multi_names
 
-        # An unreachable MCP server fails only the affected run during worker.tick(); healthy queued runs proceed.
+        # An unreachable/invalid MCP server fails only the affected run during worker.tick(); healthy queued runs proceed.
         bad_run = engine.create_run(
             db_session,
             engine.RunSpec(
                 template_name="mcp_bad",
                 initial_user_message="fail discovery",
                 priority="high",
-                mcp_servers=["http://127.0.0.1:1/mcp"],
+                mcp_servers=["file:///not-allowed"],
             ),
         )
         good_run = engine.create_run(
@@ -316,8 +316,8 @@ def test_mcp_client_discovers_calls_images_sse_errors_and_worker_integration(db_
         srv.shutdown()
         srv.server_close()
 
-    # Non-HTTP scheme and connection failure raise McpError during discovery.
+    # Non-HTTP scheme and connection failure (against the now-closed server port) raise McpError during discovery.
     with pytest.raises(mcp_client.McpError, match="http:// or https://"):
         mcp_client.load_mcp_tools("file:///etc/passwd")
     with pytest.raises(mcp_client.McpError, match="connection error"):
-        mcp_client.load_mcp_tools("http://127.0.0.1:1/mcp", timeout=1.0)
+        mcp_client.load_mcp_tools(url, timeout=1.0)
