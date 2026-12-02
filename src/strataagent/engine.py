@@ -780,10 +780,9 @@ def step_run(
             priority=spec.priority,
             system=str(state.get("effective_system_prompt") or spec.system_prompt),
             messages=_materialise_messages(s, state["messages"], artifact_root=artifact_root),
-            tools=tools.advertised_schemas(
-                endings_only=endings_only,
-                allow_final_turn_bookkeeping=not bool(state.get("final_turn_bookkeeping_done")),
-            ),
+            # Keep advertised tool schemas byte-identical across every turn so the prompt cache never collapses on
+            # final-turn steer; `endings_only` and `allow_final_turn_bookkeeping` are enforced at execution time.
+            tools=tools.advertised_schemas(),
             max_tokens=spec.max_tokens,
             run_id=run.id,
         )

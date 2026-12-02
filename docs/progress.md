@@ -1,5 +1,11 @@
 # Progress log
 
+## 2026-12-02: Live v5 Haiku trial, final-turn prompt-cache fix, and lenient batch `apply_candidate`
+
+- Live v5 Haiku trial (`claude-haiku-5-5-api`, `$0.00799` across `near_parallel`, `dots_and_specks`, `hatch_patch`, 0 tool errors, 0 problems reported) confirmed Problem #2 closed and caught two concrete issues: (1) `engine.py` mutated `tools.advertised_schemas(endings_only=True)` on the final-turn steer, causing a 2,158-token prompt-cache collapse on `near_parallel`; (2) `apply_candidate` only accepted one region per turn, exhausting the 6-turn budget when updating 4 strokes on `near_parallel`.
+- Fixed `engine.py` to keep `tools=tools.advertised_schemas()` byte-identical on every turn (enforcing `endings_only` at tool execution time), and upgraded `apply_candidate` to accept either a single change or an ordered atomic `changes` batch (lenient when intent is unambiguous, strict with actionable self-correcting errors otherwise).
+- Verified live on `near_parallel` (`claude-haiku-5-5-api`): Haiku batched all 4 region updates into a single `apply_candidate(changes=[...])` call and finished `done` in 6 turns (`$0.00326`, IoU `0.8981`, 0 errors, **0 cache collapses** — down from `budget_exhausted` / 7 turns / `$0.00423` / 1 cache collapse).
+
 ## 2026-12-01: `strata-python>=0.3.0` eval helpers, `vec_nodes` export, and harness `SpawnSubagent` wiring
 
 - Upgraded `strata-agent` to `strata-python>=0.3.0` (`clients.models.put_eval_dataset` / `put_eval_spec` / `put_eval_outputs`) and included `"nodes"` (`complexity.segment_count`) in `vectorise/eval_export.py` so `vec_nodes` populates in `strata-models` reports.

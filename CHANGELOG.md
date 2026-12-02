@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-02
+
+**Prompt-cache-stable final-turn steer and lenient batch `apply_candidate`**
+Asked for: fix the final-turn prompt-cache collapse caught in the v5 live Haiku trial and make `apply_candidate` lenient when intent is unambiguous (batch + ordered overlapping updates) while strict with actionable errors otherwise.
+
+- `src/strataagent/engine.py`: kept `tools=tools.advertised_schemas()` byte-identical across every turn of a run so final-turn steer never mutates the `tools` prefix and busts Anthropic's prompt cache; `endings_only` and `allow_final_turn_bookkeeping` remain enforced at tool execution time.
+- `src/strataagent/vectorise/agent_harness.py`: extended `apply_candidate` to accept either a single `(region_id, candidate_id)` or a batch `changes: [{region_id, candidate_id}, ...]` (with lenient `updates`/`candidates` aliases, `c_r_001` normalisation, and `region_id` inference from `<region_id>:<idx>:<prov>`), applying entries atomically in order (including overlapping `region_id`s) and returning self-correcting errors listing valid regions, candidates, or the current `expected_version`.
+- `tests/unit/test_engine.py`, `tests/unit/test_agent_harness.py`: unit tests asserting byte-identical `tools` on final-turn steer and atomic/ordered batch `apply_candidate` behaviour.
+
 ## 2026-12-01
 
 **Bump `strata-python>=0.3.0`, populate `vec_nodes` in eval export, and wire `SpawnSubagent` into vectorisation harness**

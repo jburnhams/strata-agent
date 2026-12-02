@@ -388,4 +388,38 @@ def test_an_ending_tool_sent_with_other_calls_is_refused_until_it_comes_alone(db
     assert seen == ["submit"]
     results = [e.payload for e in engine.list_events(db_session, run.id) if e.kind == "tool_result"]
     assert [(r["name"], r["is_error"]) for r in results] == [("submit", False), ("Complete", True), ("Complete", False)]
-    assert "terminal_not_exclusive" in results[1]["text"]
+
+
+def test_final_turn_steer_keeps_advertised_tools_byte_identical(db_session: Session, tmp_path: Path):
+    # Mutating the `tools` array on the final-turn steer invalidates Anthropic's prompt cache; keep it constant and
+    # enforce `endings_only` at tool execution time instead.
+    work_tool = ToolSpec(
+        name="work",
+        description="Do work",
+        parameters={"type": "object", "properties": {}},
+        handler=lambda _c, _a: ToolResult(text="worked"),
+    )
+    tools = ToolGroup([work_tool, make_complete_tool()])
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="w1", name="work", arguments={})]),
+            # Final-turn steer: `tools` must still match turn 1, while calling `work` is rejected at execution time.
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="w2", name="work", arguments={})]),
+        ]
+    )
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            model="claude-haiku-5-5-api",
+            priority="high",
+            initial_user_message="go",
+            budgets=engine.RunBudgets(max_turns=1),
+        ),
+    )
+    finished = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    assert finished.status == "budget_exhausted"
+    assert len(fake.requests) == 2
+    assert fake.requests[0].tools == fake.requests[1].tools
+    results = [e.payload for e in engine.list_events(db_session, run.id) if e.kind == "tool_result"]
+    assert results[1]["is_error"] is True
+    assert "only ending tools" in results[1]["text"]

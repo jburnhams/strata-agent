@@ -303,33 +303,120 @@ def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | N
             text=json.dumps({"region_id": rid, "scene_version": vs.current.version, "candidates": rows}, sort_keys=True)
         )
 
+    def _parse_apply_items(args: dict[str, Any]) -> tuple[list[tuple[str, str]], str | None]:
+        """Parse single `(region_id, candidate_id)` or batch `changes` list leniently; return `(items, error)`."""
+        raw_changes = args.get("changes")
+        if raw_changes is None:
+            raw_changes = args.get("updates")
+        if raw_changes is None:
+            raw_changes = args.get("candidates")
+
+        raw_entries: list[dict[str, Any]] = []
+        if raw_changes is not None:
+            if not isinstance(raw_changes, list) or not raw_changes:
+                return [], (
+                    "Invalid 'changes': expected a non-empty list of {region_id, candidate_id} objects "
+                    "(or pass a single region_id + candidate_id)."
+                )
+            for idx, entry in enumerate(cast(list[Any], raw_changes)):
+                if not isinstance(entry, dict):
+                    return [], (
+                        f"Invalid changes[{idx}]: expected an object with 'region_id' and 'candidate_id', "
+                        f"got {type(entry).__name__}."
+                    )
+                raw_entries.append(cast(dict[str, Any], entry))
+        if args.get("candidate_id") is not None or (raw_changes is None and args.get("region_id") is not None):
+            raw_entries.append({"region_id": args.get("region_id"), "candidate_id": args.get("candidate_id")})
+
+        if not raw_entries:
+            return [], (
+                "Missing candidate selection: pass either {region_id, candidate_id, expected_version} "
+                "or {changes: [{region_id, candidate_id}, ...], expected_version}."
+            )
+
+        parsed: list[tuple[str, str]] = []
+        for idx, entry in enumerate(raw_entries):
+            cid = str(entry.get("candidate_id") or "").strip()
+            rid = _region_id(entry)
+            # Leniently infer region_id from unambiguous `<region_id>:<idx>:<prov>` candidate_id when omitted.
+            if not rid and ":" in cid:
+                prefix = cid.split(":", 1)[0]
+                if prefix in vs.proposals:
+                    rid = prefix
+            if not rid or not cid:
+                return [], (
+                    f"Incomplete change at index {idx}: both 'region_id' and 'candidate_id' are required "
+                    f"(got region_id={rid!r}, candidate_id={cid!r})."
+                )
+            parsed.append((rid, cid))
+        return parsed, None
+
     def handle_apply(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-        rid = _region_id(args)
-        cid = str(args.get("candidate_id") or "")
-        expected_version = int(args.get("expected_version", -1))
-        if expected_version != vs.current.version:
+        try:
+            expected_version = int(args.get("expected_version", -1))
+        except (TypeError, ValueError):
             return ToolResult(
-                text=f"Version conflict: expected {expected_version}, current is {vs.current.version}.",
+                text=(
+                    f"Invalid expected_version {args.get('expected_version')!r}: must be an integer. "
+                    f"Resubmit with expected_version={vs.current.version}."
+                ),
                 is_error=True,
             )
-        cands = vs.proposals.get(rid)
-        if cands is None:
-            return ToolResult(text=f"Unknown region_id {rid!r}.", is_error=True)
-        chosen = next((c for idx, c in enumerate(cands) if _cand_id(rid, idx, c) == cid), None)
-        if chosen is None:
-            return ToolResult(text=f"Unknown candidate_id {cid!r} for region {rid!r}.", is_error=True)
+        if expected_version != vs.current.version:
+            return ToolResult(
+                text=(
+                    f"Version conflict: expected {expected_version}, current is {vs.current.version}. "
+                    f"Resubmit with expected_version={vs.current.version}."
+                ),
+                is_error=True,
+            )
+
+        parsed, parse_err = _parse_apply_items(args)
+        if parse_err is not None:
+            return ToolResult(text=parse_err, is_error=True)
+
+        # Validate every requested replacement up front so errors are atomic and self-correcting.
+        resolved: list[tuple[str, str, fitters.RegionCandidate]] = []
+        known_regions = sorted(vs.proposals)
+        for rid, cid in parsed:
+            cands = vs.proposals.get(rid)
+            if cands is None:
+                sample = ", ".join(known_regions[:10])
+                more = f" (+{len(known_regions) - 10} more)" if len(known_regions) > 10 else ""
+                return ToolResult(
+                    text=f"Unknown region_id {rid!r}. Known regions: {sample}{more}.",
+                    is_error=True,
+                )
+            valid_cids = [_cand_id(rid, idx, c) for idx, c in enumerate(cands)]
+            chosen = next((c for cand_id_s, c in zip(valid_cids, cands, strict=True) if cand_id_s == cid), None)
+            if chosen is None:
+                return ToolResult(
+                    text=f"Unknown candidate_id {cid!r} for region {rid!r}. Valid candidates: {', '.join(valid_cids)}.",
+                    is_error=True,
+                )
+            resolved.append((rid, cid, chosen))
 
         next_scene = vs.current.model_copy(deep=True)
         next_scene.version = vs.current.version + 1
-        target_comp_id = f"c_{rid}"
-        replaced = False
-        for i, existing in enumerate(next_scene.components):
-            if existing.id == target_comp_id:
-                next_scene.components[i] = chosen.component.model_copy(deep=True)
-                replaced = True
-                break
-        if not replaced:
-            next_scene.components.append(chosen.component.model_copy(deep=True))
+        applied_summaries: list[dict[str, Any]] = []
+        for rid, cid, chosen in resolved:
+            target_comp_id = f"c_{rid}"
+            replaced = False
+            for i, existing in enumerate(next_scene.components):
+                if existing.id == target_comp_id:
+                    next_scene.components[i] = chosen.component.model_copy(deep=True)
+                    replaced = True
+                    break
+            if not replaced:
+                next_scene.components.append(chosen.component.model_copy(deep=True))
+            applied_summaries.append(
+                {
+                    "region_id": rid,
+                    "candidate_id": cid,
+                    "kind": chosen.component.kind,
+                    "provenance": chosen.component.provenance,
+                }
+            )
 
         svg = scene.compile_scene_to_svg(next_scene)
         svg_guard.validate_and_measure_svg(svg, pure_vector=True)
@@ -337,9 +424,10 @@ def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | N
         vs.current = next_scene
         vs.history.append(next_scene.model_copy(deep=True))
         vs.snapshot_catalog(next_scene.version)
-        vs.decisions.append(
-            {"action": "apply_candidate", "region_id": rid, "candidate_id": cid, "version": next_scene.version}
-        )
+        for rid, cid, _chosen in resolved:
+            vs.decisions.append(
+                {"action": "apply_candidate", "region_id": rid, "candidate_id": cid, "version": next_scene.version}
+            )
 
         diff_ref = artifacts.store_bytes(
             ctx.session,
@@ -353,6 +441,7 @@ def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | N
             text=json.dumps(
                 {
                     "scene_version": next_scene.version,
+                    "applied": applied_summaries,
                     "improved_best": improved,
                     "metrics": m.model_dump(mode="json"),
                     "diff_artifact": f"artifact://{diff_ref.sha256}",
@@ -549,15 +638,34 @@ def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | N
         ),
         ToolSpec(
             name="apply_candidate",
-            description="Transactionally replace a region's component with a proposed candidate at expected_version.",
+            description=(
+                "Transactionally replace one or more regions' components with proposed candidates at expected_version. "
+                "Pass either (region_id, candidate_id) for a single region or changes=[{region_id, candidate_id}, ...] "
+                "to apply multiple replacements atomically in order in one turn."
+            ),
             parameters={
                 "type": "object",
                 "properties": {
-                    "region_id": {"type": "string"},
-                    "candidate_id": {"type": "string"},
+                    "region_id": {
+                        "type": "string",
+                        "description": "Single region id (e.g. r_001) when applying one change.",
+                    },
+                    "candidate_id": {"type": "string", "description": "Candidate id from propose_reconstructions."},
+                    "changes": {
+                        "type": "array",
+                        "description": "Batch of {region_id, candidate_id} replacements applied atomically in order.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "region_id": {"type": "string"},
+                                "candidate_id": {"type": "string"},
+                            },
+                            "required": ["candidate_id"],
+                        },
+                    },
                     "expected_version": {"type": "integer"},
                 },
-                "required": ["region_id", "candidate_id", "expected_version"],
+                "required": ["expected_version"],
             },
             handler=handle_apply,
         ),

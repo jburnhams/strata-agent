@@ -750,3 +750,96 @@ def test_harness_spawn_subagent_read_only_delegation(db_session: Session, tmp_pa
     )
     assert c2_res["is_error"] is True
     assert "not granted" in c2_res["text"]
+
+
+def test_apply_candidate_lenient_batch_overlapping_order_and_helpful_errors(db_session: Session, tmp_path: Path):
+    items = sweep.seed_starter_corpus(db_session, root=tmp_path)
+    np_item = next(i for i in items if i.name == "near_parallel")
+    row = db_session.get(agent_harness.VectorItem, np_item.id)
+    assert row is not None
+    vs = agent_harness._init_session(db_session, row, policy="clean", root=tmp_path)
+    tools = agent_harness.build_harness_tool_group(vs)
+    run = engine.create_run(db_session, engine.RunSpec(initial_user_message="batch apply test"))
+    tctx = agent_harness.ToolContext(session=db_session, run_id=run.id, artifact_root=tmp_path)
+
+    # Helpful error messages on version conflict, missing changes, invalid region, invalid candidate (atomic).
+    res_ver = tools.execute(
+        tctx, "apply_candidate", {"expected_version": 99, "region_id": "r_001", "candidate_id": "x"}
+    )
+    assert res_ver.is_error
+    assert "Resubmit with expected_version=1" in res_ver.text
+
+    res_bad_ver = tools.execute(tctx, "apply_candidate", {"expected_version": "abc"})
+    assert res_bad_ver.is_error
+    assert "must be an integer" in res_bad_ver.text
+
+    res_empty = tools.execute(tctx, "apply_candidate", {"expected_version": 1})
+    assert res_empty.is_error
+    assert "Missing candidate selection" in res_empty.text
+
+    res_bad_list = tools.execute(tctx, "apply_candidate", {"expected_version": 1, "changes": []})
+    assert res_bad_list.is_error
+    assert "non-empty list" in res_bad_list.text
+
+    res_bad_entry = tools.execute(tctx, "apply_candidate", {"expected_version": 1, "changes": ["not_a_dict"]})
+    assert res_bad_entry.is_error
+    assert "changes[0]" in res_bad_entry.text
+
+    res_incomplete = tools.execute(
+        tctx, "apply_candidate", {"expected_version": 1, "changes": [{"region_id": "r_001"}]}
+    )
+    assert res_incomplete.is_error
+    assert "Incomplete change" in res_incomplete.text
+
+    res_bad_reg = tools.execute(
+        tctx,
+        "apply_candidate",
+        {"expected_version": 1, "changes": [{"region_id": "r_999", "candidate_id": "r_999:0:x"}]},
+    )
+    assert res_bad_reg.is_error
+    assert "Known regions:" in res_bad_reg.text
+
+    # Propose candidates for r_001 and r_002; test atomic rejection when second item in batch is invalid.
+    p1 = json.loads(tools.execute(tctx, "propose_reconstructions", {"region_id": "r_001"}).text)["candidates"]
+    p2 = json.loads(tools.execute(tctx, "propose_reconstructions", {"region_id": "r_002"}).text)["candidates"]
+    r1_c0 = p1[0]["candidate_id"]
+    r1_c1 = p1[-1]["candidate_id"]
+    r2_c0 = p2[0]["candidate_id"]
+
+    res_atomic = tools.execute(
+        tctx,
+        "apply_candidate",
+        {
+            "expected_version": 1,
+            "changes": [
+                {"region_id": "r_001", "candidate_id": r1_c0},
+                {"region_id": "r_002", "candidate_id": "r_002:99:bogus"},
+            ],
+        },
+    )
+    assert res_atomic.is_error
+    assert "Valid candidates:" in res_atomic.text
+    assert r2_c0 in res_atomic.text
+    assert vs.current.version == 1  # untouched on error
+
+    # Lenient batch: omit region_id on r_002 (inferred from candidate_id prefix) and apply overlapping r_001 entries
+    # in order so the second r_001 entry wins atomically in one version bump!
+    res_ok = tools.execute(
+        tctx,
+        "apply_candidate",
+        {
+            "expected_version": 1,
+            "changes": [
+                {"region_id": "r_001", "candidate_id": r1_c0},
+                {"candidate_id": r2_c0},
+                {"region_id": "c_r_001", "candidate_id": r1_c1},
+            ],
+        },
+    )
+    assert not res_ok.is_error
+    payload = json.loads(res_ok.text)
+    assert payload["scene_version"] == 2
+    assert [a["candidate_id"] for a in payload["applied"]] == [r1_c0, r2_c0, r1_c1]
+    assert vs.current.version == 2
+    comp_r1 = next(c for c in vs.current.components if c.id == "c_r_001")
+    assert comp_r1.provenance == p1[-1]["provenance"]
