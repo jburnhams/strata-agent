@@ -284,23 +284,87 @@ def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | N
             image_refs=[ren_ref.sha256, diff_ref.sha256],
         )
 
+    def _known_regions_hint() -> str:
+        known = sorted(vs.proposals)
+        sample = ", ".join(known[:10])
+        more = f" (+{len(known) - 10} more)" if len(known) > 10 else ""
+        return f"Known regions: {sample}{more}."
+
+    def _parse_region_ids(args: dict[str, Any]) -> tuple[list[str], bool, str | None]:
+        """Parse single `region_id` or batch `region_ids` (with lenient aliases and `c_r_001` normalisation)."""
+        raw_list = args.get("region_ids")
+        if raw_list is None:
+            raw_list = args.get("regions")
+        if raw_list is None:
+            raw_list = args.get("ids")
+
+        rids: list[str] = []
+        is_batch = raw_list is not None
+        if raw_list is not None:
+            if not isinstance(raw_list, list) or not raw_list:
+                return (
+                    [],
+                    True,
+                    (
+                        "Invalid 'region_ids': expected a non-empty list of region ids (e.g. ['r_001', 'r_002']) "
+                        f"or pass a single region_id. {_known_regions_hint()}"
+                    ),
+                )
+            for item in cast(list[Any], raw_list):
+                raw_s = str(item or "").strip()
+                norm = raw_s[2:] if raw_s.startswith("c_r_") else raw_s
+                if norm and norm not in rids:
+                    rids.append(norm)
+        single = _region_id(args)
+        if single and single not in rids:
+            rids.append(single)
+
+        if not rids:
+            return (
+                [],
+                is_batch,
+                (
+                    f"Missing region selection: pass region_id (e.g. 'r_001') or region_ids=['r_001', ...]. "
+                    f"{_known_regions_hint()}"
+                ),
+            )
+        return rids, is_batch or len(rids) > 1, None
+
     def handle_propose(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-        rid = _region_id(args)
-        cands = vs.proposals.get(rid)
-        if cands is None:
-            return ToolResult(text=f"Unknown region_id {rid!r}.", is_error=True)
-        rows = [
-            {
-                "candidate_id": _cand_id(rid, idx, c),
-                "kind": c.component.kind,
-                "provenance": c.component.provenance,
-                "local_iou": c.local_iou,
-                "param_count": c.param_count,
-            }
-            for idx, c in enumerate(cands)
-        ]
+        rids, is_batch, err = _parse_region_ids(args)
+        if err is not None:
+            return ToolResult(text=err, is_error=True)
+
+        proposals_out: list[dict[str, Any]] = []
+        for rid in rids:
+            cands = vs.proposals.get(rid)
+            if cands is None:
+                return ToolResult(text=f"Unknown region_id {rid!r}. {_known_regions_hint()}", is_error=True)
+            rows = [
+                {
+                    "candidate_id": _cand_id(rid, idx, c),
+                    "kind": c.component.kind,
+                    "provenance": c.component.provenance,
+                    "local_iou": c.local_iou,
+                    "param_count": c.param_count,
+                }
+                for idx, c in enumerate(cands)
+            ]
+            proposals_out.append({"region_id": rid, "candidates": rows})
+
+        if not is_batch:
+            return ToolResult(
+                text=json.dumps(
+                    {
+                        "region_id": proposals_out[0]["region_id"],
+                        "scene_version": vs.current.version,
+                        "candidates": proposals_out[0]["candidates"],
+                    },
+                    sort_keys=True,
+                )
+            )
         return ToolResult(
-            text=json.dumps({"region_id": rid, "scene_version": vs.current.version, "candidates": rows}, sort_keys=True)
+            text=json.dumps({"scene_version": vs.current.version, "proposals": proposals_out}, sort_keys=True)
         )
 
     def _parse_apply_items(args: dict[str, Any]) -> tuple[list[tuple[str, str]], str | None]:
@@ -477,73 +541,105 @@ def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | N
         )
 
     def handle_split_region(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-        rid = _region_id(args)
-        expected_version = int(args.get("expected_version", -1))
-        if expected_version != vs.current.version:
+        try:
+            expected_version = int(args.get("expected_version", -1))
+        except (TypeError, ValueError):
             return ToolResult(
-                text=f"Version conflict: expected {expected_version}, current is {vs.current.version}.",
+                text=(
+                    f"Invalid expected_version {args.get('expected_version')!r}: must be an integer. "
+                    f"Resubmit with expected_version={vs.current.version}."
+                ),
                 is_error=True,
             )
-        reg = next((r for r in vs.regions if r.region_id == rid), None)
-        if reg is None:
-            return ToolResult(text=f"Unknown region_id {rid!r}.", is_error=True)
-
-        sub_regions = fitters.split_region_strokes(reg)
-        if len(sub_regions) < 2:
+        if expected_version != vs.current.version:
             return ToolResult(
-                text=json.dumps(
-                    {
-                        "region_id": rid,
-                        "split": False,
-                        "scene_version": vs.current.version,
-                        "reason": "No separable stroke junctions found in this region.",
-                    },
-                    sort_keys=True,
-                )
+                text=(
+                    f"Version conflict: expected {expected_version}, current is {vs.current.version}. "
+                    f"Resubmit with expected_version={vs.current.version}."
+                ),
+                is_error=True,
             )
+        rids, is_batch, err = _parse_region_ids(args)
+        if err is not None:
+            return ToolResult(text=err, is_error=True)
+
+        by_id = {r.region_id: r for r in vs.regions}
+        targets: list[fitters.RegionMask] = []
+        for rid in rids:
+            reg = by_id.get(rid)
+            if reg is None:
+                return ToolResult(text=f"Unknown region_id {rid!r}. {_known_regions_hint()}", is_error=True)
+            targets.append(reg)
+
+        split_map: dict[str, list[fitters.RegionMask]] = {}
+        unsplit_rids: list[str] = []
+        for reg in targets:
+            subs = fitters.split_region_strokes(reg)
+            if len(subs) >= 2:
+                split_map[reg.region_id] = subs
+            else:
+                unsplit_rids.append(reg.region_id)
+
+        if not split_map:
+            payload: dict[str, Any] = {
+                "split": False,
+                "scene_version": vs.current.version,
+                "reason": "No separable stroke junctions found in the requested region(s).",
+            }
+            if not is_batch:
+                payload["region_id"] = rids[0]
+            else:
+                payload["region_ids"] = rids
+            return ToolResult(text=json.dumps(payload, sort_keys=True))
 
         next_scene = vs.current.model_copy(deep=True)
         next_scene.version = vs.current.version + 1
-        target_comp_id = f"c_{rid}"
-        kept_components = [c for c in next_scene.components if c.id != target_comp_id]
+        split_comp_ids = {f"c_{rid}" for rid in split_map}
+        kept_components = [c for c in next_scene.components if c.id not in split_comp_ids]
         sub_summaries: list[dict[str, Any]] = []
         new_proposals: dict[str, list[fitters.RegionCandidate]] = {}
+        all_new_subs: list[fitters.RegionMask] = []
 
-        for sub in sub_regions:
-            cands = fitters.propose_candidates(sub, z_order=len(kept_components))
-            new_proposals[sub.region_id] = cands
-            chosen, _reason = arm_b._select_candidate(cands, policy=vs.policy)  # pyright: ignore[reportPrivateUsage]
-            kept_components.append(chosen.component.model_copy(deep=True))
-            sub_summaries.append(
-                {
-                    "region_id": sub.region_id,
-                    "bbox": list(sub.bbox),
-                    "area_px": sub.pixel_count,
-                    "chosen_kind": chosen.component.kind,
-                    "provenance": chosen.component.provenance,
-                    "local_iou": chosen.local_iou,
-                }
-            )
+        for rid, subs in split_map.items():
+            all_new_subs.extend(subs)
+            for sub in subs:
+                cands = fitters.propose_candidates(sub, z_order=len(kept_components))
+                new_proposals[sub.region_id] = cands
+                chosen, _reason = arm_b._select_candidate(cands, policy=vs.policy)  # pyright: ignore[reportPrivateUsage]
+                kept_components.append(chosen.component.model_copy(deep=True))
+                sub_summaries.append(
+                    {
+                        "parent_region_id": rid,
+                        "region_id": sub.region_id,
+                        "bbox": list(sub.bbox),
+                        "area_px": sub.pixel_count,
+                        "chosen_kind": chosen.component.kind,
+                        "provenance": chosen.component.provenance,
+                        "local_iou": chosen.local_iou,
+                    }
+                )
 
         next_scene.components = kept_components
         svg = scene.compile_scene_to_svg(next_scene)
         svg_guard.validate_and_measure_svg(svg, pure_vector=True)
         rendered, m, improved = vs.score_and_track(svg)
 
-        vs.regions = [r for r in vs.regions if r.region_id != rid] + sub_regions
-        vs.proposals.pop(rid, None)
+        vs.regions = [r for r in vs.regions if r.region_id not in split_map] + all_new_subs
+        for rid in split_map:
+            vs.proposals.pop(rid, None)
         vs.proposals.update(new_proposals)
         vs.current = next_scene
         vs.history.append(next_scene.model_copy(deep=True))
         vs.snapshot_catalog(next_scene.version)
-        vs.decisions.append(
-            {
-                "action": "split_region",
-                "region_id": rid,
-                "sub_regions": [s["region_id"] for s in sub_summaries],
-                "version": next_scene.version,
-            }
-        )
+        for rid, subs in split_map.items():
+            vs.decisions.append(
+                {
+                    "action": "split_region",
+                    "region_id": rid,
+                    "sub_regions": [sub.region_id for sub in subs],
+                    "version": next_scene.version,
+                }
+            )
 
         diff_ref = artifacts.store_bytes(
             ctx.session,
@@ -554,54 +650,71 @@ def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | N
             root=ctx.artifact_root,
         )
         largest_subs = sorted(sub_summaries, key=lambda item: -int(item["area_px"]))[:LIST_LIMIT]
+        out_payload: dict[str, Any] = {
+            "split": True,
+            "scene_version": next_scene.version,
+            "sub_region_count": len(sub_summaries),
+            "sub_regions_listed": f"the {len(largest_subs)} largest by area",
+            "sub_regions": largest_subs,
+            "improved_best": improved,
+            "metrics": m.model_dump(mode="json"),
+            "diff_artifact": f"artifact://{diff_ref.sha256}",
+        }
+        if not is_batch:
+            out_payload["region_id"] = rids[0]
+        else:
+            out_payload["split_regions"] = list(split_map)
+            if unsplit_rids:
+                out_payload["unsplit_regions"] = unsplit_rids
         return ToolResult(
-            text=json.dumps(
-                {
-                    "region_id": rid,
-                    "split": True,
-                    "scene_version": next_scene.version,
-                    "sub_region_count": len(sub_summaries),
-                    "sub_regions_listed": f"the {len(largest_subs)} largest by area",
-                    "sub_regions": largest_subs,
-                    "improved_best": improved,
-                    "metrics": m.model_dump(mode="json"),
-                    "diff_artifact": f"artifact://{diff_ref.sha256}",
-                },
-                sort_keys=True,
-            ),
+            text=json.dumps(out_payload, sort_keys=True),
             artifacts=[diff_ref],
             image_refs=[diff_ref.sha256],
         )
 
     def handle_detect_hatching(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-        rid = _region_id(args)
-        reg = next((r for r in vs.regions if r.region_id == rid), None)
-        if reg is None:
-            return ToolResult(text=f"Unknown region_id {rid!r}.", is_error=True)
-        report = fitters.detect_hatch_field(reg)
-        if report is None:
-            return ToolResult(text=json.dumps({"region_id": rid, "detected": False}, sort_keys=True))
-        return ToolResult(
-            text=json.dumps(
-                {
-                    "region_id": rid,
-                    "detected": True,
-                    "line_count": report.line_count,
-                    "angle_deg": report.angle_deg,
-                    "mean_spacing_px": report.mean_spacing_px,
-                    "spacing_cv": report.spacing_cv,
-                    "mean_stroke_width": report.mean_stroke_width,
-                    "coverage_ratio": report.coverage_ratio,
-                },
-                sort_keys=True,
-            )
-        )
+        rids, is_batch, err = _parse_region_ids(args)
+        if err is not None:
+            return ToolResult(text=err, is_error=True)
+        by_id = {r.region_id: r for r in vs.regions}
+        out_rows: list[dict[str, Any]] = []
+        for rid in rids:
+            reg = by_id.get(rid)
+            if reg is None:
+                return ToolResult(text=f"Unknown region_id {rid!r}. {_known_regions_hint()}", is_error=True)
+            report = fitters.detect_hatch_field(reg)
+            if report is None:
+                out_rows.append({"region_id": rid, "detected": False})
+            else:
+                out_rows.append(
+                    {
+                        "region_id": rid,
+                        "detected": True,
+                        "line_count": report.line_count,
+                        "angle_deg": report.angle_deg,
+                        "mean_spacing_px": report.mean_spacing_px,
+                        "spacing_cv": report.spacing_cv,
+                        "mean_stroke_width": report.mean_stroke_width,
+                        "coverage_ratio": report.coverage_ratio,
+                    }
+                )
+        if not is_batch:
+            return ToolResult(text=json.dumps(out_rows[0], sort_keys=True))
+        return ToolResult(text=json.dumps({"results": out_rows}, sort_keys=True))
 
     def handle_rollback(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-        version = int(args.get("version", -1))
+        try:
+            version = int(args.get("version", -1))
+        except (TypeError, ValueError):
+            avail = ", ".join(str(h.version) for h in vs.history)
+            return ToolResult(
+                text=f"Invalid version {args.get('version')!r}: must be an integer. Available versions: {avail}.",
+                is_error=True,
+            )
         found = next((h for h in vs.history if h.version == version), None)
         if found is None:
-            return ToolResult(text=f"Unknown scene version {version}.", is_error=True)
+            avail = ", ".join(str(h.version) for h in vs.history)
+            return ToolResult(text=f"Unknown scene version {version}. Available versions: {avail}.", is_error=True)
         restored = found.model_copy(deep=True)
         restored.version = vs.current.version + 1
         vs.current = restored
@@ -625,13 +738,20 @@ def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | N
         ),
         ToolSpec(
             name="propose_reconstructions",
-            description="List competing geometric and contour fallback candidates for one region without mutating.",
+            description=(
+                "List competing geometric and contour fallback candidates for one or more regions without mutating. "
+                "Pass region_id for one region or region_ids=['r_001', ...] to batch multiple regions in one call."
+            ),
             parameters={
                 "type": "object",
                 "properties": {
-                    "region_id": {"type": "string", "description": "a region id from inspect_scene, e.g. r_001"}
+                    "region_id": {"type": "string", "description": "Single region id from inspect_scene, e.g. r_001"},
+                    "region_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Batch of region ids to inspect in one call.",
+                    },
                 },
-                "required": ["region_id"],
             },
             handler=handle_propose,
             read_only=True,
@@ -679,31 +799,42 @@ def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | N
         ToolSpec(
             name="split_region",
             description=(
-                "Split a connected-component region at skeleton junctions into separate stroke sub-regions, "
-                "re-fitting each stroke with geometric primitives and Potrace/VTracer fallbacks at expected_version."
+                "Split one or more connected-component regions at skeleton junctions into separate stroke sub-regions, "
+                "re-fitting each stroke with geometric primitives and Potrace/VTracer fallbacks at expected_version. "
+                "Pass region_id for one region or region_ids=['r_001', ...] to split multiple regions atomically."
             ),
             parameters={
                 "type": "object",
                 "properties": {
-                    "region_id": {"type": "string", "description": "a region id from inspect_scene, e.g. r_001"},
+                    "region_id": {"type": "string", "description": "Single region id from inspect_scene, e.g. r_001"},
+                    "region_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Batch of region ids to split atomically in one turn.",
+                    },
                     "expected_version": {"type": "integer"},
                 },
-                "required": ["region_id", "expected_version"],
+                "required": ["expected_version"],
             },
             handler=handle_split_region,
         ),
         ToolSpec(
             name="detect_hatching",
             description=(
-                "Analyze a region for a regular parallel engraving hatch-line field (angle, spacing, line count, "
-                "stroke width, coverage ratio) without mutating the scene."
+                "Analyze one or more regions for regular parallel engraving hatch-line fields (angle, spacing, "
+                "line count, stroke width, coverage ratio) without mutating the scene. "
+                "Pass region_id for one region or region_ids=['r_001', ...] to batch multiple regions in one call."
             ),
             parameters={
                 "type": "object",
                 "properties": {
-                    "region_id": {"type": "string", "description": "a region id from inspect_scene, e.g. r_001"}
+                    "region_id": {"type": "string", "description": "Single region id from inspect_scene, e.g. r_001"},
+                    "region_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Batch of region ids to analyze in one call.",
+                    },
                 },
-                "required": ["region_id"],
             },
             handler=handle_detect_hatching,
             read_only=True,

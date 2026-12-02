@@ -1,5 +1,11 @@
 # Progress log
 
+## 2026-12-02: Lenient-batch & self-correcting errors across all harness tools (`propose_reconstructions`, `detect_hatching`, `split_region`, `rollback`)
+
+- Documented the tool-semantics principle in `prompts/agent-design/tools.md` (`prompts#57`): lenient when intent is unambiguous (single-or-batch inputs, ordered overlapping batches), strict with resubmittable errors otherwise.
+- Extended `propose_reconstructions`, `detect_hatching`, and `split_region` in `vectorise/agent_harness.py` to accept single `region_id` or batch `region_ids` (with aliases, `c_r_001` normalisation, atomic validation, and self-correcting errors) and added `Available versions:` hints to `rollback`.
+- Live v6 6-fixture Haiku trial (`claude-haiku-5-5-api`, **6/6 `done`**, 24 total turns, **`$0.01095` total — 30% cheaper than the `$0.01563` Step 1 baseline**, **0 tool errors, 0 cache collapses, 0 problems reported**, mean IoU **0.9437**): Haiku used batch `propose_reconstructions(region_ids=[...])` on 4/6 fixtures and batch `apply_candidate(changes=[...])` on 2/6; `near_parallel` dropped from `budget_exhausted` / 7 turns / `$0.00423` → **`done` / 4 turns / `$0.00188` (-56% cost)**.
+
 ## 2026-12-02: Live v5 Haiku trial, final-turn prompt-cache fix, and lenient batch `apply_candidate`
 
 - Live v5 Haiku trial (`claude-haiku-5-5-api`, `$0.00799` across `near_parallel`, `dots_and_specks`, `hatch_patch`, 0 tool errors, 0 problems reported) confirmed Problem #2 closed and caught two concrete issues: (1) `engine.py` mutated `tools.advertised_schemas(endings_only=True)` on the final-turn steer, causing a 2,158-token prompt-cache collapse on `near_parallel`; (2) `apply_candidate` only accepted one region per turn, exhausting the 6-turn budget when updating 4 strokes on `near_parallel`.

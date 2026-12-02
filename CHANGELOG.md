@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-02
 
+**Lenient-batch and self-correcting errors across all vectorisation harness tools**
+Asked for: apply the lenient-when-unambiguous / batch-capable / strict-with-resubmittable-errors principle (documented in `prompts/agent-design/tools.md`) across every tool in the vectorisation harness, then verify with a live trial.
+
+- `src/strataagent/vectorise/agent_harness.py`: added shared `_parse_region_ids` and `_known_regions_hint` helpers and extended `propose_reconstructions`, `detect_hatching`, and `split_region` to accept either a single `region_id` or a batch `region_ids` list (with `regions`/`ids` aliases, `c_r_001` normalisation, deduplication, atomic validation, and self-correcting errors listing `Known regions:` or `Resubmit with expected_version=...`); upgraded `rollback` errors to list `Available versions: ...`.
+- `tests/unit/test_agent_harness.py`: unit tests for batch `propose_reconstructions`, `detect_hatching`, `split_region`, and self-correcting error messages across all harness tools.
+
 **Prompt-cache-stable final-turn steer and lenient batch `apply_candidate`**
 Asked for: fix the final-turn prompt-cache collapse caught in the v5 live Haiku trial and make `apply_candidate` lenient when intent is unambiguous (batch + ordered overlapping updates) while strict with actionable errors otherwise.
 
