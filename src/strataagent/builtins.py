@@ -11,9 +11,10 @@ import io
 import json
 import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, Literal, cast
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from strataagent import artifacts, llm
 from strataagent.models import AgentRun, LearningCandidate, ProblemReport
@@ -212,83 +213,220 @@ def make_grep_tool(*, default_max_matches: int = 50, max_chars: int = 16_000) ->
     )
 
 
-def make_inspect_image_tool() -> ToolSpec:
-    """Keel built-in `InspectImage`: view an image artifact (whole or pixel-cropped `region`), one-turn by default."""
+MAX_INSPECT_IMAGE_BYTES = 40 * 1024 * 1024
+DEFAULT_INSPECT_MAX_DIMENSION = 2000
+
+
+_PNG_SAFE_MODES = frozenset({"1", "L", "LA", "P", "RGB", "RGBA"})
+
+
+def _to_png_bytes(im: Image.Image) -> bytes:
+    """Encode a Pillow image as PNG, converting unsupported modes (e.g. CMYK, YCbCr) to RGB first."""
+    out = im if im.mode in _PNG_SAFE_MODES else im.convert("RGB")
+    buf = io.BytesIO()
+    out.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _sniff_raster_mime(data: bytes) -> str | None:
+    """Detect supported raster image MIME types from magic bytes (vision.md §7: png, jpeg, gif, webp)."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def _parse_region(region_raw: Any) -> tuple[tuple[int, int, int, int] | None, str | None]:
+    """Parse lenient pixel crop region: {x, y, width|w, height|h} or [x, y, width, height]."""
+    if isinstance(region_raw, (list, tuple)):
+        seq = cast(list[Any] | tuple[Any, ...], region_raw)
+        if len(seq) != 4:
+            return None, "Error: region list must contain 4 integers [x, y, width, height]."
+        try:
+            x, y, w, h = (int(v) for v in seq)
+        except (TypeError, ValueError):
+            return None, "Error: region list must contain 4 integers [x, y, width, height]."
+    elif isinstance(region_raw, dict):
+        region = cast(dict[str, Any], region_raw)
+        try:
+            x = int(region["x"])
+            y = int(region["y"])
+            w = int(region["width"] if "width" in region else region["w"])
+            h = int(region["height"] if "height" in region else region["h"])
+        except (KeyError, TypeError, ValueError):
+            return None, "Error: region requires integer fields x, y, width, height."
+    else:
+        return None, "Error: region must be an object {x, y, width, height} or 4-element list [x, y, width, height]."
+    if w < 1 or h < 1:
+        return None, "Error: region width and height must be >= 1."
+    return (x, y, w, h), None
+
+
+def make_inspect_image_tool(
+    *,
+    max_dimension: int = DEFAULT_INSPECT_MAX_DIMENSION,
+    max_file_bytes: int = MAX_INSPECT_IMAGE_BYTES,
+) -> ToolSpec:
+    """Keel built-in `InspectImage` (vision.md §3 & §7): view a raster image by artifact ref or local file path,
+    optionally cropped to a pixel `region` from original full-resolution bytes, with one-turn retention by default."""
 
     def _handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         raw_id = str(args.get("id") or "").strip()
+        if not raw_id:
+            return ToolResult(
+                text="Error: pass an image artifact ref (`artifact://<sha256>`) or local raster image file path in `id`.",
+                is_error=True,
+            )
         op = str(args.get("op") or "view").strip()
         if op != "view":
             return ToolResult(text=f"Error: unsupported op {op!r}; use op='view'.", is_error=True)
 
+        ingested_artifacts: list[artifacts.ArtifactRef] = []
         try:
             parsed = artifacts.parse_artifact_ref(raw_id)
-        except ValueError as e:
-            return ToolResult(text=f"Error: {e}", is_error=True)
+        except ValueError:
+            parsed = None
+
+        if parsed is not None:
+            try:
+                meta, data = artifacts.read_bytes(ctx.session, parsed.sha256, root=ctx.artifact_root)
+            except KeyError as e:
+                return ToolResult(text=f"Error: {e}", is_error=True)
+            if not meta.media_type.startswith("image/") or meta.media_type == "image/svg+xml":
+                return ToolResult(
+                    text=f"Error: artifact://{meta.sha256} has media_type={meta.media_type!r}; InspectImage requires a raster image.",
+                    is_error=True,
+                )
+            source_label = f"artifact://{meta.sha256}"
+        else:
+            p = Path(raw_id).expanduser()
+            if not p.is_file():
+                return ToolResult(
+                    text=(
+                        f"Error: {raw_id!r} is neither a valid artifact ref (`artifact://<sha256>`) "
+                        "nor an existing local image file."
+                    ),
+                    is_error=True,
+                )
+            size = p.stat().st_size
+            if size > max_file_bytes:
+                return ToolResult(
+                    text=f"Error: image file {str(p)!r} is {size} bytes, exceeding the {max_file_bytes}-byte limit.",
+                    is_error=True,
+                )
+            data = p.read_bytes()
+            sniffed = _sniff_raster_mime(data)
+            if sniffed is None:
+                return ToolResult(
+                    text=(
+                        f"Error: {str(p)!r} is not a supported raster image (png, jpeg, gif, webp by magic bytes). "
+                        "Use Read for text/SVG files."
+                    ),
+                    is_error=True,
+                )
+            meta = artifacts.store_bytes(
+                ctx.session,
+                data,
+                kind="image",
+                media_type=sniffed,
+                produced_by_run_id=ctx.run_id,
+                meta={"source_path": str(p.resolve()), "name": p.name},
+                root=ctx.artifact_root,
+            )
+            ingested_artifacts.append(meta)
+            source_label = f"artifact://{meta.sha256} ({p.name})"
 
         try:
-            meta, data = artifacts.read_bytes(ctx.session, parsed.sha256, root=ctx.artifact_root)
-        except KeyError as e:
-            return ToolResult(text=f"Error: {e}", is_error=True)
+            im_raw = Image.open(io.BytesIO(data))
+            im_raw.load()
+        except Exception as exc:
+            return ToolResult(text=f"Error: could not decode image {source_label}: {exc}", is_error=True)
 
-        if not meta.media_type.startswith("image/") or meta.media_type == "image/svg+xml":
-            return ToolResult(
-                text=f"Error: artifact://{meta.sha256} has media_type={meta.media_type!r}; InspectImage requires a raster image.",
-                is_error=True,
-            )
-
-        with Image.open(io.BytesIO(data)) as im:
+        with im_raw:
+            im = ImageOps.exif_transpose(im_raw)
             img_w, img_h = im.size
             region_raw = args.get("region")
             pin = bool(args.get("pin", False))
+            out_artifacts = list(ingested_artifacts)
 
             if region_raw is not None:
-                if not isinstance(region_raw, dict):
-                    return ToolResult(text="Error: region must be an object {x, y, width, height}.", is_error=True)
-                region = cast(dict[str, Any], region_raw)
-                try:
-                    x = int(region["x"])
-                    y = int(region["y"])
-                    w = int(region["width"])
-                    h = int(region["height"])
-                except (KeyError, TypeError, ValueError):
-                    return ToolResult(
-                        text="Error: region requires integer fields x, y, width, height.",
-                        is_error=True,
-                    )
-                if w < 1 or h < 1:
-                    return ToolResult(text="Error: region width and height must be >= 1.", is_error=True)
+                coords, err = _parse_region(region_raw)
+                if err or coords is None:
+                    return ToolResult(text=err or "Error: invalid region.", is_error=True)
+                x, y, w, h = coords
                 x0 = max(0, min(img_w - 1, x))
                 y0 = max(0, min(img_h - 1, y))
                 x1 = max(x0 + 1, min(img_w, x + w))
                 y1 = max(y0 + 1, min(img_h, y + h))
-                cropped = im.crop((x0, y0, x1, y1))
-                buf = io.BytesIO()
-                cropped.save(buf, format="PNG")
+                working = im.crop((x0, y0, x1, y1))
+                work_w, work_h = working.size
+                scale_note = ""
+                if max(work_w, work_h) > max_dimension:
+                    scale = max_dimension / float(max(work_w, work_h))
+                    new_w = max(1, round(work_w * scale))
+                    new_h = max(1, round(work_h * scale))
+                    working = working.resize((new_w, new_h), Image.Resampling.LANCZOS)
+                    scale_note = (
+                        f" Downscaled crop {work_w}x{work_h} -> {new_w}x{new_h} (scale={scale:.2f}x); "
+                        f"pass a smaller region in original {img_w}x{img_h} pixel coordinates for 1:1 detail."
+                    )
                 crop_ref = artifacts.store_bytes(
                     ctx.session,
-                    buf.getvalue(),
+                    _to_png_bytes(working),
                     kind="image_crop",
                     media_type="image/png",
                     produced_by_run_id=ctx.run_id,
                     meta={
                         "source_sha256": meta.sha256,
                         "region": {"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0},
-                        "width": x1 - x0,
-                        "height": y1 - y0,
+                        "width": working.size[0],
+                        "height": working.size[1],
                     },
                     root=ctx.artifact_root,
                 )
                 target_sha = crop_ref.sha256
                 detail = (
-                    f"Cropped artifact://{meta.sha256} ({img_w}x{img_h}) to "
-                    f"x={x0}, y={y0}, width={x1 - x0}, height={y1 - y0} -> artifact://{crop_ref.sha256}."
+                    f"Cropped {source_label} ({img_w}x{img_h}) to "
+                    f"x={x0}, y={y0}, width={x1 - x0}, height={y1 - y0} -> artifact://{crop_ref.sha256}.{scale_note}"
                 )
-                out_artifacts = [crop_ref]
+                out_artifacts.append(crop_ref)
             else:
-                target_sha = meta.sha256
-                detail = f"Loaded artifact://{meta.sha256} ({img_w}x{img_h})."
-                out_artifacts = []
+                if max(img_w, img_h) > max_dimension:
+                    scale = max_dimension / float(max(img_w, img_h))
+                    new_w = max(1, round(img_w * scale))
+                    new_h = max(1, round(img_h * scale))
+                    resized = im.resize((new_w, new_h), Image.Resampling.LANCZOS)
+                    view_ref = artifacts.store_bytes(
+                        ctx.session,
+                        _to_png_bytes(resized),
+                        kind="image_view",
+                        media_type="image/png",
+                        produced_by_run_id=ctx.run_id,
+                        meta={
+                            "source_sha256": meta.sha256,
+                            "orig_width": img_w,
+                            "orig_height": img_h,
+                            "width": new_w,
+                            "height": new_h,
+                            "scale": round(scale, 4),
+                        },
+                        root=ctx.artifact_root,
+                    )
+                    target_sha = view_ref.sha256
+                    out_artifacts.append(view_ref)
+                    detail = (
+                        f"Loaded {source_label} ({img_w}x{img_h}), downscaled to {new_w}x{new_h} "
+                        f"(scale={scale:.2f}x); pass region in original {img_w}x{img_h} pixel coordinates "
+                        "to zoom in at full resolution."
+                    )
+                else:
+                    target_sha = meta.sha256
+                    detail = f"Loaded {source_label} ({img_w}x{img_h})."
 
         retention = (
             "Pinned in context for subsequent turns."
@@ -305,22 +443,29 @@ def make_inspect_image_tool() -> ToolSpec:
     return ToolSpec(
         name="InspectImage",
         description=(
-            "View a raster image artifact (`artifact://<sha256>`), optionally cropped to a pixel `region` "
-            "{x, y, width, height} to inspect fine detail at full resolution. Images are attached for one turn "
-            "unless `pin: true` is passed."
+            "View a raster image by artifact ref (`artifact://<sha256>`) or local file path (e.g. an MCP "
+            "<artifact kind='image' path='...'/> preview). Optionally pass `region` ({x, y, width, height} or "
+            "[x, y, width, height] in the original image's pixel coordinates) to zoom in on fine detail from the "
+            "original full-resolution bytes. Images are attached for one turn unless `pin: true` is passed."
         ),
         parameters={
             "type": "object",
             "properties": {
-                "id": {"type": "string", "description": "Image artifact ref (`artifact://<sha256>` or bare sha256)."},
+                "id": {
+                    "type": "string",
+                    "description": "Image artifact ref (`artifact://<sha256>` / bare sha256) or local raster image file path.",
+                },
                 "op": {
                     "type": "string",
                     "enum": ["view"],
-                    "description": "Operation: 'view' attaches the image to context.",
+                    "description": "Operation: 'view' attaches the image (or cropped region) to context.",
                 },
                 "region": {
                     "type": "object",
-                    "description": "Optional pixel crop {x, y, width, height} in the image's coordinate space.",
+                    "description": (
+                        "Optional pixel crop {x, y, width, height} in the original image's coordinate space "
+                        "(taken from original bytes before any downscaling)."
+                    ),
                     "properties": {
                         "x": {"type": "integer", "minimum": 0},
                         "y": {"type": "integer", "minimum": 0},
@@ -337,7 +482,7 @@ def make_inspect_image_tool() -> ToolSpec:
             "required": ["id"],
         },
         handler=_handle,
-        aliases={"ref": "id", "sha256": "id"},
+        aliases={"ref": "id", "sha256": "id", "path": "id", "image": "id"},
         read_only=True,
         no_spill=True,
     )
