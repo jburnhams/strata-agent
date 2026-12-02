@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-02
 
+**`InspectImage` local file ingestion, magic-byte sniffing, and announced downscaling**
+Asked for: allow models to zoom into parts of images passed either by artifact ref or local file path (including MCP `<artifact kind="image" path="..."/>` previews), following `prompts/agent-design/vision.md` §3 & §7.
+
+- `src/strataagent/builtins.py`: extended `make_inspect_image_tool()` (`InspectImage`) to accept local raster image file paths (`id` / `path` / `image` aliases) alongside `artifact://<sha256>` refs, sniff MIME via magic bytes (`png`/`jpeg`/`gif`/`webp`, 40 MB cap), parse lenient `region` shapes (`{x, y, width|w, height|h}` and `[x, y, width, height]`) cropped from original full-resolution bytes before any downscaling, convert unsupported Pillow modes (e.g. `CMYK`) to `RGB` before PNG encoding, and downscale views/crops exceeding `2000 px` with an announced scale factor.
+- `tests/unit/test_builtins.py`: added unit tests for local path ingestion, magic-byte sniffing, lenient region crops, oversized downscaling, non-image/corrupt/oversized rejections, and oversized `CMYK` JPEG conversion.
+
 **Keel Core Streamable HTTP MCP tool client (`mcp_client.py`) and compact-vectorisation research supplement**
 Asked for: keep `strata-agent` focused on Keel Core platform features by calling domain tools on external services over MCP rather than hosting model/domain tools inside `strata-agent`, and record the compact vectorisation models research supplement.
 

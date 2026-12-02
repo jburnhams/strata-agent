@@ -256,6 +256,17 @@ def test_inspect_image_file_paths_magic_sniff_and_downscale(db_session: Session,
     assert builtins._sniff_raster_mime(b"GIF89a...") == "image/gif"
     assert builtins._sniff_raster_mime(b"RIFF\x00\x00\x00\x00WEBP...") == "image/webp"
 
+    # 7. Oversized CMYK JPEG converts cleanly to RGB before PNG encoding (both whole-view downscale and crop)
+    cmyk_path = tmp_path / "print_plate.jpg"
+    cmyk_buf = io.BytesIO()
+    Image.new("CMYK", (200, 120), (10, 20, 30, 40)).save(cmyk_buf, format="JPEG")
+    cmyk_path.write_bytes(cmyk_buf.getvalue())
+    cmyk_view = group.execute(ctx, "InspectImage", {"path": str(cmyk_path)})
+    assert not cmyk_view.is_error
+    assert "downscaled to 100x60 (scale=0.50x)" in cmyk_view.text
+    cmyk_crop = group.execute(ctx, "InspectImage", {"path": str(cmyk_path), "region": [10, 10, 40, 40]})
+    assert not cmyk_crop.is_error
+
 
 def test_inspect_image_crop_and_one_turn_eviction(db_session: Session, tmp_path: Path):
     spec_img = artifacts.store_bytes(

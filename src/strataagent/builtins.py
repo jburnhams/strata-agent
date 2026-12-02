@@ -217,6 +217,17 @@ MAX_INSPECT_IMAGE_BYTES = 40 * 1024 * 1024
 DEFAULT_INSPECT_MAX_DIMENSION = 2000
 
 
+_PNG_SAFE_MODES = frozenset({"1", "L", "LA", "P", "RGB", "RGBA"})
+
+
+def _to_png_bytes(im: Image.Image) -> bytes:
+    """Encode a Pillow image as PNG, converting unsupported modes (e.g. CMYK, YCbCr) to RGB first."""
+    out = im if im.mode in _PNG_SAFE_MODES else im.convert("RGB")
+    buf = io.BytesIO()
+    out.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def _sniff_raster_mime(data: bytes) -> str | None:
     """Detect supported raster image MIME types from magic bytes (vision.md §7: png, jpeg, gif, webp)."""
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -364,11 +375,9 @@ def make_inspect_image_tool(
                         f" Downscaled crop {work_w}x{work_h} -> {new_w}x{new_h} (scale={scale:.2f}x); "
                         f"pass a smaller region in original {img_w}x{img_h} pixel coordinates for 1:1 detail."
                     )
-                buf = io.BytesIO()
-                working.save(buf, format="PNG")
                 crop_ref = artifacts.store_bytes(
                     ctx.session,
-                    buf.getvalue(),
+                    _to_png_bytes(working),
                     kind="image_crop",
                     media_type="image/png",
                     produced_by_run_id=ctx.run_id,
@@ -392,11 +401,9 @@ def make_inspect_image_tool(
                     new_w = max(1, round(img_w * scale))
                     new_h = max(1, round(img_h * scale))
                     resized = im.resize((new_w, new_h), Image.Resampling.LANCZOS)
-                    buf = io.BytesIO()
-                    resized.save(buf, format="PNG")
                     view_ref = artifacts.store_bytes(
                         ctx.session,
-                        buf.getvalue(),
+                        _to_png_bytes(resized),
                         kind="image_view",
                         media_type="image/png",
                         produced_by_run_id=ctx.run_id,
