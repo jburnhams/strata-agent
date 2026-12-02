@@ -204,6 +204,59 @@ def test_read_and_grep_over_spilled_artifact(db_session: Session, tmp_path: Path
     assert len(capped.text) < 400
 
 
+def test_inspect_image_file_paths_magic_sniff_and_downscale(db_session: Session, tmp_path: Path) -> None:
+    """InspectImage accepts local raster file paths (sniffed by magic bytes), lenient regions, and downscales >max_dimension."""
+    run = engine.create_run(db_session, engine.RunSpec(initial_user_message="inspect files"))
+    db_session.commit()
+    ctx = ToolContext(session=db_session, run_id=run.id, artifact_root=tmp_path)
+    group = ToolGroup([builtins.make_inspect_image_tool(max_dimension=100, max_file_bytes=50_000)])
+
+    # 1. Empty id -> error
+    assert group.execute(ctx, "InspectImage", {"id": ""}).is_error
+
+    # 2. Local JPEG bytes saved with .png extension -> sniffed as image/jpeg via magic bytes, ingested as artifact
+    jpg_path = tmp_path / "mislabeled.png"
+    buf = io.BytesIO()
+    Image.new("RGB", (200, 100), (10, 20, 30)).save(buf, format="JPEG")
+    jpg_path.write_bytes(buf.getvalue())
+    res = group.execute(ctx, "InspectImage", {"path": str(jpg_path)})
+    assert not res.is_error
+    assert "downscaled to 100x50 (scale=0.50x)" in res.text
+    assert len(res.image_refs) == 1
+    assert any(a.media_type == "image/jpeg" for a in res.artifacts)
+
+    # 3. Cropping a region on the same oversized file extracts from original full-res bytes (1:1, no downscale)
+    crop = group.execute(ctx, "InspectImage", {"image": str(jpg_path), "region": [20, 10, 60, 40]})
+    assert not crop.is_error
+    assert "x=20, y=10, width=60, height=40" in crop.text
+    assert "Downscaled crop" not in crop.text
+    _, crop_bytes = artifacts.read_bytes(db_session, crop.image_refs[0], root=tmp_path)
+    assert Image.open(io.BytesIO(crop_bytes)).size == (60, 40)
+
+    # 4. Oversized crop (>max_dimension) is downscaled and announced; lenient {x, y, w, h} accepted
+    big_crop = group.execute(ctx, "InspectImage", {"id": str(jpg_path), "region": {"x": 0, "y": 0, "w": 180, "h": 90}})
+    assert not big_crop.is_error
+    assert "Downscaled crop 180x90 -> 100x50" in big_crop.text
+    assert group.execute(ctx, "InspectImage", {"id": str(jpg_path), "region": ["a", 0, 10, 10]}).is_error
+
+    # 5. Non-image file (text/SVG), corrupt PNG bytes, oversized file, and missing file are rejected cleanly
+    txt_path = tmp_path / "secret.txt"
+    txt_path.write_text("not an image", encoding="utf-8")
+    assert group.execute(ctx, "InspectImage", {"path": str(txt_path)}).is_error
+
+    corrupt_png = tmp_path / "corrupt.png"
+    corrupt_png.write_bytes(b"\x89PNG\r\n\x1a\n" + b"garbage")
+    assert group.execute(ctx, "InspectImage", {"path": str(corrupt_png)}).is_error
+
+    huge_file = tmp_path / "huge.png"
+    huge_file.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 60_000)
+    assert group.execute(ctx, "InspectImage", {"path": str(huge_file)}).is_error
+
+    # 6. Magic-byte sniffing for GIF and WebP
+    assert builtins._sniff_raster_mime(b"GIF89a...") == "image/gif"
+    assert builtins._sniff_raster_mime(b"RIFF\x00\x00\x00\x00WEBP...") == "image/webp"
+
+
 def test_inspect_image_crop_and_one_turn_eviction(db_session: Session, tmp_path: Path):
     spec_img = artifacts.store_bytes(
         db_session, _png_bytes(40, 30, (255, 0, 0)), kind="source", media_type="image/png", root=tmp_path
