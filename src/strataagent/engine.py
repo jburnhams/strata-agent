@@ -64,6 +64,8 @@ class RunSpec(ApiModel):
     # Workload context a worker uses to rebuild tools after a restart or a parked batch resume (e.g. `{"workload":
     # "vectorise", "item_id": 3, "arm": "arm_g_haiku_harness", "policy": "clean"}`). Empty for generic runs.
     context: dict[str, Any] = Field(default_factory=dict)
+    # External Streamable HTTP MCP server URLs whose tools are discovered and attached to this run's ToolGroup.
+    mcp_servers: list[str] = Field(default_factory=list)
 
 
 class RunDigest(ApiModel):
@@ -897,6 +899,21 @@ def drive_run(
     return run
 
 
+def fail_run(s: Session, run_id: int, error: str) -> AgentRun:
+    """Mark a non-terminal `AgentRun` as `failed` with `error` recorded in its ledger and outcome."""
+    run = s.get(AgentRun, run_id)
+    if run is None:
+        raise KeyError(f"There is no run {run_id}.")
+    if run.status in TERMINAL_STATUSES:
+        return run
+    state: dict[str, Any] = json.loads(run.state_json)
+    _finish_run(s, run, state, status="failed", outcome={"error": error}, reason=error)
+    run.state_json = json.dumps(state)
+    run.updated = datetime.datetime.now(datetime.UTC)
+    s.commit()
+    return run
+
+
 def resume_waiting_runs(
     s: Session,
     *,
@@ -908,7 +925,11 @@ def resume_waiting_runs(
     waiting = list(s.scalars(select(AgentRun).where(AgentRun.status == "waiting_llm").order_by(AgentRun.id)).all())
     advanced: list[AgentRun] = []
     for run in waiting:
-        tools = tools_for_run(run)
+        try:
+            tools = tools_for_run(run)
+        except Exception as e:
+            advanced.append(fail_run(s, run.id, f"Tool setup failed: {e}"))
+            continue
         updated = step_run(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
         if updated.status == "running":
             updated = drive_run(s, updated.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)

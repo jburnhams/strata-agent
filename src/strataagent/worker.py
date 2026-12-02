@@ -9,22 +9,46 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from strataagent import engine, llm, settings
+from strataagent import engine, llm, mcp_client, settings
 from strataagent.builtins import keel_builtin_tools
 from strataagent.models import AgentRun
-from strataagent.tools import ToolGroup, make_complete_tool
+from strataagent.tools import ToolGroup, ToolOverride, make_complete_tool
 from strataagent.vectorise import agent_harness
+
+
+def _attach_mcp_tools(group: ToolGroup, spec: engine.RunSpec) -> None:
+    """Attach tools from `spec.mcp_servers`, deterministically namespacing colliding tool names (`mcp{i}_<name>`)."""
+    if not spec.mcp_servers:
+        return
+    existing = {s["function"]["name"] for s in group.advertised_schemas()}
+    for idx, url in enumerate(spec.mcp_servers, start=1):
+        for remote_spec in mcp_client.load_mcp_tools(url):
+            public = remote_spec.name
+            if public in existing:
+                public = f"mcp{idx}_{remote_spec.name}"
+                suffix = 2
+                while public in existing:
+                    public = f"mcp{idx}_{remote_spec.name}_{suffix}"
+                    suffix += 1
+                group.add(remote_spec, ToolOverride(rename=public))
+            else:
+                group.add(remote_spec)
+            existing.add(public)
 
 
 def default_tools_for_run(
     run: AgentRun, artifact_root: Path | None = None, *, llm_client: llm.LlmClient | None = None
 ) -> ToolGroup:
-    """Tool group for a run: rebuilt from its workload context (vectorisation), else Keel built-ins (+ `Complete`)."""
+    """Tool group for a run: rebuilt from its workload context (vectorisation) + optional MCP servers, else Keel built-ins."""
     spec = engine.RunSpec.model_validate_json(run.spec_json)
     if spec.context.get("workload") == agent_harness.WORKLOAD:
-        return agent_harness.tools_for_vectorise_run(run, root=artifact_root, llm_client=llm_client)
-    if spec.criteria:
-        return ToolGroup([*keel_builtin_tools(), make_complete_tool(criteria=spec.criteria)])
+        group = agent_harness.tools_for_vectorise_run(run, root=artifact_root, llm_client=llm_client)
+        _attach_mcp_tools(group, spec)
+        return group
+    if spec.criteria or spec.mcp_servers:
+        group = ToolGroup([*keel_builtin_tools(), make_complete_tool(criteria=spec.criteria)])
+        _attach_mcp_tools(group, spec)
+        return group
     return ToolGroup([])
 
 
@@ -66,8 +90,13 @@ def step_one(
     row = s.get(AgentRun, run_id)
     if row is None:
         raise KeyError(f"There is no run {run_id}.")
+    if row.status in engine.TERMINAL_STATUSES:
+        return _finish(s, row, artifact_root)
     client = llm_client or default_client()
-    tools = _resolve_tools_for_run(tools_for_run, artifact_root, client)(row)
+    try:
+        tools = _resolve_tools_for_run(tools_for_run, artifact_root, client)(row)
+    except mcp_client.McpError as e:
+        return _finish(s, engine.fail_run(s, run_id, f"MCP tool discovery failed: {e}"), artifact_root)
     updated = engine.drive_run(s, run_id, llm_client=client, tools=tools, artifact_root=artifact_root)
     return _finish(s, updated, artifact_root)
 
@@ -89,6 +118,11 @@ def tick(
 
     queued = list(s.scalars(select(AgentRun).where(AgentRun.status == "queued").order_by(AgentRun.id)).all())
     for row in queued:
-        updated = engine.drive_run(s, row.id, llm_client=client, tools=resolver(row), artifact_root=artifact_root)
+        try:
+            tools = resolver(row)
+        except mcp_client.McpError as e:
+            touched.append(_finish(s, engine.fail_run(s, row.id, f"MCP tool discovery failed: {e}"), artifact_root))
+            continue
+        updated = engine.drive_run(s, row.id, llm_client=client, tools=tools, artifact_root=artifact_root)
         touched.append(_finish(s, updated, artifact_root))
     return touched

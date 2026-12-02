@@ -1,5 +1,10 @@
 # Progress log
 
+## 2026-12-02: Keel Core MCP tool client (`mcp_client.py`) and compact-vectorisation research supplement
+
+- Added Keel Core's Streamable HTTP MCP tool client (`src/strataagent/mcp_client.py`, `RunSpec.mcp_servers`, wired into `worker.default_tools_for_run`) so `strata-agent` stays focused on platform features (engine, memory, feedback, artifacts, subagents) while agents call domain tools and specialist models hosted on external services (`strata-models`, etc.) over MCP.
+- Saved the compact vectorisation models research supplement (`docs/compact-vectorisation-models.md`) to guide `strata-models` evals (`StarVector-1B`, `Deep Sketch Vectorization`, `SLD-Vectorization`, `SuperSVG`) alongside `arm_b`/`arm_g`.
+
 ## 2026-12-02: Live v8 hard trial on 4 real Punch & Judy wood engravings + `inspect_scene` `top_improvable_regions` & paging
 
 - Ran live v8 trial (`claude-haiku-5-5-api`, `$0.01163` total, 4/4 `done`, 0 errors / 0 cache collapses) on 4 real 19th-century Punch & Judy wood engravings (`figures/115`, `118`, `121`, `122` at 512 px): Haiku batched 11 regions in one `propose_reconstructions(region_ids=[...])` call and lifted `engraving_121` (0.9370 → 0.9550 / 211s vs Potrace 0.9614 / 326s) and `engraving_122` (0.9267 → 0.9455 / 210s vs Potrace 0.9531 / 390s), while `engraving_118` (116 regions) exposed that `inspect_scene` only showed the top 25 by area without per-region IoU gaps.
