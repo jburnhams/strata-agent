@@ -103,6 +103,10 @@ def create_app() -> FastAPI:
     def get_run_events(run_id: int, s: DbSession) -> list[engine.EventRecord]:
         return engine.list_events(s, run_id)
 
+    @app.get("/api/runs/{run_id}/children")
+    def get_run_children(run_id: int, s: DbSession) -> list[engine.RunSummary]:
+        return store.list_child_runs(s, run_id)
+
     @app.get("/api/runs/{run_id}/trace", response_class=PlainTextResponse)
     def get_run_trace(run_id: int, s: DbSession) -> PlainTextResponse:
         return PlainTextResponse(engine.export_trace_jsonl(s, run_id), media_type="application/x-ndjson")

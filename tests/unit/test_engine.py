@@ -423,3 +423,68 @@ def test_final_turn_steer_keeps_advertised_tools_byte_identical(db_session: Sess
     results = [e.payload for e in engine.list_events(db_session, run.id) if e.kind == "tool_result"]
     assert results[1]["is_error"] is True
     assert "only ending tools" in results[1]["text"]
+
+
+def test_consecutive_tool_errors_monitor_injects_note_and_resets_on_success(db_session: Session, tmp_path: Path):
+    # Keel `agent-design/tools.md` §425: after `consecutive_error_note_threshold` (default 3) consecutive errors on
+    # one tool, inject a `<system-reminder>` monitor note (no hard stop), count it in `RunDigest.monitor_notes`, and
+    # reset the streak once a call succeeds.
+    def flaky(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        if args.get("ok"):
+            return ToolResult(text="recovered")
+        return ToolResult(text="Error: pass ok=true", is_error=True)
+
+    tools = ToolGroup(
+        [
+            ToolSpec(
+                name="flaky",
+                description="Flaky tool",
+                parameters={"type": "object", "properties": {"ok": {"type": "boolean"}}},
+                handler=flaky,
+            ),
+            make_complete_tool(),
+        ]
+    )
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="f1", name="flaky", arguments={})]),
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="f2", name="flaky", arguments={})]),
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="f3", name="flaky", arguments={})]),
+            # Turn 4 sees the `<system-reminder>` monitor note, fixes the arg, and succeeds (resetting streak).
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="f4", name="flaky", arguments={"ok": True})]),
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(id="f5", name="Complete", arguments={"status": "done", "summary": "recovered"})
+                ]
+            ),
+        ]
+    )
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            model="claude-haiku-5-5-api",
+            priority="high",
+            initial_user_message="go",
+            budgets=engine.RunBudgets(max_turns=6, consecutive_error_note_threshold=3),
+        ),
+    )
+    finished = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    assert finished.status == "done"
+    # The 4th request's message history must contain the injected `<system-reminder>` monitor note.
+    assert any(
+        "consecutive_tool_errors" in str(m.get("content") or "")
+        for m in fake.requests[3].messages
+        if m.get("role") == "user"
+    )
+    digest = engine.compute_run_digest(db_session, run.id)
+    assert digest.monitor_notes == 1
+    assert digest.high_friction is True
+
+    # Overflow recovery must still stub oversized trailing tool results even when a monitor_note follows them.
+    msgs: list[dict[str, Any]] = [
+        {"role": "assistant", "content": "trying"},
+        {"role": "tool", "tool_call_id": "t1", "content": "E" * 500},
+        {"role": "user", "monitor_note": True, "content": "<system-reminder>Monitor note</system-reminder>"},
+    ]
+    assert engine._stub_trailing_tool_batch(db_session, run.id, msgs, floor=100, artifact_root=tmp_path) == 1
+    assert msgs[1]["content"].startswith("<artifact ")

@@ -41,6 +41,8 @@ class RunBudgets(ApiModel):
     max_tokens_in: int = 500_000
     max_cost_usd: float = 5.0
     overflow_stub_floor: int = 200
+    # Keel `agent-design/tools.md` §425: inject a `<system-reminder>` note after N consecutive errors on one tool.
+    consecutive_error_note_threshold: int = 3
 
 
 class RunSpec(ApiModel):
@@ -77,6 +79,7 @@ class RunDigest(ApiModel):
     problems_reported: int = 0
     learnings_captured: int = 0
     subagents_spawned: int = 0
+    monitor_notes: int = 0
     max_tool_result_chars: int = 0
     high_friction: bool = False
 
@@ -127,6 +130,7 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
     rollbacks = 0
     cache_collapses = 0
     context_overflows = 0
+    monitor_notes = 0
     max_tool_result_chars = 0
     for row in rows:
         p = cast(dict[str, Any], json.loads(row.payload_json))
@@ -145,6 +149,8 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
             cache_collapses += 1
         elif row.kind == "context_overflow":
             context_overflows += 1
+        elif row.kind == "monitor_note":
+            monitor_notes += 1
 
     problems = int(s.scalar(select(func.count(ProblemReport.id)).where(ProblemReport.run_id == run_id)) or 0)
     learnings = int(s.scalar(select(func.count(LearningCandidate.id)).where(LearningCandidate.run_id == run_id)) or 0)
@@ -155,6 +161,7 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
             rollbacks >= 2,
             cache_collapses > 0,
             context_overflows > 0,
+            monitor_notes > 0,
             unread_count > 0,
             problems > 0,
         )
@@ -170,6 +177,7 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
         problems_reported=problems,
         learnings_captured=learnings,
         subagents_spawned=subagents,
+        monitor_notes=monitor_notes,
         max_tool_result_chars=max_tool_result_chars,
         high_friction=high_friction,
     )
@@ -302,9 +310,14 @@ def _stub_trailing_tool_batch(
 ) -> int:
     """Offload trailing unseen tool results above `floor` chars into `<artifact>` stubs (Proposal 3)."""
     stubbed = 0
+    seen_tool = False
     for msg in reversed(messages):
         if msg.get("role") != "tool":
+            # Skip harness-injected trailing frames (monitor notes or attached image frames) that follow the tool batch.
+            if not seen_tool and msg.get("role") == "user" and (msg.get("monitor_note") or msg.get("image_refs")):
+                continue
             break
+        seen_tool = True
         content = msg.get("content")
         if isinstance(content, str) and len(content) > floor and not content.startswith("<artifact "):
             ref = artifacts.store_text(
@@ -572,6 +585,10 @@ def _apply_response(
     not_exclusive = len(resp.tool_calls) > 1 and any(tc.name in finish_only for tc in resp.tool_calls)
     allow_bookkeeping = not bool(state.get("final_turn_bookkeeping_done"))
     bookkeeping_recorded = False
+    streaks: dict[str, int] = cast(dict[str, int], state.setdefault("tool_error_streaks", {}))
+    note_threshold = spec.budgets.consecutive_error_note_threshold
+    triggered_monitors: list[tuple[str, int]] = []
+
     for tc in resp.tool_calls:
         _emit(s, run, state, "tool_call", {"id": tc.id, "name": tc.name, "arguments": tc.arguments})
         if not_exclusive and tc.name in finish_only:
@@ -590,6 +607,12 @@ def _apply_response(
                 endings_only=endings_only,
                 allow_final_turn_bookkeeping=allow_bookkeeping,
             )
+        if res.is_error:
+            streaks[tc.name] = int(streaks.get(tc.name, 0)) + 1
+            if note_threshold > 0 and streaks[tc.name] == note_threshold:
+                triggered_monitors.append((tc.name, streaks[tc.name]))
+        else:
+            streaks[tc.name] = 0
         if not res.is_error and tools.is_final_turn_bookkeeping(tc.name):
             bookkeeping_recorded = True
         if res.is_error and tools.is_read_only(tc.name):
@@ -622,6 +645,27 @@ def _apply_response(
             outcome: dict[str, Any] = dict(res.ending_payload or {"status": res.ending_status})
             _finish_run(s, run, state, status=res.ending_status, outcome=outcome)
             return
+
+    for tool_name, streak in triggered_monitors:
+        _emit(
+            s,
+            run,
+            state,
+            "monitor_note",
+            {"monitor": "consecutive_tool_errors", "tool": tool_name, "streak": streak},
+        )
+        state["messages"].append(
+            {
+                "role": "user",
+                "monitor_note": True,
+                "content": (
+                    f"<system-reminder>Monitor note (consecutive_tool_errors): `{tool_name}` has failed "
+                    f"{streak} consecutive times. Re-read the error message carefully, fix the failing arguments "
+                    f"using the values it suggested, or choose a different approach rather than repeating the same call."
+                    f"</system-reminder>"
+                ),
+            }
+        )
 
     if pending_images:
         # One-turn visual frame: materialised for the next LLM call, then collapsed to an `artifact://` note.

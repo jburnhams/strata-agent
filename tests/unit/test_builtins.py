@@ -838,6 +838,25 @@ def test_spawn_subagent_isolated_fork_and_depth_guard(db_session: Session):
     assert r_deep.is_error
     assert "depth limit" in r_deep.text
 
-    # RunDigest counts spawned subagents.
+    # RunDigest counts spawned subagents and store.list_child_runs / API expose them.
     digest = engine.compute_run_digest(db_session, parent.id)
     assert digest.subagents_spawned == 2
+    children = store.list_child_runs(db_session, parent.id)
+    assert [c.id for c in children] == [p1["child_run_id"], p2["child_run_id"]]
+    with pytest.raises(KeyError, match="no run 999999"):
+        store.list_child_runs(db_session, 999999)
+
+
+def test_run_children_api_route(client: TestClient):
+    with db.session() as s:
+        parent = engine.create_run(s, engine.RunSpec(template_name="parent", initial_user_message="go"))
+        child = engine.spawn_subagent(s, parent.id, "subtask", mode="isolated")
+        parent_id, child_id = parent.id, child.id
+
+    res = client.get(f"/api/runs/{parent_id}/children")
+    assert res.status_code == 200
+    rows = res.json()
+    assert len(rows) == 1
+    assert rows[0]["id"] == child_id
+    assert rows[0]["parent_run_id"] == parent_id
+    assert client.get("/api/runs/999999/children").status_code == 404
