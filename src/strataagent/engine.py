@@ -66,6 +66,9 @@ class RunSpec(ApiModel):
     context: dict[str, Any] = Field(default_factory=dict)
     # External Streamable HTTP MCP server URLs whose tools are discovered and attached to this run's ToolGroup.
     mcp_servers: list[str] = Field(default_factory=list)
+    # Progressive-disclosure threshold (`agent-design/tools.md` §195-222): when an MCP server advertises more than
+    # this many tools (or `0` to always defer), expose `SearchMcpTools` + `CallMcpTool` instead of eager schemas.
+    mcp_defer_threshold: int = Field(default=8, ge=0)
 
 
 class RunDigest(ApiModel):

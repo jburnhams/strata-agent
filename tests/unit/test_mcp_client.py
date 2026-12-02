@@ -489,6 +489,35 @@ def test_mcp_client_auto_uses_2026_tasks_for_slow_tools(db_session: Session, tmp
         res2 = def_group.execute(ctx, "CallMcpTool", {"name": "slow_vectorise", "arguments": {"path": "/tmp/a.png"}})
         assert not res2.is_error
         assert '<vectorise paths="42"/>' in res2.text
+
+        # Auto-deferral via RunSpec.mcp_defer_threshold (1 tool <= 8 stays eager; threshold=0 defers to Search/Call).
+        eager_run = engine.create_run(
+            db_session,
+            engine.RunSpec(
+                template_name="eager_mcp", initial_user_message="go", mcp_servers=[url], mcp_defer_threshold=8
+            ),
+        )
+        eager_names = {
+            s["function"]["name"] for s in worker.default_tools_for_run(eager_run, tmp_path).advertised_schemas()
+        }
+        assert "slow_vectorise" in eager_names
+        assert "SearchMcpTools" not in eager_names
+
+        before_list_calls = methods_seen.count("tools/list")
+        deferred_run = engine.create_run(
+            db_session,
+            engine.RunSpec(
+                template_name="defer_mcp", initial_user_message="go", mcp_servers=[url], mcp_defer_threshold=0
+            ),
+        )
+        defer_names = {
+            s["function"]["name"] for s in worker.default_tools_for_run(deferred_run, tmp_path).advertised_schemas()
+        }
+        assert "SearchMcpTools" in defer_names
+        assert "CallMcpTool" in defer_names
+        assert "slow_vectorise" not in defer_names
+        # Single tools/list round-trip (no double discovery).
+        assert methods_seen.count("tools/list") == before_list_calls + 1
     finally:
         srv.shutdown()
         srv.server_close()

@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-02
 
+**Auto-deferred MCP progressive disclosure (`RunSpec.mcp_defer_threshold`)**
+Asked for: automatically switch large remote MCP tool catalogs onto `SearchMcpTools` + `CallMcpTool` progressive disclosure so growing service tool sets stay out of the cached prompt prefix (`agent-design/tools.md` §195–222).
+
+- `src/strataagent/engine.py`: added `RunSpec.mcp_defer_threshold` (default `8`, `>= 0`; `0` forces deferred mode).
+- `src/strataagent/mcp_client.py`: added `load_mcp_tools_auto()` performing a single `tools/list` discovery pass and returning either eager `ToolSpec`s or `SearchMcpTools` + `CallMcpTool` when `len(catalog) > defer_threshold`.
+- `src/strataagent/worker.py`: updated `_attach_mcp_tools()` to use `load_mcp_tools_auto(url, defer_threshold=spec.mcp_defer_threshold)`.
+- `tests/unit/test_mcp_client.py`: verified eager vs auto-deferred attachment and single-pass `tools/list` discovery.
+
 **Migrate `mcp_client.py` onto `strata_python.mcp.McpHttpClient` (MCP `2026-07-28` + Tasks)**
 Asked for: ensure the agent MCP stack uses the latest MCP spec (`2026-07-28` + `io.modelcontextprotocol/tasks`) via shared `strata-python` code so slow model runs execute as durable MCP Tasks instead of blocking HTTP connections.
 

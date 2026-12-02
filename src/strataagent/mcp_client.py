@@ -26,6 +26,7 @@ from strataagent.tools import ToolContext, ToolResult, ToolSpec
 MAX_MCP_DESCRIPTION_CHARS = 4096
 
 __all__ = [
+    "DEFAULT_MCP_DEFER_THRESHOLD",
     "MAX_MCP_DESCRIPTION_CHARS",
     "MCP_PROTOCOL_VERSION",
     "McpError",
@@ -33,8 +34,11 @@ __all__ = [
     "McpTask",
     "McpToolInfo",
     "load_mcp_tools",
+    "load_mcp_tools_auto",
     "make_deferred_mcp_tools",
 ]
+
+DEFAULT_MCP_DEFER_THRESHOLD = 8
 
 
 def _mcp_result_to_tool_result(ctx: ToolContext, res: dict[str, Any]) -> ToolResult:
@@ -103,20 +107,13 @@ def _cap_description(raw: str, *, limit: int = MAX_MCP_DESCRIPTION_CHARS) -> str
     return text[: limit - 1] + "…"
 
 
-def load_mcp_tools(
-    server_url: str,
+def _build_eager_mcp_tools(
+    client: McpHttpClient,
+    remote_tools: list[McpToolInfo],
     *,
-    timeout: float = 60.0,
     task_max_wait_s: float = 600.0,
     name_prefix: str = "",
-    headers: dict[str, str] | None = None,
 ) -> list[ToolSpec]:
-    """Discover tools from an MCP server over Streamable HTTP and wrap them as Keel `ToolSpec`s.
-
-    Tools on servers advertising `io.modelcontextprotocol/tasks` with `taskSupport` of `'optional'` or `'required'`
-    are automatically invoked as durable MCP Tasks and polled up to `task_max_wait_s` seconds."""
-    client = McpHttpClient(server_url, timeout=timeout, headers=headers, client_name="strata-agent")
-    remote_tools = client.list_tools()
     specs: list[ToolSpec] = []
     for entry in remote_tools:
         public_name = f"{name_prefix}{entry.name}" if name_prefix else entry.name
@@ -145,19 +142,29 @@ def load_mcp_tools(
     return specs
 
 
-def make_deferred_mcp_tools(
+def load_mcp_tools(
     server_url: str,
     *,
     timeout: float = 60.0,
     task_max_wait_s: float = 600.0,
+    name_prefix: str = "",
     headers: dict[str, str] | None = None,
 ) -> list[ToolSpec]:
-    """Progressive-disclosure MCP surface (`agent-design/tools.md` §195-222) for servers with many tools.
+    """Discover tools from an MCP server over Streamable HTTP and wrap them as Keel `ToolSpec`s.
 
-    Exposes two constant-schema tools (`SearchMcpTools` and `CallMcpTool`) so remote tool schemas stay out of the
-    cached prompt prefix until the model asks for them."""
+    Tools on servers advertising `io.modelcontextprotocol/tasks` with `taskSupport` of `'optional'` or `'required'`
+    are automatically invoked as durable MCP Tasks and polled up to `task_max_wait_s` seconds."""
     client = McpHttpClient(server_url, timeout=timeout, headers=headers, client_name="strata-agent")
-    catalog = client.list_tools()
+    remote_tools = client.list_tools()
+    return _build_eager_mcp_tools(client, remote_tools, task_max_wait_s=task_max_wait_s, name_prefix=name_prefix)
+
+
+def _build_deferred_mcp_tools(
+    client: McpHttpClient,
+    catalog: list[McpToolInfo],
+    *,
+    task_max_wait_s: float = 600.0,
+) -> list[ToolSpec]:
     by_name: dict[str, McpToolInfo] = {t.name: t for t in catalog}
 
     def _handle_search(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
@@ -238,3 +245,39 @@ def make_deferred_mcp_tools(
             handler=_handle_call,
         ),
     ]
+
+
+def make_deferred_mcp_tools(
+    server_url: str,
+    *,
+    timeout: float = 60.0,
+    task_max_wait_s: float = 600.0,
+    headers: dict[str, str] | None = None,
+) -> list[ToolSpec]:
+    """Progressive-disclosure MCP surface (`agent-design/tools.md` §195-222) for servers with many tools.
+
+    Exposes two constant-schema tools (`SearchMcpTools` and `CallMcpTool`) so remote tool schemas stay out of the
+    cached prompt prefix until the model asks for them."""
+    client = McpHttpClient(server_url, timeout=timeout, headers=headers, client_name="strata-agent")
+    catalog = client.list_tools()
+    return _build_deferred_mcp_tools(client, catalog, task_max_wait_s=task_max_wait_s)
+
+
+def load_mcp_tools_auto(
+    server_url: str,
+    *,
+    defer_threshold: int = DEFAULT_MCP_DEFER_THRESHOLD,
+    timeout: float = 60.0,
+    task_max_wait_s: float = 600.0,
+    name_prefix: str = "",
+    headers: dict[str, str] | None = None,
+) -> list[ToolSpec]:
+    """Discover MCP tools in a single `tools/list` pass and auto-defer when `len(catalog) > defer_threshold`.
+
+    When `defer_threshold == 0` (or the server advertises more than `defer_threshold` tools), returns the compact
+    `SearchMcpTools` + `CallMcpTool` progressive-disclosure pair instead of eager schemas."""
+    client = McpHttpClient(server_url, timeout=timeout, headers=headers, client_name="strata-agent")
+    catalog = client.list_tools()
+    if catalog and len(catalog) > defer_threshold:
+        return _build_deferred_mcp_tools(client, catalog, task_max_wait_s=task_max_wait_s)
+    return _build_eager_mcp_tools(client, catalog, task_max_wait_s=task_max_wait_s, name_prefix=name_prefix)
