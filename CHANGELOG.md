@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-02
 
+**`inspect_scene` `top_improvable_regions`, per-region IoU gaps, and region paging**
+Asked for: use findings from the live v8 hard trial on 4 real Punch & Judy wood engravings (up to 116 regions per figure) to remove agent blindness past the top-25 regions and surface highest-impact upgrades on Turn 1.
+
+- `src/strataagent/vectorise/agent_harness.py`: extended `inspect_scene` with `current_kind`, `current_local_iou`, `best_candidate_id`, `best_candidate_iou`, and `iou_gap` on every listed region, added `top_improvable_regions` (top 10 regions across the entire scene with `iou_gap >= 0.02`, ranked by `area_px * iou_gap`), and added `sort_by` (`area_px` / `lowest_iou` / `iou_gap`), `offset`, and `limit` pagination with self-correcting errors.
+- `tests/unit/test_agent_harness.py`: unit tests for `inspect_scene` sorting, paging, `top_improvable_regions`, and validation errors.
+
 **Keel Core `consecutive_tool_errors` monitor and `RunDetailScreen` subagent tree**
 Asked for: next Keel Core milestone (`agent-design/tools.md` §425 consecutive-error monitor note + parent/child `SpawnSubagent` visibility in API and UI).
 
