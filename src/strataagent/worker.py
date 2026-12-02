@@ -90,6 +90,8 @@ def step_one(
     row = s.get(AgentRun, run_id)
     if row is None:
         raise KeyError(f"There is no run {run_id}.")
+    if row.status in engine.TERMINAL_STATUSES:
+        return _finish(s, row, artifact_root)
     client = llm_client or default_client()
     try:
         tools = _resolve_tools_for_run(tools_for_run, artifact_root, client)(row)

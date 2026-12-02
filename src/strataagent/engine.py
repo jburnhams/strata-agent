@@ -900,10 +900,12 @@ def drive_run(
 
 
 def fail_run(s: Session, run_id: int, error: str) -> AgentRun:
-    """Mark a queued/waiting/running `AgentRun` as `failed` with `error` recorded in its ledger and outcome."""
+    """Mark a non-terminal `AgentRun` as `failed` with `error` recorded in its ledger and outcome."""
     run = s.get(AgentRun, run_id)
     if run is None:
         raise KeyError(f"There is no run {run_id}.")
+    if run.status in TERMINAL_STATUSES:
+        return run
     state: dict[str, Any] = json.loads(run.state_json)
     _finish_run(s, run, state, status="failed", outcome={"error": error}, reason=error)
     run.state_json = json.dumps(state)
