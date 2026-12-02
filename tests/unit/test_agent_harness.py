@@ -843,3 +843,50 @@ def test_apply_candidate_lenient_batch_overlapping_order_and_helpful_errors(db_s
     assert vs.current.version == 2
     comp_r1 = next(c for c in vs.current.components if c.id == "c_r_001")
     assert comp_r1.provenance == p1[-1]["provenance"]
+
+    # Batch propose_reconstructions, detect_hatching, split_region, and rollback helpful errors.
+    prop_batch = tools.execute(tctx, "propose_reconstructions", {"region_ids": ["r_001", "c_r_002", "r_001"]})
+    assert not prop_batch.is_error
+    pb_data = json.loads(prop_batch.text)
+    assert [p["region_id"] for p in pb_data["proposals"]] == ["r_001", "r_002"]
+
+    prop_empty = tools.execute(tctx, "propose_reconstructions", {})
+    assert prop_empty.is_error
+    assert "Known regions:" in prop_empty.text
+
+    prop_bad_list = tools.execute(tctx, "propose_reconstructions", {"region_ids": []})
+    assert prop_bad_list.is_error
+    assert "non-empty list" in prop_bad_list.text
+
+    prop_unknown = tools.execute(tctx, "propose_reconstructions", {"region_ids": ["r_001", "r_999"]})
+    assert prop_unknown.is_error
+    assert "Known regions:" in prop_unknown.text
+
+    hatch_batch = tools.execute(tctx, "detect_hatching", {"regions": ["r_001", "r_002"]})
+    assert not hatch_batch.is_error
+    hb_data = json.loads(hatch_batch.text)
+    assert [r["region_id"] for r in hb_data["results"]] == ["r_001", "r_002"]
+
+    hatch_unknown = tools.execute(tctx, "detect_hatching", {"region_id": "r_999"})
+    assert hatch_unknown.is_error
+    assert "Known regions:" in hatch_unknown.text
+
+    split_bad_ver = tools.execute(tctx, "split_region", {"expected_version": "bad", "region_ids": ["r_001"]})
+    assert split_bad_ver.is_error
+    assert "Resubmit with expected_version=2" in split_bad_ver.text
+
+    split_conflict = tools.execute(tctx, "split_region", {"expected_version": 99, "region_ids": ["r_001"]})
+    assert split_conflict.is_error
+    assert "Resubmit with expected_version=2" in split_conflict.text
+
+    split_no_junc = tools.execute(tctx, "split_region", {"expected_version": 2, "region_ids": ["r_001", "r_002"]})
+    assert not split_no_junc.is_error
+    assert json.loads(split_no_junc.text)["split"] is False
+
+    rb_bad = tools.execute(tctx, "rollback", {"version": "abc"})
+    assert rb_bad.is_error
+    assert "Available versions:" in rb_bad.text
+
+    rb_miss = tools.execute(tctx, "rollback", {"version": 99})
+    assert rb_miss.is_error
+    assert "Available versions: 1, 2" in rb_miss.text
