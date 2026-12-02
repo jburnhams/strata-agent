@@ -128,14 +128,19 @@ export function RunDetailScreen() {
         )}
       </DataView>
 
-      {childrenLoad.status === 'ready' && childrenLoad.data.length > 0 && (
-        <section aria-labelledby="subagents-heading" className="grid gap-3">
-          <h2 id="subagents-heading" className="type-heading">
-            Subagents
-          </h2>
-          <DataTable caption="Subagent runs" rows={childrenLoad.data} rowKey={child => String(child.id)} columns={subagentColumns} />
-        </section>
-      )}
+      <section aria-labelledby="subagents-heading" className="grid gap-3">
+        <h2 id="subagents-heading" className="type-heading">
+          Subagents
+        </h2>
+        <DataView
+          state={childrenLoad}
+          isEmpty={rows => rows.length === 0}
+          skeleton={<Skeleton className="h-20 w-full" />}
+          empty={<EmptyState title="No subagents spawned">This run did not spawn any child runs.</EmptyState>}
+        >
+          {children => <DataTable caption="Subagent runs" rows={children} rowKey={child => String(child.id)} columns={subagentColumns} />}
+        </DataView>
+      </section>
 
       <section aria-labelledby="events-heading" className="grid gap-3">
         <h2 id="events-heading" className="type-heading">
