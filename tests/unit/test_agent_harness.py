@@ -890,3 +890,24 @@ def test_apply_candidate_lenient_batch_overlapping_order_and_helpful_errors(db_s
     rb_miss = tools.execute(tctx, "rollback", {"version": 99})
     assert rb_miss.is_error
     assert "Available versions: 1, 2" in rb_miss.text
+
+    # inspect_scene sorting, paging, top_improvable_regions, and helpful validation errors.
+    ins_bad_sort = tools.execute(tctx, "inspect_scene", {"sort_by": "bogus"})
+    assert ins_bad_sort.is_error
+    assert "area_px" in ins_bad_sort.text
+
+    ins_bad_off = tools.execute(tctx, "inspect_scene", {"offset": "nope"})
+    assert ins_bad_off.is_error
+    assert "must be integers" in ins_bad_off.text
+
+    ins_gap = tools.execute(tctx, "inspect_scene", {"sort_by": "iou_gap", "offset": 0, "limit": 2})
+    assert not ins_gap.is_error
+    gap_data = json.loads(ins_gap.text)
+    assert len(gap_data["regions"]) == 2
+    assert "top_improvable_regions" in gap_data
+    assert "current_local_iou" in gap_data["regions"][0]
+    assert "best_candidate_id" in gap_data["regions"][0]
+
+    ins_low = tools.execute(tctx, "inspect_scene", {"sort_by": "lowest_iou", "offset": 1, "limit": 2})
+    assert not ins_low.is_error
+    assert json.loads(ins_low.text)["offset"] == 1

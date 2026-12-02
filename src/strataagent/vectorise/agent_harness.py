@@ -238,7 +238,19 @@ def build_direct_tool_group(vs: VectorSession) -> ToolGroup:
 def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | None = None) -> ToolGroup:
     """ToolGroup for Arms G & H (candidate-based scene editing + selective residuals + visual feedback)."""
 
-    def handle_inspect_scene(ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+    def handle_inspect_scene(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        sort_by = str(args.get("sort_by") or "area_px").strip()
+        if sort_by not in ("area_px", "lowest_iou", "iou_gap"):
+            return ToolResult(
+                text=f"Invalid sort_by {sort_by!r}: must be one of 'area_px', 'lowest_iou', or 'iou_gap'.",
+                is_error=True,
+            )
+        try:
+            offset = max(0, int(args.get("offset") or 0))
+            limit = max(1, min(50, int(args.get("limit") or LIST_LIMIT)))
+        except (TypeError, ValueError):
+            return ToolResult(text="Invalid offset/limit: both must be integers.", is_error=True)
+
         svg = scene.compile_scene_to_svg(vs.current)
         rendered = render.render_svg_to_png(svg, width=vs.width, height=vs.height)
         m = metrics.compute_metrics(vs.source_png, svg, rendered)
@@ -258,22 +270,84 @@ def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | N
             produced_by_run_id=ctx.run_id,
             root=ctx.artifact_root,
         )
-        # A scanned engraving has thousands of regions: listing them all made a 129 KB answer that was offloaded to an
-        # artifact the model could not read (trial 2026-11-30). The largest LIST_LIMIT are listed, with the totals.
-        largest = sorted(vs.regions, key=lambda r: -r.pixel_count)[:LIST_LIMIT]
-        listed = {r.region_id for r in largest}
+
+        comp_by_rid = {c.id.removeprefix("c_"): c for c in vs.current.components if c.id.startswith("c_")}
+        enriched: list[dict[str, Any]] = []
+        for r in vs.regions:
+            cands = vs.proposals.get(r.region_id) or []
+            cur_comp = comp_by_rid.get(r.region_id)
+            cur_iou: float | None = None
+            best_cid: str | None = None
+            best_iou: float | None = None
+            if cands:
+                best_idx, best_cand = max(enumerate(cands), key=lambda pair: pair[1].local_iou)
+                best_cid = _cand_id(r.region_id, best_idx, best_cand)
+                best_iou = round(best_cand.local_iou, 4)
+                if cur_comp is not None:
+                    matched = next(
+                        (
+                            c
+                            for c in cands
+                            if c.component.kind == cur_comp.kind and c.component.provenance == cur_comp.provenance
+                        ),
+                        None,
+                    )
+                    if matched is not None:
+                        cur_iou = round(matched.local_iou, 4)
+            iou_gap = round(max(0.0, best_iou - cur_iou), 4) if best_iou is not None and cur_iou is not None else 0.0
+            row: dict[str, Any] = {
+                "region_id": r.region_id,
+                "bbox": list(r.bbox),
+                "area_px": r.pixel_count,
+                "current_kind": cur_comp.kind if cur_comp is not None else None,
+                "current_local_iou": cur_iou,
+                "best_candidate_id": best_cid,
+                "best_candidate_iou": best_iou,
+                "iou_gap": iou_gap,
+            }
+            enriched.append(row)
+
+        if sort_by == "lowest_iou":
+            ordered = sorted(
+                enriched,
+                key=lambda row: (
+                    float(row["current_local_iou"]) if row["current_local_iou"] is not None else 2.0,
+                    -int(row["area_px"]),
+                ),
+            )
+        elif sort_by == "iou_gap":
+            ordered = sorted(
+                enriched,
+                key=lambda row: (-(float(row["iou_gap"]) * int(row["area_px"])), -int(row["area_px"])),
+            )
+        else:
+            ordered = sorted(enriched, key=lambda row: -int(row["area_px"]))
+
+        # A scanned engraving has hundreds/thousands of regions: page through them instead of offloading a giant blob,
+        # and always surface the top pixel-IoU-impact improvable regions across the entire scene.
+        page = ordered[offset : offset + limit]
+        listed = {str(row["region_id"]) for row in page}
+        top_improvable = sorted(
+            (row for row in enriched if float(row["iou_gap"]) >= 0.02),
+            key=lambda row: -(float(row["iou_gap"]) * int(row["area_px"])),
+        )[:10]
+
         summary = {
             "scene_version": vs.current.version,
             "policy": vs.policy,
             "region_count": len(vs.regions),
-            "regions_listed": f"the {len(largest)} largest by area",
-            "regions": [{"region_id": r.region_id, "bbox": list(r.bbox), "area_px": r.pixel_count} for r in largest],
+            "sort_by": sort_by,
+            "offset": offset,
+            "limit": limit,
+            "regions_listed": f"{len(page)} of {len(vs.regions)} sorted by {sort_by} (offset={offset})",
+            "regions": page,
+            "top_improvable_regions": top_improvable,
             "component_count": len(vs.current.components),
             "components": [
                 {"id": c.id, "kind": c.kind, "provenance": c.provenance, "bbox": list(c.bbox)}
                 for c in vs.current.components
                 if c.id.removeprefix("c_") in listed or not c.id.startswith("c_r_")
-            ][:LIST_LIMIT],
+            ][:limit],
             "metrics": m.model_dump(mode="json"),
             "render_artifact": f"artifact://{ren_ref.sha256}",
             "diff_artifact": f"artifact://{diff_ref.sha256}",
@@ -731,8 +805,23 @@ def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | N
     domain_specs = [
         ToolSpec(
             name="inspect_scene",
-            description="Inspect current scene version, regions, components, metrics, and render/diff images.",
-            parameters={"type": "object", "properties": {}},
+            description=(
+                "Inspect current scene version, regions (with current_local_iou, best_candidate_id, iou_gap), "
+                "top_improvable_regions ranked by pixel-IoU impact across the whole scene, metrics, and render/diff images. "
+                "Supports optional sort_by ('area_px', 'lowest_iou', 'iou_gap'), offset, and limit for paging."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "sort_by": {
+                        "type": "string",
+                        "enum": ["area_px", "lowest_iou", "iou_gap"],
+                        "description": "Ordering for listed regions (default 'area_px').",
+                    },
+                    "offset": {"type": "integer", "minimum": 0, "description": "Pagination offset (default 0)."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Page size (default 25)."},
+                },
+            },
             handler=handle_inspect_scene,
             read_only=True,
         ),

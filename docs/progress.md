@@ -1,5 +1,11 @@
 # Progress log
 
+## 2026-12-02: Live v8 hard trial on 4 real Punch & Judy wood engravings + `inspect_scene` `top_improvable_regions` & paging
+
+- Ran live v8 trial (`claude-haiku-5-5-api`, `$0.01163` total, 4/4 `done`, 0 errors / 0 cache collapses) on 4 real 19th-century Punch & Judy wood engravings (`figures/115`, `118`, `121`, `122` at 512 px): Haiku batched 11 regions in one `propose_reconstructions(region_ids=[...])` call and lifted `engraving_121` (0.9370 → 0.9550 / 211s vs Potrace 0.9614 / 326s) and `engraving_122` (0.9267 → 0.9455 / 210s vs Potrace 0.9531 / 390s), while `engraving_118` (116 regions) exposed that `inspect_scene` only showed the top 25 by area without per-region IoU gaps.
+- Upgraded `inspect_scene` in `vectorise/agent_harness.py` with per-region `current_local_iou` / `best_candidate_id` / `iou_gap`, scene-wide `top_improvable_regions` (ranked by `area_px * iou_gap`), and `sort_by` / `offset` / `limit` pagination.
+- Live v8b before/after verification on the same 4 real Punch & Judy engravings (`claude-haiku-5-5-api`, 4/4 `done`, 0 errors / 0 cache collapses): Haiku immediately used `inspect_scene(sort_by="lowest_iou", limit=15)` and `top_improvable_regions` to batch-upgrade previously invisible regions (`r_028`, `r_035`, `r_045`, `r_088` on `engraving_118`), lifting `engraving_118` IoU **0.8949 → 0.9073** (+0.0124), lifting `engraving_115` **0.9880 → 0.9899** (-32% cost), cutting `engraving_121` from 5t → 3t (-46% cost), and improving overall mean IoU **0.9459 → 0.9496** while reducing total turns **16 → 13** (-19%) and total cost **`$0.01163` → `$0.01010`** (-13%).
+
 ## 2026-12-02: Keel Core `consecutive_tool_errors` monitor and `RunDetailScreen` subagent tree
 
 - Implemented `agent-design/tools.md` §425 (`consecutive_tool_errors` monitor): tracks per-tool error streaks in `engine.py`, injects a `<system-reminder>` steer note at `consecutive_error_note_threshold` (default 3) without hard-stopping, resets on success, and records `monitor_notes` on `RunDigest`.
