@@ -15,6 +15,8 @@ from strataagent import artifacts
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
+# `agent-design/tools.md` §230: MCP descriptions are untrusted external context; cap upfront descriptions at 4,096 chars.
+MAX_MCP_DESCRIPTION_CHARS = 4096
 
 
 class McpError(RuntimeError):
@@ -131,7 +133,12 @@ def _parse_rpc_body(body: str, content_type: str) -> dict[str, Any]:
 
 
 def _mcp_result_to_tool_result(ctx: ToolContext, res: dict[str, Any]) -> ToolResult:
-    """Convert an MCP `tools/call` result (`content` blocks + `isError`) into a Keel `ToolResult`."""
+    """Convert an MCP `tools/call` result (`content` blocks + `isError`) into a Keel `ToolResult`.
+
+    Follows `agent-design/tools.md` §262-290, `artifacts.md` §8, and `formats.md` §8g:
+    - Prefer `content` text blocks; only fall back to `structuredContent` if `content` produced no text.
+    - Store `image` blocks in `artifacts` and emit a self-describing `<artifact>` stub + one-turn `image_refs`.
+    - Render `resource_link` blocks as `<artifact>` URI stubs rather than raw JSON envelopes."""
     is_error = bool(res.get("isError"))
     content = res.get("content")
     text_parts: list[str] = []
@@ -152,7 +159,7 @@ def _mcp_result_to_tool_result(ctx: ToolContext, res: dict[str, Any]) -> ToolRes
                 try:
                     img_bytes = base64.b64decode(raw_b64)
                 except ValueError:
-                    text_parts.append("[MCP returned invalid base64 image block]")
+                    text_parts.append("! MCP returned an invalid base64 image block.")
                     continue
                 ref = artifacts.store_bytes(
                     ctx.session,
@@ -164,14 +171,31 @@ def _mcp_result_to_tool_result(ctx: ToolContext, res: dict[str, Any]) -> ToolRes
                 )
                 out_artifacts.append(ref)
                 image_refs.append(ref.sha256)
-                text_parts.append(f"[Attached image artifact://{ref.sha256}]")
+                text_parts.append(
+                    f'<artifact id="artifact://{ref.sha256}" kind="image" mime="{mime}" bytes="{len(img_bytes)}">\n'
+                    f"! Attached for one turn. Use InspectImage(id='artifact://{ref.sha256}', region=...) to zoom or pin=true to keep.\n"
+                    f"</artifact>"
+                )
+            elif btype == "resource_link":
+                uri = str(b.get("uri") or "")
+                rname = str(b.get("name") or uri)
+                mime = str(b.get("mimeType") or "application/octet-stream")
+                text_parts.append(f'<artifact id="{uri}" name="{rname}" mime="{mime}"/>')
             else:
                 text_parts.append(json.dumps(b, sort_keys=True))
-    elif "structuredContent" in res:
+
+    if not text_parts and "structuredContent" in res and res["structuredContent"] is not None:
         text_parts.append(json.dumps(res["structuredContent"], sort_keys=True))
 
     text = "\n".join(p for p in text_parts if p) or "(empty MCP tool result)"
     return ToolResult(text=text, artifacts=out_artifacts, image_refs=image_refs, is_error=is_error)
+
+
+def _cap_description(raw: str, *, limit: int = MAX_MCP_DESCRIPTION_CHARS) -> str:
+    text = raw.strip()
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1] + "…"
 
 
 def load_mcp_tools(
@@ -190,7 +214,7 @@ def load_mcp_tools(
         if not remote_name:
             continue
         public_name = f"{name_prefix}{remote_name}" if name_prefix else remote_name
-        description = str(entry.get("description") or f"Remote MCP tool `{remote_name}`.")
+        description = _cap_description(str(entry.get("description") or f"Remote MCP tool `{remote_name}`."))
         raw_schema = entry.get("inputSchema")
         schema: dict[str, Any] = (
             cast(dict[str, Any], raw_schema) if isinstance(raw_schema, dict) else {"type": "object", "properties": {}}
@@ -219,3 +243,99 @@ def load_mcp_tools(
             )
         )
     return specs
+
+
+def make_deferred_mcp_tools(
+    server_url: str,
+    *,
+    timeout: float = 60.0,
+    headers: dict[str, str] | None = None,
+) -> list[ToolSpec]:
+    """Progressive-disclosure MCP surface (`agent-design/tools.md` §195-222) for servers with many tools.
+
+    Exposes two constant-schema tools (`SearchMcpTools` and `CallMcpTool`) so remote tool schemas stay out of the
+    cached prompt prefix until the model asks for them."""
+    client = McpHttpClient(server_url, timeout=timeout, headers=headers)
+    catalog = client.list_tools()
+    by_name: dict[str, dict[str, Any]] = {
+        str(t["name"]): t for t in catalog if isinstance(t.get("name"), str) and t["name"].strip()
+    }
+
+    def _handle_search(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        query = str(args.get("query") or "").strip().lower()
+        exact = str(args.get("name") or "").strip()
+        if exact:
+            entry = by_name.get(exact)
+            if entry is None:
+                return ToolResult(
+                    text=f"Unknown MCP tool {exact!r}. Available tools: {', '.join(sorted(by_name))}.",
+                    is_error=True,
+                )
+            desc = _cap_description(str(entry.get("description") or ""))
+            schema = json.dumps(entry.get("inputSchema") or {"type": "object", "properties": {}}, sort_keys=True)
+            return ToolResult(text=f'<mcp_tool name="{exact}">\n{desc}\ninputSchema: {schema}\n</mcp_tool>')
+        lines: list[str] = []
+        for name in sorted(by_name):
+            entry = by_name[name]
+            desc = _cap_description(str(entry.get("description") or ""), limit=160).splitlines()[0]
+            if not query or query in name.lower() or query in desc.lower():
+                lines.append(f" {name}: {desc}")
+        if not lines:
+            return ToolResult(
+                text=f"No MCP tools matched {query!r}. Call SearchMcpTools() with no query to list all {len(by_name)} tools."
+            )
+        return ToolResult(
+            text=(
+                f'<mcp_tools count="{len(lines)}" total="{len(by_name)}">\n'
+                + "\n".join(lines)
+                + "\n! Call SearchMcpTools(name='<tool>') to inspect its inputSchema, then CallMcpTool(name, arguments).\n"
+                "</mcp_tools>"
+            )
+        )
+
+    def _handle_call(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        name = str(args.get("name") or "").strip()
+        if name not in by_name:
+            return ToolResult(
+                text=f"Unknown MCP tool {name!r}. Available tools: {', '.join(sorted(by_name))}.",
+                is_error=True,
+            )
+        raw_args = args.get("arguments")
+        call_args: dict[str, Any] = cast(dict[str, Any], raw_args) if isinstance(raw_args, dict) else {}
+        try:
+            res = client.call_tool(name, call_args)
+        except McpError as e:
+            return ToolResult(text=f"Error calling MCP tool '{name}': {e}", is_error=True)
+        return _mcp_result_to_tool_result(ctx, res)
+
+    return [
+        ToolSpec(
+            name="SearchMcpTools",
+            description=(
+                f"Discover tools hosted on the connected MCP server ({len(by_name)} available) without bloating context. "
+                "Pass query to filter, or name to inspect a tool's full inputSchema."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Optional keyword filter over tool names/descriptions."},
+                    "name": {"type": "string", "description": "Exact tool name to reveal its full inputSchema."},
+                },
+            },
+            handler=_handle_search,
+            read_only=True,
+        ),
+        ToolSpec(
+            name="CallMcpTool",
+            description="Invoke a tool discovered via SearchMcpTools by name with its JSON arguments.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Exact MCP tool name from SearchMcpTools."},
+                    "arguments": {"type": "object", "description": "Arguments matching the tool's inputSchema."},
+                },
+                "required": ["name"],
+            },
+            handler=_handle_call,
+        ),
+    ]

@@ -171,13 +171,43 @@ def test_mcp_client_discovers_calls_images_sse_errors_and_worker_integration(db_
         run = engine.create_run(db_session, engine.RunSpec(initial_user_message="test mcp"))
         ctx = ToolContext(session=db_session, run_id=run.id, artifact_root=tmp_path)
 
-        # Text + base64 image content stored as artifact & attached via image_refs.
+        # Text + base64 image content stored as artifact & attached via image_refs with <artifact> stub.
         r_ok = group.execute(ctx, "models_vectorise_region", {"mode": "ok"})
         assert not r_ok.is_error
         assert "<svg/>" in r_ok.text
+        assert '<artifact id="artifact://' in r_ok.text
         assert len(r_ok.image_refs) == 1
         assert len(r_ok.artifacts) == 1
         assert base64.b64decode(TINY_PNG_B64)
+
+        # Progressive-disclosure deferred MCP surface (`SearchMcpTools` + `CallMcpTool`).
+        def_group = ToolGroup(mcp_client.make_deferred_mcp_tools(url))
+        r_list = def_group.execute(ctx, "SearchMcpTools", {})
+        assert not r_list.is_error
+        assert "vectorise_region" in r_list.text
+        assert "sse_echo" in r_list.text
+
+        r_schema = def_group.execute(ctx, "SearchMcpTools", {"name": "vectorise_region"})
+        assert not r_schema.is_error
+        assert "inputSchema:" in r_schema.text
+
+        r_miss = def_group.execute(ctx, "SearchMcpTools", {"name": "missing"})
+        assert r_miss.is_error
+        assert "Available tools:" in r_miss.text
+
+        r_nomatch = def_group.execute(ctx, "SearchMcpTools", {"query": "zzz_no_match"})
+        assert not r_nomatch.is_error
+        assert "No MCP tools matched" in r_nomatch.text
+
+        r_dcall = def_group.execute(ctx, "CallMcpTool", {"name": "sse_echo", "arguments": {}})
+        assert not r_dcall.is_error
+        assert r_dcall.text == "from-sse"
+
+        r_dbad = def_group.execute(ctx, "CallMcpTool", {"name": "missing"})
+        assert r_dbad.is_error
+        assert "Available tools:" in r_dbad.text
+
+        assert len(mcp_client._cap_description("A" * 5000)) == mcp_client.MAX_MCP_DESCRIPTION_CHARS
 
         # SSE response body parsing.
         r_sse = group.execute(ctx, "models_sse_echo", {})
