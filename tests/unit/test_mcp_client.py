@@ -518,6 +518,66 @@ def test_mcp_client_auto_uses_2026_tasks_for_slow_tools(db_session: Session, tmp
         assert "slow_vectorise" not in defer_names
         # Single tools/list round-trip (no double discovery).
         assert methods_seen.count("tools/list") == before_list_calls + 1
+
+        # Two deferred servers get paired prefixed names in both tool descriptions and search instructions.
+        two_defer = engine.create_run(
+            db_session,
+            engine.RunSpec(
+                template_name="two_defer",
+                initial_user_message="go",
+                mcp_servers=[url, url],
+                mcp_defer_threshold=0,
+            ),
+        )
+        two_group = worker.default_tools_for_run(two_defer, tmp_path)
+        two_names = {s["function"]["name"] for s in two_group.advertised_schemas()}
+        assert {"SearchMcpTools", "CallMcpTool", "mcp2_SearchMcpTools", "mcp2_CallMcpTool"} <= two_names
+        r_s2 = two_group.execute(ctx, "mcp2_SearchMcpTools", {})
+        assert "mcp2_SearchMcpTools(name=" in r_s2.text
+        assert "mcp2_CallMcpTool(name, arguments)" in r_s2.text
+        r_s2_none = two_group.execute(ctx, "mcp2_SearchMcpTools", {"query": "zzz_no_match"})
+        assert "mcp2_SearchMcpTools()" in r_s2_none.text
     finally:
         srv.shutdown()
         srv.server_close()
+
+    # Deferred CallMcpTool preserves per-tool readOnlyHint for unread tracking on failed reads.
+    srv2, url2, _seen2 = _start_mcp_server()
+    try:
+        ro_run = engine.create_run(
+            db_session,
+            engine.RunSpec(
+                template_name="defer_ro",
+                initial_user_message="read",
+                mcp_servers=[url2],
+                mcp_defer_threshold=0,
+            ),
+        )
+        ro_llm = _FakeLlm(
+            [
+                llm.LlmResponse(
+                    tool_calls=[
+                        llm.LlmToolCall(
+                            id="d1",
+                            name="CallMcpTool",
+                            arguments={"name": "vectorise_region", "arguments": {"mode": "tool_err"}},
+                        )
+                    ]
+                ),
+                llm.LlmResponse(
+                    tool_calls=[
+                        llm.LlmToolCall(
+                            id="d2", name="Complete", arguments={"status": "done", "summary": "handled read err"}
+                        )
+                    ]
+                ),
+            ]
+        )
+        ro_sum = worker.step_one(db_session, ro_run.id, llm_client=ro_llm, artifact_root=tmp_path)
+        assert ro_sum.status == "done"
+        assert ro_sum.outcome is not None
+        assert ro_sum.outcome["digest"]["unread_count"] == 1
+        assert len(ro_sum.outcome["unread"]) == 1
+    finally:
+        srv2.shutdown()
+        srv2.server_close()

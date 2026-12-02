@@ -164,8 +164,11 @@ def _build_deferred_mcp_tools(
     catalog: list[McpToolInfo],
     *,
     task_max_wait_s: float = 600.0,
+    name_prefix: str = "",
 ) -> list[ToolSpec]:
     by_name: dict[str, McpToolInfo] = {t.name: t for t in catalog}
+    search_name = f"{name_prefix}SearchMcpTools"
+    call_name = f"{name_prefix}CallMcpTool"
 
     def _handle_search(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         query = str(args.get("query") or "").strip().lower()
@@ -188,35 +191,39 @@ def _build_deferred_mcp_tools(
                 lines.append(f" {name}: {desc}")
         if not lines:
             return ToolResult(
-                text=f"No MCP tools matched {query!r}. Call SearchMcpTools() with no query to list all {len(by_name)} tools."
+                text=f"No MCP tools matched {query!r}. Call {search_name}() with no query to list all {len(by_name)} tools."
             )
         return ToolResult(
             text=(
                 f'<mcp_tools count="{len(lines)}" total="{len(by_name)}">\n'
                 + "\n".join(lines)
-                + "\n! Call SearchMcpTools(name='<tool>') to inspect its inputSchema, then CallMcpTool(name, arguments).\n"
+                + f"\n! Call {search_name}(name='<tool>') to inspect its inputSchema, then {call_name}(name, arguments).\n"
                 "</mcp_tools>"
             )
         )
 
     def _handle_call(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         name = str(args.get("name") or "").strip()
-        if name not in by_name:
+        entry = by_name.get(name)
+        if entry is None:
             return ToolResult(
                 text=f"Unknown MCP tool {name!r}. Available tools: {', '.join(sorted(by_name))}.",
                 is_error=True,
             )
+        is_read_only = bool(entry.annotations and entry.annotations.get("readOnlyHint") is True)
         raw_args = args.get("arguments")
         call_args: dict[str, Any] = cast(dict[str, Any], raw_args) if isinstance(raw_args, dict) else {}
         try:
             res = client.call_tool(name, call_args, max_wait_s=task_max_wait_s)
         except McpError as e:
-            return ToolResult(text=f"Error calling MCP tool '{name}': {e}", is_error=True)
-        return _mcp_result_to_tool_result(ctx, res)
+            return ToolResult(text=f"Error calling MCP tool '{name}': {e}", is_error=True, read_only=is_read_only)
+        tool_res = _mcp_result_to_tool_result(ctx, res)
+        tool_res.read_only = is_read_only
+        return tool_res
 
     return [
         ToolSpec(
-            name="SearchMcpTools",
+            name=search_name,
             description=(
                 f"Discover tools hosted on the connected MCP server ({len(by_name)} available) without bloating context. "
                 "Pass query to filter, or name to inspect a tool's full inputSchema."
@@ -232,12 +239,12 @@ def _build_deferred_mcp_tools(
             read_only=True,
         ),
         ToolSpec(
-            name="CallMcpTool",
-            description="Invoke a tool discovered via SearchMcpTools by name with its JSON arguments.",
+            name=call_name,
+            description=f"Invoke a tool discovered via {search_name} by name with its JSON arguments.",
             parameters={
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "Exact MCP tool name from SearchMcpTools."},
+                    "name": {"type": "string", "description": f"Exact MCP tool name from {search_name}."},
                     "arguments": {"type": "object", "description": "Arguments matching the tool's inputSchema."},
                 },
                 "required": ["name"],
@@ -252,15 +259,16 @@ def make_deferred_mcp_tools(
     *,
     timeout: float = 60.0,
     task_max_wait_s: float = 600.0,
+    name_prefix: str = "",
     headers: dict[str, str] | None = None,
 ) -> list[ToolSpec]:
     """Progressive-disclosure MCP surface (`agent-design/tools.md` §195-222) for servers with many tools.
 
-    Exposes two constant-schema tools (`SearchMcpTools` and `CallMcpTool`) so remote tool schemas stay out of the
-    cached prompt prefix until the model asks for them."""
+    Exposes two constant-schema tools (`SearchMcpTools` and `CallMcpTool`, or prefixed equivalents) so remote tool
+    schemas stay out of the cached prompt prefix until the model asks for them."""
     client = McpHttpClient(server_url, timeout=timeout, headers=headers, client_name="strata-agent")
     catalog = client.list_tools()
-    return _build_deferred_mcp_tools(client, catalog, task_max_wait_s=task_max_wait_s)
+    return _build_deferred_mcp_tools(client, catalog, task_max_wait_s=task_max_wait_s, name_prefix=name_prefix)
 
 
 def load_mcp_tools_auto(
@@ -270,6 +278,7 @@ def load_mcp_tools_auto(
     timeout: float = 60.0,
     task_max_wait_s: float = 600.0,
     name_prefix: str = "",
+    deferred_prefix: str = "",
     headers: dict[str, str] | None = None,
 ) -> list[ToolSpec]:
     """Discover MCP tools in a single `tools/list` pass and auto-defer when `len(catalog) > defer_threshold`.
@@ -279,5 +288,7 @@ def load_mcp_tools_auto(
     client = McpHttpClient(server_url, timeout=timeout, headers=headers, client_name="strata-agent")
     catalog = client.list_tools()
     if catalog and len(catalog) > defer_threshold:
-        return _build_deferred_mcp_tools(client, catalog, task_max_wait_s=task_max_wait_s)
+        return _build_deferred_mcp_tools(
+            client, catalog, task_max_wait_s=task_max_wait_s, name_prefix=deferred_prefix or name_prefix
+        )
     return _build_eager_mcp_tools(client, catalog, task_max_wait_s=task_max_wait_s, name_prefix=name_prefix)

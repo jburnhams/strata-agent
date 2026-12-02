@@ -620,7 +620,8 @@ def _apply_response(
             streaks[tc.name] = 0
         if not res.is_error and tools.is_final_turn_bookkeeping(tc.name):
             bookkeeping_recorded = True
-        if res.is_error and tools.is_read_only(tc.name):
+        is_read = res.read_only if res.read_only is not None else tools.is_read_only(tc.name)
+        if res.is_error and is_read:
             unread.append({"tool": tc.name, "args": tc.arguments, "reason": res.text[:240]})
         all_images = [*res.image_refs, *res.pinned_image_refs]
         _emit(
