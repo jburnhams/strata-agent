@@ -271,6 +271,47 @@ def test_mcp_client_discovers_calls_images_sse_errors_and_worker_integration(db_
         assert summary.status == "done"
         assert summary.outcome is not None
         assert summary.outcome["summary"] == "Vectorised via remote MCP tool."
+
+        # Multiple MCP servers advertising the same tool names are deterministically namespaced without colliding.
+        multi_run = engine.create_run(
+            db_session,
+            engine.RunSpec(template_name="mcp_multi", initial_user_message="go", mcp_servers=[url, url]),
+        )
+        multi_group = worker.default_tools_for_run(multi_run, tmp_path)
+        multi_names = {s["function"]["name"] for s in multi_group.advertised_schemas()}
+        assert "vectorise_region" in multi_names
+        assert "mcp2_vectorise_region" in multi_names
+
+        # An unreachable MCP server fails only the affected run during worker.tick(); healthy queued runs proceed.
+        bad_run = engine.create_run(
+            db_session,
+            engine.RunSpec(
+                template_name="mcp_bad",
+                initial_user_message="fail discovery",
+                priority="high",
+                mcp_servers=["http://127.0.0.1:1/mcp"],
+            ),
+        )
+        good_run = engine.create_run(
+            db_session,
+            engine.RunSpec(template_name="mcp_good", initial_user_message="ok", priority="high", mcp_servers=[url]),
+        )
+        tick_llm = _FakeLlm(
+            [
+                llm.LlmResponse(
+                    tool_calls=[
+                        llm.LlmToolCall(id="g1", name="Complete", arguments={"status": "done", "summary": "healthy"})
+                    ]
+                )
+            ]
+        )
+        # Close earlier test runs cleanly so tick only sees bad_run and good_run.
+        engine.fail_run(db_session, run.id, "done with setup")
+        engine.fail_run(db_session, multi_run.id, "done with setup")
+        summaries = worker.tick(db_session, llm_client=tick_llm, artifact_root=tmp_path)
+        by_id = {s.id: s for s in summaries}
+        assert by_id[bad_run.id].status == "failed"
+        assert by_id[good_run.id].status == "done"
     finally:
         srv.shutdown()
         srv.server_close()
