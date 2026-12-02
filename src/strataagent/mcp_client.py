@@ -36,13 +36,7 @@ class McpHttpClient:
         self._session_id: str | None = None
         self._initialized = False
 
-    def _rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        req_id = self._next_id
-        self._next_id += 1
-        payload: dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "method": method}
-        if params is not None:
-            payload["params"] = params
-        raw = json.dumps(payload).encode("utf-8")
+    def _build_headers(self) -> dict[str, str]:
         hdrs = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -50,21 +44,51 @@ class McpHttpClient:
         }
         if self._session_id:
             hdrs["Mcp-Session-Id"] = self._session_id
-        req = urllib.request.Request(self.url, data=raw, headers=hdrs, method="POST")  # noqa: S310
+        return hdrs
+
+    def _notify(self, method: str, params: dict[str, Any] | None = None) -> None:
+        """Send a JSON-RPC 2.0 notification (no `id`; servers typically reply 202 Accepted with an empty body)."""
+        payload: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            payload["params"] = params
+        req = urllib.request.Request(  # noqa: S310
+            self.url, data=json.dumps(payload).encode("utf-8"), headers=self._build_headers(), method="POST"
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
+                sid = resp.headers.get("Mcp-Session-Id")
+                if sid:
+                    self._session_id = sid
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", errors="replace")[:400]
+            raise McpError(f"MCP HTTP {e.code} from {self.url} on {method}: {detail}") from e
+        except urllib.error.URLError as e:
+            raise McpError(f"MCP connection error to {self.url}: {e.reason}") from e
+
+    def _rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        req_id = self._next_id
+        self._next_id += 1
+        payload: dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "method": method}
+        if params is not None:
+            payload["params"] = params
+        raw = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(self.url, data=raw, headers=self._build_headers(), method="POST")  # noqa: S310
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
                 sid = resp.headers.get("Mcp-Session-Id")
                 if sid:
                     self._session_id = sid
                 ctype = (resp.headers.get("Content-Type") or "").lower()
-                body = resp.read().decode("utf-8")
+                if "text/event-stream" in ctype:
+                    data = _read_sse_response(resp, req_id)
+                else:
+                    data = _parse_json_response(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", errors="replace")[:400]
             raise McpError(f"MCP HTTP {e.code} from {self.url}: {detail}") from e
         except urllib.error.URLError as e:
             raise McpError(f"MCP connection error to {self.url}: {e.reason}") from e
 
-        data = _parse_rpc_body(body, ctype)
         if "error" in data and data["error"] is not None:
             err = data["error"]
             msg = str(cast(dict[str, Any], err).get("message", err)) if isinstance(err, dict) else str(err)
@@ -85,6 +109,8 @@ class McpHttpClient:
                 "clientInfo": {"name": "strata-agent", "version": "0.1.0"},
             },
         )
+        # MCP Streamable HTTP lifecycle requires `notifications/initialized` before normal requests (`tools/list`).
+        self._notify("notifications/initialized")
         self._initialized = True
 
     def list_tools(self) -> list[dict[str, Any]]:
@@ -111,25 +137,48 @@ class McpHttpClient:
         return self._rpc("tools/call", {"name": name, "arguments": arguments})
 
 
-def _parse_rpc_body(body: str, content_type: str) -> dict[str, Any]:
-    """Parse either a plain JSON response or an SSE `data: {...}` stream returned by Streamable HTTP MCP."""
-    if "text/event-stream" in content_type:
-        last_obj: dict[str, Any] | None = None
-        for line in body.splitlines():
-            if line.startswith("data:"):
-                chunk = line[5:].strip()
-                if not chunk or chunk == "[DONE]":
-                    continue
-                parsed = json.loads(chunk)
-                if isinstance(parsed, dict):
-                    last_obj = cast(dict[str, Any], parsed)
-        if last_obj is None:
-            raise McpError("MCP SSE response contained no JSON-RPC data event.")
-        return last_obj
+def _parse_json_response(body: str) -> dict[str, Any]:
     parsed = json.loads(body)
     if not isinstance(parsed, dict):
         raise McpError(f"MCP response was not a JSON object: {parsed!r}")
     return cast(dict[str, Any], parsed)
+
+
+def _read_sse_response(resp: Any, req_id: int) -> dict[str, Any]:
+    """Read SSE lines incrementally and return as soon as the JSON-RPC response for `req_id` arrives."""
+    data_lines: list[str] = []
+    last_obj: dict[str, Any] | None = None
+
+    def _flush() -> dict[str, Any] | None:
+        nonlocal last_obj
+        if not data_lines:
+            return None
+        chunk = "\n".join(data_lines).strip()
+        data_lines.clear()
+        if not chunk or chunk == "[DONE]":
+            return None
+        parsed = json.loads(chunk)
+        if isinstance(parsed, dict):
+            obj = cast(dict[str, Any], parsed)
+            last_obj = obj
+            if obj.get("id") == req_id and ("result" in obj or "error" in obj):
+                return obj
+        return None
+
+    for raw_line in resp:
+        line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+        if line == "":
+            matched = _flush()
+            if matched is not None:
+                return matched
+        elif line.startswith("data:"):
+            data_lines.append(line[5:].lstrip())
+    matched = _flush()
+    if matched is not None:
+        return matched
+    if last_obj is not None:
+        return last_obj
+    raise McpError("MCP SSE response contained no JSON-RPC data event.")
 
 
 def _mcp_result_to_tool_result(ctx: ToolContext, res: dict[str, Any]) -> ToolResult:
@@ -277,7 +326,7 @@ def make_deferred_mcp_tools(
         lines: list[str] = []
         for name in sorted(by_name):
             entry = by_name[name]
-            desc = _cap_description(str(entry.get("description") or ""), limit=160).splitlines()[0]
+            desc = (_cap_description(str(entry.get("description") or ""), limit=160).splitlines() or [""])[0]
             if not query or query in name.lower() or query in desc.lower():
                 lines.append(f" {name}: {desc}")
         if not lines:

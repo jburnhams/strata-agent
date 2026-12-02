@@ -29,6 +29,7 @@ class _FakeLlm(llm.LlmClient):
 
 def _start_mcp_server() -> tuple[http.server.ThreadingHTTPServer, str, list[dict[str, Any]]]:
     seen: list[dict[str, Any]] = []
+    initialized_notified = {"ok": False}
 
     class _Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
@@ -47,7 +48,17 @@ def _start_mcp_server() -> tuple[http.server.ThreadingHTTPServer, str, list[dict
                     {"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": mcp_client.MCP_PROTOCOL_VERSION}},
                     session_id="sess-42",
                 )
+            elif method == "notifications/initialized":
+                initialized_notified["ok"] = True
+                self.send_response(202)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
             elif method == "tools/list":
+                if not initialized_notified["ok"]:
+                    self._send_json(
+                        {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32002, "message": "not initialized"}}
+                    )
+                    return
                 if not params.get("cursor"):
                     self._send_json(
                         {
@@ -79,7 +90,7 @@ def _start_mcp_server() -> tuple[http.server.ThreadingHTTPServer, str, list[dict
                                 "tools": [
                                     {
                                         "name": "sse_echo",
-                                        "description": "Returns SSE response.",
+                                        "description": "",
                                         "inputSchema": {"type": "object", "properties": {}},
                                     }
                                 ]
@@ -90,6 +101,7 @@ def _start_mcp_server() -> tuple[http.server.ThreadingHTTPServer, str, list[dict
                 name = params.get("name")
                 args = params.get("arguments") or {}
                 if name == "sse_echo":
+                    note = json.dumps({"jsonrpc": "2.0", "method": "notifications/progress", "params": {"p": 1}})
                     payload = json.dumps(
                         {
                             "jsonrpc": "2.0",
@@ -97,12 +109,13 @@ def _start_mcp_server() -> tuple[http.server.ThreadingHTTPServer, str, list[dict
                             "result": {"content": [{"type": "text", "text": "from-sse"}], "isError": False},
                         }
                     )
-                    raw = f"event: message\ndata: {payload}\n\n".encode()
+                    raw = f"event: message\ndata: {note}\n\nevent: message\ndata: {payload}\n\n".encode()
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
                     self.send_header("Content-Length", str(len(raw)))
                     self.end_headers()
                     self.wfile.write(raw)
+                    self.wfile.flush()
                     return
 
                 mode = args.get("mode")
