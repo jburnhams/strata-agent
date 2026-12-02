@@ -9,22 +9,33 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from strataagent import engine, llm, settings
+from strataagent import engine, llm, mcp_client, settings
 from strataagent.builtins import keel_builtin_tools
 from strataagent.models import AgentRun
-from strataagent.tools import ToolGroup, make_complete_tool
+from strataagent.tools import ToolGroup, ToolSpec, make_complete_tool
 from strataagent.vectorise import agent_harness
+
+
+def _mcp_tools_for_spec(spec: engine.RunSpec) -> list[ToolSpec]:
+    remote: list[ToolSpec] = []
+    for url in spec.mcp_servers:
+        remote.extend(mcp_client.load_mcp_tools(url))
+    return remote
 
 
 def default_tools_for_run(
     run: AgentRun, artifact_root: Path | None = None, *, llm_client: llm.LlmClient | None = None
 ) -> ToolGroup:
-    """Tool group for a run: rebuilt from its workload context (vectorisation), else Keel built-ins (+ `Complete`)."""
+    """Tool group for a run: rebuilt from its workload context (vectorisation) + optional MCP servers, else Keel built-ins."""
     spec = engine.RunSpec.model_validate_json(run.spec_json)
+    extra = _mcp_tools_for_spec(spec)
     if spec.context.get("workload") == agent_harness.WORKLOAD:
-        return agent_harness.tools_for_vectorise_run(run, root=artifact_root, llm_client=llm_client)
-    if spec.criteria:
-        return ToolGroup([*keel_builtin_tools(), make_complete_tool(criteria=spec.criteria)])
+        base = agent_harness.tools_for_vectorise_run(run, root=artifact_root, llm_client=llm_client)
+        for remote_spec in extra:
+            base.add(remote_spec)
+        return base
+    if spec.criteria or extra:
+        return ToolGroup([*extra, *keel_builtin_tools(), make_complete_tool(criteria=spec.criteria)])
     return ToolGroup([])
 
 

@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-02
 
+**Keel Core Streamable HTTP MCP tool client (`mcp_client.py`) and compact-vectorisation research supplement**
+Asked for: keep `strata-agent` focused on Keel Core platform features by calling domain tools on external services over MCP rather than hosting model/domain tools inside `strata-agent`, and record the compact vectorisation models research supplement.
+
+- `src/strataagent/mcp_client.py` **new**: added stdlib-only Streamable HTTP JSON-RPC 2.0 MCP client (`McpHttpClient`, `load_mcp_tools`) supporting `initialize`, session IDs, paginated `tools/list`, JSON and SSE `tools/call` responses, base64 image blocks stored directly into `artifacts` as one-turn `image_refs`, and actionable tool-execution error mapping.
+- `src/strataagent/engine.py`, `src/strataagent/worker.py`: added `RunSpec.mcp_servers` and automatic remote MCP tool discovery/attachment in `worker.default_tools_for_run()`.
+- `docs/compact-vectorisation-models.md` **new**: saved the compact vectorisation models research supplement (`StarVector-1B`, `Deep Sketch Vectorization`, `SLD-Vectorization`, `SuperSVG`, `VectorArk`, `Underdraw`) with the `strata-models` + MCP architectural split.
+- `tests/unit/test_mcp_client.py` **new**: real local `ThreadingHTTPServer` MCP tests covering discovery, pagination, session IDs, image artifacts, SSE, error handling, and `worker.step_one` end-to-end execution.
+
 **`inspect_scene` `top_improvable_regions`, per-region IoU gaps, and region paging**
 Asked for: use findings from the live v8 hard trial on 4 real Punch & Judy wood engravings (up to 116 regions per figure) to remove agent blindness past the top-25 regions and surface highest-impact upgrades on Turn 1.
 
