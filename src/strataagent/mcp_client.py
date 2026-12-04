@@ -8,6 +8,7 @@ Long-running tools that declare `execution.taskSupport` (`optional` or `required
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from typing import Any, cast
 
@@ -25,17 +26,61 @@ from strataagent.tools import ToolContext, ToolResult, ToolSpec
 # `agent-design/tools.md` §230: MCP descriptions are untrusted external context; cap upfront descriptions at 4,096 chars.
 MAX_MCP_DESCRIPTION_CHARS = 4096
 
+# Tool snapshots (`agent-design` FEAT-TOOL-SNAPSHOTS): a run pins each MCP server's `tools/list` digest the first time it
+# attaches that server, and refuses to continue if a later attach sees a different catalog. The prefix is what
+# `engine.repin_run` recognises when it requeues a refused run, so keep the two in step.
+SNAPSHOT_REFUSAL_PREFIX = "MCP tool snapshot changed"
+
+
+class McpToolSnapshotChanged(McpError):
+    """A server's advertised tools differ from the digest pinned on the run; the run must not continue on new tools."""
+
+    def __init__(self, server_key: str, pinned: str, current: str) -> None:
+        super().__init__(
+            f"{SNAPSHOT_REFUSAL_PREFIX} for server {server_key}: pinned {pinned[:12]}, now {current[:12]}. "
+            "Check the server's tool list, then re-pin the run with `strata-agent repin <run_id>`."
+        )
+
+
+def server_key(server_url: str) -> str:
+    """Stable key for a server in run state. A hash, not the URL, because a URL can carry a token in its query."""
+    return hashlib.sha256(server_url.encode("utf-8")).hexdigest()[:16]
+
+
+def catalog_digest(catalog: list[McpToolInfo]) -> str:
+    """Digest of everything a model could see or act on from a `tools/list` result.
+
+    Sorted by name so a server that reorders its list does not look changed; the full description is hashed (not the
+    4,096-char wire form) so a change past the cap is still caught."""
+    canonical = [
+        {
+            "name": t.name,
+            "description": t.description,
+            "inputSchema": t.input_schema,
+            "taskSupport": t.task_support,
+            "annotations": t.annotations or {},
+        }
+        for t in sorted(catalog, key=lambda t: t.name)
+    ]
+    return hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
 __all__ = [
     "DEFAULT_MCP_DEFER_THRESHOLD",
     "MAX_MCP_DESCRIPTION_CHARS",
     "MCP_PROTOCOL_VERSION",
+    "SNAPSHOT_REFUSAL_PREFIX",
     "McpError",
     "McpHttpClient",
     "McpTask",
     "McpToolInfo",
+    "McpToolSnapshotChanged",
+    "catalog_digest",
+    "discover_mcp_tools_auto",
     "load_mcp_tools",
     "load_mcp_tools_auto",
     "make_deferred_mcp_tools",
+    "server_key",
 ]
 
 DEFAULT_MCP_DEFER_THRESHOLD = 8
@@ -271,6 +316,32 @@ def make_deferred_mcp_tools(
     return _build_deferred_mcp_tools(client, catalog, task_max_wait_s=task_max_wait_s, name_prefix=name_prefix)
 
 
+def discover_mcp_tools_auto(
+    server_url: str,
+    *,
+    defer_threshold: int = DEFAULT_MCP_DEFER_THRESHOLD,
+    timeout: float = 60.0,
+    task_max_wait_s: float = 600.0,
+    name_prefix: str = "",
+    deferred_prefix: str = "",
+    headers: dict[str, str] | None = None,
+) -> tuple[list[ToolSpec], str]:
+    """Like `load_mcp_tools_auto`, also returning `catalog_digest` of the same `tools/list` result.
+
+    The digest is taken from the catalog the tools were built from, so a snapshot can never pin a different list than
+    the one the model is given."""
+    client = McpHttpClient(server_url, timeout=timeout, headers=headers, client_name="strata-agent")
+    catalog = client.list_tools()
+    digest = catalog_digest(catalog)
+    if catalog and len(catalog) > defer_threshold:
+        specs = _build_deferred_mcp_tools(
+            client, catalog, task_max_wait_s=task_max_wait_s, name_prefix=deferred_prefix or name_prefix
+        )
+    else:
+        specs = _build_eager_mcp_tools(client, catalog, task_max_wait_s=task_max_wait_s, name_prefix=name_prefix)
+    return specs, digest
+
+
 def load_mcp_tools_auto(
     server_url: str,
     *,
@@ -285,10 +356,13 @@ def load_mcp_tools_auto(
 
     When `defer_threshold == 0` (or the server advertises more than `defer_threshold` tools), returns the compact
     `SearchMcpTools` + `CallMcpTool` progressive-disclosure pair instead of eager schemas."""
-    client = McpHttpClient(server_url, timeout=timeout, headers=headers, client_name="strata-agent")
-    catalog = client.list_tools()
-    if catalog and len(catalog) > defer_threshold:
-        return _build_deferred_mcp_tools(
-            client, catalog, task_max_wait_s=task_max_wait_s, name_prefix=deferred_prefix or name_prefix
-        )
-    return _build_eager_mcp_tools(client, catalog, task_max_wait_s=task_max_wait_s, name_prefix=name_prefix)
+    specs, _digest = discover_mcp_tools_auto(
+        server_url,
+        defer_threshold=defer_threshold,
+        timeout=timeout,
+        task_max_wait_s=task_max_wait_s,
+        name_prefix=name_prefix,
+        deferred_prefix=deferred_prefix,
+        headers=headers,
+    )
+    return specs

@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, llm
+from strataagent.mcp_client import SNAPSHOT_REFUSAL_PREFIX
 from strataagent.models import AgentRun, LearningCandidate, ProblemReport, RunEvent
 from strataagent.tools import ToolContext, ToolGroup, ToolResult
 
@@ -30,6 +31,8 @@ RunStatus = Literal[
     "queued", "running", "waiting_llm", "waiting_human", "done", "failed", "blocked", "budget_exhausted"
 ]
 TERMINAL_STATUSES: frozenset[str] = frozenset({"done", "failed", "blocked", "budget_exhausted"})
+# Run state key holding `{server_key: catalog digest}` pins (see `worker._attach_mcp_tools`).
+MCP_SNAPSHOTS_KEY = "mcp_tool_snapshots"
 # Longest tool answer copied into a `tool_result` event.
 TOOL_TEXT_EVENT_CHARS = 2000
 
@@ -912,6 +915,29 @@ def fail_run(s: Session, run_id: int, error: str) -> AgentRun:
         return run
     state: dict[str, Any] = json.loads(run.state_json)
     _finish_run(s, run, state, status="failed", outcome={"error": error}, reason=error)
+    run.state_json = json.dumps(state)
+    run.updated = datetime.datetime.now(datetime.UTC)
+    s.commit()
+    return run
+
+
+def repin_run(s: Session, run_id: int) -> AgentRun:
+    """Accept a run's changed MCP tool list: drop its pins and requeue it so the next worker pass pins the current list.
+
+    Only a run refused by a tool snapshot change qualifies. Every pin on the run is dropped, not just the changed
+    server's, so an unchanged server is simply re-pinned on the same pass. The run's messages are kept, so the model
+    continues the same conversation on the new tools."""
+    run = s.get(AgentRun, run_id)
+    if run is None:
+        raise KeyError(f"There is no run {run_id}.")
+    error = json.loads(run.outcome_json or "{}").get("error")
+    if run.status != "failed" or not str(error or "").startswith(SNAPSHOT_REFUSAL_PREFIX):
+        raise ValueError(f"Run {run_id} was not refused for a changed MCP tool list, so there is nothing to re-pin.")
+    state: dict[str, Any] = json.loads(run.state_json)
+    state.pop(MCP_SNAPSHOTS_KEY, None)
+    _emit(s, run, state, "tool_snapshot_repinned", {"previous_error": error})
+    run.status = "queued"
+    run.outcome_json = None
     run.state_json = json.dumps(state)
     run.updated = datetime.datetime.now(datetime.UTC)
     s.commit()

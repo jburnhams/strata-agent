@@ -3,8 +3,10 @@
 `tick()` performs one pass: resumes any `waiting_llm` runs whose `strata-models` batch jobs finished, then drives any
 `queued` runs (high-priority runs complete synchronously; normal/low runs submit to `strata-models` and park)."""
 
+import json
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,10 +18,16 @@ from strataagent.tools import ToolGroup, ToolOverride, make_complete_tool
 from strataagent.vectorise import agent_harness
 
 
-def _attach_mcp_tools(group: ToolGroup, spec: engine.RunSpec) -> None:
-    """Attach tools from `spec.mcp_servers`, auto-deferring large catalogs and namespacing colliding names."""
+def _attach_mcp_tools(group: ToolGroup, spec: engine.RunSpec, run: AgentRun) -> None:
+    """Attach tools from `spec.mcp_servers`, auto-deferring large catalogs and namespacing colliding names.
+
+    Tool snapshots: the first attach of a server pins its catalog digest in the run's state. Every later attach (a
+    resumed batch, a worker restart) must see the same digest, or the run is refused rather than continued on tools
+    the run never agreed to. Pins live in `run.state_json`, so `drive_run` persists them with the rest of the state."""
     if not spec.mcp_servers:
         return
+    state: dict[str, Any] = json.loads(run.state_json)
+    pins: dict[str, str] = dict(state.get(engine.MCP_SNAPSHOTS_KEY) or {})
     existing = {s["function"]["name"] for s in group.advertised_schemas()}
     for idx, url in enumerate(spec.mcp_servers, start=1):
         deferred_prefix = ""
@@ -29,9 +37,16 @@ def _attach_mcp_tools(group: ToolGroup, spec: engine.RunSpec) -> None:
             while f"{deferred_prefix}SearchMcpTools" in existing or f"{deferred_prefix}CallMcpTool" in existing:
                 deferred_prefix = f"mcp{idx}_{suffix}_"
                 suffix += 1
-        for remote_spec in mcp_client.load_mcp_tools_auto(
+        remote_specs, digest = mcp_client.discover_mcp_tools_auto(
             url, defer_threshold=spec.mcp_defer_threshold, deferred_prefix=deferred_prefix
-        ):
+        )
+        key = mcp_client.server_key(url)
+        pinned = pins.get(key)
+        if pinned is None:
+            pins[key] = digest
+        elif pinned != digest:
+            raise mcp_client.McpToolSnapshotChanged(key, pinned, digest)
+        for remote_spec in remote_specs:
             public = remote_spec.name
             if public in existing:
                 public = f"mcp{idx}_{remote_spec.name}"
@@ -43,6 +58,11 @@ def _attach_mcp_tools(group: ToolGroup, spec: engine.RunSpec) -> None:
             else:
                 group.add(remote_spec)
             existing.add(public)
+    # Written only once every server attached cleanly: a refusal part-way through must not leave a pin behind for a
+    # server whose run never continued.
+    if pins != dict(state.get(engine.MCP_SNAPSHOTS_KEY) or {}):
+        state[engine.MCP_SNAPSHOTS_KEY] = pins
+        run.state_json = json.dumps(state)
 
 
 def default_tools_for_run(
@@ -52,13 +72,23 @@ def default_tools_for_run(
     spec = engine.RunSpec.model_validate_json(run.spec_json)
     if spec.context.get("workload") == agent_harness.WORKLOAD:
         group = agent_harness.tools_for_vectorise_run(run, root=artifact_root, llm_client=llm_client)
-        _attach_mcp_tools(group, spec)
+        _attach_mcp_tools(group, spec, run)
         return group
     if spec.criteria or spec.mcp_servers:
         group = ToolGroup([*keel_builtin_tools(), make_complete_tool(criteria=spec.criteria)])
-        _attach_mcp_tools(group, spec)
+        _attach_mcp_tools(group, spec, run)
         return group
     return ToolGroup([])
+
+
+def _mcp_failure(e: mcp_client.McpError) -> str:
+    """The reason a run is failed with when its MCP tools cannot be attached.
+
+    A snapshot refusal already names itself (see `McpToolSnapshotChanged`), so it is not prefixed as a discovery
+    failure; `engine.repin_run` finds refusals by that prefix."""
+    if isinstance(e, mcp_client.McpToolSnapshotChanged):
+        return str(e)
+    return f"MCP tool discovery failed: {e}"
 
 
 def default_client() -> llm.StrataModelsClient:
@@ -105,7 +135,7 @@ def step_one(
     try:
         tools = _resolve_tools_for_run(tools_for_run, artifact_root, client)(row)
     except mcp_client.McpError as e:
-        return _finish(s, engine.fail_run(s, run_id, f"MCP tool discovery failed: {e}"), artifact_root)
+        return _finish(s, engine.fail_run(s, run_id, _mcp_failure(e)), artifact_root)
     updated = engine.drive_run(s, run_id, llm_client=client, tools=tools, artifact_root=artifact_root)
     return _finish(s, updated, artifact_root)
 
@@ -130,7 +160,7 @@ def tick(
         try:
             tools = resolver(row)
         except mcp_client.McpError as e:
-            touched.append(_finish(s, engine.fail_run(s, row.id, f"MCP tool discovery failed: {e}"), artifact_root))
+            touched.append(_finish(s, engine.fail_run(s, row.id, _mcp_failure(e)), artifact_root))
             continue
         updated = engine.drive_run(s, row.id, llm_client=client, tools=tools, artifact_root=artifact_root)
         touched.append(_finish(s, updated, artifact_root))

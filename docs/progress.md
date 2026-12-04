@@ -1,5 +1,12 @@
 # Progress log
 
+## 2026-12-04: Tool snapshots for MCP tool lists
+
+- Each run pins a digest of every MCP server's `tools/list` at its first attach (`worker._attach_mcp_tools`, `mcp_client.catalog_digest`). A later attach that sees a different digest fails the run with `MCP tool snapshot changed`, and the model is not called. The pin lives in the run's state, so it survives a restart and a parked batch.
+- To accept a changed list for a refused run, run `strata-agent repin <run_id>` (`engine.repin_run`). It drops the run's pins and requeues it with its messages, so the next pass pins the current list.
+- Why per run: a template-level pin would refuse every run after a legitimate server update with no record of which run agreed to what. Template and deployment pins are not built.
+- Source: agent-design FEAT-TOOL-SNAPSHOTS and the 2026-10-23 decision on tool snapshots.
+
 ## 2026-12-02: Keel Core MCP tool client (`mcp_client.py`) and compact-vectorisation research supplement
 
 - Added Keel Core's Streamable HTTP MCP tool client (`src/strataagent/mcp_client.py`, `RunSpec.mcp_servers`, wired into `worker.default_tools_for_run`) so `strata-agent` stays focused on platform features (engine, memory, feedback, artifacts, subagents) while agents call domain tools and specialist models hosted on external services (`strata-models`, etc.) over MCP.

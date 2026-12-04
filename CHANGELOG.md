@@ -2,6 +2,23 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-04
+
+**Tool snapshots: pin each MCP server's tool list per run, refuse a run whose list changes**
+Asked for: the first gap from `docs/agent-design-gaps.md` (agent-design FEAT-TOOL-SNAPSHOTS, decision 2026-10-23): a changed tool schema must not silently change what a run's model can do.
+
+- `src/strataagent/mcp_client.py`: **new** `catalog_digest()` (sha256 over name, full description, input schema, task support and annotations, sorted by name, so reordering is not a change and a change past the 4,096-char wire cap is caught), `server_key()` (hash of the URL, so a token in a query string is not stored), `McpToolSnapshotChanged` (an `McpError`) and `SNAPSHOT_REFUSAL_PREFIX`; `discover_mcp_tools_auto()` returns the tools and the digest of the same `tools/list` result; `load_mcp_tools_auto()` is unchanged for callers.
+- `src/strataagent/worker.py`: `_attach_mcp_tools()` pins each server's digest in the run's state on first attach and raises `McpToolSnapshotChanged` on any later attach that sees a different digest (a restart, a resumed batch). Pins are written only after every server attached, so a refusal leaves no pin behind. A refusal fails the run with its own message, not as a discovery failure.
+- `src/strataagent/engine.py`: `MCP_SNAPSHOTS_KEY` (the state key); **new** `repin_run()` drops a refused run's pins, requeues it with its messages kept, and records a `tool_snapshot_repinned` event. It refuses any run not failed for a snapshot change.
+- `src/strataagent/cli.py`: **new** `strata-agent repin <run_id>`.
+- `tests/unit/test_tool_snapshots.py`: **new**, against a real loopback MCP server whose list the test edits: digest stability, pin on first attach, refusal with the pin kept, the model never called for a refused run, re-pin then re-pin on the new list, and `repin` refusing other runs.
+- `tests/integration/test_cli.py`: `test_repin_only_accepts_a_run_refused_for_a_changed_tool_list`.
+- `docs/progress.md`, `AGENTS.md`: the pinning rule and the re-pin command.
+
+Decisions: pins are per run, not per template, because a template-level pin would refuse every run after a legitimate server update with no record of which run agreed to what. Re-pin accepts the current list for every server on that run, not only the one that changed; the run was refused, so the operator is accepting the run as a whole. Not done here: a template-level or deployment-level pin, and a way to pin before the first run.
+
+**Corrections:** none to earlier entries. The gap list's claim that FEAT-TOOL-SNAPSHOTS had "no digests of tool lists" holds for the code at `fb41124`.
+
 ## 2026-12-02
 
 **Auto-deferred MCP progressive disclosure (`RunSpec.mcp_defer_threshold`)**

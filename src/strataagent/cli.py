@@ -105,6 +105,17 @@ def cmd_trace(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_repin(args: argparse.Namespace) -> int:
+    try:
+        with db.session() as s:
+            run = engine.repin_run(s, args.run_id)
+            status = run.status
+    except (KeyError, ValueError) as e:
+        sys.exit(str(e))
+    print(f"  run #{args.run_id} re-pinned to the current MCP tool lists and queued ({status})")
+    return 0
+
+
 def cmd_templates(args: argparse.Namespace) -> int:
     with db.session() as s:
         items = store.list_templates(s)
@@ -298,6 +309,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     tr = sub.add_parser("trace", help="export a run's events as traces.jsonl")
     tr.add_argument("run_id", type=int)
     tr.set_defaults(fn=cmd_trace)
+
+    rp = sub.add_parser(
+        "repin",
+        help="accept a run's changed MCP tool list (a run refused by a tool snapshot change) and requeue it",
+    )
+    rp.add_argument("run_id", type=int)
+    rp.set_defaults(fn=cmd_repin)
 
     tp = sub.add_parser("templates", help="list saved templates")
     tp.add_argument("--json", action="store_true")
