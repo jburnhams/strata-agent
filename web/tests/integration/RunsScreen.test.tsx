@@ -36,6 +36,11 @@ describe('Runs and Run Detail', () => {
     // A failed tool step says so in words, beside the tool's name.
     expect(screen.getByText('apply_candidate')).toBeInTheDocument()
     expect(screen.getByText('error')).toBeInTheDocument()
+    // A cancelled input request is cancelled, not an error: a warning status, and the notice says what to check.
+    expect(screen.getAllByText('cancelled')).toHaveLength(2)
+    expect(screen.getByText(/confirm_publish asked for input, which no one answered/)).toBeInTheDocument()
+    // With no tool name recorded, the notice still names the step, as "tool".
+    expect(screen.getByText(/^tool asked for input, which no one answered/)).toBeInTheDocument()
     await waitFor(() => expect(mock.runs.find(r => r.id === 1)).toBeUndefined())
   })
 
