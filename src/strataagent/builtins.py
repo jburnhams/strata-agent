@@ -1,7 +1,7 @@
 """Keel Core built-in tools: artifact reading (`Read`, `Grep`), visual inspection (`InspectImage`), and structured
 agent-to-maintainer problem reporting (`ReportProblem`).
 
-Design references in `prompts/agent-design/`:
+Design references in agent-design (`spec/`, https://github.com/jburnhams/agent-design):
 - `artifacts.md` §2-§5.4: one `artifact://` address space, ranged selectors, non-spilling reads, self-describing stubs.
 - `vision.md` §3 & `artifacts.md` §5.6: `InspectImage` with pixel `region` crops and one-turn retention by default.
 - `memory.md` §6: `ReportProblem` ("report and continue", never fed back into model context, queued for human triage)."""

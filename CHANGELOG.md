@@ -19,6 +19,68 @@ Decisions: pins are per run, not per template, because a template-level pin woul
 
 **Corrections:** none to earlier entries. The gap list's claim that FEAT-TOOL-SNAPSHOTS had "no digests of tool lists" holds for the code at `fb41124`.
 
+**Gap list: what strata-agent does not yet implement from the agent design**
+
+Asked for: an exhaustive list of what is missing from the agent design, filed in this repo, since the design's status records looked ahead of the code.
+
+- `docs/agent-design-gaps.md` (**new**): the status of each of the 23 feature records, what each missing feature lacks, the decisions that depend on missing features, and the claims I did not verify. Source: agent-design `data/implementation/` at revision `44fac64` (2026-12-02), spot-checked against strata-agent `origin/main` on 2026-12-04.
+
+**The run detail shows a cancelled input request as cancelled, with the notice from strata-react**
+
+Asked for: a tool call that asked for input and got none should read as cancelled, not as a broken step, and say what to check before a rerun. strata-react 2.3.3 ships `InputRequestNotice` for this.
+
+- `web/package.json`: `strata-react` `^2.1.13` becomes `^2.3.3` (the release with `InputRequestNotice`).
+- `web/package-lock.json`: strata-react 2.3.3, and the packages it pulls in.
+- `web/src/screens/RunDetailScreen.tsx`: a `tool_result` with `input_cancelled` shows status `cancelled` in the warning tone, with `InputRequestNotice` (`outcome="cancelled"`) in its detail. A tool with no recorded name shows as "tool". Other failed steps keep `error`.
+- `web/src/mocks/fixtures.ts`: run 2 gains two cancelled `tool_result` events (one named, one not); `run_finished` moves to seq 6.
+- `web/tests/integration/RunsScreen.test.tsx`: asserts the cancelled status, the notice text for both events, and that the earlier error step still reads `error`.
+- `web/tests/visual/baselines/`: the four `run-detail--default--*` shots and the two `screens-runs--detail--*` shots are re-recorded for the two new rows. Only these changed; the other 98 shots matched.
+- `web/tests/visual/baselines/.strata-visual.json`: the record of the Chromium that wrote the baselines. These were written with Chromium 158.0.8127.88 (the Chromium on this machine), not the 159 recorded before. If CI's Chromium differs and a shot fails, re-run `test:visual:update` on CI's browser.
+
+Checks run: `npm run lint`, `npm run typecheck`, `npm run api-types:check`, `npm run test:coverage:gate` (branches 174/174, lines 316/316), `npx vp test run --project integration RunsScreen` (6 passed), `npm run test:visual` (98 of 104 matched before the update; the six run-detail shots were then re-recorded).
+
+**Strata-python moves to PyPI 0.5.1, so the git override goes**
+
+strata-python #133 (input-required handling, lenient MCP negotiation) and #134 (a worker race fix that broke the Windows CI leg) were released as 0.5.1, which is inside the `>=0.5.0,<0.6` range. The temporary `[tool.uv.sources]` pin to `ebb373c` is removed.
+
+- `pyproject.toml`: the `[tool.uv.sources]` block is removed.
+- `uv.lock`: `strata-python` `0.5.0` (git `ebb373c`) becomes `0.5.1` from PyPI.
+- `AGENTS.md`: the dependency note says the override is no longer needed.
+- `CHANGELOG.md`: the entry from the earlier pass that said the override stays until release is now closed out here.
+
+**A cancelled input request is recorded as cancelled, not as a plain failure**
+
+Asked for: the run detail should say what became of an MCP call that asked for input and was cancelled (the call may have done part of its work), so it can use `InputRequestNotice` from strata-react. This change is the backend half: the flag travels from the MCP result to the event. The notice itself follows once strata-react ships it.
+
+- `src/strataagent/tools.py`: `ToolResult.input_cancelled` (default `False`).
+- `src/strataagent/mcp_client.py`: a result that strata-python marks `inputCancelled` sets it, and stays an error.
+- `src/strataagent/engine.py`: the `tool_result` event payload carries `input_cancelled`.
+- `tests/unit/test_mcp_input_required.py`: asserts the flag on the cancelled result.
+- `tests/unit/test_engine.py`: new `test_a_cancelled_input_request_is_recorded_as_cancelled_not_as_a_plain_failure`.
+
+**MCP tools that ask for input are cancelled, not waited on or reissued (PR #24, strata-python #133)**
+
+Asked for: the elicitation rule from agent-design (`DEC-KEEL-ELICITATION`: an unattended run never waits on a person, and only a deployment responder may answer). The reusable part moved to strata-python.
+
+- `pyproject.toml`: `strata-python[db]` range is now `>=0.5.0,<0.6`, and a temporary `[tool.uv.sources]` pins strata-python to commit `ebb373c` (strata-python #133, not yet released). Remove the source once 0.5.x with input-required handling is on PyPI.
+- `uv.lock`: relocked to that source.
+- `tests/unit/test_mcp_input_required.py` **new**: a real local MCP server whose tool always asks for input; the tool result is an error whose text says the request was cancelled and the call may have done part of its work, and the server receives one `tools/call`.
+- `AGENTS.md`: the strata-python pin line was stale (it said `>=0.3.0,<0.4`, the pyproject was already on 0.4); now matches `pyproject.toml`.
+- `CHANGELOG.md`: this entry.
+
+Not yet done: a deployment responder for idempotent or read-only tools (the rest of `DEC-KEEL-RESPONDER-REISSUE`), and the run-state wiring for `waiting_human`.
+
+**Match strata-agent's conventions and links to agent-design**
+
+Asked for: bring strata-agent in line with [agent-design](https://github.com/jburnhams/agent-design), the Keel design's home since 2026-12-03, starting with structure and conventions, and list what still differs. Checked against agent-design's `AGENTS.md` (evidence, glossary, design-change rules) and `spec/keel/decisions.md` §14a.
+
+- `AGENTS.md`: **new** section "Design and vocabulary": the design lives in agent-design (`spec/keel/`, `data/implementation/` pinned in `design.yaml`); a Keel behaviour change gets a decision row there in the same pass; prose uses the heading words of the `agents` glossary, with its `lookup` and `audit` commands. Records the open conflict: agent-design's decision row says "completion checks", the glossary's heading word is `completion gate`, and this repo keeps `completion gate` until the taxonomy settles it.
+- `README.md`: names agent-design as the Keel design's home and adds it to the documentation table.
+- `docs/overview.md`: the design link pointed at `prompts/agent-design/keel/`, the research repository's old path; it now links `spec/keel/` in agent-design. **Correction:** the artifact store, turn engine, tool surface and pipelines were labelled "planned M2"; `docs/implementation-plan.md` has M2 done, so the labels are removed. Prose now says "sub-agents" and "model stages" (glossary words).
+- `src/strataagent/builtins.py`, `engine.py`, `mcp_client.py`, `llm.py`, `tests/unit/test_engine.py`: comments cited `agent-design/tools.md` or `prompts/agent-design/`; they now cite agent-design `spec/` (the design files moved byte-identical, so the section numbers are unchanged). Comments only, no behaviour change.
+
+Not changed here, listed for a later pass: Keel features whose status agent-design records as proposed or missing (budget ledger, feedback tools, unread reads, waiting-for-human gates, delegation and on-behalf-of, CEL expressions), and the `event ledger` wording, which the design's "No ledger" row would rename.
+
 ## 2026-12-02
 
 **Auto-deferred MCP progressive disclosure (`RunSpec.mcp_defer_threshold`)**
