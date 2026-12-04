@@ -14,7 +14,7 @@ Dates: the status records were checked at agent-design revision `44fac64` on 202
 |---|---|---|---|
 | FEAT-ARTIFACT-STORE | accepted | implemented | — |
 | FEAT-BATCH-PARKING | accepted | implemented | Only one batch-routed run is on record; no cost or latency comparison with synchronous runs. |
-| FEAT-BUDGET-LEDGER | proposed | implemented | One ledger over a run and its children, checked at the four admission points (#30). Not built: MCP `keel/charge` reporting and the transcript's budget note. |
+| FEAT-BUDGET-LEDGER | proposed | implemented | One ledger over a run and its children, checked at three admission points (#30): before a model request, before a tool starts (MCP handoffs included, since they are tools), and before a sub-agent spawns. Not built: MCP `keel/charge` reporting and the transcript's budget note. |
 | FEAT-CACHE-COLLAPSE | accepted | implemented | — |
 | FEAT-CONTEXT-OVERFLOW | accepted | implemented | Not shown to have run in a real trial. |
 | FEAT-DELEGATION-OBO | accepted | **not started** | No principal, delegation or token-exchange code. Single-owner by design today. |
@@ -52,7 +52,7 @@ These come from `spec/keel/decisions.md` §14a. Each row is a platform behaviour
 - **Responder-answered elicitation** (2026-11-11): a responder's answer is a reissued call, allowed only for idempotent or read-only tools. The reissue exists (strata-python). **Not checked:** whether strata-agent enforces the idempotent-only rule.
 - **MCP task handles** (2026-11-09): a task handle is followed, and losing track gives `outcome: unknown`, never a failure. **Not checked** against strata-agent.
 - **Sub-agent reports** (2026-10-26): a `Task` result is wrapped as `<subagent_report>` with the lowest trust. **Not checked** against strata-agent.
-- **Budget admission points** (2026-11-16): one ledger checked before each model request, tool start (MCP handoffs included, since they are tools) and sub-agent spawn. Built (#30). Turns are checked only at the model request, so a tool or spawn inside an admitted turn runs.
+- **Budget admission points** (2026-11-16): one ledger checked before each model request, tool start (MCP handoffs included, since they are tools) and sub-agent spawn. Built (#30). The turn cap is checked only at the model request, so it does not by itself block a tool or spawn inside an admitted turn. Token and spend limits still apply there and can refuse later tools or spawns.
 - **MCP events as a trigger source** (2026-11-23): needs triggers. Not started.
 - **Outbound text** (2026-11-23): a harness check that rewrites outbound text and tool arguments marked `outbound: true`. **Not checked** against strata-agent.
 - **Egress entries as capability grants** (2026-11-30): **Not checked.**
