@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, llm
-from strataagent.mcp_client import SNAPSHOT_REFUSAL_PREFIX
+from strataagent.mcp_client import SNAPSHOT_REFUSAL_PREFIX, McpToolSnapshotChanged
 from strataagent.models import AgentRun, LearningCandidate, ProblemReport, RunEvent
 from strataagent.tools import ToolContext, ToolGroup, ToolResult
 
@@ -958,6 +958,10 @@ def resume_waiting_runs(
     for run in waiting:
         try:
             tools = tools_for_run(run)
+        except McpToolSnapshotChanged as e:
+            # Same bare message as a queued run's refusal, so `repin_run` recognises it for both paths.
+            advanced.append(fail_run(s, run.id, str(e)))
+            continue
         except Exception as e:
             advanced.append(fail_run(s, run.id, f"Tool setup failed: {e}"))
             continue

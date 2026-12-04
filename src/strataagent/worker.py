@@ -46,7 +46,9 @@ def _attach_mcp_tools(group: ToolGroup, spec: engine.RunSpec, run: AgentRun) -> 
             pins[key] = digest
         elif pinned != digest:
             raise mcp_client.McpToolSnapshotChanged(key, pinned, digest)
-        for remote_spec in remote_specs:
+        # Allocate public names in name order, not catalog order: the digest ignores order, so a reordered catalog is
+        # accepted, and a collision (`Read` vs a built-in `Read`) must not then hand an existing name to another tool.
+        for remote_spec in sorted(remote_specs, key=lambda t: t.name):
             public = remote_spec.name
             if public in existing:
                 public = f"mcp{idx}_{remote_spec.name}"

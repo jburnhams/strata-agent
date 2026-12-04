@@ -14,6 +14,10 @@ Asked for: the first gap from `docs/agent-design-gaps.md` (agent-design FEAT-TOO
 - `tests/unit/test_tool_snapshots.py`: **new**, against a real loopback MCP server whose list the test edits: digest stability, pin on first attach, refusal with the pin kept, the model never called for a refused run, re-pin then re-pin on the new list, and `repin` refusing other runs.
 - `tests/integration/test_cli.py`: `test_repin_only_accepts_a_run_refused_for_a_changed_tool_list`.
 - `docs/progress.md`, `AGENTS.md`: the pinning rule and the re-pin command.
+- Review fixes (CodeRabbit on this PR, verified against the code before changing anything):
+  - `src/strataagent/worker.py`: public tool names are now allocated in name order, not catalog order. The digest ignores order, so a reversed catalog is accepted; without this, a collision with a built-in (`Read`) could hand an existing public name to a different remote tool. `test_public_names_do_not_depend_on_catalog_order` fails without the fix.
+  - `src/strataagent/engine.py`: `resume_waiting_runs` records a snapshot refusal with the bare `MCP tool snapshot changed` message, so a parked (`waiting_llm`) run can be re-pinned. Before, it was wrapped as `Tool setup failed:` and `repin` rejected it. Covered by `test_a_waiting_run_refused_for_a_changed_list_can_be_repinned`.
+  - Not changed: CodeRabbit's suggestion to build the catalog fixture on the shared `http_server` fixture. That fixture is a scripted-route server; the test needs a mutable JSON-RPC catalog, and `tests/unit/test_mcp_client.py` runs its own local server the same way.
 
 Decisions: pins are per run, not per template, because a template-level pin would refuse every run after a legitimate server update with no record of which run agreed to what. Re-pin accepts the current list for every server on that run, not only the one that changed; the run was refused, so the operator is accepting the run as a whole. Not done here: a template-level or deployment-level pin, and a way to pin before the first run.
 

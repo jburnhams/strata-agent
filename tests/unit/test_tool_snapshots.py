@@ -16,6 +16,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from strataagent import engine, llm, mcp_client, worker
+from strataagent.builtins import keel_builtin_tools
 from strataagent.models import AgentRun
 
 
@@ -175,3 +176,57 @@ def test_discovery_failure_keeps_the_discovery_message(db_session: Session):
     assert worker._mcp_failure(error) == "MCP tool discovery failed: connection refused"
     refused = mcp_client.McpToolSnapshotChanged("abc", "a" * 64, "b" * 64)
     assert worker._mcp_failure(refused).startswith(mcp_client.SNAPSHOT_REFUSAL_PREFIX)
+
+
+def _public_to_remote(group_schemas: list[dict[str, Any]]) -> dict[str, str]:
+    """Map each advertised public tool name to the remote tool it calls, via the description each test tool carries."""
+    return {f["function"]["name"]: f["function"]["description"] for f in group_schemas}
+
+
+def test_public_names_do_not_depend_on_catalog_order(db_session: Session, catalog_server, tmp_path: Path):
+    # A built-in name that a remote tool collides with, and a remote tool already called `mcp1_<name>`: the collisions
+    # force a rename, so the names given out depend on the order the names are allocated in.
+    url, catalog = catalog_server
+    builtin = sorted(spec.name for spec in keel_builtin_tools())[0]
+    a = _tool(builtin, "remote-a")
+    b = _tool(f"mcp1_{builtin}", "remote-b")
+
+    catalog[:] = [a, b]
+    first = engine.create_run(db_session, engine.RunSpec(initial_user_message="one", mcp_servers=[url]))
+    first_group = worker.default_tools_for_run(first, tmp_path)
+
+    catalog[:] = [b, a]  # the same tools, reversed: the digest ignores order, so this run is accepted too
+    second = engine.create_run(db_session, engine.RunSpec(initial_user_message="two", mcp_servers=[url]))
+    second_group = worker.default_tools_for_run(second, tmp_path)
+
+    first_map = _public_to_remote(first_group.advertised_schemas())
+    second_map = _public_to_remote(second_group.advertised_schemas())
+    assert first_map == second_map
+    assert {"remote-a", "remote-b"} <= set(first_map.values())
+
+
+def test_a_waiting_run_refused_for_a_changed_list_can_be_repinned(
+    db_session: Session, catalog_server, tmp_path: Path
+):
+    # The refusal reached a parked run through `resume_waiting_runs`, which used to wrap it as a generic tool-setup
+    # failure that `repin_run` would not recognise.
+    url, catalog = catalog_server
+    run = engine.create_run(db_session, engine.RunSpec(initial_user_message="go", mcp_servers=[url]))
+    worker.default_tools_for_run(run, tmp_path)  # pin the current list
+    run.status = "waiting_llm"
+    run.pending_llm_job_id = 7
+    db_session.commit()
+
+    catalog.append(_tool("new_tool"))
+    engine.resume_waiting_runs(
+        db_session,
+        llm_client=_FakeLlm(),
+        tools_for_run=lambda r: worker.default_tools_for_run(r, tmp_path),
+        artifact_root=tmp_path,
+    )
+    db_session.refresh(run)
+    assert run.status == "failed"
+    assert json.loads(run.outcome_json or "{}")["error"].startswith(mcp_client.SNAPSHOT_REFUSAL_PREFIX)
+
+    repinned = engine.repin_run(db_session, run.id)
+    assert repinned.status == "queued"
