@@ -132,6 +132,9 @@ def test_a_sub_agent_is_not_spawned_once_the_tree_is_spent(db_session: Session):
 
     assert result.is_error
     assert result.text.startswith("aborted: budget_exhausted (max_cost_usd (0.5) reached)")
+    # A direct call writes the same budget_stop event the engine loop writes, naming the spawn point.
+    stops = [e for e in _events(db_session, parent.id) if e.kind == "budget_stop"]
+    assert [json.loads(e.payload_json)["admission_point"] for e in stops] == ["sub_agent_spawn"]
     children_after = db_session.scalars(select(AgentRun.id).where(AgentRun.parent_run_id == parent.id)).all()
     assert sorted(children_after) == sorted(children_before)  # no child run was created
 

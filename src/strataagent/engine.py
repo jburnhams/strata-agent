@@ -446,6 +446,17 @@ def ledger_reason(s: Session, run: AgentRun, spec: RunSpec, *, count_turns: bool
     return _usage_reason(turns, tokens_in, cost, root_spec.budgets, count_turns=count_turns)
 
 
+def record_budget_stop(s: Session, run: AgentRun, reason: str, point: str) -> None:
+    """Record a refusal made outside the engine's loop, such as a direct `SpawnSubagent` call. The loop writes the same
+    `budget_stop` event through `_admit`. Here the state is read from the row, because no loop holds it: the event is
+    sequenced after the run's last event, so it cannot reuse a number the loop has already written."""
+    state: dict[str, Any] = json.loads(run.state_json)
+    last = s.scalar(select(func.max(RunEvent.seq)).where(RunEvent.run_id == run.id)) or 0
+    state["next_seq"] = max(int(state.get("next_seq", 0)), int(last))
+    _emit(s, run, state, "budget_stop", {"budget": reason, "admission_point": point})
+    run.state_json = json.dumps(state)
+
+
 def _admit(s: Session, run: AgentRun, state: dict[str, Any], spec: RunSpec, point: str) -> str | None:
     """Check the ledger at an admission point. A refusal is recorded as a `budget_stop` event naming the point.
 
