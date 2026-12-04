@@ -100,7 +100,7 @@ class CacheCollapse:
 
 
 class CacheTracker:
-    """Tracks the established prompt-cache prefix across turns (proposal 2 in prompts/agent-design)."""
+    """Tracks the established prompt-cache prefix across turns (proposal 2 in agent-design `spec/`)."""
 
     def __init__(self, *, min_drop_ratio: float = 0.05, min_missed_tokens: int = 2000) -> None:
         self.min_drop_ratio = min_drop_ratio

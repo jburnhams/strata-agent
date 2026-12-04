@@ -426,7 +426,7 @@ def test_final_turn_steer_keeps_advertised_tools_byte_identical(db_session: Sess
 
 
 def test_consecutive_tool_errors_monitor_injects_note_and_resets_on_success(db_session: Session, tmp_path: Path):
-    # Keel `agent-design/tools.md` §425: after `consecutive_error_note_threshold` (default 3) consecutive errors on
+    # Keel agent-design `spec/tools.md` §425: after `consecutive_error_note_threshold` (default 3) consecutive errors on
     # one tool, inject a `<system-reminder>` monitor note (no hard stop), count it in `RunDigest.monitor_notes`, and
     # reset the streak once a call succeeds.
     def flaky(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:

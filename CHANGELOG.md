@@ -2,6 +2,31 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-04
+
+**MCP tools that ask for input are cancelled, not waited on or reissued (PR #24, strata-python #133)**
+
+Asked for: the elicitation rule from agent-design (`DEC-KEEL-ELICITATION`: an unattended run never waits on a person, and only a deployment responder may answer). The reusable part moved to strata-python.
+
+- `pyproject.toml`: `strata-python[db]` range is now `>=0.5.0,<0.6`, and a temporary `[tool.uv.sources]` pins strata-python to commit `ebb373c` (strata-python #133, not yet released). Remove the source once 0.5.x with input-required handling is on PyPI.
+- `uv.lock`: relocked to that source.
+- `tests/unit/test_mcp_input_required.py` **new**: a real local MCP server whose tool always asks for input; the tool result is an error whose text says the request was cancelled and the call may have done part of its work, and the server receives one `tools/call`.
+- `AGENTS.md`: the strata-python pin line was stale (it said `>=0.3.0,<0.4`, the pyproject was already on 0.4); now matches `pyproject.toml`.
+- `CHANGELOG.md`: this entry.
+
+Not yet done: a deployment responder for idempotent or read-only tools (the rest of `DEC-KEEL-RESPONDER-REISSUE`), and the run-state wiring for `waiting_human`.
+
+**Match strata-agent's conventions and links to agent-design**
+
+Asked for: bring strata-agent in line with [agent-design](https://github.com/jburnhams/agent-design), the Keel design's home since 2026-12-03, starting with structure and conventions, and list what still differs. Checked against agent-design's `AGENTS.md` (evidence, glossary, design-change rules) and `spec/keel/decisions.md` §14a.
+
+- `AGENTS.md`: **new** section "Design and vocabulary": the design lives in agent-design (`spec/keel/`, `data/implementation/` pinned in `design.yaml`); a Keel behaviour change gets a decision row there in the same pass; prose uses the heading words of the `agents` glossary, with its `lookup` and `audit` commands. Records the open conflict: agent-design's decision row says "completion checks", the glossary's heading word is `completion gate`, and this repo keeps `completion gate` until the taxonomy settles it.
+- `README.md`: names agent-design as the Keel design's home and adds it to the documentation table.
+- `docs/overview.md`: the design link pointed at `prompts/agent-design/keel/`, the research repository's old path; it now links `spec/keel/` in agent-design. **Correction:** the artifact store, turn engine, tool surface and pipelines were labelled "planned M2"; `docs/implementation-plan.md` has M2 done, so the labels are removed. Prose now says "sub-agents" and "model stages" (glossary words).
+- `src/strataagent/builtins.py`, `engine.py`, `mcp_client.py`, `llm.py`, `tests/unit/test_engine.py`: comments cited `agent-design/tools.md` or `prompts/agent-design/`; they now cite agent-design `spec/` (the design files moved byte-identical, so the section numbers are unchanged). Comments only, no behaviour change.
+
+Not changed here, listed for a later pass: Keel features whose status agent-design records as proposed or missing (budget ledger, feedback tools, unread reads, waiting-for-human gates, delegation and on-behalf-of, CEL expressions), and the `event ledger` wording, which the design's "No ledger" row would rename.
+
 ## 2026-12-02
 
 **Auto-deferred MCP progressive disclosure (`RunSpec.mcp_defer_threshold`)**

@@ -15,7 +15,7 @@ dependencies = [
     # It brings FastAPI, uvicorn and pydantic at the versions it was tested with; [db] adds SQLAlchemy, Alembic and psycopg.
     # While 0.x a minor release may break, so cap below the next minor; dependabot moves the lock inside the range.
     "resvg-py>=0.5.0",
-    "strata-python[db]>=0.4.0,<0.5",
+    "strata-python[db]>=0.5.0,<0.6",
     "tzdata; sys_platform == 'win32'",   # IANA timezone database, needed on Windows for zoneinfo
     "vtracer>=0.6.15",
 ]
@@ -76,6 +76,11 @@ ignore = ["E501"]        # the formatter wraps code; long comments and docstring
 include = ["src"]
 pythonVersion = "3.11"
 typeCheckingMode = "strict"
+
+[tool.uv.sources]
+# Temporary: input-required handling (cancel by default) is in strata-python PR #133, not yet on PyPI.
+# Restore the PyPI range once it is released.
+strata-python = { git = "https://github.com/jburnhams/strata-python", rev = "ebb373c4be77295d299a570bd22a24480b926abc" }
 
 [tool.strata-db]
 file = "src/strataagent/strata-db.toml"

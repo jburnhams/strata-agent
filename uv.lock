@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.12'",
@@ -1420,7 +1420,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.4.6" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "resvg-py", specifier = ">=0.5.0" },
-    { name = "strata-python", extras = ["db"], specifier = ">=0.4.0,<0.5" },
+    { name = "strata-python", extras = ["db"], git = "https://github.com/jburnhams/strata-python?rev=ebb373c4be77295d299a570bd22a24480b926abc" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "vtracer", specifier = ">=0.6.15" },
 ]
@@ -1429,23 +1429,19 @@ requires-dist = [
 dev = [
     { name = "diff-cover", specifier = ">=9" },
     { name = "hypothesis", specifier = ">=6" },
-    { name = "strata-python", extras = ["dev"] },
+    { name = "strata-python", extras = ["dev"], git = "https://github.com/jburnhams/strata-python?rev=ebb373c4be77295d299a570bd22a24480b926abc" },
 ]
 
 [[package]]
 name = "strata-python"
-version = "0.4.0"
-source = { registry = "https://pypi.org/simple" }
+version = "0.5.0"
+source = { git = "https://github.com/jburnhams/strata-python?rev=ebb373c4be77295d299a570bd22a24480b926abc#ebb373c4be77295d299a570bd22a24480b926abc" }
 dependencies = [
     { name = "fastapi" },
     { name = "pydantic" },
     { name = "pytest" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "uvicorn" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/05/ad/0c373f9912eb4ea474e184cd767d1e1db0c508ef0643fd01ba8961c1d05d/strata_python-0.4.0.tar.gz", hash = "sha256:e4b29bc56191cc93c75bbba228f928437a5faa78bd021c30dbefbaa2d233c6c3", size = 398099, upload-time = "2026-12-02T21:34:40.592Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/75/00/6b3679a0d1dc433d92d81a939bafc2da8f3b2ad287711da4d54bd56ad3cf/strata_python-0.4.0-py3-none-any.whl", hash = "sha256:7a5303ca8074f59b726d4d2b61765a1ad768b06bb47941cb31c535b8ab4b370c", size = 275325, upload-time = "2026-12-02T21:34:38.546Z" },
 ]
 
 [package.optional-dependencies]
