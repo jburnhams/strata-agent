@@ -42,3 +42,13 @@ def test_the_command_line_runs_as_a_real_process(cli_subprocess: Cli):
     assert "strata-agent 0.1.0" in cli_subprocess("doctor").stdout
     assert "queued run #1" in cli_subprocess("run", "Subprocess run").stdout
     assert "#1" in cli_subprocess("runs").stdout
+
+
+def test_repin_only_accepts_a_run_refused_for_a_changed_tool_list(cli: Cli):
+    cli("run", "Plain task")
+    refused = cli("repin", "1", check=False)
+    assert refused.code != 0
+    assert "nothing to re-pin" in refused.stderr
+    missing = cli("repin", "99", check=False)
+    assert missing.code != 0
+    assert "There is no run 99." in missing.stderr
