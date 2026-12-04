@@ -177,8 +177,12 @@ def test_mcp_client_discovers_calls_images_sse_errors_and_worker_integration(db_
         assert specs[0].read_only is True
         assert specs[1].read_only is False
 
-        # Session ID from `initialize` is propagated to subsequent requests.
-        assert seen[1]["headers"].get("Mcp-Session-Id") == "sess-42"
+        # The client asks `server/discover` first; this fake server does not speak it, so it falls back to
+        # `initialize`. Find the request after `initialize` by its method, not by index, so an added discover does not
+        # move the check onto the wrong request.
+        assert seen[0]["body"]["method"] == "server/discover"
+        init_at = next(i for i, r in enumerate(seen) if r["body"].get("method") == "initialize")
+        assert seen[init_at + 1]["headers"].get("Mcp-Session-Id") == "sess-42"
 
         group = ToolGroup(specs)
         run = engine.create_run(db_session, engine.RunSpec(initial_user_message="test mcp"))

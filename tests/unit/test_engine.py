@@ -488,3 +488,31 @@ def test_consecutive_tool_errors_monitor_injects_note_and_resets_on_success(db_s
     ]
     assert engine._stub_trailing_tool_batch(db_session, run.id, msgs, floor=100, artifact_root=tmp_path) == 1
     assert msgs[1]["content"].startswith("<artifact ")
+
+
+def test_a_cancelled_input_request_is_recorded_as_cancelled_not_as_a_plain_failure(db_session: Session, tmp_path: Path):
+    # The run detail draws a cancelled request as its own notice (what to check), so the event must say it was cancelled.
+    def ask(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        return ToolResult(
+            text="The MCP server asked for input and no one answered.", is_error=True, input_cancelled=True
+        )
+
+    tools = ToolGroup(
+        [
+            ToolSpec(name="ask", description="Ask", parameters={"type": "object", "properties": {}}, handler=ask),
+            make_complete_tool(),
+        ]
+    )
+    done = {"status": "done", "summary": "ok"}
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="a", name="ask", arguments={})]),
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="b", name="Complete", arguments=done)]),
+        ]
+    )
+    run = engine.create_run(db_session, engine.RunSpec(priority="high", initial_user_message="go"))
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    results = [e.payload for e in engine.list_events(db_session, run.id) if e.kind == "tool_result"]
+    assert results[0]["name"] == "ask"
+    assert results[0]["is_error"] is True
+    assert results[0]["input_cancelled"] is True

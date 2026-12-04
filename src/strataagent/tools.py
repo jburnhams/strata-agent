@@ -53,6 +53,9 @@ class ToolResult:
     image_refs: list[str] = field(default_factory=_empty_strs)
     pinned_image_refs: list[str] = field(default_factory=_empty_strs)
     is_error: bool = False
+    # An MCP tool asked for input that no one gave, so strata-python cancelled the call (see `mcp_client`). The
+    # run detail shows this as a cancelled request, not a plain failure, because the call may have done part of its work.
+    input_cancelled: bool = False
     truncated: bool = False
     ending_status: str | None = None
     ending_payload: dict[str, Any] | None = None

@@ -633,6 +633,7 @@ def _apply_response(
                 "id": tc.id,
                 "name": tc.name,
                 "is_error": res.is_error,
+                "input_cancelled": res.input_cancelled,
                 "truncated": res.truncated,
                 "normalisations": res.normalisations,
                 "artifacts": [a.sha256 for a in res.artifacts],
