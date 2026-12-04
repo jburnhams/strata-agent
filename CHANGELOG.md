@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-04
 
+**Gap list: what strata-agent does not yet implement from the agent design**
+
+Asked for: an exhaustive list of what is missing from the agent design, filed in this repo, since the design's status records looked ahead of the code.
+
+- `docs/agent-design-gaps.md` (**new**): the status of each of the 23 feature records, what each missing feature lacks, the decisions that depend on missing features, and the claims I did not verify. Source: agent-design `data/implementation/` at revision `44fac64` (2026-12-02), spot-checked against strata-agent `origin/main` on 2026-12-04.
+
 **The run detail shows a cancelled input request as cancelled, with the notice from strata-react**
 
 Asked for: a tool call that asked for input and got none should read as cancelled, not as a broken step, and say what to check before a rerun. strata-react 2.3.3 ships `InputRequestNotice` for this.
