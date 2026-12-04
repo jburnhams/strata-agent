@@ -2,6 +2,19 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-04
+
+**Match strata-agent's conventions and links to agent-design**
+
+Asked for: bring strata-agent in line with [agent-design](https://github.com/jburnhams/agent-design), the Keel design's home since 2026-12-03, starting with structure and conventions, and list what still differs. Checked against agent-design's `AGENTS.md` (evidence, glossary, design-change rules) and `spec/keel/decisions.md` §14a.
+
+- `AGENTS.md`: **new** section "Design and vocabulary": the design lives in agent-design (`spec/keel/`, `data/implementation/` pinned in `design.yaml`); a Keel behaviour change gets a decision row there in the same pass; prose uses the heading words of the `agents` glossary, with its `lookup` and `audit` commands. Records the open conflict: agent-design's decision row says "completion checks", the glossary's heading word is `completion gate`, and this repo keeps `completion gate` until the taxonomy settles it.
+- `README.md`: names agent-design as the Keel design's home and adds it to the documentation table.
+- `docs/overview.md`: the design link pointed at `prompts/agent-design/keel/`, the research repository's old path; it now links `spec/keel/` in agent-design. **Correction:** the artifact store, turn engine, tool surface and pipelines were labelled "planned M2"; `docs/implementation-plan.md` has M2 done, so the labels are removed. Prose now says "sub-agents" and "model stages" (glossary words).
+- `src/strataagent/builtins.py`, `engine.py`, `mcp_client.py`, `llm.py`, `tests/unit/test_engine.py`: comments cited `agent-design/tools.md` or `prompts/agent-design/`; they now cite agent-design `spec/` (the design files moved byte-identical, so the section numbers are unchanged). Comments only, no behaviour change.
+
+Not changed here, listed for a later pass: Keel features whose status agent-design records as proposed or missing (budget ledger, feedback tools, unread reads, waiting-for-human gates, delegation and on-behalf-of, CEL expressions), and the `event ledger` wording, which the design's "No ledger" row would rename.
+
 ## 2026-12-02
 
 **Auto-deferred MCP progressive disclosure (`RunSpec.mcp_defer_threshold`)**

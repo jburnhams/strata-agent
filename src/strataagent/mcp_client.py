@@ -22,7 +22,7 @@ from strata_python.mcp import (
 from strataagent import artifacts
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
-# `agent-design/tools.md` §230: MCP descriptions are untrusted external context; cap upfront descriptions at 4,096 chars.
+# agent-design `spec/tools.md` §230: MCP descriptions are untrusted external context; cap upfront descriptions at 4,096 chars.
 MAX_MCP_DESCRIPTION_CHARS = 4096
 
 __all__ = [
@@ -44,7 +44,7 @@ DEFAULT_MCP_DEFER_THRESHOLD = 8
 def _mcp_result_to_tool_result(ctx: ToolContext, res: dict[str, Any]) -> ToolResult:
     """Convert an MCP `tools/call` result (`content` blocks + `isError`) into a Keel `ToolResult`.
 
-    Follows `agent-design/tools.md` §262-290, `artifacts.md` §8, and `formats.md` §8g:
+    Follows agent-design `spec/tools.md` §262-290, `spec/artifacts.md` §8, and `spec/formats.md` §8g:
     - Prefer `content` text blocks; only fall back to `structuredContent` if `content` produced no text.
     - Store `image` blocks in `artifacts` and emit a self-describing `<artifact>` stub + one-turn `image_refs`.
     - Render `resource_link` blocks as `<artifact>` URI stubs rather than raw JSON envelopes."""
@@ -262,7 +262,7 @@ def make_deferred_mcp_tools(
     name_prefix: str = "",
     headers: dict[str, str] | None = None,
 ) -> list[ToolSpec]:
-    """Progressive-disclosure MCP surface (`agent-design/tools.md` §195-222) for servers with many tools.
+    """Progressive-disclosure MCP surface (agent-design `spec/tools.md` §195-222) for servers with many tools.
 
     Exposes two constant-schema tools (`SearchMcpTools` and `CallMcpTool`, or prefixed equivalents) so remote tool
     schemas stay out of the cached prompt prefix until the model asks for them."""

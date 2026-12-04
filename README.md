@@ -1,6 +1,6 @@
 # strata-agent
 
-A local-first agent platform implementing **Keel Core** on top of [strata-models](https://github.com/jburnhams/strata-models).
+A local-first agent platform implementing **Keel Core** on top of [strata-models](https://github.com/jburnhams/strata-models). The Keel design (what it must do, its decisions, evaluations and implementation status) lives in [agent-design](https://github.com/jburnhams/agent-design); this repo is the implementation.
 
 `strata-models` owns GPU VRAM, cloud API keys, spend budgets, routing, and the Claude Message Batches API. `strata-agent` sits one layer above it: versioned templates and pipelines, a resumable turn engine (streaming for `high`-priority interactive runs, parked wave-batching for `normal`/`low` runs), content-addressed artifacts, structural tool/completion guards, and a React UI built on [strata-react](https://github.com/jburnhams/strata-react).
 
@@ -22,6 +22,7 @@ For hot-reload frontend development, run `./strata-agent serve` in one terminal 
 
 | Document | What it is |
 |---|---|
+| [agent-design](https://github.com/jburnhams/agent-design) | The Keel design: requirements, decisions with rejected alternatives, evaluations, and which features exist in this repo. |
 | [docs/overview.md](docs/overview.md) | The design brief: Keel Core architecture, `strata-models` seam, layout. |
 | [docs/implementation-plan.md](docs/implementation-plan.md) | Milestones (M0–M3) and what to build next, in order. |
 | [agentic-vectorisation-research-spec.md](agentic-vectorisation-research-spec.md) | First workload research review and experimental specification. |

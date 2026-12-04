@@ -41,7 +41,7 @@ class RunBudgets(ApiModel):
     max_tokens_in: int = 500_000
     max_cost_usd: float = 5.0
     overflow_stub_floor: int = 200
-    # Keel `agent-design/tools.md` §425: inject a `<system-reminder>` note after N consecutive errors on one tool.
+    # Keel agent-design `spec/tools.md` §425: inject a `<system-reminder>` note after N consecutive errors on one tool.
     consecutive_error_note_threshold: int = 3
 
 
@@ -66,7 +66,7 @@ class RunSpec(ApiModel):
     context: dict[str, Any] = Field(default_factory=dict)
     # External Streamable HTTP MCP server URLs whose tools are discovered and attached to this run's ToolGroup.
     mcp_servers: list[str] = Field(default_factory=list)
-    # Progressive-disclosure threshold (`agent-design/tools.md` §195-222): when an MCP server advertises more than
+    # Progressive-disclosure threshold (agent-design `spec/tools.md` §195-222): when an MCP server advertises more than
     # this many tools (or `0` to always defer), expose `SearchMcpTools` + `CallMcpTool` instead of eager schemas.
     mcp_defer_threshold: int = Field(default=8, ge=0)
 
