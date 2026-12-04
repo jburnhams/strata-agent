@@ -4,7 +4,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-04
 
-**MCP tools that ask for input are cancelled, not waited on or reissued (PR #25, strata-python #133)**
+**MCP tools that ask for input are cancelled, not waited on or reissued (PR #24, strata-python #133)**
 
 Asked for: the elicitation rule from agent-design (`DEC-KEEL-ELICITATION`: an unattended run never waits on a person, and only a deployment responder may answer). The reusable part moved to strata-python.
 
