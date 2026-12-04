@@ -380,14 +380,92 @@ def _materialise_messages(
     return out
 
 
-def _budget_reason(run: AgentRun, budgets: RunBudgets) -> str | None:
-    if run.turns >= budgets.max_turns:
+def _usage_reason(
+    turns: int, tokens_in: int, cost_usd: float, budgets: RunBudgets, *, count_turns: bool = True
+) -> str | None:
+    # Turns are checked only before a model request (`count_turns`): a turn already admitted may finish its tool calls
+    # and spawns, or a turn cap would cancel work the model was allowed to schedule in the same turn.
+    if count_turns and turns >= budgets.max_turns:
         return f"max_turns ({budgets.max_turns}) reached"
-    if run.tokens_in >= budgets.max_tokens_in:
+    if tokens_in >= budgets.max_tokens_in:
         return f"max_tokens_in ({budgets.max_tokens_in}) reached"
-    if run.cost_usd >= budgets.max_cost_usd:
+    if cost_usd >= budgets.max_cost_usd:
         return f"max_cost_usd ({budgets.max_cost_usd}) reached"
     return None
+
+
+def _budget_reason(run: AgentRun, budgets: RunBudgets, *, count_turns: bool = True) -> str | None:
+    """The run's own totals against `budgets` (a child's copy is capped by its parent; see `ledger_reason`)."""
+    return _usage_reason(run.turns, run.tokens_in, run.cost_usd, budgets, count_turns=count_turns)
+
+
+def _run_root(s: Session, run: AgentRun) -> AgentRun:
+    """The top of `run`'s tree: the run no parent is above (the run itself when it has no parent)."""
+    cur = run
+    seen: set[int] = set()
+    while cur.parent_run_id is not None and cur.id not in seen:
+        seen.add(cur.id)
+        parent = s.get(AgentRun, cur.parent_run_id)
+        if parent is None:  # pragma: no cover - a dangling parent is refused by the foreign key
+            break
+        cur = parent
+    return cur
+
+
+def _tree_usage(s: Session, root: AgentRun) -> tuple[int, int, float]:
+    """Turns, input tokens and USD of `root` and every run below it, walked breadth-first."""
+    turns = 0
+    tokens_in = 0
+    cost = 0.0
+    frontier = [root.id]
+    while frontier:
+        # Column selects, not entities: a loaded entity can be a stale identity-map copy of a row another run just
+        # changed. The running sum is rounded so float addition does not drift across a deep tree.
+        for row_turns, row_tokens, row_cost in s.execute(
+            select(AgentRun.turns, AgentRun.tokens_in, AgentRun.cost_usd).where(AgentRun.id.in_(frontier))
+        ).all():
+            turns += row_turns
+            tokens_in += row_tokens
+            cost = round(cost + row_cost, 6)
+        frontier = list(s.scalars(select(AgentRun.id).where(AgentRun.parent_run_id.in_(frontier))).all())
+    return turns, tokens_in, cost
+
+
+def ledger_reason(s: Session, run: AgentRun, spec: RunSpec, *, count_turns: bool = True) -> str | None:
+    """The hard-budget check every admission point uses (`run-spec.md` §3, budget admission points).
+
+    Two checks, both must pass. The run's own totals against its own `spec.budgets` (a sub-agent's turn cap lives
+    here). And the whole tree's totals against the root's budgets, so a sub-agent's spend counts against the run that
+    started it. Every run in a tree is charged to the one shared ledger, not to a per-run copy."""
+    own = _budget_reason(run, spec.budgets, count_turns=count_turns)
+    if own is not None:
+        return own
+    root = _run_root(s, run)
+    root_spec = RunSpec.model_validate_json(root.spec_json)
+    turns, tokens_in, cost = _tree_usage(s, root)
+    return _usage_reason(turns, tokens_in, cost, root_spec.budgets, count_turns=count_turns)
+
+
+def record_budget_stop(s: Session, run: AgentRun, reason: str, point: str) -> None:
+    """Record a refusal made outside the engine's loop, such as a direct `SpawnSubagent` call. The loop writes the same
+    `budget_stop` event through `_admit`. Here the state is read from the row, because no loop holds it: the event is
+    sequenced after the run's last event, so it cannot reuse a number the loop has already written."""
+    state: dict[str, Any] = json.loads(run.state_json)
+    last = s.scalar(select(func.max(RunEvent.seq)).where(RunEvent.run_id == run.id)) or 0
+    state["next_seq"] = max(int(state.get("next_seq", 0)), int(last))
+    _emit(s, run, state, "budget_stop", {"budget": reason, "admission_point": point})
+    run.state_json = json.dumps(state)
+
+
+def _admit(s: Session, run: AgentRun, state: dict[str, Any], spec: RunSpec, point: str) -> str | None:
+    """Check the ledger at an admission point. A refusal is recorded as a `budget_stop` event naming the point.
+
+    Only `model_request` checks turns; the other points check tokens and spend, so a tool or spawn scheduled inside an
+    admitted turn is not cancelled by the turn that admitted it."""
+    reason = ledger_reason(s, run, spec, count_turns=point == "model_request")
+    if reason is not None:
+        _emit(s, run, state, "budget_stop", {"budget": reason, "admission_point": point})
+    return reason
 
 
 def create_run(
@@ -608,13 +686,27 @@ def _apply_response(
                 is_error=True,
             )
         else:
-            res = tools.execute(
-                ctx,
-                tc.name,
-                tc.arguments,
-                endings_only=endings_only,
-                allow_final_turn_bookkeeping=allow_bookkeeping,
-            )
+            # Admission at tool start: a call scheduled after the budget ran out does not run. Ending tools are
+            # admitted regardless: they are how a budget-stopped run finishes, and they spend nothing. In the final
+            # steer turn the call is refused by `endings_only` below, which says why to the model, so admission
+            # does not replace that message.
+            admit_tool = not endings_only and tc.name not in tools.ending_names()
+            # A sub-agent spawn is its own admission point, so its refusal event names it; other tools are "tool_start".
+            point = tools.admission_point(tc.name) or "tool_start"
+            refused = _admit(s, run, state, spec, point) if admit_tool else None
+            if refused is not None:
+                res = ToolResult(
+                    text=f"aborted: budget_exhausted ({refused}). {tc.name} did not run.",
+                    is_error=True,
+                )
+            else:
+                res = tools.execute(
+                    ctx,
+                    tc.name,
+                    tc.arguments,
+                    endings_only=endings_only,
+                    allow_final_turn_bookkeeping=allow_bookkeeping,
+                )
         if res.is_error:
             streaks[tc.name] = int(streaks.get(tc.name, 0)) + 1
             if note_threshold > 0 and streaks[tc.name] == note_threshold:
@@ -797,7 +889,7 @@ def step_run(
     run.status = "running"
     _patch_dangling_tool_calls(state["messages"])
 
-    exhausted = _budget_reason(run, spec.budgets)
+    exhausted = _admit(s, run, state, spec, "model_request")
     if exhausted is not None:
         if state.get("final_turn_awaiting_ending") and tools.ending_names():
             state["final_turn_awaiting_ending"] = False

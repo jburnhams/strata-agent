@@ -80,6 +80,9 @@ class ToolSpec:
     read_only: bool = False
     no_spill: bool = False
     allow_on_final_turn: bool = False
+    # Budget admission point this tool is checked at, when it is not an ordinary tool start (`sub_agent_spawn` for
+    # SpawnSubagent). The engine records a refusal under this name, so the event says which point refused.
+    admission: str | None = None
 
 
 @dataclass
@@ -167,6 +170,11 @@ class ToolGroup:
     def finish_only_names(self) -> set[str]:
         """Names of granted tools that can only end a run (`use` = `finish`, such as `Complete`)."""
         return {name for name, (spec, _ov) in self._by_public_name.items() if spec.use == "finish"}
+
+    def admission_point(self, public_name: str) -> str | None:
+        """The budget admission point a granted tool declares (`ToolSpec.admission`), or None for a tool start."""
+        entry = self._by_public_name.get(public_name)
+        return entry[0].admission if entry is not None else None
 
     def is_read_only(self, public_name: str) -> bool:
         """Whether `public_name` is a granted read-only tool (used for Keel §7a `unread` tracking)."""

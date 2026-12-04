@@ -766,6 +766,13 @@ def make_spawn_subagent_tool(
         if parent is None:  # pragma: no cover - invariant
             return ToolResult(text=f"Error: parent run #{ctx.run_id} not found.", is_error=True)
         parent_spec = engine.RunSpec.model_validate_json(parent.spec_json)
+        # Admission at sub-agent spawn: a child started after the shared budget ran out would spend past it.
+        refused = engine.ledger_reason(ctx.session, parent, parent_spec, count_turns=False)
+        if refused is not None:
+            # A direct call (outside the engine's loop, which admits the spawn first and records the same event) still
+            # leaves the audit trail the loop does.
+            engine.record_budget_stop(ctx.session, parent, refused, "sub_agent_spawn")
+            return ToolResult(text=f"aborted: budget_exhausted ({refused}). No sub-agent was started.", is_error=True)
         req_turns = args.get("max_turns")
         raw_turns = default_max_turns
         if req_turns is not None:
@@ -805,6 +812,7 @@ def make_spawn_subagent_tool(
 
     return ToolSpec(
         name="SpawnSubagent",
+        admission="sub_agent_spawn",
         description=(
             "Delegate a bounded sub-task to a child agent run. Use mode='isolated' for a fresh context, or "
             "mode='fork' to inherit this run's conversation and cached prompt prefix."
