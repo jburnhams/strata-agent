@@ -4,6 +4,17 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-04
 
+**Shared budget ledger: one budget for a run and its children, checked at four admission points**
+Asked for: the next gap from `docs/agent-design-gaps.md` (agent-design FEAT-BUDGET-LEDGER and the 2026-11-16 decision on budget admission points, adopted 2026-12-03). Child runs had their own copies of the budget, so a sub-agent's spend did not count against the run that started it, and a call scheduled after the budget ran out could still run.
+
+- `src/strataagent/engine.py`: `_usage_reason()` holds the threshold checks `_budget_reason()` used. **New** `_run_root()`, `_tree_usage()` (turns, input tokens and USD over the root and every run below it), `ledger_reason()` (a run's own totals against its own budgets, and the whole tree's totals against the root's budgets) and `_admit()`, which records a refusal as a `budget_stop` event naming the budget and the admission point. `drive_run` now checks the ledger before each model request (point `model_request`) and before each tool starts (point `tool_start`). A refused tool gets `aborted: budget_exhausted` and does not run. Ending tools are admitted regardless, so a budget-stopped run can still finish. In the final steer turn the existing "only ending tools" message is kept.
+- `src/strataagent/builtins.py`: `SpawnSubagent` checks the ledger before it starts a child (point `sub_agent_spawn`), and returns `aborted: budget_exhausted` without creating a run.
+- `tests/unit/test_budget_ledger.py`: **new**. Tree totals; a child refused on the shared budget while its own budget is fine; a second tool call in the same turn refused after a sibling spends past the budget, with the ending call still admitted; a spawn refused with no child run created.
+
+Behaviour change: a parent's budget now counts its children's turns, tokens and spend. Before, a run that spawned sub-agents could spend past its own budget through them. Existing runs without children are unchanged.
+
+Not done, from `run-spec.md` §3, and left for their own change: (1) `_meta` `keel/charge` from MCP servers that set `reports_charges: true`, since no tool registry flag exists yet; (2) the transcript's neutral "budget was reached" harness note. The `budget_stop` event is recorded; the transcript note is not.
+
 **Tool snapshots: pin each MCP server's tool list per run, refuse a run whose list changes**
 Asked for: the first gap from `docs/agent-design-gaps.md` (agent-design FEAT-TOOL-SNAPSHOTS, decision 2026-10-23): a changed tool schema must not silently change what a run's model can do.
 

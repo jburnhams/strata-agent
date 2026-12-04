@@ -1,5 +1,13 @@
 # Progress log
 
+## 2026-12-04: Shared budget ledger
+
+- A run's hard budgets now apply to the whole tree: `engine.ledger_reason` checks the run's own totals against its own budgets, and the tree's totals (the run plus every child, summed by `_tree_usage`) against the root's budgets.
+- Admission points: before each model request, before each tool starts (ending tools excepted, so a budget-stopped run can still finish), and before a sub-agent spawns. A refusal is a `budget_stop` event naming the budget and the point.
+- Why the tree and not per-run copies: a child's spend was invisible to the run that started it, so a sub-agent could spend past the budget the parent was given.
+- Not built yet: MCP `keel/charge` reporting, and the transcript's neutral note. Both are in `run-spec.md` §3.
+- Source: agent-design FEAT-BUDGET-LEDGER and the 2026-11-16 decision on budget admission points.
+
 ## 2026-12-04: Tool snapshots for MCP tool lists
 
 - Each run pins a digest of every MCP server's `tools/list` at its first attach (`worker._attach_mcp_tools`, `mcp_client.catalog_digest`). A later attach that sees a different digest fails the run with `MCP tool snapshot changed`, and the model is not called. The pin lives in the run's state, so it survives a restart and a parked batch.
