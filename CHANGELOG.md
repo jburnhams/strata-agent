@@ -4,6 +4,18 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-04
 
+**MCP tools that ask for input are cancelled, not waited on or reissued (PR #25, strata-python #133)**
+
+Asked for: the elicitation rule from agent-design (`DEC-KEEL-ELICITATION`: an unattended run never waits on a person, and only a deployment responder may answer). The reusable part moved to strata-python.
+
+- `pyproject.toml`: `strata-python[db]` range is now `>=0.5.0,<0.6`, and a temporary `[tool.uv.sources]` pins strata-python to commit `ebb373c` (strata-python #133, not yet released). Remove the source once 0.5.x with input-required handling is on PyPI.
+- `uv.lock`: relocked to that source.
+- `tests/unit/test_mcp_input_required.py` **new**: a real local MCP server whose tool always asks for input; the tool result is an error whose text says the request was cancelled and the call may have done part of its work, and the server receives one `tools/call`.
+- `AGENTS.md`: the strata-python pin line was stale (it said `>=0.3.0,<0.4`, the pyproject was already on 0.4); now matches `pyproject.toml`.
+- `CHANGELOG.md`: this entry.
+
+Not yet done: a deployment responder for idempotent or read-only tools (the rest of `DEC-KEEL-RESPONDER-REISSUE`), and the run-state wiring for `waiting_human`.
+
 **Match strata-agent's conventions and links to agent-design**
 
 Asked for: bring strata-agent in line with [agent-design](https://github.com/jburnhams/agent-design), the Keel design's home since 2026-12-03, starting with structure and conventions, and list what still differs. Checked against agent-design's `AGENTS.md` (evidence, glossary, design-change rules) and `spec/keel/decisions.md` §14a.
