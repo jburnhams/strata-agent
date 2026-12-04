@@ -4,6 +4,20 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-04
 
+**The run detail shows a cancelled input request as cancelled, with the notice from strata-react**
+
+Asked for: a tool call that asked for input and got none should read as cancelled, not as a broken step, and say what to check before a rerun. strata-react 2.3.3 ships `InputRequestNotice` for this.
+
+- `web/package.json`: `strata-react` `^2.1.13` becomes `^2.3.3` (the release with `InputRequestNotice`).
+- `web/package-lock.json`: strata-react 2.3.3, and the packages it pulls in.
+- `web/src/screens/RunDetailScreen.tsx`: a `tool_result` with `input_cancelled` shows status `cancelled` in the warning tone, with `InputRequestNotice` (`outcome="cancelled"`) in its detail. A tool with no recorded name shows as "tool". Other failed steps keep `error`.
+- `web/src/mocks/fixtures.ts`: run 2 gains two cancelled `tool_result` events (one named, one not); `run_finished` moves to seq 6.
+- `web/tests/integration/RunsScreen.test.tsx`: asserts the cancelled status, the notice text for both events, and that the earlier error step still reads `error`.
+- `web/tests/visual/baselines/`: the four `run-detail--default--*` shots and the two `screens-runs--detail--*` shots are re-recorded for the two new rows. Only these changed; the other 98 shots matched.
+- `web/tests/visual/baselines/.strata-visual.json`: the record of the Chromium that wrote the baselines. These were written with Chromium 158.0.8127.88 (the Chromium on this machine), not the 159 recorded before. If CI's Chromium differs and a shot fails, re-run `test:visual:update` on CI's browser.
+
+Checks run: `npm run lint`, `npm run typecheck`, `npm run api-types:check`, `npm run test:coverage:gate` (branches 174/174, lines 316/316), `npx vp test run --project integration RunsScreen` (6 passed), `npm run test:visual` (98 of 104 matched before the update; the six run-detail shots were then re-recorded).
+
 **Strata-python moves to PyPI 0.5.1, so the git override goes**
 
 strata-python #133 (input-required handling, lenient MCP negotiation) and #134 (a worker race fix that broke the Windows CI leg) were released as 0.5.1, which is inside the `>=0.5.0,<0.6` range. The temporary `[tool.uv.sources]` pin to `ebb373c` is removed.
