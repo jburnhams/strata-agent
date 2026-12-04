@@ -4,6 +4,16 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-04
 
+**A cancelled input request is recorded as cancelled, not as a plain failure**
+
+Asked for: the run detail should say what became of an MCP call that asked for input and was cancelled (the call may have done part of its work), so it can use `InputRequestNotice` from strata-react. This change is the backend half: the flag travels from the MCP result to the event. The notice itself follows once strata-react ships it.
+
+- `src/strataagent/tools.py`: `ToolResult.input_cancelled` (default `False`).
+- `src/strataagent/mcp_client.py`: a result that strata-python marks `inputCancelled` sets it, and stays an error.
+- `src/strataagent/engine.py`: the `tool_result` event payload carries `input_cancelled`.
+- `tests/unit/test_mcp_input_required.py`: asserts the flag on the cancelled result.
+- `tests/unit/test_engine.py`: new `test_a_cancelled_input_request_is_recorded_as_cancelled_not_as_a_plain_failure`.
+
 **MCP tools that ask for input are cancelled, not waited on or reissued (PR #24, strata-python #133)**
 
 Asked for: the elicitation rule from agent-design (`DEC-KEEL-ELICITATION`: an unattended run never waits on a person, and only a deployment responder may answer). The reusable part moved to strata-python.

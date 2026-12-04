@@ -82,6 +82,7 @@ def test_an_unanswered_input_request_is_an_error_the_model_reads_and_is_not_reis
     finally:
         srv.shutdown()
     assert result.is_error is True
+    assert result.input_cancelled is True  # the run detail shows this as a cancelled request, not a plain failure
     assert "cancelled" in result.text
     assert "may have done part of its work" in result.text
     assert methods.count("tools/call") == 1  # cancelled, not answered, so the call ran once

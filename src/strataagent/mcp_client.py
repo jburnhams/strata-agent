@@ -97,7 +97,16 @@ def _mcp_result_to_tool_result(ctx: ToolContext, res: dict[str, Any]) -> ToolRes
         text_parts.append(json.dumps(res["structuredContent"], sort_keys=True))
 
     text = "\n".join(p for p in text_parts if p) or "(empty MCP tool result)"
-    return ToolResult(text=text, artifacts=out_artifacts, image_refs=image_refs, is_error=is_error)
+    # strata-python marks a cancelled input request `inputCancelled` (its result is an error too); keep both flags so the
+    # run detail can say why the call failed rather than reporting a plain error.
+    input_cancelled = res.get("inputCancelled") is True
+    return ToolResult(
+        text=text,
+        artifacts=out_artifacts,
+        image_refs=image_refs,
+        is_error=is_error,
+        input_cancelled=input_cancelled,
+    )
 
 
 def _cap_description(raw: str, *, limit: int = MAX_MCP_DESCRIPTION_CHARS) -> str:
