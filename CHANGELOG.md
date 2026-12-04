@@ -4,6 +4,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-04
 
+**Strata-python moves to PyPI 0.5.1, so the git override goes**
+
+strata-python #133 (input-required handling, lenient MCP negotiation) and #134 (a worker race fix that broke the Windows CI leg) were released as 0.5.1, which is inside the `>=0.5.0,<0.6` range. The temporary `[tool.uv.sources]` pin to `ebb373c` is removed.
+
+- `pyproject.toml`: the `[tool.uv.sources]` block is removed.
+- `uv.lock`: `strata-python` `0.5.0` (git `ebb373c`) becomes `0.5.1` from PyPI.
+- `AGENTS.md`: the dependency note says the override is no longer needed.
+- `CHANGELOG.md`: the entry from the earlier pass that said the override stays until release is now closed out here.
+
 **A cancelled input request is recorded as cancelled, not as a plain failure**
 
 Asked for: the run detail should say what became of an MCP call that asked for input and was cancelled (the call may have done part of its work), so it can use `InputRequestNotice` from strata-react. This change is the backend half: the flag travels from the MCP result to the event. The notice itself follows once strata-react ships it.

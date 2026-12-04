@@ -77,11 +77,6 @@ include = ["src"]
 pythonVersion = "3.11"
 typeCheckingMode = "strict"
 
-[tool.uv.sources]
-# Temporary: input-required handling (cancel by default) is in strata-python PR #133, not yet on PyPI.
-# Restore the PyPI range once it is released.
-strata-python = { git = "https://github.com/jburnhams/strata-python", rev = "ebb373c4be77295d299a570bd22a24480b926abc" }
-
 [tool.strata-db]
 file = "src/strataagent/strata-db.toml"
 
