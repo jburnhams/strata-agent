@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-04
 
+**Gap list refreshed after the tool snapshots (#29) and the shared budget ledger (#30) merged**
+Asked for: look at the gap list again and say what is left. The list still showed FEAT-TOOL-SNAPSHOTS as not started and FEAT-BUDGET-LEDGER as a prototype, and the budget-admission decision as missing.
+
+- `docs/agent-design-gaps.md`: FEAT-TOOL-SNAPSHOTS and FEAT-BUDGET-LEDGER now read implemented, with what is not built. The count is 15 implemented, 2 prototypes, 6 not started. FEAT-SUBAGENTS corrected: sub-agents are general (`SpawnSubagent`, isolated or fork), not used only by the vectorisation harness. The decision rows for tool snapshots and budget admission points name what is built. "What to do next" now puts gates first, since they are the largest remaining item and need a design decision.
+- Corrections: the earlier entry's statement that FEAT-TOOL-SNAPSHOTS had no digests holds only for `fb41124`; it is now built.
+
 **Shared budget ledger: one budget for a run and its children, checked at four admission points**
 Asked for: the next gap from `docs/agent-design-gaps.md` (agent-design FEAT-BUDGET-LEDGER and the 2026-11-16 decision on budget admission points, adopted 2026-12-03). Child runs had their own copies of the budget, so a sub-agent's spend did not count against the run that started it, and a call scheduled after the budget ran out could still run.
 

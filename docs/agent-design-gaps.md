@@ -1,8 +1,8 @@
 # Gaps between strata-agent and the agent design
 
-**Short answer: no, strata-agent does not implement the whole design.** Of the 23 feature records in `agent-design`, 13 are implemented, 3 are prototypes, and 7 have not started. The design's decision log (`spec/keel/decisions.md` §14a) has 87 rows, and many of the ones that describe platform behaviour depend on the features that are missing.
+**Short answer: no, strata-agent does not implement the whole design.** Of the 23 feature records in `agent-design`, 15 are implemented, 2 are prototypes, and 6 have not started. That count reflects strata-agent `main` at f54722e (2026-12-04), after the tool snapshots (#29) and the shared budget ledger (#30) merged; the agent-design records still show the older status. The design's decision log (`spec/keel/decisions.md` §14a) has 87 rows, and many of the ones that describe platform behaviour depend on the features that are missing.
 
-Dates: the status records were checked at agent-design revision `44fac64` on 2026-12-02. On 2026-12-04 I spot-checked the "not found" claims against strata-agent `origin/main` and they still hold, except where noted. This file is a list, not a re-audit of every feature.
+Dates: the status records were checked at agent-design revision `44fac64` on 2026-12-02. On 2026-12-04 I spot-checked the "not found" claims against strata-agent `origin/main` and they still hold, except where noted, and updated the two rows #29 and #30 changed. This file is a list, not a re-audit of every feature.
 
 - Source: `jburnhams/agent-design`, `data/implementation/FEAT-*.yaml` (status, evidence and the notes behind each "not found").
 - Design text: `spec/keel/` and the decision log in `spec/keel/decisions.md` §14a.
@@ -14,7 +14,7 @@ Dates: the status records were checked at agent-design revision `44fac64` on 202
 |---|---|---|---|
 | FEAT-ARTIFACT-STORE | accepted | implemented | — |
 | FEAT-BATCH-PARKING | accepted | implemented | Only one batch-routed run is on record; no cost or latency comparison with synchronous runs. |
-| FEAT-BUDGET-LEDGER | proposed | **prototype** | Per-run bounds exist (`RunBudgets`), but one ledger covering child runs and the four admission points was not found. |
+| FEAT-BUDGET-LEDGER | proposed | implemented | One ledger over a run and its children, checked at the four admission points (#30). Not built: MCP `keel/charge` reporting and the transcript's budget note. |
 | FEAT-CACHE-COLLAPSE | accepted | implemented | — |
 | FEAT-CONTEXT-OVERFLOW | accepted | implemented | Not shown to have run in a real trial. |
 | FEAT-DELEGATION-OBO | accepted | **not started** | No principal, delegation or token-exchange code. Single-owner by design today. |
@@ -27,11 +27,11 @@ Dates: the status records were checked at agent-design revision `44fac64` on 202
 | FEAT-PIPELINES | accepted | **prototype** | Only linear stage chains. Gates on edges, CEL conditions, settle waits, spinoffs and retry policy were not found. |
 | FEAT-RUN-ENGINE | accepted | implemented | — |
 | FEAT-SINKS-CONTINUATIONS | accepted | **not started** | No sink or continuation code. Pipeline stages are wired in Python. |
-| FEAT-SUBAGENTS | accepted | implemented | Used read-only in the vectorisation harness only. |
+| FEAT-SUBAGENTS | accepted | implemented | General: `SpawnSubagent` runs isolated or fork children, which the vectorisation harness also uses. |
 | FEAT-TEMPLATES | accepted | implemented | Immutability after publish is stated, not enforced (not checked). No inheritance or params binding. |
 | FEAT-TOOL-ERROR-MONITOR | accepted | implemented | No evaluation. |
 | FEAT-TOOL-GROUPS | accepted | implemented | Saved, versioned groups and `:preview` were not found. |
-| FEAT-TOOL-SNAPSHOTS | accepted | **not started** | No digests of tool lists. |
+| FEAT-TOOL-SNAPSHOTS | accepted | implemented | Per-run digests of each MCP `tools/list`, refused on change, with `strata-agent repin` (#29). Template and deployment pins were not built. |
 | FEAT-TRIGGERS | accepted | **not started** | Runs start from the CLI, the API and the worker. Monitors exist, but no trigger or event dispatcher. |
 | FEAT-UNREAD | proposed | implemented | — |
 | FEAT-WORKSPACE-BINDING | accepted | **not started** | No workspace or sandbox provisioning. Vectorisation needs none. |
@@ -40,7 +40,7 @@ Dates: the status records were checked at agent-design revision `44fac64` on 202
 
 These come from `spec/keel/decisions.md` §14a. Each row is a platform behaviour the design chose; it cannot be true of strata-agent until the feature it needs exists.
 
-- **Tool snapshots** (2026-10-23): a template version pins each MCP server's `tools/list` by digest, and a changed schema refuses the run. Needs FEAT-TOOL-SNAPSHOTS.
+- **Tool snapshots** (2026-10-23): a template version pins each MCP server's `tools/list` by digest, and a changed schema refuses the run. Built per run (#29). Template-version pins are not built.
 - **On-behalf-of** (2026-10-23) and **Invoker sessions** (2026-10-23): three identities per run, per-call token exchange, stored and revocable delegations, and session delegations for chat users. Needs FEAT-DELEGATION-OBO.
 - **Tier→model map** (2026-10-23): in a `Deployment` resource with provider capabilities. Needs FEAT-DEPLOYMENT-TIERS.
 - **Outputs: sinks and continuations** (2026-10-23) and **Cross-template edges** (2026-10-23): sinks are template-declared deliveries, and continuations are template-declared edges. Needs FEAT-SINKS-CONTINUATIONS.
@@ -52,7 +52,7 @@ These come from `spec/keel/decisions.md` §14a. Each row is a platform behaviour
 - **Responder-answered elicitation** (2026-11-11): a responder's answer is a reissued call, allowed only for idempotent or read-only tools. The reissue exists (strata-python). **Not checked:** whether strata-agent enforces the idempotent-only rule.
 - **MCP task handles** (2026-11-09): a task handle is followed, and losing track gives `outcome: unknown`, never a failure. **Not checked** against strata-agent.
 - **Sub-agent reports** (2026-10-26): a `Task` result is wrapped as `<subagent_report>` with the lowest trust. **Not checked** against strata-agent.
-- **Budget admission points** (2026-11-16): one ledger checked before each model request, tool start, MCP handoff and sub-agent spawn. Same gap as FEAT-BUDGET-LEDGER.
+- **Budget admission points** (2026-11-16): one ledger checked before each model request, tool start (MCP handoffs included, since they are tools) and sub-agent spawn. Built (#30). Turns are checked only at the model request, so a tool or spawn inside an admitted turn runs.
 - **MCP events as a trigger source** (2026-11-23): needs triggers. Not started.
 - **Outbound text** (2026-11-23): a harness check that rewrites outbound text and tool arguments marked `outbound: true`. **Not checked** against strata-agent.
 - **Egress entries as capability grants** (2026-11-30): **Not checked.**
@@ -70,5 +70,5 @@ These come from `spec/keel/decisions.md` §14a. Each row is a platform behaviour
 ## What to do next
 
 1. Re-run the status check against current `main` and update the `data/implementation/` records in agent-design, since they lag the code.
-2. Decide the order of the missing features, starting with the ones that gate others: budget ledger (needed by admission points), gates (needed by late approvals and expiry), and tool snapshots (smallest and self-contained).
+2. Decide the order of the missing features. Budget ledger and tool snapshots are done. Gates come next, since late approvals and expiry depend on them; they are the largest remaining item and change what a run does with a person, so their design needs a decision first.
 3. Each change follows the two-PR rule in agent-design: the design side and the code side link each other.
