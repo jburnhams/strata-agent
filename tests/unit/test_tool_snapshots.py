@@ -205,9 +205,7 @@ def test_public_names_do_not_depend_on_catalog_order(db_session: Session, catalo
     assert {"remote-a", "remote-b"} <= set(first_map.values())
 
 
-def test_a_waiting_run_refused_for_a_changed_list_can_be_repinned(
-    db_session: Session, catalog_server, tmp_path: Path
-):
+def test_a_waiting_run_refused_for_a_changed_list_can_be_repinned(db_session: Session, catalog_server, tmp_path: Path):
     # The refusal reached a parked run through `resume_waiting_runs`, which used to wrap it as a generic tool-setup
     # failure that `repin_run` would not recognise.
     url, catalog = catalog_server
