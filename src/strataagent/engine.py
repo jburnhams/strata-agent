@@ -380,8 +380,12 @@ def _materialise_messages(
     return out
 
 
-def _usage_reason(turns: int, tokens_in: int, cost_usd: float, budgets: RunBudgets) -> str | None:
-    if turns >= budgets.max_turns:
+def _usage_reason(
+    turns: int, tokens_in: int, cost_usd: float, budgets: RunBudgets, *, count_turns: bool = True
+) -> str | None:
+    # Turns are checked only before a model request (`count_turns`): a turn already admitted may finish its tool calls
+    # and spawns, or a turn cap would cancel work the model was allowed to schedule in the same turn.
+    if count_turns and turns >= budgets.max_turns:
         return f"max_turns ({budgets.max_turns}) reached"
     if tokens_in >= budgets.max_tokens_in:
         return f"max_tokens_in ({budgets.max_tokens_in}) reached"
@@ -390,9 +394,9 @@ def _usage_reason(turns: int, tokens_in: int, cost_usd: float, budgets: RunBudge
     return None
 
 
-def _budget_reason(run: AgentRun, budgets: RunBudgets) -> str | None:
+def _budget_reason(run: AgentRun, budgets: RunBudgets, *, count_turns: bool = True) -> str | None:
     """The run's own totals against `budgets` (a child's copy is capped by its parent; see `ledger_reason`)."""
-    return _usage_reason(run.turns, run.tokens_in, run.cost_usd, budgets)
+    return _usage_reason(run.turns, run.tokens_in, run.cost_usd, budgets, count_turns=count_turns)
 
 
 def _run_root(s: Session, run: AgentRun) -> AgentRun:
@@ -415,32 +419,39 @@ def _tree_usage(s: Session, root: AgentRun) -> tuple[int, int, float]:
     cost = 0.0
     frontier = [root.id]
     while frontier:
-        for row in s.scalars(select(AgentRun).where(AgentRun.id.in_(frontier))).all():
-            turns += row.turns
-            tokens_in += row.tokens_in
-            cost += row.cost_usd
+        # Column selects, not entities: a loaded entity can be a stale identity-map copy of a row another run just
+        # changed. The running sum is rounded so float addition does not drift across a deep tree.
+        for row_turns, row_tokens, row_cost in s.execute(
+            select(AgentRun.turns, AgentRun.tokens_in, AgentRun.cost_usd).where(AgentRun.id.in_(frontier))
+        ).all():
+            turns += row_turns
+            tokens_in += row_tokens
+            cost = round(cost + row_cost, 6)
         frontier = list(s.scalars(select(AgentRun.id).where(AgentRun.parent_run_id.in_(frontier))).all())
     return turns, tokens_in, cost
 
 
-def ledger_reason(s: Session, run: AgentRun, spec: RunSpec) -> str | None:
+def ledger_reason(s: Session, run: AgentRun, spec: RunSpec, *, count_turns: bool = True) -> str | None:
     """The hard-budget check every admission point uses (`run-spec.md` §3, budget admission points).
 
     Two checks, both must pass. The run's own totals against its own `spec.budgets` (a sub-agent's turn cap lives
     here). And the whole tree's totals against the root's budgets, so a sub-agent's spend counts against the run that
     started it. Every run in a tree is charged to the one shared ledger, not to a per-run copy."""
-    own = _budget_reason(run, spec.budgets)
+    own = _budget_reason(run, spec.budgets, count_turns=count_turns)
     if own is not None:
         return own
     root = _run_root(s, run)
     root_spec = RunSpec.model_validate_json(root.spec_json)
     turns, tokens_in, cost = _tree_usage(s, root)
-    return _usage_reason(turns, tokens_in, cost, root_spec.budgets)
+    return _usage_reason(turns, tokens_in, cost, root_spec.budgets, count_turns=count_turns)
 
 
 def _admit(s: Session, run: AgentRun, state: dict[str, Any], spec: RunSpec, point: str) -> str | None:
-    """Check the ledger at an admission point. A refusal is recorded as a `budget_stop` event naming the point."""
-    reason = ledger_reason(s, run, spec)
+    """Check the ledger at an admission point. A refusal is recorded as a `budget_stop` event naming the point.
+
+    Only `model_request` checks turns; the other points check tokens and spend, so a tool or spawn scheduled inside an
+    admitted turn is not cancelled by the turn that admitted it."""
+    reason = ledger_reason(s, run, spec, count_turns=point == "model_request")
     if reason is not None:
         _emit(s, run, state, "budget_stop", {"budget": reason, "admission_point": point})
     return reason
@@ -669,7 +680,9 @@ def _apply_response(
             # steer turn the call is refused by `endings_only` below, which says why to the model, so admission
             # does not replace that message.
             admit_tool = not endings_only and tc.name not in tools.ending_names()
-            refused = _admit(s, run, state, spec, "tool_start") if admit_tool else None
+            # A sub-agent spawn is its own admission point, so its refusal event names it; other tools are "tool_start".
+            point = tools.admission_point(tc.name) or "tool_start"
+            refused = _admit(s, run, state, spec, point) if admit_tool else None
             if refused is not None:
                 res = ToolResult(
                     text=f"aborted: budget_exhausted ({refused}). {tc.name} did not run.",

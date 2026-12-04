@@ -134,3 +134,96 @@ def test_a_sub_agent_is_not_spawned_once_the_tree_is_spent(db_session: Session):
     assert result.text.startswith("aborted: budget_exhausted (max_cost_usd (0.5) reached)")
     children_after = db_session.scalars(select(AgentRun.id).where(AgentRun.parent_run_id == parent.id)).all()
     assert sorted(children_after) == sorted(children_before)  # no child run was created
+
+
+def test_a_tool_in_an_admitted_turn_runs_even_when_the_turn_cap_is_reached(db_session: Session):
+    # The model's turn is admitted at max_turns=1, and that turn counts the run to its cap. Its tool call was scheduled
+    # inside that admitted turn, so tool start checks tokens and spend, not turns, and the call still runs. The next
+    # model request is the one refused.
+    root = engine.create_run(
+        db_session, engine.RunSpec(initial_user_message="go", budgets=engine.RunBudgets(max_turns=1))
+    )
+    ran: list[int] = []
+
+    def work(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        ran.append(1)
+        return ToolResult(text="worked")
+
+    tools = ToolGroup(
+        [
+            ToolSpec(name="work", description="Work", parameters={"type": "object", "properties": {}}, handler=work),
+            make_complete_tool(),
+        ]
+    )
+    fake = _FakeLlm(
+        [
+            llm.LlmResponse(
+                tool_calls=[llm.LlmToolCall(id="a", name="work", arguments={})],
+                usage=llm.LlmUsage(tokens_in=10, tokens_out=1, cost_usd=0.0),
+            ),
+            llm.LlmResponse(
+                tool_calls=[llm.LlmToolCall(id="c", name="Complete", arguments={"status": "done", "summary": "stop"})],
+                usage=llm.LlmUsage(tokens_in=10, tokens_out=1, cost_usd=0.0),
+            ),
+        ]
+    )
+
+    engine.drive_run(db_session, root.id, llm_client=fake, tools=tools)
+
+    assert ran == [1]
+    stops = [e for e in _events(db_session, root.id) if e.kind == "budget_stop"]
+    assert all(json.loads(e.payload_json)["admission_point"] == "model_request" for e in stops)
+
+
+def test_a_refused_spawn_names_the_sub_agent_spawn_admission_point(db_session: Session):
+    # The shared budget is spent by a sibling during the turn, then the spawn is scheduled in the same turn. The
+    # refusal is recorded as a budget_stop naming sub_agent_spawn, not tool_start, and no child is created.
+    root = engine.create_run(
+        db_session,
+        engine.RunSpec(initial_user_message="go", budgets=engine.RunBudgets(max_cost_usd=0.5)),
+    )
+    sibling = engine.create_run(db_session, engine.RunSpec(initial_user_message="s"), parent_run_id=root.id)
+
+    def spend_elsewhere(ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        row = ctx.session.get(AgentRun, sibling.id)
+        assert row is not None
+        row.cost_usd = 1.0
+        ctx.session.commit()
+        return ToolResult(text="spent")
+
+    tools = ToolGroup(
+        [
+            ToolSpec(
+                name="spend",
+                description="Spend",
+                parameters={"type": "object", "properties": {}},
+                handler=spend_elsewhere,
+            ),
+            builtins.make_spawn_subagent_tool(llm_client=_FakeLlm([]), max_depth=2, default_max_turns=6),
+            make_complete_tool(),
+        ]
+    )
+    fake = _FakeLlm(
+        [
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(id="a", name="spend", arguments={}),
+                    llm.LlmToolCall(id="b", name="SpawnSubagent", arguments={"task": "work", "mode": "isolated"}),
+                ],
+                usage=llm.LlmUsage(tokens_in=10, tokens_out=1, cost_usd=0.0),
+            ),
+            llm.LlmResponse(
+                tool_calls=[llm.LlmToolCall(id="c", name="Complete", arguments={"status": "done", "summary": "stop"})],
+                usage=llm.LlmUsage(tokens_in=10, tokens_out=1, cost_usd=0.0),
+            ),
+        ]
+    )
+
+    engine.drive_run(db_session, root.id, llm_client=fake, tools=tools)
+
+    points = [
+        json.loads(e.payload_json)["admission_point"] for e in _events(db_session, root.id) if e.kind == "budget_stop"
+    ]
+    assert "sub_agent_spawn" in points
+    children = db_session.scalars(select(AgentRun.id).where(AgentRun.parent_run_id == root.id)).all()
+    assert sorted(children) == sorted([sibling.id])  # no child run was created for the refused spawn
