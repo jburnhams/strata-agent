@@ -136,7 +136,7 @@ def test_pipeline_budget_exhausted_is_terminal_on_resume(db_session: Session):
     assert len(db_session.scalars(select(AgentRun)).all()) == 1
 
 
-@pytest.mark.parametrize("result", ["live", "expired", "missing", "offline", "worker_offline"])
+@pytest.mark.parametrize("result", ["live", "expired", "missing", "offline", "worker_offline", "automatic", "repeated"])
 def test_pipeline_retry_inherits_acknowledged_mcp_task(
     db_session: Session, http_server: ScriptedServer, monkeypatch: pytest.MonkeyPatch, result: str
 ):
@@ -171,6 +171,7 @@ def test_pipeline_retry_inherits_acknowledged_mcp_task(
         )
 
     url = http_server.url + "/mcp"
+    automatic = result in ("automatic", "repeated")
     definition = pipelines.Pipeline(
         "review",
         [
@@ -178,6 +179,7 @@ def test_pipeline_retry_inherits_acknowledged_mcp_task(
                 "publish",
                 lambda _data: engine.RunSpec(initial_user_message="Publish", mcp_servers=[url]),
                 lambda _data: ToolGroup([*mcp_client.load_mcp_tools(url), make_complete_tool()]),
+                retry=pipelines.RetryPolicy(max_attempts=3) if automatic else None,
             )
         ],
     )
@@ -211,13 +213,17 @@ def test_pipeline_retry_inherits_acknowledged_mcp_task(
         # A worker already recorded the original interruption. The pipeline reconciles it before the explicit retry.
         engine.fail_run(db_session, previous_id, "worker interrupted")
         assert pipelines.advance_pipeline(db_session, pipe_id, definition, llm_client=fake).status == "blocked"
+    if automatic:
+        engine.fail_run(db_session, previous_id, "worker interrupted", failure_kind="infra_failure")
     clock.now += 3 if result == "expired" else 1
     if result in ("offline", "worker_offline"):
         http_server.route("POST", "/mcp", status=503, once=True)  # Discovery
         http_server.route("POST", "/mcp", status=503, once=True)  # Legacy handshake fallback
     elif result != "expired":
         discovery()
-        if result == "missing":
+        if result == "repeated":
+            rpc(3, result={"resultType": "complete", "taskId": "publish-1", "status": "working"})
+        elif result == "missing":
             rpc(3, error={"code": -32602, "message": "Unknown task"})
         else:
             rpc(
@@ -231,9 +237,17 @@ def test_pipeline_retry_inherits_acknowledged_mcp_task(
             )
 
     with Session(db_session.get_bind()) as restarted:
-        retry = pipelines.retry_interrupted_stage(
-            restarted, pipe_id, definition, interrupted_run_id=previous_id, llm_client=fake
-        )
+        if automatic:
+            retry = pipelines.advance_pipeline(restarted, pipe_id, definition, llm_client=fake)
+        else:
+            retry = pipelines.retry_interrupted_stage(
+                restarted, pipe_id, definition, interrupted_run_id=previous_id, llm_client=fake
+            )
+        if result == "repeated":
+            assert retry.status == "waiting"
+            retry_id = json.loads(retry.state_json)["active_run_id"]
+            engine.fail_run(restarted, retry_id, "worker interrupted again", failure_kind="lease_lost")
+            retry = pipelines.advance_pipeline(restarted, pipe_id, definition, llm_client=fake)
         if result in ("offline", "worker_offline"):
             assert retry.status == "waiting"
             clock.now += 2
@@ -243,7 +257,7 @@ def test_pipeline_retry_inherits_acknowledged_mcp_task(
                 advanced = worker.tick(restarted, llm_client=fake)
                 assert [run.status for run in advanced] == ["blocked"]
             retry = pipelines.advance_pipeline(restarted, pipe_id, definition, llm_client=fake)
-        assert retry.status == ("done" if result == "live" else "blocked")
+        assert retry.status == ("done" if result in ("live", "automatic") else "blocked")
         assert restarted.get_one(AgentRun, previous_id).status == "blocked"
         run_count = len(list(restarted.scalars(select(AgentRun))))
         assert run_count == (1 if result == "expired" else 2)
@@ -255,7 +269,7 @@ def test_pipeline_retry_inherits_acknowledged_mcp_task(
         )
         assert len(list(restarted.scalars(select(AgentRun)))) == run_count
 
-        if result == "live":
+        if result in ("live", "automatic"):
             (initial, resumed) = fake.requests
             assert initial.run_id == previous_id
             assert resumed.run_id != previous_id
@@ -266,7 +280,7 @@ def test_pipeline_retry_inherits_acknowledged_mcp_task(
             assert len(fake.requests) == 1
             output = json.loads(retry.output_json or "{}")
             assert (output["error"], output["tool"], output["task_id"]) == (
-                "expired_task_handle",
+                "repeated_infra_failure" if result == "repeated" else "expired_task_handle",
                 "publish",
                 "publish-1",
             )
@@ -316,3 +330,62 @@ def test_retry_rejects_a_stage_without_an_interrupted_task(db_session: Session):
         pipelines.retry_interrupted_stage(db_session, pipe.id, definition, interrupted_run_id=run_id, llm_client=fake)
     assert pipe.status == "blocked"
     assert len(fake.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("policy", "expected"),
+    [(pipelines.RetryPolicy(max_attempts=3), 1), (pipelines.RetryPolicy(max_attempts=2, on=("failed",)), 2)],
+)
+def test_failed_stage_retry_requires_opt_in_and_counts_initial_attempt(
+    db_session: Session,
+    policy: pipelines.RetryPolicy,
+    expected: int,
+):
+    stage = pipelines.AgentStage(
+        "work",
+        lambda _: engine.RunSpec(initial_user_message="go"),
+        lambda _: ToolGroup([make_complete_tool()]),
+        retry=policy,
+    )
+    pipeline = pipelines.Pipeline("retry", [stage])
+    failure = llm.LlmResponse(
+        tool_calls=[
+            llm.LlmToolCall(id="f", name="Complete", arguments={"status": "failed", "summary": "Failed"}),
+        ]
+    )
+    fake = FakeLlm([failure] * expected)
+    row = pipelines.start_pipeline(db_session, pipeline, {}, llm_client=fake)
+    assert row.status == "failed"
+    assert len(fake.requests) == expected
+    assert len(json.loads(row.state_json)["attempts"]) == expected
+    assert pipelines.advance_pipeline(db_session, row.id, pipeline, llm_client=fake).status == "failed"
+    with pytest.raises(ValueError, match="greater than or equal to 1"):
+        pipelines.RetryPolicy(max_attempts=0)
+
+
+def test_synchronous_service_unavailability_can_retry(db_session: Session):
+    stage = pipelines.AgentStage(
+        "work",
+        lambda _: engine.RunSpec(initial_user_message="go"),
+        lambda _: ToolGroup([make_complete_tool()]),
+        retry=pipelines.RetryPolicy(max_attempts=2),
+    )
+    fake = FakeLlm(
+        [
+            llm.LlmInfrastructureError("service unavailable"),
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="done",
+                        name="Complete",
+                        arguments={"status": "done", "summary": "Recovered"},
+                    )
+                ]
+            ),
+        ]
+    )
+    row = pipelines.start_pipeline(db_session, pipelines.Pipeline("availability", [stage]), {}, llm_client=fake)
+    assert row.status == "done"
+    first, second = fake.requests
+    assert first.run_id != second.run_id
+    assert json.loads(row.state_json)["stage_attempts"]["0"] == [first.run_id, second.run_id]

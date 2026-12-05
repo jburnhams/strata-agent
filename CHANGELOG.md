@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-05
 
+**Bound automatic pipeline retries**
+Asked to continue from explicit pipeline task recovery.
+
+- `pipelines.py` adds an opt-in retry policy, persists each stage's attempt IDs and policy, and blocks a third attempt after a repeated interruption at the same tool and arguments.
+- `engine.py` and `llm.py` record synchronous model-service unavailability and accept an explicit infrastructure or lease-loss classification for interrupted attempts.
+- `test_pipelines.py` covers attempt limits, genuine failure opt-in, automatic MCP handle recovery, repeated interruption, and service unavailability. The implementation plan and gap audit record the remaining API work.
+
 **Follow an inherited MCP task before retrying a pipeline stage**
 Asked to carry unresolved task handles into an interrupted stage retry.
 

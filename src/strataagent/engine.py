@@ -1063,7 +1063,10 @@ def step_run(
             s.commit()
             return run
         except llm.LlmError as e:
-            _finish_run(s, run, state, status="failed", outcome={"error": str(e)}, reason=str(e))
+            outcome = {"error": str(e)}
+            if isinstance(e, llm.LlmInfrastructureError):
+                outcome["failure_kind"] = "infra_failure"
+            _finish_run(s, run, state, status="failed", outcome=outcome, reason=str(e))
             run.state_json = json.dumps(state)
             run.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
@@ -1108,7 +1111,14 @@ def pending_mcp_task(run: AgentRun) -> PendingMcpTask | None:
     return PendingMcpTask.model_validate(task) if task else None
 
 
-def fail_run(s: Session, run_id: int, error: str, *, commit: bool = True) -> AgentRun:
+def fail_run(
+    s: Session,
+    run_id: int,
+    error: str,
+    *,
+    commit: bool = True,
+    failure_kind: Literal["infra_failure", "lease_lost"] | None = None,
+) -> AgentRun:
     """Record a setup failure, blocking if a pending task may already have acted."""
     run = s.get(AgentRun, run_id)
     if run is None:
@@ -1119,6 +1129,8 @@ def fail_run(s: Session, run_id: int, error: str, *, commit: bool = True) -> Age
     continuation = state.pop("mcp_turn", None)
     status = "failed"
     outcome: dict[str, Any] = {"error": error}
+    if failure_kind is not None:
+        outcome["failure_kind"] = failure_kind
     if continuation and continuation["task"]:
         status = "blocked"
         state["interrupted_mcp_turn"] = continuation
