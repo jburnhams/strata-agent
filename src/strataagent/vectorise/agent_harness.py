@@ -12,13 +12,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, object_session
 from strata_python.contracts import ApiModel
 
-from strataagent import artifacts, engine, llm, settings, store
+from strataagent import artifacts, engine, gates, llm, settings, store
 from strataagent.builtins import keel_builtin_tools, make_spawn_subagent_tool
-from strataagent.models import AgentRun, RunEvent, VectorCandidate, VectorItem
+from strataagent.models import AgentRun, PipelineRun, RunEvent, VectorCandidate, VectorItem
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 from strataagent.vectorise import arm_b, fitters, metrics, render, residuals, scene, svg_guard, sweep
 
@@ -51,6 +51,7 @@ class AgentArmRequest(ApiModel):
     model: str | None = None
     priority: llm.Priority = "high"
     max_turns: int = 6
+    require_approval: bool = False
 
 
 class AgentArmResult(ApiModel):
@@ -971,8 +972,9 @@ def _record_candidate(
     arm: ArmId,
     wall_ms: int,
     root: Path | None,
-    use_current_scene: bool = False,
-) -> sweep.VectorCandidateRecord:
+    use_current_scene: bool,
+    run: AgentRun,
+) -> sweep.VectorCandidateRecord | None:
     if use_current_scene:
         svg_text = scene.compile_scene_to_svg(vs.current)
         rendered_png = render.render_svg_to_png(svg_text, width=vs.width, height=vs.height)
@@ -1005,6 +1007,28 @@ def _record_candidate(
         meta={"item_id": vs.item_id, "backend": arm, "preset": vs.policy},
         root=root,
     )
+    # Serialize replacements for this item, including finalization of the same run by two workers.
+    source = s.scalars(
+        update(VectorItem)
+        .where(VectorItem.id == vs.item_id)
+        .values(id=VectorItem.id)
+        .returning(VectorItem.source_sha256)
+    ).one()
+    pipeline = s.get(PipelineRun, run.pipeline_run_id, populate_existing=True) if run.pipeline_run_id else None
+    if pipeline is not None and pipeline.pipeline_name != gates.PIPELINE:
+        pipeline = None
+    if pipeline is not None and pipeline.status != "running":
+        s.rollback()
+        return None
+    if source != vs.source_sha256 or (
+        pipeline is not None and engine.RunSpec.model_validate_json(run.spec_json).initial_image_refs[:1] != [source]
+    ):
+        if pipeline is not None:
+            gates.block(s, pipeline, "source_superseded")
+        else:
+            s.rollback()
+        return None
+
     existing = s.scalars(
         select(VectorCandidate).where(
             VectorCandidate.item_id == vs.item_id,
@@ -1014,6 +1038,8 @@ def _record_candidate(
     ).first()
     params_json = json.dumps({"policy": vs.policy, "decisions": len(vs.decisions)}, sort_keys=True)
     if existing is not None:
+        if existing.svg_sha256 != svg_ref.sha256 or (pipeline is not None and run.status == "done"):
+            gates.supersede(s, [existing.id])
         existing.params_json = params_json
         existing.svg_sha256 = svg_ref.sha256
         existing.render_sha256 = ren_ref.sha256
@@ -1021,8 +1047,7 @@ def _record_candidate(
         existing.metrics_json = cand_metrics.model_dump_json()
         existing.wall_ms = wall_ms
         existing.created = datetime.datetime.now(datetime.UTC)
-        s.commit()
-        cid = existing.id
+        cand = existing
     else:
         cand = VectorCandidate(
             item_id=vs.item_id,
@@ -1037,8 +1062,13 @@ def _record_candidate(
             wall_ms=wall_ms,
         )
         s.add(cand)
-        s.commit()
-        cid = cand.id
+    s.flush()
+    cid = cand.id
+    if pipeline is not None:
+        if run.status == "done":
+            gates.open_review(s, pipeline, run.id, cand)
+        else:
+            gates.mark_blocked(pipeline, "candidate_run_incomplete")
     sweep.mark_pareto_frontier(s, vs.item_id)
     detail = sweep.get_item_detail(s, vs.item_id)
     return next(c for c in detail.candidates if c.id == cid)
@@ -1053,6 +1083,7 @@ def run_agent_arm(
     model: str | None = None,
     priority: llm.Priority = "high",
     max_turns: int = 6,
+    require_approval: bool = False,
     llm_client: llm.LlmClient | None = None,
     root: Path | None = None,
 ) -> AgentArmResult:
@@ -1106,7 +1137,10 @@ def run_agent_arm(
         inject_promoted_learnings=True,
         context={"workload": WORKLOAD, "item_id": item.id, "arm": arm, "policy": policy},
     )
-    run = engine.create_run(s, spec)
+    pipeline = gates.start_review(s, item.id) if require_approval else None
+    run = engine.create_run(
+        s, spec, pipeline_run_id=pipeline.id if pipeline else None, stage_name="produce_candidate" if pipeline else None
+    )
 
     run_row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
     while run_row.status in ("queued", "running"):
@@ -1145,17 +1179,24 @@ def finalize_run(
     spec = engine.RunSpec.model_validate_json(run.spec_json)
     if spec.context.get("workload") != WORKLOAD:
         return None
+    if run.status not in engine.TERMINAL_STATUSES:
+        return None
+    pipeline = s.get(PipelineRun, run.pipeline_run_id) if run.pipeline_run_id else None
+    if pipeline is not None and pipeline.pipeline_name == gates.PIPELINE and pipeline.status != "running":
+        return None
     arm = _arm_of(spec)
     if vs is None:
         vs = rebuild_session(s, run, spec, root=root)
     if not _should_record(vs, arm, run.status):
+        if pipeline is not None and pipeline.pipeline_name == gates.PIPELINE:
+            gates.block(s, pipeline, "no_candidate")
         return None
     if wall_ms is None:
         wall_ms = int(max(0.0, (_utc(run.updated) - _utc(run.created)).total_seconds()) * 1000)
     # Respect the agent's final chosen scene when a harness run finishes cleanly (e.g. after a deliberate rollback);
     # keep `best_svg` as the safety net for direct arms and abnormal exits (budget_exhausted / failed / blocked).
     use_current = run.status == "done" and arm not in DIRECT_ARMS
-    return _record_candidate(s, vs, arm=arm, wall_ms=wall_ms, root=root, use_current_scene=use_current)
+    return _record_candidate(s, vs, arm=arm, wall_ms=wall_ms, root=root, use_current_scene=use_current, run=run)
 
 
 def _utc(dt: datetime.datetime) -> datetime.datetime:

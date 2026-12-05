@@ -4,6 +4,36 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-05
 
+**Bound automatic pipeline retries**
+Asked to continue from explicit pipeline task recovery.
+
+- `pipelines.py` adds an opt-in retry policy, persists each stage's attempt IDs and policy, and blocks a third attempt after a repeated interruption at the same tool and arguments.
+- `engine.py` and `llm.py` record synchronous model-service unavailability and accept an explicit infrastructure or lease-loss classification for interrupted attempts.
+- `test_pipelines.py` covers attempt limits, genuine failure opt-in, automatic MCP handle recovery, repeated interruption, and service unavailability. The implementation plan and gap audit record the remaining API work.
+
+**Follow an inherited MCP task before retrying a pipeline stage**
+Asked to carry unresolved task handles into an interrupted stage retry.
+
+- `engine.py` records the interrupted checkpoint and carries the acknowledged handle into the new attempt. The model sees the original result before continuing.
+- `pipelines.py` adds explicit stage retry. Expired or missing handles block with `expired_task_handle`. The retry and pipeline checkpoint commit together.
+- `test_pipelines.py` exercises live, expired, missing, and unreachable handles against a loopback MCP endpoint. The implementation plan and gap audit describe the remaining retry policy.
+
+**Resume acknowledged MCP tasks across worker restarts**
+Asked to retain remote task handles and report lost outcomes.
+
+- `mcp_client.py`, `tools.py`, `engine.py`, and `worker.py` park tool turns on a saved task handle and advance the same turn after polling it. The trace and run report record unknown outcomes independently of tool errors.
+- `artifacts.py` keeps resumed tool artifacts in the transaction that records their result. `pipelines.py` and `cli.py` recognise a run parked on a tool.
+- `RunDetailScreen.tsx` displays the unknown outcome. Python and web tests exercise resumption, expiry, a missing handle, and a confirmed failure. The implementation plan and gap audit record the remaining pipeline retry work.
+
+**Durable vectorisation candidate approval**
+Asked for a first human gate in the vectorisation gallery using the latest strata-python release.
+
+- `gates.py` (**new**), `models.py`, and the approval migration (**new**) persist owner replies, a seven-day expiry, and the exact SVG digest. Approval and pipeline advance commit together.
+- `vectorise/agent_harness.py`, `vectorise/sweep.py`, and `worker.py` open, supersede, expire, and recover reviews across regular and parked runs.
+- `server/app.py`, `web/openapi.json`, and `web/src/api.generated.ts` expose the gate list and reply path. `VectoriseDetailScreen.tsx` adds review controls beside the comparison.
+- `test_gates.py` (**new**), `test_agent_harness.py`, `test_server_api.py`, web handlers, the approval story and its two visual baselines, and `VectoriseScreen.test.tsx` cover persistence, expiry and old digests, concurrent replies, recovery, and the gallery.
+- `pyproject.toml`, `uv.lock`, and `AGENTS.md` update strata-python to 0.5.3. The README, implementation plan, progress log and gap audit describe the shipped slice.
+
 **Audit of the "not checked" rows in the gap list**
 Asked for: check the rows the gap list marked as not checked, against code at `main` (c439c54).
 

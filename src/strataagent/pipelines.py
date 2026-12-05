@@ -5,16 +5,21 @@ live beside bounded VLM decision stages, sharing the same artifact store, databa
 
 import datetime
 import json
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+from pydantic import Field
+from sqlalchemy import update
 from sqlalchemy.orm import Session
+from strata_python.contracts import ApiModel
 
 from strataagent import engine, llm
+from strataagent.mcp_client import McpError
 from strataagent.models import AgentRun, PipelineRun
-from strataagent.tools import ToolGroup
+from strataagent.tools import PendingMcpTask, ToolGroup
 
 
 @dataclass
@@ -25,6 +30,16 @@ class DeterministicStage:
     fn: Callable[[Session, dict[str, Any], Path | None], dict[str, Any]]
 
 
+RetryCause = Literal["budget_exhausted", "infra_failure", "lease_lost", "failed"]
+
+
+class RetryPolicy(ApiModel):
+    """The total attempts include the initial run."""
+
+    max_attempts: int = Field(default=1, ge=1)
+    on: tuple[RetryCause, ...] = ("budget_exhausted", "infra_failure", "lease_lost")
+
+
 @dataclass
 class AgentStage:
     """An LLM stage whose `RunSpec` and `ToolGroup` are built from the current pipeline state."""
@@ -32,6 +47,7 @@ class AgentStage:
     name: str
     build_spec: Callable[[dict[str, Any]], engine.RunSpec]
     build_tools: Callable[[dict[str, Any]], ToolGroup]
+    retry: RetryPolicy | None = None
 
 
 PipelineStage = DeterministicStage | AgentStage
@@ -68,6 +84,187 @@ def start_pipeline(
     s.add(pr)
     s.commit()
     return advance_pipeline(s, pr.id, pipeline, llm_client=llm_client, artifact_root=artifact_root)
+
+
+def _lock_checkpoint(s: Session, pr: PipelineRun) -> bool:
+    # A no-op update locks the checkpoint on both SQLite and Postgres.
+    return (
+        s.scalars(
+            update(PipelineRun)
+            .where(PipelineRun.id == pr.id, PipelineRun.state_json == pr.state_json, PipelineRun.status == pr.status)
+            .values(updated=PipelineRun.updated)
+            .returning(PipelineRun.id)
+        ).first()
+        is not None
+    )
+
+
+def _retry_policy(state: dict[str, Any], stage: AgentStage) -> RetryPolicy | None:
+    if "retry" not in state:
+        return stage.retry
+    return RetryPolicy.model_validate(state["retry"]) if state["retry"] is not None else None
+
+
+def _attempts(state: dict[str, Any], run_id: int) -> list[int]:
+    # Backfill the current attempt for pipeline rows written before attempt tracking.
+    attempts: list[int] = state.setdefault("attempts", [run_id])
+    return attempts
+
+
+def _checkpoint_attempt(pr: PipelineRun, state: dict[str, Any], run: AgentRun) -> None:
+    state["attempts"].append(run.id)
+    state["active_run_id"] = run.id
+    pr.status = "waiting" if run.status == "waiting_tool" else "running"
+    pr.output_json = None
+    pr.state_json = json.dumps(state, sort_keys=True)
+    pr.updated = datetime.datetime.now(datetime.UTC)
+
+
+def _interrupted_task(run: AgentRun) -> PendingMcpTask | None:
+    interrupted = json.loads(run.state_json).get("interrupted_mcp_turn", {}).get("task")
+    return PendingMcpTask.model_validate(interrupted) if interrupted else None
+
+
+def _block_retry(pr: PipelineRun, state: dict[str, Any], run: AgentRun, error: str, task: PendingMcpTask) -> None:
+    state["active_run_id"] = None
+    pr.status = "blocked"
+    pr.state_json = json.dumps(state, sort_keys=True)
+    pr.updated = datetime.datetime.now(datetime.UTC)
+    pr.output_json = json.dumps(
+        {
+            "stage": run.stage_name,
+            "run_id": run.id,
+            "error": error,
+            "server": task.server,
+            "tool": task.tool,
+            "task_id": task.task_id,
+        }
+    )
+
+
+def _retry_task(s: Session, pr: PipelineRun, state: dict[str, Any], previous: AgentRun, task: PendingMcpTask) -> None:
+    state["retried_run_id"] = previous.id
+    if time.time() >= task.deadline:
+        _block_retry(pr, state, previous, "expired_task_handle", task)
+        return
+    _checkpoint_attempt(pr, state, engine.inherit_interrupted_task(s, previous))
+
+
+def retry_interrupted_stage(
+    s: Session,
+    pipeline_run_id: int,
+    pipeline: Pipeline,
+    *,
+    interrupted_run_id: int,
+    llm_client: llm.LlmClient,
+    artifact_root: Path | None = None,
+) -> PipelineRun:
+    """Replace a confirmed interrupted attempt with a retry of the same stage and acknowledged task."""
+    pr = s.get_one(PipelineRun, pipeline_run_id)
+    if pr.pipeline_name != pipeline.name:
+        raise ValueError("The pipeline definition does not match this run.")
+    if not _lock_checkpoint(s, pr):
+        s.rollback()
+        return s.get_one(PipelineRun, pipeline_run_id)
+    state = json.loads(pr.state_json)
+    if state.get("retried_run_id") == interrupted_run_id:
+        s.rollback()
+        return pr
+    previous = s.get_one(AgentRun, interrupted_run_id, populate_existing=True)
+    output = json.loads(pr.output_json or "{}")
+    if (
+        interrupted_run_id not in (state.get("active_run_id"), output.get("run_id"))
+        or previous.pipeline_run_id != pr.id
+        or pr.current_stage >= len(pipeline.stages)
+        or not isinstance(stage := pipeline.stages[pr.current_stage], AgentStage)
+        or previous.stage_name != stage.name
+    ):
+        s.rollback()
+        raise ValueError("The interrupted run is not the current agent stage attempt.")
+
+    claimed = s.scalars(
+        update(AgentRun)
+        .where(
+            AgentRun.id == previous.id, AgentRun.status == previous.status, AgentRun.state_json == previous.state_json
+        )
+        .values(updated=AgentRun.updated)
+        .returning(AgentRun.id)
+    ).first()
+    if claimed is None:
+        s.rollback()
+        return s.get_one(PipelineRun, pipeline_run_id)
+    task = engine.pending_mcp_task(previous) or _interrupted_task(previous)
+    if task is None:
+        s.rollback()
+        raise ValueError("The interrupted attempt has no acknowledged MCP task to follow.")
+    attempts = _attempts(state, previous.id)
+    policy = _retry_policy(state, stage)
+    if policy is not None and len(attempts) >= policy.max_attempts:
+        s.rollback()
+        raise ValueError("The stage has reached its attempt limit.")
+    state["retry"] = policy.model_dump(mode="json") if policy else None
+
+    engine.fail_run(s, previous.id, "Pipeline attempt interrupted", commit=False)
+    _retry_task(s, pr, state, previous, task)
+    s.commit()
+    return advance_pipeline(s, pr.id, pipeline, llm_client=llm_client, artifact_root=artifact_root)
+
+
+def _schedule_retry(
+    s: Session, pr: PipelineRun, state: dict[str, Any], stage: AgentStage, run: AgentRun, outcome: dict[str, Any]
+) -> bool:
+    policy = _retry_policy(state, stage)
+    cause = outcome.get("failure_kind") or run.status
+    if policy is None or cause not in policy.on:
+        return False
+    state["retry"] = policy.model_dump(mode="json")
+    attempts = _attempts(state, run.id)
+    if len(attempts) >= policy.max_attempts:
+        return False
+
+    task = _interrupted_task(run)
+    if any(
+        task is None or (item["server"], item["task_id"]) != (task.server, task.task_id)
+        for item in outcome.get("unknown_tasks", [])
+    ):
+        return False
+    if task is not None:
+        # Only an explicitly classified interruption can pass the policy check above.
+        if time.time() < task.deadline and len(attempts) >= 2:
+            prior = s.get(AgentRun, attempts[-2])
+            prior_task = _interrupted_task(prior) if prior else None
+            if prior_task and (prior_task.server, prior_task.tool, prior_task.arguments_digest) == (
+                task.server,
+                task.tool,
+                task.arguments_digest,
+            ):
+                _block_retry(pr, state, run, "repeated_infra_failure", task)
+                return True
+        _retry_task(s, pr, state, run, task)
+    else:
+        old = json.loads(run.state_json)
+        messages = old["messages"]
+        messages.append(
+            {
+                "role": "user",
+                "content": "This is a new stage attempt. Check the prior results and continue from the work already completed.",
+            }
+        )
+        retry = engine.create_run(
+            s,
+            engine.RunSpec.model_validate_json(run.spec_json),
+            pipeline_run_id=pr.id,
+            stage_name=stage.name,
+            initial_messages=messages,
+            effective_system_prompt=old.get("effective_system_prompt"),
+            commit=False,
+        )
+        retry_state = json.loads(retry.state_json)
+        if engine.MCP_SNAPSHOTS_KEY in old:
+            retry_state[engine.MCP_SNAPSHOTS_KEY] = old[engine.MCP_SNAPSHOTS_KEY]
+        retry.state_json = json.dumps(retry_state)
+        _checkpoint_attempt(pr, state, retry)
+    return True
 
 
 def advance_pipeline(
@@ -109,24 +306,44 @@ def advance_pipeline(
 
         # AgentStage: start a new run or resume the active parked run for this stage.
         active_id: int | None = pstate.get("active_run_id")
-        tools = stage.build_tools(data)
         if active_id is None:
+            tools = stage.build_tools(data)
+            if not _lock_checkpoint(s, pr) or pr.state_json != json.dumps(pstate, sort_keys=True):
+                s.rollback()
+                return s.get_one(PipelineRun, pipeline_run_id)
             spec = stage.build_spec(data)
-            run = engine.create_run(s, spec, pipeline_run_id=pr.id, stage_name=stage.name)
-            pstate["active_run_id"] = run.id
-            pr.state_json = json.dumps(pstate, sort_keys=True)
+            run = engine.create_run(s, spec, pipeline_run_id=pr.id, stage_name=stage.name, commit=False)
+            pstate["retry"] = stage.retry.model_dump(mode="json") if stage.retry else None
+            pstate["attempts"] = []
+            _checkpoint_attempt(pr, pstate, run)
             s.commit()
             run = engine.drive_run(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
         else:
             run = s.get(AgentRun, active_id)
             if run is None:  # pragma: no cover - defensive
                 raise KeyError(f"Missing active run {active_id} for pipeline {pr.id}.")
-            if run.status == "waiting_llm":
-                run = engine.step_run(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
-            if run.status in ("queued", "running"):
+            if run.status in ("queued", "running", "waiting_llm", "waiting_tool"):
+                pending = engine.pending_mcp_task(run)
+                inherited = pending is not None and "interrupted_attempt" in json.loads(run.state_json)
+                try:
+                    # Reaching the original deadline must block even when tool discovery is unavailable.
+                    tools = (
+                        ToolGroup([])
+                        if pending and inherited and time.time() >= pending.deadline
+                        else stage.build_tools(data)
+                    )
+                except McpError:
+                    if not inherited:
+                        raise
+                    return pr
                 run = engine.drive_run(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
 
-        if run.status in ("waiting_llm", "waiting_human"):
+        # An interrupted attempt may have been replaced while its runner was returning from a poll.
+        if not _lock_checkpoint(s, pr) or json.loads(pr.state_json).get("active_run_id") != run.id:
+            s.rollback()
+            return s.get_one(PipelineRun, pipeline_run_id)
+
+        if run.status in ("waiting_llm", "waiting_tool", "waiting_human"):
             pr.status = "waiting"
             pr.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
@@ -135,13 +352,24 @@ def advance_pipeline(
         pstate["active_run_id"] = None
         outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
         if run.status != "done":
+            if _schedule_retry(s, pr, pstate, stage, run, outcome):
+                s.commit()
+                if pr.status == "blocked":
+                    return pr
+                continue
             pr.status = run.status
-            pr.output_json = json.dumps({"stage": stage.name, "run_id": run.id, "outcome": outcome})
+            output = {"stage": stage.name, "run_id": run.id, "outcome": outcome}
+            if outcome.get("error") == "expired_task_handle":
+                output.update({key: outcome[key] for key in ("error", "server", "tool", "task_id")})
+            pr.output_json = json.dumps(output)
             pr.state_json = json.dumps(pstate, sort_keys=True)
             pr.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
             return pr
 
+        pstate.setdefault("stage_attempts", {})[str(pr.current_stage)] = _attempts(pstate, run.id)
+        for key in ("retry", "attempts"):
+            pstate.pop(key, None)
         data[stage.name] = outcome
         pstate["data"] = data
         pr.current_stage += 1

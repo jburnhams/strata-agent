@@ -37,6 +37,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/gates/{gate_id}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Gate Reply */
+        post: operations["post_gate_reply_api_gates__gate_id__replies_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -432,6 +449,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vectorise/items/{item_id}/gates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Vectorise Gates */
+        get: operations["get_vectorise_gates_api_vectorise_items__item_id__gates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vectorise/items/{item_id}/sweep": {
         parameters: {
             query?: never;
@@ -517,6 +551,11 @@ export interface components {
              * @enum {string}
              */
             priority: "high" | "normal" | "low";
+            /**
+             * Require Approval
+             * @default false
+             */
+            require_approval: boolean;
         };
         /**
          * AgentArmResult
@@ -632,6 +671,51 @@ export interface components {
             path: string;
             /** Total Bytes */
             total_bytes: number | null;
+        };
+        /** GateRecord */
+        GateRecord: {
+            /** Bound Digest */
+            bound_digest: string;
+            /** Candidate Id */
+            candidate_id: number;
+            /** Decision */
+            decision: ("approve" | "reject") | null;
+            /**
+             * Expires
+             * Format: date-time
+             */
+            expires: string;
+            /** Id */
+            id: number;
+            /**
+             * Kind
+             * @default edge_approval
+             * @constant
+             */
+            kind: "edge_approval";
+            /** Pipeline Run Id */
+            pipeline_run_id: number;
+            /** Replied By */
+            replied_by: string | null;
+            /** Resolved */
+            resolved: string | null;
+            /** Run Id */
+            run_id: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "resolved" | "expired" | "superseded";
+        };
+        /** GateReply */
+        GateReply: {
+            /** Bound Digest */
+            bound_digest: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "reject";
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -1303,6 +1387,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_gate_reply_api_gates__gate_id__replies_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                gate_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GateReply"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GateRecord"];
                 };
             };
             /** @description Validation Error */
@@ -2091,6 +2210,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentArmResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_vectorise_gates_api_vectorise_items__item_id__gates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GateRecord"][];
                 };
             };
             /** @description Validation Error */

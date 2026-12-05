@@ -7,6 +7,7 @@ import http.server
 import json
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -355,9 +356,13 @@ def test_mcp_client_discovers_calls_images_sse_errors_and_worker_integration(db_
     assert engine.fail_run(db_session, mcp_run.id, "ignored").status == "done"
 
 
-def test_mcp_client_auto_uses_2026_tasks_for_slow_tools(db_session: Session, tmp_path: Path):
+@pytest.mark.parametrize("terminal", ["completed", "lost", "expired", "failed", "transient"])
+def test_mcp_client_auto_uses_2026_tasks_for_slow_tools(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, terminal: str
+):
     """Tools advertising execution.taskSupport='optional' on a 2026-07-28 Tasks server auto-run via MCP Tasks."""
     polls: dict[str, int] = {}
+    task_outcome = "completed"
     methods_seen: list[str] = []
 
     class _TasksHandler(http.server.BaseHTTPRequestHandler):
@@ -428,8 +433,26 @@ def test_mcp_client_auto_uses_2026_tasks_for_slow_tools(db_session: Session, tmp
                 )
             elif method == "tasks/get":
                 tid = str(params.get("taskId") or "")
+                assert tid == "t-1"
                 polls[tid] = polls.get(tid, 0) + 1
-                if polls[tid] < 2:
+                if task_outcome == "transient" and polls[tid] == 1:
+                    self.send_error(503)
+                elif task_outcome == "lost":
+                    self._send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "Unknown task"}})
+                elif task_outcome == "failed":
+                    self._send(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": {
+                                "resultType": "complete",
+                                "taskId": tid,
+                                "status": "failed",
+                                "statusMessage": "Job failed",
+                            },
+                        }
+                    )
+                elif polls[tid] < 2:
                     self._send(
                         {
                             "jsonrpc": "2.0",
@@ -522,6 +545,85 @@ def test_mcp_client_auto_uses_2026_tasks_for_slow_tools(db_session: Session, tmp
         assert "slow_vectorise" not in defer_names
         # Single tools/list round-trip (no double discovery).
         assert methods_seen.count("tools/list") == before_list_calls + 1
+
+        # Restart with a new session and MCP client while a model turn is parked.
+        use_deferred = terminal in ("lost", "expired")
+        first_run = deferred_run if use_deferred else eager_run
+        engine.fail_run(db_session, run.id, "Direct adapter check finished")
+        engine.fail_run(db_session, (eager_run if use_deferred else deferred_run).id, "Discovery check finished")
+        tool = "CallMcpTool" if use_deferred else "slow_vectorise"
+        call_args: dict[str, Any] = {"path": "plate.png"}
+        if use_deferred:
+            call_args = {"name": "slow_vectorise", "arguments": call_args}
+        clock = SimpleNamespace(now=1000.0)
+        fake_time = SimpleNamespace(time=lambda: clock.now)
+        monkeypatch.setattr(engine, "time", fake_time)
+        monkeypatch.setattr(worker, "time", fake_time)
+        monkeypatch.setattr(mcp_client, "time", fake_time)
+        fake = _FakeLlm(
+            [
+                llm.LlmResponse(
+                    tool_calls=[
+                        llm.LlmToolCall(id="slow", name=tool, arguments=call_args),
+                        llm.LlmToolCall(id="tail", name="invalid_tail", arguments={}),
+                    ]
+                )
+            ]
+        )
+        submissions = methods_seen.count("tools/call")
+        before_polls = methods_seen.count("tasks/get")
+        parked = worker.step_one(db_session, first_run.id, llm_client=fake, artifact_root=tmp_path)
+        assert parked.status == "waiting_tool"
+        assert methods_seen.count("tasks/get") == before_polls
+        task_outcome = terminal
+        db_session.commit()
+        with Session(db_session.get_bind()) as restarted:
+            assert worker.tick(restarted, llm_client=fake, artifact_root=tmp_path) == []
+            for seconds in [31] if terminal == "expired" else [1, 1] if terminal in ("completed", "transient") else [1]:
+                clock.now += seconds
+                polled = worker.tick(restarted, llm_client=fake, artifact_root=tmp_path)
+                assert polled[0].status == "waiting_tool"  # The unstarted suffix still has to run.
+            events = engine.list_events(restarted, first_run.id)
+            assert [e.payload["task_id"] for e in events if e.kind == "mcp_task_started"] == ["t-1"]
+            (result,) = [e.payload for e in events if e.kind == "tool_result"]
+            assert result["id"] == "slow"
+            if terminal in ("lost", "expired"):
+                assert result["outcome"] == "unknown"
+                assert result["is_error"] is False
+                assert "do not call the tool again" in result["text"]
+            elif terminal == "failed":
+                assert result["is_error"] is True
+                assert "Job failed" in result["text"]
+            else:
+                assert '<vectorise paths="42"/>' in result["text"]
+                assert len(result["image_refs"]) == 1
+            assert methods_seen.count("tools/call") == submissions + 1
+            after_polls = methods_seen.count("tasks/get") - before_polls
+            assert after_polls == {"completed": 2, "transient": 2, "expired": 0, "failed": 1, "lost": 1}[terminal]
+            # Resume the rest of the original turn before issuing another model request.
+            final = worker.step_one(
+                restarted,
+                first_run.id,
+                llm_client=_FakeLlm(
+                    [
+                        llm.LlmResponse(
+                            tool_calls=[
+                                llm.LlmToolCall(
+                                    id="finish",
+                                    name="Complete",
+                                    arguments={"status": "done", "summary": "Recorded available results"},
+                                )
+                            ]
+                        )
+                    ]
+                ),
+                artifact_root=tmp_path,
+            )
+            assert final.status == "done"
+            assert bool((final.outcome or {}).get("unknown_tasks")) == (terminal in ("lost", "expired"))
+            events = engine.list_events(restarted, first_run.id)
+            assert [e.payload["id"] for e in events if e.kind == "tool_call"] == ["slow", "tail", "finish"]
+            assert methods_seen.count("tools/call") == submissions + 1
 
         # Two deferred servers get paired prefixed names in both tool descriptions and search instructions.
         two_defer = engine.create_run(

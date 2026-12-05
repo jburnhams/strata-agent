@@ -13,6 +13,7 @@ import type {
   VectorCandidateRecord,
   VectorItemSummary,
 } from '../api'
+import type { components } from '../api.generated'
 import {
   defaultSettings,
   initialEvents,
@@ -41,6 +42,7 @@ export const mock = {
   learnings: [...initialLearnings] as LearningCandidateOut[],
   vectorBackends: [...initialVectorBackends] as BackendInfo[],
   vectorItems: [...initialVectorItems] as VectorItemSummary[],
+  vectorGates: {} as Record<number, components['schemas']['GateRecord'][]>,
   vectorCandidates: { ...initialVectorCandidates } as Record<number, VectorCandidateRecord[]>,
 }
 
@@ -53,7 +55,25 @@ export function resetMock() {
   mock.learnings = [...initialLearnings]
   mock.vectorBackends = [...initialVectorBackends]
   mock.vectorItems = [...initialVectorItems]
+  mock.vectorGates = {}
   mock.vectorCandidates = { ...initialVectorCandidates }
+}
+
+export function vectorGateFixture(state: 'open' | 'expired' | 'superseded') {
+  const candidate = (initialVectorCandidates[1] ?? [])[0] as VectorCandidateRecord
+  return {
+    id: 1,
+    kind: 'edge_approval',
+    pipeline_run_id: 1,
+    run_id: 1,
+    candidate_id: candidate.id,
+    bound_digest: candidate.svg_sha256,
+    expires: '2026-12-12T00:00:00Z',
+    state,
+    decision: null,
+    replied_by: null,
+    resolved: null,
+  } satisfies components['schemas']['GateRecord']
 }
 
 const at = (path: string) => `*${path}`
@@ -74,6 +94,8 @@ export const paths = {
   vectorSeed: '/api/vectorise/items/seed',
   vectorItem: '/api/vectorise/items/:id',
   vectorSweep: '/api/vectorise/items/:id/sweep',
+  vectorGates: '/api/vectorise/items/:id/gates',
+  gateReply: '/api/gates/:id/replies',
   vectorAgent: '/api/vectorise/items/:id/agent',
   problems: '/api/problems',
   problem: '/api/problems/:id',
@@ -237,11 +259,25 @@ export const handlers = [
     return HttpResponse.json({ item: updated, candidates: next })
   }),
   // A Haiku arm: a new run, and the arm's candidate added to the item (as the server records the best scene).
+  http.get(at(paths.vectorGates), ({ params }) => HttpResponse.json(mock.vectorGates[Number(params.id)] ?? [])),
+  http.post(at(paths.gateReply), async ({ params, request }) => {
+    const body = (await request.json()) as components['schemas']['GateReply']
+    const gate = Object.values(mock.vectorGates)
+      .flat()
+      .find(g => g.id === Number(params.id))
+    if (!gate || gate.state !== 'open' || gate.bound_digest !== body.bound_digest)
+      return refused('This approval is no longer open for that SVG.')
+    gate.state = 'resolved'
+    gate.decision = body.decision
+    gate.replied_by = 'owner'
+    gate.resolved = new Date().toISOString()
+    return HttpResponse.json(gate)
+  }),
   http.post(at(paths.vectorAgent), async ({ params, request }) => {
     const id = Number(params.id)
     const item = mock.vectorItems.find(i => i.id === id)
     if (!item) return refused(`There is no vectorisation item #${String(params.id)}.`, 404)
-    const b = (await request.json()) as { arm: AgentArmResult['arm'] }
+    const b = (await request.json()) as { arm: AgentArmResult['arm']; require_approval?: boolean }
     const runId = Math.max(0, ...mock.runs.map(r => r.id)) + 1
     const run: RunSummary = {
       ...(mock.runs[0] as RunSummary),
@@ -256,6 +292,24 @@ export const handlers = [
     const base = (initialVectorCandidates[1] ?? [])[0] as VectorCandidateRecord
     const candidate: VectorCandidateRecord = { ...base, id: 900 + runId, item_id: id, backend: b.arm, preset: 'clean', pareto: true }
     mock.vectorCandidates[id] = [candidate, ...(mock.vectorCandidates[id] ?? [])]
+    if (b.require_approval) {
+      mock.vectorGates[id] = [
+        {
+          id: runId,
+          kind: 'edge_approval',
+          pipeline_run_id: runId,
+          run_id: runId,
+          candidate_id: candidate.id,
+          bound_digest: candidate.svg_sha256,
+          expires: new Date(Date.now() + 7 * 86400_000).toISOString(),
+          state: 'open',
+          decision: null,
+          replied_by: null,
+          resolved: null,
+        },
+        ...(mock.vectorGates[id] ?? []),
+      ]
+    }
     const result: AgentArmResult = { arm: b.arm, item_id: id, run, candidate }
     return HttpResponse.json(result)
   }),

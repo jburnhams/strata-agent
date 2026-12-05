@@ -12,6 +12,7 @@ describe('api helpers', () => {
     expect(statusTone('blocked')).toBe('danger')
     expect(statusTone('rejected')).toBe('danger')
     expect(statusTone('waiting_llm')).toBe('warning')
+    expect(statusTone('waiting_tool')).toBe('warning')
     expect(statusTone('waiting_human')).toBe('warning')
     expect(statusTone('budget_exhausted')).toBe('warning')
     expect(statusTone('queued')).toBe('neutral')

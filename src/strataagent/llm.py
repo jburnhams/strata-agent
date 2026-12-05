@@ -32,6 +32,10 @@ class LlmError(RuntimeError):
     """A model call failed at the provider or strata-models boundary."""
 
 
+class LlmInfrastructureError(LlmError):
+    """The synchronous model service was unavailable before a tool turn could be returned."""
+
+
 class ContextOverflowError(LlmError):
     """The provider refused the request because its input exceeded the context window."""
 
@@ -174,7 +178,7 @@ class StrataModelsClient:
                 raise ContextOverflowError(str(e)) from e
             raise LlmError(str(e)) from e
         except sm.Unavailable as e:
-            raise LlmError(str(e)) from e
+            raise LlmInfrastructureError(str(e)) from e
         return _from_chat_answer(sm.ChatAnswer.from_json(raw))
 
     def submit_async(self, req: LlmRequest) -> int:

@@ -65,3 +65,38 @@ def test_a_reload_on_any_screen_gets_the_app(server: str):
     with urllib.request.urlopen(server + "/settings?tab=appearance", timeout=10) as r:  # noqa: S310 - loopback
         assert r.status == 200
         assert '<base href="./">' in r.read().decode()
+
+
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+def test_vectorisation_approval_over_http(server: str, decision: str):
+    from strataagent import db, engine, gates
+    from strataagent.models import PipelineRun, VectorCandidate
+    from strataagent.vectorise import sweep
+
+    with db.session() as s:
+        item = sweep.seed_starter_corpus(s)[0]
+        detail = sweep.run_baseline_sweep(s, item.id, backends=["vtracer"])
+        candidate = s.get_one(VectorCandidate, detail.candidates[0].id)
+        pipeline = gates.start_review(s, item.id)
+        run = engine.create_run(s, engine.RunSpec(initial_user_message="Vectorise"), pipeline_run_id=pipeline.id)
+        gates.open_review(s, pipeline, run.id, candidate)
+        pipeline_id = pipeline.id
+        s.commit()
+
+    status, rows = call(server, "GET", f"/api/vectorise/items/{item.id}/gates")
+    assert status == 200
+    (gate,) = rows
+    assert gate["state"] == "open"
+    path = f"/api/gates/{gate['id']}/replies"
+    assert call(server, "POST", path, {"decision": decision, "bound_digest": "0" * 64})[0] == 400
+    reply = {"decision": decision, "bound_digest": gate["bound_digest"]}
+    status, resolved = call(server, "POST", path, reply)
+    assert status == 200
+    assert resolved["state"] == "resolved"
+    assert resolved["decision"] == decision
+    assert call(server, "POST", path, reply) == (200, resolved)
+    with db.session() as s:
+        pipeline = s.get_one(PipelineRun, pipeline_id)
+        assert pipeline.status == ("done" if decision == "approve" else "blocked")
+        if decision == "approve":
+            assert json.loads(pipeline.output_json or "{}")["svg_sha256"] == gate["bound_digest"]

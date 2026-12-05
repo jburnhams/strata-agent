@@ -29,7 +29,7 @@ from strata_python import web
 from strata_python.contracts import Page
 from strata_python.db.web import DbSession, add_database
 
-from strataagent import __version__, artifacts, db, engine, settings, store, system, worker
+from strataagent import __version__, artifacts, db, engine, gates, settings, store, system, worker
 from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
 from strataagent.vectorise import sweep as vec_sweep
@@ -156,7 +156,16 @@ def create_app() -> FastAPI:
             model=req.model,
             priority=req.priority,
             max_turns=req.max_turns,
+            require_approval=req.require_approval,
         )
+
+    @app.get("/api/vectorise/items/{item_id}/gates")
+    def get_vectorise_gates(item_id: int, s: DbSession) -> list[gates.GateRecord]:
+        return gates.list_for_item(s, item_id)
+
+    @app.post("/api/gates/{gate_id}/replies")
+    def post_gate_reply(gate_id: int, s: DbSession, body: gates.GateReply) -> gates.GateRecord:
+        return gates.reply(s, gate_id, body)
 
     @app.get("/api/vectorise/report")
     def get_vectorise_report(s: DbSession) -> vec_agent.PilotReport:
