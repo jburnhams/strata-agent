@@ -480,6 +480,7 @@ def create_run(
     stage_name: str | None = None,
     initial_messages: list[dict[str, Any]] | None = None,
     effective_system_prompt: str | None = None,
+    commit: bool = True,
 ) -> AgentRun:
     """Create a new queued `AgentRun` and emit its `run_started` event."""
     now = datetime.datetime.now(datetime.UTC)
@@ -529,7 +530,8 @@ def create_run(
         s, run, state, "run_started", {"model": spec.model, "priority": spec.priority, "template": spec.template_name}
     )
     run.state_json = json.dumps(state)
-    s.commit()
+    if commit:
+        s.commit()
     return run
 
 
@@ -792,6 +794,31 @@ def _apply_tool_calls(
         state["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": res.text})
         pending_images.extend(res.image_refs)
         pinned_images.extend(res.pinned_image_refs)
+        if following and pending is not None and state.get("interrupted_attempt", {}).get("pending_tasks"):
+            if res.outcome == "unknown":
+                _finish_run(
+                    s,
+                    run,
+                    state,
+                    status="blocked",
+                    reason="expired_task_handle",
+                    outcome={
+                        "error": "expired_task_handle",
+                        "server": pending.server,
+                        "tool": pending.tool,
+                        "task_id": pending.task_id,
+                    },
+                )
+                return
+            state["interrupted_attempt"]["pending_tasks"] = []
+            _patch_dangling_tool_calls(state["messages"])
+            state["messages"].append(
+                {
+                    "role": "user",
+                    "content": "The previous attempt was interrupted. Review the recovered task result and the prior "
+                    "tool results before continuing. Do not reissue the recovered tool call.",
+                }
+            )
         if res.ending_status is not None:
             outcome: dict[str, Any] = dict(res.ending_payload or {"status": res.ending_status})
             _finish_run(s, run, state, status=res.ending_status, outcome=outcome)
@@ -1081,7 +1108,7 @@ def pending_mcp_task(run: AgentRun) -> PendingMcpTask | None:
     return PendingMcpTask.model_validate(task) if task else None
 
 
-def fail_run(s: Session, run_id: int, error: str) -> AgentRun:
+def fail_run(s: Session, run_id: int, error: str, *, commit: bool = True) -> AgentRun:
     """Record a setup failure, blocking if a pending task may already have acted."""
     run = s.get(AgentRun, run_id)
     if run is None:
@@ -1091,10 +1118,15 @@ def fail_run(s: Session, run_id: int, error: str) -> AgentRun:
     state: dict[str, Any] = json.loads(run.state_json)
     continuation = state.pop("mcp_turn", None)
     status = "failed"
+    outcome: dict[str, Any] = {"error": error}
     if continuation and continuation["task"]:
         status = "blocked"
+        state["interrupted_mcp_turn"] = continuation
         task = PendingMcpTask.model_validate(continuation["task"])
         call = llm.LlmToolCall.model_validate(continuation["calls"][0])
+        if state.get("interrupted_attempt", {}).get("pending_tasks") and time.time() >= task.deadline:
+            outcome.update(error="expired_task_handle", server=task.server, tool=task.tool, task_id=task.task_id)
+            error = "expired_task_handle"
         state.setdefault("unknown_tasks", []).append(
             {"id": call.id, "server": task.server, "tool": task.tool, "task_id": task.task_id}
         )
@@ -1112,11 +1144,47 @@ def fail_run(s: Session, run_id: int, error: str) -> AgentRun:
             },
         )
         state["messages"].append({"role": "tool", "tool_call_id": call.id, "content": unknown_mcp_outcome().text})
-    _finish_run(s, run, state, status=status, outcome={"error": error}, reason=error)
+    _finish_run(s, run, state, status=status, outcome=outcome, reason=error)
     run.state_json = json.dumps(state)
     run.updated = datetime.datetime.now(datetime.UTC)
-    s.commit()
+    if commit:
+        s.commit()
     return run
+
+
+def inherit_interrupted_task(s: Session, previous: AgentRun) -> AgentRun:
+    """Create a retry parked on the old handle, in the caller's pipeline transaction."""
+    old = json.loads(previous.state_json)
+    continuation = old["interrupted_mcp_turn"]
+    task = PendingMcpTask.model_validate(continuation["task"])
+    call = llm.LlmToolCall.model_validate(continuation["calls"][0])
+    # The interrupted attempt's unknown result belongs in its trace. The retry has yet to resolve this call.
+    messages = [
+        message
+        for message in old["messages"]
+        if message.get("role") != "tool" or message.get("tool_call_id") != call.id
+    ]
+    retry = create_run(
+        s,
+        RunSpec.model_validate_json(previous.spec_json),
+        pipeline_run_id=previous.pipeline_run_id,
+        stage_name=previous.stage_name,
+        initial_messages=messages,
+        effective_system_prompt=old.get("effective_system_prompt"),
+        commit=False,
+    )
+    state = json.loads(retry.state_json)
+    if MCP_SNAPSHOTS_KEY in old:
+        state[MCP_SNAPSHOTS_KEY] = old[MCP_SNAPSHOTS_KEY]
+    state["unread"] = old.get("unread", [])
+    state["unknown_tasks"] = [item for item in old.get("unknown_tasks", []) if item["id"] != call.id]
+    state["interrupted_attempt"] = {"run_id": previous.id, "pending_tasks": [task.model_dump()]}
+    # Calls queued behind the task never started. Leave them for the model to reconsider after seeing the result.
+    state["mcp_turn"] = {**continuation, "calls": [call.model_dump()], "monitors": [], "bookkeeping": False}
+    _emit(s, retry, state, "mcp_task_inherited", {"id": call.id, "name": call.name, **state["interrupted_attempt"]})
+    retry.status = "waiting_tool"
+    retry.state_json = json.dumps(state)
+    return retry
 
 
 def repin_run(s: Session, run_id: int) -> AgentRun:

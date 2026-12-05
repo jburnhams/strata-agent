@@ -1,11 +1,15 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
+from strata_python.http_server import ScriptedServer
 
-from strataagent import engine, llm, pipelines
+from strataagent import engine, llm, mcp_client, pipelines, worker
+from strataagent.models import AgentRun
 from strataagent.tools import ToolGroup, make_complete_tool
 from tests.unit.test_engine import FakeLlm
 
@@ -94,10 +98,7 @@ def test_pipeline_failure_paths(db_session: Session):
 
 
 def test_pipeline_budget_exhausted_is_terminal_on_resume(db_session: Session):
-    from sqlalchemy import select
-
     from strataagent import builtins
-    from strataagent.models import AgentRun
 
     p = pipelines.Pipeline(
         name="budget-agent",
@@ -133,3 +134,185 @@ def test_pipeline_budget_exhausted_is_terminal_on_resume(db_session: Session):
     resumed = pipelines.advance_pipeline(db_session, pr.id, p, llm_client=FakeLlm([]))
     assert resumed.status == "budget_exhausted"
     assert len(db_session.scalars(select(AgentRun)).all()) == 1
+
+
+@pytest.mark.parametrize("result", ["live", "expired", "missing", "offline", "worker_offline"])
+def test_pipeline_retry_inherits_acknowledged_mcp_task(
+    db_session: Session, http_server: ScriptedServer, monkeypatch: pytest.MonkeyPatch, result: str
+):
+    clock = SimpleNamespace(now=1000.0)
+    for module in (engine, mcp_client, pipelines):
+        monkeypatch.setattr(module, "time", SimpleNamespace(time=lambda: clock.now))
+
+    def rpc(request_id: int, **fields: object) -> None:
+        http_server.route("POST", "/mcp", {"jsonrpc": "2.0", "id": request_id, **fields}, once=True)
+
+    def discovery() -> None:
+        rpc(
+            1,
+            result={
+                "resultType": "complete",
+                "supportedVersions": ["2026-07-28"],
+                "capabilities": {"tools": {}, "extensions": {"io.modelcontextprotocol/tasks": {}}},
+            },
+        )
+        rpc(
+            2,
+            result={
+                "resultType": "complete",
+                "tools": [
+                    {
+                        "name": "publish",
+                        "inputSchema": {"type": "object", "properties": {}},
+                        "execution": {"taskSupport": "required"},
+                    }
+                ],
+            },
+        )
+
+    url = http_server.url + "/mcp"
+    definition = pipelines.Pipeline(
+        "review",
+        [
+            pipelines.AgentStage(
+                "publish",
+                lambda _data: engine.RunSpec(initial_user_message="Publish", mcp_servers=[url]),
+                lambda _data: ToolGroup([*mcp_client.load_mcp_tools(url), make_complete_tool()]),
+            )
+        ],
+    )
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(id="original", name="publish"),
+                    llm.LlmToolCall(id="unstarted", name="publish"),
+                ]
+            ),
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="finish",
+                        name="Complete",
+                        arguments={"status": "done", "summary": "Published"},
+                    )
+                ]
+            ),
+        ]
+    )
+
+    discovery()
+    rpc(3, result={"resultType": "task", "taskId": "publish-1", "status": "working", "ttl": 2000})
+    pipe = pipelines.start_pipeline(db_session, definition, {}, llm_client=fake)
+    assert pipe.status == "waiting"
+    previous_id = json.loads(pipe.state_json)["active_run_id"]
+    pipe_id = pipe.id
+    if result == "live":
+        # A worker already recorded the original interruption. The pipeline reconciles it before the explicit retry.
+        engine.fail_run(db_session, previous_id, "worker interrupted")
+        assert pipelines.advance_pipeline(db_session, pipe_id, definition, llm_client=fake).status == "blocked"
+    clock.now += 3 if result == "expired" else 1
+    if result in ("offline", "worker_offline"):
+        http_server.route("POST", "/mcp", status=503, once=True)  # Discovery
+        http_server.route("POST", "/mcp", status=503, once=True)  # Legacy handshake fallback
+    elif result != "expired":
+        discovery()
+        if result == "missing":
+            rpc(3, error={"code": -32602, "message": "Unknown task"})
+        else:
+            rpc(
+                3,
+                result={
+                    "resultType": "complete",
+                    "taskId": "publish-1",
+                    "status": "completed",
+                    "result": {"content": [{"type": "text", "text": "Original publication succeeded."}]},
+                },
+            )
+
+    with Session(db_session.get_bind()) as restarted:
+        retry = pipelines.retry_interrupted_stage(
+            restarted, pipe_id, definition, interrupted_run_id=previous_id, llm_client=fake
+        )
+        if result in ("offline", "worker_offline"):
+            assert retry.status == "waiting"
+            clock.now += 2
+            if result == "worker_offline":
+                http_server.route("POST", "/mcp", status=503, once=True)
+                http_server.route("POST", "/mcp", status=503, once=True)
+                advanced = worker.tick(restarted, llm_client=fake)
+                assert [run.status for run in advanced] == ["blocked"]
+            retry = pipelines.advance_pipeline(restarted, pipe_id, definition, llm_client=fake)
+        assert retry.status == ("done" if result == "live" else "blocked")
+        assert restarted.get_one(AgentRun, previous_id).status == "blocked"
+        run_count = len(list(restarted.scalars(select(AgentRun))))
+        assert run_count == (1 if result == "expired" else 2)
+        assert (
+            pipelines.retry_interrupted_stage(
+                restarted, pipe_id, definition, interrupted_run_id=previous_id, llm_client=fake
+            ).status
+            == retry.status
+        )
+        assert len(list(restarted.scalars(select(AgentRun)))) == run_count
+
+        if result == "live":
+            (initial, resumed) = fake.requests
+            assert initial.run_id == previous_id
+            assert resumed.run_id != previous_id
+            assert any(message.get("content") == "Original publication succeeded." for message in resumed.messages)
+            assert any("Do not reissue" in message.get("content", "") for message in resumed.messages)
+            assert json.loads(retry.output_json or "{}")["publish"]["summary"] == "Published"
+        else:
+            assert len(fake.requests) == 1
+            output = json.loads(retry.output_json or "{}")
+            assert (output["error"], output["tool"], output["task_id"]) == (
+                "expired_task_handle",
+                "publish",
+                "publish-1",
+            )
+
+    requests = [request.json() for request in http_server.requests]
+    assert sum(request["method"] == "tools/call" for request in requests) == 1
+    assert [request["params"]["taskId"] for request in requests if request["method"] == "tasks/get"] == (
+        [] if result in ("expired", "offline", "worker_offline") else ["publish-1"]
+    )
+
+
+def test_retry_rejects_a_stage_without_an_interrupted_task(db_session: Session):
+    definition = pipelines.Pipeline(
+        "work",
+        [
+            pipelines.AgentStage(
+                "agent",
+                lambda _data: engine.RunSpec(initial_user_message="go"),
+                lambda _data: ToolGroup([make_complete_tool()]),
+            )
+        ],
+    )
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="blocked",
+                        name="Complete",
+                        arguments={"status": "blocked", "summary": "needs review"},
+                    )
+                ]
+            )
+        ]
+    )
+    pipe = pipelines.start_pipeline(db_session, definition, {}, llm_client=fake)
+    run_id = json.loads(pipe.output_json or "{}")["run_id"]
+    with pytest.raises(ValueError, match="pipeline definition"):
+        pipelines.retry_interrupted_stage(
+            db_session, pipe.id, pipelines.Pipeline("wrong", []), interrupted_run_id=run_id, llm_client=fake
+        )
+    with pytest.raises(ValueError, match="current agent stage"):
+        pipelines.retry_interrupted_stage(
+            db_session, pipe.id, pipelines.Pipeline("work", []), interrupted_run_id=run_id, llm_client=fake
+        )
+    with pytest.raises(ValueError, match="no acknowledged MCP task"):
+        pipelines.retry_interrupted_stage(db_session, pipe.id, definition, interrupted_run_id=run_id, llm_client=fake)
+    assert pipe.status == "blocked"
+    assert len(fake.requests) == 1

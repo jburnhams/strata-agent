@@ -48,7 +48,7 @@ These come from `spec/keel/decisions.md` §14a. Each row is a platform behaviour
 - **Approval inputs** (2026-10-26): an `approve` question binds to a digest of its action and staged paths. The current edge binds the SVG digest. Binding a proposed action and staged paths requires `approve_action`.
 - **Server requests in a hands-off run** (2026-11-09): a responder can be configured per server. The default (cancel at once) now exists through strata-python 0.5.1 and is shown in the run view. **Gap:** no deployment configuration for a responder.
 - **Responder-answered elicitation** (2026-11-11): a responder's answer is a reissued call, allowed only for idempotent or read-only tools. **Checked 2026-12-05: not built.** strata-agent has no responder or elicitation code. The only related check is `readOnlyHint` (`mcp_client.py`), which marks a tool read-only and is not an idempotence rule.
-- **MCP task handles** (2026-11-09): the engine saves acknowledged handles and polls them across worker restarts. A lost or expired handle records `outcome: unknown` in the trace and run report. Pipeline retry inheritance and `harness/FollowTask` remain open.
+- **MCP task handles** (2026-11-09): the engine saves acknowledged handles and polls them across worker restarts. A lost or expired handle records `outcome: unknown` in the trace and run report. An explicit agent stage retry inherits its pending handle and follows it before the model runs. An expired or missing handle blocks the stage. Automatic retry policy and model-invoked `harness/FollowTask` remain open.
 - **Sub-agent reports** (2026-10-26): a `Task` result is wrapped as `<subagent_report>` with the lowest trust. **Checked 2026-12-05: not built.** A child's result is returned as plain JSON in the tool result (`builtins.py`, `SpawnSubagent`); there is no wrapper and no trust level.
 - **Budget admission points** (2026-11-16): one ledger checked before each model request, tool start (MCP handoffs included, since they are tools) and sub-agent spawn. Built (#30). The turn cap is checked only at the model request, so it does not by itself block a tool or spawn inside an admitted turn. Token and spend limits still apply there and can refuse later tools or spawns.
 - **MCP events as a trigger source** (2026-11-23): needs triggers. Not started.
@@ -67,5 +67,5 @@ These come from `spec/keel/decisions.md` §14a. Each row is a platform behaviour
 
 ## What to do next
 
-1. Carry pending task handles into pipeline recovery and block a retry when an inherited handle has expired.
+1. Add pipeline retry policy and attempt limits around the explicit interrupted-stage retry.
 2. Exercise the shared approval path on the next workload that needs a human decision.

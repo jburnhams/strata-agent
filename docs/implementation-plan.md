@@ -14,4 +14,5 @@
 
 - [x] **First human gate**: a vectorisation candidate produced with `require_approval` opens an edge approval on the SVG digest. Approve or reject it in the comparison gallery. Approval records that digest as the pipeline output.
 - [x] **MCP task outcomes**: park on an acknowledged handle, resume polling after worker restart, and distinguish a lost or expired handle from a confirmed failure.
-- [ ] **Pipeline retry recovery**: carry pending task handles into a retry and block when an inherited handle has expired.
+- [x] **Pipeline task retry recovery**: an explicit `retry_interrupted_stage` call parks the new agent stage attempt on its inherited MCP handle. An expired or missing handle blocks the stage before the model can submit work.
+- [ ] **Pipeline retry policy**: configure when to retry, cap attempts, and expose retry controls through the API.

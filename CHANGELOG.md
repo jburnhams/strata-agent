@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-05
 
+**Follow an inherited MCP task before retrying a pipeline stage**
+Asked to carry unresolved task handles into an interrupted stage retry.
+
+- `engine.py` records the interrupted checkpoint and carries the acknowledged handle into the new attempt. The model sees the original result before continuing.
+- `pipelines.py` adds explicit stage retry. Expired or missing handles block with `expired_task_handle`. The retry and pipeline checkpoint commit together.
+- `test_pipelines.py` exercises live, expired, missing, and unreachable handles against a loopback MCP endpoint. The implementation plan and gap audit describe the remaining retry policy.
+
 **Resume acknowledged MCP tasks across worker restarts**
 Asked to retain remote task handles and report lost outcomes.
 
