@@ -13,4 +13,5 @@
   - [x] **M3c Phase 6**: agentic vectorisation harness (`agent_harness.py`) wiring direct (`arm_c_haiku_direct`, `arm_d_opus_direct`) and full candidate/feedback (`arm_g_haiku_harness`, `arm_h_opus_harness`) Keel `ToolGroup`s with visual `image_refs`, optimistic versioned commits, rollback, best-state retention, batch parking (`priority="low"`), `PilotReport`, `/api/vectorise/items/{id}/agent`, `/api/vectorise/report`, and `strata-agent vectorise agent|report`.
 
 - [x] **First human gate**: a vectorisation candidate produced with `require_approval` opens an edge approval on the SVG digest. Approve or reject it in the comparison gallery. Approval records that digest as the pipeline output.
-- [ ] **MCP task outcomes**: distinguish lost remote task handles from confirmed failures before adding retries.
+- [x] **MCP task outcomes**: park on an acknowledged handle, resume polling after worker restart, and distinguish a lost or expired handle from a confirmed failure.
+- [ ] **Pipeline retry recovery**: carry pending task handles into a retry and block when an inherited handle has expired.

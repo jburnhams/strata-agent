@@ -44,6 +44,22 @@ describe('Runs and Run Detail', () => {
     await waitFor(() => expect(mock.runs.find(r => r.id === 1)).toBeUndefined())
   })
 
+  it('shows a lost MCP task as an unknown outcome', async () => {
+    mock.events[2] = [
+      {
+        id: 91,
+        run_id: 2,
+        seq: 1,
+        kind: 'tool_result',
+        created: '2026-12-05T10:00:00Z',
+        payload: { name: 'vectorise_region', outcome: 'unknown', is_error: false },
+      },
+    ]
+    openApp('/runs/2')
+    expect(await screen.findByText('Outcome unknown')).toBeInTheDocument()
+    expect(screen.queryByText('error')).not.toBeInTheDocument()
+  })
+
   it('shows server refusal when queueing fails', async () => {
     server.use(http.post('*/api/runs', () => HttpResponse.json({ detail: 'budget exceeded', payload: null }, { status: 400 })))
     const { user } = openApp('/')

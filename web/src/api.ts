@@ -54,6 +54,7 @@ export function statusTone(status: string): StatusTone {
   if (status === 'failed' || status === 'blocked' || status === 'blocker' || status === 'rejected') return 'danger'
   if (
     status === 'waiting_llm' ||
+    status === 'waiting_tool' ||
     status === 'waiting_human' ||
     status === 'budget_exhausted' ||
     status === 'impairment' ||

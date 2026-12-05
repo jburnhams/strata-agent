@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-05
 
+**Resume acknowledged MCP tasks across worker restarts**
+Asked to retain remote task handles and report lost outcomes.
+
+- `mcp_client.py`, `tools.py`, `engine.py`, and `worker.py` park tool turns on a saved task handle and advance the same turn after polling it. The trace and run report record unknown outcomes independently of tool errors.
+- `artifacts.py` keeps resumed tool artifacts in the transaction that records their result. `pipelines.py` and `cli.py` recognise a run parked on a tool.
+- `RunDetailScreen.tsx` displays the unknown outcome. Python and web tests exercise resumption, expiry, a missing handle, and a confirmed failure. The implementation plan and gap audit record the remaining pipeline retry work.
+
 **Durable vectorisation candidate approval**
 Asked for a first human gate in the vectorisation gallery using the latest strata-python release.
 

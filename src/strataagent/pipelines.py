@@ -121,12 +121,12 @@ def advance_pipeline(
             run = s.get(AgentRun, active_id)
             if run is None:  # pragma: no cover - defensive
                 raise KeyError(f"Missing active run {active_id} for pipeline {pr.id}.")
-            if run.status == "waiting_llm":
+            if run.status in ("waiting_llm", "waiting_tool"):
                 run = engine.step_run(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
             if run.status in ("queued", "running"):
                 run = engine.drive_run(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
 
-        if run.status in ("waiting_llm", "waiting_human"):
+        if run.status in ("waiting_llm", "waiting_tool", "waiting_human"):
             pr.status = "waiting"
             pr.updated = datetime.datetime.now(datetime.UTC)
             s.commit()

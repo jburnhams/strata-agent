@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from sqlalchemy.orm import Session
+from strata_python.contracts import ApiModel
 
 from strataagent.artifacts import ArtifactRef, format_stub, preview_text, store_text
 
@@ -35,6 +36,18 @@ def _empty_allowed() -> dict[str, list[Any]]:
     return {}
 
 
+class PendingMcpTask(ApiModel):
+    """The saved identity and polling schedule of an acknowledged MCP task."""
+
+    server: str
+    tool: str
+    task_id: str
+    arguments_digest: str
+    ttl_ms: int | None
+    deadline: float
+    poll_at: float
+
+
 @dataclass
 class ToolContext:
     """Execution context handed to every tool handler."""
@@ -42,6 +55,9 @@ class ToolContext:
     session: Session
     run_id: int
     artifact_root: Path | None = None
+    durable_mcp: bool = False
+    mcp_polled: bool = False
+    pending_mcp: PendingMcpTask | None = None
 
 
 @dataclass
@@ -53,6 +69,8 @@ class ToolResult:
     image_refs: list[str] = field(default_factory=_empty_strs)
     pinned_image_refs: list[str] = field(default_factory=_empty_strs)
     is_error: bool = False
+    pending_mcp: PendingMcpTask | None = None
+    outcome: Literal["unknown"] | None = None
     # An MCP tool asked for input that no one gave, so strata-python cancelled the call (see `mcp_client`). The
     # run detail shows this as a cancelled request, not a plain failure, because the call may have done part of its work.
     input_cancelled: bool = False
@@ -62,6 +80,14 @@ class ToolResult:
     normalisations: int = 0
     # Optional per-call override for read-only classification (e.g. deferred MCP CallMcpTool forwarding readOnlyHint).
     read_only: bool | None = None
+
+
+def unknown_mcp_outcome() -> ToolResult:
+    return ToolResult(
+        text="Outcome unknown. The MCP task may still be running or may have ended. "
+        "Do not report it as done or failed, and do not call the tool again because that may repeat the work.",
+        outcome="unknown",
+    )
 
 
 ToolHandler = Callable[[ToolContext, dict[str, Any]], ToolResult]
@@ -79,6 +105,7 @@ class ToolSpec:
     aliases: dict[str, str] = field(default_factory=_empty_str_dict)
     read_only: bool = False
     no_spill: bool = False
+    follows_mcp_tasks: bool = False
     allow_on_final_turn: bool = False
     # Budget admission point this tool is checked at, when it is not an ordinary tool start (`sub_agent_spawn` for
     # SpawnSubagent). The engine records a refusal under this name, so the event says which point refused.
@@ -235,6 +262,8 @@ class ToolGroup:
     ) -> ToolResult:
         """Execute a tool call with structural grant/override checks and oversized-result artifact offloading."""
         entry = self._by_public_name.get(name)
+        if ctx.pending_mcp is not None and (entry is None or not entry[0].follows_mcp_tasks):
+            return unknown_mcp_outcome()
         if entry is None:
             return ToolResult(text=f"Error: tool '{name}' is not granted in this run.", is_error=True)
         spec, ov = entry
@@ -265,6 +294,8 @@ class ToolGroup:
         try:
             result = spec.handler(ctx, args)
         except Exception as e:
+            if ctx.pending_mcp is not None:
+                return unknown_mcp_outcome()
             return ToolResult(text=f"Error executing '{name}': {e}", is_error=True, normalisations=norm_count)
 
         result.normalisations += norm_count
@@ -277,6 +308,7 @@ class ToolGroup:
                 produced_by_run_id=ctx.run_id,
                 meta={"tool": name, "lines": total_lines},
                 root=ctx.artifact_root,
+                commit=ctx.pending_mcp is None,
             )
             result.artifacts.append(ref)
             result.text = format_stub(ref, preview_text(result.text), total_lines=total_lines)
