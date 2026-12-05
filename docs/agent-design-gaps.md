@@ -1,8 +1,6 @@
 # Gaps between strata-agent and the agent design
 
-**Short answer: no, strata-agent does not implement the whole design.** Of the 23 feature records in `agent-design`, 15 are implemented, 2 are prototypes, and 6 have not started. That count reflects strata-agent `main` at f54722e (2026-12-04), after the tool snapshots (#29) and the shared budget ledger (#30) merged; the agent-design records still show the older status. The design's decision log (`spec/keel/decisions.md` §14a) has 87 rows, and many of the ones that describe platform behaviour depend on the features that are missing.
-
-Dates: the status records were checked at agent-design revision `44fac64` on 2026-12-02. On 2026-12-04 I spot-checked the "not found" claims against strata-agent `origin/main` and they still hold, except where noted, and updated the two rows #29 and #30 changed. This file is a list, not a re-audit of every feature.
+The Keel design has 23 feature records. This audit lists 15 implemented features, 3 prototypes and 5 features that have yet to start. It follows the audit at `50ffb49` on 5 December 2026 and includes the vectorisation approval edge. The decision log covers more behaviour than the feature records, and only the decisions listed here were checked.
 
 - Source: `jburnhams/agent-design`, `data/implementation/FEAT-*.yaml` (status, evidence and the notes behind each "not found").
 - Design text: `spec/keel/` and the decision log in `spec/keel/decisions.md` §14a.
@@ -22,7 +20,7 @@ Dates: the status records were checked at agent-design revision `44fac64` on 202
 | FEAT-ENDING-TOOLS | accepted | implemented | Generation of ending tools from a contract was not checked. |
 | FEAT-FEEDBACK-TOOLS | proposed | implemented | Only the record's note: built from the memory proposal, which is not yet accepted as a whole. |
 | FEAT-FROZEN-CRITERIA | accepted | implemented | No controlled evaluation of the completion check. |
-| FEAT-GATES | accepted | **not started** | `waiting_human` is in the status list and checked by the engine and pipelines, but no code enters it. No gate record exists. |
+| FEAT-GATES | accepted | **prototype** | The vectorisation gallery can approve or reject an SVG-bound pipeline edge. Keel still needs clarification, action and spinoff gates, principal sets, and reply channels. |
 | FEAT-MCP-CLIENT | accepted | **prototype** | Keel-specific stubs remain in strata-agent. Protocol work now lives in strata-python. |
 | FEAT-PIPELINES | accepted | **prototype** | Only linear stage chains. Gates on edges, CEL conditions, settle waits, spinoffs and retry policy were not found. |
 | FEAT-RUN-ENGINE | accepted | implemented | — |
@@ -44,10 +42,10 @@ These come from `spec/keel/decisions.md` §14a. Each row is a platform behaviour
 - **On-behalf-of** (2026-10-23) and **Invoker sessions** (2026-10-23): three identities per run, per-call token exchange, stored and revocable delegations, and session delegations for chat users. Needs FEAT-DELEGATION-OBO.
 - **Tier→model map** (2026-10-23): in a `Deployment` resource with provider capabilities. Needs FEAT-DEPLOYMENT-TIERS.
 - **Outputs: sinks and continuations** (2026-10-23) and **Cross-template edges** (2026-10-23): sinks are template-declared deliveries, and continuations are template-declared edges. Needs FEAT-SINKS-CONTINUATIONS.
-- **Late approvals** (2026-10-23), **Policy defaults** (2026-10-23: gate expiry 7 days, delegation cap 24 hours, `stranded` after 1 hour, `waiting_stale` after 3 days) and **Retrying `failed`** (2026-10-23): these describe gate expiry and states that need FEAT-GATES. The `stranded` and `waiting_stale` states have no code.
+- **Late approvals** (2026-10-23), **Policy defaults** (2026-10-23: gate expiry 7 days, delegation cap 24 hours, `stranded` after 1 hour, `waiting_stale` after 3 days) and **Retrying `failed`** (2026-10-23): the vectorisation edge expires after seven days and blocks its pipeline. Late approval policies, delegation caps, `stranded` and `waiting_stale` remain open.
 - **Scope limits** (2026-10-23): pipelines are paths, and expressions are CEL. CEL is not found in the pipeline code, and pipelines have no branches. The record is consistent with the code here, so this is a gap only for CEL.
 - **Draft runs** (2026-10-23): drafts run only on a sandbox deployment, with sinks and actions recorded instead of delivered. Needs deployments and sinks.
-- **Approval inputs** (2026-10-26): an `approve` question binds to a digest of its action and staged paths. No approval gate exists, so this is not built.
+- **Approval inputs** (2026-10-26): an `approve` question binds to a digest of its action and staged paths. The current edge binds the SVG digest. Binding a proposed action and staged paths requires `approve_action`.
 - **Server requests in a hands-off run** (2026-11-09): a responder can be configured per server. The default (cancel at once) now exists through strata-python 0.5.1 and is shown in the run view. **Gap:** no deployment configuration for a responder.
 - **Responder-answered elicitation** (2026-11-11): a responder's answer is a reissued call, allowed only for idempotent or read-only tools. **Checked 2026-12-05: not built.** strata-agent has no responder or elicitation code. The only related check is `readOnlyHint` (`mcp_client.py`), which marks a tool read-only and is not an idempotence rule.
 - **MCP task handles** (2026-11-09): a task handle is followed, and losing track gives `outcome: unknown`, never a failure. **Checked 2026-12-05: not met.** `mcp_client.py` waits on `call_tool(max_wait_s=…)` and reports any `McpError` as a failed tool result. It never produces `outcome: unknown`, so a lost task reads as a failure.
@@ -69,6 +67,5 @@ These come from `spec/keel/decisions.md` §14a. Each row is a platform behaviour
 
 ## What to do next
 
-1. Re-run the status check against current `main` and update the `data/implementation/` records in agent-design, since they lag the code.
-2. Decide the order of the missing features. Budget ledger and tool snapshots are done. Gates come next, since late approvals and expiry depend on them; they are the largest remaining item and change what a run does with a person, so their design needs a decision first.
-3. Each change follows the two-PR rule in agent-design: the design side and the code side link each other.
+1. Distinguish an unknown MCP task outcome from confirmed failure before adding retries.
+2. Exercise the shared approval path on the next workload that needs a human decision.

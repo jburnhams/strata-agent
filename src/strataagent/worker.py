@@ -11,9 +11,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from strataagent import engine, llm, mcp_client, settings
+from strataagent import engine, gates, llm, mcp_client, settings
 from strataagent.builtins import keel_builtin_tools
-from strataagent.models import AgentRun
+from strataagent.models import AgentRun, PipelineRun
 from strataagent.tools import ToolGroup, ToolOverride, make_complete_tool
 from strataagent.vectorise import agent_harness
 
@@ -153,6 +153,21 @@ def tick(
     client = llm_client or default_client()
     touched: list[engine.RunSummary] = []
     resolver = _resolve_tools_for_run(tools_for_run, artifact_root, client)
+
+    gates.expire(s)
+    # The engine commits terminal status before workload finalization. Recover the gap after a crash.
+    unfinished = list(
+        s.scalars(
+            select(AgentRun)
+            .join(PipelineRun, PipelineRun.id == AgentRun.pipeline_run_id)
+            .where(
+                PipelineRun.pipeline_name == gates.PIPELINE,
+                PipelineRun.status == "running",
+                AgentRun.status.in_(engine.TERMINAL_STATUSES),
+            )
+        )
+    )
+    touched.extend(_finish(s, row, artifact_root) for row in unfinished)
 
     resumed = engine.resume_waiting_runs(s, llm_client=client, tools_for_run=resolver, artifact_root=artifact_root)
     touched.extend(_finish(s, r, artifact_root) for r in resumed)

@@ -4,6 +4,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-05
 
+**Durable vectorisation candidate approval**
+Asked for a first human gate in the vectorisation gallery using the latest strata-python release.
+
+- `gates.py` (**new**), `models.py`, and the approval migration (**new**) persist owner replies, a seven-day expiry, and the exact SVG digest. Approval and pipeline advance commit together.
+- `vectorise/agent_harness.py`, `vectorise/sweep.py`, and `worker.py` open, supersede, expire, and recover reviews across regular and parked runs.
+- `server/app.py`, `web/openapi.json`, and `web/src/api.generated.ts` expose the gate list and reply path. `VectoriseDetailScreen.tsx` adds review controls beside the comparison.
+- `test_gates.py` (**new**), `test_agent_harness.py`, `test_server_api.py`, web handlers, the approval story and its two visual baselines, and `VectoriseScreen.test.tsx` cover persistence, expiry and old digests, concurrent replies, recovery, and the gallery.
+- `pyproject.toml`, `uv.lock`, and `AGENTS.md` update strata-python to 0.5.3. The README, implementation plan, progress log and gap audit describe the shipped slice.
+
 **Audit of the "not checked" rows in the gap list**
 Asked for: check the rows the gap list marked as not checked, against code at `main` (c439c54).
 

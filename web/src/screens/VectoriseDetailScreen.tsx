@@ -24,6 +24,54 @@ import {
   useLoad,
 } from 'strata-react'
 import { type AgentArmResult, api, keys, type VectorCandidateRecord } from '../api'
+import type { components } from '../api.generated'
+
+type GateRecord = components['schemas']['GateRecord']
+
+function CandidateReview({ gate, refresh }: { gate: GateRecord; refresh: () => Promise<void> }) {
+  const submit = (decision: 'approve' | 'reject') => async () => {
+    try {
+      await api.post('/api/gates/{gate_id}/replies', {
+        path: { gate_id: gate.id },
+        json: { decision, bound_digest: gate.bound_digest },
+      })
+    } finally {
+      await refresh()
+    }
+  }
+  const approve = useAsyncAction(submit('approve'))
+  const reject = useAsyncAction(submit('reject'))
+  if (gate.state !== 'open') {
+    const accepted = gate.decision === 'approve'
+    const label = gate.decision ? (accepted ? 'Approved' : 'Rejected') : gate.state === 'expired' ? 'Review expired' : 'Review superseded'
+    return (
+      <span role="status" aria-label="Candidate review">
+        <Status tone={accepted ? 'success' : 'neutral'}>{label}</Status>
+      </span>
+    )
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2" aria-label="Candidate approval" role="group">
+      <Status tone="neutral">Awaiting approval</Status>
+      <AsyncButton
+        variant="outline"
+        phase={approve.phase}
+        error={approve.error}
+        disabled={reject.phase === 'pending'}
+        labels={{ idle: 'Approve SVG', pending: 'Approving…', done: 'Approved' }}
+        onClick={() => void approve.run()}
+      />
+      <AsyncButton
+        variant="outline"
+        phase={reject.phase}
+        error={reject.error}
+        disabled={approve.phase === 'pending'}
+        labels={{ idle: 'Reject SVG', pending: 'Rejecting…', done: 'Rejected' }}
+        onClick={() => void reject.run()}
+      />
+    </div>
+  )
+}
 
 export function VectoriseDetailScreen() {
   const params = useParams()
@@ -34,7 +82,14 @@ export function VectoriseDetailScreen() {
 
   const detailLoad = useLoad({
     queryKey: keys.vectoriseItem(itemId),
-    queryFn: () => api.get('/api/vectorise/items/{item_id}', { path: { item_id: itemId } }),
+    queryFn: async () => {
+      const path = { item_id: itemId }
+      const [detail, gates] = await Promise.all([
+        api.get('/api/vectorise/items/{item_id}', { path }),
+        api.get('/api/vectorise/items/{item_id}/gates', { path }),
+      ])
+      return { ...detail, gates }
+    },
   })
 
   const sweep = useAsyncAction(async () => {
@@ -49,7 +104,7 @@ export function VectoriseDetailScreen() {
   const runArm = (arm: AgentArmResult['arm']) => async () => {
     const res = await api.post('/api/vectorise/items/{item_id}/agent', {
       path: { item_id: itemId },
-      json: { arm, policy: 'clean', priority: 'high', max_turns: 10 },
+      json: { arm, policy: 'clean', priority: 'high', max_turns: 10, require_approval: true },
     })
     setLastRun(res)
     if (res.candidate) setSelectedId(res.candidate.id)
@@ -169,7 +224,9 @@ export function VectoriseDetailScreen() {
         empty={<EmptyState title="Item not found">This corpus item does not exist.</EmptyState>}
       >
         {detail => {
-          const active = detail.candidates.find(c => c.id === selectedId) ?? detail.candidates[0] ?? null
+          const pending = detail.gates.find(g => g.state === 'open')
+          const active = detail.candidates.find(c => c.id === (selectedId ?? pending?.candidate_id)) ?? detail.candidates[0] ?? null
+          const review = detail.gates.find(g => g.candidate_id === active?.id && g.bound_digest === active?.svg_sha256)
           const sourceUrl = api.url(`/api/artifacts/${detail.item.source_sha256}/raw`)
           return (
             <div className="grid gap-6">
@@ -219,6 +276,13 @@ export function VectoriseDetailScreen() {
                       },
                     }}
                   />
+                  {review && (
+                    <CandidateReview
+                      key={review.id}
+                      gate={review}
+                      refresh={() => queryClient.invalidateQueries({ queryKey: keys.vectoriseItem(itemId) })}
+                    />
+                  )}
                   <div className="grid gap-2">
                     <h3 className="type-body-sm font-medium text-muted-foreground">
                       Signed residual diff (red = missing ink, blue = excess ink)

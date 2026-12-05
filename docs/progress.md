@@ -1,5 +1,10 @@
 # Progress log
 
+## 2026-12-05: Vectorisation approval edge
+
+- The gallery opens a review after a successful candidate run. The reply binds to the SVG digest, advances the pipeline once on approval, and blocks it on rejection, expiry, or replacement. The existing single-owner app access supplies the reply principal.
+- The worker can recover a terminal run whose candidate review was interrupted before commit.
+
 ## 2026-12-04: Shared budget ledger
 
 - A run's hard budgets now apply to the whole tree: `engine.ledger_reason` checks the run's own totals against its own budgets, and the tree's totals (the run plus every child, summed by `_tree_usage`) against the root's budgets.

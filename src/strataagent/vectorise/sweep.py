@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import artifacts, llm, pipelines
+from strataagent import artifacts, gates, llm, pipelines
 from strataagent.models import VectorCandidate, VectorItem
 from strataagent.vectorise.backends import ALL_ADAPTERS, TracerAdapter, TracerPreset, get_backend
 from strataagent.vectorise.corpus import STARTER_FIXTURES, render_fixture_raster
@@ -176,7 +176,15 @@ def import_raster_item(
     )
     existing = s.scalars(select(VectorItem).where(VectorItem.name == clean_name)).first()
     if existing is not None:
-        if existing.source_sha256 != src_ref.sha256:
+        source = s.scalars(
+            update(VectorItem)
+            .where(VectorItem.id == existing.id)
+            .values(id=VectorItem.id)
+            .returning(VectorItem.source_sha256)
+        ).one()
+        if source != src_ref.sha256:
+            candidate_ids = list(s.scalars(select(VectorCandidate.id).where(VectorCandidate.item_id == existing.id)))
+            gates.supersede(s, candidate_ids)
             s.execute(delete(VectorCandidate).where(VectorCandidate.item_id == existing.id))
             existing.ground_truth_svg_sha256 = None
         existing.source_sha256 = src_ref.sha256
