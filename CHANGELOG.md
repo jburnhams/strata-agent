@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-05
+
+**Audit of the "not checked" rows in the gap list**
+Asked for: check the rows the gap list marked as not checked, against code at `main` (c439c54).
+
+- `docs/agent-design-gaps.md`: each of the six rows now says what was checked and what was found. Responder elicitation, sub-agent reports, outbound text and egress grants are not built. MCP task handles are not met: a lost task reads as a failure, not `outcome: unknown`. Unread sources: implemented. The engine records errored read-only calls in `Run.outcome.unread` (`engine.py`); a first pass wrongly said nothing wrote it, and CodeRabbit caught that.
+- No code changed.
+
 ## 2026-12-04
 
 **Gap list refreshed after the tool snapshots (#29) and the shared budget ledger (#30) merged**
