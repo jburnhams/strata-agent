@@ -12,7 +12,9 @@ from typing import TYPE_CHECKING
 from strata_python import cli as shared
 from strata_python.tasks import Ticker
 
-from strataagent import __version__, db, engine, settings, store, worker
+from strataagent import __version__, db, engine, llm, settings, store, worker
+from strataagent.review import dispatcher as review_dispatcher
+from strataagent.review import runtime as review_runtime
 from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
 from strataagent.vectorise import eval_export as vec_eval_export
@@ -127,6 +129,64 @@ def cmd_templates(args: argparse.Namespace) -> int:
         return 0
     for t in items:
         print(f"  #{t.id:<4} {t.name}@{t.version}  model={t.spec.model}  priority={t.spec.priority}")
+    return 0
+
+
+def cmd_review(a: argparse.Namespace) -> int:
+    """`review run owner/name#123`, `review poll`, `review list`: reviews of GitHub pull requests (docs/review.md)."""
+    if a.review_cmd == "list":
+        with db.session() as s:
+            rows = review_dispatcher.recent(s, limit=a.limit)
+        if a.json:
+            print(json.dumps([r.model_dump(mode="json") for r in rows], indent=1))
+            return 0
+        if not rows:
+            print("  (no reviews yet: strata-agent review run owner/name#123)")
+        for r in rows:
+            print(
+                f"  {r.repo}#{r.number:<5} {r.head_sha[:8]} {r.status:<10} "
+                f"findings={r.findings_total} posted={r.findings_posted} {r.detail[:60]}"
+            )
+        return 0
+    if a.post and a.dry_run:
+        sys.exit("--post and --dry-run contradict each other: choose one.")
+    try:
+        rt = review_runtime.make_runtime(
+            post=True if a.post else (False if a.dry_run else None), model=a.model, diff_format=a.diff_format
+        )
+        review_runtime.require_token_for_post(rt)
+        client: llm.LlmClient = llm.StrataModelsClient(settings.models_url())
+        with db.session() as s:
+            if a.review_cmd == "run":
+                repo, number = review_runtime.parse_ref(a.ref)
+                row = review_dispatcher.review_pr(
+                    s,
+                    rt,
+                    repo,
+                    number,
+                    llm_client=client,
+                    review_bots=a.bots,
+                    force=a.force,
+                    allow_closed=a.dry_run,  # history is only ever reviewed without posting
+                )
+                rows = [row] if row is not None else []
+            else:
+                repos = a.repo or settings.review_repos()
+                if not repos:
+                    sys.exit(
+                        "Name repositories: --repo owner/name, or `strata-agent set review_repos owner/a,owner/b`."
+                    )
+                rows = review_dispatcher.poll(s, rt, repos, llm_client=client, max_reviews=a.max, review_bots=a.bots)
+            out = [review_dispatcher.summarise(r) for r in rows]
+    except (ValueError, KeyError) as e:
+        sys.exit(str(e))
+    if a.json:
+        print(json.dumps(out, indent=1))
+    else:
+        for o in out:
+            print(f"  {o['repo']}#{o['number']} {o['head_sha'][:8]} {o['status']} {o['detail']}")
+        if not out:
+            print("  nothing new to review")
     return 0
 
 
@@ -338,6 +398,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     lr.add_argument("--status", choices=["candidate", "promoted", "rejected"], help="filter by review status")
     lr.add_argument("--json", action="store_true")
     lr.set_defaults(fn=cmd_learnings)
+
+    rv = sub.add_parser("review", help="review GitHub pull requests (run one, poll the configured repositories, list)")
+    rsub = rv.add_subparsers(dest="review_cmd", required=True)
+    for name, text in (("run", "review one pull request at its current head"), ("poll", "review every new head")):
+        sp = rsub.add_parser(name, help=text)
+        if name == "run":
+            sp.add_argument("ref", help="owner/name#123 or the pull request URL")
+            sp.add_argument("--force", action="store_true", help="review again even if this head was reviewed")
+        else:
+            sp.add_argument(
+                "--repo", action="append", help="owner/name (repeatable; default: the review_repos setting)"
+            )
+            sp.add_argument("--max", type=int, default=5, help="most reviews this pass (a bound on spend)")
+        sp.add_argument("--post", action="store_true", help="post to GitHub (overrides the review_post setting)")
+        sp.add_argument("--dry-run", action="store_true", help="record only, post nothing (overrides review_post)")
+        sp.add_argument("--model", help="override the review_model setting")
+        sp.add_argument("--diff-format", choices=["unified", "numbered"], help="override review_diff_format")
+        sp.add_argument("--bots", action="store_true", help="also review PRs authored by bots")
+        sp.add_argument("--json", action="store_true")
+        sp.set_defaults(fn=cmd_review)
+    rl = rsub.add_parser("list", help="recent reviews")
+    rl.add_argument("--limit", type=int, default=30)
+    rl.add_argument("--json", action="store_true")
+    rl.set_defaults(fn=cmd_review)
 
     vec = sub.add_parser("vectorise", help="M3 vectorisation workbench (backends, seed, import, sweep, agent, report)")
     vsub = vec.add_subparsers(dest="vec_cmd", required=True)

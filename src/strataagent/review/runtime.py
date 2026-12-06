@@ -1,0 +1,54 @@
+"""Building a `ReviewRuntime` from settings and the environment, for the CLI and the poller."""
+
+import os
+from pathlib import Path
+
+from strata_python.github import GitHub
+
+from strataagent import settings
+from strataagent.review.config import load_config
+from strataagent.review.diff import DiffFormat
+from strataagent.review.pipeline import ReviewRuntime
+
+
+def workroot() -> Path:
+    """Where checkouts go: under the app's home, next to the database, and removed when each review ends."""
+    return Path(settings.SETTINGS.home()) / "review-work"
+
+
+def make_runtime(
+    *, post: bool | None = None, model: str | None = None, diff_format: DiffFormat | None = None
+) -> ReviewRuntime:
+    """The runtime for this machine. `GITHUB_TOKEN` (or `GH_TOKEN`) is read by the client; without it only public
+    repositories can be read and nothing can be posted."""
+    gh = GitHub(user_agent="strata-agent-review")
+    return ReviewRuntime(
+        gh=gh,
+        cfg=load_config(),
+        workroot=workroot(),
+        model=model or settings.review_model(),
+        post_reviews=settings.review_post() if post is None else post,
+        diff_format=diff_format or settings.review_diff_format(),
+    )
+
+
+def require_token_for_post(rt: ReviewRuntime) -> None:
+    if rt.post_reviews and not rt.gh.token:
+        raise ValueError("Posting needs a GitHub token: set GITHUB_TOKEN (or GH_TOKEN) in the environment.")
+
+
+def parse_ref(ref: str) -> tuple[str, int]:
+    """`owner/name#123` (or a github.com pull URL) as `("owner/name", 123)`."""
+    text = ref.strip().removeprefix("https://github.com/")
+    if "/pull/" in text:
+        repo, _, rest = text.partition("/pull/")
+        number = rest.split("/")[0]
+    else:
+        repo, _, number = text.partition("#")
+    if repo.count("/") != 1 or not number.isdigit():
+        raise ValueError(f"{ref!r} is not a pull request: use owner/name#123.")
+    return repo, int(number)
+
+
+def env_has_token() -> bool:
+    return bool(os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"))

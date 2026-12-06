@@ -2,6 +2,36 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-06
+
+**Merge main into the gate branch (#33): two Alembic heads become one**
+Asked for: resolve the conflicts on PR #33 with main, which moved with the PR review pipeline (#34), and merge once green.
+
+- `src/strataagent/migrations/20261206_a7b2c9d1e0f3_merge_pr_reviews_and_gates.py`: **new**. An empty merge revision joining `f13ce541d5c5` (PR reviews) and `4d3d73c7e77a` (pipeline approval gates). Both branches had added a table from the same parent, so Alembic saw two heads and the unit suite failed at setup. The merge changes no schema.
+- `src/strataagent/models.py`: both models kept (`Gate` and `PrReview`).
+- `pyproject.toml`, `AGENTS.md`: strata-python pin taken from main (`>=0.5.5`), which the review pipeline needs.
+- `uv.lock`: regenerated with `uv lock`, not merged by hand.
+- `docs/progress.md`: both dated sections kept, the newer review section first. `docs/agent-design-gaps.md`: main's audit kept.
+
+**Review GitHub pull requests with the agent-design review pipeline**
+Asked for: use strata-agent to review every GitHub PR automatically, as agent-design specifies but for GitHub; check out the exact hash so the reviewer can read other files and run a build; post from the first version; decide formats and tools by back-testing on merged PRs that already have reviews (the back-test is not done: see `docs/review.md`).
+
+- CodeRabbit review of this PR, fixed: `diff.py` (git-quoted paths are unquoted; `++x` and `--x` source lines are counted), `envelope.py` (the closing tag carries the nonce, so text from the PR cannot close the block), `tools.py` (a symlink into `.git` is refused; a check whose program has a directory part is looked up in the copied tree; a timed-out check is stopped with its children), `findings.py` (a range must end on a diff line), `post.py` (a range posts with `line` as its last line and `start_line` as its first; the fallback body's file names pass the outbound check), `outbound.py` (CI directives are removed before the mention and closing-keyword passes), `dispatcher.py` (each attempt has its own checkout directory; `--force` keeps the original head in `detail`; a head that moved before context is `stale`, not `failed`; discovery looks at 1000 open PRs, `max_reviews` still bounds spend), `cli.py` (`--post` with `--dry-run` is an error), `pyproject.toml` (the review settings join `strata_tuning_vars`), `tests/utils/gitfixtures.py` (inherited `GIT_*` variables are dropped), docs (placeholders, `rewrites` field name).
+- **Correction to an earlier claim**: `docs/review.md` said `review run <merged PR> --dry-run --force` reviews a closed PR, but the dispatcher skipped every non-open PR, so the back-test could not run. `--dry-run` now permits a closed PR (`allow_closed`); posting is never combined with it.
+- CodeRabbit's second pass, fixed: `tools.py` (an interrupted `RunCheck`, such as Ctrl+C, kills its process group before re-raising), `pipeline.py` and `dispatcher.py` (a dry run of a closed PR is recorded as `done`/`dry_run`, and a PR that closed while a posting review ran is `skipped`, not `stale`, since the head did not move), tests (the timeout test polls the grandchild's pid instead of sleeping; the token-limit test builds the real spec).
+- **new** `docs/review-eval.md`: the protocol for the second eval (label which existing reviewer comments are worth finding, with Claude and Gemini; score reviewers against that set; refine the prompt on a dev split and confirm on a held-out split).
+- Back-test findings: `review/pipeline.py` sets the review run's output limit to 16,384 tokens and input budget to 3,000,000 (the defaults ended a turn with no tool call and cut a large PR off at 20 calls); `docs/review.md` has the first back-test table; test in `test_review_pipeline.py`.
+- `pyproject.toml`, `uv.lock`, `AGENTS.md`: strata-python is `>=0.5.5,<0.6` (0.5.5 carries `github` and `gitrepo`); the temporary git pin is gone.
+- `src/strataagent/review/pipeline.py` (`remove_tree`), `dispatcher.py`: checkouts are removed after making git's read-only pack files writable, because on Windows `rmtree(ignore_errors=True)` left them and the next run refused the directory; tests and fixtures no longer contain email-shaped strings (the public check rejects them).
+- `src/strataagent/review/`: **new** package, described in `docs/review.md`. `diff.py` (the diff built by the harness from the merge-base, two renderings, visible elisions, anchors), `envelope.py` (the opening message, strangers' text in nonce-wrapped blocks, the reviewer's instructions), `tools.py` (`ReadFile`, `Grep`, `ListFiles`, `FileDiff` over the checkout; `RunCheck` for checks named in `review.json`; `Complete` with findings), `findings.py` (the finding model and the completion gate), `outbound.py` (the outbound text check, agent-design 2026-11-23), `post.py` (repeats, confidence, rendering, the 422 fallback), `pipeline.py` (`github.pr-review`: context, review, post), `dispatcher.py` (which heads, keyed by SHA; skips; supersede; poll), `config.py`, `runtime.py`.
+- `src/strataagent/models.py`, `migrations/20261206_f13ce541d5c5_*.py`: **new** table `pr_reviews`, unique on `(repo, number, head_sha)`. The GitHub review id is a `BigInteger`: ids already exceed 2^31.
+- `src/strataagent/settings.py`: `review_repos`, `review_model`, `review_post`, `review_diff_format`. `src/strataagent/cli.py`: `review run|poll|list`. `web/openapi.json`, `web/src/api.generated.ts` (edited by hand to match the generator, which needs Node 26: run `npm run api-types` to confirm), `web/src/mocks/fixtures.ts` and `web/tests/integration/SettingsScreen.test.tsx` for the four new settings.
+- `pyproject.toml`, `uv.lock`: **temporary** `[tool.uv.sources]` pin of strata-python to its PR 144 branch, which adds `strata_python.github` and `strata_python.gitrepo`. Remove the block and raise the range once that is released.
+- `tests/`: `tests/utils/gitfixtures.py`, `tests/utils/review_fixtures.py` **new**; eight `test_review_*.py` files. The pipeline tests use a real git remote fetched over `file://`, the real GitHub client against the loopback server and a scripted model. `tests/unit/test_server.py` expects the new settings.
+- `docs/review.md` **new**; `docs/agent-design-gaps.md`, `AGENTS.md`, `README.md` updated.
+- Checked by hand against github.com: the client read PRs 32 and 33 of this repository and the checkout fetched their head SHAs; CodeRabbit's review comments parse (a merged PR gives `line` null, so `original_line` is used for repeat detection).
+- Not run: `npm run api-types`, `lint`, `typecheck` and the web tests (this machine has Node 22, the repository needs 26). Two tests, `test_potrace_fallback_on_posix` and `test_posix_external_tools_potrace_and_rsvg`, fail here with and without this change because potrace is not installed.
+
 ## 2026-12-05
 
 **Bound automatic pipeline retries**

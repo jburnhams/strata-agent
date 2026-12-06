@@ -28,6 +28,7 @@ For hot-reload frontend development, run `./strata-agent serve` in one terminal 
 | [docs/overview.md](docs/overview.md) | The design brief: Keel Core architecture, `strata-models` seam, layout. |
 | [docs/implementation-plan.md](docs/implementation-plan.md) | Milestones (M0–M3) and what to build next, in order. |
 | [agentic-vectorisation-research-spec.md](agentic-vectorisation-research-spec.md) | First workload research review and experimental specification. |
+| [docs/review.md](docs/review.md) | Reviewing GitHub pull requests: the pipeline, the tools, the formats, posting, what is not built. |
 | [docs/progress.md](docs/progress.md) | Log of what was tried, measured, and decided. |
 | [AGENTS.md](AGENTS.md) | Repository conventions and commands (for people and coding agents). |
 

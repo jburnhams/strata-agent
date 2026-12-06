@@ -1,6 +1,8 @@
 # Gaps between strata-agent and the agent design
 
-The Keel design has 23 feature records. This audit lists 15 implemented features, 3 prototypes and 5 features that have yet to start. It follows the audit at `50ffb49` on 5 December 2026 and includes the vectorisation approval edge. The decision log covers more behaviour than the feature records, and only the decisions listed here were checked.
+**Short answer: no, strata-agent does not implement the whole design.** Of the 23 feature records in `agent-design`, 15 are implemented, 4 are prototypes, and 4 have not started. That count reflects strata-agent `main` at f54722e (2026-12-04) plus the GitHub review pipeline (2026-12-06), which moves FEAT-TRIGGERS and FEAT-WORKSPACE-BINDING from not started to prototype, after the tool snapshots (#29) and the shared budget ledger (#30) merged; the agent-design records still show the older status. The design's decision log (`spec/keel/decisions.md` §14a) has 87 rows, and many of the ones that describe platform behaviour depend on the features that are missing.
+
+Dates: the status records were checked at agent-design revision `44fac64` on 2026-12-02. On 2026-12-04 I spot-checked the "not found" claims against strata-agent `origin/main` and they still hold, except where noted, and updated the two rows #29 and #30 changed. This file is a list, not a re-audit of every feature.
 
 - Source: `jburnhams/agent-design`, `data/implementation/FEAT-*.yaml` (status, evidence and the notes behind each "not found").
 - Design text: `spec/keel/` and the decision log in `spec/keel/decisions.md` §14a.
@@ -30,9 +32,9 @@ The Keel design has 23 feature records. This audit lists 15 implemented features
 | FEAT-TOOL-ERROR-MONITOR | accepted | implemented | No evaluation. |
 | FEAT-TOOL-GROUPS | accepted | implemented | Saved, versioned groups and `:preview` were not found. |
 | FEAT-TOOL-SNAPSHOTS | accepted | implemented | Per-run digests of each MCP `tools/list`, refused on change, with `strata-agent repin` (#29). Template and deployment pins were not built. |
-| FEAT-TRIGGERS | accepted | **not started** | Runs start from the CLI, the API and the worker. Monitors exist, but no trigger or event dispatcher. |
+| FEAT-TRIGGERS | accepted | **prototype** | One trigger exists: `review/dispatcher.py` polls GitHub for new PR heads and starts a review, deduped on the head SHA in `pr_reviews`. It is code, not a declared `Trigger` record (no `source`/`filter`/`params` CEL, no concurrency policy beyond supersede, no webhook or MCP-event source), and nothing else uses it. |
 | FEAT-UNREAD | proposed | implemented | — |
-| FEAT-WORKSPACE-BINDING | accepted | **not started** | No workspace or sandbox provisioning. Vectorisation needs none. |
+| FEAT-WORKSPACE-BINDING | accepted | **prototype** | A review gets a read-only checkout of the exact head SHA (`strata_python.gitrepo`, verified, removed afterwards) and confined read tools. There is no sandbox: `RunCheck` runs owner-configured commands on a scratch copy with the network cut off where `unshare` allows, as the same user. No `workspace: bind` for MCP servers, no branch or share workspaces for sub-agents. |
 
 ## Decisions that depend on missing features
 
@@ -52,7 +54,7 @@ These come from `spec/keel/decisions.md` §14a. Each row is a platform behaviour
 - **Sub-agent reports** (2026-10-26): a `Task` result is wrapped as `<subagent_report>` with the lowest trust. **Checked 2026-12-05: not built.** A child's result is returned as plain JSON in the tool result (`builtins.py`, `SpawnSubagent`); there is no wrapper and no trust level.
 - **Budget admission points** (2026-11-16): one ledger checked before each model request, tool start (MCP handoffs included, since they are tools) and sub-agent spawn. Built (#30). The turn cap is checked only at the model request, so it does not by itself block a tool or spawn inside an admitted turn. Token and spend limits still apply there and can refuse later tools or spawns.
 - **MCP events as a trigger source** (2026-11-23): needs triggers. Not started.
-- **Outbound text** (2026-11-23): a harness check that rewrites outbound text and tool arguments marked `outbound: true`. **Checked 2026-12-05: not built.** No `outbound` marker or rewrite check exists in `src/strataagent/`.
+- **Outbound text** (2026-11-23): a harness check that rewrites outbound text and tool arguments marked `outbound: true`. **Checked 2026-12-06: partly built.** `review/outbound.py` rewrites mentions, closing keywords, CI directives and command lines and prepends the disclosure, and the review's post stage runs it on every string it sends. There is still no `outbound: true` marker on tool arguments, no `outbound_rewrite` run event, and no other sink.
 - **Egress entries as capability grants** (2026-11-30): **Checked 2026-12-05: not built.** No egress code in `src/strataagent/`.
 - **Unread sources** (2026-11-30): the harness records failed reads in `Run.outcome.unread`. **Checked 2026-12-05: implemented, with a limit.** When a read-only tool returns an error, `engine.py` appends its tool, arguments and reason to `state["unread"]`, and that list is saved as `Run.outcome.unread`. Only errored read-only calls are recorded.
 - **Frozen acceptance criteria** (2026-11-11): the completion check FAILs unless each criterion is met. The implement report exists. The record says the criteria were not shown to the model in one trial and that this was fixed the same day. No controlled evaluation exists.

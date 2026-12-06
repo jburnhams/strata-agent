@@ -7,7 +7,18 @@ portable (generic types) so the same code runs on the local SQLite fallback and 
 
 import datetime
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, MetaData, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    MetaData,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, MappedAsDataclass, mapped_column
 from strata_python.db import NAMING_CONVENTION
 
@@ -220,3 +231,31 @@ class Gate(Base):
     decision: Mapped[str | None] = mapped_column(String(16), default=None)
     replied_by: Mapped[str | None] = mapped_column(String(32), default=None)
     resolved: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+class PrReview(Base):
+    """One review of one pull request head (agent-design `spec/review.md`, GitHub as the provider).
+
+    The unique key is the head SHA: a PR is reviewed once per head, a push makes a new row, and polling twice never
+    reviews twice. `status` runs queued -> running -> done | failed, or ends early as skipped (a draft, a bot author, a
+    fork), superseded (a newer head was pushed first) or stale (the head moved while the review ran, so nothing was
+    posted)."""
+
+    __tablename__ = "pr_reviews"
+    __table_args__ = (UniqueConstraint("repo", "number", "head_sha"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    repo: Mapped[str] = mapped_column(String(200), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    head_sha: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(16))
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    updated: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    base_sha: Mapped[str] = mapped_column(String(40), default="")
+    pipeline_run_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("pipeline_runs.id"), nullable=True, default=None
+    )
+    findings_total: Mapped[int] = mapped_column(Integer, default=0)
+    findings_posted: Mapped[int] = mapped_column(Integer, default=0)
+    github_review_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None)
+    detail: Mapped[str] = mapped_column(Text, default="")
