@@ -62,3 +62,8 @@ def test_duplicates_span_order_and_the_cap(diff: ReviewDiff) -> None:
 
 def test_parse_findings_accepts_none() -> None:
     assert findings.parse_findings(None) == ([], [])
+
+
+def test_a_range_must_end_on_a_line_the_diff_shows(diff: ReviewDiff) -> None:
+    problems = findings.gate(diff, {"findings": [finding(end_line=900)]})
+    assert any("end_line 900" in p for p in problems)

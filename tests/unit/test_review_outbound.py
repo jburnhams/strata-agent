@@ -57,3 +57,10 @@ def test_rewriting_is_idempotent_and_leaves_no_effect(text: str) -> None:
     twice, changes = rewrite_outbound(once, disclosure="_bot_")
     assert twice == once
     assert changes == []
+
+
+def test_removing_a_ci_directive_cannot_build_a_mention_or_closing_keyword() -> None:
+    out, _ = rewrite_outbound("@[skip ci]octocat and Fix[skip ci]es #12")
+    assert "@octocat" not in out
+    assert "Fixes #12" not in out
+    assert rewrite_outbound(out)[0] == out  # idempotent

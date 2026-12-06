@@ -45,10 +45,10 @@ def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
-def skip_reason(pr: PullRequest, *, review_bots: bool = False) -> str | None:
+def skip_reason(pr: PullRequest, *, review_bots: bool = False, allow_closed: bool = False) -> str | None:
     """Why a PR head is not reviewed, or None. Drafts are work in progress; bot authors (dependency bumps) are noise unless
     asked for; forks are code from outside the repository, and a review runs checks on it."""
-    if pr.state != "open":
+    if pr.state != "open" and not allow_closed:
         return f"the PR is {pr.state}"
     if pr.draft:
         return "a draft"
@@ -101,29 +101,32 @@ def review_pr(
     llm_client: llm.LlmClient,
     review_bots: bool = False,
     force: bool = False,
+    allow_closed: bool = False,
 ) -> PrReview | None:
     """Review the PR's current head once. Returns its row (new, or the existing one when the head was already taken).
-    `force` takes the head again: the old row is kept as `replaced` so the history of attempts is not lost."""
+    `force` takes the head again: the old row is kept as `replaced` so the history of attempts is not lost.
+    `allow_closed` reviews a merged or closed PR at its recorded head: the back-test on history (never with posting)."""
     pr = rt.gh.pull(repo, number)
     existing = find(s, repo, number, pr.head_sha)
     if existing is not None and not force:
         return existing
     if existing is not None:
         existing.status, existing.updated = "replaced", _now()
+        existing.detail = f"replaced; head {existing.head_sha}"  # the key below is renamed to free the unique slot
         existing.head_sha = f"{existing.head_sha[:30]}~{existing.id:09d}"[:40]
         s.commit()
-    why = skip_reason(pr, review_bots=review_bots)
+    why = skip_reason(pr, review_bots=review_bots, allow_closed=allow_closed)
     if why is not None:
         return _claim(s, pr, "skipped", why) or find(s, repo, number, pr.head_sha)
     row = _claim(s, pr, "running")
     if row is None:
         return find(s, repo, number, pr.head_sha)
-    workdir = workdir_for(rt, repo, number, pr.head_sha)
+    workdir = workdir_for(rt, repo, number, pr.head_sha, row.id)
     try:
         run = pipelines.start_pipeline(
             s,
             build_pipeline(rt),
-            {"repo": repo, "number": number, "head_sha": pr.head_sha},
+            {"repo": repo, "number": number, "head_sha": pr.head_sha, "attempt": row.id},
             llm_client=llm_client,
         )
         _record(s, row, run)
@@ -155,6 +158,10 @@ def _record(s: Session, row: PrReview, run: PipelineRun) -> None:
         review_id = result.get("review_id")
         row.github_review_id = review_id if isinstance(review_id, int) else None
         row.detail = str(result.get("state") or "")
+    elif str(out.get("error", "")).startswith("head moved"):
+        # The context stage saw a push before it began; the pipeline reports its errors as a failed run, so the
+        # dispatcher's `except HeadMoved` never sees it. The next poll reviews the new head.
+        row.status, row.detail = "stale", str(out.get("error"))[:2000]
     else:
         row.status = "failed"
         row.detail = json.dumps(out)[:2000]
@@ -172,7 +179,9 @@ def poll(
     """Review new heads across `repos`, at most `max_reviews` this pass (a bound on spend; the rest wait for the next)."""
     done: list[PrReview] = []
     for repo in repos:
-        for pr in rt.gh.pulls(repo, state="open", max_items=100):
+        for pr in rt.gh.pulls(
+            repo, state="open", max_items=1000
+        ):  # discovery is wider than spend: `max_reviews` caps model use
             if len(done) >= max_reviews:
                 return done
             if find(s, repo, pr.number, pr.head_sha) is not None:

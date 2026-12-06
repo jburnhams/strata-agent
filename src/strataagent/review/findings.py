@@ -110,6 +110,11 @@ def gate(diff: ReviewDiff, args: dict[str, Any]) -> list[str]:
             )
         if f.end_line is not None and f.end_line < f.line:
             problems.append(f"finding {n}: end_line {f.end_line} is before line {f.line}.")
+        elif f.end_line is not None and f.end_line not in target.anchors:
+            # A range's last line is posted as an inline anchor too; GitHub refuses one outside the diff.
+            problems.append(
+                f"finding {n}: end_line {f.end_line} of {f.path} is not in the diff; end the range on a shown line."
+            )
         key = (f.path, f.line, f.title.lower())
         if key in seen:
             problems.append(f"finding {n}: repeats an earlier finding at {f.path}:{f.line}.")

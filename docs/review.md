@@ -10,7 +10,7 @@ strata-agent review poll --post --max 5       # review every new head across rev
 strata-agent review list                      # what was reviewed, how it ended
 ```
 
-`review_post` (default `false`) decides whether reviews are posted when neither `--post` nor `--dry-run` is given. Jonathan's decision of 2026-12-06 is to post from the first version; the setting stays `false` until the token and `review.json` are in place on the machine that runs it.
+`review_post` (default `false`) decides whether reviews are posted when neither `--post` nor `--dry-run` is given. The owner's decision of 2026-12-06 is to post from the first version; the setting stays `false` until the token and `review.json` are in place on the machine that runs it.
 
 ## What a review does
 
@@ -38,7 +38,7 @@ strata-agent review list                      # what was reviewed, how it ended
 `review.json` (see `review/config.py`):
 
 ```json
-{ "mention_allow": ["jburnhams"],
+{ "mention_allow": ["ada"],
   "repos": { "octo/app": {
     "conventions": "Docstrings say why, not what.",
     "checks": { "compile": { "argv": ["python", "-m", "compileall", "-q", "src"], "timeout_s": 120 } } } } }
@@ -65,8 +65,8 @@ One review per head, event `COMMENT` (never approves or blocks), bound to the he
 
 - The **second model** that validates each finding (agent-design `spec/review.md` §5) and the aggregation across specialists: the review is one agent, which the design's matched-spend rule makes the baseline anyway.
 - **Webhook** triggers (polling only); the **fix** stage and `review-fix` pipeline; **delegation** (it posts as whoever owns the token); a sandbox for `RunCheck`; re-review sessions with interdiffs (§7); a web screen (the CLI and the run records are the interface).
-- `outbound_rewrite` is a field of the post result, not yet a run event.
+- The post result records what the outbound text check changed under `rewrites`; it is not yet a run event.
 
 ## Back-test
 
-The design's recipe ([`spec/eval.md`](https://github.com/jburnhams/agent-design/blob/main/spec/eval.md) Suite 3) is a golden set from the organisation's own merged PRs: what human and bot reviewers flagged, plus lines the author changed afterwards. `strata-agent review run <merged PR> --dry-run --force` already reviews a closed PR at its recorded head, so a historic PR is a run; scoring is below once it exists.
+The design's recipe ([`spec/eval.md`](https://github.com/jburnhams/agent-design/blob/main/spec/eval.md) Suite 3) is a golden set from the organisation's own merged PRs: what human and bot reviewers flagged, plus lines the author changed afterwards. `strata-agent review run <merged PR> --dry-run --force` reviews a closed PR at its recorded head (`--dry-run` is what permits a closed PR, so history is never posted to), so a historic PR is a run; scoring is below once it exists.

@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
+from strata_python import oslib
 from strata_python.gitrepo import Checkout, CheckoutError
 
 from strataagent.review import findings
@@ -68,8 +69,11 @@ def safe_path(root: Path, raw: str) -> tuple[Path, str] | str:
     if rel.parts and rel.parts[0] == ".git":
         return "the .git folder is not part of the code under review."
     full = (root / rel).resolve()
-    if not full.is_relative_to(root.resolve()):
+    base = root.resolve()
+    if not full.is_relative_to(base):
         return "that path leads outside the repository."
+    if full.relative_to(base).parts[:1] == (".git",):
+        return "the .git folder is not part of the code under review."  # a committed symlink can point at it
     return full, str(rel)
 
 
@@ -290,24 +294,35 @@ def run_check(ws: ReviewWorkspace, name: str) -> ToolResult:
         for key in spec.env_pass:
             if key in os.environ:
                 env[key] = os.environ[key]
-        if shutil.which(spec.argv[0], path=env["PATH"]) is None:
+        program = spec.argv[0]
+        # A program with a directory part is the copied tree's own (./scripts/check): look there, not in the reviewer's cwd.
+        found = (
+            (tree / program).is_file() and os.access(tree / program, os.X_OK)
+            if "/" in program or "\\" in program
+            else shutil.which(program, path=env["PATH"]) is not None
+        )
+        if not found:
             return _err(f"check {name!r}: {spec.argv[0]!r} is not installed on this machine.")
         started = time.monotonic()
+        # Its own process group, so a timeout stops the children too (`run(timeout=)` kills only the first process).
+        popen = subprocess.Popen(  # noqa: S603 - argv comes from review.json, never from the PR or the model
+            [*(prefix or []), *spec.argv],
+            cwd=tree,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            **oslib.detached_kwargs(),
+        )
+        proc = cast("subprocess.Popen[bytes]", popen)  # the kwargs hide `text=False` from the type checkers
         try:
-            done = subprocess.run(  # noqa: S603 - argv comes from review.json, never from the PR or the model
-                [*(prefix or []), *spec.argv],
-                cwd=tree,
-                env=env,
-                capture_output=True,
-                timeout=spec.timeout_s,
-                check=False,
-                stdin=subprocess.DEVNULL,
-            )
-            code = str(done.returncode)
-            output = (done.stdout + done.stderr).decode("utf-8", errors="replace")
-        except subprocess.TimeoutExpired as e:
+            out, err = proc.communicate(timeout=spec.timeout_s)
+            code = str(proc.returncode)
+        except subprocess.TimeoutExpired:
+            oslib.kill_group(proc)
+            out, err = proc.communicate()
             code = f"timed out after {spec.timeout_s} s"
-            output = ((e.stdout or b"") + (e.stderr or b"")).decode("utf-8", errors="replace")
+        output = (out + err).decode("utf-8", errors="replace")
         took = time.monotonic() - started
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

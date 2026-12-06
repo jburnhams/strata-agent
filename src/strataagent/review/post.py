@@ -15,7 +15,7 @@ Rules, each with its reason:
   in the review body, so a review that was written is never lost to an anchoring detail."""
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
 from strata_python.github import ReviewComment, ReviewLineComment
@@ -113,7 +113,9 @@ def plan_post(
             text, changes = rewrite_outbound(render_finding(f), mention_allow=mention_allow)
             plan.rewrites += changes
             plan.posted.append(f)
-            plan.comments.append(ReviewLineComment(f.path, f.line, text, start_line=f.end_line))
+            # GitHub's `line` is the last line of a range and `start_line` the first.
+            last = f.end_line if f.end_line is not None and f.end_line > f.line else f.line
+            plan.comments.append(ReviewLineComment(f.path, last, text, start_line=f.line if last != f.line else None))
     n, held = len(plan.posted), len(plan.held)
     tail = f" {held} more held back as repeats or low confidence." if held else ""
     summary = f"{report.summary.strip()}\n\n{n} finding{'s' if n != 1 else ''} below.{tail}"
@@ -123,7 +125,11 @@ def plan_post(
     return plan
 
 
-def body_with_findings(plan: PostPlan) -> str:
-    """The fallback when GitHub refuses the line comments: the same findings, in the review body."""
-    rows = "\n\n".join(f"**{c.path}:{c.line}**\n\n{c.body}" for c in plan.comments)
+def body_with_findings(plan: PostPlan, *, mention_allow: Iterable[str] = ()) -> str:
+    """The fallback when GitHub refuses the line comments: the same findings, in the review body. File names come from
+    the PR, so they pass the outbound text check too (a file called `@someone.py` would otherwise notify them)."""
+    rows = "\n\n".join(
+        f"**{rewrite_outbound(f'{c.path}:{c.start_line or c.line}', mention_allow=mention_allow)[0]}**\n\n{c.body}"
+        for c in plan.comments
+    )
     return f"{plan.body}\n\n---\n\n{rows}"

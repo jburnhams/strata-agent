@@ -51,7 +51,7 @@ def _clip(text: str, n: int) -> str:
 
 
 def _external(nonce: str, text: str) -> str:
-    return f'<external nonce="{nonce}">\n{text}\n</external>'
+    return f'<external nonce="{nonce}">\n{text}\n</external nonce="{nonce}">'
 
 
 def render_existing(

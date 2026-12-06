@@ -46,7 +46,28 @@ DEFAULT_GENERATED: tuple[str, ...] = (
     "*.pb.go",
 )
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-HEADER = re.compile(r"^diff --git a/(.*) b/(.*)$")
+HEADER = re.compile(r'^diff --git (?:a/(.*?)|"a/(.*?)") (?:b/(.*)|"b/(.*)")$')
+_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "f": "\f", "v": "\v", '"': '"', "\\": "\\"}
+
+
+def _unquote(raw: str) -> str:
+    """A path as git quotes it (C-style escapes, octal bytes for non-ASCII) back to the real name."""
+    out = bytearray()
+    i = 0
+    while i < len(raw):
+        c = raw[i]
+        if c == "\\" and i + 1 < len(raw):
+            nxt = raw[i + 1]
+            if nxt in "01234567" and i + 3 < len(raw) + 0 and raw[i + 1 : i + 4].isdigit():
+                out.append(int(raw[i + 1 : i + 4], 8))
+                i += 4
+                continue
+            out += _ESCAPES.get(nxt, nxt).encode()
+            i += 2
+            continue
+        out += c.encode()
+        i += 1
+    return out.decode("utf-8", errors="replace")
 
 
 def _empty_ints() -> frozenset[int]:
@@ -155,7 +176,11 @@ def _split(diff_text: str) -> list[list[str]]:
 
 def _parse_section(lines: list[str], generated: tuple[str, ...], per_file_cap: int) -> FileDiff:
     m = HEADER.match(lines[0])
-    old_path, path = (m.group(1), m.group(2)) if m else ("", lines[0])
+    if m:
+        old_path = m.group(1) if m.group(1) is not None else _unquote(m.group(2))
+        path = m.group(3) if m.group(3) is not None else _unquote(m.group(4))
+    else:
+        old_path, path = "", lines[0]
     header: list[str] = [lines[0]]
     status = "M"
     i = 1
@@ -174,8 +199,9 @@ def _parse_section(lines: list[str], generated: tuple[str, ...], per_file_cap: i
     body_lines = lines[i:]
     while body_lines and body_lines[-1] == "":
         body_lines.pop()
-    added = sum(1 for ln in body_lines if ln.startswith("+") and not ln.startswith("+++"))
-    removed = sum(1 for ln in body_lines if ln.startswith("-") and not ln.startswith("---"))
+    # body_lines starts at the first hunk, so the file headers are already out and `+++x` is an added line `++x`.
+    added = sum(1 for ln in body_lines if ln.startswith("+"))
+    removed = sum(1 for ln in body_lines if ln.startswith("-"))
     anchors: set[int] = set()
     changed: set[int] = set()
     new = 0

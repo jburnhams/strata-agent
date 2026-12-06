@@ -63,6 +63,8 @@ def rewrite_outbound(
         changes.append(Rewrite("ci_directive", m.group(0)))
         return ""
 
+    # CI directives first: removing one can join the text around it into a mention or closing keyword (`@[skip ci]user`).
+    text = CI_DIRECTIVE.sub(ci, text)
     parts = CODE.split(text)
     # Odd indexes are code spans and fences (the split keeps the delimiters' text): GitHub notifies and links nothing
     # inside them, but a CI directive in a commit-like context still counts, so that rewrite runs everywhere.
@@ -70,7 +72,6 @@ def rewrite_outbound(
         part = MENTION.sub(mention, parts[i])
         parts[i] = CLOSING.sub(closing, part)
     joined = "".join(parts)
-    joined = CI_DIRECTIVE.sub(ci, joined)
 
     lines: list[str] = []
     in_fence = False

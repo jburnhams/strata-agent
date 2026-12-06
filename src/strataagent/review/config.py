@@ -6,7 +6,7 @@ because the PR is untrusted: a repository that names its own "check" could run a
 argument list with no shell, run in a scratch copy of the checkout (`tools.run_check`).
 
     {
-      "mention_allow": ["jburnhams"],
+      "mention_allow": ["ada"],
       "repos": {
         "octo/app": {
           "conventions": "Docstrings say why, not what. Tests use real files, never mocks.",

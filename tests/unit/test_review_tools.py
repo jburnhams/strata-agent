@@ -1,4 +1,5 @@
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -175,3 +176,25 @@ def test_complete_requires_findings_and_the_gate(ws: tools.ReviewWorkspace, db_s
     assert bad.is_error
     ok = call(complete, db_session, status="done", summary="Clean change.", findings=[])
     assert ok.ending_status == "done"
+
+
+def test_a_symlink_to_the_git_folder_is_refused(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    (ws.co.path / "meta").symlink_to(ws.co.path / ".git")
+    out = call(tools.make_read_file(ws), db_session, path="meta/config")
+    assert out.is_error
+    assert ".git" in out.text
+
+
+def test_a_timed_out_check_leaves_no_child_running(
+    ws: tools.ReviewWorkspace, db_session: Session, tmp_path: Path
+) -> None:
+    marker = tmp_path / "child-alive"
+    script = (
+        "import subprocess, sys, time\n"
+        f"subprocess.Popen([sys.executable, '-c', 'import time, pathlib; time.sleep(2); pathlib.Path(r\"{marker}\").write_text(\"x\")'])\n"
+        "time.sleep(30)\n"
+    )
+    ws.checks["tree"] = CheckSpec(argv=["python3", "-c", script], timeout_s=1)
+    assert "timed out" in call(tools.make_run_check(ws), db_session, name="tree").text
+    time.sleep(3)
+    assert not marker.exists()  # the grandchild was stopped with the check

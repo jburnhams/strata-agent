@@ -125,3 +125,30 @@ def test_recent_summarises_rows(
     [summary] = dispatcher.recent(db_session)
     assert (summary.repo, summary.number, summary.status, summary.findings_total) == (REPO, 7, "done", 1)
     assert summary.pipeline_run_id is not None
+
+
+def test_a_closed_pr_is_reviewable_only_when_asked_for_history(remote: Remote) -> None:
+    closed = pr(remote, state="closed")
+    assert dispatcher.skip_reason(closed) == "the PR is closed"
+    assert dispatcher.skip_reason(closed, allow_closed=True) is None
+
+
+def test_a_head_that_moved_before_context_is_recorded_as_stale_not_failed(db_session: Session) -> None:
+    import json
+
+    from strataagent.models import PipelineRun
+
+    now = dispatcher._now()  # pyright: ignore[reportPrivateUsage]
+    row = PrReview(repo=REPO, number=7, head_sha="a" * 40, status="running", created=now, updated=now)
+    run = PipelineRun(
+        pipeline_name="review",
+        status="failed",
+        current_stage=0,
+        input_json="{}",
+        state_json="{}",
+        created=now,
+        updated=now,
+        output_json=json.dumps({"stage": "context", "error": "head moved: o/r#7 head is bbbbbbbb, not the aaaaaaaa"}),
+    )
+    dispatcher._record(db_session, row, run)
+    assert row.status == "stale"

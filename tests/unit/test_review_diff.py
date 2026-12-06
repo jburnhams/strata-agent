@@ -4,7 +4,7 @@ import pytest
 from strata_python.gitrepo import Checkout, checkout
 
 from strataagent.review.diff import build_diff, number_lines
-from tests.utils.gitfixtures import Remote, make_remote
+from tests.utils.gitfixtures import Remote, git, make_remote
 
 
 @pytest.fixture
@@ -98,3 +98,18 @@ def test_a_pr_that_changes_nothing_has_no_files(tmp_path: Path) -> None:
     assert diff.files == []
     assert diff.render() == ""
     assert diff.anchorable("src/app.py", 1) is False
+
+
+def test_quoted_paths_and_source_lines_that_look_like_headers(tmp_path: Path) -> None:
+    r: Remote = make_remote(tmp_path)
+    repo = r.path
+    odd = repo / 'café "x".txt'
+    odd.write_text("++counter\n--flag\nplain\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "odd names")
+    head = git(repo, "rev-parse", "HEAD")
+    co = checkout(r.url, head, r.main_tip, tmp_path / "work2")
+    diff = build_diff(co)
+    f = diff.file('café "x".txt')
+    assert f is not None  # the quoted header was understood, not stored whole
+    assert f.added == 3  # `++counter` is an added line, not a `+++` header

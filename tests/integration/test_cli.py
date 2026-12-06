@@ -60,3 +60,6 @@ def test_review_list_and_poll_without_repositories(cli, cli_subprocess) -> None:
     failed = cli("review", "poll", "--dry-run", check=False)
     assert failed.code != 0
     assert "review_repos" in failed.stderr + failed.stdout
+    both = cli("review", "poll", "--dry-run", "--post", check=False)
+    assert both.code != 0
+    assert "contradict" in both.stderr + both.stdout

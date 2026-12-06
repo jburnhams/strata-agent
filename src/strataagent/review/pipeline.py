@@ -57,8 +57,10 @@ class ReviewRuntime:
     max_cost_usd: float = 3.0
 
 
-def workdir_for(rt: ReviewRuntime, repo: str, number: int, head_sha: str) -> Path:
-    return rt.workroot / f"{repo.replace('/', '_')}-{number}-{head_sha[:12]}"
+def workdir_for(rt: ReviewRuntime, repo: str, number: int, head_sha: str, attempt: int = 0) -> Path:
+    """One directory per attempt: a forced re-review of a head that is still running must not share (and then delete)
+    the first attempt's checkout."""
+    return rt.workroot / f"{repo.replace('/', '_')}-{number}-{head_sha[:12]}-{attempt}"
 
 
 def remove_tree(path: Path) -> None:
@@ -103,8 +105,10 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         repo, number, expected = str(data["repo"]), int(data["number"]), str(data["head_sha"])
         pr = rt.gh.pull(repo, number)
         if pr.head_sha != expected:
-            raise HeadMoved(f"{repo}#{number} head is {pr.head_sha[:8]}, not the {expected[:8]} chosen for review")
-        workdir = workdir_for(rt, repo, number, expected)
+            raise HeadMoved(
+                f"head moved: {repo}#{number} head is {pr.head_sha[:8]}, not the {expected[:8]} chosen for review"
+            )
+        workdir = workdir_for(rt, repo, number, expected, int(data.get("attempt", 0)))
         remove_tree(workdir)
         workdir.parent.mkdir(parents=True, exist_ok=True)
         base = {**data, "workdir": str(workdir), "pr_base_sha": pr.base_sha, "merge_base": ""}
@@ -202,7 +206,9 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         except HttpError as e:
             if e.status != 422:
                 raise
-            review = rt.gh.post_review(repo, number, commit_id=head, body=post.body_with_findings(plan))
+            review = rt.gh.post_review(
+                repo, number, commit_id=head, body=post.body_with_findings(plan, mention_allow=rt.cfg.mention_allow)
+            )
             result["fallback"] = "findings placed in the review body: GitHub refused a line comment"
         return {"result": {**result, "state": "posted", "review_id": review.id}}
 

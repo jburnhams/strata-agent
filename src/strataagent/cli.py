@@ -148,6 +148,8 @@ def cmd_review(a: argparse.Namespace) -> int:
                 f"findings={r.findings_total} posted={r.findings_posted} {r.detail[:60]}"
             )
         return 0
+    if a.post and a.dry_run:
+        sys.exit("--post and --dry-run contradict each other: choose one.")
     try:
         rt = review_runtime.make_runtime(
             post=True if a.post else (False if a.dry_run else None), model=a.model, diff_format=a.diff_format
@@ -158,7 +160,14 @@ def cmd_review(a: argparse.Namespace) -> int:
             if a.review_cmd == "run":
                 repo, number = review_runtime.parse_ref(a.ref)
                 row = review_dispatcher.review_pr(
-                    s, rt, repo, number, llm_client=client, review_bots=a.bots, force=a.force
+                    s,
+                    rt,
+                    repo,
+                    number,
+                    llm_client=client,
+                    review_bots=a.bots,
+                    force=a.force,
+                    allow_closed=a.dry_run,  # history is only ever reviewed without posting
                 )
                 rows = [row] if row is not None else []
             else:
