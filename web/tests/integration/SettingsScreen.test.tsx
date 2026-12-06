@@ -24,6 +24,10 @@ describe('Settings', () => {
       models_url: 'http://127.0.0.1:9000',
       default_model: 'claude-opus',
       default_priority: 'high',
+      review_repos: [],
+      review_model: 'claude-haiku',
+      review_post: 'false',
+      review_diff_format: 'numbered',
     })
   })
 

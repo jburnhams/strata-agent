@@ -52,3 +52,14 @@ def test_repin_only_accepts_a_run_refused_for_a_changed_tool_list(cli: Cli):
     missing = cli("repin", "99", check=False)
     assert missing.code != 0
     assert "There is no run 99." in missing.stderr
+
+
+def test_review_list_and_poll_without_repositories(cli, cli_subprocess) -> None:  # type: ignore[no-untyped-def]
+    assert "no reviews yet" in cli("review", "list").stdout
+    assert cli_subprocess("review", "list", "--json").stdout.strip() == "[]"
+    failed = cli("review", "poll", "--dry-run", check=False)
+    assert failed.code != 0
+    assert "review_repos" in failed.stderr + failed.stdout
+    both = cli("review", "poll", "--dry-run", "--post", check=False)
+    assert both.code != 0
+    assert "contradict" in both.stderr + both.stdout

@@ -4,11 +4,18 @@
 
   models_url        base URL of the local strata-models service (default: `http://127.0.0.1:8366`).
   default_model     default strata-models model key for new runs (default: `claude-haiku-5-5-api`, the `chat` role's model).
-  default_priority  default scheduling priority: `high` (sync), `normal` (batched), or `low` (batched evals)."""
+  default_priority  default scheduling priority: `high` (sync), `normal` (batched), or `low` (batched evals).
+
+Pull-request review (`strata-agent review`, see docs/review.md); the GitHub token is `GITHUB_TOKEN` or `GH_TOKEN`, never a setting:
+
+  review_repos        `owner/name` repositories `review poll` watches (comma-separated in the environment).
+  review_model        model for the review run (default: the chat role's model).
+  review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
+  review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text)."""
 
 from typing import Literal, cast
 
-from strata_python.settings import Setting, Settings, non_empty
+from strata_python.settings import ListSetting, Setting, Settings, boolean, non_empty
 
 Priority = Literal["high", "normal", "low"]
 PRIORITIES: tuple[Priority, ...] = ("high", "normal", "low")
@@ -19,6 +26,10 @@ SETTINGS = Settings(
         Setting("models_url", default="http://127.0.0.1:8366", normalise=non_empty),
         Setting("default_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("default_priority", default="normal", choices=list(PRIORITIES)),
+        ListSetting("review_repos", sep=","),
+        Setting("review_model", default="claude-haiku-5-5-api", normalise=non_empty),
+        Setting("review_post", default="false", normalise=boolean),
+        Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
     ],
 )
 
@@ -36,3 +47,21 @@ def default_model() -> str:
 def default_priority() -> Priority:
     """Default run priority (`high`, `normal`, or `low`)."""
     return cast(Priority, SETTINGS.get("default_priority"))
+
+
+def review_repos() -> list[str]:
+    """Repositories (`owner/name`) the review poller watches."""
+    return SETTINGS.get_list("review_repos")
+
+
+def review_model() -> str:
+    return SETTINGS.get("review_model")
+
+
+def review_post() -> bool:
+    """Whether reviews are posted to GitHub (false: record only)."""
+    return SETTINGS.get("review_post") == "true"
+
+
+def review_diff_format() -> Literal["unified", "numbered"]:
+    return cast(Literal["unified", "numbered"], SETTINGS.get("review_diff_format"))

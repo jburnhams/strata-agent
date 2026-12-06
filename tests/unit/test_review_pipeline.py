@@ -1,0 +1,216 @@
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy.orm import Session
+from strata_python.http_server import ScriptedServer
+
+from strataagent import llm
+from strataagent.models import PrReview
+from strataagent.review import dispatcher, pipeline
+from strataagent.review.config import CheckSpec, RepoConfig, ReviewConfig
+from tests.unit.test_engine import FakeLlm
+from tests.utils.gitfixtures import Remote, make_remote
+from tests.utils.review_fixtures import FINDING, REPO, pr_json, read_then_complete, runtime, script_pr
+
+
+@pytest.fixture
+def remote(tmp_path: Path) -> Remote:
+    return make_remote(tmp_path)
+
+
+def posts(server: ScriptedServer) -> list[Any]:
+    return [r for r in server.requests if r.method == "POST"]
+
+
+def test_a_review_is_posted_on_the_head_it_read(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 5_000_000_000, "state": "COMMENTED"})
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    fake = FakeLlm(read_then_complete([FINDING]))
+
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
+
+    assert row is not None
+    assert (row.status, row.findings_total, row.findings_posted, row.github_review_id) == ("done", 1, 1, 5_000_000_000)
+    sent = posts(http_server)[0].json()
+    assert sent["commit_id"] == remote.head
+    assert sent["event"] == "COMMENT"
+    assert sent["body"].startswith("_Automated review by strata-agent (test-model) of " + remote.head[:8])
+    assert sent["comments"][0]["path"] == "src/app.py"
+    assert sent["comments"][0]["line"] == 13
+    assert "average divides by zero" in sent["comments"][0]["body"]
+    # The model saw the diff the harness built, with numbered lines, and the exact head SHA.
+    first = fake.requests[0]
+    assert f"Head SHA: {remote.head}" in first.messages[0]["content"]
+    assert "    13 +    return total(items) / len(items)" in first.messages[0]["content"]
+    assert "You review one GitHub pull request" in first.system
+    assert [t["function"]["name"] for t in first.tools] == ["ReadFile", "Grep", "ListFiles", "FileDiff", "Complete"]
+    assert not (rt.workroot / f"octo_app-7-{remote.head[:12]}").exists()  # the checkout is removed
+
+
+def test_without_post_the_review_is_recorded_and_nothing_is_sent(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    rt = runtime(http_server, remote, tmp_path, post_reviews=False)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert row is not None
+    assert (row.status, row.detail, row.findings_posted) == ("done", "dry_run", 0)
+    assert posts(http_server) == []
+
+
+def test_a_clean_review_posts_nothing_unless_asked(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 1})
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])))
+    assert row is not None
+    assert (row.status, row.detail, row.findings_total) == ("done", "clean", 0)
+    assert posts(http_server) == []
+    loud = runtime(http_server, remote, tmp_path, post_reviews=True, post_clean=True)
+    again = dispatcher.review_pr(db_session, loud, REPO, 7, llm_client=FakeLlm(read_then_complete([])), force=True)
+    assert again is not None
+    assert again.detail == "posted"
+    assert len(posts(http_server)) == 1
+
+
+def test_a_finding_that_repeats_an_existing_comment_is_held_back(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    existing = {
+        "id": 1,
+        "user": {"login": "coderabbitai[bot]", "type": "Bot"},
+        "path": "src/app.py",
+        "line": 12,
+        "body": "average will raise ZeroDivisionError when the list is empty (len(items) is zero).",
+    }
+    script_pr(http_server, remote, comments=[existing])
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert row is not None
+    assert (row.detail, row.findings_total, row.findings_posted) == ("all_held", 1, 0)
+    assert posts(http_server) == []
+
+
+def test_the_review_is_not_posted_if_the_head_moved_while_it_ran(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    for _ in range(2):  # the dispatcher and the context stage see the head
+        http_server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote), once=True)
+    pushed = pr_json(remote, head={"sha": "f" * 40, "ref": "pr", "repo": {"full_name": REPO}})
+    http_server.route("GET", f"/repos/{REPO}/pulls/7", pushed)  # the post stage sees a push
+    http_server.route("GET", f"/repos/{REPO}/pulls/7/comments", [])
+    http_server.route("GET", f"/repos/{REPO}/issues/7/comments", [])
+    http_server.route("GET", f"/repos/{REPO}/pulls/7/reviews", [])
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert row is not None
+    assert row.status == "stale"
+    assert posts(http_server) == []
+
+
+def test_a_refused_line_comment_falls_back_to_the_review_body(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"message": "Unprocessable"}, status=422, once=True)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 9})
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert row is not None
+    assert row.github_review_id == 9
+    second = posts(http_server)[1].json()
+    assert second["comments"] == []
+    assert "average divides by zero" in second["body"]
+
+
+def test_the_gate_sends_a_badly_anchored_finding_back_to_the_model(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    off_diff = {**FINDING, "line": 99}
+    responses = read_then_complete([off_diff])
+    responses.append(read_then_complete([FINDING])[1])
+    fake = FakeLlm(responses)
+    rt = runtime(http_server, remote, tmp_path)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
+    assert row is not None
+    assert row.status == "done"
+    assert row.findings_total == 1
+    refusal = json.dumps(fake.requests[2].messages)
+    assert "line 99 of src/app.py is not in the diff" in refusal
+
+
+def test_checks_come_from_the_config_and_run_on_a_scratch_copy(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    cfg = ReviewConfig(
+        require_isolation=False,
+        repos={
+            REPO: RepoConfig(
+                conventions="Docstrings say why.",
+                checks={"compile": CheckSpec(argv=["python3", "-m", "compileall", "-q", "src"])},
+            )
+        },
+    )
+    responses: list[llm.LlmResponse | Exception] = [
+        llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="c0", name="RunCheck", arguments={"name": "compile"})]),
+        *read_then_complete([])[1:],
+    ]
+    fake = FakeLlm(responses)
+    row = dispatcher.review_pr(db_session, runtime(http_server, remote, tmp_path, cfg=cfg), REPO, 7, llm_client=fake)
+    assert row is not None
+    assert row.status == "done"
+    assert "RunCheck" in [t["function"]["name"] for t in fake.requests[0].tools]
+    assert "compile: python3 -m compileall -q src" in fake.requests[0].messages[0]["content"]
+    assert "Docstrings say why." in fake.requests[0].messages[0]["content"]
+    assert f"check compile at {remote.head[:8]}: exit 0" in json.dumps(fake.requests[1].messages)
+
+
+def test_a_model_failure_is_recorded_and_the_checkout_removed(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    rt = runtime(http_server, remote, tmp_path)
+    fake = FakeLlm([llm.LlmError("provider down")])
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
+    assert row is not None
+    assert row.status == "failed"
+    assert "provider down" in row.detail
+    assert not list(rt.workroot.glob("*"))
+    assert db_session.get(PrReview, row.id) is row
+
+
+def test_review_stage_lifts_the_default_token_limits(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path
+) -> None:
+    rt = runtime(http_server, remote, tmp_path)
+    spec = pipeline.review_stage(rt).build_spec({"envelope": "x", "repo": REPO, "number": 1, "head_sha": remote.head})
+    assert spec.max_tokens == 16_384  # the engine default of 2048 ended turns with no tool call
+    assert spec.budgets.max_tokens_in == 3_000_000  # the default 500k stopped a large PR at 20 calls
+
+
+def test_a_dry_run_of_a_closed_pr_is_done_not_stale(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    """The back-test reviews merged PRs: the head did not move, so the row must not say it did."""
+    http_server.route(
+        "GET", f"/repos/{REPO}/pulls/7", pr_json(remote, 7, state="closed", merged_at="2026-12-01T00:00:00Z")
+    )
+    http_server.route("GET", f"/repos/{REPO}/pulls/7/comments", [])
+    http_server.route("GET", f"/repos/{REPO}/issues/7/comments", [])
+    http_server.route("GET", f"/repos/{REPO}/pulls/7/reviews", [])
+    rt = runtime(http_server, remote, tmp_path, post_reviews=False)
+    row = dispatcher.review_pr(
+        db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])), allow_closed=True
+    )
+    assert row is not None
+    assert (row.status, row.detail, row.findings_total) == ("done", "dry_run", 1)
+    assert not posts(http_server)

@@ -1,5 +1,13 @@
 # Progress log
 
+## 2026-12-06: Reviewing GitHub pull requests
+
+- Built the review pipeline of agent-design for GitHub (`docs/review.md`). The design already had the pipeline (`spec/review.md`, `forge.review`, `pr-review.trigger.json`) but for Bitbucket and with no `Bash`; what was new here is the GitHub client, the exact-SHA checkout, the tools over it, polling as the trigger, and the post stage with the outbound text check.
+- Decision (the owner): reviews are posted from the first version, and the back-test on merged PRs with existing reviews runs alongside, not before. Posting is therefore guarded by what the design asks of a hands-off reviewer: one `COMMENT` review per head, repeats and low-confidence findings held back, nothing posted when the head moved, outbound text rewritten, and a disclosure line.
+- Found while testing against github.com: a fetch with `GIT_CONFIG_GLOBAL` set to the null device fails (`could not read Username`) because it drops the proxy and credential setup git needs; the checkout keeps the caller's git config (strata-python `gitrepo`).
+- GitHub's `line` is null for a comment on a merged PR, so repeat detection falls back to `original_line`.
+- Open: the back-test (golden set from merged PRs: 201 of the first 400 merged PRs across strata-agent, strata-python, strata-models and strata-react have inline review comments), the second-model validator, a sandbox for `RunCheck`.
+
 ## 2026-12-04: Shared budget ledger
 
 - A run's hard budgets now apply to the whole tree: `engine.ledger_reason` checks the run's own totals against its own budgets, and the tree's totals (the run plus every child, summed by `_tree_usage`) against the root's budgets.

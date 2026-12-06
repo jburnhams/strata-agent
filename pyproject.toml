@@ -15,7 +15,7 @@ dependencies = [
     # It brings FastAPI, uvicorn and pydantic at the versions it was tested with; [db] adds SQLAlchemy, Alembic and psycopg.
     # While 0.x a minor release may break, so cap below the next minor; dependabot moves the lock inside the range.
     "resvg-py>=0.5.0",
-    "strata-python[db]>=0.5.0,<0.6",
+    "strata-python[db]>=0.5.5,<0.6",
     "tzdata; sys_platform == 'win32'",   # IANA timezone database, needed on Windows for zoneinfo
     "vtracer>=0.6.15",
 ]
@@ -38,7 +38,15 @@ artifacts = ["src/strataagent/server/static/**"]
 [tool.pytest.ini_options]
 pythonpath = ["tests/utils"]
 strata_env_prefix = "STRATA_AGENT"        # strata-python plugin: STRATA_AGENT_HOME and STRATA_AGENT_DATA point into a tmp dir for every test
-strata_tuning_vars = ["STRATA_AGENT_MODELS_URL", "STRATA_AGENT_DEFAULT_MODEL", "STRATA_AGENT_DEFAULT_PRIORITY"]
+strata_tuning_vars = [
+    "STRATA_AGENT_MODELS_URL",
+    "STRATA_AGENT_DEFAULT_MODEL",
+    "STRATA_AGENT_DEFAULT_PRIORITY",
+    "STRATA_AGENT_REVIEW_REPOS",
+    "STRATA_AGENT_REVIEW_MODEL",
+    "STRATA_AGENT_REVIEW_POST",
+    "STRATA_AGENT_REVIEW_DIFF_FORMAT",
+]
 testpaths = ["tests/unit"]
 addopts = "-ra --timeout=300 --strict-markers --strict-config --import-mode=importlib"   # importlib: tests/unit and tests/integration may share file names
 filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`"]       # TestClient noise from the installed starlette; remove when the dependency moves on
@@ -79,4 +87,3 @@ typeCheckingMode = "strict"
 
 [tool.strata-db]
 file = "src/strataagent/strata-db.toml"
-

@@ -83,12 +83,20 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "models_url": "http://127.0.0.1:8366",
         "default_model": "claude-haiku-5-5-api",
         "default_priority": "normal",
+        "review_repos": [],
+        "review_model": "claude-haiku-5-5-api",
+        "review_post": "false",
+        "review_diff_format": "numbered",
     }
     assert client.put("/api/settings", json={"default_priority": "urgent"}).status_code == 400
     assert client.put("/api/settings", json={"default_model": "claude-opus", "default_priority": "high"}).json() == {
         "models_url": "http://127.0.0.1:8366",
         "default_model": "claude-opus",
         "default_priority": "high",
+        "review_repos": [],
+        "review_model": "claude-haiku-5-5-api",
+        "review_post": "false",
+        "review_diff_format": "numbered",
     }
 
     runs: list[tuple[str, int, str]] = []

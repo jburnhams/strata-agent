@@ -1,0 +1,115 @@
+from pathlib import Path
+
+import pytest
+from strata_python.gitrepo import Checkout, checkout
+
+from strataagent.review.diff import build_diff, number_lines
+from tests.utils.gitfixtures import Remote, git, make_remote
+
+
+@pytest.fixture
+def co(tmp_path: Path) -> Checkout:
+    r: Remote = make_remote(tmp_path)
+    return checkout(r.url, r.head, r.main_tip, tmp_path / "work")
+
+
+def test_the_diff_starts_at_the_merge_base_not_the_base_tip(co: Checkout) -> None:
+    diff = build_diff(co)
+    paths = [f.path for f in diff.files]
+    assert "other.txt" not in paths  # landed on main after the branch: not the PR's change
+    assert paths == ["docs/new.md", "logo.bin", "src/app.py", "tests/test_app.py", "uv.lock"]
+    assert diff.base_sha == co.base_sha != ""
+
+
+def test_files_carry_status_and_counts(co: Checkout) -> None:
+    by = {f.path: f for f in build_diff(co).files}
+    assert by["docs/new.md"].status == "R"
+    assert by["docs/new.md"].old_path == "docs/old.md"
+    assert by["tests/test_app.py"].status == "A"
+    assert by["logo.bin"].status == "B"
+    assert (by["src/app.py"].added, by["src/app.py"].removed) == (5, 1)
+
+
+def test_anchors_are_the_new_file_lines_the_diff_shows(co: Checkout) -> None:
+    app = build_diff(co).file("src/app.py")
+    assert app is not None
+    assert 4 in app.anchors  # the changed line
+    assert 1 in app.anchors  # context around it (five lines either side)
+    assert app.changed == frozenset({4, 10, 11, 12, 13})
+    assert 14 not in app.anchors  # past the end of the file
+
+
+def test_a_lockfile_is_elided_visibly_and_has_no_anchors(co: Checkout) -> None:
+    diff = build_diff(co)
+    lock = diff.file("uv.lock")
+    assert lock is not None
+    assert lock.elided is not None
+    assert "generated-file pattern" in lock.elided
+    assert lock.anchors == frozenset()
+    text = diff.render()
+    assert "[hunks elided: 200 changed lines" in text
+    assert "pkg5 = 2" not in text
+    assert "uv.lock (+100 -100) [elided]" in diff.changed_files_block()
+
+
+def test_a_big_file_is_elided_by_the_per_file_cap(co: Checkout) -> None:
+    diff = build_diff(co, per_file_cap=5)
+    app = diff.file("src/app.py")
+    assert app is not None
+    assert "exceeds the per-file limit of 5 lines" in (app.elided or "")
+
+
+def test_fit_elides_the_largest_files_until_the_diff_fits(co: Checkout) -> None:
+    diff = build_diff(co, generated=())
+    before = diff.size_chars
+    cut = diff.fit(before // 2)
+    assert cut[0] == "uv.lock"  # the biggest goes first
+    assert diff.size_chars <= before // 2
+    assert diff.fit(0)
+    assert all(f.elided is not None for f in diff.files if f.status != "B")
+    assert diff.fit(0) == []  # nothing left to cut
+
+
+def test_binary_files_keep_gits_own_line(co: Checkout) -> None:
+    logo = build_diff(co).file("logo.bin")
+    assert logo is not None
+    assert "Binary files" in logo.header
+    assert logo.anchors == frozenset()
+
+
+def test_numbered_format_prefixes_new_lines_and_blanks_deleted_ones(co: Checkout) -> None:
+    text = build_diff(co, fmt="numbered").render()
+    assert "     4 +        out += item.price * item.qty" in text
+    assert "       -        out += item.price\n" in text
+    plain = build_diff(co, fmt="unified").render()
+    assert "+        out += item.price * item.qty" in plain
+    assert "     4 +" not in plain
+
+
+def test_number_lines_follows_each_hunk_start() -> None:
+    hunks = "@@ -1,2 +10,3 @@\n a\n+b\n c\n\\ No newline at end of file\n"
+    assert number_lines(hunks) == "@@ -1,2 +10,3 @@\n    10  a\n    11 +b\n    12  c\n\\ No newline at end of file\n"
+
+
+def test_a_pr_that_changes_nothing_has_no_files(tmp_path: Path) -> None:
+    r = make_remote(tmp_path)
+    same = checkout(r.url, r.base, r.base, tmp_path / "w2")
+    diff = build_diff(same)
+    assert diff.files == []
+    assert diff.render() == ""
+    assert diff.anchorable("src/app.py", 1) is False
+
+
+def test_quoted_paths_and_source_lines_that_look_like_headers(tmp_path: Path) -> None:
+    r: Remote = make_remote(tmp_path)
+    repo = r.path
+    odd = repo / "café x.txt"
+    odd.write_text("++counter\n--flag\nplain\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "odd names")
+    head = git(repo, "rev-parse", "HEAD")
+    co = checkout(r.url, head, r.main_tip, tmp_path / "work2")
+    diff = build_diff(co)
+    f = diff.file("café x.txt")
+    assert f is not None  # the quoted header was understood, not stored whole
+    assert f.added == 3  # `++counter` is an added line, not a `+++` header

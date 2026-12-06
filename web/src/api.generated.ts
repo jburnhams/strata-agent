@@ -973,6 +973,17 @@ export interface components {
             default_priority: "high" | "normal" | "low";
             /** Models Url */
             models_url: string;
+            /**
+             * Review Diff Format
+             * @enum {string}
+             */
+            review_diff_format: "unified" | "numbered";
+            /** Review Model */
+            review_model: string;
+            /** Review Post */
+            review_post: string;
+            /** Review Repos */
+            review_repos: string[];
         };
         /** StrataAgentSystemInfo */
         StrataAgentSystemInfo: {
