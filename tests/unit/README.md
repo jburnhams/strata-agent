@@ -8,6 +8,12 @@ Fast and isolated: synthetic data, a migrated SQLite copy per test for the recor
 
 | Module | Tests | Coverage | Status | Notes |
 | --- | --- | --- | --- | --- |
+| `review/diff.py` | `test_review_diff.py` | 98% | done | merge-base, renames, binary, generated and per-file elision, anchors, `numbered` vs `unified`, `fit` |
+| `review/findings.py` | `test_review_findings.py` | 100% | done | the completion gate: anchors, elided files, malformed entries, duplicates, the cap |
+| `review/outbound.py` | `test_review_outbound.py` | 100% | done | each rewrite, code left alone, idempotence (hypothesis) |
+| `review/tools.py`, `review/config.py` | `test_review_tools.py`, `test_review_runtime.py` | 95%+ | done | confined reads, symlink out, windows, grep limits, checks (real subprocess; isolation refusal), config file |
+| `review/post.py`, `review/envelope.py` | `test_review_post.py` | 98% | done | repeat detection, ordering, held back, outbound rewrites, nonce-wrapped strangers' text |
+| `review/pipeline.py`, `review/dispatcher.py` | `test_review_pipeline.py`, `test_review_dispatcher.py` | 92% | done | a real git remote over `file://`, the real GitHub client on the loopback server, a scripted model: post, dry run, clean, repeat, head moved, 422 fallback, gate loop, checks, failure, polling, skips, supersede, force |
 | `settings.py` | `test_settings.py` | 100% | done | greeting and style defaults, environment overrides, save/reset, the choices |
 | `greet.py` | `test_greet.py` | 100% | done | formatting, length limits and their sentences, the style, hypothesis properties, keeping and clearing, ids never reused, cursor paging after a removed cursor, times answered in UTC |
 | `models.py`, `migrations/` | `test_database.py` | 100% | done | strata-python's standard tests: migrations up and down, schema matches the models |

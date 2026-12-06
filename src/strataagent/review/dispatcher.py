@@ -1,0 +1,203 @@
+"""Which pull request heads get reviewed, and when (agent-design `spec/forge-on-keel/pr-review.trigger.json`, with GitHub
+as the provider and polling as the event source).
+
+A poll lists each configured repository's open PRs, skips any head already in `pr_reviews`, and reviews the rest. The head
+SHA is the dedupe key (the design's `event.subject + '@' + head_sha`), so polling twice, or restarting mid-way, never
+reviews the same code twice, and a push is a new head and gets a new review.
+
+Why polling and not a webhook: strata-agent is local-first with no inbound endpoint. A webhook receiver would feed the
+same `review_pr`; only the source of "this head exists" changes. Skips are recorded as rows too, so a draft that is later
+marked ready is reviewed on its next head (a skipped head is not retried: the key includes the SHA) and the reason is on
+record."""
+
+import datetime
+import json
+import shutil
+from typing import Any
+
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from strata_python.contracts import ApiModel
+from strata_python.github import PullRequest
+
+from strataagent import llm, pipelines
+from strataagent.models import PipelineRun, PrReview
+from strataagent.review.pipeline import HeadMoved, ReviewRuntime, build_pipeline, workdir_for
+
+OPEN_STATES = ("queued", "running")
+
+
+class ReviewSummary(ApiModel):
+    """One row of `review list`: what was reviewed and how it ended."""
+
+    repo: str
+    number: int
+    head_sha: str
+    status: str
+    findings_total: int
+    findings_posted: int
+    github_review_id: int | None = None
+    pipeline_run_id: int | None = None
+    detail: str = ""
+
+
+def _now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.UTC)
+
+
+def skip_reason(pr: PullRequest, *, review_bots: bool = False) -> str | None:
+    """Why a PR head is not reviewed, or None. Drafts are work in progress; bot authors (dependency bumps) are noise unless
+    asked for; forks are code from outside the repository, and a review runs checks on it."""
+    if pr.state != "open":
+        return f"the PR is {pr.state}"
+    if pr.draft:
+        return "a draft"
+    if pr.author_type == "Bot" and not review_bots:
+        return "authored by a bot"
+    if pr.is_fork:
+        return "from a fork"
+    return None
+
+
+def find(s: Session, repo: str, number: int, head_sha: str) -> PrReview | None:
+    return s.scalar(
+        select(PrReview).where(PrReview.repo == repo, PrReview.number == number, PrReview.head_sha == head_sha)
+    )
+
+
+def _claim(s: Session, pr: PullRequest, status: str, detail: str = "") -> PrReview | None:
+    """Insert the row that says this head is taken; None when another process already has it."""
+    now = _now()
+    row = PrReview(
+        repo=pr.repo, number=pr.number, head_sha=pr.head_sha, status=status, created=now, updated=now, detail=detail
+    )
+    s.add(row)
+    try:
+        s.commit()
+    except IntegrityError:
+        s.rollback()
+        return None
+    # Older heads of the same PR that never finished are superseded by this one.
+    s.execute(
+        update(PrReview)
+        .where(
+            PrReview.repo == pr.repo,
+            PrReview.number == pr.number,
+            PrReview.id != row.id,
+            PrReview.status.in_(OPEN_STATES),
+        )
+        .values(status="superseded", updated=now)
+    )
+    s.commit()
+    return row
+
+
+def review_pr(
+    s: Session,
+    rt: ReviewRuntime,
+    repo: str,
+    number: int,
+    *,
+    llm_client: llm.LlmClient,
+    review_bots: bool = False,
+    force: bool = False,
+) -> PrReview | None:
+    """Review the PR's current head once. Returns its row (new, or the existing one when the head was already taken).
+    `force` takes the head again: the old row is kept as `replaced` so the history of attempts is not lost."""
+    pr = rt.gh.pull(repo, number)
+    existing = find(s, repo, number, pr.head_sha)
+    if existing is not None and not force:
+        return existing
+    if existing is not None:
+        existing.status, existing.updated = "replaced", _now()
+        existing.head_sha = f"{existing.head_sha[:30]}~{existing.id:09d}"[:40]
+        s.commit()
+    why = skip_reason(pr, review_bots=review_bots)
+    if why is not None:
+        return _claim(s, pr, "skipped", why) or find(s, repo, number, pr.head_sha)
+    row = _claim(s, pr, "running")
+    if row is None:
+        return find(s, repo, number, pr.head_sha)
+    workdir = workdir_for(rt, repo, number, pr.head_sha)
+    try:
+        run = pipelines.start_pipeline(
+            s,
+            build_pipeline(rt),
+            {"repo": repo, "number": number, "head_sha": pr.head_sha},
+            llm_client=llm_client,
+        )
+        _record(s, row, run)
+    except (
+        HeadMoved
+    ) as e:  # pragma: no cover - the head moved between listing and context; the next poll gets the new one
+        row.status, row.detail = "stale", str(e)
+    except Exception as e:
+        s.rollback()
+        row = s.merge(row)
+        row.status, row.detail = "failed", f"{type(e).__name__}: {e}"[:2000]
+        raise
+    finally:
+        row.updated = _now()
+        s.commit()
+        shutil.rmtree(workdir, ignore_errors=True)
+    return row
+
+
+def _record(s: Session, row: PrReview, run: PipelineRun) -> None:
+    """Copy the outcome of the pipeline run onto the row, so the list of reviews answers without opening each run."""
+    row.pipeline_run_id = run.id
+    out: dict[str, Any] = json.loads(run.output_json or "{}")
+    if run.status == "done":
+        result: dict[str, Any] = out.get("result") or {}
+        row.status = "stale" if result.get("state") == "stale" else "done"
+        row.findings_total = int(result.get("findings") or 0)
+        row.findings_posted = int(result.get("posted") or 0) if result.get("state") == "posted" else 0
+        review_id = result.get("review_id")
+        row.github_review_id = review_id if isinstance(review_id, int) else None
+        row.detail = str(result.get("state") or "")
+    else:
+        row.status = "failed"
+        row.detail = json.dumps(out)[:2000]
+
+
+def poll(
+    s: Session,
+    rt: ReviewRuntime,
+    repos: list[str],
+    *,
+    llm_client: llm.LlmClient,
+    max_reviews: int = 5,
+    review_bots: bool = False,
+) -> list[PrReview]:
+    """Review new heads across `repos`, at most `max_reviews` this pass (a bound on spend; the rest wait for the next)."""
+    done: list[PrReview] = []
+    for repo in repos:
+        for pr in rt.gh.pulls(repo, state="open", max_items=100):
+            if len(done) >= max_reviews:
+                return done
+            if find(s, repo, pr.number, pr.head_sha) is not None:
+                continue
+            row = review_pr(s, rt, repo, pr.number, llm_client=llm_client, review_bots=review_bots)
+            if row is not None:
+                done.append(row)
+    return done
+
+
+def recent(s: Session, *, limit: int = 30) -> list[ReviewSummary]:
+    rows = s.scalars(select(PrReview).order_by(PrReview.id.desc()).limit(limit)).all()
+    return [ReviewSummary.model_validate(summarise(r)) for r in rows]
+
+
+def summarise(r: PrReview) -> dict[str, Any]:
+    return {
+        "repo": r.repo,
+        "number": r.number,
+        "head_sha": r.head_sha,
+        "status": r.status,
+        "findings_total": r.findings_total,
+        "findings_posted": r.findings_posted,
+        "github_review_id": r.github_review_id,
+        "pipeline_run_id": r.pipeline_run_id,
+        "detail": r.detail,
+    }

@@ -1152,12 +1152,39 @@
      "models_url": {
       "title": "Models Url",
       "type": "string"
+     },
+     "review_diff_format": {
+      "enum": [
+       "unified",
+       "numbered"
+      ],
+      "title": "Review Diff Format",
+      "type": "string"
+     },
+     "review_model": {
+      "title": "Review Model",
+      "type": "string"
+     },
+     "review_post": {
+      "title": "Review Post",
+      "type": "string"
+     },
+     "review_repos": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Review Repos",
+      "type": "array"
      }
     },
     "required": [
      "models_url",
      "default_model",
-     "default_priority"
+     "default_priority",
+     "review_repos",
+     "review_model",
+     "review_post",
+     "review_diff_format"
     ],
     "title": "StrataAgentSettings",
     "type": "object"

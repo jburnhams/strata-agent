@@ -2,6 +2,20 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-06
+
+**Review GitHub pull requests with the agent-design review pipeline**
+Asked for: use strata-agent to review every GitHub PR automatically, as agent-design specifies but for GitHub; check out the exact hash so the reviewer can read other files and run a build; post from the first version; decide formats and tools by back-testing on merged PRs that already have reviews (the back-test is not done: see `docs/review.md`).
+
+- `src/strataagent/review/`: **new** package, described in `docs/review.md`. `diff.py` (the diff built by the harness from the merge-base, two renderings, visible elisions, anchors), `envelope.py` (the opening message, strangers' text in nonce-wrapped blocks, the reviewer's instructions), `tools.py` (`ReadFile`, `Grep`, `ListFiles`, `FileDiff` over the checkout; `RunCheck` for checks named in `review.json`; `Complete` with findings), `findings.py` (the finding model and the completion gate), `outbound.py` (the outbound text check, agent-design 2026-11-23), `post.py` (repeats, confidence, rendering, the 422 fallback), `pipeline.py` (`github.pr-review`: context, review, post), `dispatcher.py` (which heads, keyed by SHA; skips; supersede; poll), `config.py`, `runtime.py`.
+- `src/strataagent/models.py`, `migrations/20261206_f13ce541d5c5_*.py`: **new** table `pr_reviews`, unique on `(repo, number, head_sha)`. The GitHub review id is a `BigInteger`: ids already exceed 2^31.
+- `src/strataagent/settings.py`: `review_repos`, `review_model`, `review_post`, `review_diff_format`. `src/strataagent/cli.py`: `review run|poll|list`. `web/openapi.json`, `web/src/api.generated.ts` (edited by hand to match the generator, which needs Node 26: run `npm run api-types` to confirm), `web/src/mocks/fixtures.ts` and `web/tests/integration/SettingsScreen.test.tsx` for the four new settings.
+- `pyproject.toml`, `uv.lock`: **temporary** `[tool.uv.sources]` pin of strata-python to its PR 144 branch, which adds `strata_python.github` and `strata_python.gitrepo`. Remove the block and raise the range once that is released.
+- `tests/`: `tests/utils/gitfixtures.py`, `tests/utils/review_fixtures.py` **new**; eight `test_review_*.py` files. The pipeline tests use a real git remote fetched over `file://`, the real GitHub client against the loopback server and a scripted model. `tests/unit/test_server.py` expects the new settings.
+- `docs/review.md` **new**; `docs/agent-design-gaps.md`, `AGENTS.md`, `README.md` updated.
+- Checked by hand against github.com: the client read PRs 32 and 33 of this repository and the checkout fetched their head SHAs; CodeRabbit's review comments parse (a merged PR gives `line` null, so `original_line` is used for repeat detection).
+- Not run: `npm run api-types`, `lint`, `typecheck` and the web tests (this machine has Node 22, the repository needs 26). Two tests, `test_potrace_fallback_on_posix` and `test_posix_external_tools_potrace_and_rsvg`, fail here with and without this change because potrace is not installed.
+
 ## 2026-12-05
 
 **Audit of the "not checked" rows in the gap list**

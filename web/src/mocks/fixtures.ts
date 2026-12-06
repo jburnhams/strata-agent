@@ -15,6 +15,10 @@ export const defaultSettings: Settings = {
   models_url: 'http://127.0.0.1:8366',
   default_model: 'claude-haiku',
   default_priority: 'normal',
+  review_repos: [],
+  review_model: 'claude-haiku',
+  review_post: 'false',
+  review_diff_format: 'numbered',
 }
 
 export const initialTemplates: TemplateRecord[] = [

@@ -1,0 +1,127 @@
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from strata_python.github import PullRequest
+from strata_python.http_server import ScriptedServer
+
+from strataagent.models import PrReview
+from strataagent.review import dispatcher
+from tests.unit.test_engine import FakeLlm
+from tests.utils.gitfixtures import Remote, make_remote
+from tests.utils.review_fixtures import FINDING, REPO, pr_json, read_then_complete, runtime, script_pr
+
+
+@pytest.fixture
+def remote(tmp_path: Path) -> Remote:
+    return make_remote(tmp_path)
+
+
+def pr(remote: Remote, **over: object) -> PullRequest:
+    return PullRequest.from_json(REPO, pr_json(remote, **over))
+
+
+@pytest.mark.parametrize(
+    ("over", "reason"),
+    [
+        ({"draft": True}, "a draft"),
+        ({"user": {"login": "dependabot[bot]", "type": "Bot"}}, "authored by a bot"),
+        ({"head": {"sha": "a" * 40, "ref": "x", "repo": {"full_name": "someone/app"}}}, "from a fork"),
+        ({"state": "closed"}, "the PR is closed"),
+    ],
+)
+def test_skip_reasons(remote: Remote, over: dict[str, object], reason: str) -> None:
+    assert dispatcher.skip_reason(pr(remote, **over)) == reason
+
+
+def test_a_normal_pr_and_a_bot_pr_when_asked_for(remote: Remote) -> None:
+    assert dispatcher.skip_reason(pr(remote)) is None
+    bot = pr(remote, user={"login": "dependabot[bot]", "type": "Bot"})
+    assert dispatcher.skip_reason(bot, review_bots=True) is None
+
+
+def test_poll_reviews_each_new_head_once(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    http_server.route(
+        "GET",
+        f"/repos/{REPO}/pulls",
+        [pr_json(remote, 7), pr_json(remote, 8, draft=True), pr_json(remote, 9, user={"login": "b", "type": "Bot"})],
+    )
+    script_pr(http_server, remote, 7)
+    http_server.route("GET", f"/repos/{REPO}/pulls/8", pr_json(remote, 8, draft=True))
+    http_server.route("GET", f"/repos/{REPO}/pulls/9", pr_json(remote, 9, user={"login": "b", "type": "Bot"}))
+    rt = runtime(http_server, remote, tmp_path)
+    fake = FakeLlm(read_then_complete([FINDING]))
+
+    rows = dispatcher.poll(db_session, rt, [REPO], llm_client=fake)
+
+    assert [(r.number, r.status, r.detail) for r in rows] == [
+        (7, "done", "dry_run"),
+        (8, "skipped", "a draft"),
+        (9, "skipped", "authored by a bot"),
+    ]
+    again = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm())  # nothing to ask the model: all taken
+    assert again == []
+    assert len(db_session.scalars(select(PrReview)).all()) == 3
+
+
+def test_poll_stops_at_the_spend_bound(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    http_server.route("GET", f"/repos/{REPO}/pulls", [pr_json(remote, 7), pr_json(remote, 8)])
+    script_pr(http_server, remote, 7)
+    rt = runtime(http_server, remote, tmp_path)
+    rows = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm(read_then_complete([])), max_reviews=1)
+    assert [r.number for r in rows] == [7]
+    assert dispatcher.find(db_session, REPO, 8, remote.head) is None  # left for the next pass
+
+
+def test_force_takes_a_head_again_and_keeps_the_old_attempt(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    rt = runtime(http_server, remote, tmp_path)
+    first = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])))
+    same = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm())
+    assert first is not None
+    assert same is not None
+    assert same.id == first.id
+    redo = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])), force=True)
+    assert redo is not None
+    assert redo.id != first.id
+    assert db_session.get(PrReview, first.id).status == "replaced"  # type: ignore[union-attr]
+    assert len(dispatcher.recent(db_session)) == 2
+
+
+def test_an_unfinished_older_head_is_superseded_by_a_new_one(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    old = PrReview(
+        repo=REPO,
+        number=7,
+        head_sha="e" * 40,
+        status="running",
+        created=dispatcher._now(),  # pyright: ignore[reportPrivateUsage]
+        updated=dispatcher._now(),  # pyright: ignore[reportPrivateUsage]
+    )
+    db_session.add(old)
+    db_session.commit()
+    script_pr(http_server, remote)
+    rt = runtime(http_server, remote, tmp_path)
+    dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])))
+    db_session.refresh(old)
+    assert old.status == "superseded"
+
+
+def test_recent_summarises_rows(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    dispatcher.review_pr(
+        db_session, runtime(http_server, remote, tmp_path), REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING]))
+    )
+    [summary] = dispatcher.recent(db_session)
+    assert (summary.repo, summary.number, summary.status, summary.findings_total) == (REPO, 7, "done", 1)
+    assert summary.pipeline_run_id is not None

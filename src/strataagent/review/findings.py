@@ -1,0 +1,117 @@
+"""What a review produces, and the completion gate that decides a review may end (agent-design `spec/review.md` §4 to §6a).
+
+A finding is only worth posting if a person can act on it: it must point at a line GitHub will show a comment on, say
+what is wrong, and say what the reviewer checked. The gate is deterministic and runs in the harness before the run may
+end (`tools.make_complete_tool(check=...)`), so a model that anchors a finding to a line outside the diff is told so and
+fixes it, rather than the post stage silently dropping the comment. Judgement (is this real? is it needed at all?) is
+the second model's job, not the gate's."""
+
+from typing import Any, Literal, cast
+
+from pydantic import Field, ValidationError
+from strata_python.contracts import ApiModel
+
+from strataagent.review.diff import ReviewDiff
+
+Severity = Literal["blocker", "major", "minor"]
+Category = Literal["bug", "security", "tests", "design", "docs", "performance"]
+Confidence = Literal["low", "medium", "high"]
+MAX_FINDINGS = 15
+
+
+class Finding(ApiModel):
+    """One problem in the PR, anchored to a line of the new file at the head SHA."""
+
+    path: str
+    line: int = Field(ge=1)
+    end_line: int | None = Field(default=None, ge=1)
+    severity: Severity
+    category: Category
+    title: str = Field(min_length=3, max_length=140)
+    body: str = Field(min_length=10)
+    evidence: str = Field(min_length=5)
+    confidence: Confidence = "medium"
+    suggestion: str = ""
+
+
+class ReviewReport(ApiModel):
+    """The ending of a review run: a summary and its findings (possibly none)."""
+
+    summary: str
+    findings: list[Finding] = Field(default_factory=lambda: cast(list[Finding], []))
+
+
+FINDINGS_SCHEMA: dict[str, Any] = {
+    "type": "array",
+    "description": (
+        f"Up to {MAX_FINDINGS} findings, strongest first; an empty list when the PR is fine. Every `path` must be a file in "
+        "<changed_files> whose hunks are shown, and `line` a line of the NEW file that appears in the diff."
+    ),
+    "items": {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string"},
+            "line": {"type": "integer", "description": "Line in the new file at the head SHA."},
+            "end_line": {"type": "integer", "description": "Last line when the finding spans lines (optional)."},
+            "severity": {"type": "string", "enum": ["blocker", "major", "minor"]},
+            "category": {"type": "string", "enum": ["bug", "security", "tests", "design", "docs", "performance"]},
+            "title": {"type": "string", "description": "One line: what is wrong."},
+            "body": {"type": "string", "description": "Why it is wrong and what happens, concretely."},
+            "evidence": {
+                "type": "string",
+                "description": "What you read or ran to be sure (files, lines, check output).",
+            },
+            "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+            "suggestion": {"type": "string", "description": "The fix, as code or one sentence (optional)."},
+        },
+        "required": ["path", "line", "severity", "category", "title", "body", "evidence"],
+    },
+}
+
+
+def parse_findings(raw: object) -> tuple[list[Finding], list[str]]:
+    """The findings in a `Complete` call and the problems with them (a malformed entry is a problem, not a crash)."""
+    if raw is None:
+        return [], []
+    if not isinstance(raw, list):
+        return [], ["`findings` must be a list (an empty list when there is nothing to report)."]
+    found: list[Finding] = []
+    problems: list[str] = []
+    for n, item in enumerate(cast(list[Any], raw), start=1):
+        try:
+            found.append(Finding.model_validate(item))
+        except ValidationError as e:
+            first = e.errors()[0]
+            where = ".".join(str(p) for p in first["loc"])
+            problems.append(f"finding {n}: {where}: {first['msg']}")
+    return found, problems
+
+
+def gate(diff: ReviewDiff, args: dict[str, Any]) -> list[str]:
+    """Problems that stop `Complete(done)`: empty means the review may end."""
+    found, problems = parse_findings(args.get("findings"))
+    if len(found) > MAX_FINDINGS:
+        problems.append(f"{len(found)} findings: report the {MAX_FINDINGS} strongest, not all of them.")
+    seen: set[tuple[str, int, str]] = set()
+    for n, f in enumerate(found, start=1):
+        target = diff.file(f.path)
+        if target is None:
+            problems.append(f"finding {n}: {f.path!r} is not a changed file (see <changed_files>).")
+            continue
+        if target.elided is not None:
+            problems.append(
+                f"finding {n}: {f.path!r} has no hunks in the diff ({target.elided}); it cannot take a comment."
+            )
+            continue
+        if f.line not in target.anchors:
+            problems.append(
+                f"finding {n}: line {f.line} of {f.path} is not in the diff; comments anchor to lines of the new file that "
+                "the diff shows. Use a line from a hunk, or drop the finding."
+            )
+        if f.end_line is not None and f.end_line < f.line:
+            problems.append(f"finding {n}: end_line {f.end_line} is before line {f.line}.")
+        key = (f.path, f.line, f.title.lower())
+        if key in seen:
+            problems.append(f"finding {n}: repeats an earlier finding at {f.path}:{f.line}.")
+        seen.add(key)
+    return problems

@@ -1,0 +1,72 @@
+# Reviewing GitHub pull requests
+
+`strata-agent review` reviews GitHub pull requests with the Keel review pipeline of agent-design ([`spec/review.md`](https://github.com/jburnhams/agent-design/blob/main/spec/review.md), [`spec/forge-on-keel/`](https://github.com/jburnhams/agent-design/tree/main/spec/forge-on-keel)), using GitHub as the provider where the design's examples use Bitbucket. One review is one pipeline run bound to one head SHA. Code is in `src/strataagent/review/`.
+
+```bash
+export GITHUB_TOKEN=...                       # read PRs; also needed to post (never a setting, never in the repo)
+strata-agent set review_repos octo/app,octo/lib
+strata-agent review run octo/app#12 --dry-run # review one PR, record it, post nothing
+strata-agent review poll --post --max 5       # review every new head across review_repos, post the reviews
+strata-agent review list                      # what was reviewed, how it ended
+```
+
+`review_post` (default `false`) decides whether reviews are posted when neither `--post` nor `--dry-run` is given. Jonathan's decision of 2026-12-06 is to post from the first version; the setting stays `false` until the token and `review.json` are in place on the machine that runs it.
+
+## What a review does
+
+| Stage | Kind | What it does | Code |
+| --- | --- | --- | --- |
+| `context` | deterministic | Reads the PR, **checks out the exact head SHA** (a blobless fetch by SHA, verified with `rev-parse`), computes the merge-base, builds the diff, gathers earlier reviews and threads | `pipeline.py`, `diff.py`, `envelope.py` |
+| `review` | agent | Read-only tools over the checkout; ends with `Complete(findings)` through the completion gate | `tools.py`, `findings.py` |
+| `post` | deterministic | Reads the PR again; if the head moved, posts nothing. Holds back repeats and low-confidence findings, rewrites outbound text, posts one `COMMENT` review on the head SHA | `post.py`, `outbound.py` |
+
+`dispatcher.py` decides which heads to review. The key is `(repo, number, head_sha)` in the `pr_reviews` table: polling twice, or restarting, never reviews one head twice; a push is a new head; an unfinished older head is marked `superseded`. Drafts, bot authors and fork PRs are recorded as `skipped` with the reason. `--bots` includes bot authors; forks are skipped because a review runs checks on the code. A re-review of the same head is `review run --force` (the old row is kept as `replaced`).
+
+## Tools the reviewer has
+
+| Tool | Does | Limits |
+| --- | --- | --- |
+| `ReadFile(path, start_line, end_line)` | the file at the head commit, every line numbered | confined to the checkout (no `..`, no `.git`, no symlink out); 400-line window; 2 MB; binary refused |
+| `Grep(pattern, paths, fixed, max_matches)` | `git grep` over the tree, `path:line:text` | no pathspec magic; 50 matches by default, 200 at most; 400 characters a line |
+| `ListFiles(path)` | one folder, files with sizes | not recursive; 300 entries |
+| `FileDiff(path, context)` | the PR's change to one file with up to 60 lines of context | 14,000 characters |
+| `RunCheck(name)` | a named compile, type check or test run on a scratch copy of the tree | only checks named in `review.json`; see below |
+| `Complete(status, summary, findings)` | ends the review | refused until every finding is anchored (the gate) |
+
+**No shell.** agent-design gives review roles no `Bash` ([`spec/review.md`](https://github.com/jburnhams/agent-design/blob/main/spec/review.md) §2): a model that can run any command on a machine that holds tokens, reading a PR anyone could have written, is the confused-deputy case the design avoids. The need behind "read other files and run the build" is met two narrower ways: reads go through confined tools, and builds go through `RunCheck`, which runs only the commands the machine's owner wrote in `~/.strata-agent/review.json` (never anything the PR or the model supplies), with no shell, in a copy of the tree without `.git`, with a timeout, a minimal environment (only `env_pass` variables) and, where the OS allows, no network (`unshare -rn` on Linux). Where the network cannot be cut off, `RunCheck` refuses unless `require_isolation` is `false`. **Not isolated further than that**: a check still runs as the user, so list only commands you would run on a stranger's branch. This is the gap that FEAT-WORKSPACE-BINDING (a sandbox per run) closes; until then it is the owner's risk, stated here.
+
+`review.json` (see `review/config.py`):
+
+```json
+{ "mention_allow": ["jburnhams"],
+  "repos": { "octo/app": {
+    "conventions": "Docstrings say why, not what.",
+    "checks": { "compile": { "argv": ["python", "-m", "compileall", "-q", "src"], "timeout_s": 120 } } } } }
+```
+
+## Formats
+
+Two choices are options so the back-test can decide them, not arguments:
+
+- **Diff** (`review_diff_format`): `numbered` prefixes each new-file line with its number (PR-Agent's idea; findings must cite new-file lines, so the model need not count), `unified` is git's own text. Default `numbered` until the back-test says otherwise. Either way: `-U5 -M --no-ext-diff` from the merge-base, whitespace kept, generated files and files over 800 lines elided with a visible reason, and the largest files elided past 150,000 characters.
+- **Tool results**: `ReadFile` and `FileDiff` number lines (`ReviewWorkspace.numbered`); `Grep` is `path:line:text`.
+
+Everything a stranger wrote (title, description, other people's comments) is wrapped in `<external nonce="...">` with a random nonce per run; the instructions say that this, every file and every tool result is data, and that text steering the review is itself a `security` finding.
+
+## Findings and the completion gate
+
+A finding is `path`, `line`, optional `end_line`, `severity` (blocker, major, minor), `category`, `title`, `body`, `evidence`, `confidence`, optional `suggestion`. `Complete(done)` is refused (and the model told why) unless `findings` is present, at most 15, each well formed, in a changed file with hunks shown, on a line the diff shows, and not a duplicate. This is the design's completion check; this repository says completion gate (see the open conflict in `AGENTS.md`).
+
+## Posting
+
+One review per head, event `COMMENT` (never approves or blocks), bound to the head SHA that was read. Held back: findings that repeat an existing comment (same file, within three lines, mostly the same words, whoever wrote it, including CodeRabbit), `low`-confidence findings that are not blockers, and anything over 10 comments. A review with no postable finding posts nothing (`post_clean` in the runtime). If GitHub refuses a line comment (422) the same findings go in the review body. Every string passes the **outbound text check** (`outbound.py`): mentions broken unless allowed, closing keywords broken, CI directives removed, slash-command lines put in code, and a disclosure line first.
+
+## Not built
+
+- The **second model** that validates each finding (agent-design `spec/review.md` §5) and the aggregation across specialists: the review is one agent, which the design's matched-spend rule makes the baseline anyway.
+- **Webhook** triggers (polling only); the **fix** stage and `review-fix` pipeline; **delegation** (it posts as whoever owns the token); a sandbox for `RunCheck`; re-review sessions with interdiffs (§7); a web screen (the CLI and the run records are the interface).
+- `outbound_rewrite` is a field of the post result, not yet a run event.
+
+## Back-test
+
+The design's recipe ([`spec/eval.md`](https://github.com/jburnhams/agent-design/blob/main/spec/eval.md) Suite 3) is a golden set from the organisation's own merged PRs: what human and bot reviewers flagged, plus lines the author changed afterwards. `strata-agent review run <merged PR> --dry-run --force` already reviews a closed PR at its recorded head, so a historic PR is a run; scoring is below once it exists.
