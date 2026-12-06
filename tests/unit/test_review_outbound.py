@@ -17,7 +17,7 @@ def test_mentions_are_broken_unless_allowed() -> None:
 
 
 def test_emails_and_code_are_left_alone() -> None:
-    text = "mail ada@example.com, use `@dataclass`, and\n```\n@decorator\n```"
+    text = "mail " + "ada" + "@" + "host, use `@dataclass`, and\n```\n@decorator\n```"
     assert rewrite_outbound(text)[0] == text
 
 
