@@ -9,7 +9,10 @@ The checkout lives on disk between stages and is rebuilt from the recorded SHAs 
 so a stage never depends on a directory only a dead process knew about. Everything the stages exchange is JSON in the
 pipeline run's state, which is also the record of what the review saw."""
 
+import contextlib
+import os
 import shutil
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -58,6 +61,16 @@ def workdir_for(rt: ReviewRuntime, repo: str, number: int, head_sha: str) -> Pat
     return rt.workroot / f"{repo.replace('/', '_')}-{number}-{head_sha[:12]}"
 
 
+def remove_tree(path: Path) -> None:
+    """Delete a checkout; git writes read-only pack files, which on Windows `rmtree` will not remove by itself."""
+    for root, dirs, files in os.walk(path):
+        for name in (*dirs, *files):
+            # follow_symlinks=False: never chmod what a link points at (a checkout is untrusted content).
+            with contextlib.suppress(OSError, NotImplementedError):
+                os.chmod(Path(root) / name, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC, follow_symlinks=False)
+    shutil.rmtree(path, ignore_errors=True)
+
+
 def _open_checkout(rt: ReviewRuntime, data: dict[str, Any]) -> Checkout:
     """The recorded checkout, or a fresh one of the same SHAs when the directory is gone or not at the head."""
     path = Path(str(data["workdir"]))
@@ -67,7 +80,7 @@ def _open_checkout(rt: ReviewRuntime, data: dict[str, Any]) -> Checkout:
         co = Checkout(path=path, url=url, head_sha=head, base_sha=str(data["merge_base"]), token=rt.gh.token or None)
         if co.git("rev-parse", "HEAD", check=False).strip() == head:
             return co
-        shutil.rmtree(path, ignore_errors=True)
+        remove_tree(path)
     return checkout(url, head, base, path, token=rt.gh.token or None)
 
 
@@ -92,7 +105,7 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         if pr.head_sha != expected:
             raise HeadMoved(f"{repo}#{number} head is {pr.head_sha[:8]}, not the {expected[:8]} chosen for review")
         workdir = workdir_for(rt, repo, number, expected)
-        shutil.rmtree(workdir, ignore_errors=True)
+        remove_tree(workdir)
         workdir.parent.mkdir(parents=True, exist_ok=True)
         base = {**data, "workdir": str(workdir), "pr_base_sha": pr.base_sha, "merge_base": ""}
         co = checkout(rt.gh.clone_url(repo), expected, pr.base_sha, workdir, token=rt.gh.token or None)

@@ -12,7 +12,6 @@ record."""
 
 import datetime
 import json
-import shutil
 from typing import Any
 
 from sqlalchemy import select, update
@@ -23,7 +22,7 @@ from strata_python.github import PullRequest
 
 from strataagent import llm, pipelines
 from strataagent.models import PipelineRun, PrReview
-from strataagent.review.pipeline import HeadMoved, ReviewRuntime, build_pipeline, workdir_for
+from strataagent.review.pipeline import HeadMoved, ReviewRuntime, build_pipeline, remove_tree, workdir_for
 
 OPEN_STATES = ("queued", "running")
 
@@ -140,7 +139,7 @@ def review_pr(
     finally:
         row.updated = _now()
         s.commit()
-        shutil.rmtree(workdir, ignore_errors=True)
+        remove_tree(workdir)
     return row
 
 
