@@ -189,12 +189,13 @@ def test_a_timed_out_check_leaves_no_child_running(
     ws: tools.ReviewWorkspace, db_session: Session, tmp_path: Path
 ) -> None:
     marker = tmp_path / "child-alive"
-    script = (
-        "import subprocess, sys, time\n"
-        f"subprocess.Popen([sys.executable, '-c', 'import time, pathlib; time.sleep(2); pathlib.Path(r\"{marker}\").write_text(\"x\")'])\n"
-        "time.sleep(30)\n"
+    child = tmp_path / "child.py"
+    child.write_text(f"import time, pathlib\ntime.sleep(2)\npathlib.Path({str(marker)!r}).write_text('x')\n")
+    parent = tmp_path / "parent.py"
+    parent.write_text(
+        f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, {str(child)!r}])\ntime.sleep(30)\n"
     )
-    ws.checks["tree"] = CheckSpec(argv=["python3", "-c", script], timeout_s=1)
+    ws.checks["tree"] = CheckSpec(argv=["python3", str(parent)], timeout_s=1)
     assert "timed out" in call(tools.make_run_check(ws), db_session, name="tree").text
     time.sleep(3)
     assert not marker.exists()  # the grandchild was stopped with the check
