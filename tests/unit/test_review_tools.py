@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy.orm import Session
+from strata_python import oslib
 from strata_python.gitrepo import checkout
 
 from strataagent.review import tools
@@ -188,14 +189,24 @@ def test_a_symlink_to_the_git_folder_is_refused(ws: tools.ReviewWorkspace, db_se
 def test_a_timed_out_check_leaves_no_child_running(
     ws: tools.ReviewWorkspace, db_session: Session, tmp_path: Path
 ) -> None:
-    marker = tmp_path / "child-alive"
-    child = tmp_path / "child.py"
-    child.write_text(f"import time, pathlib\ntime.sleep(2)\npathlib.Path({str(marker)!r}).write_text('x')\n")
+    pidfile = tmp_path / "child.pid"
     parent = tmp_path / "parent.py"
-    parent.write_text(
-        f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, {str(child)!r}])\ntime.sleep(30)\n"
+    # The parent starts a grandchild, waits until the grandchild has written its pid (so the test knows it is running
+    # before the timeout), then hangs.
+    child = tmp_path / "child.py"
+    child.write_text(
+        f"import os, pathlib, time\npathlib.Path({str(pidfile)!r}).write_text(str(os.getpid()))\ntime.sleep(60)\n"
     )
-    ws.checks["tree"] = CheckSpec(argv=["python3", str(parent)], timeout_s=1)
+    parent.write_text(
+        "import pathlib, subprocess, sys, time\n"
+        f"subprocess.Popen([sys.executable, {str(child)!r}])\n"
+        f"while not pathlib.Path({str(pidfile)!r}).exists(): time.sleep(0.05)\n"
+        "time.sleep(60)\n"
+    )
+    ws.checks["tree"] = CheckSpec(argv=["python3", str(parent)], timeout_s=3)
     assert "timed out" in call(tools.make_run_check(ws), db_session, name="tree").text
-    time.sleep(3)
-    assert not marker.exists()  # the grandchild was stopped with the check
+    pid = int(pidfile.read_text())
+    deadline = time.monotonic() + 10
+    while oslib.pid_alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.1)  # a bounded poll for the kill to land, not a fixed wait
+    assert not oslib.pid_alive(pid)  # the grandchild was stopped with the check

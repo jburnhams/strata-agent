@@ -8,7 +8,7 @@ from strata_python.http_server import ScriptedServer
 
 from strataagent import llm
 from strataagent.models import PrReview
-from strataagent.review import dispatcher
+from strataagent.review import dispatcher, pipeline
 from strataagent.review.config import CheckSpec, RepoConfig, ReviewConfig
 from tests.unit.test_engine import FakeLlm
 from tests.utils.gitfixtures import Remote, make_remote
@@ -188,8 +188,29 @@ def test_a_model_failure_is_recorded_and_the_checkout_removed(
     assert db_session.get(PrReview, row.id) is row
 
 
-def test_review_stage_lifts_the_default_token_limits() -> None:
-    from strataagent.review import pipeline as p
+def test_review_stage_lifts_the_default_token_limits(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path
+) -> None:
+    rt = runtime(http_server, remote, tmp_path)
+    spec = pipeline.review_stage(rt).build_spec({"envelope": "x", "repo": REPO, "number": 1, "head_sha": remote.head})
+    assert spec.max_tokens == 16_384  # the engine default of 2048 ended turns with no tool call
+    assert spec.budgets.max_tokens_in == 3_000_000  # the default 500k stopped a large PR at 20 calls
 
-    assert p.REVIEW_MAX_OUTPUT_TOKENS > 2048  # the engine default ended turns with no tool call
-    assert p.REVIEW_MAX_INPUT_TOKENS > 500_000  # the default stopped a large PR at 20 calls
+
+def test_a_dry_run_of_a_closed_pr_is_done_not_stale(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    """The back-test reviews merged PRs: the head did not move, so the row must not say it did."""
+    http_server.route(
+        "GET", f"/repos/{REPO}/pulls/7", pr_json(remote, 7, state="closed", merged_at="2026-12-01T00:00:00Z")
+    )
+    http_server.route("GET", f"/repos/{REPO}/pulls/7/comments", [])
+    http_server.route("GET", f"/repos/{REPO}/issues/7/comments", [])
+    http_server.route("GET", f"/repos/{REPO}/pulls/7/reviews", [])
+    rt = runtime(http_server, remote, tmp_path, post_reviews=False)
+    row = dispatcher.review_pr(
+        db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])), allow_closed=True
+    )
+    assert row is not None
+    assert (row.status, row.detail, row.findings_total) == ("done", "dry_run", 1)
+    assert not posts(http_server)

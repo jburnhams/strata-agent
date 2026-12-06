@@ -322,6 +322,12 @@ def run_check(ws: ReviewWorkspace, name: str) -> ToolResult:
             oslib.kill_group(proc)
             out, err = proc.communicate()
             code = f"timed out after {spec.timeout_s} s"
+        except BaseException:
+            # Ctrl+C (or any other exit) while waiting: the check is detached, so nothing else would stop it
+            # before the scratch tree it runs in is removed.
+            oslib.kill_group(proc)
+            proc.communicate()
+            raise
         output = (out + err).decode("utf-8", errors="replace")
         took = time.monotonic() - started
     finally:

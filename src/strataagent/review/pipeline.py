@@ -183,7 +183,7 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         found, problems = parse_findings(outcome.get("findings"))
         report = ReviewReport(summary=str(outcome.get("summary") or ""), findings=found)
         pr = rt.gh.pull(repo, number)
-        if pr.head_sha != head or pr.state != "open":
+        if pr.head_sha != head:
             return {
                 "result": {
                     "state": "stale",
@@ -191,6 +191,10 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
                     "detail": f"PR is now {pr.state} at {pr.head_sha[:8]}",
                 }
             }
+        if pr.state != "open" and rt.post_reviews:
+            # Closed while the review ran: nothing is posted, and the head did not move, so it is not `stale`. A dry run
+            # of a closed PR (the back-test) carries on and is recorded as an ordinary dry run.
+            return {"result": {"state": "closed", "findings": len(found), "detail": f"PR is {pr.state}"}}
         plan = post.plan_post(
             report,
             rt.gh.review_comments(repo, number),

@@ -152,7 +152,7 @@ def _record(s: Session, row: PrReview, run: PipelineRun) -> None:
     out: dict[str, Any] = json.loads(run.output_json or "{}")
     if run.status == "done":
         result: dict[str, Any] = out.get("result") or {}
-        row.status = "stale" if result.get("state") == "stale" else "done"
+        row.status = {"stale": "stale", "closed": "skipped"}.get(str(result.get("state")), "done")
         row.findings_total = int(result.get("findings") or 0)
         row.findings_posted = int(result.get("posted") or 0) if result.get("state") == "posted" else 0
         review_id = result.get("review_id")
