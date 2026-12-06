@@ -139,6 +139,10 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
     return pipelines.DeterministicStage(name="context", fn=run)
 
 
+REVIEW_MAX_OUTPUT_TOKENS = 16_384
+REVIEW_MAX_INPUT_TOKENS = 3_000_000
+
+
 def review_stage(rt: ReviewRuntime) -> pipelines.AgentStage:
     def build_spec(data: dict[str, Any]) -> engine.RunSpec:
         return engine.RunSpec(
@@ -147,7 +151,13 @@ def review_stage(rt: ReviewRuntime) -> pipelines.AgentStage:
             priority="high",
             system_prompt=SYSTEM_PROMPT,
             initial_user_message=str(data["envelope"]),
-            budgets=engine.RunBudgets(max_turns=rt.max_turns, max_cost_usd=rt.max_cost_usd),
+            # The back-test (2026-12-06) found the 2048-token default ended a first turn with no tool call, and the
+            # 500k input budget stopped a large PR at 20 calls (each turn re-reads the growing history). Spend is
+            # bounded by `max_cost_usd` and `max_turns`, so the token limits only need to be out of their way.
+            max_tokens=REVIEW_MAX_OUTPUT_TOKENS,
+            budgets=engine.RunBudgets(
+                max_turns=rt.max_turns, max_cost_usd=rt.max_cost_usd, max_tokens_in=REVIEW_MAX_INPUT_TOKENS
+            ),
             context={
                 "workload": "github-review",
                 "repo": data["repo"],

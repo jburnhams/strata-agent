@@ -186,3 +186,10 @@ def test_a_model_failure_is_recorded_and_the_checkout_removed(
     assert "provider down" in row.detail
     assert not list(rt.workroot.glob("*"))
     assert db_session.get(PrReview, row.id) is row
+
+
+def test_review_stage_lifts_the_default_token_limits() -> None:
+    from strataagent.review import pipeline as p
+
+    assert p.REVIEW_MAX_OUTPUT_TOKENS > 2048  # the engine default ended turns with no tool call
+    assert p.REVIEW_MAX_INPUT_TOKENS > 500_000  # the default stopped a large PR at 20 calls

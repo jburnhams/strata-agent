@@ -70,3 +70,15 @@ One review per head, event `COMMENT` (never approves or blocks), bound to the he
 ## Back-test
 
 The design's recipe ([`spec/eval.md`](https://github.com/jburnhams/agent-design/blob/main/spec/eval.md) Suite 3) is a golden set from the organisation's own merged PRs: what human and bot reviewers flagged, plus lines the author changed afterwards. `strata-agent review run <merged PR> --dry-run --force` reviews a closed PR at its recorded head (`--dry-run` is what permits a closed PR, so history is never posted to), so a historic PR is a run; scoring is below once it exists.
+
+### First back-test (2026-12-06)
+
+20 merged PRs from four of the owner's repositories that had inline reviewer comments (192 comments in all), dry runs, on strata-models' local models. Recall is reviewer comments matched; precision is our findings that matched a reviewer comment (matched by hand against file and line). Only wall time was recorded, not cost. Thin evidence: n=20 PRs, one run each, one rater.
+
+| Model | Diff | Recall | Precision | Findings | Time |
+|---|---|---|---|---|---|
+| Haiku 5.5 | numbered | 5% (10/192) | 32% (9/28) | 28 | ~32 min |
+| Haiku 5.5 | unified | 4% (8/192) | 33% (7/21) | 21 | ~44 min |
+| Sonnet 5.5 | numbered | 2% (4/192) | 12% (4/33) | 33 | ~17 min |
+
+Reading: the diff format makes little difference at this n, so `numbered` stays the default. Sonnet did no better than Haiku here, so Haiku stays the default model. Recall is low for every model: most reviewer comments are style and nit-level remarks that the prompt tells the reviewer to leave out, so the number measures the policy as much as the model. Found by the run and fixed: the 2048-token output default ended the first turn with no tool call, and the 500k input budget stopped a large PR at 20 tool calls, so the review stage now sets both (`pipeline.REVIEW_MAX_OUTPUT_TOKENS`, `REVIEW_MAX_INPUT_TOKENS`). The run reported closed PRs being skipped; that was fixed earlier in this PR (`allow_closed`), and the run used a harness workaround for it.
