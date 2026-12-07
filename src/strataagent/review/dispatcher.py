@@ -200,8 +200,9 @@ def poll(
     """Review new heads across `repos`, at most `max_reviews` this pass (a bound on spend; the rest wait for the next).
 
     Cheap enough to run every minute: one list call per repo, newest-updated first, and a pull is read in full only when its head is
-    new. A push bumps `updated_at`, so a head that has not been reviewed is always among the first page, however many open PRs there
-    are. `settle` seconds must pass since the PR last changed before its head is reviewed, so a push still being made (several commits
+    new. A push bumps `updated_at`, so a new head is among the newest-updated pulls; only a repository with more than FIRST_PAGE open
+    pulls can hide one (pushed down by that many later updates before it was reviewed, or a repository added late), and it waits
+    until its PR is updated again. `settle` seconds must pass since the PR last changed before its head is reviewed, so a push still being made (several commits
     in a row) is reviewed once, not once per commit."""
     done: list[PrReview] = []
     for repo in repos:
