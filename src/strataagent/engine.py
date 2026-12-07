@@ -289,6 +289,18 @@ def _emit(s: Session, run: AgentRun, state: dict[str, Any], kind: str, payload: 
     )
 
 
+def _replayed_call(tc: llm.LlmToolCall) -> dict[str, Any]:
+    """A tool call as the next turn's history holds it; Gemini's thought signature rides along or the next request is refused (400)."""
+    call: dict[str, Any] = {
+        "id": tc.id,
+        "type": "function",
+        "function": {"name": tc.name, "arguments": json.dumps(tc.arguments)},
+    }
+    if tc.thought_signature:
+        call["thought_signature"] = tc.thought_signature
+    return call
+
+
 def _patch_dangling_tool_calls(messages: list[dict[str, Any]]) -> int:
     """Repair any assistant tool_calls that never received a matching tool result (e.g. after a crash)."""
     answered = {m.get("tool_call_id") for m in messages if m.get("role") == "tool" and m.get("tool_call_id")}
@@ -637,10 +649,7 @@ def _apply_response(
 
     assistant_msg: dict[str, Any] = {"role": "assistant", "content": resp.text}
     if resp.tool_calls:
-        assistant_msg["tool_calls"] = [
-            {"id": tc.id, "type": "function", "function": {"name": tc.name, "arguments": json.dumps(tc.arguments)}}
-            for tc in resp.tool_calls
-        ]
+        assistant_msg["tool_calls"] = [_replayed_call(tc) for tc in resp.tool_calls]
     state["messages"].append(assistant_msg)
 
     if not resp.tool_calls:

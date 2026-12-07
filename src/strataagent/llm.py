@@ -46,6 +46,8 @@ class LlmToolCall(ApiModel):
     id: str
     name: str
     arguments: dict[str, Any] = Field(default_factory=_empty_dict)
+    # Gemini 3 returns an opaque signature with each call and answers 400 to the next turn unless the replayed call carries it back.
+    thought_signature: str | None = None
 
 
 class LlmUsage(ApiModel):
@@ -137,7 +139,10 @@ def _is_overflow(detail: str) -> bool:
 def _from_chat_answer(ans: sm.ChatAnswer) -> LlmResponse:
     return LlmResponse(
         text=ans.text,
-        tool_calls=[LlmToolCall(id=tc.id, name=tc.name, arguments=tc.arguments) for tc in ans.tool_calls],
+        tool_calls=[
+            LlmToolCall(id=tc.id, name=tc.name, arguments=tc.arguments, thought_signature=tc.thought_signature)
+            for tc in ans.tool_calls
+        ],
         stop_reason=ans.stop_reason,
         resolved_model=ans.model or "",
         usage=LlmUsage(

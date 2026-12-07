@@ -129,3 +129,18 @@ def test_strata_models_client_sync_and_async_over_real_http(http_server: Scripte
     bad_client = llm.StrataModelsClient("http://127.0.0.1:1")
     with pytest.raises(llm.LlmError, match="not reachable"):
         bad_client.complete(llm.LlmRequest(model="x"))
+
+
+def test_a_gemini_thought_signature_survives_into_the_replayed_call():
+    # Gemini 3 answers 400 to the next turn unless each replayed call carries the signature it returned
+    from strata_python.clients import models as sm
+
+    from strataagent import engine
+
+    ans = sm.ChatAnswer.from_json(
+        {"text": "", "tool_calls": [{"id": "c1", "name": "ListFiles", "arguments": {}, "thought_signature": "sig=="}]}
+    )
+    call = llm._from_chat_answer(ans).tool_calls[0]  # pyright: ignore[reportPrivateUsage]
+    assert call.thought_signature == "sig=="
+    assert engine._replayed_call(call)["thought_signature"] == "sig=="  # pyright: ignore[reportPrivateUsage]
+    assert "thought_signature" not in engine._replayed_call(llm.LlmToolCall(id="c2", name="x"))  # pyright: ignore[reportPrivateUsage]

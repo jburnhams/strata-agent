@@ -20,6 +20,10 @@ Asked for: a way to use the vectorisation agent for a colour video still (patter
 
 - `docs/still-redraw.md`: **new**. The task as a second kind of task (build up a result, a second model judges each step), what Keel already provides and what is built here, the loop, the image and vector tools as one tool source, the platform work (judge template and report, calibration, ledger limits, acceptance criteria), and the open decisions. The still itself is private and stays out of the repo. After review: the note says the renderer fills only `rect`, `circle` and `ellipse` (not `polyline` or `bezier`) and that a budget stop must record the last judge-approved scene, not the ink-IoU `best_svg`.
 
+**Carry Gemini's thought signature through the review loop (`claude/carry-thought-signature`)**
+The first Gemini review dry run failed on its second turn with a 400 ("function call is missing a thought_signature"): the service returned the signature but the typed answer, `LlmToolCall` and the replayed history dropped it. Needs strata-python with `ChatToolCall.thought_signature`.
+- `src/strataagent/llm.py` (`LlmToolCall.thought_signature`, read from the chat answer), `src/strataagent/engine.py` (`_replayed_call` puts it back on the history's call); `tests/unit/test_llm.py`; `uv.lock` (strata-python).
+
 **Address the PR #33 review: one driver per run step, retry paths agree, and the Windows coverage gate**
 Asked for: trigger CodeRabbit on PR #33, address its comments, and merge when CI is green. The Windows leg failed the 95% coverage gate (94.40%) because the POSIX-only tracer adapters cannot run there.
 
