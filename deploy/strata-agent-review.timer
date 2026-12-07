@@ -1,10 +1,11 @@
-# Runs strata-agent-review.service every five minutes. See the service file for setup.
+# Runs strata-agent-review.service a minute after each pass ends (a pass that reviews takes minutes, so passes never overlap).
+# A pass that finds nothing new is one list call per repository. See the service file for setup.
 [Unit]
-Description=strata-agent GitHub pull-request review, every five minutes
+Description=strata-agent GitHub pull-request review, a minute after the last pass
 
 [Timer]
 OnBootSec=2min
-OnUnitInactiveSec=5min
+OnUnitInactiveSec=1min
 
 [Install]
 WantedBy=timers.target

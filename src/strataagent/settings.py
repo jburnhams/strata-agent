@@ -11,6 +11,7 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_repos        `owner/name` repositories `review poll` watches (comma-separated in the environment).
   review_model        model for the review run (default: the chat role's model).
   review_llm_timeout  seconds one model call may take in a review (default 1800).
+  review_settle       seconds a pull request must stay unchanged before its head is reviewed (default 120).
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text)."""
 
@@ -30,6 +31,7 @@ SETTINGS = Settings(
         ListSetting("review_repos", sep=","),
         Setting("review_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("review_llm_timeout", default="1800", normalise=non_empty),
+        Setting("review_settle", default="120", normalise=non_empty),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
     ],
@@ -60,6 +62,11 @@ def review_llm_timeout() -> float:
     """Seconds one model call may take during a review. A slow hosted model with a long diff in context took over the 300 s default
     (the strata-models endpoint answered 504), which failed a whole review after 38 good tool calls."""
     return float(SETTINGS.get("review_llm_timeout"))
+
+
+def review_settle() -> float:
+    """Seconds a pull request must stay unchanged before `review poll` reviews its head, so a run of pushes is reviewed once."""
+    return float(SETTINGS.get("review_settle"))
 
 
 def review_model() -> str:

@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-07
 
+**Poll every minute, and let a run of pushes settle (`claude/poll-every-minute`)**
+Jonathan: why a 30-minute timer, can it not poll GitHub every minute for a new or updated PR? The interval was a guess, not a limit: a pass that finds nothing new is one list call per repository. What costs money is a review, so that stays capped (`--max 5`) and a head now waits until its PR has been quiet for `review_settle` seconds.
+- `src/strataagent/review/dispatcher.py` (`poll`): reads only the newest-updated page of each repository (a push bumps `updated_at`, so an unreviewed head is always on it) instead of up to 1,000 pulls, and skips a PR changed within `settle` seconds; `tests/unit/test_review_dispatcher.py`.
+- `src/strataagent/settings.py`, `cli.py`: **new** setting `review_settle` (default 120 s), passed to `poll`; `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`, `web/tests/integration/SettingsScreen.test.tsx`, `tests/unit/test_server.py` follow the settings schema.
+- `deploy/strata-agent-review.timer`: a minute after each pass ends (was five); `docs/deploying.md` says so and that the Claude budget guard applies only when `review_model` is a Claude model.
+
 **Carry Gemini's thought signature through the review loop (`claude/carry-thought-signature`)**
 The first Gemini review dry run failed on its second turn with a 400 ("function call is missing a thought_signature"): the service returned the signature but the typed answer, `LlmToolCall` and the replayed history dropped it. Needs strata-python with `ChatToolCall.thought_signature`.
 - `src/strataagent/llm.py` (`LlmToolCall.thought_signature`, read from the chat answer), `src/strataagent/engine.py` (`_replayed_call` puts it back on the history's call); `tests/unit/test_llm.py`; `uv.lock` (strata-python).
