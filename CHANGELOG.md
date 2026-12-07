@@ -4,6 +4,22 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-07
 
+**Redraw task: build a clean SVG step by step, with a second model judging each step**
+Asked for: start the implementation of the still-redraw proposal below, as a new kind of task on the Keel harness. The agent builds named shapes with vision tools; a second model (agent-design §4h) decides, pairwise and in both orders, whether each step is closer to the reference. Numbers are hints only.
+
+- `src/strataagent/redraw/`: **new** package: `drawing.py` (shapes, validation, SVG, tile lattice), `colour.py` (colour blobs and samples), `lattice.py` (pattern repeat by autocorrelation), `compare.py` (side-by-side and difference hints), `judge.py` (the pairwise judge as child runs, `report_verdict`), `harness.py` (tools, `Complete` with the judge's word, ledger replay, `run_redraw`, `finalize`).
+- `src/strataagent/settings.py`: **new** settings `redraw_model` and `redraw_judge_model`.
+- `src/strataagent/worker.py`: `default_tools_for_run` rebuilds a `redraw` run's tools from the ledger.
+- `src/strataagent/cli.py`: **new** `strata-agent redraw <image>`.
+- `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`, `web/tests/integration/SettingsScreen.test.tsx`: the two settings appear in the settings contract. Not regenerated or run here (the machine had Node 22, the web needs 26): the generated file was edited by hand to match `openapi.json`, so CI's `api-types:check` is the check.
+- `tests/unit/test_redraw.py`: **new**. Drawing validation and rendering, colour blobs, lattice fit, compare, the judge in both orders (agree, disagree, same, worse, unfinished), the tools' error messages, ledger replay, the CLI. `tests/unit/test_server.py`: settings expectations.
+- `docs/still-redraw.md`: status and a "What is built" section; the gaps listed there (independence check, calibration, real run) are not built.
+
+**Proposal: redraw a colour still as a clean SVG, and the harness support it needs**
+Asked for: a way to use the vectorisation agent for a colour video still (patterned ground, blank sheet, lettering, four small pictures), with strata-agent as a full harness built from agent-design that supports many tools and judges. A design note only; no code changed. The design half is agent-design #26.
+
+- `docs/still-redraw.md`: **new**. The task as a second kind of task (build up a result, a second model judges each step), what Keel already provides and what is built here, the loop, the image and vector tools as one tool source, the platform work (judge template and report, calibration, ledger limits, acceptance criteria), and the open decisions. The still itself is private and stays out of the repo. After review: the note says the renderer fills only `rect`, `circle` and `ellipse` (not `polyline` or `bezier`) and that a budget stop must record the last judge-approved scene, not the ink-IoU `best_svg`.
+
 **Carry Gemini's thought signature through the review loop (`claude/carry-thought-signature`)**
 The first Gemini review dry run failed on its second turn with a 400 ("function call is missing a thought_signature"): the service returned the signature but the typed answer, `LlmToolCall` and the replayed history dropped it. Needs strata-python with `ChatToolCall.thought_signature`.
 - `src/strataagent/llm.py` (`LlmToolCall.thought_signature`, read from the chat answer), `src/strataagent/engine.py` (`_replayed_call` puts it back on the history's call); `tests/unit/test_llm.py`; `uv.lock` (strata-python).

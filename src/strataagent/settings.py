@@ -12,7 +12,13 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_model        model for the review run (default: the chat role's model).
   review_llm_timeout  seconds one model call may take in a review (default 1800).
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
-  review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text)."""
+  review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text).
+
+Redraw (`strata-agent redraw`, see docs/still-redraw.md):
+
+  redraw_model        model that draws (default: the chat role's model).
+  redraw_judge_model  model that judges each step; a different model from the one that draws, by default the cheaper
+                      hosted model with the same role (a larger or paid model needs a stated reason)."""
 
 from typing import Literal, cast
 
@@ -32,6 +38,8 @@ SETTINGS = Settings(
         Setting("review_llm_timeout", default="1800", normalise=non_empty),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
+        Setting("redraw_model", default="claude-haiku-5-5-api", normalise=non_empty),
+        Setting("redraw_judge_model", default="gemini-3.8-flash-api", normalise=non_empty),
     ],
 )
 
@@ -73,3 +81,13 @@ def review_post() -> bool:
 
 def review_diff_format() -> Literal["unified", "numbered"]:
     return cast(Literal["unified", "numbered"], SETTINGS.get("review_diff_format"))
+
+
+def redraw_model() -> str:
+    """Model that draws in a redraw run."""
+    return SETTINGS.get("redraw_model")
+
+
+def redraw_judge_model() -> str:
+    """Model that judges each step of a redraw run (a different model from the drawer)."""
+    return SETTINGS.get("redraw_judge_model")
