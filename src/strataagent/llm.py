@@ -194,7 +194,10 @@ class StrataModelsClient:
                 priority=req.priority,
                 base_url=self.base_url,
             )
-        except (sm.JobFailed, sm.Unavailable) as e:
+        except sm.Unavailable as e:
+            # Same classification as the synchronous path, so a retry policy that covers infrastructure applies to batch priority too.
+            raise LlmInfrastructureError(str(e)) from e
+        except sm.JobFailed as e:
             raise LlmError(str(e)) from e
 
     def poll_async(self, job_id: int) -> LlmResponse | None:
@@ -205,7 +208,7 @@ class StrataModelsClient:
                 raise ContextOverflowError(str(e)) from e
             raise LlmError(str(e)) from e
         except sm.Unavailable as e:
-            raise LlmError(str(e)) from e
+            raise LlmInfrastructureError(str(e)) from e
         if raw is None:
             return None
         return _from_chat_answer(sm.ChatAnswer.from_json(raw))

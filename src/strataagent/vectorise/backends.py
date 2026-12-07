@@ -100,7 +100,7 @@ class VTracerAdapter:
         return vtracer.convert_raw_image_to_svg(source_png, img_format="png", **params)
 
 
-class PotraceAdapter:
+class PotraceAdapter:  # pragma: no cover - POSIX tool; the Linux leg runs it, Windows has none of these binaries
     """Selinger's Potrace (R01) via `potrace` CLI on PATH."""
 
     name = "potrace"
@@ -159,7 +159,7 @@ class PotraceAdapter:
             return re.sub(r'(width|height)="([0-9.]+)pt"', r'\1="\2"', out_path.read_text(encoding="utf-8"))
 
 
-class AutoTraceAdapter:
+class AutoTraceAdapter:  # pragma: no cover - POSIX tool; the Linux leg runs it, Windows has none of these binaries
     """AutoTrace (R03) via `autotrace` CLI on PATH (outline & centerline modes)."""
 
     name = "autotrace"
@@ -193,7 +193,7 @@ class AutoTraceAdapter:
             return out_path.read_text(encoding="utf-8")
 
 
-class InkvecAdapter:
+class InkvecAdapter:  # pragma: no cover - POSIX tool; the Linux leg runs it, Windows has none of these binaries
     """Inkvec (R16) via `inkvec` CLI on PATH."""
 
     name = "inkvec"

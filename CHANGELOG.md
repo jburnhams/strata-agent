@@ -2,6 +2,28 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-07
+
+**Address the PR #33 review: one driver per run step, retry paths agree, and the Windows coverage gate**
+Asked for: trigger CodeRabbit on PR #33, address its comments, and merge when CI is green. The Windows leg failed the 95% coverage gate (94.40%) because the POSIX-only tracer adapters cannot run there.
+
+- `src/strataagent/engine.py`: **new** `RunClaimLost`, raised when another driver already holds a run's step. A `queued` step now claims its row before any model call, as a `waiting_tool` step already did, so only one driver submits. A losing driver stops instead of reloading the run as `running` and driving it. `drive_or_yield` returns `None` for that case. Batch and high-priority LLM failures are classified the same way (`_llm_failure_outcome`).
+- `src/strataagent/llm.py`: `submit_async` and `poll_async` raise `LlmInfrastructureError` on `strata-models` outages, so batch-priority stages get the default infrastructure retry.
+- `src/strataagent/pipelines.py`: both retry paths (policy and explicit `retry_interrupted_stage`) go through `_retry_task`, which blocks a second interruption of the same call with `repeated_infra_failure`. The expiry guard no longer needs `inherited`, so an expired handle does not need tool discovery to block. Advance stops when another driver holds the new attempt.
+- `src/strataagent/tools.py`: a local `OSError` while processing a finished MCP task keeps the handle parked (`RESULT_RETRY_DELAY_S`) instead of returning `unknown`.
+- `src/strataagent/worker.py`: `tick` and `_drive_one` use `drive_or_yield`. A superseded attempt of a `vectorise.review` pipeline is neither finalised nor recorded (`_superseded`).
+- `src/strataagent/builtins.py`: a sub-agent drive uses `drive_or_yield`.
+- `src/strataagent/vectorise/sweep.py`: the stored source is adopted before the new one is assigned, so an older overlapping import writes its own source.
+- `src/strataagent/vectorise/backends.py`, `render.py`: the POSIX tracer adapters and `render_svg_with_rsvg` are `pragma: no cover`, because no Windows runner has those binaries. The Linux leg runs them (`tests/unit/test_vectorise.py`, `test_arm_b.py`).
+- `tests/unit/test_run_claims.py`: **new**. A run another session has taken is not submitted; the winner submits once; a finished task keeps its handle after a storage error.
+- `tests/unit/test_pipelines.py`: the retry status is saved before the second call.
+- `docs/implementation-plan.md`: the retry recovery entry says what each outcome does.
+- `web/stories/vectorise.stories.tsx`: the approval story seeds `mock.vectorGates`, so approve and reject change the shown gate.
+
+Not changed here, with reasons: a snapshot-refused run that is `blocked` still cannot be repinned (`repin_run` takes only `failed`); a pipeline attempt parked on an inherited MCP handle is still driven with the generic worker tools, not its stage's eager `publish` binding; and `fail_run` has no production caller that passes `failure_kind` for an interruption of a live handle. These need design decisions and are tracked on the PR.
+
+Checks run: `scripts/check` (ruff, pyright, ty, 213 unit tests, coverage 95.30% on Linux); `uv run pytest tests/integration` (12 passed). Web: `npm install` fails with `ERESOLVE` on the existing dependency tree, so `lint`, `typecheck` and the story were not run locally; CI runs them.
+
 ## 2026-12-06
 
 **Merge main into the gate branch (#33): two Alembic heads become one**

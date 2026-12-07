@@ -915,6 +915,18 @@ def _handle_overflow(
     return False
 
 
+class RunClaimLost(Exception):
+    """Another driver owns this run's next step. The losing driver must not submit, run tools or drive it further."""
+
+
+def _llm_failure_outcome(e: llm.LlmError) -> dict[str, Any]:
+    # An infrastructure failure is the one kind a stage retry policy may follow by default, whichever priority ran it.
+    outcome: dict[str, Any] = {"error": str(e)}
+    if isinstance(e, llm.LlmInfrastructureError):
+        outcome["failure_kind"] = "infra_failure"
+    return outcome
+
+
 def step_run(
     s: Session,
     run_id: int,
@@ -934,21 +946,36 @@ def step_run(
     state: dict[str, Any] = json.loads(run.state_json)
     endings_only = bool(state.get("final_turn_steered"))
 
+    # Claim the step before any model call or tool runs. The UPDATE holds the row lock until this step commits, and it
+    # matches the checkpoint it read, so a racing driver either waits and then finds the row changed, or finds it
+    # already claimed. A crash rolls the lock back, so a claim cannot strand the run.
+    if run.status == "queued":
+        claimed = s.scalars(
+            update(AgentRun)
+            .where(AgentRun.id == run.id, AgentRun.status == "queued", AgentRun.state_json == run.state_json)
+            .values(updated=AgentRun.updated)
+            .returning(AgentRun.id)
+        ).first()
+        if claimed is None:
+            s.rollback()
+            raise RunClaimLost(run_id)
+
     if run.status == "waiting_tool":
         continuation = state["mcp_turn"]
         task = continuation["task"]
         if task and time.time() < min(task["poll_at"], task["deadline"]):
             return run
-        # Serialize resumption by matching the saved checkpoint. A racing worker must reload the new checkpoint.
+        # Serialize resumption by matching the saved checkpoint. A racing worker must not drive the run at all.
+        # Its suffix may commit (Retrospect does), so the winner's status can read `running` to a loser afterwards.
         claimed = s.scalars(
             update(AgentRun)
             .where(AgentRun.id == run.id, AgentRun.status == "waiting_tool", AgentRun.state_json == run.state_json)
-            .values(status="waiting_tool")
+            .values(updated=AgentRun.updated)
             .returning(AgentRun.id)
         ).first()
         if claimed is None:
             s.rollback()
-            return s.get_one(AgentRun, run_id)
+            raise RunClaimLost(run_id)
         run.status = "running"
         calls = [llm.LlmToolCall.model_validate(call) for call in continuation["calls"]]
         _apply_tool_calls(s, run, spec, state, calls, tools, endings_only=endings_only, artifact_root=artifact_root)
@@ -972,7 +999,7 @@ def step_run(
             return run
         except llm.LlmError as e:
             run.pending_llm_job_id = None
-            _finish_run(s, run, state, status="failed", outcome={"error": str(e)}, reason=str(e))
+            _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
             run.state_json = json.dumps(state)
             run.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
@@ -1039,7 +1066,7 @@ def step_run(
         try:
             job_id = llm_client.submit_async(build_request())
         except llm.LlmError as e:
-            _finish_run(s, run, state, status="failed", outcome={"error": str(e)}, reason=str(e))
+            _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
         else:
             run.pending_llm_job_id = job_id
             run.status = "waiting_llm"
@@ -1063,10 +1090,7 @@ def step_run(
             s.commit()
             return run
         except llm.LlmError as e:
-            outcome = {"error": str(e)}
-            if isinstance(e, llm.LlmInfrastructureError):
-                outcome["failure_kind"] = "infra_failure"
-            _finish_run(s, run, state, status="failed", outcome=outcome, reason=str(e))
+            _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
             run.state_json = json.dumps(state)
             run.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
@@ -1102,6 +1126,21 @@ def drive_run(
         run = step_run(s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
         steps += 1
     return run
+
+
+def drive_or_yield(
+    s: Session,
+    run_id: int,
+    *,
+    llm_client: llm.LlmClient,
+    tools: ToolGroup,
+    artifact_root: Path | None = None,
+) -> AgentRun | None:
+    """Drive a run, or return None when another driver holds it, so the caller leaves the run to that driver."""
+    try:
+        return drive_run(s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+    except RunClaimLost:
+        return None
 
 
 def pending_mcp_task(run: AgentRun) -> PendingMcpTask | None:
@@ -1249,10 +1288,9 @@ def resume_waiting_runs(
                 continue
             advanced.append(fail_run(s, run.id, f"Tool setup failed: {e}"))
             continue
-        updated = step_run(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
-        if updated.status == "running":
-            updated = drive_run(s, updated.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
-        advanced.append(updated)
+        updated = drive_or_yield(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+        if updated is not None:
+            advanced.append(updated)
     return advanced
 
 

@@ -182,6 +182,9 @@ def import_raster_item(
             .values(id=VectorItem.id)
             .returning(VectorItem.source_sha256)
         ).one()
+        # The in-memory value is stale if another import changed the source. Adopt the stored value so the assignment
+        # below is a real change that the flush writes; otherwise the older import would leave the newer source in place.
+        existing.source_sha256 = source
         if source != src_ref.sha256:
             candidate_ids = list(s.scalars(select(VectorCandidate.id).where(VectorCandidate.item_id == existing.id)))
             gates.supersede(s, candidate_ids)

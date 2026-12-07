@@ -143,6 +143,20 @@ def _block_retry(pr: PipelineRun, state: dict[str, Any], run: AgentRun, error: s
 
 
 def _retry_task(s: Session, pr: PipelineRun, state: dict[str, Any], previous: AgentRun, task: PendingMcpTask) -> None:
+    """Park a new attempt on the interrupted attempt's handle. Both retry paths (policy and explicit) go through here."""
+    # A second interruption of the same call (same tool and arguments) blocks, even if the attempt cap has room left.
+    # This check runs before `retried_run_id` is set, so a repeat call for the first interrupted attempt stays a no-op.
+    attempts = _attempts(state, previous.id)
+    if time.time() < task.deadline and len(attempts) >= 2:
+        prior = s.get(AgentRun, attempts[-2])
+        prior_task = _interrupted_task(prior) if prior else None
+        if prior_task and (prior_task.server, prior_task.tool, prior_task.arguments_digest) == (
+            task.server,
+            task.tool,
+            task.arguments_digest,
+        ):
+            _block_retry(pr, state, previous, "repeated_infra_failure", task)
+            return
     state["retried_run_id"] = previous.id
     if time.time() >= task.deadline:
         _block_retry(pr, state, previous, "expired_task_handle", task)
@@ -230,16 +244,6 @@ def _schedule_retry(
         return False
     if task is not None:
         # Only an explicitly classified interruption can pass the policy check above.
-        if time.time() < task.deadline and len(attempts) >= 2:
-            prior = s.get(AgentRun, attempts[-2])
-            prior_task = _interrupted_task(prior) if prior else None
-            if prior_task and (prior_task.server, prior_task.tool, prior_task.arguments_digest) == (
-                task.server,
-                task.tool,
-                task.arguments_digest,
-            ):
-                _block_retry(pr, state, run, "repeated_infra_failure", task)
-                return True
         _retry_task(s, pr, state, run, task)
     else:
         old = json.loads(run.state_json)
@@ -317,7 +321,11 @@ def advance_pipeline(
             pstate["attempts"] = []
             _checkpoint_attempt(pr, pstate, run)
             s.commit()
-            run = engine.drive_run(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+            drove = engine.drive_or_yield(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+            if drove is None:
+                # Another driver holds the new attempt; it owns the next step and this advance stops here.
+                return s.get_one(PipelineRun, pipeline_run_id)
+            run = drove
         else:
             run = s.get(AgentRun, active_id)
             if run is None:  # pragma: no cover - defensive
@@ -327,16 +335,17 @@ def advance_pipeline(
                 inherited = pending is not None and "interrupted_attempt" in json.loads(run.state_json)
                 try:
                     # Reaching the original deadline must block even when tool discovery is unavailable.
-                    tools = (
-                        ToolGroup([])
-                        if pending and inherited and time.time() >= pending.deadline
-                        else stage.build_tools(data)
-                    )
+                    tools = ToolGroup([]) if pending and time.time() >= pending.deadline else stage.build_tools(data)
                 except McpError:
                     if not inherited:
                         raise
                     return pr
-                run = engine.drive_run(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+                drove = engine.drive_or_yield(
+                    s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root
+                )
+                if drove is None:
+                    return s.get_one(PipelineRun, pipeline_run_id)
+                run = drove
 
         # An interrupted attempt may have been replaced while its runner was returning from a poll.
         if not _lock_checkpoint(s, pr) or json.loads(pr.state_json).get("active_run_id") != run.id:

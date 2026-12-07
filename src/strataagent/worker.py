@@ -99,9 +99,19 @@ def default_client() -> llm.StrataModelsClient:
     return llm.StrataModelsClient(settings.models_url())
 
 
+def _superseded(s: Session, run: AgentRun) -> bool:
+    """Whether a retry has replaced `run` as its pipeline stage's attempt. A superseded run must not be finalised: its
+    output would be recorded as the item's candidate, and its failure would block the replacement."""
+    if run.pipeline_run_id is None:
+        return False
+    pr = s.get(PipelineRun, run.pipeline_run_id)
+    attempts = json.loads(pr.state_json).get("attempts") if pr is not None else None
+    return bool(attempts) and run.id in attempts and attempts[-1] != run.id
+
+
 def _finish(s: Session, run: AgentRun, artifact_root: Path | None) -> engine.RunSummary:
     """Summarise `run`, first recording a finished workload run's result (a vectorisation candidate) when it has one."""
-    if run.status in engine.TERMINAL_STATUSES:
+    if run.status in engine.TERMINAL_STATUSES and not _superseded(s, run):
         agent_harness.finalize_run(s, run, root=artifact_root)
     return engine.summarize_run(run)
 
@@ -144,7 +154,10 @@ def step_one(
         if pending and not isinstance(e, mcp_client.McpToolSnapshotChanged) and time.time() < pending.deadline:
             return engine.summarize_run(row)
         return _finish(s, engine.fail_run(s, run_id, _mcp_failure(e)), artifact_root)
-    updated = engine.drive_run(s, run_id, llm_client=client, tools=tools, artifact_root=artifact_root)
+    updated = engine.drive_or_yield(s, run_id, llm_client=client, tools=tools, artifact_root=artifact_root)
+    if updated is None:
+        # Another worker holds this run's step; report it as it stands rather than driving it here.
+        return engine.summarize_run(s.get_one(AgentRun, run_id))
     return _finish(s, updated, artifact_root)
 
 
@@ -173,7 +186,7 @@ def tick(
             )
         )
     )
-    touched.extend(_finish(s, row, artifact_root) for row in unfinished)
+    touched.extend(_finish(s, row, artifact_root) for row in unfinished if not _superseded(s, row))
 
     resumed = engine.resume_waiting_runs(s, llm_client=client, tools_for_run=resolver, artifact_root=artifact_root)
     touched.extend(_finish(s, r, artifact_root) for r in resumed)
@@ -185,6 +198,7 @@ def tick(
         except mcp_client.McpError as e:
             touched.append(_finish(s, engine.fail_run(s, row.id, _mcp_failure(e)), artifact_root))
             continue
-        updated = engine.drive_run(s, row.id, llm_client=client, tools=tools, artifact_root=artifact_root)
-        touched.append(_finish(s, updated, artifact_root))
+        updated = engine.drive_or_yield(s, row.id, llm_client=client, tools=tools, artifact_root=artifact_root)
+        if updated is not None:
+            touched.append(_finish(s, updated, artifact_root))
     return touched

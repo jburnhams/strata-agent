@@ -2,6 +2,7 @@
 and deterministic pre-completion gates (including the frozen acceptance-criteria check)."""
 
 import copy
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -80,6 +81,10 @@ class ToolResult:
     normalisations: int = 0
     # Optional per-call override for read-only classification (e.g. deferred MCP CallMcpTool forwarding readOnlyHint).
     read_only: bool | None = None
+
+
+# How long a parked task waits before its result is fetched again after a local storage failure.
+RESULT_RETRY_DELAY_S = 30.0
 
 
 def unknown_mcp_outcome() -> ToolResult:
@@ -295,6 +300,13 @@ class ToolGroup:
             result = spec.handler(ctx, args)
         except Exception as e:
             if ctx.pending_mcp is not None:
+                if isinstance(e, OSError):
+                    # A local failure while processing a finished task (e.g. storing its image) says nothing about the
+                    # task: the server still holds the result, so keep the handle parked and fetch it again on a later poll.
+                    return ToolResult(
+                        text="Waiting to store the finished MCP task result; it will be fetched again.",
+                        pending_mcp=ctx.pending_mcp.model_copy(update={"poll_at": time.time() + RESULT_RETRY_DELAY_S}),
+                    )
                 return unknown_mcp_outcome()
             return ToolResult(text=f"Error executing '{name}': {e}", is_error=True, normalisations=norm_count)
 

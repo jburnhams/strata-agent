@@ -261,12 +261,12 @@ def test_pipeline_retry_inherits_acknowledged_mcp_task(
         assert restarted.get_one(AgentRun, previous_id).status == "blocked"
         run_count = len(list(restarted.scalars(select(AgentRun))))
         assert run_count == (1 if result == "expired" else 2)
-        assert (
-            pipelines.retry_interrupted_stage(
-                restarted, pipe_id, definition, interrupted_run_id=previous_id, llm_client=fake
-            ).status
-            == retry.status
+        # Save the status first: the second call may mutate the same PipelineRun instance it returns.
+        expected_status = retry.status
+        again = pipelines.retry_interrupted_stage(
+            restarted, pipe_id, definition, interrupted_run_id=previous_id, llm_client=fake
         )
+        assert again.status == expected_status
         assert len(list(restarted.scalars(select(AgentRun)))) == run_count
 
         if result in ("live", "automatic"):

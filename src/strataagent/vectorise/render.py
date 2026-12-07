@@ -38,7 +38,9 @@ def rsvg_convert_available() -> bool:
     return shutil.which("rsvg-convert") is not None
 
 
-def render_svg_with_rsvg(svg: str, *, width: int | None = None, height: int | None = None) -> bytes:
+def render_svg_with_rsvg(
+    svg: str, *, width: int | None = None, height: int | None = None
+) -> bytes:  # pragma: no cover - POSIX tool; the Linux leg runs it
     """Secondary SVG renderer via `rsvg-convert` for cross-renderer validation."""
     exe = shutil.which("rsvg-convert")
     if exe is None:
