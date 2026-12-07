@@ -10,6 +10,7 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
 
   review_repos        `owner/name` repositories `review poll` watches (comma-separated in the environment).
   review_model        model for the review run (default: the chat role's model).
+  review_llm_timeout  seconds one model call may take in a review (default 1800).
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text)."""
 
@@ -28,6 +29,7 @@ SETTINGS = Settings(
         Setting("default_priority", default="normal", choices=list(PRIORITIES)),
         ListSetting("review_repos", sep=","),
         Setting("review_model", default="claude-haiku-5-5-api", normalise=non_empty),
+        Setting("review_llm_timeout", default="1800", normalise=non_empty),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
     ],
@@ -52,6 +54,12 @@ def default_priority() -> Priority:
 def review_repos() -> list[str]:
     """Repositories (`owner/name`) the review poller watches."""
     return SETTINGS.get_list("review_repos")
+
+
+def review_llm_timeout() -> float:
+    """Seconds one model call may take during a review. A slow hosted model with a long diff in context took over the 300 s default
+    (the strata-models endpoint answered 504), which failed a whole review after 38 good tool calls."""
+    return float(SETTINGS.get("review_llm_timeout"))
 
 
 def review_model() -> str:
