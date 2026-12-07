@@ -978,6 +978,8 @@ export interface components {
              * @enum {string}
              */
             review_diff_format: "unified" | "numbered";
+            /** Review Llm Timeout */
+            review_llm_timeout: string;
             /** Review Model */
             review_model: string;
             /** Review Post */
