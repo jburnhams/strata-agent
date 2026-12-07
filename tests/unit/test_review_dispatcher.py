@@ -169,3 +169,26 @@ def test_a_head_that_moved_before_context_is_recorded_as_stale_not_failed(db_ses
     )
     dispatcher._record(db_session, row, run)
     assert row.status == "stale"
+
+
+def test_poll_leaves_a_pull_still_being_pushed_to_until_it_settles(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    now = dispatcher._now().strftime("%Y-%m-%dT%H:%M:%SZ")  # pyright: ignore[reportPrivateUsage]
+    http_server.route("GET", f"/repos/{REPO}/pulls", [pr_json(remote, 7, updated_at=now)])
+    script_pr(http_server, remote, 7)
+    rt = runtime(http_server, remote, tmp_path)
+    assert dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm(), settle=120) == []  # changed seconds ago
+    rows = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm(read_then_complete([])), settle=0)
+    assert [r.number for r in rows] == [7]
+
+
+def test_review_pr_checks_the_settle_time_on_the_head_it_fetches(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    # the list said the PR was quiet, but a push landed before the pull was fetched: it is left for the next pass
+    now = dispatcher._now().strftime("%Y-%m-%dT%H:%M:%SZ")  # pyright: ignore[reportPrivateUsage]
+    http_server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote, 7, updated_at=now))
+    rt = runtime(http_server, remote, tmp_path)
+    assert dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(), settle=120) is None
+    assert dispatcher.find(db_session, REPO, 7, remote.head) is None

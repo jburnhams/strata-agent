@@ -1074,6 +1074,8 @@ export interface components {
             review_post: string;
             /** Review Repos */
             review_repos: string[];
+            /** Review Settle */
+            review_settle: string;
         };
         /** StrataAgentSystemInfo */
         StrataAgentSystemInfo: {

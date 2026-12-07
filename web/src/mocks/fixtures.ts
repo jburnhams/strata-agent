@@ -21,6 +21,7 @@ export const defaultSettings: Settings = {
   review_model: 'claude-haiku',
   review_llm_timeout: '1800',
   review_post: 'false',
+  review_settle: '120',
   review_diff_format: 'numbered',
 }
 

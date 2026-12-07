@@ -176,7 +176,15 @@ def cmd_review(a: argparse.Namespace) -> int:
                     sys.exit(
                         "Name repositories: --repo owner/name, or `strata-agent set review_repos owner/a,owner/b`."
                     )
-                rows = review_dispatcher.poll(s, rt, repos, llm_client=client, max_reviews=a.max, review_bots=a.bots)
+                rows = review_dispatcher.poll(
+                    s,
+                    rt,
+                    repos,
+                    llm_client=client,
+                    max_reviews=a.max,
+                    review_bots=a.bots,
+                    settle=settings.review_settle(),
+                )
             out = [review_dispatcher.summarise(r) for r in rows]
     except (ValueError, KeyError) as e:
         sys.exit(str(e))

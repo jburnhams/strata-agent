@@ -1320,6 +1320,10 @@
       },
       "title": "Review Repos",
       "type": "array"
+     },
+     "review_settle": {
+      "title": "Review Settle",
+      "type": "string"
      }
     },
     "required": [
@@ -1329,6 +1333,7 @@
      "review_repos",
      "review_model",
      "review_llm_timeout",
+     "review_settle",
      "review_post",
      "review_diff_format",
      "redraw_model",

@@ -27,3 +27,18 @@ def test_save_and_reset_in_the_settings_file():
     with pytest.raises(ValueError, match="models_url"):
         settings.SETTINGS.save({"models_url": "   "})
     assert settings.SETTINGS.allowed("default_priority") == settings.PRIORITIES
+
+
+@pytest.mark.parametrize("name", ["review_settle", "review_llm_timeout"])
+@pytest.mark.parametrize("bad", ["abc", "-5", "nan", "inf"])
+def test_a_seconds_setting_refuses_a_value_the_poll_could_not_read(name: str, bad: str):
+    # saved text that only fails at float() would break every later poll
+    with pytest.raises(ValueError, match="seconds"):
+        settings.SETTINGS.save({name: bad})
+
+
+def test_zero_turns_the_settle_wait_off_but_a_zero_timeout_is_refused():
+    settings.SETTINGS.save({"review_settle": "0"})
+    assert settings.review_settle() == 0
+    with pytest.raises(ValueError, match="more than zero"):
+        settings.SETTINGS.save({"review_llm_timeout": "0"})
