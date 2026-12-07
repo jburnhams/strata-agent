@@ -78,6 +78,23 @@ def test_poll_stops_at_the_spend_bound(
     assert dispatcher.find(db_session, REPO, 8, remote.head) is None  # left for the next pass
 
 
+def test_poll_retakes_a_head_whose_pass_died_but_not_one_still_running(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    http_server.route("GET", f"/repos/{REPO}/pulls", [pr_json(remote, 7)])
+    script_pr(http_server, remote, 7)
+    rt = runtime(http_server, remote, tmp_path)
+    pull = rt.gh.pull(REPO, 7)
+    row = dispatcher._claim(db_session, pull, "running")  # a pass that was killed after claiming the head
+    assert row is not None
+    assert dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm()) == []  # a young row may be live: left alone
+    row.updated = row.updated - dispatcher.INTERRUPTED_AFTER - dispatcher.datetime.timedelta(minutes=1)
+    db_session.commit()
+    rows = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm(read_then_complete([])))
+    assert [r.status for r in rows] == ["done"]
+    assert db_session.get(PrReview, row.id).status == "replaced"  # type: ignore[union-attr]
+
+
 def test_force_takes_a_head_again_and_keeps_the_old_attempt(
     http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
 ) -> None:

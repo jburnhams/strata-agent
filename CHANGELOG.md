@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-07
 
+**Retake a head whose review pass was killed (review-service branch)**
+
+CodeRabbit on #37 found that a pass killed after claiming a head (the unit's `TimeoutStartSec`, a reboot) left its row `running`, and `poll` skips any head with a row, so that head was never reviewed.
+
+- `src/strataagent/review/dispatcher.py`: `poll` retakes a `running` row not updated for `INTERRUPTED_AFTER` (2 hours, longer than the unit allows), keeping the old row as `replaced`.
+- `tests/unit/test_review_dispatcher.py`: a young `running` row is left alone; an old one is reviewed again.
+
 **Example systemd units for the GitHub reviewer, and deploy notes**
 Asked: get the current best version deployed and running against GitHub. `review poll` is one pass, so a timer repeats it.
 - `deploy/strata-agent-review.service`, `deploy/strata-agent-review.timer` **new**: a one-shot unit and a five-minute timer, with the token and settings in an environment file outside the repo.

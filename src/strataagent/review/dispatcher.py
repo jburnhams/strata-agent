@@ -25,6 +25,10 @@ from strataagent.models import PipelineRun, PrReview
 from strataagent.review.pipeline import HeadMoved, ReviewRuntime, build_pipeline, remove_tree, workdir_for
 
 OPEN_STATES = ("queued", "running")
+# A pass that is killed (the unit's TimeoutStartSec, a reboot) leaves its row `running` for good, and the head key would
+# keep every later poll away from it. A `running` row untouched for longer than any pass may run (the unit allows an hour)
+# is taken to be dead and its head is reviewed again. Two reviews of one head cannot overlap: a live one is younger.
+INTERRUPTED_AFTER = datetime.timedelta(hours=2)
 
 
 class ReviewSummary(ApiModel):
@@ -167,6 +171,11 @@ def _record(s: Session, row: PrReview, run: PipelineRun) -> None:
         row.detail = json.dumps(out)[:2000]
 
 
+def _interrupted(row: PrReview) -> bool:
+    updated = row.updated if row.updated.tzinfo else row.updated.replace(tzinfo=datetime.UTC)
+    return row.status == "running" and _now() - updated > INTERRUPTED_AFTER
+
+
 def poll(
     s: Session,
     rt: ReviewRuntime,
@@ -184,9 +193,12 @@ def poll(
         ):  # discovery is wider than spend: `max_reviews` caps model use
             if len(done) >= max_reviews:
                 return done
-            if find(s, repo, pr.number, pr.head_sha) is not None:
+            existing = find(s, repo, pr.number, pr.head_sha)
+            if existing is not None and not _interrupted(existing):
                 continue
-            row = review_pr(s, rt, repo, pr.number, llm_client=llm_client, review_bots=review_bots)
+            row = review_pr(
+                s, rt, repo, pr.number, llm_client=llm_client, review_bots=review_bots, force=existing is not None
+            )
             if row is not None:
                 done.append(row)
     return done
