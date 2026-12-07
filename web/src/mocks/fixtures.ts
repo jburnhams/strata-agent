@@ -17,6 +17,7 @@ export const defaultSettings: Settings = {
   default_priority: 'normal',
   review_repos: [],
   review_model: 'claude-haiku',
+  review_llm_timeout: '1800',
   review_post: 'false',
   review_diff_format: 'numbered',
 }

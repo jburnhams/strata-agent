@@ -110,6 +110,7 @@ def test_list_files_shows_the_tree_at_the_head(ws: tools.ReviewWorkspace, db_ses
     assert "src/" in root.splitlines()
     assert "README.md  (7 bytes)" in root
     assert "other.txt" not in root  # only on main
+    assert call(tools.make_list_files(ws), db_session, path=".").text == root  # "." is the root too
     assert "app.py" in call(tools.make_list_files(ws), db_session, path="src").text
     assert call(tools.make_list_files(ws), db_session, path="nope").is_error
     assert call(tools.make_list_files(ws), db_session, path="../x").is_error
