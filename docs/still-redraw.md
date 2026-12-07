@@ -1,67 +1,74 @@
-# Redrawing a colour still as a clean SVG
+# Redrawing a colour still as a clean SVG, and what it asks of the harness
 
-Status: **proposal** (the owner has not adopted it). Written 2026-12-07 after reading the vectorise harness (`src/strataagent/vectorise/`), `builtins.py` and `gates.py`.
+Status: **proposal** (the owner has not adopted it). Written 2026-12-07 after reading the vectorise harness (`src/strataagent/vectorise/`), `builtins.py`, `gates.py` and the Keel design in [agent-design](https://github.com/jburnhams/agent-design). The design half is [agent-design #26](https://github.com/jburnhams/agent-design/pull/26) (`spec/keel/tools-and-agents.md` §4h, second models that judge).
 
-## The task
+## The task, and why it is a new kind of task
 
 Redraw one video still of a hand-made title card (patterned wallpaper, a sheet of blank paper, hand-lettered text, four small card pictures) as a clean SVG: the still as it might have looked before it was filmed, not a copy of the tape. The reference is soft, grainy and colour-shifted, so a faithful trace is the wrong goal. The policy is the existing `clean` one (`vectorise/scene.py`, `PolicyName`).
 
-The result is judged **qualitatively**: a second model decides whether the redraw reads as the same frame and is a better picture than the last step. Numbers are rough hints and guards, never the decision.
+The vectorisation harness so far scores a trace against ink in a greyscale engraving, with numbers. This task has a different shape: **build up a result step by step, and have a second model decide whether each step made it better**, because "reads as the same frame, cleaner" has no computed check. The owner's rule (2026-12-07): the judgement is qualitative; numbers are rough hints and guards, never the decision.
 
-First version scope (owner, 2026-12-07): SVG only, no image generation. The four pictures are flat colour blocks that match layout, palette and rough shape. The wallpaper, the paper and the lettering are what must match closely.
+First version scope: SVG only, no image generation. The four pictures are flat colour blocks that match layout, palette and rough shape. The wallpaper, the paper and the lettering must match closely.
 
-## What exists and what it does not cover
+## What the design already gives (agent-design)
 
-The harness was built for ink-on-paper engravings and its metrics assume that.
+Keel is generic and "knows nothing about coding, tickets or reviews" (`spec/keel/README.md`). A new kind of task is therefore a **template** (prompt, tool groups, sub-agents, completion contract), not new platform code. What the template needs, and where the design says it comes from:
 
-| Exists | Fit for this task |
-|---|---|
-| Scene graph with `fill`, `stroke`, `z_order` and kinds `line`, `circle`, `rect`, `ellipse`, `polyline`, `bezier`, `hatch`, `fallback_svg` | Colour is representable. Flat shapes and paper are `rect` and `polyline`. |
-| `inspect_scene` regions, `top_improvable_regions`, `apply_candidate`, `rollback`, `submit_svg` | Regions are ink connected components with ink IoU gaps. Colour regions do not exist. |
-| `InspectImage` with `region` zoom and `pin` | Shows the reference or a render, one image at a time. No side-by-side. |
-| Stroke fitters and skeleton splitting (`fitters.py`) | Right for the lettering (dark ink on pale paper), once the text region is cut out. |
-| `resvg` rendering (`render.py`), `compute_metrics`, `render_diff_png` | Greyscale ink metrics only. |
-| `SpawnSubagent` and the shared budget ledger | One sub-agent per region fits, and the tree shares one budget. |
-| `gates.py` | A human approval edge after a candidate exists. It is not a model judge inside the loop. |
+| Need | Design | State here |
+|---|---|---|
+| A task type | A template with agents, a grant per agent, a `report_schema`, a completion contract (`run-spec.md`, `endings.md` §5) | `vectorise.review` pipeline and the harness exist; this task is a second template |
+| The rubric | Frozen `acceptance_criteria`, accounted for one by one at completion (`formats.md` §3c) | Not in the vectorise run yet |
+| Several tools, one set of rules | Tool sources, groups and grants; MCP is the primary protocol (`tools-and-agents.md` §4a, `decisions.md`) | `mcp_client.py` exists; the vectorise tools are in-process in `agent_harness.py` |
+| A second model that judges | A sub-agent with fixed rules, §4h (this proposal's design half) | Sub-agents exist (`SpawnSubagent`); no judge, no calibration |
+| Many sub-agents under one budget | Shared ledger (`progress.md`, 2026-12-04) | Built |
+| Grader validation | `eval.md` measurement rule 3: at least 50 labelled items, kappa, two runs, both orders | `eval_export.py` feeds strata-models evals; no judge set |
+| One vocabulary | `README.md` (Keel): new capabilities are named for the integration, not the use case | Tool names here must not say "still" |
+| Completion | "Completion gate" is the glossary word; agent-design's decision row says "completion checks" (open conflict, see `AGENTS.md`) | Gate wording kept |
 
-Not present: colour sampling, colour regions, a repeated-pattern component, a side-by-side compare, edits of a single shape by id, and a second-model judge.
+So the harness work is mostly **supporting judges as a first-class thing** and **making the tools a source, not a special case**, not task-specific code.
+
+## What the harness does not cover for this task
+
+The vectorise tools assume ink on paper: regions are ink connected components with IoU gaps, metrics are greyscale, and an image is shown one at a time. Missing: colour regions, side-by-side compare, edits of one shape by id, a repeated-pattern shape, and any in-loop second model. The scene graph already carries `fill`, `stroke` and `z_order`, so colour is representable, and the stroke fitters suit the lettering (dark ink on pale paper) once it is cut out of the paper.
 
 ## The loop
 
-1. **Prepare the reference** (deterministic, before the agent): crop to the frame, light denoise, and a k-colour blob map with labelled regions. The agent sees both the cleaned reference and the blob map.
-2. **Plan**: name the regions (background, paper, lettering, each picture) and say what "matches" means for each.
-3. **Block in** the large flat shapes first, then the pattern, the lettering and the pictures.
+1. **Prepare the reference** (deterministic, before the agent): crop, light denoise, and a k-colour blob map with labelled regions.
+2. **Plan**: name the regions (background, paper, lettering, each picture) and say what matches means for each; these are the frozen acceptance criteria.
+3. **Block in** the large flat shapes, then the pattern, the lettering and the pictures.
 4. **Compare**: render, then show reference | render side by side, plus a zoom on the region being worked.
-5. **Judge** (second model, different from the drawer): given the reference, the previous render and the new render, say which is closer and better, name the region most in need of work, and give the reason in words.
-6. **Keep or revert** on the verdict (`rollback` exists). A guard reverts a step the judge liked if a rough check collapses (for example the sheet's area or the ink coverage of the lettering).
-7. **Stop** on a judge verdict of "same frame, nothing large left" (a completion gate) or on the step budget, and report what still differs.
+5. **Judge**: a second model (a sub-agent, §4h) gets the reference, the previous render and the new render and answers which is closer and better, the worst part, and why, in words. It runs in both orders when its verdict decides a keep or revert; a disagreement is `unverified` and keeps the previous version.
+6. **Keep or revert** on the verdict (`rollback` exists). A guard reverts a step the judge liked if a rough check collapses (the sheet's area, the lettering's ink coverage).
+7. **Finish** through the completion contract: the author reports each criterion `met` or not, the judge's last verdict is attached as evidence, and the completion gate decides. The judge never ends the run.
 
-Sub-agents: one per region once the blocking-in is done, under the run's shared budget.
+One sub-agent per region once the blocking-in is done, under the run's shared budget.
 
-## Tools to build, in order
+## Tools
 
-Each is a harness tool in `vectorise/agent_harness.py` with a unit test on a synthetic colour fixture (a real render, not a mock).
+Per the research supplement's architectural note (`docs/compact-vectorisation-models.md`), strata-agent is the platform and domain tools sit behind MCP. These are **image and vector tools**, named for what they do, offered as one tool source to any template; the redraw is the first user.
 
-1. **`compare`**: a side-by-side PNG (reference | render | diff) of the whole frame or a crop, in `render.py` terms. Needed before any judge.
-2. **`sample_colour` and `color_regions`**: dominant colours of a crop, and the blob map as regions with ids, area, bbox and mean colour. Gives `inspect_scene` colour regions beside ink regions.
-3. **Shape edits by id**: `add_shape`, `set_fill`, `move_shape`, `remove_shape` on `rect`, `ellipse`, `polyline`, `bezier`, so one step is one small change and can be reverted alone.
-4. **Pattern component**: a `tile` kind (one motif, an origin, two pitch vectors, a clip region) rendered with `<use>`, and `fit_lattice` that estimates pitch and phase from the reference by autocorrelation. The wallpaper is one motif placed on a lattice, not hundreds of traced dots.
-5. **Text region**: cut the lettering out of the paper by colour, then run it through the existing skeleton and stroke fitters. Strokes stay strokes, which keeps the hand-lettered look.
-6. **`judge`**: calls a second model through strata-models with the three images and a short rubric, returns `{verdict, worst_region, reason}`, and logs the reason on the run. It needs the same size limits as other tool results (reasons stay short).
+1. `compare`: side-by-side PNG (reference | render | diff), whole frame or a crop.
+2. `sample_colour`, `color_regions`: dominant colours of a crop, and the blob map as regions (id, area, bbox, mean colour).
+3. Shape edits by id: `add_shape`, `set_fill`, `move_shape`, `remove_shape`, so one step is one small, separately revertible change.
+4. A pattern shape (`tile`: one motif, origin, two pitch vectors, clip) and `fit_lattice`, which estimates pitch and phase by autocorrelation.
+5. A text path: cut the lettering out by colour and send it through the existing skeleton and stroke fitters.
 
-## The judge
+Whether this source lives in strata-models (shared serving, evals) or as a small server beside strata-agent is open (below). The existing in-process vectorise tools keep working; the new ones should not be added there.
 
-- A different model from the drawer, because a model prefers its own work. Default to the cheaper model with the same role; a paid or larger model needs a stated reason.
-- **Pairwise** (previous vs new), not a score out of ten.
-- **Calibrate before use**: run it on pairs where the better one is known (a good render against a deliberately damaged one, and a pair differing only slightly), through the eval path that `vectorise/eval_export.py` already feeds. If it cannot pick reliably, the loop cannot be trusted.
-- Every keep and revert is stored with the reason, so a person can read why the agent made each call.
+## What strata-agent needs as a harness (the platform work)
+
+1. **A judge sub-agent template and its report schema** (`judgement`: verdict, worst part, reason, done), with the both-orders rule and the `unverified` outcome in the engine, not in a prompt.
+2. **A calibration run** for a judge: labelled pairs (a good render against a deliberately damaged one, and a close pair), agreement and self-agreement recorded with the judge's model and version, built on the eval export that exists.
+3. **Per-run limits for judge calls** counted in the tree ledger, and each verdict stored on the run with its reason so a person can read why a step was kept or reverted.
+4. **Acceptance criteria in a run spec** and the completion gate comparing them one by one (`formats.md` §3c), which this task and others share.
+5. **A model choice for the judge**: a different model from the drawer, the cheaper one with the same role by default; a larger or paid model needs a stated reason.
 
 ## Data stays out of the repo
 
-The still is a private family recording. It is imported into the app's own store (the `vectorise import` path), never committed, and fixtures in tests are synthetic colour pictures with a similar structure (a patterned ground, a sheet, a few small framed panels, lettering).
+The still is a private family recording. It is imported into the app's own store (the `vectorise import` path), never committed. Test fixtures are synthetic colour pictures with the same structure (a patterned ground, a sheet, a few small framed panels, lettering).
 
 ## Open decisions for the owner
 
-- Which model judges, and whether it needs an image input role added to strata-models.
-- Whether the pattern and text tools should live in strata-agent or, as the research supplement argues for specialist models, behind MCP in strata-models.
-- A decision row in agent-design for the in-loop second-model judge, if it is adopted (a change to what Keel does).
+- Which model judges, and whether strata-models needs an image input role for it.
+- Where the image and vector tool source lives: strata-models, or a small server beside strata-agent.
+- Whether the in-loop judge is enough, or the stop-time grader in agent-design's `future.md` should follow once false `done` claims show up in evals.

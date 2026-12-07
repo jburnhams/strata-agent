@@ -4,10 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-07
 
-**Proposal: redraw a colour still as a clean SVG**
-Asked for: a way to use the vectorisation agent for a colour video still (patterned ground, blank sheet, lettering, four small pictures) and to find which tools strata-agent needs for it. A design note only; no code changed.
+**Proposal: redraw a colour still as a clean SVG, and the harness support it needs**
+Asked for: a way to use the vectorisation agent for a colour video still (patterned ground, blank sheet, lettering, four small pictures), with strata-agent as a full harness built from agent-design that supports many tools and judges. A design note only; no code changed. The design half is agent-design #26.
 
-- `docs/still-redraw.md`: **new**. The task, what the vectorise harness covers and does not (it is ink-only), the loop with a second-model judge, six tools in build order, how to calibrate the judge, and the open decisions. The still itself is private and stays out of the repo.
+- `docs/still-redraw.md`: **new**. The task as a second kind of task (build up a result, a second model judges each step), what Keel already provides and what is built here, the loop, the image and vector tools as one tool source, the platform work (judge template and report, calibration, ledger limits, acceptance criteria), and the open decisions. The still itself is private and stays out of the repo.
 
 **Address the PR #33 review: one driver per run step, retry paths agree, and the Windows coverage gate**
 Asked for: trigger CodeRabbit on PR #33, address its comments, and merge when CI is green. The Windows leg failed the 95% coverage gate (94.40%) because the POSIX-only tracer adapters cannot run there.
