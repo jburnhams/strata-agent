@@ -1057,6 +1057,10 @@ export interface components {
             default_priority: "high" | "normal" | "low";
             /** Models Url */
             models_url: string;
+            /** Redraw Judge Model */
+            redraw_judge_model: string;
+            /** Redraw Model */
+            redraw_model: string;
             /**
              * Review Diff Format
              * @enum {string}

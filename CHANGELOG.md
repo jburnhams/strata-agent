@@ -4,6 +4,17 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-07
 
+**Redraw task: build a clean SVG step by step, with a second model judging each step**
+Asked for: start the implementation of the still-redraw proposal below, as a new kind of task on the Keel harness. The agent builds named shapes with vision tools; a second model (agent-design §4h) decides, pairwise and in both orders, whether each step is closer to the reference. Numbers are hints only.
+
+- `src/strataagent/redraw/`: **new** package: `drawing.py` (shapes, validation, SVG, tile lattice), `colour.py` (colour blobs and samples), `lattice.py` (pattern repeat by autocorrelation), `compare.py` (side-by-side and difference hints), `judge.py` (the pairwise judge as child runs, `report_verdict`), `harness.py` (tools, `Complete` with the judge's word, ledger replay, `run_redraw`, `finalize`).
+- `src/strataagent/settings.py`: **new** settings `redraw_model` and `redraw_judge_model`.
+- `src/strataagent/worker.py`: `default_tools_for_run` rebuilds a `redraw` run's tools from the ledger.
+- `src/strataagent/cli.py`: **new** `strata-agent redraw <image>`.
+- `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`, `web/tests/integration/SettingsScreen.test.tsx`: the two settings appear in the settings contract. Not regenerated or run here (the machine had Node 22, the web needs 26): the generated file was edited by hand to match `openapi.json`, so CI's `api-types:check` is the check.
+- `tests/unit/test_redraw.py`: **new**. Drawing validation and rendering, colour blobs, lattice fit, compare, the judge in both orders (agree, disagree, same, worse, unfinished), the tools' error messages, ledger replay, the CLI. `tests/unit/test_server.py`: settings expectations.
+- `docs/still-redraw.md`: status and a "What is built" section; the gaps listed there (independence check, calibration, real run) are not built.
+
 **Proposal: redraw a colour still as a clean SVG, and the harness support it needs**
 Asked for: a way to use the vectorisation agent for a colour video still (patterned ground, blank sheet, lettering, four small pictures), with strata-agent as a full harness built from agent-design that supports many tools and judges. A design note only; no code changed. The design half is agent-design #26.
 

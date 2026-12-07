@@ -25,6 +25,8 @@ describe('Settings', () => {
       default_model: 'claude-opus',
       default_priority: 'high',
       review_repos: [],
+      redraw_model: 'claude-haiku',
+      redraw_judge_model: 'gemini-flash',
       review_llm_timeout: '1800',
       review_model: 'claude-haiku',
       review_post: 'false',

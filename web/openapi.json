@@ -1286,6 +1286,14 @@
       "title": "Models Url",
       "type": "string"
      },
+     "redraw_judge_model": {
+      "title": "Redraw Judge Model",
+      "type": "string"
+     },
+     "redraw_model": {
+      "title": "Redraw Model",
+      "type": "string"
+     },
      "review_diff_format": {
       "enum": [
        "unified",
@@ -1322,7 +1330,9 @@
      "review_model",
      "review_llm_timeout",
      "review_post",
-     "review_diff_format"
+     "review_diff_format",
+     "redraw_model",
+     "redraw_judge_model"
     ],
     "title": "StrataAgentSettings",
     "type": "object"

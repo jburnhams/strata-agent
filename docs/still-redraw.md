@@ -1,6 +1,6 @@
 # Redrawing a colour still as a clean SVG, and what it asks of the harness
 
-Status: **proposal** (the owner has not adopted it). Written 2026-12-07 after reading the vectorise harness (`src/strataagent/vectorise/`), `builtins.py`, `gates.py` and the Keel design in [agent-design](https://github.com/jburnhams/agent-design). The design half is [agent-design #26](https://github.com/jburnhams/agent-design/pull/26) (`spec/keel/tools-and-agents.md` §4h, second models that judge).
+Status: **first version built** (`src/strataagent/redraw/`, see "What is built" at the end); the rest of this note is still the design it follows. Written 2026-12-07 after reading the vectorise harness (`src/strataagent/vectorise/`), `builtins.py`, `gates.py` and the Keel design in [agent-design](https://github.com/jburnhams/agent-design). The design half is [agent-design #26](https://github.com/jburnhams/agent-design/pull/26) (`spec/keel/tools-and-agents.md` §4h, second models that judge).
 
 ## The task, and why it is a new kind of task
 
@@ -72,3 +72,16 @@ The still is a private family recording. It is imported into the app's own store
 - Which model judges, and whether strata-models needs an image input role for it.
 - Where the image and vector tool source lives: strata-models, or a small server beside strata-agent.
 - Whether the in-loop judge is enough, or the stop-time grader in agent-design's `future.md` should follow once false `done` claims show up in evals.
+
+
+## What is built (first version, 2026-12-07)
+
+`strataagent.redraw` is a self-contained task package, not a change to the ink-specific vectorise harness. Run it with `strata-agent redraw <image> [--brief ...] [--criteria ...] [--out file.svg]`; a parked or restarted run is rebuilt by the worker (`worker.default_tools_for_run`, workload `redraw`).
+
+- `drawing.py`: the scene as named shapes (`rect`, `ellipse`, `polygon`, `path`, `tile`), validated before anything changes, rendered to SVG. `tile` repeats one motif on a lattice inside a clip, so a wallpaper is one shape, capped at 2500 instances.
+- `colour.py`, `lattice.py`, `compare.py`: flat colour blobs and samples of the reference, the repeat of a pattern (`fit_lattice`, autocorrelation), and a side-by-side image with an amplified difference plus rough numeric hints. The hints are shown to the author and the judge; no number decides anything.
+- `judge.py`: the second model of agent-design §4h. Each `judge` call renders the working drawing to PNG and asks a child run (own template, its own budget slice in the tree ledger) which of previous and candidate is closer to the reference, in both orders. A disagreement is `unverified` and keeps the previous drawing. The judge never ends the run.
+- `harness.py`: the tools (`colours`, `sample_colour`, `fit_lattice`, `add_shape`, `edit_shape`, `remove_shape`, `list_shapes`, `compare`, `judge`, `rollback`, plus the Keel built-ins) and `Complete`, which needs a judge-approved drawing and a good-enough verdict. Only a `better` verdict approves; anything else reverts the working drawing to the last approved one. A budget stop records the last approved drawing.
+- Models: `redraw_model` (default `claude-haiku-5-5-api`) and `redraw_judge_model` (default `gemini-3.8-flash-api`) in settings; the cheaper model with the role by default, as agent-design asks.
+
+Author and judge must be different model ids (`run_redraw` refuses equal ones). Not built yet: a calibration set for the judge (agent-design `eval.md` rule 3), shapes with an arbitrary filled path from stroke fitters (lettering is by `path` shapes the author writes), and a real run on the private still. The agent-design decision lists the same gaps.
