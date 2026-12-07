@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-07
+
+**Reviewer prompt v2: flag call-signature and value-flow defects, drop nothing else**
+Asked for: adopt the best prompt from the blind back-test (`docs/review-eval.md`), so the review finds more of the defects reviewers raise without more noise.
+
+- `src/strataagent/review/envelope.py` (**changed**): `SYSTEM_PROMPT` is the v2 text. It adds the checks the back-test found missing (a call against its callee's signature, values flowing through the change, the state an error path leaves, tests that cannot fail) and asks for every substantiated defect, not only the first. The style and naming exclusions stay.
+- Back-test on 20 merged PRs, blind (the model never sees existing comments): precision on the consensus wanted set went from 73% (previous prompt) to 88% (v2) with recall unchanged at 4%. Repeat numbers are in `docs/review-eval.md` once recorded.
+
 ## 2026-12-06
 
 **Review GitHub pull requests with the agent-design review pipeline**
