@@ -1,0 +1,10 @@
+# Runs strata-agent-review.service every five minutes. See the service file for setup.
+[Unit]
+Description=strata-agent GitHub pull-request review, every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target
