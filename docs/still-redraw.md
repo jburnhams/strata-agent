@@ -29,7 +29,7 @@ So the harness work is mostly **supporting judges as a first-class thing** and *
 
 ## What the harness does not cover for this task
 
-The vectorise tools assume ink on paper: regions are ink connected components with IoU gaps, metrics are greyscale, and an image is shown one at a time. Missing: colour regions, side-by-side compare, edits of one shape by id, a repeated-pattern shape, and any in-loop second model. The scene graph already carries `fill`, `stroke` and `z_order`, so colour is representable, and the stroke fitters suit the lettering (dark ink on pale paper) once it is cut out of the paper.
+The vectorise tools assume ink on paper: regions are ink connected components with IoU gaps, metrics are greyscale, and an image is shown one at a time. Missing: colour regions, side-by-side compare, edits of one shape by id, a repeated-pattern shape, and any in-loop second model. The scene graph carries `fill`, `stroke` and `z_order`, but the renderer (`scene.py`) draws a fill only for `rect`, `circle` and `ellipse` (and `hatch` and `fallback_svg` paths); `polyline` and `bezier` are always drawn unfilled. So flat blocks and paper are `rect` or `ellipse` today, and an irregular filled shape needs a new filled-path kind or a renderer change. The stroke fitters suit the lettering (dark ink on pale paper) once it is cut out of the paper.
 
 ## The loop
 
@@ -38,7 +38,7 @@ The vectorise tools assume ink on paper: regions are ink connected components wi
 3. **Block in** the large flat shapes, then the pattern, the lettering and the pictures.
 4. **Compare**: render, then show reference | render side by side, plus a zoom on the region being worked.
 5. **Judge**: a second model (a sub-agent, §4h) gets the reference, the previous render and the new render and answers which is closer and better, the worst part, and why, in words. It runs in both orders when its verdict decides a keep or revert; a disagreement is `unverified` and keeps the previous version.
-6. **Keep or revert** on the verdict (`rollback` exists). A guard reverts a step the judge liked if a rough check collapses (the sheet's area, the lettering's ink coverage).
+6. **Keep or revert** on the verdict (`rollback` exists). The run tracks the **last judge-approved scene** itself. The existing `best_svg` is updated on ink IoU alone and `rollback` does not clear it, and `finalize_run` records it when a run stops on its budget, so a candidate the judge rejected could otherwise be recorded. A budget stop must record the judge-approved scene, not `best_svg`. A guard reverts a step the judge liked if a rough check collapses (the sheet's area, the lettering's ink coverage).
 7. **Finish** through the completion contract: the author reports each criterion `met` or not, the judge's last verdict is attached as evidence, and the completion gate decides. The judge never ends the run.
 
 One sub-agent per region once the blocking-in is done, under the run's shared budget.
@@ -49,7 +49,7 @@ Per the research supplement's architectural note (`docs/compact-vectorisation-mo
 
 1. `compare`: side-by-side PNG (reference | render | diff), whole frame or a crop.
 2. `sample_colour`, `color_regions`: dominant colours of a crop, and the blob map as regions (id, area, bbox, mean colour).
-3. Shape edits by id: `add_shape`, `set_fill`, `move_shape`, `remove_shape`, so one step is one small, separately revertible change.
+3. Shape edits by id: `add_shape`, `set_fill`, `move_shape`, `remove_shape`, so one step is one small, separately revertible change. `set_fill` only works on kinds the renderer fills (see above), so this step includes a filled-path kind.
 4. A pattern shape (`tile`: one motif, origin, two pitch vectors, clip) and `fit_lattice`, which estimates pitch and phase by autocorrelation.
 5. A text path: cut the lettering out by colour and send it through the existing skeleton and stroke fitters.
 
