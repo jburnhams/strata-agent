@@ -16,6 +16,8 @@ export const defaultSettings: Settings = {
   default_model: 'claude-haiku',
   default_priority: 'normal',
   review_repos: [],
+  redraw_model: 'claude-haiku',
+  redraw_judge_model: 'gemini-flash',
   review_model: 'claude-haiku',
   review_llm_timeout: '1800',
   review_post: 'false',

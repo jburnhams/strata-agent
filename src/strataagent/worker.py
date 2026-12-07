@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from strataagent import engine, gates, llm, mcp_client, settings
 from strataagent.builtins import keel_builtin_tools
 from strataagent.models import AgentRun, PipelineRun
+from strataagent.redraw import harness as redraw_harness
 from strataagent.tools import ToolGroup, ToolOverride, make_complete_tool
 from strataagent.vectorise import agent_harness
 
@@ -78,6 +79,10 @@ def default_tools_for_run(
 ) -> ToolGroup:
     """Tool group for a run: rebuilt from its workload context (vectorisation) + optional MCP servers, else Keel built-ins."""
     spec = engine.RunSpec.model_validate_json(run.spec_json)
+    if spec.context.get("workload") == redraw_harness.WORKLOAD:
+        group = redraw_harness.tools_for_run(run, root=artifact_root, llm_client=llm_client)
+        _attach_mcp_tools(group, spec, run)
+        return group
     if spec.context.get("workload") == agent_harness.WORKLOAD:
         group = agent_harness.tools_for_vectorise_run(run, root=artifact_root, llm_client=llm_client)
         _attach_mcp_tools(group, spec, run)

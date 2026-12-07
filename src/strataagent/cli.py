@@ -323,6 +323,45 @@ def cmd_vectorise(args: argparse.Namespace) -> int:
     return 0  # pragma: no cover
 
 
+def cmd_redraw(a: argparse.Namespace) -> int:
+    """Redraw a picture as a clean SVG: the author builds named shapes, a second model judges each step."""
+    from strataagent.redraw import harness as redraw_harness
+
+    src = Path(a.image)
+    if not src.is_file():
+        sys.exit(f"No such image: {src}")
+    with db.session() as s:
+        try:
+            res = redraw_harness.run_redraw(
+                s,
+                src.read_bytes(),
+                brief=a.brief or "",
+                criteria=a.criteria or None,
+                model=a.model,
+                judge_model=a.judge_model,
+                priority=a.priority,
+                max_turns=a.max_turns,
+                max_cost_usd=a.max_cost,
+                background=a.background,
+            )
+        except (KeyError, ValueError, RuntimeError) as e:
+            sys.exit(str(e))
+        if res.svg_sha256 is not None and a.out:
+            from strataagent import artifacts
+
+            _, data = artifacts.read_bytes(s, res.svg_sha256)
+            Path(a.out).write_bytes(data)
+    if a.json:
+        print(res.model_dump_json(indent=1))
+        return 0
+    print(f"  run #{res.run.id} status={res.run.status} judgements={res.judgements} cost=${res.run.cost_usd:.4f}")
+    for note in res.notes:
+        print(f"  {note}")
+    if a.out and res.svg_sha256 is not None:
+        print(f"  wrote {a.out}")
+    return 0 if res.svg_sha256 is not None else 1
+
+
 def cmd_problems(a: argparse.Namespace) -> int:
     with db.session() as s:
         items = store.list_problems(s, run_id=a.run_id, priority=a.priority, status=a.status)
@@ -480,6 +519,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     ve.set_defaults(fn=cmd_vectorise)
 
     shared.add_set(sub, settings.SETTINGS)
+    rd = sub.add_parser("redraw", help="redraw a picture as a clean SVG, judged by a second model at each step")
+    rd.add_argument("image", help="reference picture (PNG, JPEG, WebP)")
+    rd.add_argument("--brief", help="what the picture is and what matters in it")
+    rd.add_argument("--criteria", action="append", help="a frozen acceptance criterion (repeatable)")
+    rd.add_argument("--out", help="write the last approved SVG here")
+    rd.add_argument("--model", help="author model id (default: redraw_model setting)")
+    rd.add_argument("--judge-model", help="judge model id (default: redraw_judge_model setting)")
+    rd.add_argument("--priority", choices=list(settings.PRIORITIES), default="high")
+    rd.add_argument("--max-turns", type=int, default=40)
+    rd.add_argument("--max-cost", type=float, default=2.0, help="USD budget for the run tree, judge included")
+    rd.add_argument("--background", default="#ffffff")
+    rd.add_argument("--json", action="store_true")
+    rd.set_defaults(fn=cmd_redraw)
     shared.add_serve(sub, run_server, default_port=8360)
     shared.add_openapi(sub, create_app)
     a = p.parse_args(argv)
