@@ -1,0 +1,21 @@
+# Example systemd user unit: one pass of the GitHub pull-request reviewer (`review poll`), started by the timer next to
+# it (strata-agent-review.timer). Copy both to ~/.config/systemd/user/, adjust the path, then:
+#   systemctl --user daemon-reload && systemctl --user enable --now strata-agent-review.timer
+# `review poll` reviews every open pull request head it has not reviewed yet, then exits; a one-shot unit under a timer
+# means a crash or a slow model never leaves a stuck loop, and the next pass picks up where this one stopped.
+[Unit]
+Description=strata-agent GitHub pull-request review pass
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/path/to/checkout
+# The settings and the token live in a file only you can read (docs/review.md, "Deploying"):
+#   GITHUB_TOKEN=...                         a token that can read the repositories and write pull-request reviews
+#   STRATA_AGENT_REVIEW_REPOS=owner/one,owner/two
+#   STRATA_AGENT_REVIEW_POST=true            leave it out (or false) for a dry run that only records
+EnvironmentFile=%h/.config/strata-agent/review.env
+# systemd does not search ~/.local/bin, so give uv's full path (`command -v uv`).
+ExecStart=%h/.local/bin/uv run --locked --no-dev strata-agent review poll
+# A pass that runs this long is stuck on a model or a check; the next timer tick starts a fresh one.
+TimeoutStartSec=3600
