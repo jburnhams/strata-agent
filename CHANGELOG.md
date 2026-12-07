@@ -23,6 +23,24 @@ Asked for: trigger CodeRabbit on PR #33, address its comments, and merge when CI
 Not changed here, with reasons: a snapshot-refused run that is `blocked` still cannot be repinned (`repin_run` takes only `failed`); a pipeline attempt parked on an inherited MCP handle is still driven with the generic worker tools, not its stage's eager `publish` binding; and `fail_run` has no production caller that passes `failure_kind` for an interruption of a live handle. These need design decisions and are tracked on the PR.
 
 Checks run: `scripts/check` (ruff, pyright, ty, 213 unit tests, coverage 95.30% on Linux); `uv run pytest tests/integration` (12 passed). Web: `npm install` fails with `ERESOLVE` on the existing dependency tree, so `lint`, `typecheck` and the story were not run locally; CI runs them.
+**Retake a head whose review pass was killed (review-service branch)**
+
+CodeRabbit on #37 found that a pass killed after claiming a head (the unit's `TimeoutStartSec`, a reboot) left its row `running`, and `poll` skips any head with a row, so that head was never reviewed.
+
+- `src/strataagent/review/dispatcher.py`: `poll` retakes a `running` row not updated for `INTERRUPTED_AFTER` (2 hours, longer than the unit allows), keeping the old row as `replaced`.
+- `tests/unit/test_review_dispatcher.py`: a young `running` row is left alone; an old one is reviewed again.
+
+**Example systemd units for the GitHub reviewer, and deploy notes**
+Asked: get the current best version deployed and running against GitHub. `review poll` is one pass, so a timer repeats it.
+- `deploy/strata-agent-review.service`, `deploy/strata-agent-review.timer` **new**: a one-shot unit and a five-minute timer, with the token and settings in an environment file outside the repo.
+- `docs/review.md`: a "Deploying" section (token, settings, dry run first, what the first pass does, how the owner's own timer differs).
+
+**Reviewer prompt v2: flag call-signature and value-flow defects, drop nothing else**
+Asked for: adopt the best prompt from the blind back-test (`docs/review-eval.md`), so the review finds more of the defects reviewers raise without more noise.
+
+- `docs/review-prompt-changes.md` **new**: the prompt log (versions, the five scored runs, decision and status, open items). v2 is adopted as the best measured; it was written on the same 20 PRs it is scored on, so a held-out confirmation is still owed.
+- `src/strataagent/review/envelope.py` (**changed**): `SYSTEM_PROMPT` is the v2 text. It adds the checks the back-test found missing (a call against its callee's signature, values flowing through the change, the state an error path leaves, tests that cannot fail) and asks for every substantiated defect, not only the first. The style and naming exclusions stay.
+- Back-test on 20 merged PRs, blind (the model never sees existing comments): precision on the consensus wanted set went from 73% (previous prompt) to 88% (v2) with recall unchanged at 4%. Repeat numbers are in `docs/review-eval.md` once recorded.
 
 ## 2026-12-06
 

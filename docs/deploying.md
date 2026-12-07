@@ -17,3 +17,7 @@ A service file that names a launch command can go stale when the repo is restruc
 - Change the unit in the same change as any rename of the package, the command or the port.
 - After a restart, a port that answers is not proof the right app is running: compare `/api/health`'s `commit` with the checkout's (`git rev-parse HEAD`).
 - Records live outside the checkout (step 3), so redeploying never touches them; a new revision in `src/strataagent/migrations/` is applied on the first request after the restart.
+
+## Review timer
+
+`strata-agent-review.timer` (a user unit in the owner's dotfiles, not in this repo) runs `strata-agent review poll --post --max 5` every 30 minutes. The job reads the GitHub token from the `gh` login when it runs, and it skips the poll while the Claude API budget in strata-models has less than 1 USD left, because a head that fails for lack of budget is recorded as failed and not retried. Repositories come from the `review_repos` setting and posting from `review_post`; both are in `~/.strata-agent/settings.json`.
