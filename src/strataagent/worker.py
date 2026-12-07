@@ -38,9 +38,13 @@ def _attach_mcp_tools(group: ToolGroup, spec: engine.RunSpec, run: AgentRun) -> 
             while f"{deferred_prefix}SearchMcpTools" in existing or f"{deferred_prefix}CallMcpTool" in existing:
                 deferred_prefix = f"mcp{idx}_{suffix}_"
                 suffix += 1
-        remote_specs, digest = mcp_client.discover_mcp_tools_auto(
-            url, defer_threshold=spec.mcp_defer_threshold, deferred_prefix=deferred_prefix
-        )
+        if spec.mcp_tools == "eager":
+            # Same binding the stage built: every tool as its own schema, whatever the catalog size.
+            remote_specs, digest = mcp_client.discover_mcp_tools(url)
+        else:
+            remote_specs, digest = mcp_client.discover_mcp_tools_auto(
+                url, defer_threshold=spec.mcp_defer_threshold, deferred_prefix=deferred_prefix
+            )
         key = mcp_client.server_key(url)
         pinned = pins.get(key)
         if pinned is None:
@@ -153,6 +157,8 @@ def step_one(
     except mcp_client.McpError as e:
         if pending and not isinstance(e, mcp_client.McpToolSnapshotChanged) and time.time() < pending.deadline:
             return engine.summarize_run(row)
+        if isinstance(e, mcp_client.McpToolSnapshotChanged):
+            return _finish(s, engine.hold_refused_run(s, run_id, _mcp_failure(e)), artifact_root)
         return _finish(s, engine.fail_run(s, run_id, _mcp_failure(e)), artifact_root)
     updated = engine.drive_or_yield(s, run_id, llm_client=client, tools=tools, artifact_root=artifact_root)
     if updated is None:

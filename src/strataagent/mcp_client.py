@@ -372,6 +372,23 @@ def make_deferred_mcp_tools(
     return _build_deferred_mcp_tools(client, catalog, task_max_wait_s=task_max_wait_s, name_prefix=name_prefix)
 
 
+def discover_mcp_tools(
+    server_url: str,
+    *,
+    timeout: float = 60.0,
+    task_max_wait_s: float = 600.0,
+    name_prefix: str = "",
+    headers: dict[str, str] | None = None,
+) -> tuple[list[ToolSpec], str]:
+    """Every tool of the server as its own schema (no progressive disclosure), with the `catalog_digest` of the same list."""
+    client = McpHttpClient(server_url, timeout=timeout, headers=headers, client_name="strata-agent")
+    catalog = client.list_tools()
+    return (
+        _build_eager_mcp_tools(client, catalog, task_max_wait_s=task_max_wait_s, name_prefix=name_prefix),
+        catalog_digest(catalog),
+    )
+
+
 def discover_mcp_tools_auto(
     server_url: str,
     *,

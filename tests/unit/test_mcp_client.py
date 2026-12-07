@@ -546,6 +546,25 @@ def test_mcp_client_auto_uses_2026_tasks_for_slow_tools(
         # Single tools/list round-trip (no double discovery).
         assert methods_seen.count("tools/list") == before_list_calls + 1
 
+        # An eager binding (what a stage builds for `publish`) keeps every tool a schema even at threshold 0.
+        eager_bound = engine.create_run(
+            db_session,
+            engine.RunSpec(
+                template_name="eager_bound",
+                initial_user_message="go",
+                mcp_servers=[url],
+                mcp_defer_threshold=0,
+                mcp_tools="eager",
+            ),
+        )
+        bound_names = {
+            s["function"]["name"] for s in worker.default_tools_for_run(eager_bound, tmp_path).advertised_schemas()
+        }
+        assert "slow_vectorise" in bound_names
+        assert "SearchMcpTools" not in bound_names
+        # Queued runs are driven by the restart pass below, so close this one here like the other direct checks.
+        engine.fail_run(db_session, eager_bound.id, "Eager binding check finished")
+
         # Restart with a new session and MCP client while a model turn is parked.
         use_deferred = terminal in ("lost", "expired")
         first_run = deferred_run if use_deferred else eager_run

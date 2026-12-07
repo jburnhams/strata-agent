@@ -73,6 +73,9 @@ class RunSpec(ApiModel):
     # Progressive-disclosure threshold (agent-design `spec/tools.md` §195-222): when an MCP server advertises more than
     # this many tools (or `0` to always defer), expose `SearchMcpTools` + `CallMcpTool` instead of eager schemas.
     mcp_defer_threshold: int = Field(default=8, ge=0)
+    # `eager` attaches every tool of each server as its own schema, whatever the catalog size, for a stage whose binding
+    # names tools directly (a pipeline's `publish`). A worker that rebuilds the run from this spec then gets the same set.
+    mcp_tools: Literal["auto", "eager"] = "auto"
 
 
 class RunDigest(ApiModel):
@@ -1203,6 +1206,29 @@ def fail_run(
     return run
 
 
+def _has_pending_task(state: dict[str, Any]) -> bool:
+    continuation = cast(dict[str, Any], state.get("mcp_turn") or {})
+    return bool(continuation.get("task"))
+
+
+def hold_refused_run(s: Session, run_id: int, error: str) -> AgentRun:
+    """Stop a run refused for a changed MCP tool list. A run parked on an acknowledged task keeps its continuation, so
+    `repin_run` can resume that task instead of reissuing its call. Any other run fails as it always has."""
+    run = s.get(AgentRun, run_id)
+    if run is None:
+        raise KeyError(f"There is no run {run_id}.")
+    if run.status in TERMINAL_STATUSES:
+        return run
+    state: dict[str, Any] = json.loads(run.state_json)
+    if not _has_pending_task(state):
+        return fail_run(s, run_id, error)
+    _finish_run(s, run, state, status="blocked", outcome={"error": error}, reason=error)
+    run.state_json = json.dumps(state)
+    run.updated = datetime.datetime.now(datetime.UTC)
+    s.commit()
+    return run
+
+
 def inherit_interrupted_task(s: Session, previous: AgentRun) -> AgentRun:
     """Create a retry parked on the old handle, in the caller's pipeline transaction."""
     old = json.loads(previous.state_json)
@@ -1248,12 +1274,17 @@ def repin_run(s: Session, run_id: int) -> AgentRun:
     if run is None:
         raise KeyError(f"There is no run {run_id}.")
     error = json.loads(run.outcome_json or "{}").get("error")
-    if run.status != "failed" or not str(error or "").startswith(SNAPSHOT_REFUSAL_PREFIX):
+    if run.status not in ("failed", "blocked") or not str(error or "").startswith(SNAPSHOT_REFUSAL_PREFIX):
         raise ValueError(f"Run {run_id} was not refused for a changed MCP tool list, so there is nothing to re-pin.")
     state: dict[str, Any] = json.loads(run.state_json)
+    # A run held with an acknowledged task resumes that task: its saved continuation is still in state, and the
+    # next pass polls the handle rather than issuing the tool call again.
+    resumes = run.status == "blocked"
+    if resumes and not _has_pending_task(state):
+        raise ValueError(f"Run {run_id} has no acknowledged MCP task to resume, so it cannot be re-pinned.")
     state.pop(MCP_SNAPSHOTS_KEY, None)
     _emit(s, run, state, "tool_snapshot_repinned", {"previous_error": error})
-    run.status = "queued"
+    run.status = "waiting_tool" if resumes else "queued"
     run.outcome_json = None
     run.state_json = json.dumps(state)
     run.updated = datetime.datetime.now(datetime.UTC)
@@ -1281,12 +1312,15 @@ def resume_waiting_runs(
             tools = tools_for_run(run)
         except McpToolSnapshotChanged as e:
             # Same bare message as a queued run's refusal, so `repin_run` recognises it for both paths.
-            advanced.append(fail_run(s, run.id, str(e)))
+            advanced.append(hold_refused_run(s, run.id, str(e)))
             continue
         except Exception as e:
             if pending and isinstance(e, McpError) and time.time() < pending.deadline:
                 continue
-            advanced.append(fail_run(s, run.id, f"Tool setup failed: {e}"))
+            # Setup failed while a live handle waits: the run was interrupted, not refused, so a stage may retry it
+            # and follow the handle.
+            cause: Literal["lease_lost"] | None = "lease_lost" if pending else None
+            advanced.append(fail_run(s, run.id, f"Tool setup failed: {e}", failure_kind=cause))
             continue
         updated = drive_or_yield(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
         if updated is not None:

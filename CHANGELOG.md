@@ -20,7 +20,15 @@ Asked for: trigger CodeRabbit on PR #33, address its comments, and merge when CI
 - `docs/implementation-plan.md`: the retry recovery entry says what each outcome does.
 - `web/stories/vectorise.stories.tsx`: the approval story seeds `mock.vectorGates`, so approve and reject change the shown gate.
 
-Not changed here, with reasons: a snapshot-refused run that is `blocked` still cannot be repinned (`repin_run` takes only `failed`); a pipeline attempt parked on an inherited MCP handle is still driven with the generic worker tools, not its stage's eager `publish` binding; and `fail_run` has no production caller that passes `failure_kind` for an interruption of a live handle. These need design decisions and are tracked on the PR.
+Decided with Jonathan on the PR: a run refused for a changed tool list while parked on an acknowledged task resumes that task on repin, a worker rebuilds the stage's eager MCP binding, and a setup failure on a live handle is a `lease_lost` interruption that a stage may retry. Also:
+
+- `src/strataagent/engine.py`: `RunSpec.mcp_tools` (`auto` or `eager`, default `auto`, so existing specs are unchanged). `hold_refused_run` keeps a run parked on an acknowledged task `blocked` with its continuation, and fails other runs as before. `repin_run` accepts such a blocked run and sets it back to `waiting_tool` without reissuing the call. `resume_waiting_runs` uses `hold_refused_run` for refusals and passes `lease_lost` for a setup failure while a handle is live.
+- `src/strataagent/mcp_client.py`: `discover_mcp_tools`, the eager discovery with the same catalog digest as the auto path.
+- `src/strataagent/worker.py`: `_attach_mcp_tools` uses eager discovery when the spec asks for it. The drive path holds a snapshot refusal the same way.
+- `tests/unit/test_mcp_client.py`: an eager binding at threshold 0 keeps every tool as a schema.
+- `tests/unit/test_tool_snapshots.py`: a parked task refused for a changed list is held, then resumed by repin with its continuation intact.
+
+Note: a pipeline stage that is held this way is `blocked` until someone repins its run and advances the pipeline. The pipeline does not resume on its own.
 
 Checks run: `scripts/check` (ruff, pyright, ty, 213 unit tests, coverage 95.30% on Linux); `uv run pytest tests/integration` (12 passed). Web: `npm install` fails with `ERESOLVE` on the existing dependency tree, so `lint`, `typecheck` and the story were not run locally; CI runs them.
 **Retake a head whose review pass was killed (review-service branch)**
