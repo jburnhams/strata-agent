@@ -25,6 +25,7 @@ describe('Settings', () => {
       default_model: 'claude-opus',
       default_priority: 'high',
       review_repos: [],
+      review_llm_timeout: '1800',
       review_model: 'claude-haiku',
       review_post: 'false',
       review_diff_format: 'numbered',

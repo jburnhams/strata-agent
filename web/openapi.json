@@ -1294,6 +1294,10 @@
       "title": "Review Diff Format",
       "type": "string"
      },
+     "review_llm_timeout": {
+      "title": "Review Llm Timeout",
+      "type": "string"
+     },
      "review_model": {
       "title": "Review Model",
       "type": "string"
@@ -1316,6 +1320,7 @@
      "default_priority",
      "review_repos",
      "review_model",
+     "review_llm_timeout",
      "review_post",
      "review_diff_format"
     ],

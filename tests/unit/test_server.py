@@ -85,6 +85,7 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "default_priority": "normal",
         "review_repos": [],
         "review_model": "claude-haiku-5-5-api",
+        "review_llm_timeout": "1800",
         "review_post": "false",
         "review_diff_format": "numbered",
     }
@@ -95,6 +96,7 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "default_priority": "high",
         "review_repos": [],
         "review_model": "claude-haiku-5-5-api",
+        "review_llm_timeout": "1800",
         "review_post": "false",
         "review_diff_format": "numbered",
     }

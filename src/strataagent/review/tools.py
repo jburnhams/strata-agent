@@ -190,6 +190,8 @@ def make_grep(ws: ReviewWorkspace) -> ToolSpec:
 def make_list_files(ws: ReviewWorkspace) -> ToolSpec:
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         raw = str(args.get("path") or "").strip().strip("/")
+        if raw == ".":  # a model reads "the root" as "." as often as "": both mean the root
+            raw = ""
         rev = "HEAD"
         if raw:
             got = safe_path(ws.co.path, raw)
