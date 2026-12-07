@@ -1211,6 +1211,20 @@ def _has_pending_task(state: dict[str, Any]) -> bool:
     return bool(continuation.get("task"))
 
 
+SetupOutcome = Literal["hold", "wait", "fail", "lease_lost"]
+
+
+def classify_setup_failure(pending: PendingMcpTask | None, error: Exception) -> SetupOutcome:
+    """What a failed tool setup means for a run. One rule for the worker's explicit step and the sweep over parked runs:
+    a refusal for a changed tool list holds the run; a `McpError` before a live handle's deadline waits for the
+    server; any other failure fails the run, as `lease_lost` when a live handle was waiting, so a stage may retry it."""
+    if isinstance(error, McpToolSnapshotChanged):
+        return "hold"
+    if pending and isinstance(error, McpError) and time.time() < pending.deadline:
+        return "wait"
+    return "lease_lost" if pending else "fail"
+
+
 def hold_refused_run(s: Session, run_id: int, error: str) -> AgentRun:
     """Stop a run refused for a changed MCP tool list. A run parked on an acknowledged task keeps its continuation, so
     `repin_run` can resume that task instead of reissuing its call. Any other run fails as it always has."""
@@ -1315,11 +1329,10 @@ def resume_waiting_runs(
             advanced.append(hold_refused_run(s, run.id, str(e)))
             continue
         except Exception as e:
-            if pending and isinstance(e, McpError) and time.time() < pending.deadline:
+            outcome = classify_setup_failure(pending, e)
+            if outcome == "wait":
                 continue
-            # Setup failed while a live handle waits: the run was interrupted, not refused, so a stage may retry it
-            # and follow the handle.
-            cause: Literal["lease_lost"] | None = "lease_lost" if pending else None
+            cause: Literal["lease_lost"] | None = "lease_lost" if outcome == "lease_lost" else None
             advanced.append(fail_run(s, run.id, f"Tool setup failed: {e}", failure_kind=cause))
             continue
         updated = drive_or_yield(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)

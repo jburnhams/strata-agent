@@ -28,6 +28,8 @@ Decided with Jonathan on the PR: a run refused for a changed tool list while par
 - `tests/unit/test_mcp_client.py`: an eager binding at threshold 0 keeps every tool as a schema.
 - `tests/unit/test_tool_snapshots.py`: a parked task refused for a changed list is held, then resumed by repin with its continuation intact.
 
+- `src/strataagent/engine.py`, `src/strataagent/worker.py`: `classify_setup_failure` is the one rule for a failed tool setup, used by the explicit step and by the sweep over parked runs, so both hold, wait, or fail the same way.
+
 Note: a pipeline stage that is held this way is `blocked` until someone repins its run and advances the pipeline. The pipeline does not resume on its own.
 
 Checks run: `scripts/check` (ruff, pyright, ty, 213 unit tests, coverage 95.30% on Linux); `uv run pytest tests/integration` (12 passed). Web: `npm install` fails with `ERESOLVE` on the existing dependency tree, so `lint`, `typecheck` and the story were not run locally; CI runs them.

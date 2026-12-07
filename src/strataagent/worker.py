@@ -7,7 +7,7 @@ import json
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -154,12 +154,15 @@ def step_one(
     client = llm_client or default_client()
     try:
         tools = _resolve_tools_for_run(tools_for_run, artifact_root, client)(row)
-    except mcp_client.McpError as e:
-        if pending and not isinstance(e, mcp_client.McpToolSnapshotChanged) and time.time() < pending.deadline:
+    except Exception as e:
+        outcome = engine.classify_setup_failure(pending, e)
+        if outcome == "wait":
             return engine.summarize_run(row)
-        if isinstance(e, mcp_client.McpToolSnapshotChanged):
-            return _finish(s, engine.hold_refused_run(s, run_id, _mcp_failure(e)), artifact_root)
-        return _finish(s, engine.fail_run(s, run_id, _mcp_failure(e)), artifact_root)
+        message = _mcp_failure(e) if isinstance(e, mcp_client.McpError) else f"Tool setup failed: {e}"
+        if outcome == "hold":
+            return _finish(s, engine.hold_refused_run(s, run_id, message), artifact_root)
+        cause: Literal["lease_lost"] | None = "lease_lost" if outcome == "lease_lost" else None
+        return _finish(s, engine.fail_run(s, run_id, message, failure_kind=cause), artifact_root)
     updated = engine.drive_or_yield(s, run_id, llm_client=client, tools=tools, artifact_root=artifact_root)
     if updated is None:
         # Another worker holds this run's step; report it as it stands rather than driving it here.
