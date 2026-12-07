@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-07
 
+**Skip reviews of large pull requests for now**
+Asked for: while the reviewer is being tuned, run only on smaller PRs.
+
+- `src/strataagent/review/dispatcher.py` (**changed**): a PR over 1500 changed lines or 40 changed files is skipped with a reason that says so. Limits are `MAX_REVIEW_LINES` and `MAX_REVIEW_FILES`.
+- `tests/unit/test_review_dispatcher.py` (**changed**): a large PR is skipped, a small one is not, and the file limit applies.
+
+
 **Carry Gemini's thought signature through the review loop (`claude/carry-thought-signature`)**
 The first Gemini review dry run failed on its second turn with a 400 ("function call is missing a thought_signature"): the service returned the signature but the typed answer, `LlmToolCall` and the replayed history dropped it. Needs strata-python with `ChatToolCall.thought_signature`.
 - `src/strataagent/llm.py` (`LlmToolCall.thought_signature`, read from the chat answer), `src/strataagent/engine.py` (`_replayed_call` puts it back on the history's call); `tests/unit/test_llm.py`; `uv.lock` (strata-python).

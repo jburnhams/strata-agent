@@ -144,6 +144,13 @@ def test_recent_summarises_rows(
     assert summary.pipeline_run_id is not None
 
 
+def test_a_large_pr_is_skipped_and_a_small_one_is_not(remote: Remote) -> None:
+    assert dispatcher.skip_reason(pr(remote, additions=1000, deletions=400)) is None
+    big = dispatcher.skip_reason(pr(remote, additions=1200, deletions=400))
+    assert big is not None and big.startswith("too large to review")
+    assert dispatcher.skip_reason(pr(remote, changed_files=dispatcher.MAX_REVIEW_FILES + 1)) is not None
+
+
 def test_a_closed_pr_is_reviewable_only_when_asked_for_history(remote: Remote) -> None:
     closed = pr(remote, state="closed")
     assert dispatcher.skip_reason(closed) == "the PR is closed"

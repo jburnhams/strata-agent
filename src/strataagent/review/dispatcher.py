@@ -49,6 +49,11 @@ def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
+# Larger PRs are skipped for now (Jonathan, 2026-12-07): a large diff ends the review's token budget (see docs/review.md).
+MAX_REVIEW_LINES = 1500
+MAX_REVIEW_FILES = 40
+
+
 def skip_reason(pr: PullRequest, *, review_bots: bool = False, allow_closed: bool = False) -> str | None:
     """Why a PR head is not reviewed, or None. Drafts are work in progress; bot authors (dependency bumps) are noise unless
     asked for; forks are code from outside the repository, and a review runs checks on it."""
@@ -60,6 +65,9 @@ def skip_reason(pr: PullRequest, *, review_bots: bool = False, allow_closed: boo
         return "authored by a bot"
     if pr.is_fork:
         return "from a fork"
+    lines = pr.additions + pr.deletions
+    if lines > MAX_REVIEW_LINES or pr.changed_files > MAX_REVIEW_FILES:
+        return f"too large to review: {lines} changed lines in {pr.changed_files} files (limits {MAX_REVIEW_LINES} and {MAX_REVIEW_FILES})"
     return None
 
 
