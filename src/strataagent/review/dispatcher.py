@@ -49,7 +49,7 @@ def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
-FIRST_PAGE = 100  # the newest-updated pulls: where any head not yet reviewed must be (see `poll`)
+FIRST_PAGE = 100  # the newest-updated pulls: a repository with more open PRs than this leaves the stalest ones unread (see `poll`)
 
 
 def _age(updated_at: str) -> float:
