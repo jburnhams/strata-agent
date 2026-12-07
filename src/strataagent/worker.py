@@ -45,6 +45,7 @@ def _attach_mcp_tools(group: ToolGroup, spec: engine.RunSpec, run: AgentRun) -> 
             remote_specs, digest = mcp_client.discover_mcp_tools_auto(
                 url, defer_threshold=spec.mcp_defer_threshold, deferred_prefix=deferred_prefix
             )
+        group.task_pollers[mcp_client.server_key(url)] = mcp_client.task_poller(url)
         key = mcp_client.server_key(url)
         pinned = pins.get(key)
         if pinned is None:

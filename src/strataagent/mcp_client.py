@@ -11,6 +11,7 @@ import base64
 import hashlib
 import json
 import time
+from collections.abc import Callable
 from typing import Any, cast
 
 from strata_python.mcp import (
@@ -370,6 +371,24 @@ def make_deferred_mcp_tools(
     client = McpHttpClient(server_url, timeout=timeout, headers=headers, client_name="strata-agent")
     catalog = client.list_tools()
     return _build_deferred_mcp_tools(client, catalog, task_max_wait_s=task_max_wait_s, name_prefix=name_prefix)
+
+
+def task_poller(
+    server_url: str, *, timeout: float = 60.0, task_max_wait_s: float = 600.0, headers: dict[str, str] | None = None
+) -> Callable[[ToolContext, dict[str, Any]], ToolResult]:
+    """Poll an acknowledged task on this server by its saved identity (tool name, arguments digest, task id).
+
+    The poll does not need the tool to be listed: a repin may have changed the catalog since the task started. The
+    identity and argument checks in `_invoke` still refuse a mismatch."""
+    client = McpHttpClient(server_url, timeout=timeout, headers=headers, client_name="strata-agent")
+
+    def _poll(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        pending = ctx.pending_mcp
+        if pending is None:
+            return unknown_mcp_outcome()
+        return _invoke(ctx, client, pending.tool, args, task_max_wait_s)
+
+    return _poll
 
 
 def discover_mcp_tools(

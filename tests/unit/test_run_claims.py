@@ -80,3 +80,32 @@ def test_a_local_storage_failure_keeps_a_finished_task_parked_for_another_fetch(
     assert res.pending_mcp is not None
     assert res.pending_mcp.task_id == "t1"
     assert res.pending_mcp.poll_at > handle.poll_at
+
+
+def test_a_saved_task_polls_by_its_identity_when_the_new_catalog_hides_its_tool(db_session: Session):
+    # After a repin the catalog may no longer list the tool a task started with. The server's poller still reaches the
+    # task by its saved identity, so the task is not reported unknown while its handle is live.
+    from strataagent import tools as tools_mod
+
+    handle = tools_mod.PendingMcpTask(
+        server="srv", tool="publish", task_id="t1", arguments_digest="d", ttl_ms=None, deadline=1e12, poll_at=0.0
+    )
+    seen: list[str] = []
+
+    def poll(ctx: tools_mod.ToolContext, args: dict[str, Any]) -> tools_mod.ToolResult:
+        assert ctx.pending_mcp is not None
+        seen.append(ctx.pending_mcp.task_id)
+        return tools_mod.ToolResult(text="polled")
+
+    group = tools_mod.ToolGroup([])  # the new catalog exposes no `publish`
+    group.task_pollers["srv"] = poll
+    ctx = tools_mod.ToolContext(session=db_session, run_id=1, pending_mcp=handle)
+    res = group.execute(ctx, "publish", {})
+    assert res.text == "polled"
+    assert seen == ["t1"]
+
+    # Without a poller for that server, the same call is still unknown.
+    ctx_other = tools_mod.ToolContext(
+        session=db_session, run_id=1, pending_mcp=handle.model_copy(update={"server": "other"})
+    )
+    assert tools_mod.ToolGroup([]).execute(ctx_other, "publish", {}).outcome == "unknown"

@@ -181,6 +181,9 @@ class ToolGroup:
         self._overrides: dict[str, ToolOverride] = dict(overrides or {})
         self._by_public_name: dict[str, tuple[ToolSpec, ToolOverride]] = {}
         self.max_result_chars = max_result_chars
+        # Keyed by a server's key: polls an acknowledged task on that server by its saved identity, for a run whose
+        # new catalog no longer exposes the tool the task was started with.
+        self.task_pollers: dict[str, Callable[[ToolContext, dict[str, Any]], ToolResult]] = {}
         for spec in specs or []:
             self.add(spec, self._overrides.get(spec.name))
 
@@ -268,6 +271,9 @@ class ToolGroup:
         """Execute a tool call with structural grant/override checks and oversized-result artifact offloading."""
         entry = self._by_public_name.get(name)
         if ctx.pending_mcp is not None and (entry is None or not entry[0].follows_mcp_tasks):
+            poller = self.task_pollers.get(ctx.pending_mcp.server) if entry is None else None
+            if poller is not None:
+                return poller(ctx, raw_args)
             return unknown_mcp_outcome()
         if entry is None:
             return ToolResult(text=f"Error: tool '{name}' is not granted in this run.", is_error=True)
