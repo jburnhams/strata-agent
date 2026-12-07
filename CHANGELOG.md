@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-07
 
+**Carry Gemini's thought signature through the review loop (`claude/carry-thought-signature`)**
+The first Gemini review dry run failed on its second turn with a 400 ("function call is missing a thought_signature"): the service returned the signature but the typed answer, `LlmToolCall` and the replayed history dropped it. Needs strata-python with `ChatToolCall.thought_signature`.
+- `src/strataagent/llm.py` (`LlmToolCall.thought_signature`, read from the chat answer), `src/strataagent/engine.py` (`_replayed_call` puts it back on the history's call); `tests/unit/test_llm.py`; `uv.lock` (strata-python).
+
 **Address the PR #33 review: one driver per run step, retry paths agree, and the Windows coverage gate**
 Asked for: trigger CodeRabbit on PR #33, address its comments, and merge when CI is green. The Windows leg failed the 95% coverage gate (94.40%) because the POSIX-only tracer adapters cannot run there.
 
