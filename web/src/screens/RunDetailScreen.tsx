@@ -160,6 +160,7 @@ export function RunDetailScreen() {
                 const imageRefs = Array.isArray(ev.payload.image_refs) ? (ev.payload.image_refs as string[]) : []
                 // A tool step reads as its name and, for a failure, a status word; the rest stays in the payload.
                 const name = typeof ev.payload.name === 'string' ? ev.payload.name : undefined
+                const unknown = ev.kind === 'tool_result' && ev.payload.outcome === 'unknown'
                 const failed = ev.kind === 'tool_result' && ev.payload.is_error === true
                 // A tool that asked for input and got none was cancelled, not broken: the call may have done part of
                 // its work, so the notice says what to check before a rerun. The engine keeps `is_error` on it.
@@ -169,8 +170,8 @@ export function RunDetailScreen() {
                   seq: ev.seq,
                   kind: ev.kind,
                   summary: name,
-                  status: cancelled ? 'cancelled' : failed ? 'error' : undefined,
-                  tone: cancelled ? 'warning' : failed ? 'danger' : undefined,
+                  status: unknown ? 'Outcome unknown' : cancelled ? 'cancelled' : failed ? 'error' : undefined,
+                  tone: unknown || cancelled ? 'warning' : failed ? 'danger' : undefined,
                   detail: cancelled ? <InputRequestNotice tool={name ?? 'tool'} outcome="cancelled" /> : undefined,
                   at: ev.created,
                   payload: ev.payload,

@@ -228,3 +228,54 @@ def test_a_waiting_run_refused_for_a_changed_list_can_be_repinned(db_session: Se
 
     repinned = engine.repin_run(db_session, run.id)
     assert repinned.status == "queued"
+
+
+def test_a_parked_task_refused_for_a_changed_list_resumes_its_task_after_repin(
+    db_session: Session, catalog_server, tmp_path: Path
+):
+    # A run parked on an acknowledged task keeps that continuation when its list changes, so repin resumes the task.
+    # It is not failed with the call unknown, and the tool call is not issued again.
+    url, catalog = catalog_server
+    run = engine.create_run(db_session, engine.RunSpec(initial_user_message="go", mcp_servers=[url]))
+    worker.default_tools_for_run(run, tmp_path)  # pin the current list
+    task = {
+        "server": mcp_client.server_key(url),
+        "tool": "publish",
+        "task_id": "t-1",
+        "arguments_digest": "d",
+        "ttl_ms": None,
+        "deadline": 4_102_444_800.0,
+        "poll_at": 0.0,
+    }
+    state = json.loads(run.state_json)
+    state["mcp_turn"] = {
+        "calls": [{"id": "c1", "name": "publish", "arguments": {}}],
+        "task": task,
+        "images": [],
+        "pinned": [],
+        "not_exclusive": False,
+        "bookkeeping": False,
+        "monitors": [],
+    }
+    run.state_json = json.dumps(state)
+    run.status = "waiting_tool"
+    db_session.commit()
+
+    catalog.append(_tool("new_tool"))
+    engine.resume_waiting_runs(
+        db_session,
+        llm_client=_FakeLlm(),
+        tools_for_run=lambda r: worker.default_tools_for_run(r, tmp_path),
+        artifact_root=tmp_path,
+    )
+    db_session.refresh(run)
+    assert run.status == "blocked"
+    held = json.loads(run.state_json)
+    assert held["mcp_turn"]["task"]["task_id"] == "t-1"
+    assert not any(m.get("tool_call_id") == "c1" for m in held["messages"])
+
+    repinned = engine.repin_run(db_session, run.id)
+    assert repinned.status == "waiting_tool"
+    resumed = json.loads(repinned.state_json)
+    assert resumed["mcp_turn"]["task"]["task_id"] == "t-1"
+    assert engine.MCP_SNAPSHOTS_KEY not in resumed  # the next pass re-pins the current list

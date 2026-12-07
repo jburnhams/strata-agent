@@ -50,6 +50,11 @@
       ],
       "title": "Priority",
       "type": "string"
+     },
+     "require_approval": {
+      "default": false,
+      "title": "Require Approval",
+      "type": "boolean"
      }
     },
     "title": "AgentArmRequest",
@@ -323,6 +328,134 @@
      "total_bytes"
     ],
     "title": "Folder",
+    "type": "object"
+   },
+   "GateRecord": {
+    "properties": {
+     "bound_digest": {
+      "title": "Bound Digest",
+      "type": "string"
+     },
+     "candidate_id": {
+      "title": "Candidate Id",
+      "type": "integer"
+     },
+     "decision": {
+      "anyOf": [
+       {
+        "enum": [
+         "approve",
+         "reject"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Decision"
+     },
+     "expires": {
+      "format": "date-time",
+      "title": "Expires",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "kind": {
+      "const": "edge_approval",
+      "default": "edge_approval",
+      "title": "Kind",
+      "type": "string"
+     },
+     "pipeline_run_id": {
+      "title": "Pipeline Run Id",
+      "type": "integer"
+     },
+     "replied_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Replied By"
+     },
+     "resolved": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resolved"
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Id"
+     },
+     "state": {
+      "enum": [
+       "open",
+       "resolved",
+       "expired",
+       "superseded"
+      ],
+      "title": "State",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "kind",
+     "pipeline_run_id",
+     "run_id",
+     "candidate_id",
+     "bound_digest",
+     "state",
+     "decision",
+     "replied_by",
+     "resolved",
+     "expires"
+    ],
+    "title": "GateRecord",
+    "type": "object"
+   },
+   "GateReply": {
+    "properties": {
+     "bound_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Bound Digest",
+      "type": "string"
+     },
+     "decision": {
+      "enum": [
+       "approve",
+       "reject"
+      ],
+      "title": "Decision",
+      "type": "string"
+     }
+    },
+    "required": [
+     "decision",
+     "bound_digest"
+    ],
+    "title": "GateReply",
     "type": "object"
    },
    "HTTPValidationError": {
@@ -1899,6 +2032,55 @@
     "summary": "Get Artifact Raw"
    }
   },
+  "/api/gates/{gate_id}/replies": {
+   "post": {
+    "operationId": "post_gate_reply_api_gates__gate_id__replies_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "gate_id",
+      "required": true,
+      "schema": {
+       "title": "Gate Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/GateReply"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GateRecord"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Gate Reply"
+   }
+  },
   "/api/health": {
    "get": {
     "operationId": "get_health_api_health_get",
@@ -3160,6 +3342,49 @@
      }
     },
     "summary": "Post Vectorise Agent"
+   }
+  },
+  "/api/vectorise/items/{item_id}/gates": {
+   "get": {
+    "operationId": "get_vectorise_gates_api_vectorise_items__item_id__gates_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item_id",
+      "required": true,
+      "schema": {
+       "title": "Item Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/GateRecord"
+         },
+         "title": "Response Get Vectorise Gates Api Vectorise Items  Item Id  Gates Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Vectorise Gates"
    }
   },
   "/api/vectorise/items/{item_id}/sweep": {

@@ -10,18 +10,21 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import time
+from collections.abc import Callable
 from typing import Any, cast
 
 from strata_python.mcp import (
     MCP_PROTOCOL_VERSION,
     McpError,
     McpHttpClient,
+    McpRpcError,
     McpTask,
     McpToolInfo,
 )
 
 from strataagent import artifacts
-from strataagent.tools import ToolContext, ToolResult, ToolSpec
+from strataagent.tools import PendingMcpTask, ToolContext, ToolResult, ToolSpec, unknown_mcp_outcome
 
 # agent-design `spec/tools.md` §230: MCP descriptions are untrusted external context; cap upfront descriptions at 4,096 chars.
 MAX_MCP_DESCRIPTION_CHARS = 4096
@@ -122,6 +125,7 @@ def _mcp_result_to_tool_result(ctx: ToolContext, res: dict[str, Any]) -> ToolRes
                     media_type=mime,
                     produced_by_run_id=ctx.run_id,
                     root=ctx.artifact_root,
+                    commit=ctx.pending_mcp is None,
                 )
                 out_artifacts.append(ref)
                 image_refs.append(ref.sha256)
@@ -161,6 +165,57 @@ def _cap_description(raw: str, *, limit: int = MAX_MCP_DESCRIPTION_CHARS) -> str
     return text[: limit - 1] + "…"
 
 
+def _invoke(ctx: ToolContext, client: McpHttpClient, name: str, args: dict[str, Any], max_wait_s: float) -> ToolResult:
+    pending = ctx.pending_mcp
+    server = server_key(client.url)
+    digest = hashlib.sha256(json.dumps(args, sort_keys=True).encode()).hexdigest()
+    if pending is not None:
+        if (pending.server, pending.tool, pending.arguments_digest) != (server, name, digest):
+            return unknown_mcp_outcome()
+        now = time.time()
+        if now >= pending.deadline:
+            return unknown_mcp_outcome()
+        if now < pending.poll_at:
+            return ToolResult(text="", pending_mcp=pending)
+        try:
+            task = client.get_task(pending.task_id)
+            if task.task_id != pending.task_id:
+                return unknown_mcp_outcome()
+            if task.status != "working":
+                ctx.mcp_polled = True
+                return _mcp_result_to_tool_result(ctx, client.wait_for_task(task, max_wait_s=max_wait_s))
+        except McpError as exc:
+            if isinstance(exc, McpRpcError) and exc.code in (-32601, -32602):
+                return unknown_mcp_outcome()
+            # A transient failure says nothing about the task. Keep the original deadline.
+            return ToolResult(text="", pending_mcp=pending.model_copy(update={"poll_at": time.time() + 1}))
+        interval = max((task.poll_interval or 1000) / 1000, 0.05)
+        return ToolResult(text="", pending_mcp=pending.model_copy(update={"poll_at": time.time() + interval}))
+
+    try:
+        result = client.call_tool(name, args, poll_until_done=not ctx.durable_mcp, max_wait_s=max_wait_s)
+        if not ctx.durable_mcp or not (result.get("resultType") == "task" or isinstance(result.get("task"), dict)):
+            return _mcp_result_to_tool_result(ctx, result)
+        task = McpTask.from_wire(result)
+    except McpError as exc:
+        return ToolResult(text=f"Error calling MCP tool '{name}': {exc}", is_error=True)
+
+    now = time.time()
+    lifetime = max_wait_s if task.ttl is None else min(max_wait_s, task.ttl / 1000)
+    return ToolResult(
+        text="",
+        pending_mcp=PendingMcpTask(
+            server=server,
+            tool=name,
+            task_id=task.task_id,
+            arguments_digest=digest,
+            ttl_ms=task.ttl,
+            deadline=now + lifetime,
+            poll_at=now + (max((task.poll_interval or 1000) / 1000, 0.05) if task.status == "working" else 0),
+        ),
+    )
+
+
 def _build_eager_mcp_tools(
     client: McpHttpClient,
     remote_tools: list[McpToolInfo],
@@ -175,12 +230,7 @@ def _build_eager_mcp_tools(
 
         def _make_handler(tname: str) -> Any:
             def _handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-                try:
-                    res = client.call_tool(tname, args, max_wait_s=task_max_wait_s)
-                except McpError as e:
-                    # Surface transport/RPC/task failures as actionable tool-execution errors so the model can recover.
-                    return ToolResult(text=f"Error calling MCP tool '{tname}': {e}", is_error=True)
-                return _mcp_result_to_tool_result(ctx, res)
+                return _invoke(ctx, client, tname, args, task_max_wait_s)
 
             return _handle
 
@@ -190,6 +240,7 @@ def _build_eager_mcp_tools(
                 description=description,
                 parameters=entry.input_schema,
                 handler=_make_handler(entry.name),
+                follows_mcp_tasks=True,
                 read_only=bool(entry.annotations and entry.annotations.get("readOnlyHint") is True),
             )
         )
@@ -267,11 +318,7 @@ def _build_deferred_mcp_tools(
         is_read_only = bool(entry.annotations and entry.annotations.get("readOnlyHint") is True)
         raw_args = args.get("arguments")
         call_args: dict[str, Any] = cast(dict[str, Any], raw_args) if isinstance(raw_args, dict) else {}
-        try:
-            res = client.call_tool(name, call_args, max_wait_s=task_max_wait_s)
-        except McpError as e:
-            return ToolResult(text=f"Error calling MCP tool '{name}': {e}", is_error=True, read_only=is_read_only)
-        tool_res = _mcp_result_to_tool_result(ctx, res)
+        tool_res = _invoke(ctx, client, name, call_args, task_max_wait_s)
         tool_res.read_only = is_read_only
         return tool_res
 
@@ -304,6 +351,7 @@ def _build_deferred_mcp_tools(
                 "required": ["name"],
             },
             handler=_handle_call,
+            follows_mcp_tasks=True,
         ),
     ]
 
@@ -323,6 +371,41 @@ def make_deferred_mcp_tools(
     client = McpHttpClient(server_url, timeout=timeout, headers=headers, client_name="strata-agent")
     catalog = client.list_tools()
     return _build_deferred_mcp_tools(client, catalog, task_max_wait_s=task_max_wait_s, name_prefix=name_prefix)
+
+
+def task_poller(
+    server_url: str, *, timeout: float = 60.0, task_max_wait_s: float = 600.0, headers: dict[str, str] | None = None
+) -> Callable[[ToolContext, dict[str, Any]], ToolResult]:
+    """Poll an acknowledged task on this server by its saved identity (tool name, arguments digest, task id).
+
+    The poll does not need the tool to be listed: a repin may have changed the catalog since the task started. The
+    identity and argument checks in `_invoke` still refuse a mismatch."""
+    client = McpHttpClient(server_url, timeout=timeout, headers=headers, client_name="strata-agent")
+
+    def _poll(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        pending = ctx.pending_mcp
+        if pending is None:
+            return unknown_mcp_outcome()
+        return _invoke(ctx, client, pending.tool, args, task_max_wait_s)
+
+    return _poll
+
+
+def discover_mcp_tools(
+    server_url: str,
+    *,
+    timeout: float = 60.0,
+    task_max_wait_s: float = 600.0,
+    name_prefix: str = "",
+    headers: dict[str, str] | None = None,
+) -> tuple[list[ToolSpec], str]:
+    """Every tool of the server as its own schema (no progressive disclosure), with the `catalog_digest` of the same list."""
+    client = McpHttpClient(server_url, timeout=timeout, headers=headers, client_name="strata-agent")
+    catalog = client.list_tools()
+    return (
+        _build_eager_mcp_tools(client, catalog, task_max_wait_s=task_max_wait_s, name_prefix=name_prefix),
+        catalog_digest(catalog),
+    )
 
 
 def discover_mcp_tools_auto(

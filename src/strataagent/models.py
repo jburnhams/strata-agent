@@ -214,6 +214,25 @@ class LearningCandidate(Base):
     )
 
 
+class Gate(Base):
+    """A durable human decision on a pipeline edge."""
+
+    __tablename__ = "gates"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    pipeline_run_id: Mapped[int] = mapped_column(Integer, ForeignKey("pipeline_runs.id"), unique=True)
+    run_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("runs.id", ondelete="SET NULL"))
+    item_id: Mapped[int] = mapped_column(Integer, ForeignKey("vector_items.id"), index=True)
+    candidate_id: Mapped[int] = mapped_column(Integer)
+    bound_digest: Mapped[str] = mapped_column(String(64), ForeignKey("artifacts.sha256"))
+    expires: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    state: Mapped[str] = mapped_column(String(16), default="open")
+    decision: Mapped[str | None] = mapped_column(String(16), default=None)
+    replied_by: Mapped[str | None] = mapped_column(String(32), default=None)
+    resolved: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
 class PrReview(Base):
     """One review of one pull request head (agent-design `spec/review.md`, GitHub as the provider).
 

@@ -13,22 +13,23 @@ Built-in harness safeguards:
 
 import datetime
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, cast
 
 from pydantic import Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, llm
-from strataagent.mcp_client import SNAPSHOT_REFUSAL_PREFIX, McpToolSnapshotChanged
+from strataagent.mcp_client import SNAPSHOT_REFUSAL_PREFIX, McpError, McpToolSnapshotChanged
 from strataagent.models import AgentRun, LearningCandidate, ProblemReport, RunEvent
-from strataagent.tools import ToolContext, ToolGroup, ToolResult
+from strataagent.tools import PendingMcpTask, ToolContext, ToolGroup, ToolResult, unknown_mcp_outcome
 
 RunStatus = Literal[
-    "queued", "running", "waiting_llm", "waiting_human", "done", "failed", "blocked", "budget_exhausted"
+    "queued", "running", "waiting_llm", "waiting_tool", "waiting_human", "done", "failed", "blocked", "budget_exhausted"
 ]
 TERMINAL_STATUSES: frozenset[str] = frozenset({"done", "failed", "blocked", "budget_exhausted"})
 # Run state key holding `{server_key: catalog digest}` pins (see `worker._attach_mcp_tools`).
@@ -72,6 +73,9 @@ class RunSpec(ApiModel):
     # Progressive-disclosure threshold (agent-design `spec/tools.md` §195-222): when an MCP server advertises more than
     # this many tools (or `0` to always defer), expose `SearchMcpTools` + `CallMcpTool` instead of eager schemas.
     mcp_defer_threshold: int = Field(default=8, ge=0)
+    # `eager` attaches every tool of each server as its own schema, whatever the catalog size, for a stage whose binding
+    # names tools directly (a pipeline's `publish`). A worker that rebuilds the run from this spec then gets the same set.
+    mcp_tools: Literal["auto", "eager"] = "auto"
 
 
 class RunDigest(ApiModel):
@@ -203,6 +207,8 @@ def _finish_run(
     unread: list[dict[str, Any]] = list(state.get("unread") or [])
     if unread:
         outcome["unread"] = unread
+    if state.get("unknown_tasks"):
+        outcome["unknown_tasks"] = state["unknown_tasks"]
     digest = compute_run_digest(s, run.id, unread_count=len(unread))
     outcome["digest"] = digest.model_dump(mode="json")
     run.status = status
@@ -477,6 +483,7 @@ def create_run(
     stage_name: str | None = None,
     initial_messages: list[dict[str, Any]] | None = None,
     effective_system_prompt: str | None = None,
+    commit: bool = True,
 ) -> AgentRun:
     """Create a new queued `AgentRun` and emit its `run_started` event."""
     now = datetime.datetime.now(datetime.UTC)
@@ -526,7 +533,8 @@ def create_run(
         s, run, state, "run_started", {"model": spec.model, "priority": spec.priority, "template": spec.template_name}
     )
     run.state_json = json.dumps(state)
-    s.commit()
+    if commit:
+        s.commit()
     return run
 
 
@@ -660,24 +668,59 @@ def _apply_response(
         _finish_run(s, run, state, status="done", outcome={"status": "done", "summary": resp.text})
         return
 
-    ctx = ToolContext(session=s, run_id=run.id, artifact_root=artifact_root)
-    pending_images: list[str] = []
-    pinned_images: list[str] = []
+    _apply_tool_calls(
+        s, run, spec, state, resp.tool_calls, tools, endings_only=endings_only, artifact_root=artifact_root
+    )
+
+
+def _apply_tool_calls(
+    s: Session,
+    run: AgentRun,
+    spec: RunSpec,
+    state: dict[str, Any],
+    calls: list[llm.LlmToolCall],
+    tools: ToolGroup,
+    *,
+    endings_only: bool,
+    artifact_root: Path | None,
+) -> None:
+    continuation: dict[str, Any] = state.pop("mcp_turn", {})
+    pending = PendingMcpTask.model_validate(continuation["task"]) if continuation.get("task") else None
+    ctx = ToolContext(session=s, run_id=run.id, artifact_root=artifact_root, durable_mcp=True)
+    pending_images: list[str] = continuation.get("images", [])
+    pinned_images: list[str] = continuation.get("pinned", [])
     unread: list[dict[str, Any]] = state.setdefault("unread", [])
-    # Keel §5 `terminal_not_exclusive`: an ending tool must be the only call in its turn. Haiku otherwise sends
-    # `submit_svg` and `Complete(done)` together and finishes on a result it has not seen (trial on omarchy, 2026-11-30:
-    # IoU 0.16, reported as done). The other calls run; the ending call is refused and the model ends next turn.
     finish_only = tools.finish_only_names()
-    not_exclusive = len(resp.tool_calls) > 1 and any(tc.name in finish_only for tc in resp.tool_calls)
+    # Preserve the original exclusivity check when resuming a suffix of the tool turn.
+    not_exclusive = continuation.get("not_exclusive", len(calls) > 1 and any(tc.name in finish_only for tc in calls))
     allow_bookkeeping = not bool(state.get("final_turn_bookkeeping_done"))
-    bookkeeping_recorded = False
+    bookkeeping_recorded = bool(continuation.get("bookkeeping"))
     streaks: dict[str, int] = cast(dict[str, int], state.setdefault("tool_error_streaks", {}))
     note_threshold = spec.budgets.consecutive_error_note_threshold
-    triggered_monitors: list[tuple[str, int]] = []
+    triggered_monitors: list[tuple[str, int]] = continuation.get("monitors", [])
 
-    for tc in resp.tool_calls:
-        _emit(s, run, state, "tool_call", {"id": tc.id, "name": tc.name, "arguments": tc.arguments})
-        if not_exclusive and tc.name in finish_only:
+    def park(remaining: list[llm.LlmToolCall], task: dict[str, Any] | None) -> None:
+        state["mcp_turn"] = {
+            "calls": [call.model_dump() for call in remaining],
+            "task": task,
+            "images": pending_images,
+            "pinned": pinned_images,
+            "not_exclusive": not_exclusive,
+            "bookkeeping": bookkeeping_recorded,
+            "monitors": triggered_monitors,
+        }
+        run.status = "waiting_tool"
+
+    for index, tc in enumerate(calls):
+        following = pending is not None and index == 0
+        ctx.pending_mcp = pending if following else None
+        if not following:
+            _emit(s, run, state, "tool_call", {"id": tc.id, "name": tc.name, "arguments": tc.arguments})
+        if following:
+            res = tools.execute(ctx, tc.name, tc.arguments)
+            if res.is_error and res.outcome is None and res.pending_mcp is None and not ctx.mcp_polled:
+                res = unknown_mcp_outcome()
+        elif not_exclusive and tc.name in finish_only:
             res = ToolResult(
                 text=(
                     f"Error (terminal_not_exclusive): {tc.name} must be the only tool call in its turn. The other calls "
@@ -707,11 +750,21 @@ def _apply_response(
                     endings_only=endings_only,
                     allow_final_turn_bookkeeping=allow_bookkeeping,
                 )
+        if res.pending_mcp is not None:
+            task = res.pending_mcp.model_dump()
+            if not following:
+                _emit(s, run, state, "mcp_task_started", {"id": tc.id, "name": tc.name, **task})
+            park(calls[index:], task)
+            return
+        if res.outcome == "unknown" and pending is not None:
+            state.setdefault("unknown_tasks", []).append(
+                {"id": tc.id, "server": pending.server, "tool": pending.tool, "task_id": pending.task_id}
+            )
         if res.is_error:
             streaks[tc.name] = int(streaks.get(tc.name, 0)) + 1
             if note_threshold > 0 and streaks[tc.name] == note_threshold:
                 triggered_monitors.append((tc.name, streaks[tc.name]))
-        else:
+        elif res.outcome is None:
             streaks[tc.name] = 0
         if not res.is_error and tools.is_final_turn_bookkeeping(tc.name):
             bookkeeping_recorded = True
@@ -728,6 +781,7 @@ def _apply_response(
                 "id": tc.id,
                 "name": tc.name,
                 "is_error": res.is_error,
+                **({"outcome": res.outcome} if res.outcome else {}),
                 "input_cancelled": res.input_cancelled,
                 "truncated": res.truncated,
                 "normalisations": res.normalisations,
@@ -743,9 +797,37 @@ def _apply_response(
         state["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": res.text})
         pending_images.extend(res.image_refs)
         pinned_images.extend(res.pinned_image_refs)
+        if following and pending is not None and state.get("interrupted_attempt", {}).get("pending_tasks"):
+            if res.outcome == "unknown":
+                _finish_run(
+                    s,
+                    run,
+                    state,
+                    status="blocked",
+                    reason="expired_task_handle",
+                    outcome={
+                        "error": "expired_task_handle",
+                        "server": pending.server,
+                        "tool": pending.tool,
+                        "task_id": pending.task_id,
+                    },
+                )
+                return
+            state["interrupted_attempt"]["pending_tasks"] = []
+            _patch_dangling_tool_calls(state["messages"])
+            state["messages"].append(
+                {
+                    "role": "user",
+                    "content": "The previous attempt was interrupted. Review the recovered task result and the prior "
+                    "tool results before continuing. Do not reissue the recovered tool call.",
+                }
+            )
         if res.ending_status is not None:
             outcome: dict[str, Any] = dict(res.ending_payload or {"status": res.ending_status})
             _finish_run(s, run, state, status=res.ending_status, outcome=outcome)
+            return
+        if following and index + 1 < len(calls):
+            park(calls[index + 1 :], None)
             return
 
     for tool_name, streak in triggered_monitors:
@@ -836,6 +918,18 @@ def _handle_overflow(
     return False
 
 
+class RunClaimLost(Exception):
+    """Another driver owns this run's next step. The losing driver must not submit, run tools or drive it further."""
+
+
+def _llm_failure_outcome(e: llm.LlmError) -> dict[str, Any]:
+    # An infrastructure failure is the one kind a stage retry policy may follow by default, whichever priority ran it.
+    outcome: dict[str, Any] = {"error": str(e)}
+    if isinstance(e, llm.LlmInfrastructureError):
+        outcome["failure_kind"] = "infra_failure"
+    return outcome
+
+
 def step_run(
     s: Session,
     run_id: int,
@@ -844,7 +938,7 @@ def step_run(
     tools: ToolGroup,
     artifact_root: Path | None = None,
 ) -> AgentRun:
-    """Advance one step of `run_id` and persist state. Parked `waiting_llm` runs poll `strata-models`."""
+    """Advance a run or poll its parked model job or MCP task."""
     run = s.get(AgentRun, run_id)
     if run is None:
         raise KeyError(f"There is no run {run_id}.")
@@ -854,6 +948,44 @@ def step_run(
     spec = RunSpec.model_validate_json(run.spec_json)
     state: dict[str, Any] = json.loads(run.state_json)
     endings_only = bool(state.get("final_turn_steered"))
+
+    # Claim the step before any model call or tool runs. The UPDATE holds the row lock until this step commits, and it
+    # matches the checkpoint it read, so a racing driver either waits and then finds the row changed, or finds it
+    # already claimed. A crash rolls the lock back, so a claim cannot strand the run.
+    if run.status == "queued":
+        claimed = s.scalars(
+            update(AgentRun)
+            .where(AgentRun.id == run.id, AgentRun.status == "queued", AgentRun.state_json == run.state_json)
+            .values(updated=AgentRun.updated)
+            .returning(AgentRun.id)
+        ).first()
+        if claimed is None:
+            s.rollback()
+            raise RunClaimLost(run_id)
+
+    if run.status == "waiting_tool":
+        continuation = state["mcp_turn"]
+        task = continuation["task"]
+        if task and time.time() < min(task["poll_at"], task["deadline"]):
+            return run
+        # Serialize resumption by matching the saved checkpoint. A racing worker must not drive the run at all.
+        # Its suffix may commit (Retrospect does), so the winner's status can read `running` to a loser afterwards.
+        claimed = s.scalars(
+            update(AgentRun)
+            .where(AgentRun.id == run.id, AgentRun.status == "waiting_tool", AgentRun.state_json == run.state_json)
+            .values(updated=AgentRun.updated)
+            .returning(AgentRun.id)
+        ).first()
+        if claimed is None:
+            s.rollback()
+            raise RunClaimLost(run_id)
+        run.status = "running"
+        calls = [llm.LlmToolCall.model_validate(call) for call in continuation["calls"]]
+        _apply_tool_calls(s, run, spec, state, calls, tools, endings_only=endings_only, artifact_root=artifact_root)
+        run.state_json = json.dumps(state)
+        run.updated = datetime.datetime.now(datetime.UTC)
+        s.commit()
+        return run
 
     if run.status == "waiting_llm":
         if run.pending_llm_job_id is None:  # pragma: no cover - invariant
@@ -870,7 +1002,7 @@ def step_run(
             return run
         except llm.LlmError as e:
             run.pending_llm_job_id = None
-            _finish_run(s, run, state, status="failed", outcome={"error": str(e)}, reason=str(e))
+            _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
             run.state_json = json.dumps(state)
             run.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
@@ -937,7 +1069,7 @@ def step_run(
         try:
             job_id = llm_client.submit_async(build_request())
         except llm.LlmError as e:
-            _finish_run(s, run, state, status="failed", outcome={"error": str(e)}, reason=str(e))
+            _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
         else:
             run.pending_llm_job_id = job_id
             run.status = "waiting_llm"
@@ -961,7 +1093,7 @@ def step_run(
             s.commit()
             return run
         except llm.LlmError as e:
-            _finish_run(s, run, state, status="failed", outcome={"error": str(e)}, reason=str(e))
+            _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
             run.state_json = json.dumps(state)
             run.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
@@ -990,7 +1122,7 @@ def drive_run(
     artifact_root: Path | None = None,
     max_steps: int = 100,
 ) -> AgentRun:
-    """Drive `run_id` until it reaches a terminal status or parks (`waiting_llm` / `waiting_human`)."""
+    """Drive `run_id` until it reaches a terminal status or parks for a model, tool, or human."""
     run = step_run(s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
     steps = 1
     while run.status in ("queued", "running") and steps < max_steps:
@@ -999,19 +1131,151 @@ def drive_run(
     return run
 
 
-def fail_run(s: Session, run_id: int, error: str) -> AgentRun:
-    """Mark a non-terminal `AgentRun` as `failed` with `error` recorded in its ledger and outcome."""
+def drive_or_yield(
+    s: Session,
+    run_id: int,
+    *,
+    llm_client: llm.LlmClient,
+    tools: ToolGroup,
+    artifact_root: Path | None = None,
+) -> AgentRun | None:
+    """Drive a run, or return None when another driver holds it, so the caller leaves the run to that driver."""
+    try:
+        return drive_run(s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+    except RunClaimLost:
+        return None
+
+
+def pending_mcp_task(run: AgentRun) -> PendingMcpTask | None:
+    if run.status != "waiting_tool":
+        return None
+    task = json.loads(run.state_json).get("mcp_turn", {}).get("task")
+    return PendingMcpTask.model_validate(task) if task else None
+
+
+def fail_run(
+    s: Session,
+    run_id: int,
+    error: str,
+    *,
+    commit: bool = True,
+    failure_kind: Literal["infra_failure", "lease_lost"] | None = None,
+) -> AgentRun:
+    """Record a setup failure, blocking if a pending task may already have acted."""
     run = s.get(AgentRun, run_id)
     if run is None:
         raise KeyError(f"There is no run {run_id}.")
     if run.status in TERMINAL_STATUSES:
         return run
     state: dict[str, Any] = json.loads(run.state_json)
-    _finish_run(s, run, state, status="failed", outcome={"error": error}, reason=error)
+    continuation = state.pop("mcp_turn", None)
+    status = "failed"
+    outcome: dict[str, Any] = {"error": error}
+    if failure_kind is not None:
+        outcome["failure_kind"] = failure_kind
+    if continuation and continuation["task"]:
+        status = "blocked"
+        state["interrupted_mcp_turn"] = continuation
+        task = PendingMcpTask.model_validate(continuation["task"])
+        call = llm.LlmToolCall.model_validate(continuation["calls"][0])
+        if state.get("interrupted_attempt", {}).get("pending_tasks") and time.time() >= task.deadline:
+            outcome.update(error="expired_task_handle", server=task.server, tool=task.tool, task_id=task.task_id)
+            error = "expired_task_handle"
+        state.setdefault("unknown_tasks", []).append(
+            {"id": call.id, "server": task.server, "tool": task.tool, "task_id": task.task_id}
+        )
+        _emit(
+            s,
+            run,
+            state,
+            "tool_result",
+            {
+                "id": call.id,
+                "name": call.name,
+                "outcome": "unknown",
+                "is_error": False,
+                "text": unknown_mcp_outcome().text,
+            },
+        )
+        state["messages"].append({"role": "tool", "tool_call_id": call.id, "content": unknown_mcp_outcome().text})
+    _finish_run(s, run, state, status=status, outcome=outcome, reason=error)
+    run.state_json = json.dumps(state)
+    run.updated = datetime.datetime.now(datetime.UTC)
+    if commit:
+        s.commit()
+    return run
+
+
+def _has_pending_task(state: dict[str, Any]) -> bool:
+    continuation = cast(dict[str, Any], state.get("mcp_turn") or {})
+    return bool(continuation.get("task"))
+
+
+SetupOutcome = Literal["hold", "wait", "fail", "lease_lost"]
+
+
+def classify_setup_failure(pending: PendingMcpTask | None, error: Exception) -> SetupOutcome:
+    """What a failed tool setup means for a run. One rule for the worker's explicit step and the sweep over parked runs:
+    a refusal for a changed tool list holds the run; a `McpError` before a live handle's deadline waits for the
+    server; any other failure fails the run, as `lease_lost` when a live handle was waiting, so a stage may retry it."""
+    if isinstance(error, McpToolSnapshotChanged):
+        return "hold"
+    if pending and isinstance(error, McpError) and time.time() < pending.deadline:
+        return "wait"
+    return "lease_lost" if pending else "fail"
+
+
+def hold_refused_run(s: Session, run_id: int, error: str) -> AgentRun:
+    """Stop a run refused for a changed MCP tool list. A run parked on an acknowledged task keeps its continuation, so
+    `repin_run` can resume that task instead of reissuing its call. Any other run fails as it always has."""
+    run = s.get(AgentRun, run_id)
+    if run is None:
+        raise KeyError(f"There is no run {run_id}.")
+    if run.status in TERMINAL_STATUSES:
+        return run
+    state: dict[str, Any] = json.loads(run.state_json)
+    if not _has_pending_task(state):
+        return fail_run(s, run_id, error)
+    _finish_run(s, run, state, status="blocked", outcome={"error": error}, reason=error)
     run.state_json = json.dumps(state)
     run.updated = datetime.datetime.now(datetime.UTC)
     s.commit()
     return run
+
+
+def inherit_interrupted_task(s: Session, previous: AgentRun) -> AgentRun:
+    """Create a retry parked on the old handle, in the caller's pipeline transaction."""
+    old = json.loads(previous.state_json)
+    continuation = old["interrupted_mcp_turn"]
+    task = PendingMcpTask.model_validate(continuation["task"])
+    call = llm.LlmToolCall.model_validate(continuation["calls"][0])
+    # The interrupted attempt's unknown result belongs in its trace. The retry has yet to resolve this call.
+    messages = [
+        message
+        for message in old["messages"]
+        if message.get("role") != "tool" or message.get("tool_call_id") != call.id
+    ]
+    retry = create_run(
+        s,
+        RunSpec.model_validate_json(previous.spec_json),
+        pipeline_run_id=previous.pipeline_run_id,
+        stage_name=previous.stage_name,
+        initial_messages=messages,
+        effective_system_prompt=old.get("effective_system_prompt"),
+        commit=False,
+    )
+    state = json.loads(retry.state_json)
+    if MCP_SNAPSHOTS_KEY in old:
+        state[MCP_SNAPSHOTS_KEY] = old[MCP_SNAPSHOTS_KEY]
+    state["unread"] = old.get("unread", [])
+    state["unknown_tasks"] = [item for item in old.get("unknown_tasks", []) if item["id"] != call.id]
+    state["interrupted_attempt"] = {"run_id": previous.id, "pending_tasks": [task.model_dump()]}
+    # Calls queued behind the task never started. Leave them for the model to reconsider after seeing the result.
+    state["mcp_turn"] = {**continuation, "calls": [call.model_dump()], "monitors": [], "bookkeeping": False}
+    _emit(s, retry, state, "mcp_task_inherited", {"id": call.id, "name": call.name, **state["interrupted_attempt"]})
+    retry.status = "waiting_tool"
+    retry.state_json = json.dumps(state)
+    return retry
 
 
 def repin_run(s: Session, run_id: int) -> AgentRun:
@@ -1024,12 +1288,17 @@ def repin_run(s: Session, run_id: int) -> AgentRun:
     if run is None:
         raise KeyError(f"There is no run {run_id}.")
     error = json.loads(run.outcome_json or "{}").get("error")
-    if run.status != "failed" or not str(error or "").startswith(SNAPSHOT_REFUSAL_PREFIX):
+    if run.status not in ("failed", "blocked") or not str(error or "").startswith(SNAPSHOT_REFUSAL_PREFIX):
         raise ValueError(f"Run {run_id} was not refused for a changed MCP tool list, so there is nothing to re-pin.")
     state: dict[str, Any] = json.loads(run.state_json)
+    # A run held with an acknowledged task resumes that task: its saved continuation is still in state, and the
+    # next pass polls the handle rather than issuing the tool call again.
+    resumes = run.status == "blocked"
+    if resumes and not _has_pending_task(state):
+        raise ValueError(f"Run {run_id} has no acknowledged MCP task to resume, so it cannot be re-pinned.")
     state.pop(MCP_SNAPSHOTS_KEY, None)
     _emit(s, run, state, "tool_snapshot_repinned", {"previous_error": error})
-    run.status = "queued"
+    run.status = "waiting_tool" if resumes else "queued"
     run.outcome_json = None
     run.state_json = json.dumps(state)
     run.updated = datetime.datetime.now(datetime.UTC)
@@ -1044,23 +1313,31 @@ def resume_waiting_runs(
     tools_for_run: Callable[[AgentRun], ToolGroup],
     artifact_root: Path | None = None,
 ) -> list[AgentRun]:
-    """Poll every parked `waiting_llm` run and advance those whose `strata-models` batch job finished."""
-    waiting = list(s.scalars(select(AgentRun).where(AgentRun.status == "waiting_llm").order_by(AgentRun.id)).all())
+    """Advance parked model jobs and acknowledged MCP tasks whose next poll is due."""
+    waiting = list(
+        s.scalars(select(AgentRun).where(AgentRun.status.in_(("waiting_llm", "waiting_tool"))).order_by(AgentRun.id))
+    )
     advanced: list[AgentRun] = []
     for run in waiting:
+        pending = pending_mcp_task(run)
+        if pending and time.time() < min(pending.poll_at, pending.deadline):
+            continue
         try:
             tools = tools_for_run(run)
         except McpToolSnapshotChanged as e:
             # Same bare message as a queued run's refusal, so `repin_run` recognises it for both paths.
-            advanced.append(fail_run(s, run.id, str(e)))
+            advanced.append(hold_refused_run(s, run.id, str(e)))
             continue
         except Exception as e:
-            advanced.append(fail_run(s, run.id, f"Tool setup failed: {e}"))
+            outcome = classify_setup_failure(pending, e)
+            if outcome == "wait":
+                continue
+            cause: Literal["lease_lost"] | None = "lease_lost" if outcome == "lease_lost" else None
+            advanced.append(fail_run(s, run.id, f"Tool setup failed: {e}", failure_kind=cause))
             continue
-        updated = step_run(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
-        if updated.status == "running":
-            updated = drive_run(s, updated.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
-        advanced.append(updated)
+        updated = drive_or_yield(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+        if updated is not None:
+            advanced.append(updated)
     return advanced
 
 

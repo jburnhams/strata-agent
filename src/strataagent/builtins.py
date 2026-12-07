@@ -796,9 +796,9 @@ def make_spawn_subagent_tool(
             if tools_for_child is not None
             else ToolGroup([*keel_builtin_tools(), make_complete_tool()])
         )
-        finished = engine.drive_run(
+        finished = engine.drive_or_yield(
             ctx.session, child.id, llm_client=llm_client, tools=child_tools, artifact_root=ctx.artifact_root
-        )
+        ) or ctx.session.get_one(AgentRun, child.id)
         outcome: dict[str, Any] | None = json.loads(finished.outcome_json) if finished.outcome_json else None
         payload = {
             "child_run_id": finished.id,

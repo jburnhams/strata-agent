@@ -6,6 +6,8 @@ A local-first agent platform implementing **Keel Core** on top of [strata-models
 
 The first target workload is **agentic vectorisation of scanned illustrations** ([agentic-vectorisation-research-spec.md](agentic-vectorisation-research-spec.md)).
 
+In the vectorisation comparison gallery, Haiku runs open a review for the exact SVG they produce. Approve it to record the artifact as the pipeline output, or reject it to block the pipeline. Open reviews expire after seven days. API callers can request the same flow with `require_approval: true`.
+
 ## Quick start
 
 ```bash

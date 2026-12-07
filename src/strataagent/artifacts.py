@@ -65,6 +65,7 @@ def store_bytes(
     produced_by_run_id: int | None = None,
     meta: dict[str, Any] | None = None,
     root: Path | None = None,
+    commit: bool = True,
 ) -> ArtifactRef:
     """Persist `data` content-addressed by SHA-256 and return its `ArtifactRef` (idempotent on identical bytes)."""
     digest = hashlib.sha256(data).hexdigest()
@@ -88,7 +89,10 @@ def store_bytes(
         created=datetime.datetime.now(datetime.UTC),
     )
     s.add(row)
-    s.commit()
+    if commit:
+        s.commit()
+    else:
+        s.flush()
     return _to_ref(row)
 
 
@@ -101,6 +105,7 @@ def store_text(
     produced_by_run_id: int | None = None,
     meta: dict[str, Any] | None = None,
     root: Path | None = None,
+    commit: bool = True,
 ) -> ArtifactRef:
     """Store UTF-8 text as an artifact."""
     return store_bytes(
@@ -111,6 +116,7 @@ def store_text(
         produced_by_run_id=produced_by_run_id,
         meta=meta,
         root=root,
+        commit=commit,
     )
 
 

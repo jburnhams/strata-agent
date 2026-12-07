@@ -22,9 +22,9 @@ Dates: the status records were checked at agent-design revision `44fac64` on 202
 | FEAT-ENDING-TOOLS | accepted | implemented | Generation of ending tools from a contract was not checked. |
 | FEAT-FEEDBACK-TOOLS | proposed | implemented | Only the record's note: built from the memory proposal, which is not yet accepted as a whole. |
 | FEAT-FROZEN-CRITERIA | accepted | implemented | No controlled evaluation of the completion check. |
-| FEAT-GATES | accepted | **not started** | `waiting_human` is in the status list and checked by the engine and pipelines, but no code enters it. No gate record exists. |
+| FEAT-GATES | accepted | **prototype** | The vectorisation gallery can approve or reject an SVG-bound pipeline edge. Keel still needs clarification, action and spinoff gates, principal sets, and reply channels. |
 | FEAT-MCP-CLIENT | accepted | **prototype** | Keel-specific stubs remain in strata-agent. Protocol work now lives in strata-python. |
-| FEAT-PIPELINES | accepted | **prototype** | Only linear stage chains. Gates on edges, CEL conditions, settle waits, spinoffs and retry policy were not found. |
+| FEAT-PIPELINES | accepted | **prototype** | Linear stage chains with opt-in retry policy and attempt caps on Python agent stages. General edge gates, CEL conditions, settle waits, spinoffs, template retry defaults, and budget multipliers remain open. |
 | FEAT-RUN-ENGINE | accepted | implemented | — |
 | FEAT-SINKS-CONTINUATIONS | accepted | **not started** | No sink or continuation code. Pipeline stages are wired in Python. |
 | FEAT-SUBAGENTS | accepted | implemented | General: `SpawnSubagent` runs isolated or fork children, which the vectorisation harness also uses. |
@@ -44,13 +44,13 @@ These come from `spec/keel/decisions.md` §14a. Each row is a platform behaviour
 - **On-behalf-of** (2026-10-23) and **Invoker sessions** (2026-10-23): three identities per run, per-call token exchange, stored and revocable delegations, and session delegations for chat users. Needs FEAT-DELEGATION-OBO.
 - **Tier→model map** (2026-10-23): in a `Deployment` resource with provider capabilities. Needs FEAT-DEPLOYMENT-TIERS.
 - **Outputs: sinks and continuations** (2026-10-23) and **Cross-template edges** (2026-10-23): sinks are template-declared deliveries, and continuations are template-declared edges. Needs FEAT-SINKS-CONTINUATIONS.
-- **Late approvals** (2026-10-23), **Policy defaults** (2026-10-23: gate expiry 7 days, delegation cap 24 hours, `stranded` after 1 hour, `waiting_stale` after 3 days) and **Retrying `failed`** (2026-10-23): these describe gate expiry and states that need FEAT-GATES. The `stranded` and `waiting_stale` states have no code.
+- **Late approvals** (2026-10-23), **Policy defaults** (2026-10-23: gate expiry 7 days, delegation cap 24 hours, `stranded` after 1 hour, `waiting_stale` after 3 days) and **Retrying `failed`** (2026-10-23): the vectorisation edge expires after seven days and blocks its pipeline. Late approval policies, delegation caps, `stranded` and `waiting_stale` remain open.
 - **Scope limits** (2026-10-23): pipelines are paths, and expressions are CEL. CEL is not found in the pipeline code, and pipelines have no branches. The record is consistent with the code here, so this is a gap only for CEL.
 - **Draft runs** (2026-10-23): drafts run only on a sandbox deployment, with sinks and actions recorded instead of delivered. Needs deployments and sinks.
-- **Approval inputs** (2026-10-26): an `approve` question binds to a digest of its action and staged paths. No approval gate exists, so this is not built.
+- **Approval inputs** (2026-10-26): an `approve` question binds to a digest of its action and staged paths. The current edge binds the SVG digest. Binding a proposed action and staged paths requires `approve_action`.
 - **Server requests in a hands-off run** (2026-11-09): a responder can be configured per server. The default (cancel at once) now exists through strata-python 0.5.1 and is shown in the run view. **Gap:** no deployment configuration for a responder.
 - **Responder-answered elicitation** (2026-11-11): a responder's answer is a reissued call, allowed only for idempotent or read-only tools. **Checked 2026-12-05: not built.** strata-agent has no responder or elicitation code. The only related check is `readOnlyHint` (`mcp_client.py`), which marks a tool read-only and is not an idempotence rule.
-- **MCP task handles** (2026-11-09): a task handle is followed, and losing track gives `outcome: unknown`, never a failure. **Checked 2026-12-05: not met.** `mcp_client.py` waits on `call_tool(max_wait_s=…)` and reports any `McpError` as a failed tool result. It never produces `outcome: unknown`, so a lost task reads as a failure.
+- **MCP task handles** (2026-11-09): the engine saves acknowledged handles and polls them across worker restarts. A lost or expired handle records `outcome: unknown` in the trace and run report. An explicit agent stage retry inherits its pending handle and follows it before the model runs. An expired or missing handle blocks the stage. Automatic retry applies the same recovery path for classified interruptions. Model-invoked `harness/FollowTask` remains open.
 - **Sub-agent reports** (2026-10-26): a `Task` result is wrapped as `<subagent_report>` with the lowest trust. **Checked 2026-12-05: not built.** A child's result is returned as plain JSON in the tool result (`builtins.py`, `SpawnSubagent`); there is no wrapper and no trust level.
 - **Budget admission points** (2026-11-16): one ledger checked before each model request, tool start (MCP handoffs included, since they are tools) and sub-agent spawn. Built (#30). The turn cap is checked only at the model request, so it does not by itself block a tool or spawn inside an admitted turn. Token and spend limits still apply there and can refuse later tools or spawns.
 - **MCP events as a trigger source** (2026-11-23): needs triggers. Not started.
@@ -69,6 +69,5 @@ These come from `spec/keel/decisions.md` §14a. Each row is a platform behaviour
 
 ## What to do next
 
-1. Re-run the status check against current `main` and update the `data/implementation/` records in agent-design, since they lag the code.
-2. Decide the order of the missing features. Budget ledger and tool snapshots are done. Gates come next, since late approvals and expiry depend on them; they are the largest remaining item and change what a run does with a person, so their design needs a decision first.
-3. Each change follows the two-PR rule in agent-design: the design side and the code side link each other.
+1. Expose registered pipeline definitions and retry controls through the API.
+2. Exercise the shared approval path on the next workload that needs a human decision.

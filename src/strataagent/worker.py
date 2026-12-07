@@ -1,19 +1,20 @@
 """Execution and batch-polling worker connecting queued/parked Keel Core runs to `strata-models`.
 
-`tick()` performs one pass: resumes any `waiting_llm` runs whose `strata-models` batch jobs finished, then drives any
+`tick()` performs one pass: advances parked model jobs and MCP tasks, then drives any
 `queued` runs (high-priority runs complete synchronously; normal/low runs submit to `strata-models` and park)."""
 
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from strataagent import engine, llm, mcp_client, settings
+from strataagent import engine, gates, llm, mcp_client, settings
 from strataagent.builtins import keel_builtin_tools
-from strataagent.models import AgentRun
+from strataagent.models import AgentRun, PipelineRun
 from strataagent.tools import ToolGroup, ToolOverride, make_complete_tool
 from strataagent.vectorise import agent_harness
 
@@ -37,9 +38,14 @@ def _attach_mcp_tools(group: ToolGroup, spec: engine.RunSpec, run: AgentRun) -> 
             while f"{deferred_prefix}SearchMcpTools" in existing or f"{deferred_prefix}CallMcpTool" in existing:
                 deferred_prefix = f"mcp{idx}_{suffix}_"
                 suffix += 1
-        remote_specs, digest = mcp_client.discover_mcp_tools_auto(
-            url, defer_threshold=spec.mcp_defer_threshold, deferred_prefix=deferred_prefix
-        )
+        if spec.mcp_tools == "eager":
+            # Same binding the stage built: every tool as its own schema, whatever the catalog size.
+            remote_specs, digest = mcp_client.discover_mcp_tools(url)
+        else:
+            remote_specs, digest = mcp_client.discover_mcp_tools_auto(
+                url, defer_threshold=spec.mcp_defer_threshold, deferred_prefix=deferred_prefix
+            )
+        group.task_pollers[mcp_client.server_key(url)] = mcp_client.task_poller(url)
         key = mcp_client.server_key(url)
         pinned = pins.get(key)
         if pinned is None:
@@ -98,9 +104,19 @@ def default_client() -> llm.StrataModelsClient:
     return llm.StrataModelsClient(settings.models_url())
 
 
+def _superseded(s: Session, run: AgentRun) -> bool:
+    """Whether a retry has replaced `run` as its pipeline stage's attempt. A superseded run must not be finalised: its
+    output would be recorded as the item's candidate, and its failure would block the replacement."""
+    if run.pipeline_run_id is None:
+        return False
+    pr = s.get(PipelineRun, run.pipeline_run_id)
+    attempts = json.loads(pr.state_json).get("attempts") if pr is not None else None
+    return bool(attempts) and run.id in attempts and attempts[-1] != run.id
+
+
 def _finish(s: Session, run: AgentRun, artifact_root: Path | None) -> engine.RunSummary:
     """Summarise `run`, first recording a finished workload run's result (a vectorisation candidate) when it has one."""
-    if run.status in engine.TERMINAL_STATUSES:
+    if run.status in engine.TERMINAL_STATUSES and not _superseded(s, run):
         agent_harness.finalize_run(s, run, root=artifact_root)
     return engine.summarize_run(run)
 
@@ -133,12 +149,25 @@ def step_one(
         raise KeyError(f"There is no run {run_id}.")
     if row.status in engine.TERMINAL_STATUSES:
         return _finish(s, row, artifact_root)
+    pending = engine.pending_mcp_task(row)
+    if pending and time.time() < min(pending.poll_at, pending.deadline):
+        return engine.summarize_run(row)
     client = llm_client or default_client()
     try:
         tools = _resolve_tools_for_run(tools_for_run, artifact_root, client)(row)
-    except mcp_client.McpError as e:
-        return _finish(s, engine.fail_run(s, run_id, _mcp_failure(e)), artifact_root)
-    updated = engine.drive_run(s, run_id, llm_client=client, tools=tools, artifact_root=artifact_root)
+    except Exception as e:
+        outcome = engine.classify_setup_failure(pending, e)
+        if outcome == "wait":
+            return engine.summarize_run(row)
+        message = _mcp_failure(e) if isinstance(e, mcp_client.McpError) else f"Tool setup failed: {e}"
+        if outcome == "hold":
+            return _finish(s, engine.hold_refused_run(s, run_id, message), artifact_root)
+        cause: Literal["lease_lost"] | None = "lease_lost" if outcome == "lease_lost" else None
+        return _finish(s, engine.fail_run(s, run_id, message, failure_kind=cause), artifact_root)
+    updated = engine.drive_or_yield(s, run_id, llm_client=client, tools=tools, artifact_root=artifact_root)
+    if updated is None:
+        # Another worker holds this run's step; report it as it stands rather than driving it here.
+        return engine.summarize_run(s.get_one(AgentRun, run_id))
     return _finish(s, updated, artifact_root)
 
 
@@ -149,10 +178,25 @@ def tick(
     tools_for_run: Callable[[AgentRun], ToolGroup] | None = None,
     artifact_root: Path | None = None,
 ) -> list[engine.RunSummary]:
-    """One worker pass: resume finished `waiting_llm` batch jobs, then drive all `queued` runs."""
+    """One worker pass: advance parked model jobs and MCP tasks, then drive queued runs."""
     client = llm_client or default_client()
     touched: list[engine.RunSummary] = []
     resolver = _resolve_tools_for_run(tools_for_run, artifact_root, client)
+
+    gates.expire(s)
+    # The engine commits terminal status before workload finalization. Recover the gap after a crash.
+    unfinished = list(
+        s.scalars(
+            select(AgentRun)
+            .join(PipelineRun, PipelineRun.id == AgentRun.pipeline_run_id)
+            .where(
+                PipelineRun.pipeline_name == gates.PIPELINE,
+                PipelineRun.status == "running",
+                AgentRun.status.in_(engine.TERMINAL_STATUSES),
+            )
+        )
+    )
+    touched.extend(_finish(s, row, artifact_root) for row in unfinished if not _superseded(s, row))
 
     resumed = engine.resume_waiting_runs(s, llm_client=client, tools_for_run=resolver, artifact_root=artifact_root)
     touched.extend(_finish(s, r, artifact_root) for r in resumed)
@@ -164,6 +208,7 @@ def tick(
         except mcp_client.McpError as e:
             touched.append(_finish(s, engine.fail_run(s, row.id, _mcp_failure(e)), artifact_root))
             continue
-        updated = engine.drive_run(s, row.id, llm_client=client, tools=tools, artifact_root=artifact_root)
-        touched.append(_finish(s, updated, artifact_root))
+        updated = engine.drive_or_yield(s, row.id, llm_client=client, tools=tools, artifact_root=artifact_root)
+        if updated is not None:
+            touched.append(_finish(s, updated, artifact_root))
     return touched

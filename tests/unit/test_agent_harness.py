@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python.testing import run_cli
 
-from strataagent import cli, engine, llm, worker
+from strataagent import cli, engine, gates, llm, worker
 from strataagent.models import RunEvent
 from strataagent.server.app import create_app
 from strataagent.vectorise import agent_harness, sweep
@@ -59,13 +59,31 @@ def test_parked_batch_run_rebuilds_tools_replays_state_and_records_candidate(db_
     # when the worker rebuilt the session from the ledger; job 703 completes.
     client = ScriptedLlm([], async_responses={701: apply("a1", 1), 702: apply("a2", 2), 703: _complete("z")})
     parked = agent_harness.run_agent_arm(
-        db_session, item.id, arm="arm_h_opus_harness", priority="low", llm_client=client, root=tmp_path
+        db_session,
+        item.id,
+        arm="arm_h_opus_harness",
+        priority="low",
+        llm_client=client,
+        root=tmp_path,
+        require_approval=True,
     )
     assert parked.run.status == "waiting_llm"
     assert parked.candidate is None
 
-    for _ in range(3):
+    for _ in range(2):
         worker.tick(db_session, llm_client=client, artifact_root=tmp_path)
+
+    # Simulate a crash after the engine commits the final turn and before the worker opens the gate.
+    engine.resume_waiting_runs(
+        db_session,
+        llm_client=client,
+        tools_for_run=lambda row: worker.default_tools_for_run(row, tmp_path, llm_client=client),
+        artifact_root=tmp_path,
+    )
+    with Session(db_session.get_bind()) as restarted:
+        assert gates.list_for_item(restarted, item.id) == []
+        recovered = worker.tick(restarted, llm_client=client, artifact_root=tmp_path)
+        assert [r.id for r in recovered] == [parked.run.id]
 
     run = store_run(db_session, parked.run.id)
     assert run.status == "done"
@@ -75,7 +93,12 @@ def test_parked_batch_run_rebuilds_tools_replays_state_and_records_candidate(db_
     assert all(not e.payload["is_error"] for e in results)  # the second apply passed its version check
 
     detail = sweep.get_item_detail(db_session, item.id)
-    assert any(c.backend == "arm_h_opus_harness" for c in detail.candidates)
+    candidate = next(c for c in detail.candidates if c.backend == "arm_h_opus_harness")
+    with Session(db_session.get_bind()) as restarted:
+        (gate,) = gates.list_for_item(restarted, item.id)
+        assert (gate.state, gate.bound_digest, gate.run_id) == ("open", candidate.svg_sha256, run.id)
+        assert worker.step_one(restarted, run.id, artifact_root=tmp_path).status == "done"
+        assert gates.list_for_item(restarted, item.id) == [gate]
 
 
 def store_run(s: Session, run_id: int) -> engine.RunSummary:

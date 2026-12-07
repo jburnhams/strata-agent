@@ -274,7 +274,7 @@ def cmd_vectorise(args: argparse.Namespace) -> int:
         if res.candidate:
             iou = f"{res.candidate.metrics.foreground_iou:.3f}"
         else:
-            iou = "parked" if res.run.status in ("queued", "running", "waiting_llm") else "none"
+            iou = "parked" if res.run.status in ("queued", "running", "waiting_llm", "waiting_tool") else "none"
         print(f"  run #{res.run.id} {res.arm} status={res.run.status} iou={iou} cost=${res.run.cost_usd:.4f}")
         return 0
     if args.vec_cmd == "report":

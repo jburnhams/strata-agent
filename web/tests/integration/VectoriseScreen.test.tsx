@@ -1,6 +1,6 @@
 import { HttpResponse, http } from 'msw'
 import { describe, expect, it } from 'vite-plus/test'
-import { vectorItemsEmpty } from '../../src/mocks/handlers'
+import { vectorGateFixture, vectorItemsEmpty } from '../../src/mocks/handlers'
 import { openApp, screen } from '../utils/render'
 import { mock, server } from '../utils/server'
 
@@ -39,10 +39,24 @@ describe('Vectorise workbench', () => {
     await user.click(screen.getByRole('button', { name: 'Haiku steers harness' }))
     expect(await screen.findByRole('heading', { name: 'Comparison: arm_g_haiku_harness:clean' })).toBeInTheDocument()
     expect(screen.getByText(/arm_g_haiku_harness: run #\d+ done/)).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Approve SVG' }))
+    expect(await screen.findByRole('status', { name: 'Candidate review' })).toHaveTextContent('Approved')
     await user.click(screen.getByRole('button', { name: 'Haiku draws SVG' }))
     expect(await screen.findByText(/arm_c_haiku_direct: run #\d+ done/)).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Reject SVG' }))
+    expect(await screen.findByRole('status', { name: 'Candidate review' })).toHaveTextContent('Rejected')
     await user.click(screen.getByRole('link', { name: 'See each step' }))
     expect(await screen.findByRole('heading', { level: 1, name: /Run #\d+/ })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['expired', 'Review expired'],
+    ['superseded', 'Review superseded'],
+  ] as const)('shows a %s review without reply controls', async (state, label) => {
+    mock.vectorGates[1] = [vectorGateFixture(state)]
+    openApp('/vectorise/1')
+    expect(await screen.findByText(label)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve SVG' })).not.toBeInTheDocument()
   })
 
   it('says when a Haiku run recorded no candidate', async () => {

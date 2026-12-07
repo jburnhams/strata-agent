@@ -4,6 +4,37 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-07
 
+**Address the PR #33 review: one driver per run step, retry paths agree, and the Windows coverage gate**
+Asked for: trigger CodeRabbit on PR #33, address its comments, and merge when CI is green. The Windows leg failed the 95% coverage gate (94.40%) because the POSIX-only tracer adapters cannot run there.
+
+- `src/strataagent/engine.py`: **new** `RunClaimLost`, raised when another driver already holds a run's step. A `queued` step now claims its row before any model call, as a `waiting_tool` step already did, so only one driver submits. A losing driver stops instead of reloading the run as `running` and driving it. `drive_or_yield` returns `None` for that case. Batch and high-priority LLM failures are classified the same way (`_llm_failure_outcome`).
+- `src/strataagent/llm.py`: `submit_async` and `poll_async` raise `LlmInfrastructureError` on `strata-models` outages, so batch-priority stages get the default infrastructure retry.
+- `src/strataagent/pipelines.py`: both retry paths (policy and explicit `retry_interrupted_stage`) go through `_retry_task`, which blocks a second interruption of the same call with `repeated_infra_failure`. The expiry guard no longer needs `inherited`, so an expired handle does not need tool discovery to block. Advance stops when another driver holds the new attempt.
+- `src/strataagent/tools.py`: a local `OSError` while processing a finished MCP task keeps the handle parked (`RESULT_RETRY_DELAY_S`) instead of returning `unknown`.
+- `src/strataagent/worker.py`: `tick` and `_drive_one` use `drive_or_yield`. A superseded attempt of a `vectorise.review` pipeline is neither finalised nor recorded (`_superseded`).
+- `src/strataagent/builtins.py`: a sub-agent drive uses `drive_or_yield`.
+- `src/strataagent/vectorise/sweep.py`: the stored source is adopted before the new one is assigned, so an older overlapping import writes its own source.
+- `src/strataagent/vectorise/backends.py`, `render.py`: the POSIX tracer adapters and `render_svg_with_rsvg` are `pragma: no cover`, because no Windows runner has those binaries. The Linux leg runs them (`tests/unit/test_vectorise.py`, `test_arm_b.py`).
+- `tests/unit/test_run_claims.py`: **new**. A run another session has taken is not submitted; the winner submits once; a finished task keeps its handle after a storage error.
+- `tests/unit/test_pipelines.py`: the retry status is saved before the second call.
+- `docs/implementation-plan.md`: the retry recovery entry says what each outcome does.
+- `web/stories/vectorise.stories.tsx`: the approval story seeds `mock.vectorGates`, so approve and reject change the shown gate.
+
+Decided with Jonathan on the PR: a run refused for a changed tool list while parked on an acknowledged task resumes that task on repin, a worker rebuilds the stage's eager MCP binding, and a setup failure on a live handle is a `lease_lost` interruption that a stage may retry. Also:
+
+- `src/strataagent/engine.py`: `RunSpec.mcp_tools` (`auto` or `eager`, default `auto`, so existing specs are unchanged). `hold_refused_run` keeps a run parked on an acknowledged task `blocked` with its continuation, and fails other runs as before. `repin_run` accepts such a blocked run and sets it back to `waiting_tool` without reissuing the call. `resume_waiting_runs` uses `hold_refused_run` for refusals and passes `lease_lost` for a setup failure while a handle is live.
+- `src/strataagent/mcp_client.py`: `discover_mcp_tools`, the eager discovery with the same catalog digest as the auto path.
+- `src/strataagent/worker.py`: `_attach_mcp_tools` uses eager discovery when the spec asks for it. The drive path holds a snapshot refusal the same way.
+- `tests/unit/test_mcp_client.py`: an eager binding at threshold 0 keeps every tool as a schema.
+- `tests/unit/test_tool_snapshots.py`: a parked task refused for a changed list is held, then resumed by repin with its continuation intact.
+
+- `src/strataagent/engine.py`, `src/strataagent/worker.py`: `classify_setup_failure` is the one rule for a failed tool setup, used by the explicit step and by the sweep over parked runs, so both hold, wait, or fail the same way.
+
+- `src/strataagent/tools.py`, `src/strataagent/mcp_client.py`, `src/strataagent/worker.py`: `ToolGroup.task_pollers` polls an acknowledged task by its saved identity (server, tool, arguments digest, task id). A repin whose new catalog no longer lists the task's tool still reaches the live handle. The identity and argument checks are unchanged. Tests in `tests/unit/test_run_claims.py`.
+
+Note: a pipeline stage that is held this way is `blocked` until someone repins its run and advances the pipeline. The pipeline does not resume on its own.
+
+Checks run: `scripts/check` (ruff, pyright, ty, 213 unit tests, coverage 95.30% on Linux); `uv run pytest tests/integration` (12 passed). Web: `npm install` fails with `ERESOLVE` on the existing dependency tree, so `lint`, `typecheck` and the story were not run locally; CI runs them.
 **Let a slow model finish a review: a longer call timeout, and `.` lists the root**
 The first review on a hosted NIM model made 38 good tool calls, then one model call passed the 300 s client timeout (strata-models answered 504) and the whole review failed. The same run lost a call listing `.`.
 - `src/strataagent/settings.py`: `review_llm_timeout` (seconds, default 1800; `STRATA_AGENT_REVIEW_LLM_TIMEOUT`).
@@ -32,6 +63,15 @@ Asked for: adopt the best prompt from the blind back-test (`docs/review-eval.md`
 
 ## 2026-12-06
 
+**Merge main into the gate branch (#33): two Alembic heads become one**
+Asked for: resolve the conflicts on PR #33 with main, which moved with the PR review pipeline (#34), and merge once green.
+
+- `src/strataagent/migrations/20261206_a7b2c9d1e0f3_merge_pr_reviews_and_gates.py`: **new**. An empty merge revision joining `f13ce541d5c5` (PR reviews) and `4d3d73c7e77a` (pipeline approval gates). Both branches had added a table from the same parent, so Alembic saw two heads and the unit suite failed at setup. The merge changes no schema.
+- `src/strataagent/models.py`: both models kept (`Gate` and `PrReview`).
+- `pyproject.toml`, `AGENTS.md`: strata-python pin taken from main (`>=0.5.5`), which the review pipeline needs.
+- `uv.lock`: regenerated with `uv lock`, not merged by hand.
+- `docs/progress.md`: both dated sections kept, the newer review section first. `docs/agent-design-gaps.md`: main's audit kept.
+
 **Review GitHub pull requests with the agent-design review pipeline**
 Asked for: use strata-agent to review every GitHub PR automatically, as agent-design specifies but for GitHub; check out the exact hash so the reviewer can read other files and run a build; post from the first version; decide formats and tools by back-testing on merged PRs that already have reviews (the back-test is not done: see `docs/review.md`).
 
@@ -52,6 +92,36 @@ Asked for: use strata-agent to review every GitHub PR automatically, as agent-de
 - Not run: `npm run api-types`, `lint`, `typecheck` and the web tests (this machine has Node 22, the repository needs 26). Two tests, `test_potrace_fallback_on_posix` and `test_posix_external_tools_potrace_and_rsvg`, fail here with and without this change because potrace is not installed.
 
 ## 2026-12-05
+
+**Bound automatic pipeline retries**
+Asked to continue from explicit pipeline task recovery.
+
+- `pipelines.py` adds an opt-in retry policy, persists each stage's attempt IDs and policy, and blocks a third attempt after a repeated interruption at the same tool and arguments.
+- `engine.py` and `llm.py` record synchronous model-service unavailability and accept an explicit infrastructure or lease-loss classification for interrupted attempts.
+- `test_pipelines.py` covers attempt limits, genuine failure opt-in, automatic MCP handle recovery, repeated interruption, and service unavailability. The implementation plan and gap audit record the remaining API work.
+
+**Follow an inherited MCP task before retrying a pipeline stage**
+Asked to carry unresolved task handles into an interrupted stage retry.
+
+- `engine.py` records the interrupted checkpoint and carries the acknowledged handle into the new attempt. The model sees the original result before continuing.
+- `pipelines.py` adds explicit stage retry. Expired or missing handles block with `expired_task_handle`. The retry and pipeline checkpoint commit together.
+- `test_pipelines.py` exercises live, expired, missing, and unreachable handles against a loopback MCP endpoint. The implementation plan and gap audit describe the remaining retry policy.
+
+**Resume acknowledged MCP tasks across worker restarts**
+Asked to retain remote task handles and report lost outcomes.
+
+- `mcp_client.py`, `tools.py`, `engine.py`, and `worker.py` park tool turns on a saved task handle and advance the same turn after polling it. The trace and run report record unknown outcomes independently of tool errors.
+- `artifacts.py` keeps resumed tool artifacts in the transaction that records their result. `pipelines.py` and `cli.py` recognise a run parked on a tool.
+- `RunDetailScreen.tsx` displays the unknown outcome. Python and web tests exercise resumption, expiry, a missing handle, and a confirmed failure. The implementation plan and gap audit record the remaining pipeline retry work.
+
+**Durable vectorisation candidate approval**
+Asked for a first human gate in the vectorisation gallery using the latest strata-python release.
+
+- `gates.py` (**new**), `models.py`, and the approval migration (**new**) persist owner replies, a seven-day expiry, and the exact SVG digest. Approval and pipeline advance commit together.
+- `vectorise/agent_harness.py`, `vectorise/sweep.py`, and `worker.py` open, supersede, expire, and recover reviews across regular and parked runs.
+- `server/app.py`, `web/openapi.json`, and `web/src/api.generated.ts` expose the gate list and reply path. `VectoriseDetailScreen.tsx` adds review controls beside the comparison.
+- `test_gates.py` (**new**), `test_agent_harness.py`, `test_server_api.py`, web handlers, the approval story and its two visual baselines, and `VectoriseScreen.test.tsx` cover persistence, expiry and old digests, concurrent replies, recovery, and the gallery.
+- `pyproject.toml`, `uv.lock`, and `AGENTS.md` update strata-python to 0.5.3. The README, implementation plan, progress log and gap audit describe the shipped slice.
 
 **Audit of the "not checked" rows in the gap list**
 Asked for: check the rows the gap list marked as not checked, against code at `main` (c439c54).

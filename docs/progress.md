@@ -7,6 +7,10 @@
 - Found while testing against github.com: a fetch with `GIT_CONFIG_GLOBAL` set to the null device fails (`could not read Username`) because it drops the proxy and credential setup git needs; the checkout keeps the caller's git config (strata-python `gitrepo`).
 - GitHub's `line` is null for a comment on a merged PR, so repeat detection falls back to `original_line`.
 - Open: the back-test (golden set from merged PRs: 201 of the first 400 merged PRs across strata-agent, strata-python, strata-models and strata-react have inline review comments), the second-model validator, a sandbox for `RunCheck`.
+## 2026-12-05: Vectorisation approval edge
+
+- The gallery opens a review after a successful candidate run. The reply binds to the SVG digest, advances the pipeline once on approval, and blocks it on rejection, expiry, or replacement. The existing single-owner app access supplies the reply principal.
+- The worker can recover a terminal run whose candidate review was interrupted before commit.
 
 ## 2026-12-04: Shared budget ledger
 
