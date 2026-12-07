@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-07
 
+**Review a PR as it stood at a named commit, and skip PRs that are too large (`claude/review-at-hash`)**
+Jonathan: reviews should run from the specific hash being reviewed, not the head, with the merge-base diff; and for now reject large PRs. The pipeline already pinned one head and diffed from the merge-base (agent-design `spec/review.md` §2), but a merged PR could only be reviewed at its current head, which holds the fixes the reviewers asked for, so the back-test read fixed code (the three Gemini Flash runs on #266, #260 and #33 did).
+- `src/strataagent/review/dispatcher.py` (`review_pr(at_sha=)`, `_claim(head_sha=)`), `src/strataagent/review/pipeline.py` (context and post stages): the review keys on, checks out and diffs the named commit; the PR's later comments are not shown to it; it is never posted; `src/strataagent/cli.py`: **new** `review run owner/name#N --at SHA` (needs `--dry-run`); test in `tests/unit/test_review_dispatcher.py`.
+- `src/strataagent/review/dispatcher.py` (`skip_reason`): a PR over 1,500 changed lines or 40 files is skipped with the reason, because a large diff ran the reviewer out of its input-token budget (the omarchy session's change, taken from `claude/review-size-limit`; the limits are a first guess).
+
 **Redraw task: build a clean SVG step by step, with a second model judging each step**
 Asked for: start the implementation of the still-redraw proposal below, as a new kind of task on the Keel harness. The agent builds named shapes with vision tools; a second model (agent-design §4h) decides, pairwise and in both orders, whether each step is closer to the reference. Numbers are hints only.
 

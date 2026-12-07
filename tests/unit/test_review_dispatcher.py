@@ -144,6 +144,14 @@ def test_recent_summarises_rows(
     assert summary.pipeline_run_id is not None
 
 
+def test_a_large_pr_is_skipped_and_a_small_one_is_not(remote: Remote) -> None:
+    assert dispatcher.skip_reason(pr(remote, additions=1000, deletions=400)) is None
+    big = dispatcher.skip_reason(pr(remote, additions=1200, deletions=400))
+    assert big is not None
+    assert big.startswith("too large to review")
+    assert dispatcher.skip_reason(pr(remote, changed_files=dispatcher.MAX_REVIEW_FILES + 1)) is not None
+
+
 def test_a_closed_pr_is_reviewable_only_when_asked_for_history(remote: Remote) -> None:
     closed = pr(remote, state="closed")
     assert dispatcher.skip_reason(closed) == "the PR is closed"
@@ -169,3 +177,28 @@ def test_a_head_that_moved_before_context_is_recorded_as_stale_not_failed(db_ses
     )
     dispatcher._record(db_session, row, run)
     assert row.status == "stale"
+
+
+def test_a_named_earlier_head_is_reviewed_as_it_stood_and_never_posted(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    # the PR's head has since moved (here: to a commit that is not in the repository): the review is of the commit named
+    moved = {"head": {"sha": "b" * 40, "ref": "x", "repo": {"full_name": REPO}}}
+    http_server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote, 7, **moved))
+    http_server.route("GET", f"/repos/{REPO}/pulls/7/comments", [{"path": "x", "body": "found later"}])
+    rt = runtime(http_server, remote, tmp_path)
+    with pytest.raises(ValueError, match="--dry-run"):
+        dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(), at_sha=remote.head)
+    row = dispatcher.review_pr(
+        db_session,
+        rt,
+        REPO,
+        7,
+        llm_client=FakeLlm(read_then_complete([FINDING])),
+        allow_closed=True,
+        at_sha=remote.head,
+    )
+    assert row is not None
+    assert (row.head_sha, row.status) == (remote.head, "done")  # keyed by the named commit, not the PR's current head
+    assert row.findings_total == 1
+    assert dispatcher.find(db_session, REPO, 7, "b" * 40) is None

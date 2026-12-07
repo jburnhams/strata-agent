@@ -168,6 +168,7 @@ def cmd_review(a: argparse.Namespace) -> int:
                     review_bots=a.bots,
                     force=a.force,
                     allow_closed=a.dry_run,  # history is only ever reviewed without posting
+                    at_sha=a.at or "",
                 )
                 rows = [row] if row is not None else []
             else:
@@ -445,6 +446,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         if name == "run":
             sp.add_argument("ref", help="owner/name#123 or the pull request URL")
             sp.add_argument("--force", action="store_true", help="review again even if this head was reviewed")
+            sp.add_argument(
+                "--at",
+                metavar="SHA",
+                help="review the PR as it stood at this commit (an earlier head: the back-test); needs --dry-run, "
+                "hides the comments written since",
+            )
         else:
             sp.add_argument(
                 "--repo", action="append", help="owner/name (repeatable; default: the review_repos setting)"

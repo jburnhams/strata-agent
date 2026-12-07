@@ -49,6 +49,11 @@ def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
+# Larger PRs are skipped for now (Jonathan, 2026-12-07): a large diff ends the review's token budget (see docs/review.md).
+MAX_REVIEW_LINES = 1500
+MAX_REVIEW_FILES = 40
+
+
 def skip_reason(pr: PullRequest, *, review_bots: bool = False, allow_closed: bool = False) -> str | None:
     """Why a PR head is not reviewed, or None. Drafts are work in progress; bot authors (dependency bumps) are noise unless
     asked for; forks are code from outside the repository, and a review runs checks on it."""
@@ -60,6 +65,9 @@ def skip_reason(pr: PullRequest, *, review_bots: bool = False, allow_closed: boo
         return "authored by a bot"
     if pr.is_fork:
         return "from a fork"
+    lines = pr.additions + pr.deletions
+    if lines > MAX_REVIEW_LINES or pr.changed_files > MAX_REVIEW_FILES:
+        return f"too large to review: {lines} changed lines in {pr.changed_files} files (limits {MAX_REVIEW_LINES} and {MAX_REVIEW_FILES})"
     return None
 
 
@@ -69,11 +77,18 @@ def find(s: Session, repo: str, number: int, head_sha: str) -> PrReview | None:
     )
 
 
-def _claim(s: Session, pr: PullRequest, status: str, detail: str = "") -> PrReview | None:
-    """Insert the row that says this head is taken; None when another process already has it."""
+def _claim(s: Session, pr: PullRequest, status: str, detail: str = "", head_sha: str = "") -> PrReview | None:
+    """Insert the row that says this head is taken (`head_sha` names a commit other than the PR's current head: the back-test);
+    None when another process already has it."""
     now = _now()
     row = PrReview(
-        repo=pr.repo, number=pr.number, head_sha=pr.head_sha, status=status, created=now, updated=now, detail=detail
+        repo=pr.repo,
+        number=pr.number,
+        head_sha=head_sha or pr.head_sha,
+        status=status,
+        created=now,
+        updated=now,
+        detail=detail,
     )
     s.add(row)
     try:
@@ -106,12 +121,18 @@ def review_pr(
     review_bots: bool = False,
     force: bool = False,
     allow_closed: bool = False,
+    at_sha: str = "",
 ) -> PrReview | None:
-    """Review the PR's current head once. Returns its row (new, or the existing one when the head was already taken).
+    """Review the PR's current head once, or the commit `at_sha` names (a head the PR had earlier: the back-test reviews the code
+    its reviewers saw, not the fixed code now at the head; the diff is still merge-base..that commit, and nothing is ever posted). Returns its row (new, or the existing one when the head was already taken).
     `force` takes the head again: the old row is kept as `replaced` so the history of attempts is not lost.
     `allow_closed` reviews a merged or closed PR at its recorded head: the back-test on history (never with posting)."""
     pr = rt.gh.pull(repo, number)
-    existing = find(s, repo, number, pr.head_sha)
+    pinned = at_sha != "" and at_sha != pr.head_sha
+    if pinned and not allow_closed:
+        raise ValueError("--at reviews history: run it with --dry-run")
+    head = at_sha if pinned else pr.head_sha
+    existing = find(s, repo, number, head)
     if existing is not None and not force:
         return existing
     if existing is not None:
@@ -121,16 +142,16 @@ def review_pr(
         s.commit()
     why = skip_reason(pr, review_bots=review_bots, allow_closed=allow_closed)
     if why is not None:
-        return _claim(s, pr, "skipped", why) or find(s, repo, number, pr.head_sha)
-    row = _claim(s, pr, "running")
+        return _claim(s, pr, "skipped", why, head) or find(s, repo, number, head)
+    row = _claim(s, pr, "running", "", head)
     if row is None:
-        return find(s, repo, number, pr.head_sha)
-    workdir = workdir_for(rt, repo, number, pr.head_sha, row.id)
+        return find(s, repo, number, head)
+    workdir = workdir_for(rt, repo, number, head, row.id)
     try:
         run = pipelines.start_pipeline(
             s,
             build_pipeline(rt),
-            {"repo": repo, "number": number, "head_sha": pr.head_sha, "attempt": row.id},
+            {"repo": repo, "number": number, "head_sha": head, "attempt": row.id, "pinned": pinned},
             llm_client=llm_client,
         )
         _record(s, row, run)
