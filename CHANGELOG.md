@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-07
+
+**Example systemd units for the GitHub reviewer, and deploy notes**
+Asked: get the current best version deployed and running against GitHub. `review poll` is one pass, so a timer repeats it.
+- `deploy/strata-agent-review.service`, `deploy/strata-agent-review.timer` **new**: a one-shot unit and a five-minute timer, with the token and settings in an environment file outside the repo.
+- `docs/review.md`: a "Deploying" section (token, settings, dry run first, what the first pass does, how the owner's own timer differs).
+
 ## 2026-12-06
 
 **Review GitHub pull requests with the agent-design review pipeline**
