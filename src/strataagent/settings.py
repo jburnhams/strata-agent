@@ -15,12 +15,35 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text)."""
 
+import math
 from typing import Literal, cast
 
 from strata_python.settings import ListSetting, Setting, Settings, boolean, non_empty
 
 Priority = Literal["high", "normal", "low"]
 PRIORITIES: tuple[Priority, ...] = ("high", "normal", "low")
+
+
+def _seconds(value: str, *, allow_zero: bool) -> str:
+    """Normaliser for a number of seconds: finite, and positive (or zero where zero means "off"). A text that only fails at the
+    `float()` in the getter would save and then break every later poll."""
+    text = non_empty(value)
+    try:
+        seconds = float(text)
+    except ValueError:
+        raise ValueError(f"seconds must be a number, not {text!r}") from None
+    if not math.isfinite(seconds) or seconds < 0 or (seconds == 0 and not allow_zero):
+        raise ValueError(f"seconds must be {'zero or more' if allow_zero else 'more than zero'}, not {text!r}")
+    return text
+
+
+def _settle_seconds(value: str) -> str:
+    return _seconds(value, allow_zero=True)  # 0 turns the wait off
+
+
+def _timeout_seconds(value: str) -> str:
+    return _seconds(value, allow_zero=False)
+
 
 SETTINGS = Settings(
     "strata-agent",
@@ -30,8 +53,8 @@ SETTINGS = Settings(
         Setting("default_priority", default="normal", choices=list(PRIORITIES)),
         ListSetting("review_repos", sep=","),
         Setting("review_model", default="claude-haiku-5-5-api", normalise=non_empty),
-        Setting("review_llm_timeout", default="1800", normalise=non_empty),
-        Setting("review_settle", default="120", normalise=non_empty),
+        Setting("review_llm_timeout", default="1800", normalise=_timeout_seconds),
+        Setting("review_settle", default="120", normalise=_settle_seconds),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
     ],

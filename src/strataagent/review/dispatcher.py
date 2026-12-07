@@ -114,11 +114,14 @@ def review_pr(
     review_bots: bool = False,
     force: bool = False,
     allow_closed: bool = False,
+    settle: float = 0,
 ) -> PrReview | None:
     """Review the PR's current head once. Returns its row (new, or the existing one when the head was already taken).
     `force` takes the head again: the old row is kept as `replaced` so the history of attempts is not lost.
     `allow_closed` reviews a merged or closed PR at its recorded head: the back-test on history (never with posting)."""
     pr = rt.gh.pull(repo, number)
+    if settle and _age(pr.updated_at) < settle:
+        return None  # pushed to since it was listed: the settle check is on the head about to be reviewed, not the listed one
     existing = find(s, repo, number, pr.head_sha)
     if existing is not None and not force:
         return existing
@@ -206,12 +209,19 @@ def poll(
             if len(done) >= max_reviews:
                 return done
             if settle and _age(pr.updated_at) < settle:
-                continue  # still moving: the next pass takes it
+                continue  # still moving: the next pass takes it (`review_pr` checks again on the head it fetches)
             existing = find(s, repo, pr.number, pr.head_sha)
             if existing is not None and not _interrupted(existing):
                 continue
             row = review_pr(
-                s, rt, repo, pr.number, llm_client=llm_client, review_bots=review_bots, force=existing is not None
+                s,
+                rt,
+                repo,
+                pr.number,
+                llm_client=llm_client,
+                review_bots=review_bots,
+                force=existing is not None,
+                settle=settle,
             )
             if row is not None:
                 done.append(row)
