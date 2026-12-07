@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-07
 
+**Proposal: redraw a colour still as a clean SVG**
+Asked for: a way to use the vectorisation agent for a colour video still (patterned ground, blank sheet, lettering, four small pictures) and to find which tools strata-agent needs for it. A design note only; no code changed.
+
+- `docs/still-redraw.md`: **new**. The task, what the vectorise harness covers and does not (it is ink-only), the loop with a second-model judge, six tools in build order, how to calibrate the judge, and the open decisions. The still itself is private and stays out of the repo.
+
 **Address the PR #33 review: one driver per run step, retry paths agree, and the Windows coverage gate**
 Asked for: trigger CodeRabbit on PR #33, address its comments, and merge when CI is green. The Windows leg failed the 95% coverage gate (94.40%) because the POSIX-only tracer adapters cannot run there.
 
