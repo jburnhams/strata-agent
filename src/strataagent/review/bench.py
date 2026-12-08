@@ -15,11 +15,12 @@ import os
 from pathlib import Path
 from typing import Any, cast
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python.github import GitHub, PullRequest, Review, ReviewComment
 
 from strataagent import llm
-from strataagent.models import PipelineRun
+from strataagent.models import AgentRun, PipelineRun
 from strataagent.review import dispatcher
 from strataagent.review.config import ReviewConfig
 from strataagent.review.findings import Finding, parse_findings
@@ -84,6 +85,19 @@ def finding_message(f: Finding) -> str:
     return f"{text} Suggested fix: {f.suggestion}" if f.suggestion else text
 
 
+def model_usage(s: Session, pipeline_run_id: int) -> dict[str, Any]:
+    """What the review's agent runs spent, in AGENT_CONTRACT.md's usage fields, so a score comes with its price."""
+    runs = s.scalars(select(AgentRun).where(AgentRun.pipeline_run_id == pipeline_run_id)).all()
+    tokens_in, tokens_out = sum(r.tokens_in for r in runs), sum(r.tokens_out for r in runs)
+    return {
+        "prompt_tokens": tokens_in,
+        "completion_tokens": tokens_out,
+        "total_tokens": tokens_in + tokens_out,
+        "cached_tokens": sum(r.cache_read for r in runs),
+        "cost_usd": round(sum(r.cost_usd for r in runs), 6),
+    }
+
+
 def run_bench_task(
     s: Session,
     *,
@@ -120,11 +134,12 @@ def run_bench_task(
         if run is None:
             raise RuntimeError(f"pipeline run {row.pipeline_run_id} of {nwo}#{number} is missing")
         posted, held = bench_findings(run)
-        usage = {"held": len(held)}
+        usage = {"held": len(held), **model_usage(s, run.id)}
     agent = env.get("RB_AGENT", "strata-agent")
     return {
         "pr": {"repo": str(pr_json["repo"]), "pr_number": number, "base": str(pr_json["base"]), "head": head},
         "agent": agent,
+        "model": model,  # not in the contract (its readers ignore it); `bench-import` records it
         "findings": [
             {
                 "file": f.path,

@@ -241,6 +241,365 @@
     "title": "BackendInfo",
     "type": "object"
    },
+   "BenchFinding": {
+    "description": "One finding the reviewer raised, with the judge's verdict on it.",
+    "properties": {
+     "category": {
+      "default": "",
+      "title": "Category",
+      "type": "string"
+     },
+     "end_line": {
+      "title": "End Line",
+      "type": "integer"
+     },
+     "file": {
+      "title": "File",
+      "type": "string"
+     },
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "severity": {
+      "default": "",
+      "title": "Severity",
+      "type": "string"
+     },
+     "start_line": {
+      "title": "Start Line",
+      "type": "integer"
+     },
+     "status": {
+      "enum": [
+       "matched_tp",
+       "matched_fp",
+       "novel_tp",
+       "novel_fp"
+      ],
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "file",
+     "start_line",
+     "end_line",
+     "message",
+     "status",
+     "severity",
+     "category"
+    ],
+    "title": "BenchFinding",
+    "type": "object"
+   },
+   "BenchGolden": {
+    "description": "One of the benchmark's known true findings, and whether the reviewer covered it.",
+    "properties": {
+     "category": {
+      "title": "Category",
+      "type": "string"
+     },
+     "end_line": {
+      "title": "End Line",
+      "type": "integer"
+     },
+     "file": {
+      "title": "File",
+      "type": "string"
+     },
+     "found": {
+      "title": "Found",
+      "type": "boolean"
+     },
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "severity": {
+      "title": "Severity",
+      "type": "string"
+     },
+     "start_line": {
+      "title": "Start Line",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "file",
+     "start_line",
+     "end_line",
+     "message",
+     "severity",
+     "category",
+     "found"
+    ],
+    "title": "BenchGolden",
+    "type": "object"
+   },
+   "BenchGroup": {
+    "description": "The scores for one severity or one category.",
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "scores": {
+      "$ref": "#/components/schemas/BenchScores"
+     }
+    },
+    "required": [
+     "name",
+     "scores"
+    ],
+    "title": "BenchGroup",
+    "type": "object"
+   },
+   "BenchPrResult": {
+    "properties": {
+     "findings": {
+      "items": {
+       "$ref": "#/components/schemas/BenchFinding"
+      },
+      "title": "Findings",
+      "type": "array"
+     },
+     "golden": {
+      "items": {
+       "$ref": "#/components/schemas/BenchGolden"
+      },
+      "title": "Golden",
+      "type": "array"
+     },
+     "pr_key": {
+      "title": "Pr Key",
+      "type": "string"
+     },
+     "scores": {
+      "$ref": "#/components/schemas/BenchScores"
+     }
+    },
+    "required": [
+     "pr_key",
+     "scores",
+     "findings",
+     "golden"
+    ],
+    "title": "BenchPrResult",
+    "type": "object"
+   },
+   "BenchRunDetail": {
+    "properties": {
+     "by_category": {
+      "items": {
+       "$ref": "#/components/schemas/BenchGroup"
+      },
+      "title": "By Category",
+      "type": "array"
+     },
+     "by_severity": {
+      "items": {
+       "$ref": "#/components/schemas/BenchGroup"
+      },
+      "title": "By Severity",
+      "type": "array"
+     },
+     "prs": {
+      "items": {
+       "$ref": "#/components/schemas/BenchPrResult"
+      },
+      "title": "Prs",
+      "type": "array"
+     },
+     "run": {
+      "$ref": "#/components/schemas/BenchRunSummary"
+     }
+    },
+    "required": [
+     "run",
+     "by_severity",
+     "by_category",
+     "prs"
+    ],
+    "title": "BenchRunDetail",
+    "type": "object"
+   },
+   "BenchRunSummary": {
+    "properties": {
+     "agent": {
+      "title": "Agent",
+      "type": "string"
+     },
+     "golden_hash": {
+      "title": "Golden Hash",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "judge_cost_usd": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Judge Cost Usd"
+     },
+     "judge_model": {
+      "title": "Judge Model",
+      "type": "string"
+     },
+     "judged": {
+      "format": "date-time",
+      "title": "Judged",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "note": {
+      "title": "Note",
+      "type": "string"
+     },
+     "pr_count": {
+      "title": "Pr Count",
+      "type": "integer"
+     },
+     "prs_hash": {
+      "title": "Prs Hash",
+      "type": "string"
+     },
+     "reviewer_cost_usd": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reviewer Cost Usd"
+     },
+     "reviewer_model": {
+      "title": "Reviewer Model",
+      "type": "string"
+     },
+     "scores": {
+      "$ref": "#/components/schemas/BenchScores"
+     },
+     "time_ms": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Time Ms"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "agent",
+     "reviewer_model",
+     "judge_model",
+     "pr_count",
+     "scores",
+     "reviewer_cost_usd",
+     "judge_cost_usd",
+     "time_ms",
+     "note",
+     "golden_hash",
+     "prs_hash",
+     "judged"
+    ],
+    "title": "BenchRunSummary",
+    "type": "object"
+   },
+   "BenchScores": {
+    "description": "ReviewBench's headline numbers; a ratio is null when upstream had nothing to divide by.",
+    "properties": {
+     "augmented_precision": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Augmented Precision"
+     },
+     "augmented_recall": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Augmented Recall"
+     },
+     "candidate_count": {
+      "title": "Candidate Count",
+      "type": "integer"
+     },
+     "golden_tp_count": {
+      "title": "Golden Tp Count",
+      "type": "integer"
+     },
+     "grounded_precision": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Grounded Precision"
+     },
+     "grounded_recall": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Grounded Recall"
+     },
+     "matched_tp_count": {
+      "title": "Matched Tp Count",
+      "type": "integer"
+     },
+     "novel_tp_count": {
+      "title": "Novel Tp Count",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "grounded_precision",
+     "grounded_recall",
+     "augmented_precision",
+     "augmented_recall",
+     "candidate_count",
+     "golden_tp_count",
+     "matched_tp_count",
+     "novel_tp_count"
+    ],
+    "title": "BenchScores",
+    "type": "object"
+   },
    "EventRecord": {
     "description": "One recorded `RunEvent`.",
     "properties": {
@@ -2069,6 +2428,67 @@
      }
     },
     "summary": "Get Artifact Raw"
+   }
+  },
+  "/api/bench/runs": {
+   "get": {
+    "operationId": "get_bench_runs_api_bench_runs_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/BenchRunSummary"
+         },
+         "title": "Response Get Bench Runs Api Bench Runs Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Bench Runs"
+   }
+  },
+  "/api/bench/runs/{run_id}": {
+   "get": {
+    "operationId": "get_bench_run_api_bench_runs__run_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "title": "Run Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BenchRunDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Bench Run"
    }
   },
   "/api/gates/{gate_id}/replies": {

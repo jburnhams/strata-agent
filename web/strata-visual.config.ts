@@ -33,6 +33,8 @@ export default defineVisualConfig({
       { name: 'run-detail', path: '/runs/2' },
       { name: 'vectorise', path: '/vectorise' },
       { name: 'vectorise-detail', path: '/vectorise/1' },
+      { name: 'bench', path: '/bench' },
+      { name: 'bench-detail', path: '/bench/1' },
       { name: 'problems', path: '/problems' },
       { name: 'learnings', path: '/learnings' },
       { name: 'templates', path: '/templates' },

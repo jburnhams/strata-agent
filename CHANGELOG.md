@@ -4,6 +4,17 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-08
 
+**Keep ReviewBench scores in the database, with a Benchmark page**
+Asked by Jonathan, after the first ReviewBench run: store the results in our database and have a page to see them. Branch `claude/reviewbench-results-page`, on top of `review bench`.
+- `src/strataagent/models.py`, `src/strataagent/migrations/20261208_dbd241a4bf34_benchmark_result_tables.py` (**new**): `bench_runs` and `bench_prs`.
+- `src/strataagent/review/bench_results.py`: **new**. Imports a judged run folder, copying upstream's scores; marks known true findings found or missed from upstream's `covered_golden_indices`.
+- `src/strataagent/cli.py`: **new** `review bench-import`.
+- Review fixes: `bench_results.py` refuses a `--golden` folder whose hash differs from the run's `golden_hash` (upstream's definition, pinned 83b03d3), a scored PR with no details entry, and counts a PR with no findings file as unknown cost and time; `BenchDetailScreen.tsx` keeps other URL state when a PR is picked, gives each detail table its own `sortParam`, and words the empty known-issues note neutrally; `BenchScreen.test.tsx` covers loading, a 503 and the kept sort.
+- `src/strataagent/review/bench.py`: the findings file carries the model and, in `usage`, tokens and cost.
+- `src/strataagent/server/app.py`: **new** `GET /api/bench/runs` and `/api/bench/runs/{id}`; `web/openapi.json`, `web/src/api.generated.ts` regenerated.
+- `web/src/screens/BenchScreen.tsx`, `BenchDetailScreen.tsx` (**new**), with `routes.tsx`, `Layout.tsx` (nav), `api.ts`, `mocks/`, `web/strata-visual.config.ts`, `web/stories/bench.stories.tsx` and `web/tests/integration/BenchScreen.test.tsx`.
+- `tests/unit/test_bench_results.py`, `tests/utils/bench_run.py` (**new**), `tests/unit/test_review_bench.py`. `docs/review.md`: keeping scores.
+
 **Review a ReviewBench task with the production pipeline**
 Asked by Jonathan, who wants to score the reviewer on ReviewBench following its method exactly, with every model call through strata-models and no Docker. Branch `claude/project-thread-6yz62i`.
 - `src/strataagent/review/bench.py`: **new**. `BenchGitHub` serves the PR, clone URL and (empty) comments from the contract's files; `run_bench_task` runs the pinned dry-run review and returns the contract's findings file (what the post stage would post, `usage.held` for the rest, `usage.skipped` for a too-large task).
