@@ -18,6 +18,7 @@ export const defaultSettings: Settings = {
   review_repos: [],
   redraw_model: 'claude-haiku',
   redraw_judge_model: 'gemini-flash',
+  retrospective_model: 'gemini-3.8-flash-api',
   review_model: 'claude-haiku',
   review_llm_timeout: '1800',
   review_post: 'false',
