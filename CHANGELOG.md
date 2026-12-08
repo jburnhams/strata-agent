@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-08
+
+**Vectorise: a propose_baseline tool and its tests**
+Asked for (Jonathan, 2026-12-08): the uncommitted vectorise work in the live strata-agent checkout, fixed and opened as a PR.
+
+- `src/strataagent/vectorise/agent_harness.py` (**changed**): `propose_baseline` reads the source image from the session it was built from (checked against its sha), not from the artifact store, so a session without a stored source is not an error. The MCP temp file and the client's list call use `contextlib.suppress` and a closed temp file.
+- `tests/unit/test_propose_baseline.py` (**new**): three tests. Their context now has a real database session and a run row (a real run always has both); the tuple unpacking of the tool group matches its (spec, override) entries.
+
 ## 2026-12-07
 
 **Review a PR as it stood at a named commit, and skip PRs that are too large (`claude/review-at-hash`)**
