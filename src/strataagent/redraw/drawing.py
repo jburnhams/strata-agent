@@ -350,10 +350,10 @@ class Drawing(ApiModel):
         """Apply `changes` to one shape: any of fill, stroke, stroke_width, opacity, params (merged key by key),
         dx and dy (a move), and z ('front', 'back' or an index). Nothing is changed unless the result is valid."""
         shape = self.find(shape_id)
-        unknown = set(changes) - {"fill", "stroke", "stroke_width", "opacity", "params", "dx", "dy", "z"}
+        unknown = set(changes) - {"fill", "stroke", "stroke_width", "opacity", "params", "dx", "dy", "z", "recolour"}
         if unknown:
             raise ValueError(
-                f"Unknown change(s) {sorted(unknown)}: use fill, stroke, stroke_width, opacity, params, dx, dy, z."
+                f"Unknown change(s) {sorted(unknown)}: use fill, stroke, stroke_width, opacity, params, dx, dy, z, recolour."
             )
         update: dict[str, Any] = {k: changes[k] for k in ("fill", "stroke", "stroke_width", "opacity") if k in changes}
         if "params" in changes:
@@ -365,6 +365,19 @@ class Drawing(ApiModel):
                 shape.offset[0] + float(changes.get("dx", 0)),
                 shape.offset[1] + float(changes.get("dy", 0)),
             )
+        if "recolour" in changes:
+            swap = changes["recolour"]
+            if shape.kind != "scatter" or not isinstance(swap, dict):
+                raise ValueError("recolour is {old colour: new colour}, for a scatter shape (a traced pattern).")
+            table = {str(k).lower(): str(v) for k, v in cast(dict[Any, Any], swap).items()}
+            params = cast(dict[str, Any], update.get("params", shape.params))
+            points = cast(list[list[Any]], params["points"])
+            update["params"] = {
+                **params,
+                "points": [[*p[:3], table.get(str(p[3]).lower(), p[3])] if len(p) > 3 else p for p in points],
+            }
+            if shape.fill:
+                update["fill"] = table.get(shape.fill.lower(), shape.fill)
         z = changes.get("z")
         if z is not None and z not in ("front", "back") and (isinstance(z, bool) or not isinstance(z, int)):
             raise ValueError("z must be 'front', 'back' or an integer position.")

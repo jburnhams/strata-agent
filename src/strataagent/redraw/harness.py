@@ -31,7 +31,7 @@ from strata_python.contracts import ApiModel
 from strataagent import artifacts, engine, llm, retrospective, settings, store
 from strataagent.builtins import keel_builtin_tools
 from strataagent.models import AgentRun, RunEvent
-from strataagent.redraw import colour, compare, judge, lattice, motifs, overlay
+from strataagent.redraw import colour, compare, judge, lattice, motifs, overlay, parts
 from strataagent.redraw.drawing import Drawing, Shape, validate_shape
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 from strataagent.vectorise import render, svg_guard
@@ -44,6 +44,7 @@ REPLAYED_TOOLS: frozenset[str] = frozenset(
         "edit_shape",
         "remove_shape",
         "rollback",
+        "trace_parts",
         "judge",
         "trace_pattern",
         "set_white_point",
@@ -63,17 +64,16 @@ reference may be soft, grainy or colour-shifted, and the result should read as t
 
 How to work. Turns are limited, so draw early and ask for several things at once: call several tools in one turn, and
 use the list forms (`shapes`, `changes`, `regions`, `points`).
-1. First turn: `colours` for the flat colour blobs and their boxes. If the reference has a colour cast or is dim, call
-   `set_white_point` on a plain area that should be white; colour answers then also give the `clean` colour to use.
-2. Block in the biggest flat areas first (the ground, then each large sheet or panel). Shapes are rect, ellipse, polygon
-   (filled), path (an SVG path, for lettering or strokes: fill null, stroke set), tile and scatter.
-3. Many copies of one small thing (a wallpaper, confetti): `trace_pattern` finds every copy, with its place, size and
-   colour, and with your `motif` draws them all in one call. Use `fit_lattice` and a `tile` only for a strictly regular
-   pattern. Never draw each repeat as its own shape.
-4. `add_shape`, `edit_shape` and `trace_pattern` show you reference | drawing | difference; `compare` takes `regions` to
-   zoom in on several places at once (use it, not repeated `InspectImage`, to look closely at the reference too). Once the panels and lettering are in, `check_positions` (with apply=true) puts
-   them where the reference has them; its scores are hints, not the verdict. After each meaningful step call `judge`. A second model decides whether the step
-   made the drawing closer. If it did not, the harness reverts it; read its reason and try something different.
+1. First turn: one `trace_parts` call naming every part you can see, with its box: the patterned ground ('pattern'),
+   each sheet ('plain', and 'white': true on one that should be white), each picture ('flat'), each block of lettering
+   ('ink'). Do not zoom or sample first: it draws everything in place and keeps close-ups of every part in view.
+2. Look at the result, then call `judge`.
+3. Fix only what reads wrong: `edit_shape` for colours and moves; trace a part again with other `colours` or a better
+   box; where traced lettering is rough, add clean `path` strokes instead and let `judge` pick. `check_positions` (with
+   apply=true) nudges shapes onto the reference; its scores are hints, not the verdict.
+4. For what `trace_parts` does not cover: shapes are rect, ellipse, polygon, path, tile and scatter, and `compare` takes
+   `regions` to zoom in on several places at once. After each meaningful step call `judge`. A second model decides
+   whether the step made the drawing closer; if not, the harness reverts it, so try something different.
 5. Whenever a tool made you repeat yourself, guess, or settle for less, call `ReportProblem` and say what tool would have
    done it. Finish with `Complete` only after `judge` says the approved drawing is good enough to stop, and account for
    every criterion with the evidence you saw.
@@ -480,6 +480,107 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
             )
         )
 
+    def _parts(raw: Any) -> tuple[list[parts.Part], str | None]:
+        if not isinstance(raw, list) or not 1 <= len(cast(list[Any], raw)) <= MAX_BATCH:
+            raise ValueError(f"parts is a list of 1 to {MAX_BATCH} of {{id, box, how}}.")
+        out: list[parts.Part] = []
+        white: str | None = None
+        for item in cast(list[Any], raw):
+            d = cast(dict[str, Any], item) if isinstance(item, dict) else {}
+            how = d.get("how")
+            if how not in parts.HOWS or not d.get("id"):
+                raise ValueError(f"Each part needs an id, a box and how: one of {', '.join(parts.HOWS)}.")
+            box = d.get("box") or ([0, 0, vs.width, vs.height] if how == "pattern" else None)
+            colours = int(d.get("colours") or (4 if how == "pattern" else 5))
+            out.append(parts.Part(id=str(d["id"]), box=_box(box), how=how, colours=colours))
+            if d.get("white") is True:
+                white = str(d["id"])
+        if len({p.id for p in out}) != len(out):
+            raise ValueError("Part ids must differ.")
+        return out, white
+
+    def _paint_clean(shape: Shape) -> Shape:
+        """A traced shape in the colours it would have had without the cast."""
+        update: dict[str, Any] = {"fill": vs.clean(shape.fill)} if shape.fill else {}
+        if shape.kind == "scatter":
+            points = cast(list[list[Any]], shape.params["points"])
+            update["params"] = {**shape.params, "points": [[*p[:3], vs.clean(p[3])] for p in points]}
+        return shape.model_copy(update=update)
+
+    def handle_parts(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        try:
+            wanted, white = _parts(args.get("parts"))
+            if white is not None:
+                vs.gains = colour.white_gains(vs.reference_png, next(p.box for p in wanted if p.id == white))
+            # Ground first, then sheets, pictures on them, lettering on top: the order they lie in.
+            rank = {"pattern": 0, "plain": 1, "flat": 2, "ink": 3}
+            # A pattern leaves out whatever else is named now, and whatever was drawn as a box before.
+            boxes = [
+                (int(s.params["x"]), int(s.params["y"]), int(s.params["w"]), int(s.params["h"]))
+                for s in vs.drawing.shapes
+                if s.kind == "rect" and s.id != "ground"
+            ]
+            found: dict[str, motifs.Motifs] = {}
+            work = vs.drawing.model_copy(deep=True)
+            made: dict[str, int] = {}
+            empty: list[str] = []
+            for part in sorted(wanted, key=lambda p: (rank[p.how], -p.box[2] * p.box[3])):
+                ground: Shape | None = None
+                if part.how == "pattern":
+                    others = [p.box for p in wanted if p.how != "pattern"] + boxes
+                    shapes, found[part.id] = parts.pattern(vs.reference_png, part, others)
+                    if shapes and not any(s.id == "ground" for s in work.shapes):
+                        x, y, w, h = part.box
+                        behind = parts.ground_colour(vs.reference_png, part.box, others)
+                        ground = Shape(id="ground", kind="rect", params={"x": x, "y": y, "w": w, "h": h}, fill=behind)
+                elif part.how == "plain":
+                    shapes = parts.plain(vs.reference_png, part)
+                elif part.how == "flat":
+                    shapes = parts.flat(vs.reference_png, part)
+                else:
+                    shapes = parts.ink(vs.reference_png, part)
+                if not shapes:
+                    empty.append(part.id)
+                    continue
+                if ground is not None:
+                    work.add(_paint_clean(ground), at=0)
+                # Tracing a part again replaces it where it lies.
+                old = [i for i, s in enumerate(work.shapes) if s.id == part.id or s.id.startswith(f"{part.id}_")]
+                work.shapes = [s for i, s in enumerate(work.shapes) if i not in old]
+                at = old[0] if old else len(work.shapes)
+                for n, shape in enumerate(shapes):
+                    work.add(_paint_clean(shape), at=at + n)
+                made[part.id] = len(shapes)
+        except (ValueError, TypeError, RuntimeError, StopIteration) as e:
+            return ToolResult(text=f"Error: {e} Nothing was drawn.", is_error=True)
+        vs.drawing = work
+        vs.snapshot()
+        answer: dict[str, Any] = {
+            "drawn": made,
+            "nothing_found": empty,
+            "layers": {s.id: s.fill for s in work.shapes if s.kind != "scatter"},
+            "patterns": {
+                k: {"copies": len(v.instances), "colours": sorted({vs.clean(c) for c in v.hues})}
+                for k, v in found.items()
+            },
+            "next": (
+                "Fix only what reads wrong: edit_shape changes a layer's fill (a pattern's colours with 'recolour': "
+                "{old: new}), or remove traced lettering and draw cleaner strokes. Then judge."
+            ),
+        }
+        result = _changed(ctx, args, answer)
+        if args.get("show") is not False:
+            sheet = _store(
+                ctx,
+                parts.close_ups(vs.reference_png, wanted, found, vs.clean),
+                kind="redraw_compare",
+                media_type="image/png",
+            )
+            result.artifacts.append(sheet)
+            # Kept in view for the whole run, so no part has to be zoomed in on again.
+            result.pinned_image_refs.append(sheet.sha256)
+        return result
+
     def handle_compare(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         try:
             region = _region(args)
@@ -652,6 +753,38 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
             read_only=True,
         ),
         ToolSpec(
+            name="trace_parts",
+            description=(
+                "Trace the whole picture in one call. Name each part with its box [x, y, w, h] and how: 'plain' (a sheet of "
+                "one colour), 'flat' (a picture, as posterised colour layers), 'ink' (lettering or line work, its dark "
+                "strokes), 'pattern' (a repeated motif such as wallpaper; box may be left out, other parts are skipped). "
+                "'white': true on the part that should be white undoes a colour cast. Everything is drawn in place, and "
+                "close-ups of every part stay in view. Calling again with the same id redoes that part."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "parts": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": {"type": "string"},
+                                "box": {"type": "array", "items": {"type": "integer"}},
+                                "how": {"type": "string", "enum": list(parts.HOWS)},
+                                "colours": {"type": "integer", "minimum": 1, "maximum": 12},
+                                "white": {"type": "boolean"},
+                            },
+                            "required": ["id", "how"],
+                        },
+                    },
+                    **show_prop,
+                },
+                "required": ["parts"],
+            },
+            handler=handle_parts,
+        ),
+        ToolSpec(
             name="set_white_point",
             description="Undo a colour cast: name a plain area that should be white (paper). Colour answers then also give the clean colour.",
             parameters={
@@ -733,6 +866,7 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
                     **_PAINT_PROPS,
                     "dx": {"type": "number"},
                     "dy": {"type": "number"},
+                    "recolour": {"type": "object", "description": "A pattern's colours: {old: new}."},
                     "z": {"type": ["string", "integer"]},
                     "changes": {
                         "type": "array",

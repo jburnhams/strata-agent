@@ -2,6 +2,7 @@
 
 import io
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,7 @@ from strata_python.testing import run_cli
 
 from strataagent import artifacts, cli, engine, llm, retrospective, settings, worker
 from strataagent.models import AgentRun, ProblemReport, RunEvent
-from strataagent.redraw import colour, compare, drawing, harness, judge, lattice, motifs, overlay
+from strataagent.redraw import colour, compare, drawing, harness, judge, lattice, motifs, overlay, parts
 from strataagent.redraw.drawing import Drawing, Shape
 
 
@@ -701,3 +702,83 @@ def test_scores_are_one_for_the_same_picture_and_nothing_for_a_blank():
     blank = overlay.edges(_png(Image.new("RGB", (160, 120), (255, 255, 255))))
     assert overlay.score(ref, blank).score == 0.0
     assert overlay.best_move(ref, blank, "x") is None
+
+
+# --- tracing the parts ---
+
+
+def _card() -> bytes:
+    """Dots on a ground, a sheet, a two-colour panel on it and some dark strokes."""
+    im = Image.open(io.BytesIO(_balloons())).convert("RGB")
+    d = ImageDraw.Draw(im)
+    d.rectangle((70, 50, 170, 130), fill=(225, 222, 215))
+    d.rectangle((75, 55, 105, 85), fill=(30, 60, 120))
+    d.ellipse((82, 62, 98, 78), fill=(220, 180, 60))
+    for x in (115, 128, 141, 154):
+        d.line((x, 100, x, 120), fill=(25, 25, 35), width=3)
+    return _png(im)
+
+
+PARTS = [
+    {"id": "paper", "box": [70, 50, 101, 81], "how": "plain", "white": True},
+    {"id": "card", "box": [75, 55, 31, 31], "how": "flat", "colours": 3},
+    {"id": "words", "box": [110, 95, 52, 30], "how": "ink"},
+    {"id": "dots", "how": "pattern", "colours": 2},
+]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="potrace is a POSIX system package")
+def test_one_call_traces_every_part_in_place(db_session: Session, tmp_path: Path):
+    steps = [
+        [_call(1, "trace_parts", parts=PARTS)],
+        [
+            _call(2, "trace_parts", parts=[{"id": "card", "box": [75, 55, 31, 31], "how": "flat", "colours": 2}]),
+            _call(3, "edit_shape", id="dots", recolour={"#000000": "#ffffff"}),
+            _call(4, "edit_shape", id="paper", recolour={"#000000": "#ffffff"}),
+            _call(5, "trace_parts", parts=[{"id": "none", "box": [0, 0, 5, 5], "how": "ink"}], show=False),
+            _call(6, "trace_parts", parts=[]),
+            _call(7, "trace_parts", parts=[{"id": "x", "how": "magic"}]),
+            _call(8, "trace_parts", parts=[PARTS[0], PARTS[0]]),
+            _call(9, "trace_parts", parts=[{"id": "x", "how": "flat"}]),
+        ],
+        [_call(10, "list_shapes")],
+        [_call(11, "list_shapes")],
+    ]
+    res = harness.run_redraw(
+        db_session, _card(), llm_client=AuthorAndJudge([], steps), root=tmp_path, max_turns=3, retrospect=False
+    )
+    answers = {r["id"]: r for r in _results(db_session, res.run.id)}
+    first = json.loads(answers["a1"]["text"])
+    assert set(first["drawn"]) == {"paper", "card", "words", "dots"}
+    assert first["patterns"]["dots"]["copies"] > 20
+    assert len(answers["a1"]["image_refs"]) == 2, "the result, and the close-ups"
+    for bad in ("a4", "a6", "a7", "a8", "a9"):
+        assert answers[bad]["is_error"], bad
+    assert json.loads(answers["a5"]["text"])["nothing_found"] == ["none"]
+    run = db_session.get_one(AgentRun, res.run.id)
+    spec = engine.RunSpec.model_validate_json(run.spec_json)
+    rebuilt = harness.rebuild_session(db_session, run, spec, root=tmp_path, client=None)
+    ids = [x.id for x in rebuilt.drawing.shapes]
+    assert ids[:3] == ["ground", "dots", "paper"], "ground, pattern, sheet: the order they lie in"
+    assert ids[-1] == "words"
+    assert ids.count("card") == 1, "a part traced again replaces itself"
+    # The close-ups stay in view: they are pinned, not dropped after one turn.
+    state = json.loads(run.state_json)
+    assert any(m.get("pinned_images") and "Pinned" in str(m.get("content")) for m in state["messages"])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="potrace is a POSIX system package")
+def test_trace_mask_keeps_holes_unless_only_the_outline_is_wanted():
+    im = Image.new("L", (60, 60), 0)
+    d = ImageDraw.Draw(im)
+    d.ellipse((5, 5, 55, 55), fill=255)
+    d.ellipse((20, 20, 40, 40), fill=0)
+    mask = motifs.np.asarray(im) > 127
+    whole = parts.trace_mask(mask, origin=(10, 10), scale=2)
+    rim = parts.trace_mask(mask, origin=(10, 10), scale=2, outline=True)
+    assert whole is not None
+    assert rim is not None
+    assert whole.count("M ") == 2
+    assert rim.count("M ") == 1
+    assert parts.trace_mask(mask & False, origin=(0, 0), scale=1) is None
+    assert parts.close_ups(_picture(), [], {}).startswith(b"\x89PNG")
