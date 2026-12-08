@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-08
 
+**Run page: a Pictures section**
+Asked by Jonathan, who could not find the images: they were small thumbnails among the event log, the finished drawing was not shown, and a judge run showed none.
+- `src/strataagent/store.py`, `server/app.py`: **new** `GET /api/runs/{id}/pictures`.
+- `web/src/screens/RunDetailScreen.tsx`: the original, the final and accepted drawings, or the three pictures a judge compared. `api.ts`, `mocks/handlers.ts`, `openapi.json`, `api.generated.ts`, tests.
+
 **Redraw: smarter tools, a plain judge call, retries, and an after-run analysis**
 Asked for by Jonathan after the first real runs ("the more intelligent tools the better, reduce agent calls"; the agent filed no feedback).
 - `src/strataagent/redraw/harness.py`: **new** tools `trace_pattern` and `set_white_point`; `sample_colour` and `compare` take lists; `add_shape`, `edit_shape` and `trace_pattern` show the result; a 16000-token answer limit (the default was used up by a thinking model) and a larger input budget; the prompt asks for batched calls and `ReportProblem`.

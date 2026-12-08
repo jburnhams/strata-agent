@@ -1054,6 +1054,25 @@
     "title": "RunDigest",
     "type": "object"
    },
+   "RunPicture": {
+    "description": "A picture a person should see on a run's page: what it was given, or what it made.",
+    "properties": {
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "sha256": {
+      "title": "Sha256",
+      "type": "string"
+     }
+    },
+    "required": [
+     "sha256",
+     "label"
+    ],
+    "title": "RunPicture",
+    "type": "object"
+   },
    "RunSummary": {
     "description": "API/CLI summary of an `AgentRun`.",
     "properties": {
@@ -2931,6 +2950,49 @@
      }
     },
     "summary": "Get Run Events"
+   }
+  },
+  "/api/runs/{run_id}/pictures": {
+   "get": {
+    "operationId": "get_run_pictures_api_runs__run_id__pictures_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "title": "Run Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/RunPicture"
+         },
+         "title": "Response Get Run Pictures Api Runs  Run Id  Pictures Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Run Pictures"
    }
   },
   "/api/runs/{run_id}/step": {

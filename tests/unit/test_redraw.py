@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 from sqlalchemy.orm import Session
 from strata_python.testing import run_cli
 
-from strataagent import artifacts, cli, engine, llm, retrospective, settings, worker
+from strataagent import artifacts, cli, engine, llm, retrospective, settings, store, worker
 from strataagent.models import AgentRun, ProblemReport, RunEvent
 from strataagent.redraw import colour, compare, drawing, harness, judge, lattice, motifs, overlay, parts
 from strataagent.redraw.drawing import Drawing, Shape
@@ -944,3 +944,15 @@ def test_a_part_called_ground_keeps_its_backdrop_and_a_failed_replay_stops(
     monkeypatch.setattr(parts, "pattern", gone)
     with pytest.raises(RuntimeError, match="Could not rebuild"):
         harness.rebuild_session(db_session, run, spec, root=tmp_path, client=None)
+
+
+def test_a_run_lists_what_it_was_given_and_what_was_accepted(db_session: Session, tmp_path: Path):
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")], [[_call(1, "add_shape", **SHEET)], [_call(2, "judge")], [_complete()]]
+    )
+    res = harness.run_redraw(db_session, _picture(), llm_client=client, root=tmp_path, max_turns=8, retrospect=False)
+    assert [p.label for p in store.run_pictures(db_session, res.run.id)] == ["Original", "Final drawing"]
+    child = store.list_child_runs(db_session, res.run.id)[0]
+    assert [p.label for p in store.run_pictures(db_session, child.id)] == ["Original", "Drawing A", "Drawing B"]
+    with pytest.raises(KeyError):
+        store.run_pictures(db_session, 999)

@@ -107,4 +107,17 @@ describe('Runs and Run Detail', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Run #99' })).toBeInTheDocument()
     expect(await screen.findByRole('link', { name: 'Parent run #2' })).toHaveAttribute('href', '/runs/2')
   })
+
+  it('shows the pictures a run was given and made, labelled, each opening full size', async () => {
+    mock.pictures = {
+      1: [
+        { sha256: 'a'.repeat(64), label: 'Original' },
+        { sha256: 'b'.repeat(64), label: 'Final drawing' },
+      ],
+    }
+    openApp('/runs/1')
+    const final = await screen.findByRole('img', { name: 'Final drawing' })
+    expect(final.closest('a')?.getAttribute('href')).toContain(`/api/artifacts/${'b'.repeat(64)}/raw`)
+    expect(screen.getByRole('img', { name: 'Original' })).toBeInTheDocument()
+  })
 })

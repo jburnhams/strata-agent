@@ -170,6 +170,40 @@ def page_runs(s: Session, after: int | None = None, limit: int = 20) -> Page[eng
     return Page(items=items, next=nxt, total=None)
 
 
+class RunPicture(ApiModel):
+    """A picture a person should see on a run's page: what it was given, or what it made."""
+
+    sha256: str
+    label: str
+
+
+def run_pictures(s: Session, run_id: int) -> list[RunPicture]:
+    """What the run was shown, then the drawings it had accepted (the final one first). The event log holds every
+    other picture, as small thumbnails among the steps."""
+    row = s.get(AgentRun, run_id)
+    if row is None:
+        raise KeyError(f"There is no run {run_id}.")
+    given = engine.RunSpec.model_validate_json(row.spec_json).initial_image_refs
+    if row.template_name == "redraw.judge" and len(given) == 3:
+        labels = ["Original", "Drawing A", "Drawing B"]
+    elif len(given) == 1:
+        labels = ["Original"]
+    else:
+        labels = [f"Given {n}" for n in range(1, len(given) + 1)]
+    out = [RunPicture(sha256=sha, label=label) for sha, label in zip(given, labels, strict=True)]
+    accepted = list(
+        s.scalars(
+            select(Artifact.sha256)
+            .where(Artifact.produced_by_run_id == run_id, Artifact.kind == "redraw_svg")
+            .order_by(Artifact.created, Artifact.sha256)
+        )
+    )
+    if accepted:
+        out.append(RunPicture(sha256=accepted[-1], label="Final drawing"))
+        out += [RunPicture(sha256=sha, label=f"Accepted drawing {n}") for n, sha in enumerate(accepted[:-1], start=1)]
+    return out
+
+
 def get_run(s: Session, run_id: int) -> engine.RunSummary:
     """Return one run by id, raising KeyError if missing."""
     row = s.get(AgentRun, run_id)
