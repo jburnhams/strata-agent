@@ -54,6 +54,14 @@ MAX_REVIEW_LINES = 1500
 MAX_REVIEW_FILES = 40
 
 
+FIRST_PAGE = 100  # the newest-updated pulls: a repository with more open PRs than this leaves the stalest ones unread (see `poll`)
+
+
+def _age(updated_at: str) -> float:
+    """Seconds since GitHub's `updated_at` timestamp (`2026-12-06T10:00:00Z`)."""
+    return (_now() - datetime.datetime.fromisoformat(updated_at.replace("Z", "+00:00"))).total_seconds()
+
+
 def skip_reason(pr: PullRequest, *, review_bots: bool = False, allow_closed: bool = False) -> str | None:
     """Why a PR head is not reviewed, or None. Drafts are work in progress; bot authors (dependency bumps) are noise unless
     asked for; forks are code from outside the repository, and a review runs checks on it."""
@@ -122,6 +130,7 @@ def review_pr(
     force: bool = False,
     allow_closed: bool = False,
     at_sha: str = "",
+    settle: float = 0,
 ) -> PrReview | None:
     """Review the PR's current head once, or the commit `at_sha` names (a head the PR had earlier: the back-test reviews the code
     its reviewers saw, not the fixed code now at the head; the diff is still merge-base..that commit, and nothing is ever posted). Returns its row (new, or the existing one when the head was already taken).
@@ -131,6 +140,8 @@ def review_pr(
     pinned = at_sha != "" and at_sha != pr.head_sha
     if pinned and not allow_closed:
         raise ValueError("--at reviews history: run it with --dry-run")
+    if settle and _age(pr.updated_at) < settle:
+        return None  # pushed to since it was listed: the settle check is on the head about to be reviewed, not the listed one
     head = at_sha if pinned else pr.head_sha
     existing = find(s, repo, number, head)
     if existing is not None and not force:
@@ -205,20 +216,34 @@ def poll(
     llm_client: llm.LlmClient,
     max_reviews: int = 5,
     review_bots: bool = False,
+    settle: float = 0,
 ) -> list[PrReview]:
-    """Review new heads across `repos`, at most `max_reviews` this pass (a bound on spend; the rest wait for the next)."""
+    """Review new heads across `repos`, at most `max_reviews` this pass (a bound on spend; the rest wait for the next).
+
+    Cheap enough to run every minute: one list call per repo, newest-updated first, and a pull is read in full only when its head is
+    new. A push bumps `updated_at`, so a new head is among the newest-updated pulls; only a repository with more than FIRST_PAGE open
+    pulls can hide one (pushed down by that many later updates before it was reviewed, or a repository added late), and it waits
+    until its PR is updated again. `settle` seconds must pass since the PR last changed before its head is reviewed, so a push still being made (several commits
+    in a row) is reviewed once, not once per commit."""
     done: list[PrReview] = []
     for repo in repos:
-        for pr in rt.gh.pulls(
-            repo, state="open", max_items=1000
-        ):  # discovery is wider than spend: `max_reviews` caps model use
+        for pr in rt.gh.pulls(repo, state="open", max_items=FIRST_PAGE):
             if len(done) >= max_reviews:
                 return done
+            if settle and _age(pr.updated_at) < settle:
+                continue  # still moving: the next pass takes it (`review_pr` checks again on the head it fetches)
             existing = find(s, repo, pr.number, pr.head_sha)
             if existing is not None and not _interrupted(existing):
                 continue
             row = review_pr(
-                s, rt, repo, pr.number, llm_client=llm_client, review_bots=review_bots, force=existing is not None
+                s,
+                rt,
+                repo,
+                pr.number,
+                llm_client=llm_client,
+                review_bots=review_bots,
+                force=existing is not None,
+                settle=settle,
             )
             if row is not None:
                 done.append(row)
