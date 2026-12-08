@@ -5,8 +5,12 @@ Wires the vectorisation domain tools (`inspect_scene`, `propose_reconstructions`
 visual `image_refs`, frozen completion criteria, and best-state retention, then records the resulting
 vectorisation into `VectorCandidate` and recomputes the Pareto frontier."""
 
+import contextlib
 import datetime
+import hashlib
 import json
+import re
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,7 +20,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session, object_session
 from strata_python.contracts import ApiModel
 
-from strataagent import artifacts, engine, gates, llm, settings, store
+from strataagent import artifacts, engine, gates, llm, mcp_client, settings, store
 from strataagent.builtins import keel_builtin_tools, make_spawn_subagent_tool
 from strataagent.models import AgentRun, PipelineRun, RunEvent, VectorCandidate, VectorItem
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
@@ -88,6 +92,10 @@ def _empty_decisions() -> list[dict[str, Any]]:
     return []
 
 
+def _empty_baselines() -> dict[str, dict[str, Any]]:
+    return {}
+
+
 def _empty_region_history() -> dict[int, tuple[list[fitters.RegionMask], dict[str, list[fitters.RegionCandidate]]]]:
     return {}
 
@@ -110,6 +118,7 @@ class VectorSession:
     best_svg: str
     best_rendered: bytes
     best_metrics: metrics.VectorMetrics
+    baselines: dict[str, dict[str, Any]] = field(default_factory=_empty_baselines)
     submitted_direct: bool = False
     decisions: list[dict[str, Any]] = field(default_factory=_empty_decisions)
     region_history: dict[int, tuple[list[fitters.RegionMask], dict[str, list[fitters.RegionCandidate]]]] = field(
@@ -238,6 +247,93 @@ def build_direct_tool_group(vs: VectorSession) -> ToolGroup:
 
 def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | None = None) -> ToolGroup:
     """ToolGroup for Arms G & H (candidate-based scene editing + selective residuals + visual feedback)."""
+
+    # --- Baseline comparison: the deterministic controller the agent must beat, served by strata-models over MCP.
+    # This is a measured observation, never a scene mutation: the agent's own reconstruction stays its own, so H2/H3
+    # compare the agent against the controller rather than against a copy of it.
+    _BASELINE_ENGINES: dict[str, str] = {
+        "hatch-field": "vectorise-hatch",
+        "width-strokes": "vectorise-strokes",
+        "hybrid-select": "vectorise-hybrid",
+    }
+
+    def _parse_vectorise_out_path(text: str) -> str | None:
+        m = re.search(r'\bout="([^"]+)"', text)
+        return m.group(1) if m else None
+
+    def handle_propose_baseline(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        engine = str(args.get("engine") or "").strip()
+        if engine not in _BASELINE_ENGINES:
+            return ToolResult(
+                text=(f"Unknown baseline engine {engine!r}: must be one of {', '.join(sorted(_BASELINE_ENGINES))}."),
+                is_error=True,
+            )
+        model_key = _BASELINE_ENGINES[engine]
+        # The session holds the source it was built from, checked against its sha: no store read is needed here.
+        source_bytes = vs.source_png
+        if hashlib.sha256(source_bytes).hexdigest() != vs.source_sha256:
+            return ToolResult(text="The session's source image does not match its recorded sha256.", is_error=True)
+        with tempfile.NamedTemporaryFile(prefix="agent-baseline-", suffix=".png", delete=False) as tmp:
+            tmp.write(source_bytes)
+        image_path = tmp.name
+        url = f"{settings.models_url().rstrip('/')}/mcp"
+        try:
+            client = mcp_client.McpHttpClient(url, timeout=60.0, client_name="strata-agent")
+            with contextlib.suppress(Exception):
+                client.list_tools()  # establishes the session; confirms vectorise_image is served
+            result = client.call_tool("vectorise_image", {"image": image_path, "model": model_key}, max_wait_s=600.0)
+        except Exception as e:
+            return ToolResult(
+                text=(
+                    f"strata-models MCP call to {model_key!r} failed ({type(e).__name__}: {e}). "
+                    f"Is the service running on {url}? The specialist engines are CPU and run as durable MCP Tasks."
+                ),
+                is_error=True,
+            )
+        finally:
+            with contextlib.suppress(OSError):
+                Path(image_path).unlink(missing_ok=True)
+        svg_path = _parse_vectorise_out_path(str(getattr(result, "text", "") or ""))
+        if not svg_path:
+            return ToolResult(
+                text=f"strata-models returned no SVG path in: {getattr(result, 'text', '')!r}",
+                is_error=True,
+            )
+        try:
+            svg = Path(svg_path).read_text(encoding="utf-8")
+        except OSError as e:
+            return ToolResult(text=f"Could not read the baseline SVG at {svg_path!r}: {e}", is_error=True)
+        rendered = render.render_svg_to_png(svg, width=vs.width, height=vs.height)
+        m = metrics.compute_metrics(vs.source_png, svg, rendered)
+        ren_ref = artifacts.store_bytes(
+            ctx.session,
+            rendered,
+            kind="agent_render",
+            media_type="image/png",
+            produced_by_run_id=ctx.run_id,
+            root=ctx.artifact_root,
+        )
+        diff_ref = artifacts.store_bytes(
+            ctx.session,
+            metrics.render_diff_png(vs.source_png, rendered),
+            kind="agent_diff",
+            media_type="image/png",
+            produced_by_run_id=ctx.run_id,
+            root=ctx.artifact_root,
+        )
+        vs.baselines[engine] = {
+            "model": model_key,
+            "svg_sha256": hashlib.sha256(svg.encode("utf-8")).hexdigest(),
+            "metrics": m.model_dump(mode="json"),
+            "rendered_artifact": ren_ref.sha256,
+        }
+        return ToolResult(
+            text=json.dumps(
+                {"baseline": engine, "model": model_key, "metrics": m.model_dump(mode="json")}, sort_keys=True
+            ),
+            artifacts=[ren_ref, diff_ref],
+            image_refs=[ren_ref.sha256, diff_ref.sha256],
+        )
 
     def handle_inspect_scene(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         sort_by = str(args.get("sort_by") or "area_px").strip()
@@ -927,6 +1023,29 @@ def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | N
                 },
             },
             handler=handle_detect_hatching,
+            read_only=True,
+        ),
+        ToolSpec(
+            name="propose_baseline",
+            description=(
+                "Run one of the deterministic specialist backends (hatch-field, width-strokes, hybrid-select) served by "
+                "strata-models on the source illustration and return its measured fidelity, complexity and visual diff. "
+                "This is a measured observation of the controller the agent must beat, never a scene mutation: it does "
+                "not change the current scene, so H2/H3 compare the agent against the controller rather than against a "
+                "copy of it. Requires the strata-models service to be reachable."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "engine": {
+                        "type": "string",
+                        "enum": ["hatch-field", "width-strokes", "hybrid-select"],
+                        "description": "Which deterministic specialist backend to run.",
+                    },
+                },
+                "required": ["engine"],
+            },
+            handler=handle_propose_baseline,
             read_only=True,
         ),
         ToolSpec(
