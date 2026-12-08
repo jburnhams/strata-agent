@@ -74,8 +74,8 @@ def bench_findings(run: PipelineRun) -> tuple[list[Finding], list[dict[str, Any]
     review = cast(dict[str, Any], state.get("review") or {})
     found, _problems = parse_findings(review.get("findings"))
     held = cast(list[dict[str, Any]], cast(dict[str, Any], state.get("result") or {}).get("held") or [])
-    held_keys = {(h["path"], h["line"]) for h in held}
-    return [f for f in found if (f.path, f.line) not in held_keys], held
+    held_keys = {(h["path"], h["line"], h.get("title")) for h in held}  # two findings can share a line
+    return [f for f in found if (f.path, f.line, f.title) not in held_keys], held
 
 
 def finding_message(f: Finding) -> str:

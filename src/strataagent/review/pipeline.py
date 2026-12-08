@@ -231,7 +231,7 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         result: dict[str, Any] = {
             "findings": len(found),
             "posted": len(plan.posted),
-            "held": [{"path": f.path, "line": f.line, "why": why} for f, why in plan.held],
+            "held": [{"path": f.path, "line": f.line, "title": f.title, "why": why} for f, why in plan.held],
             "rewrites": [r.kind for r in plan.rewrites],
             "malformed": problems,
             "body": plan.body,
