@@ -1,0 +1,139 @@
+"""Review a benchmark task (ReviewBench's agent contract) with the same pipeline that reviews a GitHub PR.
+
+ReviewBench hands a reviewer a checkout at the head commit, the diff and `pr.json`, and wants a findings file back
+(its `AGENT_CONTRACT.md`). The pipeline needs a GitHub client for exactly five things: the PR's facts, its clone URL and
+the three kinds of earlier comment. `BenchGitHub` answers all five from the contract's files, so the reviewer under test
+is the production pipeline (context, review, post stages, tools, prompt, policy) and not a copy of it. The earlier comments
+are empty on purpose: this is a pinned review of history (`pinned`), which already hides them.
+
+What is exported is what the product would post: every finding that survives the post stage's own holds (repeats,
+low confidence, the 10-comment cap). Findings it held back are counted in `usage.held` of the output, so a run can be re-read
+with a different policy without a new model call."""
+
+import json
+import os
+from pathlib import Path
+from typing import Any, cast
+
+from sqlalchemy.orm import Session
+from strata_python.github import GitHub, PullRequest, Review, ReviewComment
+
+from strataagent import llm
+from strataagent.models import PipelineRun
+from strataagent.review import dispatcher
+from strataagent.review.config import ReviewConfig
+from strataagent.review.findings import Finding, parse_findings
+from strataagent.review.pipeline import ReviewRuntime
+from strataagent.review.runtime import workroot
+
+
+class BenchGitHub(GitHub):
+    """A GitHub client with no network: the PR is `pr.json`, the code is a local checkout, nobody has commented."""
+
+    def __init__(self, pr_json: dict[str, Any], checkout: Path) -> None:
+        super().__init__("", user_agent="strata-agent-bench")
+        self._pr_json, self._checkout = pr_json, checkout
+
+    def clone_url(self, repo: str) -> str:
+        return str(self._checkout)
+
+    def pull(self, repo: str, number: int) -> PullRequest:
+        j = self._pr_json
+        return PullRequest(
+            repo=repo,
+            number=number,
+            title=str(j.get("title") or ""),
+            body=str(j.get("body") or ""),
+            state="closed",  # history: never posted, and `allow_closed` lets it be reviewed
+            draft=False,
+            merged=True,
+            author="bench",
+            author_type="User",
+            head_sha=str(j["head"]),
+            head_ref="bench",
+            head_repo=repo,
+            base_sha=str(j["base"]),
+            base_ref="main",
+            url=f"https://github.com/{repo}/pull/{number}",
+            updated_at="",
+        )
+
+    def review_comments(self, repo: str, number: int) -> list[ReviewComment]:
+        return []
+
+    def issue_comments(self, repo: str, number: int) -> list[Any]:
+        return []
+
+    def reviews(self, repo: str, number: int) -> list[Review]:
+        return []
+
+
+def bench_findings(run: PipelineRun) -> tuple[list[Finding], list[dict[str, Any]]]:
+    """The findings the post stage would post, and the held ones (path, line, why), from a finished pipeline run."""
+    state = cast(dict[str, Any], json.loads(run.state_json or "{}").get("data", {}))
+    review = cast(dict[str, Any], state.get("review") or {})
+    found, _problems = parse_findings(review.get("findings"))
+    held = cast(list[dict[str, Any]], cast(dict[str, Any], state.get("result") or {}).get("held") or [])
+    held_keys = {(h["path"], h["line"], h.get("title")) for h in held}  # two findings can share a line
+    return [f for f in found if (f.path, f.line, f.title) not in held_keys], held
+
+
+def finding_message(f: Finding) -> str:
+    """One message the judge matches on: what is wrong and why, with the fix when there is one (AGENT_CONTRACT.md)."""
+    text = f"{f.title}. {f.body}"
+    return f"{text} Suggested fix: {f.suggestion}" if f.suggestion else text
+
+
+def run_bench_task(
+    s: Session,
+    *,
+    env: dict[str, str],
+    model: str,
+    llm_client: llm.LlmClient,
+    workdir: Path | None = None,
+    enforce_size: bool = True,
+) -> dict[str, Any]:
+    """Review the task the `RB_*` variables describe and return the findings file's content."""
+    pr_json = json.loads(Path(env["RB_PR_JSON"]).read_text())
+    nwo, number, head = str(pr_json["nwo"]), int(pr_json["pr_number"]), str(pr_json["head"])
+    gh = BenchGitHub({**pr_json, "head": head}, Path(env["RB_REPO"]))
+    rt = ReviewRuntime(
+        gh=gh,
+        cfg=ReviewConfig(),
+        workroot=workdir or workroot() / "bench",
+        model=model,
+        post_reviews=False,
+        enforce_size=enforce_size,
+    )
+    # The checkout is fetched by SHA from a local path: git refuses a SHA that is not an advertised ref unless told otherwise.
+    os.environ.setdefault("GIT_CONFIG_COUNT", "1")
+    os.environ.setdefault("GIT_CONFIG_KEY_0", "uploadpack.allowAnySHA1InWant")
+    os.environ.setdefault("GIT_CONFIG_VALUE_0", "true")
+    row = dispatcher.review_pr(s, rt, nwo, number, llm_client=llm_client, force=True, allow_closed=True, at_sha=head)
+    if row is not None and row.status == "skipped":  # the product's own policy (too large): an honest empty review
+        posted, held, usage = [], [], {"skipped": row.detail}
+    elif row is None or row.status != "done" or row.pipeline_run_id is None:
+        detail = f"{row.status} {row.detail}" if row else "no row"
+        raise RuntimeError(f"review of {nwo}#{number} did not finish: {detail}")  # the task fails, as in the benchmark
+    else:
+        run = s.get(PipelineRun, row.pipeline_run_id)
+        if run is None:
+            raise RuntimeError(f"pipeline run {row.pipeline_run_id} of {nwo}#{number} is missing")
+        posted, held = bench_findings(run)
+        usage = {"held": len(held)}
+    agent = env.get("RB_AGENT", "strata-agent")
+    return {
+        "pr": {"repo": str(pr_json["repo"]), "pr_number": number, "base": str(pr_json["base"]), "head": head},
+        "agent": agent,
+        "findings": [
+            {
+                "file": f.path,
+                "start_line": f.line,
+                "end_line": f.end_line or f.line,
+                "message": finding_message(f),
+                "producer": agent,
+            }
+            for f in posted
+        ],
+        "usage": usage,
+    }

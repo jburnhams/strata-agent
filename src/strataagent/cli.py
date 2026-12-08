@@ -132,6 +132,26 @@ def cmd_templates(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_review_bench(a: argparse.Namespace) -> int:
+    """`review bench`: one benchmark task from the RB_* variables, findings written to RB_OUT (docs/review.md, Benchmark)."""
+    import os
+
+    from strataagent.review import bench
+
+    env = dict(os.environ)
+    missing = [k for k in ("RB_PR_JSON", "RB_REPO", "RB_OUT") if not env.get(k)]
+    if missing:
+        sys.exit(f"review bench needs {', '.join(missing)} (see ReviewBench's AGENT_CONTRACT.md)")
+    client: llm.LlmClient = llm.StrataModelsClient(settings.models_url(), timeout=settings.review_llm_timeout())
+    with db.session() as s:
+        out = bench.run_bench_task(
+            s, env=env, model=a.model or settings.review_model(), llm_client=client, enforce_size=not a.no_size_limit
+        )
+    Path(env["RB_OUT"]).write_text(json.dumps(out, indent=1))
+    print(f"  {len(out['findings'])} finding(s) -> {env['RB_OUT']}")
+    return 0
+
+
 def cmd_review(a: argparse.Namespace) -> int:
     """`review run owner/name#123`, `review poll`, `review list`: reviews of GitHub pull requests (docs/review.md)."""
     if a.review_cmd == "list":
@@ -495,6 +515,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         sp.add_argument("--bots", action="store_true", help="also review PRs authored by bots")
         sp.add_argument("--json", action="store_true")
         sp.set_defaults(fn=cmd_review)
+    rb = rsub.add_parser(
+        "bench", help="review one ReviewBench task (RB_* variables, AGENT_CONTRACT.md) and write its findings file"
+    )
+    rb.add_argument("--model", help="override the review_model setting")
+    rb.add_argument(
+        "--no-size-limit",
+        action="store_true",
+        help="review large diffs too (the product skips them): measures the reviewer alone",
+    )
+    rb.set_defaults(fn=cmd_review_bench)
     rl = rsub.add_parser("list", help="recent reviews")
     rl.add_argument("--limit", type=int, default=30)
     rl.add_argument("--json", action="store_true")

@@ -67,6 +67,10 @@ One review per head, event `COMMENT` (never approves or blocks), bound to the he
 - **Webhook** triggers (polling only); the **fix** stage and `review-fix` pipeline; **delegation** (it posts as whoever owns the token); a sandbox for `RunCheck`; re-review sessions with interdiffs (§7); a web screen (the CLI and the run records are the interface).
 - The post result records what the outbound text check changed under `rewrites`; it is not yet a run event.
 
+## Benchmark: ReviewBench
+
+`strata-agent review bench` reviews one task of [ReviewBench](https://github.com/review-bench/ReviewBench) with this same pipeline (`review/bench.py`). It reads ReviewBench's agent contract (`RB_PR_JSON`, `RB_REPO` a checkout at the head, `RB_OUT`; `RB_AGENT` names the producer) and writes the findings file. A `BenchGitHub` answers the pipeline's five GitHub questions from those files, and the review is a pinned dry run of a closed PR, so nothing is posted and no earlier comment is shown. Exported: the findings the post stage would post (its own holds apply); `usage.held` counts the rest. The product's size limit applies and a skipped task is an empty findings list with `usage.skipped`; `--no-size-limit` reviews every task, to measure the reviewer alone. Running and judging it, with every model call through strata-models and no Docker, is in the `runners/` folder of the public `jburnhams/reviewbench` fork (upstream's judge and scoring code unmodified; results are kept in the private `reviewbench-results`).
+
 ## Back-test
 
 The design's recipe ([`spec/eval.md`](https://github.com/jburnhams/agent-design/blob/main/spec/eval.md) Suite 3) is a golden set from the organisation's own merged PRs: what human and bot reviewers flagged, plus lines the author changed afterwards. `strata-agent review run <merged PR> --dry-run --force` reviews a closed PR at its recorded head (`--dry-run` is what permits a closed PR, so history is never posted to), so a historic PR is a run; scoring is below once it exists.

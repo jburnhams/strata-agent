@@ -4,11 +4,22 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-08
 
+**Review a ReviewBench task with the production pipeline**
+Asked by Jonathan, who wants to score the reviewer on ReviewBench following its method exactly, with every model call through strata-models and no Docker. Branch `claude/project-thread-6yz62i`.
+- `src/strataagent/review/bench.py`: **new**. `BenchGitHub` serves the PR, clone URL and (empty) comments from the contract's files; `run_bench_task` runs the pinned dry-run review and returns the contract's findings file (what the post stage would post, `usage.held` for the rest, `usage.skipped` for a too-large task).
+- `src/strataagent/review/pipeline.py`: `ReviewRuntime.enforce_size` (default `True`, so no change for a live review); the context stage skips the size limit only when it is `False`.
+- `src/strataagent/cli.py`: **new** `review bench` (`--model`, `--no-size-limit`).
+- `src/strataagent/review/pipeline.py`: the post result's `held` entries now carry the finding's `title`, so two findings on one line are told apart (CodeRabbit).
+- `tests/unit/test_review_bench.py`: **new** (the export, no findings, two findings on one line with one held, the command writing its file, missing variables). `docs/review.md`: the Benchmark section.
+- Not run here: a real review through `review bench` needs strata-models (omarchy). `scripts/check` fails only on 7 potrace/rsvg tests (`test_redraw`, `test_vectorise`, `test_arm_b`) that also fail on `main` in this environment, which has no potrace.
+
+
 **Vectorise: a propose_baseline tool and its tests**
 Asked for (Jonathan, 2026-12-08): the uncommitted vectorise work in the live strata-agent checkout, fixed and opened as a PR.
 
 - `src/strataagent/vectorise/agent_harness.py` (**changed**): `propose_baseline` reads the source image from the session it was built from (checked against its sha), not from the artifact store, so a session without a stored source is not an error. The MCP temp file and the client's list call use `contextlib.suppress` and a closed temp file.
 - `tests/unit/test_propose_baseline.py` (**new**): three tests. Their context now has a real database session and a run row (a real run always has both); the tuple unpacking of the tool group matches its (spec, override) entries.
+
 **Run page: a Pictures section**
 Asked by Jonathan, who could not find the images: they were small thumbnails among the event log, the finished drawing was not shown, and a judge run showed none.
 - `src/strataagent/store.py`: **new** `run_pictures` and `accepted_drawings`, read from the run's own record.
