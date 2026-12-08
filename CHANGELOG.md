@@ -7,7 +7,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 **Redraw: smarter tools, a plain judge call, retries, and an after-run analysis**
 Asked for by Jonathan after the first real runs ("the more intelligent tools the better, reduce agent calls"; the agent filed no feedback).
 - `src/strataagent/redraw/harness.py`: **new** tools `trace_pattern` and `set_white_point`; `sample_colour` and `compare` take lists; `add_shape`, `edit_shape` and `trace_pattern` show the result; a 16000-token answer limit (the default was used up by a thinking model) and a larger input budget; the prompt asks for batched calls and `ReportProblem`.
-- `src/strataagent/redraw/motifs.py` (**new**): finds every copy of a small repeated thing.
+- `src/strataagent/redraw/motifs.py` (**new**): finds every copy of a small repeated thing and groups them by hue against the ground (the first run with it took 27 calls fighting grey groups); `trace_pattern` takes `fills`.
 - `src/strataagent/redraw/overlay.py` (**new**), `harness.py`: position scores from outlines, `check_positions` with suggested and applied moves.
 - `src/strataagent/redraw/drawing.py`: `scatter` shape. `colour.py`: white point. `compare.py`: small crops are enlarged, several crops stack.
 - `src/strataagent/redraw/judge.py`: one call per order with a JSON answer instead of a `report_verdict` tool; a failure is an error and reverts nothing (before, it read as `unverified` and reverted the step).

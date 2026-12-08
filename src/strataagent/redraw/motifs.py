@@ -23,6 +23,8 @@ MIN_AREA_PX = 6
 MAX_INSTANCES = 600
 # How alike a place must be to the average copy (normalised correlation, 1 is identical) to count as one more.
 MATCH_FLOOR = 0.5
+# How much a group's hue is strengthened over what was seen: tape and dim light wash pastels out to near grey.
+HUE_BOOST = 3.0
 
 Box = tuple[int, int, int, int]
 
@@ -45,6 +47,8 @@ class Motifs(ApiModel):
     median_w: float
     median_h: float
     groups: list[str]
+    # The same groups with their hue strengthened: what a washed-out copy was probably printed in.
+    hues: list[str]
 
 
 def _ground(im: Image.Image, cell: int) -> NDArray[np.float64]:
@@ -94,19 +98,45 @@ def _matches(
     return found
 
 
-def _group(colours: NDArray[np.float64], k: int) -> tuple[list[int], list[str]]:
-    """A deterministic k-means over the instance colours, so a replayed run groups them the same way."""
+def _group(colours: NDArray[np.float64], ground: NDArray[np.float64], k: int) -> tuple[list[int], list[str], list[str]]:
+    """A deterministic k-means over what colour each copy is, so a replayed run groups them the same way.
+
+    Copies are compared by how they differ from the ground around them, with hue counted far above brightness: on a dim
+    or cast picture pastels differ very little in hue and a lot in how much light fell on them."""
     k = max(1, min(k, len(colours)))
-    order = np.argsort(colours @ np.array([0.6, -0.2, -0.4]))
-    centres = colours[order[[round(i * (len(order) - 1) / max(1, k - 1)) for i in range(k)]]].copy()
+    away = colours - ground
+    features = np.stack(
+        [away.mean(axis=1) * 0.25, (away[:, 0] - away[:, 1]) * 1.5, (away[:, 2] - (away[:, 0] + away[:, 1]) / 2)],
+        axis=1,
+    )
+    # Start from copies far apart from each other, so a rare colour gets a group of its own.
+    picked = [int(np.argmax(((features - features.mean(axis=0)) ** 2).sum(axis=1)))]
+    while len(picked) < k:
+        gap = ((features[:, None, :] - features[picked][None, :, :]) ** 2).sum(axis=2).min(axis=1)
+        picked.append(int(np.argmax(gap)))
+    centres = features[picked].copy()
     labels = np.zeros(len(colours), dtype=np.intp)
-    for _ in range(12):
-        labels = np.argmin(((colours[:, None, :] - centres[None, :, :]) ** 2).sum(axis=2), axis=1)
+    for _ in range(20):
+        labels = np.argmin(((features[:, None, :] - centres[None, :, :]) ** 2).sum(axis=2), axis=1)
         for c in range(k):
             if (labels == c).any():
-                centres[c] = colours[labels == c].mean(axis=0)
-    names = [hex_of((round(c[0]), round(c[1]), round(c[2]))) for c in centres]
-    return [int(v) for v in labels], names
+                centres[c] = features[labels == c].mean(axis=0)
+    names: list[str] = []
+    strong: list[str] = []
+    for c in range(k):
+        members = labels == c if (labels == c).any() else np.ones(len(colours), dtype=bool)
+        mean, behind = colours[members].mean(axis=0), ground[members].mean(axis=0)
+        names.append(_hex(mean))
+        # The ground (cast included, so a white point still removes it once), plus how much lighter the copies are,
+        # plus their own hue made visible.
+        off = mean - behind
+        strong.append(_hex(behind + off.mean() + HUE_BOOST * (off - off.mean())))
+    return [int(v) for v in labels], names, strong
+
+
+def _hex(rgb: NDArray[np.float64]) -> str:
+    r, g, b = (min(255, max(0, round(float(v)))) for v in rgb)
+    return hex_of((r, g, b))
 
 
 def find_motifs(png: bytes, region: Box | None = None, *, exclude: list[Box] | None = None, groups: int = 4) -> Motifs:
@@ -156,9 +186,11 @@ def find_motifs(png: bytes, region: Box | None = None, *, exclude: list[Box] | N
             core = arr[max(0, iy - side_h // 4) : iy + side_h // 4 + 1, max(0, ix - side_w // 4) : ix + side_w // 4 + 1]
             found.append((side_w * side_h, x, y, side_w, side_h, core.reshape(-1, 3).mean(axis=0)))
     if not found:
-        return Motifs(instances=[], median_w=0, median_h=0, groups=[])
+        return Motifs(instances=[], median_w=0, median_h=0, groups=[], hues=[])
     inv = 1 / scale
-    labels_k, names = _group(np.array([f[5] for f in found]), groups)
+    ground = _ground(small, 8)
+    behind = np.array([ground[min(size[1] - 1, int(f[2])), min(size[0] - 1, int(f[1]))] for f in found])
+    labels_k, names, strong = _group(np.array([f[5] for f in found]), behind, groups)
     instances = [
         Instance(
             x=round(box[0] + (f[1] + 0.5) * inv, 1),
@@ -175,4 +207,5 @@ def find_motifs(png: bytes, region: Box | None = None, *, exclude: list[Box] | N
         median_w=round(float(np.median([i.w for i in instances])), 1),
         median_h=round(float(np.median([i.h for i in instances])), 1),
         groups=names,
+        hues=strong,
     )

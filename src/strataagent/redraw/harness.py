@@ -416,17 +416,33 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
         summary: dict[str, Any] = {
             "copies": len(found.instances),
             "typical_size": [found.median_w, found.median_h],
-            "colours": [{"seen": c, "clean": vs.clean(c)} for c in found.groups],
+            "colours": [
+                {
+                    "group": g,
+                    "copies": sum(1 for i in found.instances if i.group == g),
+                    "seen": c,
+                    "clean": vs.clean(c),
+                    "hue": vs.clean(found.hues[g]),
+                }
+                for g, c in enumerate(found.groups)
+            ],
         }
+        fills = args.get("fills")
+        if fills is not None and (not isinstance(fills, list) or len(cast(list[Any], fills)) < len(found.groups)):
+            return ToolResult(
+                text=f"Error: fills is a list of {len(found.groups)} colours, one per group in order.", is_error=True
+            )
+        paint = [str(f) for f in cast(list[Any], fills)] if fills else [vs.clean(h) for h in found.hues]
         motif = args.get("motif")
         if motif is None:
             summary["use"] = (
-                "call again with 'motif': parts drawn around (0, 0) at the typical size, and an 'id', to draw all copies."
+                "call again with 'motif': parts drawn around (0, 0) at the typical size, and an 'id', to draw all copies "
+                "in each group's 'hue' colour, or give 'fills' to choose them."
             )
             return ToolResult(text=json.dumps(summary))
         typical = max(1.0, found.median_w * found.median_h) ** 0.5
         points = [
-            [i.x, i.y, round(min(1.4, max(0.7, (i.w * i.h) ** 0.5 / typical)), 2), vs.clean(i.colour)]
+            [i.x, i.y, round(min(1.4, max(0.7, (i.w * i.h) ** 0.5 / typical)), 2), paint[i.group]]
             for i in found.instances
         ]
         work = vs.drawing.model_copy(deep=True)
@@ -435,7 +451,7 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
                 id=str(args.get("id") or work.next_id()),
                 kind="scatter",
                 params={"motif": motif, "points": points},
-                fill=vs.clean(found.groups[0]),
+                fill=paint[0],
             )
             at = args.get("at")
             work.add(shape, at=int(at) if isinstance(at, int) else None)
@@ -660,6 +676,11 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
                         "description": "Boxes to ignore, such as a sheet lying on the pattern.",
                     },
                     "colours": {"type": "integer", "minimum": 1, "maximum": 8},
+                    "fills": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "A colour per group, in order.",
+                    },
                     "motif": {
                         "description": "One part or a list of {kind, params, fill?} around (0, 0) at typical size."
                     },

@@ -531,6 +531,7 @@ def test_one_call_traces_a_wallpaper_and_a_white_point_cleans_colours(db_session
             _call(10, "trace_pattern", motif={"kind": "nope"}),
             _call(11, "trace_pattern", exclude="all"),
             _call(12, "sample_colour", points="here"),
+            _call(15, "trace_pattern", exclude=[sheet_box], colours=2, motif=motif, id="again", fills=["#112233"]),
         ],
         [_call(13, "list_shapes")],
         [_call(14, "list_shapes")],
@@ -551,7 +552,7 @@ def test_one_call_traces_a_wallpaper_and_a_white_point_cleans_colours(db_session
     assert json.loads(answers["a5"]["text"])["added"] == ["balloons"]
     assert answers["a5"]["image_refs"], "a change shows its result"
     assert answers["a6"]["image_refs"]
-    for bad in ("a7", "a8", "a10", "a11", "a12"):
+    for bad in ("a7", "a8", "a10", "a11", "a12", "a15"):
         assert answers[bad]["is_error"], bad
     assert "No copies" in answers["a9"]["text"]
     # a restart rebuilds the traced shape and the white point from the ledger
