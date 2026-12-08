@@ -72,6 +72,8 @@ class ReviewRuntime:
     post_clean: bool = False
     max_turns: int = 40
     max_cost_usd: float = 3.0
+    # False only for a benchmark that must review every task to measure the reviewer itself (review/bench.py).
+    enforce_size: bool = True
 
 
 def workdir_for(rt: ReviewRuntime, repo: str, number: int, head_sha: str, attempt: int = 0) -> Path:
@@ -134,7 +136,7 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         base["merge_base"] = co.base_sha
         ws = _workspace(rt, base)
         why = size_reason(sum(f.added + f.removed for f in ws.diff.files), len(ws.diff.files))
-        if why is not None:
+        if why is not None and rt.enforce_size:
             raise TooLarge(why)
         elided = [f.path for f in ws.diff.files if f.elided is not None]
         envelope = build_envelope(
