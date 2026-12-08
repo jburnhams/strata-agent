@@ -68,7 +68,8 @@ use the list forms (`shapes`, `changes`, `regions`, `points`).
    each sheet ('plain', and 'white': true on one that should be white), each picture ('flat'), each block of lettering
    ('ink'). Do not zoom or sample first: it draws everything in place and keeps close-ups of every part in view.
 2. Look at the result, then call `judge`.
-3. Fix only what reads wrong: `edit_shape` for colours and moves; trace a part again with other `colours` or a better
+3. As soon as `judge` says the approved drawing is good enough to stop, call `Complete`; do not polish further.
+   Otherwise fix only what reads wrong: `edit_shape` for colours and moves; trace a part again with other `colours` or a better
    box; where traced lettering is rough, add clean `path` strokes instead and let `judge` pick. `check_positions` (with
    apply=true) nudges shapes onto the reference; its scores are hints, not the verdict.
 4. For what `trace_parts` does not cover: shapes are rect, ellipse, polygon, path, tile and scatter, and `compare` takes
@@ -651,6 +652,16 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
         ref = _store(ctx, overlay.picture(vs.edges(), drawn, region), kind="redraw_compare", media_type="image/png")
         return ToolResult(text=json.dumps(answer), artifacts=[ref], image_refs=[ref.sha256])
 
+    def _after_judge(kept: bool) -> str:
+        """What to do next: once the approved drawing is good enough, finishing beats polishing."""
+        finish = (
+            "Call Complete now with status 'done' and one criteria entry for EACH of these, each with the criterion's "
+            "exact text, status 'met' (or the truth) and evidence: " + " | ".join(vs.rubric)
+        )
+        if vs.approved_done:
+            return ("" if kept else "That step was reverted. ") + "The approved drawing is good enough. " + finish
+        return "" if kept else "Your step was reverted to the last approved drawing. Try a different change."
+
     def handle_judge(ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
         if vs.client is None:
             return ToolResult(
@@ -701,9 +712,7 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
                     "approved_version": vs.approved_version,
                     "version": vs.version,
                     "judgements_left": MAX_JUDGEMENTS - vs.judgements,
-                    "note": ""
-                    if kept
-                    else "Your step was reverted to the last approved drawing. Try a different change.",
+                    "note": _after_judge(kept),
                 }
             )
         )

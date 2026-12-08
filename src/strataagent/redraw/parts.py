@@ -10,6 +10,7 @@ curves; the author then fixes what reads wrong, and the judge decides."""
 
 import io
 import json
+import math
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -29,6 +30,8 @@ HOWS: tuple[How, ...] = ("plain", "flat", "ink", "pattern")
 UPSCALE = 3
 # A path's `d` is capped by the drawing; a trace over this drops smaller blobs until it fits.
 MAX_PATH_CHARS = 19_000
+# How far, in the picture's pixels, a thinned outline may stray from the traced one.
+SIMPLIFY_PX = 0.4
 # Groups of a pattern whose colours are nearer than this are one colour.
 SAME_COLOUR = 9.0
 
@@ -52,6 +55,31 @@ def _rgb(png: bytes) -> Image.Image:
 def _hex(rgb: NDArray[np.float64]) -> str:
     r, g, b = (min(255, max(0, round(float(v)))) for v in rgb)
     return hex_of((r, g, b))
+
+
+def simplify(ring: list[tuple[float, float]], tolerance: float) -> list[tuple[float, float]]:
+    """Drop the points of a closed ring that lie within `tolerance` of the line without them (Douglas-Peucker). Potrace
+    gives curves as many short steps and straight sides as few long ones, so dropping every other point cut corners off."""
+    if len(ring) < 5:
+        return ring
+
+    def thin(run: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        (ax, ay), (bx, by) = run[0], run[-1]
+        length = math.hypot(bx - ax, by - ay)
+        worst, at = 0.0, 0
+        for i, (px, py) in enumerate(run[1:-1], start=1):
+            away = (
+                abs((bx - ax) * (ay - py) - (ax - px) * (by - ay)) / length if length else math.hypot(px - ax, py - ay)
+            )
+            if away > worst:
+                worst, at = away, i
+        if worst <= tolerance:
+            return [run[0], run[-1]]
+        return thin(run[: at + 1])[:-1] + thin(run[at:])
+
+    # Cut the ring at the point farthest from its start, so both halves have ends to measure from.
+    far = max(range(len(ring)), key=lambda i: math.hypot(ring[i][0] - ring[0][0], ring[i][1] - ring[0][1]))
+    return thin(ring[: far + 1])[:-1] + thin([*ring[far:], ring[0]])[:-1]
 
 
 def trace_mask(
@@ -85,12 +113,8 @@ def trace_mask(
             blobs = [[max(blobs, key=lambda b: max(x for x, _ in b[0]) - min(x for x, _ in b[0]))[0]]]
         for blob in blobs:
             for ring in blob:
-                points = [
-                    f"{round(origin[0] + x / scale, 1):g} {round(origin[1] + (height - y) / scale, 1):g}"
-                    for x, y in ring[:-1]
-                ]
-                # Potrace gives a curve as many short steps; every second one draws the same shape.
-                points = points[::2] if len(points) > 12 else points
+                mapped = [(origin[0] + x / scale, origin[1] + (height - y) / scale) for x, y in ring[:-1]]
+                points = [f"{round(x, 1):g} {round(y, 1):g}" for x, y in simplify(mapped, SIMPLIFY_PX)]
                 d.append("M " + " L ".join(points) + " Z")
         text = " ".join(d)
         if len(text) <= MAX_PATH_CHARS:

@@ -727,8 +727,9 @@ PARTS = [
 ]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="potrace is a POSIX system package")
-def test_one_call_traces_every_part_in_place(db_session: Session, tmp_path: Path):
+def test_one_call_traces_every_part_in_place(db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    if sys.platform == "win32":  # potrace is a POSIX package: a stand-in outline keeps the rest of the path tested
+        monkeypatch.setattr(parts, "trace_mask", lambda mask, **_k: "M 0 0 L 4 0 L 4 4 Z" if mask.any() else None)
     steps = [
         [_call(1, "trace_parts", parts=PARTS)],
         [
@@ -782,3 +783,10 @@ def test_trace_mask_keeps_holes_unless_only_the_outline_is_wanted():
     assert rim.count("M ") == 1
     assert parts.trace_mask(mask & False, origin=(0, 0), scale=1) is None
     assert parts.close_ups(_picture(), [], {}).startswith(b"\x89PNG")
+
+
+def test_simplifying_an_outline_keeps_its_corners():
+    side = [float(v) for v in range(0, 101, 10)]
+    square = [(x, 0.0) for x in side] + [(100.0, 100.0)] + [(0.0, 100.0)]
+    assert parts.simplify(square, 0.4) == [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]
+    assert parts.simplify(square[:3], 0.4) == square[:3]
