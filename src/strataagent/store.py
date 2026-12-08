@@ -6,7 +6,7 @@ share one validated contract."""
 import datetime
 import hashlib
 import json
-from typing import Literal
+from typing import Any, Literal, cast
 
 from pydantic import Field
 from sqlalchemy import delete, func, select, update
@@ -168,6 +168,67 @@ def page_runs(s: Session, after: int | None = None, limit: int = 20) -> Page[eng
     items = [engine.summarize_run(r) for r in rows[:limit]]
     nxt = str(items[-1].id) if has_more and items else None
     return Page(items=items, next=nxt, total=None)
+
+
+class RunPicture(ApiModel):
+    """A picture a person should see on a run's page: what it was given, or what it made."""
+
+    sha256: str
+    label: str
+
+
+def accepted_drawings(s: Session, run_id: int) -> list[str]:
+    """The drawings a run's judge accepted, in the order it accepted them: the last is the run's drawing.
+
+    Read from the run's own record, because an artifact is stored once for all runs: the same drawing accepted again,
+    or by a second run, keeps its first owner and date. Runs recorded before the ledger held the drawing fall back to
+    the artifacts they produced."""
+    found: list[str] = []
+    rows = s.scalars(
+        select(RunEvent.payload_json)
+        .where(RunEvent.run_id == run_id, RunEvent.kind == "tool_result")
+        .order_by(RunEvent.seq)
+    )
+    for raw in rows:
+        payload = cast(dict[str, Any], json.loads(raw))
+        if payload.get("name") != "judge":
+            continue
+        # The ledger keeps each result's artifacts as their hashes.
+        for sha in cast(list[str], payload.get("artifacts") or []):
+            artifact = s.get(Artifact, sha)
+            if artifact is not None and artifact.kind == "redraw_svg":
+                found.append(sha)
+    if found:
+        return found
+    return list(
+        s.scalars(
+            select(Artifact.sha256)
+            .where(Artifact.produced_by_run_id == run_id, Artifact.kind == "redraw_svg")
+            .order_by(Artifact.created, Artifact.sha256)
+        )
+    )
+
+
+def run_pictures(s: Session, run_id: int) -> list[RunPicture]:
+    """What the run was shown, then the drawings it had accepted (the final one first). The event log holds every
+    other picture, as small thumbnails among the steps."""
+    row = s.get(AgentRun, run_id)
+    if row is None:
+        raise KeyError(f"There is no run {run_id}.")
+    given = engine.RunSpec.model_validate_json(row.spec_json).initial_image_refs
+    if row.template_name == "redraw.judge" and len(given) == 3:
+        labels = ["Original", "Drawing A", "Drawing B"]
+    elif len(given) == 1:
+        labels = ["Original"]
+    else:
+        labels = [f"Given {n}" for n in range(1, len(given) + 1)]
+    out = [RunPicture(sha256=sha, label=label) for sha, label in zip(given, labels, strict=True)]
+    accepted = accepted_drawings(s, run_id)
+    if accepted:
+        out.append(RunPicture(sha256=accepted[-1], label="Final drawing"))
+        earlier = [sha for sha in dict.fromkeys(accepted[:-1]) if sha != accepted[-1]]
+        out += [RunPicture(sha256=sha, label=f"Accepted drawing {n}") for n, sha in enumerate(earlier, start=1)]
+    return out
 
 
 def get_run(s: Session, run_id: int) -> engine.RunSummary:

@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 from sqlalchemy.orm import Session
 from strata_python.testing import run_cli
 
-from strataagent import artifacts, cli, engine, llm, retrospective, settings, worker
+from strataagent import artifacts, cli, engine, llm, retrospective, settings, store, worker
 from strataagent.models import AgentRun, ProblemReport, RunEvent
 from strataagent.redraw import colour, compare, drawing, harness, judge, lattice, motifs, overlay, parts
 from strataagent.redraw.drawing import Drawing, Shape
@@ -944,3 +944,45 @@ def test_a_part_called_ground_keeps_its_backdrop_and_a_failed_replay_stops(
     monkeypatch.setattr(parts, "pattern", gone)
     with pytest.raises(RuntimeError, match="Could not rebuild"):
         harness.rebuild_session(db_session, run, spec, root=tmp_path, client=None)
+
+
+def test_a_run_lists_what_it_was_given_and_what_was_accepted(db_session: Session, tmp_path: Path):
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")], [[_call(1, "add_shape", **SHEET)], [_call(2, "judge")], [_complete()]]
+    )
+    res = harness.run_redraw(db_session, _picture(), llm_client=client, root=tmp_path, max_turns=8, retrospect=False)
+    assert [p.label for p in store.run_pictures(db_session, res.run.id)] == ["Original", "Final drawing"]
+    child = store.list_child_runs(db_session, res.run.id)[0]
+    assert [p.label for p in store.run_pictures(db_session, child.id)] == ["Original", "Drawing A", "Drawing B"]
+    with pytest.raises(KeyError):
+        store.run_pictures(db_session, 999)
+
+
+def test_the_accepted_order_is_the_runs_own_even_for_a_drawing_stored_before(db_session: Session, tmp_path: Path):
+    other = {**SHEET, "id": "other", "params": {"x": 10, "y": 10, "w": 20, "h": 20}}
+
+    def once() -> int:
+        client = AuthorAndJudge(
+            [("B", "no"), ("A", "no")] * 3,
+            [
+                [_call(1, "add_shape", **SHEET), _call(2, "judge")],
+                [_call(3, "add_shape", **other), _call(4, "judge")],
+                [_call(5, "remove_shape", id="other"), _call(6, "judge")],
+                [_call(7, "list_shapes")],
+                [_call(8, "list_shapes")],
+            ],
+        )
+        return harness.run_redraw(
+            db_session, _picture(), llm_client=client, root=tmp_path, max_turns=9, retrospect=False
+        ).run.id
+
+    first, second = once(), once()
+    for run_id in (first, second):  # X, Y, then X again: the run's drawing is X, in both runs
+        accepted = store.accepted_drawings(db_session, run_id)
+        assert len(accepted) == 3
+        assert accepted[0] == accepted[2] != accepted[1]
+        latest = harness.latest_approved(db_session, run_id)
+        assert latest is not None
+        assert latest.sha256 == accepted[0]
+        labels = [p.label for p in store.run_pictures(db_session, run_id)]
+        assert labels == ["Original", "Final drawing", "Accepted drawing 1"]

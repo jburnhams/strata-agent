@@ -260,6 +260,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/pictures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run Pictures */
+        get: operations["get_run_pictures_api_runs__run_id__pictures_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{run_id}/step": {
         parameters: {
             query?: never;
@@ -974,6 +991,16 @@ export interface components {
              * @default 0
              */
             unread_count: number;
+        };
+        /**
+         * RunPicture
+         * @description A picture a person should see on a run's page: what it was given, or what it made.
+         */
+        RunPicture: {
+            /** Label */
+            label: string;
+            /** Sha256 */
+            sha256: string;
         };
         /**
          * RunSummary
@@ -1884,6 +1911,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EventRecord"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_pictures_api_runs__run_id__pictures_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPicture"][];
                 };
             };
             /** @description Validation Error */
