@@ -92,7 +92,10 @@ def test_two_findings_on_one_line_are_kept_apart_when_one_is_held(
         workdir=tmp_path / "work",
     )
     assert [f["message"].startswith(FINDING["title"]) for f in out["findings"]] == [True]
-    assert out["usage"] == {"held": 1}
+    assert out["usage"]["held"] == 1
+    assert out["model"] == "test-model"
+    assert out["usage"]["total_tokens"] == out["usage"]["prompt_tokens"] + out["usage"]["completion_tokens"]
+    assert out["usage"]["cost_usd"] >= 0
 
 
 def test_the_command_writes_the_findings_file(

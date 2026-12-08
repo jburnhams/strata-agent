@@ -1,5 +1,6 @@
 import type {
   BackendInfo,
+  BenchRunDetail,
   EventRecord,
   LearningCandidateOut,
   ProblemReportOut,
@@ -451,3 +452,76 @@ export const initialLearnings: LearningCandidateOut[] = [
     created: '2026-12-01T11:00:00Z',
   },
 ]
+
+const benchScores = {
+  grounded_precision: 0.75,
+  grounded_recall: 0.5,
+  augmented_precision: 0.8,
+  augmented_recall: 0.55,
+  candidate_count: 4,
+  golden_tp_count: 6,
+  matched_tp_count: 3,
+  novel_tp_count: 0,
+}
+
+const benchPr = (key: string, message: string) => ({
+  pr_key: key,
+  scores: benchScores,
+  findings: [
+    {
+      file: 'src/cart.py',
+      start_line: 12,
+      end_line: 14,
+      message,
+      status: 'matched_tp' as const,
+      severity: 'high',
+      category: 'correctness',
+    },
+    {
+      file: 'src/cart.py',
+      start_line: 40,
+      end_line: 40,
+      message: 'This name could be clearer.',
+      status: 'novel_fp' as const,
+      severity: 'low',
+      category: 'maintainability',
+    },
+  ],
+  golden: [
+    { file: 'src/cart.py', start_line: 12, end_line: 14, message, severity: 'high', category: 'correctness', found: true },
+    {
+      file: 'src/cart.py',
+      start_line: 20,
+      end_line: 20,
+      message: 'An empty cart divides by zero.',
+      severity: 'medium',
+      category: 'reliability',
+      found: false,
+    },
+  ],
+})
+
+export const benchRun: BenchRunDetail = {
+  run: {
+    id: 1,
+    name: 'baseline-001',
+    agent: 'strata-agent',
+    reviewer_model: 'claude-haiku',
+    judge_model: 'strata/claude-sonnet',
+    pr_count: 2,
+    scores: benchScores,
+    reviewer_cost_usd: 0.12,
+    judge_cost_usd: 0.034,
+    time_ms: 210_000,
+    note: 'First baseline.',
+    golden_hash: 'a1b2c3d4e5f6',
+    prs_hash: '0f1e2d3c4b5a',
+    judged: '2026-12-08T10:00:00Z',
+  },
+  by_severity: [{ name: 'high', scores: benchScores }],
+  by_category: [{ name: 'correctness', scores: benchScores }],
+  prs: [
+    benchPr('example_shop_7-abcdef01', 'The total ignores quantity.'),
+    benchPr('example_shop_9-12345678', 'The discount is applied twice.'),
+  ],
+}

@@ -152,6 +152,38 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_review_bench_import(a: argparse.Namespace) -> int:
+    """`review bench-import`: keep a judged run folder's scores in the records, for the web app's Benchmark page."""
+    from strataagent.review import bench_results
+
+    with db.session() as s:
+        try:
+            run = bench_results.import_run(
+                s,
+                Path(a.run_dir),
+                name=a.name,
+                golden_dir=Path(a.golden) if a.golden else None,
+                reviewer_model=a.reviewer_model,
+                reviewer_cost_usd=a.reviewer_cost,
+                judge_cost_usd=a.judge_cost,
+                note=a.note,
+            )
+        except ValueError as e:
+            sys.exit(str(e))
+    sc = run.scores
+    ratios = " ".join(
+        f"{k}={'-' if v is None else f'{v:.1%}'}"
+        for k, v in (
+            ("GP", sc.grounded_precision),
+            ("GR", sc.grounded_recall),
+            ("AP", sc.augmented_precision),
+            ("AR", sc.augmented_recall),
+        )
+    )
+    print(f"  #{run.id} {run.name}: {run.pr_count} PR(s), {ratios}")
+    return 0
+
+
 def cmd_review(a: argparse.Namespace) -> int:
     """`review run owner/name#123`, `review poll`, `review list`: reviews of GitHub pull requests (docs/review.md)."""
     if a.review_cmd == "list":
@@ -525,6 +557,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="review large diffs too (the product skips them): measures the reviewer alone",
     )
     rb.set_defaults(fn=cmd_review_bench)
+    ri = rsub.add_parser("bench-import", help="store a judged ReviewBench run folder in the records")
+    ri.add_argument("run_dir", help="folder with findings/ and scoring/results.json")
+    ri.add_argument("--name", help="run name (default the folder's); the same name replaces the earlier import")
+    ri.add_argument("--golden", help="ReviewBench's golden/ folder, to record which known findings were missed")
+    ri.add_argument("--reviewer-model", help="when the findings files do not say")
+    ri.add_argument("--reviewer-cost", type=float, help="USD, when the findings files do not say")
+    ri.add_argument("--judge-cost", type=float, help="USD (ReviewBench's results do not hold it)")
+    ri.add_argument("--note", default="")
+    ri.set_defaults(fn=cmd_review_bench_import)
     rl = rsub.add_parser("list", help="recent reviews")
     rl.add_argument("--limit", type=int, default=30)
     rl.add_argument("--json", action="store_true")

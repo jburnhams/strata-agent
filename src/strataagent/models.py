@@ -259,3 +259,48 @@ class PrReview(Base):
     findings_posted: Mapped[int] = mapped_column(Integer, default=0)
     github_review_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None)
     detail: Mapped[str] = mapped_column(Text, default="")
+
+
+class BenchRun(Base):
+    """One judged ReviewBench run, imported from its folder (`review/bench_results.py`). The ratios are upstream's
+    macro averages; `results_json` is its whole `results.json`."""
+
+    __tablename__ = "bench_runs"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    agent: Mapped[str] = mapped_column(String(120))
+    reviewer_model: Mapped[str] = mapped_column(String(200))
+    judge_model: Mapped[str] = mapped_column(String(200))
+    pr_count: Mapped[int] = mapped_column(Integer)
+    grounded_precision: Mapped[float | None] = mapped_column(Float, nullable=True)
+    grounded_recall: Mapped[float | None] = mapped_column(Float, nullable=True)
+    augmented_precision: Mapped[float | None] = mapped_column(Float, nullable=True)
+    augmented_recall: Mapped[float | None] = mapped_column(Float, nullable=True)
+    candidate_count: Mapped[int] = mapped_column(Integer)
+    golden_tp_count: Mapped[int] = mapped_column(Integer)
+    matched_tp_count: Mapped[int] = mapped_column(Integer)
+    novel_tp_count: Mapped[int] = mapped_column(Integer)
+    reviewer_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    judge_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    time_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    note: Mapped[str] = mapped_column(Text)
+    golden_hash: Mapped[str] = mapped_column(String(64))
+    prs_hash: Mapped[str] = mapped_column(String(64))
+    results_json: Mapped[str] = mapped_column(Text)
+    judged: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+
+
+class BenchPr(Base):
+    """One PR of a benchmark run: its scores, the reviewer's findings and the known true findings."""
+
+    __tablename__ = "bench_prs"
+    __table_args__ = (UniqueConstraint("run_id", "pr_key"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    run_id: Mapped[int] = mapped_column(Integer, ForeignKey("bench_runs.id", ondelete="CASCADE"), index=True)
+    pr_key: Mapped[str] = mapped_column(String(200))
+    scores_json: Mapped[str] = mapped_column(Text)
+    findings_json: Mapped[str] = mapped_column(Text)
+    golden_json: Mapped[str] = mapped_column(Text)

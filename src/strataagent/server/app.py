@@ -16,7 +16,9 @@ error answers ({detail, payload}), and the web app's pages. Keel Core routes:
     GET    /api/runs/{id}/events          ordered RunEvent ledger for a run
     GET    /api/runs/{id}/trace           traces.jsonl export
     GET    /api/artifacts/{sha256}        artifact metadata
-    GET    /api/artifacts/{sha256}/raw    raw artifact bytes with media_type"""
+    GET    /api/artifacts/{sha256}/raw    raw artifact bytes with media_type
+    GET    /api/bench/runs                imported ReviewBench runs, the latest first
+    GET    /api/bench/runs/{id}           one run: breakdowns, findings and what was missed"""
 
 import os
 from collections.abc import Sequence
@@ -30,6 +32,7 @@ from strata_python.contracts import Page
 from strata_python.db.web import DbSession, add_database
 
 from strataagent import __version__, artifacts, db, engine, gates, settings, store, system, worker
+from strataagent.review import bench_results
 from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
 from strataagent.vectorise import sweep as vec_sweep
@@ -234,6 +237,14 @@ def create_app() -> FastAPI:
         s: DbSession,
     ) -> store.LearningCandidateOut:
         return store.update_learning_status(s, learning_id, b.status)
+
+    @app.get("/api/bench/runs")
+    def get_bench_runs(s: DbSession) -> list[bench_results.BenchRunSummary]:
+        return bench_results.list_runs(s)
+
+    @app.get("/api/bench/runs/{run_id}")
+    def get_bench_run(run_id: int, s: DbSession) -> bench_results.BenchRunDetail:
+        return bench_results.get_run(s, run_id)
 
     web.add_web(app, STATIC, LANDING)  # last: its catch-all serves the web app at every other path
     return app

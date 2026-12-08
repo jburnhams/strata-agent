@@ -20,6 +20,12 @@ export type ProblemStatus = Schema<'ProblemReportUpdateIn'>['status']
 export type LearningCandidateOut = Schema<'LearningCandidateOut'>
 export type LearningStatus = Schema<'LearningStatusUpdateIn'>['status']
 export type RunDigest = Schema<'RunDigest'>
+export type BenchRunSummary = Schema<'BenchRunSummary'>
+export type BenchRunDetail = Schema<'BenchRunDetail'>
+export type BenchPrResult = Schema<'BenchPrResult'>
+export type BenchFinding = Schema<'BenchFinding'>
+export type BenchGolden = Schema<'BenchGolden'>
+export type BenchGroup = Schema<'BenchGroup'>
 export type Folder = Schema<'Folder'>
 export type SystemStatus = Schema<'StrataAgentSystemInfo'>
 
@@ -37,6 +43,8 @@ export const keys = {
   problems: ['problems'] as const,
   learnings: ['learnings'] as const,
   templates: ['templates'],
+  bench: ['bench'] as const,
+  benchRun: (id: number) => ['bench', id] as const,
   vectoriseBackends: ['vectorise', 'backends'],
   vectoriseItems: ['vectorise', 'items'],
   vectoriseItem: (id: number) => ['vectorise', 'items', id] as const,

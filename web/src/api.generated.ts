@@ -37,6 +37,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bench/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Bench Runs */
+        get: operations["get_bench_runs_api_bench_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bench/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Bench Run */
+        get: operations["get_bench_run_api_bench_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/gates/{gate_id}/replies": {
         parameters: {
             query?: never;
@@ -649,6 +683,139 @@ export interface components {
             presets: components["schemas"]["TracerPreset"][];
             /** Version */
             version: string | null;
+        };
+        /**
+         * BenchFinding
+         * @description One finding the reviewer raised, with the judge's verdict on it.
+         */
+        BenchFinding: {
+            /**
+             * Category
+             * @default
+             */
+            category: string;
+            /** End Line */
+            end_line: number;
+            /** File */
+            file: string;
+            /** Message */
+            message: string;
+            /**
+             * Severity
+             * @default
+             */
+            severity: string;
+            /** Start Line */
+            start_line: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "matched_tp" | "matched_fp" | "novel_tp" | "novel_fp";
+        };
+        /**
+         * BenchGolden
+         * @description One of the benchmark's known true findings, and whether the reviewer covered it.
+         */
+        BenchGolden: {
+            /** Category */
+            category: string;
+            /** End Line */
+            end_line: number;
+            /** File */
+            file: string;
+            /** Found */
+            found: boolean;
+            /** Message */
+            message: string;
+            /** Severity */
+            severity: string;
+            /** Start Line */
+            start_line: number;
+        };
+        /**
+         * BenchGroup
+         * @description The scores for one severity or one category.
+         */
+        BenchGroup: {
+            /** Name */
+            name: string;
+            scores: components["schemas"]["BenchScores"];
+        };
+        /** BenchPrResult */
+        BenchPrResult: {
+            /** Findings */
+            findings: components["schemas"]["BenchFinding"][];
+            /** Golden */
+            golden: components["schemas"]["BenchGolden"][];
+            /** Pr Key */
+            pr_key: string;
+            scores: components["schemas"]["BenchScores"];
+        };
+        /** BenchRunDetail */
+        BenchRunDetail: {
+            /** By Category */
+            by_category: components["schemas"]["BenchGroup"][];
+            /** By Severity */
+            by_severity: components["schemas"]["BenchGroup"][];
+            /** Prs */
+            prs: components["schemas"]["BenchPrResult"][];
+            run: components["schemas"]["BenchRunSummary"];
+        };
+        /** BenchRunSummary */
+        BenchRunSummary: {
+            /** Agent */
+            agent: string;
+            /** Golden Hash */
+            golden_hash: string;
+            /** Id */
+            id: number;
+            /** Judge Cost Usd */
+            judge_cost_usd: number | null;
+            /** Judge Model */
+            judge_model: string;
+            /**
+             * Judged
+             * Format: date-time
+             */
+            judged: string;
+            /** Name */
+            name: string;
+            /** Note */
+            note: string;
+            /** Pr Count */
+            pr_count: number;
+            /** Prs Hash */
+            prs_hash: string;
+            /** Reviewer Cost Usd */
+            reviewer_cost_usd: number | null;
+            /** Reviewer Model */
+            reviewer_model: string;
+            scores: components["schemas"]["BenchScores"];
+            /** Time Ms */
+            time_ms: number | null;
+        };
+        /**
+         * BenchScores
+         * @description ReviewBench's headline numbers; a ratio is null when upstream had nothing to divide by.
+         */
+        BenchScores: {
+            /** Augmented Precision */
+            augmented_precision: number | null;
+            /** Augmented Recall */
+            augmented_recall: number | null;
+            /** Candidate Count */
+            candidate_count: number;
+            /** Golden Tp Count */
+            golden_tp_count: number;
+            /** Grounded Precision */
+            grounded_precision: number | null;
+            /** Grounded Recall */
+            grounded_recall: number | null;
+            /** Matched Tp Count */
+            matched_tp_count: number;
+            /** Novel Tp Count */
+            novel_tp_count: number;
         };
         /**
          * EventRecord
@@ -1435,6 +1602,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_bench_runs_api_bench_runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BenchRunSummary"][];
+                };
+            };
+        };
+    };
+    get_bench_run_api_bench_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BenchRunDetail"];
                 };
             };
             /** @description Validation Error */

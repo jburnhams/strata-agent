@@ -15,6 +15,7 @@ import type {
 } from '../api'
 import type { components } from '../api.generated'
 import {
+  benchRun,
   defaultSettings,
   initialEvents,
   initialLearnings,
@@ -105,11 +106,17 @@ export const paths = {
   problem: '/api/problems/:id',
   learnings: '/api/learnings',
   learning: '/api/learnings/:id',
+  benchRuns: '/api/bench/runs',
+  benchRun: '/api/bench/runs/:id',
 } as const
 
 const refused = (detail: string, status = 400) => HttpResponse.json({ detail }, { status })
 
 export const handlers = [
+  http.get(at(paths.benchRuns), () => HttpResponse.json([benchRun.run])),
+  http.get(at(paths.benchRun), ({ params }) =>
+    Number(params.id) === benchRun.run.id ? HttpResponse.json(benchRun) : refused(`no benchmark run ${String(params.id)}`, 404),
+  ),
   http.get(at(paths.health), () => HttpResponse.json({ ok: true, version: systemStatus.version, commit: systemStatus.commit })),
   http.get(at(paths.system), () => HttpResponse.json({ ...systemStatus, runs: mock.runs.length, templates: mock.templates.length })),
   http.get(at(paths.settings), () => HttpResponse.json(mock.settings)),
@@ -354,6 +361,7 @@ export const handlers = [
   }),
 ]
 
+export const benchEmpty = http.get(at(paths.benchRuns), () => HttpResponse.json([]))
 export const problemsEmpty = http.get(at(paths.problems), () => HttpResponse.json([]))
 export const learningsEmpty = http.get(at(paths.learnings), () => HttpResponse.json([]))
 
