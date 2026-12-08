@@ -6,7 +6,7 @@ share one validated contract."""
 import datetime
 import hashlib
 import json
-from typing import Literal
+from typing import Any, Literal, cast
 
 from pydantic import Field
 from sqlalchemy import delete, func, select, update
@@ -177,6 +177,38 @@ class RunPicture(ApiModel):
     label: str
 
 
+def accepted_drawings(s: Session, run_id: int) -> list[str]:
+    """The drawings a run's judge accepted, in the order it accepted them: the last is the run's drawing.
+
+    Read from the run's own record, because an artifact is stored once for all runs: the same drawing accepted again,
+    or by a second run, keeps its first owner and date. Runs recorded before the ledger held the drawing fall back to
+    the artifacts they produced."""
+    found: list[str] = []
+    rows = s.scalars(
+        select(RunEvent.payload_json)
+        .where(RunEvent.run_id == run_id, RunEvent.kind == "tool_result")
+        .order_by(RunEvent.seq)
+    )
+    for raw in rows:
+        payload = cast(dict[str, Any], json.loads(raw))
+        if payload.get("name") != "judge":
+            continue
+        # The ledger keeps each result's artifacts as their hashes.
+        for sha in cast(list[str], payload.get("artifacts") or []):
+            artifact = s.get(Artifact, sha)
+            if artifact is not None and artifact.kind == "redraw_svg":
+                found.append(sha)
+    if found:
+        return found
+    return list(
+        s.scalars(
+            select(Artifact.sha256)
+            .where(Artifact.produced_by_run_id == run_id, Artifact.kind == "redraw_svg")
+            .order_by(Artifact.created, Artifact.sha256)
+        )
+    )
+
+
 def run_pictures(s: Session, run_id: int) -> list[RunPicture]:
     """What the run was shown, then the drawings it had accepted (the final one first). The event log holds every
     other picture, as small thumbnails among the steps."""
@@ -191,16 +223,11 @@ def run_pictures(s: Session, run_id: int) -> list[RunPicture]:
     else:
         labels = [f"Given {n}" for n in range(1, len(given) + 1)]
     out = [RunPicture(sha256=sha, label=label) for sha, label in zip(given, labels, strict=True)]
-    accepted = list(
-        s.scalars(
-            select(Artifact.sha256)
-            .where(Artifact.produced_by_run_id == run_id, Artifact.kind == "redraw_svg")
-            .order_by(Artifact.created, Artifact.sha256)
-        )
-    )
+    accepted = accepted_drawings(s, run_id)
     if accepted:
         out.append(RunPicture(sha256=accepted[-1], label="Final drawing"))
-        out += [RunPicture(sha256=sha, label=f"Accepted drawing {n}") for n, sha in enumerate(accepted[:-1], start=1)]
+        earlier = [sha for sha in dict.fromkeys(accepted[:-1]) if sha != accepted[-1]]
+        out += [RunPicture(sha256=sha, label=f"Accepted drawing {n}") for n, sha in enumerate(earlier, start=1)]
     return out
 
 

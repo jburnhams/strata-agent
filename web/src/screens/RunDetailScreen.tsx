@@ -134,29 +134,38 @@ export function RunDetailScreen() {
         )}
       </DataView>
 
-      {/* Most runs have no pictures, so the section appears only for those that do. */}
-      {picturesLoad.status === 'ready' && picturesLoad.data.length > 0 && (
+      {/* Most runs have no pictures, so once that is known the section goes. */}
+      {!(picturesLoad.status === 'ready' && picturesLoad.data.length === 0) && (
         <section aria-labelledby="pictures-heading" className="grid gap-3">
           <h2 id="pictures-heading" className="type-heading">
             Pictures
           </h2>
-          <ul className="grid gap-4 sm:grid-cols-2">
-            {picturesLoad.data.map(picture => (
-              <li key={`${picture.label}-${picture.sha256}`} className="grid min-w-0 gap-1">
-                <span className="type-body-sm font-medium text-muted-foreground">{picture.label}</span>
-                <a href={api.url(`/api/artifacts/${picture.sha256}/raw`)} target="_blank" rel="noreferrer">
-                  <Thumbnail
-                    src={api.url(`/api/artifacts/${picture.sha256}/raw`)}
-                    alt={picture.label}
-                    aspect="4/3"
-                    fit="contain"
-                    missing="Image unavailable"
-                    className="w-full rounded-control border border-border bg-surface-sunken"
-                  />
-                </a>
-              </li>
-            ))}
-          </ul>
+          <DataView
+            state={picturesLoad}
+            isEmpty={rows => rows.length === 0}
+            skeleton={<Skeleton className="h-40 w-full" />}
+            empty={<EmptyState title="No pictures">This run was given and made none.</EmptyState>}
+          >
+            {pictures => (
+              <ul className="grid gap-4 sm:grid-cols-2">
+                {pictures.map(picture => (
+                  <li key={`${picture.label}-${picture.sha256}`} className="grid min-w-0 gap-1">
+                    <span className="type-body-sm font-medium text-muted-foreground">{picture.label}</span>
+                    <a href={api.url(`/api/artifacts/${picture.sha256}/raw`)} target="_blank" rel="noreferrer">
+                      <Thumbnail
+                        src={api.url(`/api/artifacts/${picture.sha256}/raw`)}
+                        alt={picture.label}
+                        aspect="4/3"
+                        fit="contain"
+                        missing="Image unavailable"
+                        className="w-full rounded-control border border-border bg-surface-sunken"
+                      />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </DataView>
         </section>
       )}
 

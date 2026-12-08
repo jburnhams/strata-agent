@@ -736,9 +736,12 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
         vs.last = verdict
         kept = verdict.verdict == "better"
         vs.apply_judgement(kept=kept, done=kept and verdict.done == "yes")
-        if kept:
-            _store(ctx, vs.approved.to_svg().encode(), kind="redraw_svg", media_type="image/svg+xml")
+        # In the result, so the run's own record says which drawing each verdict accepted.
+        accepted = (
+            [_store(ctx, vs.approved.to_svg().encode(), kind="redraw_svg", media_type="image/svg+xml")] if kept else []
+        )
         return ToolResult(
+            artifacts=accepted,
             text=json.dumps(
                 {
                     "verdict": verdict.verdict,
@@ -751,7 +754,7 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
                     "judgements_left": MAX_JUDGEMENTS - vs.judgements,
                     "note": _after_judge(kept),
                 }
-            )
+            ),
         )
 
     def check_complete(_args: dict[str, Any]) -> list[str]:
@@ -1099,14 +1102,8 @@ def tools_for_run(run: AgentRun, *, root: Path | None = None, llm_client: llm.Ll
 
 def latest_approved(s: Session, run_id: int) -> artifacts.ArtifactRef | None:
     """The last drawing the judge approved, as stored (`redraw_svg`), or None if none was."""
-    from strataagent.models import Artifact
-
-    row = s.scalars(
-        select(Artifact)
-        .where(Artifact.produced_by_run_id == run_id, Artifact.kind == "redraw_svg")
-        .order_by(Artifact.created.desc(), Artifact.sha256)
-    ).first()
-    return artifacts.get_meta(s, row.sha256) if row is not None else None
+    accepted = store.accepted_drawings(s, run_id)
+    return artifacts.get_meta(s, accepted[-1]) if accepted else None
 
 
 def run_redraw(

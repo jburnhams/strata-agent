@@ -956,3 +956,33 @@ def test_a_run_lists_what_it_was_given_and_what_was_accepted(db_session: Session
     assert [p.label for p in store.run_pictures(db_session, child.id)] == ["Original", "Drawing A", "Drawing B"]
     with pytest.raises(KeyError):
         store.run_pictures(db_session, 999)
+
+
+def test_the_accepted_order_is_the_runs_own_even_for_a_drawing_stored_before(db_session: Session, tmp_path: Path):
+    other = {**SHEET, "id": "other", "params": {"x": 10, "y": 10, "w": 20, "h": 20}}
+
+    def once() -> int:
+        client = AuthorAndJudge(
+            [("B", "no"), ("A", "no")] * 3,
+            [
+                [_call(1, "add_shape", **SHEET), _call(2, "judge")],
+                [_call(3, "add_shape", **other), _call(4, "judge")],
+                [_call(5, "remove_shape", id="other"), _call(6, "judge")],
+                [_call(7, "list_shapes")],
+                [_call(8, "list_shapes")],
+            ],
+        )
+        return harness.run_redraw(
+            db_session, _picture(), llm_client=client, root=tmp_path, max_turns=9, retrospect=False
+        ).run.id
+
+    first, second = once(), once()
+    for run_id in (first, second):  # X, Y, then X again: the run's drawing is X, in both runs
+        accepted = store.accepted_drawings(db_session, run_id)
+        assert len(accepted) == 3
+        assert accepted[0] == accepted[2] != accepted[1]
+        latest = harness.latest_approved(db_session, run_id)
+        assert latest is not None
+        assert latest.sha256 == accepted[0]
+        labels = [p.label for p in store.run_pictures(db_session, run_id)]
+        assert labels == ["Original", "Final drawing", "Accepted drawing 1"]
