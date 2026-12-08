@@ -5,8 +5,11 @@ Delegates HTTP transport, OpenAI chat payloads, and batch job submission/polling
 - `priority="normal" | "low"`: asynchronous `POST /api/jobs/bulk` on role `chat` (`clients.models.chat_submit`) +
   non-blocking `GET /api/jobs/{id}?wait=0` (`clients.models.poll`)."""
 
+import re
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, TypeVar
 
 from pydantic import Field
 from strata_python.clients import models as sm
@@ -156,35 +159,90 @@ def _from_chat_answer(ans: sm.ChatAnswer) -> LlmResponse:
     )
 
 
+_T = TypeVar("_T")
+# strata-models stops waiting on a slow call before the call stops: it answers with the job to ask about.
+_STILL_GOING = re.compile(r"job (\d+) is still (?:queued|running)")
+
+
 class StrataModelsClient:
     """Thin adapter from `LlmClient` onto `strata_python.clients.models`."""
 
-    def __init__(self, base_url: str = "http://127.0.0.1:8366", *, timeout: float = 300.0) -> None:
+    # Waits between attempts when strata-models cannot be reached or a provider is overloaded.
+    RETRY_WAITS_S: tuple[float, ...] = (2.0, 5.0, 15.0, 30.0, 60.0, 90.0)
+    # An attempt that failed slower than this was a timeout, not a restart: asking again could pay for the call twice.
+    RETRY_ONLY_UNDER_S = 30.0
+    # The longest a call that outlasted the service's own wait is followed before the run gives up on it.
+    JOB_WAIT_S = 900.0
+    JOB_POLL_S = 5.0
+
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:8366",
+        *,
+        timeout: float = 300.0,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.sleep = sleep
+
+    def _while_unreachable(self, call: Callable[[], _T]) -> _T:
+        for wait in self.RETRY_WAITS_S:
+            started = time.monotonic()
+            try:
+                return call()
+            except (sm.Unavailable, sm.JobFailed) as e:
+                # Waiting helps a service that is restarting and a provider that says it is overloaded (a 503 is not
+                # billed). Any other error answer would only be repeated.
+                gone = isinstance(e, sm.Unavailable) and "not reachable" in str(e)
+                # The provider's 503 arrives inside a failed job; the service's own as an error answer.
+                busy = "HTTP 503" in str(e) or "answered 503" in str(e)
+                if not (gone or busy) or time.monotonic() - started > self.RETRY_ONLY_UNDER_S:
+                    raise
+                self.sleep(wait)
+        return call()
 
     def complete(self, req: LlmRequest) -> LlmResponse:
         try:
-            raw = sm.chat(
-                req.messages,
-                app=req.app,
-                model=req.model or None,
-                system=req.system or None,
-                tools=req.tools or None,
-                tool_choice=req.tool_choice,
-                max_tokens=req.max_tokens,
-                priority=req.priority,
-                run_id=req.run_id,
-                timeout=self.timeout,
-                base_url=self.base_url,
+            raw = self._while_unreachable(
+                lambda: sm.chat(
+                    req.messages,
+                    app=req.app,
+                    model=req.model or None,
+                    system=req.system or None,
+                    tools=req.tools or None,
+                    tool_choice=req.tool_choice,
+                    max_tokens=req.max_tokens,
+                    priority=req.priority,
+                    run_id=req.run_id,
+                    timeout=self.timeout,
+                    base_url=self.base_url,
+                )
             )
         except sm.JobFailed as e:
             if _is_overflow(str(e)):
                 raise ContextOverflowError(str(e)) from e
             raise LlmError(str(e)) from e
         except sm.Unavailable as e:
-            raise LlmInfrastructureError(str(e)) from e
+            still = _STILL_GOING.search(str(e))
+            if still is None:
+                raise LlmInfrastructureError(str(e)) from e
+            return self._follow(int(still.group(1)))
         return _from_chat_answer(sm.ChatAnswer.from_json(raw))
+
+    def _follow(self, job_id: int) -> LlmResponse:
+        """The answer of a call that is still going: asked about until it ends, never sent (and paid for) twice."""
+        deadline = time.monotonic() + self.JOB_WAIT_S
+        # The count bounds a test whose sleep does not move the clock; the clock bounds slow polls.
+        for _ in range(int(self.JOB_WAIT_S / self.JOB_POLL_S)):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            self.sleep(min(self.JOB_POLL_S, left))
+            answer = self.poll_async(job_id, timeout=max(1.0, min(self.timeout, deadline - time.monotonic())))
+            if answer is not None:
+                return answer
+        raise LlmInfrastructureError(f"strata-models job {job_id} did not finish in {int(self.JOB_WAIT_S)} s")
 
     def submit_async(self, req: LlmRequest) -> int:
         try:
@@ -205,9 +263,9 @@ class StrataModelsClient:
         except sm.JobFailed as e:
             raise LlmError(str(e)) from e
 
-    def poll_async(self, job_id: int) -> LlmResponse | None:
+    def poll_async(self, job_id: int, *, timeout: float | None = None) -> LlmResponse | None:
         try:
-            raw = sm.poll(job_id, base_url=self.base_url, timeout=self.timeout)
+            raw = sm.poll(job_id, base_url=self.base_url, timeout=timeout or self.timeout)
         except sm.JobFailed as e:
             if _is_overflow(str(e)):
                 raise ContextOverflowError(str(e)) from e

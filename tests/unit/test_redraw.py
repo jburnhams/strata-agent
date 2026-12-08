@@ -2,6 +2,7 @@
 
 import io
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -10,10 +11,11 @@ from PIL import Image, ImageDraw
 from sqlalchemy.orm import Session
 from strata_python.testing import run_cli
 
-from strataagent import artifacts, cli, engine, llm, settings, worker
-from strataagent.models import AgentRun, RunEvent
-from strataagent.redraw import colour, compare, drawing, harness, judge, lattice
+from strataagent import artifacts, cli, engine, llm, retrospective, settings, worker
+from strataagent.models import AgentRun, ProblemReport, RunEvent
+from strataagent.redraw import colour, compare, drawing, harness, judge, lattice, motifs, overlay, parts
 from strataagent.redraw.drawing import Drawing, Shape
+from strataagent.tools import make_complete_tool
 
 
 def _png(im: Image.Image) -> bytes:
@@ -168,21 +170,18 @@ class AuthorAndJudge:
         self.author_steps = list(author_steps)
         self.judge_calls = 0
         self.models: list[str] = []
+        self.findings: list[dict[str, str]] = []
 
     def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
         self.models.append(req.model)
-        if req.model == settings.redraw_judge_model():
+        if req.system == retrospective.PROMPT:
+            return llm.LlmResponse(text=json.dumps({"findings": self.findings}))
+        if req.system == judge.JUDGE_PROMPT:
+            assert not req.tools  # one plain question, no tools
             closer, good = self.verdicts[self.judge_calls]
             self.judge_calls += 1
-            return llm.LlmResponse(
-                tool_calls=[
-                    llm.LlmToolCall(
-                        id=f"j{self.judge_calls}",
-                        name="report_verdict",
-                        arguments={"closer": closer, "good_enough": good, "worst_part": "the sheet", "reason": "r"},
-                    )
-                ]
-            )
+            verdict = {"closer": closer, "good_enough": good, "worst_part": "the sheet", "reason": "r"}
+            return llm.LlmResponse(text=f"```json\n{json.dumps(verdict)}\n```")
         return llm.LlmResponse(tool_calls=self.author_steps.pop(0))
 
     def submit_async(self, req: llm.LlmRequest) -> int:
@@ -446,16 +445,502 @@ def test_judge_unfinished_and_same_verdicts(db_session: Session, tmp_path: Path)
     assert res.judge_cost_usd >= 0
 
 
-def test_verdict_tool_refuses_incomplete_verdicts():
-    spec = judge.make_verdict_tool()
-    ctx: Any = None
-    assert spec.handler(ctx, {"closer": "C", "good_enough": "yes", "reason": "r"}).is_error
-    assert spec.handler(ctx, {"closer": "A", "good_enough": "maybe", "reason": "r"}).is_error
-    assert spec.handler(ctx, {"closer": "A", "good_enough": "yes", "reason": " "}).is_error
-    ok = spec.handler(ctx, {"closer": "A", "good_enough": "yes", "reason": "r"})
-    assert ok.ending_status == "done"
+@pytest.mark.parametrize(
+    "text", ["no json", "{broken", '{"closer": "C", "good_enough": "yes"}', '{"closer": "A", "good_enough": "maybe"}']
+)
+def test_verdict_parsing_refuses_incomplete_verdicts(text: str):
+    with pytest.raises(ValueError, match="answer"):
+        judge.parse_verdict(text)
 
 
 def test_author_and_judge_must_differ(db_session: Session, tmp_path: Path):
     with pytest.raises(ValueError, match="both"):
         harness.run_redraw(db_session, _picture(), model="m", judge_model="m", root=tmp_path)
+
+
+# --- the smarter tools, failures and the after-run analysis ---
+
+
+def _balloons() -> bytes:
+    """A pale ground with a grid of dots in two colours and a sheet lying on it."""
+    im = Image.new("RGB", (240, 180), (190, 186, 180))
+    d = ImageDraw.Draw(im)
+    for row, y in enumerate(range(15, 180, 30)):
+        for x in range(15, 240, 30):
+            d.ellipse((x - 5, y - 7, x + 5, y + 7), fill=(160, 60, 60) if row % 2 else (60, 60, 160))
+    d.rectangle((70, 50, 170, 130), fill=(150, 150, 150))
+    return _png(im)
+
+
+def test_find_motifs_places_every_copy_with_its_colour():
+    found = motifs.find_motifs(_balloons(), exclude=[(68, 48, 105, 85)], groups=2)
+    assert 30 <= len(found.instances) <= 48
+    assert len(found.groups) == 2
+    assert 6 <= found.median_w <= 16
+    assert not [i for i in found.instances if 75 < i.x < 165 and 55 < i.y < 125]
+    assert motifs.find_motifs(_png(Image.new("RGB", (60, 60), (200, 200, 200)))).instances == []
+
+
+def test_scatter_draws_each_copy_and_refuses_bad_ones():
+    motif = [
+        {"kind": "ellipse", "params": {"cx": 0, "cy": 0, "rx": 5, "ry": 6}},
+        {"kind": "path", "params": {"d": "M 0 6 L 0 12"}, "fill": None, "stroke": "#333333", "stroke_width": 1},
+    ]
+    d = Drawing(width=60, height=60)
+    points = [[10, 10], [30, 30, 1.5, "#ff0000"]]
+    d.add(Shape(id="b", kind="scatter", params={"motif": motif, "points": points}, fill="#00ff00", opacity=0.5))
+    svg = d.to_svg()
+    assert 'fill="#00ff00"' in svg
+    assert "translate(30 30) scale(1.5)" in svg
+    assert 'fill="#ff0000"' in svg
+    assert 'stroke="#333333"' in svg
+    rect = {"kind": "rect", "params": {"x": 0, "y": 0, "w": 1, "h": 1}, "stroke_width": -1}
+    bad: list[dict[str, Any]] = [
+        {"motif": [], "points": points},
+        {"motif": {"kind": "tile"}, "points": points},
+        {"motif": motif, "points": []},
+        {"motif": motif, "points": [[1]]},
+        {"motif": motif, "points": [[1, 1, 0]]},
+        {"motif": motif, "points": [[1, 1, 1, 7]]},
+        {"motif": motif, "points": [[1, 1, 1, "red"]]},
+        {"motif": [rect], "points": points},
+    ]
+    for params in bad:
+        with pytest.raises(ValueError, match=r"."):
+            drawing.validate_shape(Shape(id="x", kind="scatter", params=params))
+
+
+def _results(s: Session, run_id: int) -> list[dict[str, Any]]:
+    rows = s.query(RunEvent).filter(RunEvent.run_id == run_id, RunEvent.kind == "tool_result").order_by(RunEvent.seq)
+    return [json.loads(e.payload_json) for e in rows]
+
+
+def test_one_call_traces_a_wallpaper_and_a_white_point_cleans_colours(db_session: Session, tmp_path: Path):
+    motif = {"kind": "ellipse", "params": {"cx": 0, "cy": 0, "rx": 5, "ry": 7}}
+    sheet_box = {"x": 68, "y": 48, "width": 105, "height": 85}
+    inside = {"x": 90, "y": 70, "width": 40, "height": 30}
+    steps = [
+        [
+            _call(1, "set_white_point", region=inside),
+            _call(2, "sample_colour", regions=[sheet_box], points=[[15, 15]]),
+            _call(3, "colours"),
+            _call(4, "trace_pattern", exclude=[sheet_box], colours=2),
+            _call(5, "trace_pattern", exclude=[sheet_box], colours=2, motif=motif, id="balloons"),
+            _call(6, "compare", regions=[sheet_box, {"x": 0, "y": 0, "width": 40, "height": 40}]),
+            _call(7, "set_white_point"),
+            _call(8, "set_white_point", region=sheet_box, target="white"),
+            _call(9, "trace_pattern", region=inside),
+            _call(10, "trace_pattern", motif={"kind": "nope"}),
+            _call(11, "trace_pattern", exclude="all"),
+            _call(12, "sample_colour", points="here"),
+            _call(15, "trace_pattern", exclude=[sheet_box], colours=2, motif=motif, id="again", fills=["#112233"]),
+        ],
+        [_call(13, "list_shapes")],
+        [_call(14, "list_shapes")],
+    ]
+    res = harness.run_redraw(
+        db_session,
+        _balloons(),
+        llm_client=AuthorAndJudge([], steps),
+        root=tmp_path,
+        max_turns=2,
+        retrospect=False,
+    )
+    answers = {r["id"]: r for r in _results(db_session, res.run.id)}
+    assert "gains" in answers["a1"]["text"]
+    assert len(json.loads(answers["a2"]["text"])["samples"]) == 2
+    assert '"clean"' in answers["a3"]["text"]
+    assert "call again with 'motif'" in answers["a4"]["text"]
+    assert json.loads(answers["a5"]["text"])["added"] == ["balloons"]
+    assert answers["a5"]["image_refs"], "a change shows its result"
+    assert answers["a6"]["image_refs"]
+    for bad in ("a7", "a8", "a10", "a11", "a12", "a15"):
+        assert answers[bad]["is_error"], bad
+    assert "No copies" in answers["a9"]["text"]
+    # a restart rebuilds the traced shape and the white point from the ledger
+    run = db_session.get_one(AgentRun, res.run.id)
+    spec = engine.RunSpec.model_validate_json(run.spec_json)
+    rebuilt = harness.rebuild_session(db_session, run, spec, root=tmp_path, client=None)
+    assert [x.id for x in rebuilt.drawing.shapes] == ["balloons"]
+    assert rebuilt.gains is not None
+
+
+class _Judge:
+    """A second model that answers from a list (text, or an error to raise); the author is scripted as usual."""
+
+    def __init__(self, author: AuthorAndJudge, answers: list[Any]) -> None:
+        self.author, self.answers = author, answers
+
+    def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+        if req.system != judge.JUDGE_PROMPT:
+            return self.author.complete(req)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return llm.LlmResponse(text=answer)
+
+    def submit_async(self, req: llm.LlmRequest) -> int:
+        raise AssertionError("no batch in this test")
+
+    def poll_async(self, job_id: int) -> llm.LlmResponse | None:
+        return None
+
+
+@pytest.mark.parametrize("answers", [[llm.LlmError("a large model")], ["I like B", "still prose"]])
+def test_a_judge_that_cannot_answer_reverts_nothing(db_session: Session, tmp_path: Path, answers: list[Any]):
+    author = AuthorAndJudge(
+        [], [[_call(1, "add_shape", **SHEET)], [_call(2, "judge")]] + [[_call(3, "list_shapes")]] * 12
+    )
+    res = harness.run_redraw(
+        db_session, _picture(), llm_client=_Judge(author, list(answers)), root=tmp_path, max_turns=8, retrospect=False
+    )
+    results = _results(db_session, res.run.id)
+    judged = next(r for r in results if r["name"] == "judge")
+    assert judged["is_error"]
+    assert "could not run" in judged["text"]
+    assert '"sheet"' in next(r for r in results if r["name"] == "list_shapes")["text"]
+    assert res.judgements == 0
+
+
+def _finding(**kw: str) -> dict[str, str]:
+    return {
+        "subject_kind": "tool",
+        "subject_name": "sample_colour",
+        "priority": "note",
+        "problem": "p",
+        "expected": "e",
+    } | kw
+
+
+def test_every_finished_run_is_analysed_and_findings_are_filed(db_session: Session, tmp_path: Path):
+    author = AuthorAndJudge([], [[_call(1, "sample_colour")], [_call(2, "sample_colour")], [_call(3, "list_shapes")]])
+    author.findings = [
+        _finding(priority="impairment", problem="one at a time", expected="a list"),
+        _finding(subject_kind="odd", subject_name="", priority="urgent"),
+        _finding(problem="", expected=""),
+    ]
+    res = harness.run_redraw(db_session, _picture(), llm_client=author, root=tmp_path, max_turns=2)
+    assert res.run.status in ("budget_exhausted", "failed")
+    assert [f.subject_kind for f in res.findings] == ["tool", "capability"]
+    filed = db_session.query(ProblemReport).filter(ProblemReport.run_id == res.run.id).order_by(ProblemReport.id)
+    assert [r.subject_name for r in filed] == ["sample_colour", "run"]
+    counted = retrospective.signals(db_session, res.run.id)
+    assert counted["longest_streak"] == {"tool": "sample_colour", "calls": 2}
+    assert "CALL sample_colour" in retrospective.transcript(db_session, res.run.id)
+    with pytest.raises(KeyError):
+        retrospective.analyse(db_session, 999, client=author, model="m")
+
+
+def test_a_long_record_is_cut_in_the_middle_and_a_bad_analysis_is_an_error(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    author = AuthorAndJudge([], [[_call(1, "colours")], [_call(2, "list_shapes")]])
+    res = harness.run_redraw(db_session, _picture(), llm_client=author, root=tmp_path, max_turns=1, retrospect=False)
+    monkeypatch.setattr(retrospective, "MAX_TRANSCRIPT_CHARS", 40)
+    assert "characters left out" in retrospective.transcript(db_session, res.run.id)
+    prose = AuthorAndJudge([], [])
+    monkeypatch.setattr(prose, "complete", lambda req: llm.LlmResponse(text="nothing to say"))
+    with pytest.raises(ValueError, match="findings"):
+        retrospective.analyse(db_session, res.run.id, client=prose, model="m", artifact_root=tmp_path)
+
+
+def test_retrospective_command_prints_what_was_found(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    ref = tmp_path / "ref.png"
+    ref.write_bytes(_picture())
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")], [[_call(1, "add_shape", **SHEET)], [_call(2, "judge")], [_complete()]]
+    )
+    client.findings = [_finding(subject_name="colours", expected="better")]
+    monkeypatch.setattr(llm, "StrataModelsClient", lambda *a, **k: client)  # type: ignore[arg-type]
+    first = run_cli(cli.main, "redraw", str(ref), "--max-turns", "8")
+    assert "tool:colours: better" in first.stdout
+    assert "would help: better" in run_cli(cli.main, "retrospective", "1").stdout
+    assert '"subject_name": "colours"' in run_cli(cli.main, "retrospective", "1", "--json").stdout
+    client.findings = []
+    assert "Nothing found." in run_cli(cli.main, "retrospective", "1").stdout
+    assert run_cli(cli.main, "retrospective", "999", check=False).code != 0
+
+
+# --- positions ---
+
+
+def test_a_shape_in_the_wrong_place_is_found_and_moved(db_session: Session, tmp_path: Path):
+    off = {**SHEET, "params": {"x": 56, "y": 15, "w": 60, "h": 80}, "fill": "#101010"}
+    steps = [
+        [
+            _call(1, "add_shape", **off),
+            _call(2, "check_positions", show=False),
+            _call(
+                3, "check_positions", ids=["sheet"], apply=True, region={"x": 40, "y": 10, "width": 90, "height": 100}
+            ),
+            _call(4, "check_positions", ids=["ghost"]),
+            _call(5, "check_positions", ids="sheet"),
+        ],
+        [_call(6, "list_shapes")],
+        [_call(7, "list_shapes")],
+    ]
+    res = harness.run_redraw(
+        db_session, _picture(), llm_client=AuthorAndJudge([], steps), root=tmp_path, max_turns=2, retrospect=False
+    )
+    answers = {r["id"]: r for r in _results(db_session, res.run.id)}
+    before = json.loads(answers["a2"]["text"])
+    assert before["shapes"][0]["move"] == [-6, 5] or before["shapes"][0]["match_after"] > before["shapes"][0]["match"]
+    after = json.loads(answers["a3"]["text"])
+    assert after["moved"] == ["sheet"]
+    assert after["position"]["placed"] > before["position"]["placed"]
+    assert answers["a3"]["image_refs"]
+    assert answers["a4"]["is_error"]
+    assert answers["a5"]["is_error"]
+    run = db_session.get_one(AgentRun, res.run.id)
+    spec = engine.RunSpec.model_validate_json(run.spec_json)
+    rebuilt = harness.rebuild_session(db_session, run, spec, root=tmp_path, client=None)
+    assert rebuilt.drawing.find("sheet").offset != (0.0, 0.0)
+
+
+def test_scores_are_one_for_the_same_picture_and_nothing_for_a_blank():
+    ref = overlay.edges(_picture())
+    assert overlay.score(ref, ref).score == 1.0
+    blank = overlay.edges(_png(Image.new("RGB", (160, 120), (255, 255, 255))))
+    assert overlay.score(ref, blank).score == 0.0
+    assert overlay.best_move(ref, blank, "x") is None
+
+
+# --- tracing the parts ---
+
+
+def _card() -> bytes:
+    """Dots on a ground, a sheet, a two-colour panel on it and some dark strokes."""
+    im = Image.open(io.BytesIO(_balloons())).convert("RGB")
+    d = ImageDraw.Draw(im)
+    d.rectangle((70, 50, 170, 130), fill=(225, 222, 215))
+    d.rectangle((75, 55, 105, 85), fill=(30, 60, 120))
+    d.ellipse((82, 62, 98, 78), fill=(220, 180, 60))
+    for x in (115, 128, 141, 154):
+        d.line((x, 100, x, 120), fill=(25, 25, 35), width=3)
+    return _png(im)
+
+
+PARTS = [
+    {"id": "paper", "box": [70, 50, 101, 81], "how": "plain", "white": True},
+    {"id": "card", "box": [75, 55, 31, 31], "how": "flat", "colours": 3},
+    {"id": "words", "box": [110, 95, 52, 30], "how": "ink"},
+    {"id": "dots", "how": "pattern", "colours": 2},
+]
+
+
+def test_one_call_traces_every_part_in_place(db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    if sys.platform == "win32":  # potrace is a POSIX package: a stand-in outline keeps the rest of the path tested
+        monkeypatch.setattr(parts, "trace_mask", lambda mask, **_k: "M 0 0 L 4 0 L 4 4 Z" if mask.any() else None)
+    steps = [
+        [_call(1, "trace_parts", parts=PARTS)],
+        [
+            _call(2, "trace_parts", parts=[{"id": "card", "box": [75, 55, 31, 31], "how": "flat", "colours": 2}]),
+            _call(3, "edit_shape", id="dots", recolour={"#000000": "#ffffff"}),
+            _call(4, "edit_shape", id="paper", recolour={"#000000": "#ffffff"}),
+            _call(5, "trace_parts", parts=[{"id": "none", "box": [0, 0, 5, 5], "how": "ink"}], show=False),
+            _call(6, "trace_parts", parts=[]),
+            _call(7, "trace_parts", parts=[{"id": "x", "how": "magic"}]),
+            _call(8, "trace_parts", parts=[PARTS[0], PARTS[0]]),
+            _call(9, "trace_parts", parts=[{"id": "x", "how": "flat"}]),
+        ],
+        [_call(10, "list_shapes")],
+        [_call(11, "list_shapes")],
+    ]
+    res = harness.run_redraw(
+        db_session, _card(), llm_client=AuthorAndJudge([], steps), root=tmp_path, max_turns=3, retrospect=False
+    )
+    answers = {r["id"]: r for r in _results(db_session, res.run.id)}
+    first = json.loads(answers["a1"]["text"])
+    assert set(first["drawn"]) == {"paper", "card", "words", "dots"}
+    assert first["patterns"]["dots"]["copies"] > 20
+    assert len(answers["a1"]["image_refs"]) == 2, "the result, and the close-ups"
+    for bad in ("a4", "a6", "a7", "a8", "a9"):
+        assert answers[bad]["is_error"], bad
+    assert json.loads(answers["a5"]["text"])["nothing_found"] == ["none"]
+    run = db_session.get_one(AgentRun, res.run.id)
+    spec = engine.RunSpec.model_validate_json(run.spec_json)
+    rebuilt = harness.rebuild_session(db_session, run, spec, root=tmp_path, client=None)
+    ids = [x.id for x in rebuilt.drawing.shapes]
+    assert ids[:3] == ["ground", "dots", "paper"], "ground, pattern, sheet: the order they lie in"
+    assert ids[-1] == "words"
+    assert ids.count("card") == 1, "a part traced again replaces itself"
+    # The close-ups stay in view: they are pinned, not dropped after one turn.
+    state = json.loads(run.state_json)
+    assert any(m.get("pinned_images") and "Pinned" in str(m.get("content")) for m in state["messages"])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="potrace is a POSIX system package")
+def test_trace_mask_keeps_holes_unless_only_the_outline_is_wanted():
+    im = Image.new("L", (60, 60), 0)
+    d = ImageDraw.Draw(im)
+    d.ellipse((5, 5, 55, 55), fill=255)
+    d.ellipse((20, 20, 40, 40), fill=0)
+    mask = motifs.np.asarray(im) > 127
+    whole = parts.trace_mask(mask, origin=(10, 10), scale=2)
+    rim = parts.trace_mask(mask, origin=(10, 10), scale=2, outline=True)
+    assert whole is not None
+    assert rim is not None
+    assert whole.count("M ") == 2
+    assert rim.count("M ") == 1
+    assert parts.trace_mask(mask & False, origin=(0, 0), scale=1) is None
+    assert parts.close_ups(_picture(), [], {}).startswith(b"\x89PNG")
+
+
+def test_simplifying_an_outline_keeps_its_corners():
+    side = [float(v) for v in range(0, 101, 10)]
+    square = [(x, 0.0) for x in side] + [(100.0, 100.0)] + [(0.0, 100.0)]
+    assert parts.simplify(square, 0.4) == [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]
+    assert parts.simplify(square[:3], 0.4) == square[:3]
+
+
+def test_a_criteria_entry_without_a_status_is_told_so():
+    tool = make_complete_tool(criteria=["c"])
+    ctx: Any = None
+    answer = tool.handler(ctx, {"status": "done", "summary": "s", "criteria": [{"criterion": "c", "evidence": "e"}]})
+    assert answer.is_error
+    assert "no 'status' field" in answer.text
+
+
+# --- what the review found ---
+
+
+def test_a_failed_preview_keeps_the_change_and_says_so(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def full(*_a: object, **_k: object) -> bytes:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(compare, "side_by_side", full)  # the disk is the external here
+    steps = [
+        [_call(1, "add_shape", **SHEET), _call(2, "check_positions", apply=True)],
+        [_call(3, "list_shapes")],
+        [_call(4, "list_shapes")],
+    ]
+    res = harness.run_redraw(
+        db_session, _picture(), llm_client=AuthorAndJudge([], steps), root=tmp_path, max_turns=2, retrospect=False
+    )
+    answers = {r["id"]: r for r in _results(db_session, res.run.id)}
+    assert not answers["a1"]["is_error"]
+    assert "disk full" in answers["a1"]["text"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="potrace is a POSIX system package")
+def test_retracing_keeps_other_parts_and_a_failed_trace_keeps_the_white_point(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    card = {"id": "card", "box": [75, 55, 31, 31], "how": "flat", "colours": 2}
+    title = {"id": "card_title", "box": [70, 50, 101, 81], "how": "plain"}
+    real = parts.ink
+
+    def broken(png: bytes, part: parts.Part) -> list[Shape]:
+        if part.id == "bad":
+            raise RuntimeError("potrace is not installed on PATH.")
+        return real(png, part)
+
+    monkeypatch.setattr(parts, "ink", broken)
+    white = {"id": "w", "box": [70, 50, 101, 81], "how": "plain", "white": True}
+    steps = [
+        [
+            _call(1, "trace_parts", parts=[card, title]),
+            _call(2, "trace_parts", parts=[card]),
+            _call(3, "trace_parts", parts=[white, {"id": "bad", "box": [0, 0, 20, 20], "how": "ink"}]),
+            _call(4, "colours"),
+            _call(5, "list_shapes"),
+            _call(8, "trace_parts", parts=[{"id": "card_1", "box": [0, 0, 20, 20], "how": "plain"}]),
+            _call(9, "list_shapes"),
+        ],
+        [_call(6, "list_shapes")],
+        [_call(7, "list_shapes")],
+    ]
+    res = harness.run_redraw(
+        db_session, _card(), llm_client=AuthorAndJudge([], steps), root=tmp_path, max_turns=2, retrospect=False
+    )
+    answers = {r["id"]: r for r in _results(db_session, res.run.id)}
+    assert answers["a3"]["is_error"]
+    assert '"clean"' not in answers["a4"]["text"]
+    assert '"card_title"' in answers["a5"]["text"]
+    # a part named like another part's layer does not delete it
+    assert answers["a8"]["is_error"]
+    assert '"card_1"' in answers["a9"]["text"]
+
+
+def test_scatter_copies_share_one_motif_and_are_bounded():
+    motif = {"kind": "path", "params": {"d": "M 0 0 " + "L 1 1 " * 2000}}
+    with pytest.raises(ValueError, match="too detailed"):
+        drawing.validate_shape(Shape(id="x", kind="scatter", params={"motif": motif, "points": [[0, 0]] * 2000}))
+    d = Drawing(width=50, height=50)
+    d.add(Shape(id="b", kind="scatter", params={"motif": motif, "points": [[0, 0]] * 20}, fill="#00ff00"))
+    assert d.to_svg().count("L 1 1 L 1 1") < 2000
+    with pytest.raises(ValueError, match="scale"):
+        drawing.validate_shape(Shape(id="y", kind="scatter", params={"motif": motif, "points": [[0, 0, 0.004]]}))
+    d.edit("b", {"fill": "#0000ff", "recolour": {"#123456": "#654321"}})
+    assert d.find("b").fill == "#0000ff"
+
+
+def test_small_corners_of_the_tools():
+    # a spike past the end of a side is kept; a picture one pixel high has edges to count; empty groups are dropped
+    spike = [(0.0, 0.0), (10.0, 0.0), (15.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
+    assert (15.0, 0.0) in parts.simplify(spike, 0.4)
+    assert overlay.edges(_png(Image.new("RGB", (100, 1), (0, 0, 0)))).sum() == 0
+    same = motifs.find_motifs(_balloons(), exclude=[(68, 48, 105, 85)], groups=8)
+    assert {i.group for i in same.instances} == set(range(len(same.groups)))
+    with pytest.raises(ValueError, match="reason"):
+        judge.parse_verdict('{"closer": "A", "good_enough": "yes"}')
+
+
+def test_an_unfinished_run_is_not_analysed_and_a_finished_one_only_once(db_session: Session, tmp_path: Path):
+    author = AuthorAndJudge([], [[_call(1, "list_shapes")], [_call(2, "list_shapes")], [_call(3, "list_shapes")]])
+    res = harness.run_redraw(db_session, _picture(), llm_client=author, root=tmp_path, max_turns=1)
+    run = db_session.get_one(AgentRun, res.run.id)
+    assert retrospective.analysed(db_session, run.id)
+    assert harness.analyse_once(db_session, run, client=author, root=tmp_path) == []
+    queued = engine.create_run(db_session, engine.RunSpec.model_validate_json(run.spec_json))
+    with pytest.raises(ValueError, match="not finished"):
+        retrospective.analyse(db_session, queued.id, client=author, model="m")
+    # the worker analyses a parked redraw when it ends
+    queued.status = "failed"
+    db_session.commit()
+    author.findings = []
+    worker.step_one(db_session, queued.id, llm_client=author, artifact_root=tmp_path)
+    assert not retrospective.analysed(db_session, queued.id), "an already finished run is only summarised"
+    worker._finish(db_session, queued, tmp_path, author)  # pyright: ignore[reportPrivateUsage]
+    assert retrospective.analysed(db_session, queued.id)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="potrace is a POSIX system package")
+def test_failed_close_ups_are_said_and_the_trace_is_kept(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def full(*_a: object, **_k: object) -> bytes:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(parts, "close_ups", full)  # the disk is the external here
+    steps = [[_call(1, "trace_parts", parts=PARTS)], [_call(2, "list_shapes")], [_call(3, "list_shapes")]]
+    res = harness.run_redraw(
+        db_session, _card(), llm_client=AuthorAndJudge([], steps), root=tmp_path, max_turns=2, retrospect=False
+    )
+    answer = _results(db_session, res.run.id)[0]
+    assert not answer["is_error"]
+    assert "close_ups_not_shown" in answer["text"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="potrace is a POSIX system package")
+def test_a_part_called_ground_keeps_its_backdrop_and_a_failed_replay_stops(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    pattern = {"id": "ground", "how": "pattern", "colours": 2}
+    steps = [[_call(1, "trace_parts", parts=[pattern])], [_call(2, "list_shapes")], [_call(3, "list_shapes")]]
+    res = harness.run_redraw(
+        db_session, _card(), llm_client=AuthorAndJudge([], steps), root=tmp_path, max_turns=2, retrospect=False
+    )
+    run = db_session.get_one(AgentRun, res.run.id)
+    spec = engine.RunSpec.model_validate_json(run.spec_json)
+    rebuilt = harness.rebuild_session(db_session, run, spec, root=tmp_path, client=None)
+    assert [x.id for x in rebuilt.drawing.shapes] == ["ground-under", "ground"]
+
+    def gone(*_a: object, **_k: object) -> None:
+        raise RuntimeError("potrace is not installed on PATH.")
+
+    monkeypatch.setattr(parts, "pattern", gone)
+    with pytest.raises(RuntimeError, match="Could not rebuild"):
+        harness.rebuild_session(db_session, run, spec, root=tmp_path, client=None)

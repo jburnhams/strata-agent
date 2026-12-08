@@ -344,6 +344,7 @@ def cmd_redraw(a: argparse.Namespace) -> int:
                 max_turns=a.max_turns,
                 max_cost_usd=a.max_cost,
                 background=a.background,
+                retrospect=not a.no_retrospective,
             )
         except (KeyError, ValueError, RuntimeError) as e:
             sys.exit(str(e))
@@ -360,7 +361,29 @@ def cmd_redraw(a: argparse.Namespace) -> int:
         print(f"  {note}")
     if a.out and res.svg_sha256 is not None:
         print(f"  wrote {a.out}")
+    for f in res.findings:
+        print(f"  [{f.priority}] {f.subject_kind}:{f.subject_name}: {f.expected}")
     return 0 if res.svg_sha256 is not None else 1
+
+
+def cmd_retrospective(a: argparse.Namespace) -> int:
+    """Have a model read a run's record and file what got in its way as problem reports."""
+    from strataagent import llm, retrospective
+
+    client = llm.StrataModelsClient(base_url=settings.models_url())
+    with db.session() as s:
+        try:
+            found = retrospective.analyse(s, a.run_id, client=client, model=a.model or settings.retrospective_model())
+        except (KeyError, ValueError, RuntimeError) as e:
+            sys.exit(str(e))
+    if a.json:
+        print(json.dumps([f.model_dump(mode="json") for f in found], indent=2))
+        return 0
+    for f in found:
+        print(f"[{f.priority}] {f.subject_kind}:{f.subject_name}\n  {f.problem}\n  would help: {f.expected}")
+    if not found:
+        print("Nothing found.")
+    return 0
 
 
 def cmd_problems(a: argparse.Namespace) -> int:
@@ -538,7 +561,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     rd.add_argument("--max-cost", type=float, default=2.0, help="USD budget for the run tree, judge included")
     rd.add_argument("--background", default="#ffffff")
     rd.add_argument("--json", action="store_true")
+    rd.add_argument("--no-retrospective", action="store_true", help="skip the after-run analysis")
     rd.set_defaults(fn=cmd_redraw)
+    rt = sub.add_parser("retrospective", help="have a model read a finished run and file what got in its way")
+    rt.add_argument("run_id", type=int)
+    rt.add_argument("--model", help="model id (default: retrospective_model setting)")
+    rt.add_argument("--json", action="store_true")
+    rt.set_defaults(fn=cmd_retrospective)
     shared.add_serve(sub, run_server, default_port=8360)
     shared.add_openapi(sub, create_app)
     a = p.parse_args(argv)

@@ -1294,6 +1294,10 @@
       "title": "Redraw Model",
       "type": "string"
      },
+     "retrospective_model": {
+      "title": "Retrospective Model",
+      "type": "string"
+     },
      "review_diff_format": {
       "enum": [
        "unified",
@@ -1337,7 +1341,8 @@
      "review_post",
      "review_diff_format",
      "redraw_model",
-     "redraw_judge_model"
+     "redraw_judge_model",
+     "retrospective_model"
     ],
     "title": "StrataAgentSettings",
     "type": "object"
