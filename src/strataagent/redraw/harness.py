@@ -551,7 +551,11 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
                 if ground is not None:
                     work.add(_paint_clean(ground), at=0)
                 # Tracing a part again replaces it where it lies.
-                old = [i for i, s in enumerate(work.shapes) if s.part == part.id or s.id == part.id]
+                # Its own shapes, or one drawn by hand under its name. Another part's layer that happens to share the name is
+                # left alone, and adding over it is refused.
+                old = [
+                    i for i, s in enumerate(work.shapes) if s.part == part.id or (s.part is None and s.id == part.id)
+                ]
                 work.shapes = [s for i, s in enumerate(work.shapes) if i not in old]
                 at = old[0] if old else len(work.shapes)
                 for n, shape in enumerate(shapes):
@@ -584,7 +588,8 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
                     kind="redraw_compare",
                     media_type="image/png",
                 )
-            except (ValueError, OSError):
+            except (ValueError, OSError) as e:
+                result.text = json.dumps({**json.loads(result.text), "close_ups_not_shown": str(e)})
                 return result
             result.artifacts.append(sheet)
             # Kept in view for the whole run, so no part has to be zoomed in on again.

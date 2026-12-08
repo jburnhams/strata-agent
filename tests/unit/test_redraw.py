@@ -846,6 +846,8 @@ def test_retracing_keeps_other_parts_and_a_failed_trace_keeps_the_white_point(
             _call(3, "trace_parts", parts=[white, {"id": "bad", "box": [0, 0, 20, 20], "how": "ink"}]),
             _call(4, "colours"),
             _call(5, "list_shapes"),
+            _call(8, "trace_parts", parts=[{"id": "card_1", "box": [0, 0, 20, 20], "how": "plain"}]),
+            _call(9, "list_shapes"),
         ],
         [_call(6, "list_shapes")],
         [_call(7, "list_shapes")],
@@ -857,6 +859,9 @@ def test_retracing_keeps_other_parts_and_a_failed_trace_keeps_the_white_point(
     assert answers["a3"]["is_error"]
     assert '"clean"' not in answers["a4"]["text"]
     assert '"card_title"' in answers["a5"]["text"]
+    # a part named like another part's layer does not delete it
+    assert answers["a8"]["is_error"]
+    assert '"card_1"' in answers["a9"]["text"]
 
 
 def test_scatter_copies_share_one_motif_and_are_bounded():
@@ -900,3 +905,20 @@ def test_an_unfinished_run_is_not_analysed_and_a_finished_one_only_once(db_sessi
     assert not retrospective.analysed(db_session, queued.id), "an already finished run is only summarised"
     worker._finish(db_session, queued, tmp_path, author)  # pyright: ignore[reportPrivateUsage]
     assert retrospective.analysed(db_session, queued.id)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="potrace is a POSIX system package")
+def test_failed_close_ups_are_said_and_the_trace_is_kept(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def full(*_a: object, **_k: object) -> bytes:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(parts, "close_ups", full)  # the disk is the external here
+    steps = [[_call(1, "trace_parts", parts=PARTS)], [_call(2, "list_shapes")], [_call(3, "list_shapes")]]
+    res = harness.run_redraw(
+        db_session, _card(), llm_client=AuthorAndJudge([], steps), root=tmp_path, max_turns=2, retrospect=False
+    )
+    answer = _results(db_session, res.run.id)[0]
+    assert not answer["is_error"]
+    assert "close_ups_not_shown" in answer["text"]
