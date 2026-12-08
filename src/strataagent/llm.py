@@ -5,6 +5,7 @@ Delegates HTTP transport, OpenAI chat payloads, and batch job submission/polling
 - `priority="normal" | "low"`: asynchronous `POST /api/jobs/bulk` on role `chat` (`clients.models.chat_submit`) +
   non-blocking `GET /api/jobs/{id}?wait=0` (`clients.models.poll`)."""
 
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -159,6 +160,8 @@ def _from_chat_answer(ans: sm.ChatAnswer) -> LlmResponse:
 
 
 _T = TypeVar("_T")
+# strata-models stops waiting on a slow call before the call stops: it answers with the job to ask about.
+_STILL_GOING = re.compile(r"job (\d+) is still (?:queued|running)")
 
 
 class StrataModelsClient:
@@ -168,6 +171,9 @@ class StrataModelsClient:
     RETRY_WAITS_S: tuple[float, ...] = (2.0, 5.0, 15.0, 30.0, 60.0, 90.0)
     # An attempt that failed slower than this was a timeout, not a restart: asking again could pay for the call twice.
     RETRY_ONLY_UNDER_S = 30.0
+    # The longest a call that outlasted the service's own wait is followed before the run gives up on it.
+    JOB_WAIT_S = 900.0
+    JOB_POLL_S = 5.0
 
     def __init__(
         self,
@@ -217,8 +223,20 @@ class StrataModelsClient:
                 raise ContextOverflowError(str(e)) from e
             raise LlmError(str(e)) from e
         except sm.Unavailable as e:
-            raise LlmInfrastructureError(str(e)) from e
+            still = _STILL_GOING.search(str(e))
+            if still is None:
+                raise LlmInfrastructureError(str(e)) from e
+            return self._follow(int(still.group(1)))
         return _from_chat_answer(sm.ChatAnswer.from_json(raw))
+
+    def _follow(self, job_id: int) -> LlmResponse:
+        """The answer of a call that is still going: asked about until it ends, never sent (and paid for) twice."""
+        for _ in range(int(self.JOB_WAIT_S / self.JOB_POLL_S)):
+            self.sleep(self.JOB_POLL_S)
+            answer = self.poll_async(job_id)
+            if answer is not None:
+                return answer
+        raise LlmInfrastructureError(f"strata-models job {job_id} did not finish in {int(self.JOB_WAIT_S)} s")
 
     def submit_async(self, req: LlmRequest) -> int:
         try:

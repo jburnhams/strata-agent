@@ -11,7 +11,7 @@ Asked for by Jonathan after the first real runs ("the more intelligent tools the
 - `src/strataagent/redraw/overlay.py` (**new**), `harness.py`: position scores from outlines, `check_positions` with suggested and applied moves.
 - `src/strataagent/redraw/drawing.py`: `scatter` shape. `colour.py`: white point. `compare.py`: small crops are enlarged, several crops stack.
 - `src/strataagent/redraw/judge.py`: one call per order with a JSON answer instead of a `report_verdict` tool; a failure is an error and reverts nothing (before, it read as `unverified` and reverted the step).
-- `src/strataagent/llm.py`: waits out an unreachable `strata-models` and an overloaded provider (HTTP 503); each had failed a run.
+- `src/strataagent/llm.py`: waits out an unreachable `strata-models` and an overloaded provider (HTTP 503); each had failed a run. A call that outlasts the service's own wait (504) is followed by its job id.
 - `src/strataagent/retrospective.py` (**new**), `cli.py`, `settings.py`: the after-run analysis, `strata-agent retrospective RUN_ID`, `--no-retrospective`, `retrospective_model`.
 - `web/openapi.json`, `web/src/api.generated.ts`: the new setting. `docs/still-redraw.md`, tests.
 

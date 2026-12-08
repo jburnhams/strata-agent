@@ -127,7 +127,7 @@ def test_strata_models_client_sync_and_async_over_real_http(http_server: Scripte
         client.poll_async(45)
 
     # Unreachable server raises LlmError
-    bad_client = llm.StrataModelsClient("http://127.0.0.1:1")
+    bad_client = llm.StrataModelsClient("http://127.0.0.1:1", sleep=lambda _s: None)
     with pytest.raises(llm.LlmError, match="not reachable"):
         bad_client.complete(llm.LlmRequest(model="x"))
 
@@ -166,3 +166,22 @@ def test_the_client_waits_out_an_overloaded_provider_only(message: str, waited: 
     with pytest.raises(llm.LlmError, match="HTTP"):
         client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
     assert len(waits) == waited
+
+
+def test_a_call_that_outlasts_the_wait_is_followed_not_resent(monkeypatch: pytest.MonkeyPatch):
+    sent: list[int] = []
+
+    def slow(*_a: object, **_k: object) -> None:
+        sent.append(1)
+        raise sm.Unavailable("strata-models answered 504: job 7 is still running; poll GET /api/jobs/7")
+
+    answers: list[dict[str, object] | None] = [None, {"text": "late"}]
+    monkeypatch.setattr(sm, "chat", slow)  # the service is the external here
+    monkeypatch.setattr(sm, "poll", lambda job_id, **_k: answers.pop(0))
+    client = llm.StrataModelsClient(sleep=lambda _s: None)
+    request = llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}])
+    assert client.complete(request).text == "late"
+    assert sent == [1]
+    monkeypatch.setattr(sm, "poll", lambda job_id, **_k: None)
+    with pytest.raises(llm.LlmInfrastructureError, match="did not finish"):
+        client.complete(request)

@@ -71,7 +71,7 @@ use the list forms (`shapes`, `changes`, `regions`, `points`).
    colour, and with your `motif` draws them all in one call. Use `fit_lattice` and a `tile` only for a strictly regular
    pattern. Never draw each repeat as its own shape.
 4. `add_shape`, `edit_shape` and `trace_pattern` show you reference | drawing | difference; `compare` takes `regions` to
-   zoom in on several places at once. Once the panels and lettering are in, `check_positions` (with apply=true) puts
+   zoom in on several places at once (use it, not repeated `InspectImage`, to look closely at the reference too). Once the panels and lettering are in, `check_positions` (with apply=true) puts
    them where the reference has them; its scores are hints, not the verdict. After each meaningful step call `judge`. A second model decides whether the step
    made the drawing closer. If it did not, the harness reverts it; read its reason and try something different.
 5. Whenever a tool made you repeat yourself, guess, or settle for less, call `ReportProblem` and say what tool would have
