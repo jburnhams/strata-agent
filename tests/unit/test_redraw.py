@@ -922,3 +922,25 @@ def test_failed_close_ups_are_said_and_the_trace_is_kept(
     answer = _results(db_session, res.run.id)[0]
     assert not answer["is_error"]
     assert "close_ups_not_shown" in answer["text"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="potrace is a POSIX system package")
+def test_a_part_called_ground_keeps_its_backdrop_and_a_failed_replay_stops(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    pattern = {"id": "ground", "how": "pattern", "colours": 2}
+    steps = [[_call(1, "trace_parts", parts=[pattern])], [_call(2, "list_shapes")], [_call(3, "list_shapes")]]
+    res = harness.run_redraw(
+        db_session, _card(), llm_client=AuthorAndJudge([], steps), root=tmp_path, max_turns=2, retrospect=False
+    )
+    run = db_session.get_one(AgentRun, res.run.id)
+    spec = engine.RunSpec.model_validate_json(run.spec_json)
+    rebuilt = harness.rebuild_session(db_session, run, spec, root=tmp_path, client=None)
+    assert [x.id for x in rebuilt.drawing.shapes] == ["ground-under", "ground"]
+
+    def gone(*_a: object, **_k: object) -> None:
+        raise RuntimeError("potrace is not installed on PATH.")
+
+    monkeypatch.setattr(parts, "pattern", gone)
+    with pytest.raises(RuntimeError, match="Could not rebuild"):
+        harness.rebuild_session(db_session, run, spec, root=tmp_path, client=None)

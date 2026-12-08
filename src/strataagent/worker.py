@@ -178,7 +178,7 @@ def step_one(
         if outcome == "hold":
             return _finish(s, engine.hold_refused_run(s, run_id, message), artifact_root)
         cause: Literal["lease_lost"] | None = "lease_lost" if outcome == "lease_lost" else None
-        return _finish(s, engine.fail_run(s, run_id, message, failure_kind=cause), artifact_root)
+        return _finish(s, engine.fail_run(s, run_id, message, failure_kind=cause), artifact_root, client)
     updated = engine.drive_or_yield(s, run_id, llm_client=client, tools=tools, artifact_root=artifact_root)
     if updated is None:
         # Another worker holds this run's step; report it as it stands rather than driving it here.

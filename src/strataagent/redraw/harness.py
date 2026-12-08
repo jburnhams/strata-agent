@@ -56,6 +56,8 @@ REPLAYED_TOOLS: frozenset[str] = frozenset(
 DEFAULT_CRITERIA = ["The drawing reads as the same picture as the reference, redrawn cleanly."]
 MAX_JUDGEMENTS = 12
 MAX_BATCH = 32
+# Marks the backdrop a traced pattern lies on; no part id can be this.
+GROUND = "~ground"
 # A thinking model spends its answer allowance on thought first: at the service's default it can answer nothing at all.
 MAX_ANSWER_TOKENS = 16_000
 # Every turn re-reads the conversation and its pictures; the cost budget is the real bound.
@@ -277,7 +279,7 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
         try:
             ref, rendered = _sheet(ctx, [])
             position = overlay.score(vs.edges(), overlay.edges(rendered)).model_dump(mode="json")
-        except (ValueError, OSError, svg_guard.SvgValidationError) as e:
+        except Exception as e:  # whatever it was, the change stands
             return ToolResult(text=json.dumps({**answer, "version": vs.version, "not_shown": str(e)}))
         text = json.dumps({**answer, "version": vs.version, "position": position})
         return ToolResult(text=text, artifacts=[ref], image_refs=[ref.sha256])
@@ -524,7 +526,7 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
             boxes = [
                 (int(s.params["x"]), int(s.params["y"]), int(s.params["w"]), int(s.params["h"]))
                 for s in vs.drawing.shapes
-                if s.kind == "rect" and s.id != "ground"
+                if s.kind == "rect" and s.part != GROUND
             ]
             found: dict[str, motifs.Motifs] = {}
             work = vs.drawing.model_copy(deep=True)
@@ -535,10 +537,14 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
                 if part.how == "pattern":
                     others = [p.box for p in wanted if p.how != "pattern"] + boxes
                     shapes, found[part.id] = parts.pattern(vs.reference_png, part, others)
-                    if shapes and not any(s.id == "ground" for s in work.shapes):
+                    if shapes and not any(s.part == GROUND for s in work.shapes):
                         x, y, w, h = part.box
                         behind = parts.ground_colour(vs.reference_png, part.box, others)
-                        ground = Shape(id="ground", kind="rect", params={"x": x, "y": y, "w": w, "h": h}, fill=behind)
+                        taken = {p.id for p in wanted} | {s.id for s in work.shapes}
+                        name = next(n for n in ("ground", "ground-under", work.next_id()) if n not in taken)
+                        ground = Shape(
+                            id=name, kind="rect", params={"x": x, "y": y, "w": w, "h": h}, fill=behind, part=GROUND
+                        )
                 elif part.how == "plain":
                     shapes = parts.plain(vs.reference_png, part)
                 elif part.how == "flat":
@@ -588,7 +594,7 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
                     kind="redraw_compare",
                     media_type="image/png",
                 )
-            except (ValueError, OSError) as e:
+            except Exception as e:  # the trace stands
                 result.text = json.dumps({**json.loads(result.text), "close_ups_not_shown": str(e)})
                 return result
             result.artifacts.append(sheet)
@@ -679,7 +685,7 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
             if args.get("show") is False:
                 return ToolResult(text=json.dumps(answer))
             ref = _store(ctx, overlay.picture(vs.edges(), drawn, region), kind="redraw_compare", media_type="image/png")
-        except (ValueError, OSError, svg_guard.SvgValidationError) as e:
+        except Exception as e:  # applied moves stand
             return ToolResult(text=json.dumps({**answer, "not_shown": str(e)}))
         return ToolResult(text=json.dumps(answer), artifacts=[ref], image_refs=[ref.sha256])
 
@@ -1075,7 +1081,10 @@ def rebuild_session(
             continue
         arguments = cast(dict[str, Any], call.get("arguments") or {})
         # `show` only draws a picture of the result; a replay wants the state, not the pictures again.
-        tools.execute(tctx, name, {**arguments, "show": False}, endings_only=False)
+        replayed = tools.execute(tctx, name, {**arguments, "show": False}, endings_only=False)
+        if replayed.is_error:
+            # Going on would hang later verdicts on a drawing that is not the one they judged.
+            raise RuntimeError(f"Could not rebuild the drawing: {name} failed on replay: {replayed.text}")
     return vs
 
 

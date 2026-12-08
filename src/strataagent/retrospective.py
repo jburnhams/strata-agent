@@ -85,8 +85,10 @@ def signals(s: Session, run_id: int) -> dict[str, Any]:
 
 def analysed(s: Session, run_id: int) -> bool:
     """Whether an analysis run for `run_id` has been started."""
-    rows = s.scalars(select(AgentRun.spec_json).where(AgentRun.template_name == TEMPLATE))
-    return any(engine.RunSpec.model_validate_json(r).context.get("analysed_run") == run_id for r in rows)
+    # Matched in the database: every analysis spec carries a long transcript. The context holds this one key.
+    wanted = f'"context":{{"analysed_run":{run_id}}}'
+    found = select(AgentRun.id).where(AgentRun.template_name == TEMPLATE, AgentRun.spec_json.contains(wanted))
+    return s.scalars(found.limit(1)).first() is not None
 
 
 def transcript(s: Session, run_id: int) -> str:
