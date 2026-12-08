@@ -1,4 +1,5 @@
 import pytest
+from strata_python.clients import models as sm
 from strata_python.http_server import ScriptedServer
 
 from strataagent import llm
@@ -144,3 +145,24 @@ def test_a_gemini_thought_signature_survives_into_the_replayed_call():
     assert call.thought_signature == "sig=="
     assert engine._replayed_call(call)["thought_signature"] == "sig=="  # pyright: ignore[reportPrivateUsage]
     assert "thought_signature" not in engine._replayed_call(llm.LlmToolCall(id="c2", name="x"))  # pyright: ignore[reportPrivateUsage]
+
+
+def test_the_client_waits_out_an_unreachable_service_but_not_an_error_answer():
+    waits: list[float] = []
+    client = llm.StrataModelsClient("http://127.0.0.1:9", sleep=waits.append)
+    with pytest.raises(llm.LlmInfrastructureError, match="not reachable"):
+        client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
+    assert waits == list(llm.StrataModelsClient.RETRY_WAITS_S)
+
+
+@pytest.mark.parametrize(("message", "waited"), [("HTTP 503: overloaded", 6), ("HTTP 400: bad request", 0)])
+def test_the_client_waits_out_an_overloaded_provider_only(message: str, waited: int, monkeypatch: pytest.MonkeyPatch):
+    def refuse(*_a: object, **_k: object) -> None:
+        raise sm.JobFailed(message)
+
+    monkeypatch.setattr(sm, "chat", refuse)  # the provider is the external here
+    waits: list[float] = []
+    client = llm.StrataModelsClient(sleep=waits.append)
+    with pytest.raises(llm.LlmError, match="HTTP"):
+        client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
+    assert len(waits) == waited

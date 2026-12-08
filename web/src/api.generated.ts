@@ -1061,6 +1061,8 @@ export interface components {
             redraw_judge_model: string;
             /** Redraw Model */
             redraw_model: string;
+            /** Retrospective Model */
+            retrospective_model: string;
             /**
              * Review Diff Format
              * @enum {string}

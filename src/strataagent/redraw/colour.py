@@ -77,7 +77,7 @@ def quantise(png: bytes, colours: int = 8) -> Quantised:
     return Quantised(labels=np.asarray(q, dtype=np.intp), palette=palette, scale=scale)
 
 
-def _components(mask: NDArray[np.bool_]) -> tuple[NDArray[np.intp], int]:
+def connected_components(mask: NDArray[np.bool_]) -> tuple[NDArray[np.intp], int]:
     """4-connected components of a boolean mask by union-find on rows; plain Python is fine at analysis size."""
     h, w = mask.shape
     parent: list[int] = []
@@ -138,7 +138,7 @@ def colour_regions(
     found: list[tuple[int, ColourRegion]] = []
     small = 0
     for idx, rgb in enumerate(q.palette):
-        comp, n = _components(q.labels == idx)
+        comp, n = connected_components(q.labels == idx)
         for c in range(1, n + 1):
             ys, xs = np.nonzero(comp == c)
             area = int(ys.size)
@@ -184,3 +184,26 @@ def sample_colour(png: bytes, region: tuple[int, int, int, int] | None = None, *
         for i, n in counts.most_common(colours)
     ]
     return ColourSample(mean=hex_of((mean[0], mean[1], mean[2])), dominant=dominant)
+
+
+Gains = tuple[float, float, float]
+
+
+def white_gains(png: bytes, region: tuple[int, int, int, int], target: str = "#eeece8") -> Gains:
+    """The per-channel multipliers that turn a spot that should be white (paper) into `target`: what tape and bad light
+    took away. Median, so lettering inside the spot does not count; capped, so a dark spot cannot blow the picture out."""
+    im = _open_rgb(png)
+    median = np.median(
+        np.asarray(im.crop(crop_box(im.width, im.height, region)), dtype=np.float64).reshape(-1, 3), axis=0
+    )
+    want = [int(target[i : i + 2], 16) for i in (1, 3, 5)]
+    return (
+        min(3.0, want[0] / max(1.0, float(median[0]))),
+        min(3.0, want[1] / max(1.0, float(median[1]))),
+        min(3.0, want[2] / max(1.0, float(median[2]))),
+    )
+
+
+def apply_gains(colour: str, gains: Gains) -> str:
+    r, g, b = (min(255, round(int(colour[i : i + 2], 16) * k)) for i, k in zip((1, 3, 5), gains, strict=True))
+    return hex_of((r, g, b))

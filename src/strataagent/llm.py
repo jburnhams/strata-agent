@@ -5,8 +5,10 @@ Delegates HTTP transport, OpenAI chat payloads, and batch job submission/polling
 - `priority="normal" | "low"`: asynchronous `POST /api/jobs/bulk` on role `chat` (`clients.models.chat_submit`) +
   non-blocking `GET /api/jobs/{id}?wait=0` (`clients.models.poll`)."""
 
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, TypeVar
 
 from pydantic import Field
 from strata_python.clients import models as sm
@@ -156,27 +158,59 @@ def _from_chat_answer(ans: sm.ChatAnswer) -> LlmResponse:
     )
 
 
+_T = TypeVar("_T")
+
+
 class StrataModelsClient:
     """Thin adapter from `LlmClient` onto `strata_python.clients.models`."""
 
-    def __init__(self, base_url: str = "http://127.0.0.1:8366", *, timeout: float = 300.0) -> None:
+    # Waits between attempts when strata-models cannot be reached or a provider is overloaded.
+    RETRY_WAITS_S: tuple[float, ...] = (2.0, 5.0, 15.0, 30.0, 60.0, 90.0)
+    # An attempt that failed slower than this was a timeout, not a restart: asking again could pay for the call twice.
+    RETRY_ONLY_UNDER_S = 30.0
+
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:8366",
+        *,
+        timeout: float = 300.0,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.sleep = sleep
+
+    def _while_unreachable(self, call: Callable[[], _T]) -> _T:
+        for wait in self.RETRY_WAITS_S:
+            started = time.monotonic()
+            try:
+                return call()
+            except (sm.Unavailable, sm.JobFailed) as e:
+                # Waiting helps a service that is restarting and a provider that says it is overloaded (a 503 is not
+                # billed). Any other error answer would only be repeated.
+                gone = isinstance(e, sm.Unavailable) and "not reachable" in str(e)
+                busy = "HTTP 503" in str(e)
+                if not (gone or busy) or time.monotonic() - started > self.RETRY_ONLY_UNDER_S:
+                    raise
+                self.sleep(wait)
+        return call()
 
     def complete(self, req: LlmRequest) -> LlmResponse:
         try:
-            raw = sm.chat(
-                req.messages,
-                app=req.app,
-                model=req.model or None,
-                system=req.system or None,
-                tools=req.tools or None,
-                tool_choice=req.tool_choice,
-                max_tokens=req.max_tokens,
-                priority=req.priority,
-                run_id=req.run_id,
-                timeout=self.timeout,
-                base_url=self.base_url,
+            raw = self._while_unreachable(
+                lambda: sm.chat(
+                    req.messages,
+                    app=req.app,
+                    model=req.model or None,
+                    system=req.system or None,
+                    tools=req.tools or None,
+                    tool_choice=req.tool_choice,
+                    max_tokens=req.max_tokens,
+                    priority=req.priority,
+                    run_id=req.run_id,
+                    timeout=self.timeout,
+                    base_url=self.base_url,
+                )
             )
         except sm.JobFailed as e:
             if _is_overflow(str(e)):

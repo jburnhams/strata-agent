@@ -9,7 +9,7 @@ disagreement is `unverified`, and it never ends the drawing run (its verdict is 
 
 import json
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import Field
 from sqlalchemy.orm import Session
@@ -17,7 +17,7 @@ from strata_python.contracts import ApiModel
 
 from strataagent import engine, llm
 from strataagent.models import AgentRun
-from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec
+from strataagent.tools import ToolContext, ToolGroup
 
 Verdict = Literal["better", "worse", "same", "unverified"]
 Done = Literal["yes", "no", "unverified"]
@@ -33,7 +33,8 @@ the right colours, the right proportions, clean shapes and edges. Answer "same" 
 Then say what most needs work in the one that is closer, and whether it is already good enough to stop (nothing large is
 still wrong). Judge only what you see; never assume a drawing is better because it is more detailed or because it is B.
 
-Finish by calling report_verdict once. Keep the reason to two sentences."""
+Answer with one JSON object and nothing else:
+{"closer": "A" | "B" | "same", "good_enough": "yes" | "no", "worst_part": "what most needs work", "reason": "why, in two sentences at most"}"""
 
 
 class Judgement(ApiModel):
@@ -47,44 +48,23 @@ class Judgement(ApiModel):
     child_run_ids: list[int] = Field(default_factory=lambda: [])
 
 
-def make_verdict_tool() -> ToolSpec:
-    """The judge's only ending: a structured pairwise verdict."""
+class JudgeFailed(RuntimeError):
+    """The second model could not be asked, or did not answer in the shape asked: no verdict, so nothing is decided."""
 
-    def _handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-        closer = str(args.get("closer") or "")
-        good = str(args.get("good_enough") or "")
-        reason = str(args.get("reason") or "").strip()
-        if closer not in ("A", "B", "same"):
-            return ToolResult(text="Error: closer must be 'A', 'B' or 'same'.", is_error=True)
-        if good not in ("yes", "no"):
-            return ToolResult(text="Error: good_enough must be 'yes' or 'no'.", is_error=True)
-        if not reason:
-            return ToolResult(text="Error: give a reason in one or two sentences.", is_error=True)
-        return ToolResult(text="Verdict recorded.", ending_status="done", ending_payload=dict(args))
 
-    return ToolSpec(
-        name="report_verdict",
-        use="finish",
-        description="Report which drawing is closer to the reference and a better clean redraw. Call once, last.",
-        parameters={
-            "type": "object",
-            "properties": {
-                "closer": {"type": "string", "enum": ["A", "B", "same"]},
-                "good_enough": {
-                    "type": "string",
-                    "enum": ["yes", "no"],
-                    "description": "Whether the closer drawing is good enough to stop: nothing large is still wrong.",
-                },
-                "worst_part": {
-                    "type": "string",
-                    "description": "What most needs work in the closer drawing, in words.",
-                },
-                "reason": {"type": "string", "description": "Why, in one or two sentences."},
-            },
-            "required": ["closer", "good_enough", "worst_part", "reason"],
-        },
-        handler=_handle,
-    )
+def parse_verdict(text: str) -> dict[str, Any]:
+    """The verdict object in a model's answer (a code fence or a sentence around it is tolerated)."""
+    start, end = text.find("{"), text.rfind("}")
+    try:
+        raw: Any = json.loads(text[start : end + 1]) if start >= 0 else None
+    except json.JSONDecodeError:
+        raw = None
+    if not isinstance(raw, dict):
+        raise ValueError("the answer holds no JSON object")
+    data = cast(dict[str, Any], raw)
+    if data.get("closer") not in ("A", "B", "same") or data.get("good_enough") not in ("yes", "no"):
+        raise ValueError("the answer needs closer A, B or same and good_enough yes or no")
+    return data
 
 
 def _ask(
@@ -96,8 +76,8 @@ def _ask(
     rubric: list[str],
     model: str,
     client: llm.LlmClient,
-) -> tuple[dict[str, Any] | None, int, float]:
-    """One judge run: its ending payload (None if it did not finish), its run id and its cost."""
+) -> tuple[dict[str, Any], int, float]:
+    """One verdict from one model call, kept as a child run so its cost and words are on the record; one retry."""
     criteria = "\n".join(f"- {c}" for c in rubric) or "- It reads as the same picture, redrawn cleanly."
     task = (
         "Image 1 is the REFERENCE, image 2 is drawing A, image 3 is drawing B.\n"
@@ -110,20 +90,27 @@ def _ask(
         priority="high",
         initial_user_message=task,
         initial_image_refs=[reference_sha, a_sha, b_sha],
-        budgets=engine.RunBudgets(max_turns=3, max_cost_usd=0.5),
+        # Room for a thinking model to think and still answer.
+        max_tokens=8000,
+        budgets=engine.RunBudgets(max_turns=1, max_cost_usd=0.5),
     )
-    child = engine.create_run(ctx.session, spec, parent_run_id=ctx.run_id)
-    finished: AgentRun | None = engine.drive_or_yield(
-        ctx.session,
-        child.id,
-        llm_client=client,
-        tools=ToolGroup([make_verdict_tool()]),
-        artifact_root=ctx.artifact_root,
-    )
-    row = finished or ctx.session.get_one(AgentRun, child.id)
-    if row.status != "done" or not row.outcome_json:
-        return None, row.id, row.cost_usd
-    return json.loads(row.outcome_json), row.id, row.cost_usd
+    cost = 0.0
+    problem = "no answer"
+    for _attempt in range(2):
+        child = engine.create_run(ctx.session, spec, parent_run_id=ctx.run_id)
+        finished = engine.drive_or_yield(
+            ctx.session, child.id, llm_client=client, tools=ToolGroup([]), artifact_root=ctx.artifact_root
+        )
+        row: AgentRun = finished or ctx.session.get_one(AgentRun, child.id)
+        cost += row.cost_usd
+        outcome = cast(dict[str, Any], json.loads(row.outcome_json or "{}"))
+        if row.status != "done":
+            raise JudgeFailed(str(outcome.get("error") or f"the judge run ended {row.status}"))
+        try:
+            return parse_verdict(str(outcome.get("summary") or "")), row.id, cost
+        except ValueError as e:
+            problem = str(e)
+    raise JudgeFailed(problem)
 
 
 def judge_step(
@@ -140,7 +127,8 @@ def judge_step(
     """Judge `candidate` against `previous` for closeness to the reference, in both orders (§4h rule 4).
 
     Both orders must name the same drawing, or both say they are the same; anything else is `unverified`, which the
-    caller treats as "keep the previous version" so a coin-flip judge cannot move the drawing."""
+    caller treats as "keep the previous version" so a coin-flip judge cannot move the drawing. A judge that cannot be
+    asked raises `JudgeFailed`: that is not a verdict, so nothing is reverted."""
     del root
     first, id1, cost1 = _ask(
         ctx,
@@ -162,14 +150,6 @@ def judge_step(
     )
     ids = [id1, id2]
     cost = round(cost1 + cost2, 6)
-    if first is None or second is None:
-        return Judgement(
-            verdict="unverified",
-            done="unverified",
-            reason="The judge did not finish.",
-            cost_usd=cost,
-            child_run_ids=ids,
-        )
 
     def pick(payload: dict[str, Any], candidate_is: str) -> str:
         closer = str(payload["closer"])

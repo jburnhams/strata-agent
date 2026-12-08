@@ -2,6 +2,19 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-08
+
+**Redraw: smarter tools, a plain judge call, retries, and an after-run analysis**
+Asked for by Jonathan after the first real runs ("the more intelligent tools the better, reduce agent calls"; the agent filed no feedback).
+- `src/strataagent/redraw/harness.py`: **new** tools `trace_pattern` and `set_white_point`; `sample_colour` and `compare` take lists; `add_shape`, `edit_shape` and `trace_pattern` show the result; a 16000-token answer limit (the default was used up by a thinking model) and a larger input budget; the prompt asks for batched calls and `ReportProblem`.
+- `src/strataagent/redraw/motifs.py` (**new**): finds every copy of a small repeated thing.
+- `src/strataagent/redraw/overlay.py` (**new**), `harness.py`: position scores from outlines, `check_positions` with suggested and applied moves.
+- `src/strataagent/redraw/drawing.py`: `scatter` shape. `colour.py`: white point. `compare.py`: small crops are enlarged, several crops stack.
+- `src/strataagent/redraw/judge.py`: one call per order with a JSON answer instead of a `report_verdict` tool; a failure is an error and reverts nothing (before, it read as `unverified` and reverted the step).
+- `src/strataagent/llm.py`: waits out an unreachable `strata-models` and an overloaded provider (HTTP 503); each had failed a run.
+- `src/strataagent/retrospective.py` (**new**), `cli.py`, `settings.py`: the after-run analysis, `strata-agent retrospective RUN_ID`, `--no-retrospective`, `retrospective_model`.
+- `web/openapi.json`, `web/src/api.generated.ts`: the new setting. `docs/still-redraw.md`, tests.
+
 ## 2026-12-07
 
 **Review a PR as it stood at a named commit, and skip PRs that are too large (`claude/review-at-hash`)**
