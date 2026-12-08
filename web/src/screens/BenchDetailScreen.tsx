@@ -1,5 +1,5 @@
 // The one question: "What did the reviewer find and miss in this benchmark run?"
-import { useParams } from 'react-router'
+import { useLocation, useParams } from 'react-router'
 import {
   ButtonLink,
   type Column,
@@ -94,6 +94,13 @@ function groupColumns(header: string): Column<BenchGroup>[] {
 function Run({ detail }: { detail: BenchRunDetail }) {
   const { run, prs } = detail
   const [picked] = useSearchParam<string>('pr', { default: '' })
+  const { search } = useLocation()
+  // Choosing a pull request keeps every other URL state (the tables' sorts).
+  const prLink = (key: string) => {
+    const next = new URLSearchParams(search)
+    next.set('pr', key)
+    return `?${next.toString()}`
+  }
   const pr = prs.find(p => p.pr_key === picked) ?? prs[0]
 
   const prColumns: Column<BenchPrResult>[] = [
@@ -101,7 +108,7 @@ function Run({ detail }: { detail: BenchRunDetail }) {
       key: 'pr',
       header: 'Pull request',
       value: p => p.pr_key,
-      cell: p => <TextLink to={`?pr=${encodeURIComponent(p.pr_key)}`}>{p.pr_key}</TextLink>,
+      cell: p => <TextLink to={prLink(p.pr_key)}>{p.pr_key}</TextLink>,
     },
     {
       key: 'raised',
@@ -153,8 +160,20 @@ function Run({ detail }: { detail: BenchRunDetail }) {
         <h2 id="severity-heading" className="type-heading">
           By severity and category
         </h2>
-        <DataTable caption="Scores by severity" rows={detail.by_severity} rowKey={g => g.name} columns={groupColumns('Severity')} />
-        <DataTable caption="Scores by category" rows={detail.by_category} rowKey={g => g.name} columns={groupColumns('Category')} />
+        <DataTable
+          caption="Scores by severity"
+          rows={detail.by_severity}
+          rowKey={g => g.name}
+          columns={groupColumns('Severity')}
+          sortParam="sev"
+        />
+        <DataTable
+          caption="Scores by category"
+          rows={detail.by_category}
+          rowKey={g => g.name}
+          columns={groupColumns('Category')}
+          sortParam="cat"
+        />
       </section>
 
       <section aria-labelledby="prs-heading" className="grid gap-3">
@@ -177,16 +196,20 @@ function Run({ detail }: { detail: BenchRunDetail }) {
               rows={pr.findings}
               rowKey={f => `${f.file}:${f.start_line}:${f.message}`}
               columns={findingColumns}
+              sortParam="found"
             />
           )}
           {pr.golden.length === 0 ? (
-            <p className="type-body-sm text-ink-soft">Known issues were not imported for this run (bench-import --golden).</p>
+            <p className="type-body-sm text-ink-soft">
+              No known issues are stored for this pull request (bench-import --golden stores them).
+            </p>
           ) : (
             <DataTable
               caption="Known issues in this pull request"
               rows={pr.golden}
               rowKey={g => `${g.file}:${g.start_line}:${g.message}`}
               columns={goldenColumns}
+              sortParam="known"
             />
           )}
         </section>

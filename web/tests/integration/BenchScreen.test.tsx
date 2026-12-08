@@ -34,7 +34,7 @@ describe('Benchmark', () => {
     openApp('/bench/1')
 
     expect(await screen.findByText('No findings')).toBeInTheDocument()
-    expect(screen.getByText(/Known issues were not imported/)).toBeInTheDocument()
+    expect(screen.getByText(/No known issues are stored/)).toBeInTheDocument()
     expect(screen.getByText(/strata-agent reviewed/)).toBeInTheDocument()
   })
 
@@ -52,5 +52,42 @@ describe('Benchmark', () => {
     openApp('/bench')
 
     expect(await screen.findByText('No benchmark runs')).toBeInTheDocument()
+  })
+
+  it('says the server could not answer when either benchmark screen fails to load', async () => {
+    server.use(http.get(`*${paths.benchRuns}`, () => HttpResponse.json({ detail: 'down' }, { status: 503 })))
+    const list = openApp('/bench')
+    expect(await screen.findByRole('alert')).toHaveTextContent('The server could not answer (503)')
+    list.unmount()
+
+    server.use(http.get(`*${paths.benchRun}`, () => HttpResponse.json({ detail: 'down' }, { status: 503 })))
+    openApp('/bench/1')
+    expect(await screen.findByRole('alert')).toHaveTextContent('The server could not answer (503)')
+  })
+
+  it('shows nothing of a run until its request answers, then draws it', async () => {
+    let answer: () => void = () => undefined
+    const pending = new Promise<void>(resolve => {
+      answer = resolve
+    })
+    server.use(
+      http.get(`*${paths.benchRun}`, async () => {
+        await pending
+        return HttpResponse.json(benchRun)
+      }),
+    )
+    openApp('/bench/1')
+
+    expect(screen.queryByRole('heading', { name: 'baseline-001' })).not.toBeInTheDocument()
+    answer()
+    expect(await screen.findByRole('heading', { name: 'baseline-001' })).toBeInTheDocument()
+  })
+
+  it('keeps the chosen sort when another pull request is picked', async () => {
+    const { user, router } = openApp('/bench/1?sort=recall')
+
+    await user.click(await screen.findByRole('link', { name: 'example_shop_9-12345678' }))
+    expect(router.state.location.search).toContain('sort=recall')
+    expect(router.state.location.search).toContain('pr=example_shop_9-12345678')
   })
 })

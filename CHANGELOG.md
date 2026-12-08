@@ -9,6 +9,7 @@ Asked by Jonathan, after the first ReviewBench run: store the results in our dat
 - `src/strataagent/models.py`, `src/strataagent/migrations/20261208_dbd241a4bf34_benchmark_result_tables.py` (**new**): `bench_runs` and `bench_prs`.
 - `src/strataagent/review/bench_results.py`: **new**. Imports a judged run folder, copying upstream's scores; marks known true findings found or missed from upstream's `covered_golden_indices`.
 - `src/strataagent/cli.py`: **new** `review bench-import`.
+- Review fixes: `bench_results.py` refuses a `--golden` folder whose hash differs from the run's `golden_hash` (upstream's definition, pinned 83b03d3), a scored PR with no details entry, and counts a PR with no findings file as unknown cost and time; `BenchDetailScreen.tsx` keeps other URL state when a PR is picked, gives each detail table its own `sortParam`, and words the empty known-issues note neutrally; `BenchScreen.test.tsx` covers loading, a 503 and the kept sort.
 - `src/strataagent/review/bench.py`: the findings file carries the model and, in `usage`, tokens and cost.
 - `src/strataagent/server/app.py`: **new** `GET /api/bench/runs` and `/api/bench/runs/{id}`; `web/openapi.json`, `web/src/api.generated.ts` regenerated.
 - `web/src/screens/BenchScreen.tsx`, `BenchDetailScreen.tsx` (**new**), with `routes.tsx`, `Layout.tsx` (nav), `api.ts`, `mocks/`, `web/strata-visual.config.ts`, `web/stories/bench.stories.tsx` and `web/tests/integration/BenchScreen.test.tsx`.

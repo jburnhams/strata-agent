@@ -9,6 +9,7 @@ Upstream's headline is the macro average over PRs, so that is what a run's colum
 (micro averages, severity and category breakdowns, the judge's fingerprint) is kept beside them."""
 
 import datetime
+import hashlib
 import json
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -149,6 +150,20 @@ def _golden(golden_dir: Path, pr_key: str, details: list[dict[str, Any]]) -> lis
     ]
 
 
+def _check_golden(golden_dir: Path, pr_keys: list[str], expected: str) -> None:
+    """The golden folder must be the one the run was judged against: the covered indices point into its files.
+
+    Upstream hashes the raw text of each scored PR's golden file, in key order, joined by a newline
+    (`computeEvalConfig` in scripts/eval/eval.ts, pinned 83b03d3). A run judged with producer exclusions hashes
+    the filtered set instead, which this does not reproduce, so such a run cannot be imported with `--golden`.
+    """
+    text = "\n".join(
+        (golden_dir / f"{k}.json").read_text(encoding="utf-8") for k in pr_keys if (golden_dir / f"{k}.json").exists()
+    )
+    if hashlib.sha256(text.encode()).hexdigest() != expected:
+        raise ValueError(f"{golden_dir} is not the golden set this run was judged against (golden_hash differs)")
+
+
 def import_run(
     s: Session,
     run_dir: Path,
@@ -169,9 +184,15 @@ def import_run(
     files: dict[str, dict[str, Any]] = {
         p.stem: _read(p) for p in sorted((run_dir / "findings").glob("*.json")) if p.stem in scored
     }
-    usage: list[dict[str, Any]] = [f.get("usage") or {} for f in files.values()]
+    # One entry per scored PR, an empty one where its findings file is missing, so a partial total is never shown.
+    usage: list[dict[str, Any]] = [(files[k].get("usage") or {}) if k in files else {} for k in scored]
     time_ms = _total([u.get("time_in_ms") for u in usage])
     config = results["eval_config"]
+    # A scored PR with no details entry would be stored as "raised nothing"; an entry with no candidates is fine.
+    if missing := sorted(set(scored) - set(details)):
+        raise ValueError(f"results.details.json has no entry for {', '.join(missing)}")
+    if golden_dir is not None:
+        _check_golden(golden_dir, sorted(scored), str(config["golden_hash"]))
     overall = _scores(results["macro"]["overall"])
     # Macro counts are averages over PRs; the run's counts are totals, which the micro average holds.
     counts = _scores(results["micro"]["overall"])
@@ -209,7 +230,7 @@ def import_run(
     s.add(run)
     s.flush()
     for pr_key, metrics in scored.items():
-        found = details.get(pr_key, [])
+        found = details[pr_key]
         s.add(
             BenchPr(
                 run_id=run.id,

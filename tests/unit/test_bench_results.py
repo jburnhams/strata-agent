@@ -38,6 +38,33 @@ def test_the_same_name_replaces_the_earlier_import(tmp_path: Path, db_session: S
     assert bench_results.get_run(db_session, only.id).prs[0].golden == []
 
 
+def test_a_golden_folder_from_another_judging_is_refused_before_anything_is_replaced(
+    tmp_path: Path, db_session: Session
+) -> None:
+    run, golden = make_run(tmp_path)
+    bench_results.import_run(db_session, run, golden_dir=golden)
+    (golden / f"{PR_KEY}.json").write_text('{"findings": []}')
+    with pytest.raises(ValueError, match="golden_hash differs"):
+        bench_results.import_run(db_session, run, golden_dir=golden, note="second")
+    [only] = bench_results.list_runs(db_session)
+    assert only.note == ""
+
+
+def test_a_scored_pr_without_judgment_details_is_refused(tmp_path: Path, db_session: Session) -> None:
+    run, _ = make_run(tmp_path)
+    (run / "scoring" / "results.details.json").write_text("[]")
+    with pytest.raises(ValueError, match="no entry for"):
+        bench_results.import_run(db_session, run)
+    assert bench_results.list_runs(db_session) == []
+
+
+def test_a_scored_pr_without_a_findings_file_makes_the_totals_unknown(tmp_path: Path, db_session: Session) -> None:
+    run, _ = make_run(tmp_path)
+    (run / "findings" / f"{PR_KEY}.json").unlink()
+    summary = bench_results.import_run(db_session, run)
+    assert (summary.reviewer_cost_usd, summary.time_ms) == (None, None)
+
+
 def test_an_unknown_cost_stays_unknown(tmp_path: Path, db_session: Session) -> None:
     run, _ = make_run(tmp_path, cost=None)
     assert bench_results.import_run(db_session, run).reviewer_cost_usd is None
