@@ -799,3 +799,104 @@ def test_a_criteria_entry_without_a_status_is_told_so():
     answer = tool.handler(ctx, {"status": "done", "summary": "s", "criteria": [{"criterion": "c", "evidence": "e"}]})
     assert answer.is_error
     assert "no 'status' field" in answer.text
+
+
+# --- what the review found ---
+
+
+def test_a_failed_preview_keeps_the_change_and_says_so(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def full(*_a: object, **_k: object) -> bytes:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(compare, "side_by_side", full)  # the disk is the external here
+    steps = [
+        [_call(1, "add_shape", **SHEET), _call(2, "check_positions", apply=True)],
+        [_call(3, "list_shapes")],
+        [_call(4, "list_shapes")],
+    ]
+    res = harness.run_redraw(
+        db_session, _picture(), llm_client=AuthorAndJudge([], steps), root=tmp_path, max_turns=2, retrospect=False
+    )
+    answers = {r["id"]: r for r in _results(db_session, res.run.id)}
+    assert not answers["a1"]["is_error"]
+    assert "disk full" in answers["a1"]["text"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="potrace is a POSIX system package")
+def test_retracing_keeps_other_parts_and_a_failed_trace_keeps_the_white_point(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    card = {"id": "card", "box": [75, 55, 31, 31], "how": "flat", "colours": 2}
+    title = {"id": "card_title", "box": [70, 50, 101, 81], "how": "plain"}
+    real = parts.ink
+
+    def broken(png: bytes, part: parts.Part) -> list[Shape]:
+        if part.id == "bad":
+            raise RuntimeError("potrace is not installed on PATH.")
+        return real(png, part)
+
+    monkeypatch.setattr(parts, "ink", broken)
+    white = {"id": "w", "box": [70, 50, 101, 81], "how": "plain", "white": True}
+    steps = [
+        [
+            _call(1, "trace_parts", parts=[card, title]),
+            _call(2, "trace_parts", parts=[card]),
+            _call(3, "trace_parts", parts=[white, {"id": "bad", "box": [0, 0, 20, 20], "how": "ink"}]),
+            _call(4, "colours"),
+            _call(5, "list_shapes"),
+        ],
+        [_call(6, "list_shapes")],
+        [_call(7, "list_shapes")],
+    ]
+    res = harness.run_redraw(
+        db_session, _card(), llm_client=AuthorAndJudge([], steps), root=tmp_path, max_turns=2, retrospect=False
+    )
+    answers = {r["id"]: r for r in _results(db_session, res.run.id)}
+    assert answers["a3"]["is_error"]
+    assert '"clean"' not in answers["a4"]["text"]
+    assert '"card_title"' in answers["a5"]["text"]
+
+
+def test_scatter_copies_share_one_motif_and_are_bounded():
+    motif = {"kind": "path", "params": {"d": "M 0 0 " + "L 1 1 " * 2000}}
+    with pytest.raises(ValueError, match="too detailed"):
+        drawing.validate_shape(Shape(id="x", kind="scatter", params={"motif": motif, "points": [[0, 0]] * 2000}))
+    d = Drawing(width=50, height=50)
+    d.add(Shape(id="b", kind="scatter", params={"motif": motif, "points": [[0, 0]] * 20}, fill="#00ff00"))
+    assert d.to_svg().count("L 1 1 L 1 1") < 2000
+    with pytest.raises(ValueError, match="scale"):
+        drawing.validate_shape(Shape(id="y", kind="scatter", params={"motif": motif, "points": [[0, 0, 0.004]]}))
+    d.edit("b", {"fill": "#0000ff", "recolour": {"#123456": "#654321"}})
+    assert d.find("b").fill == "#0000ff"
+
+
+def test_small_corners_of_the_tools():
+    # a spike past the end of a side is kept; a picture one pixel high has edges to count; empty groups are dropped
+    spike = [(0.0, 0.0), (10.0, 0.0), (15.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
+    assert (15.0, 0.0) in parts.simplify(spike, 0.4)
+    assert overlay.edges(_png(Image.new("RGB", (100, 1), (0, 0, 0)))).sum() == 0
+    same = motifs.find_motifs(_balloons(), exclude=[(68, 48, 105, 85)], groups=8)
+    assert {i.group for i in same.instances} == set(range(len(same.groups)))
+    with pytest.raises(ValueError, match="reason"):
+        judge.parse_verdict('{"closer": "A", "good_enough": "yes"}')
+
+
+def test_an_unfinished_run_is_not_analysed_and_a_finished_one_only_once(db_session: Session, tmp_path: Path):
+    author = AuthorAndJudge([], [[_call(1, "list_shapes")], [_call(2, "list_shapes")], [_call(3, "list_shapes")]])
+    res = harness.run_redraw(db_session, _picture(), llm_client=author, root=tmp_path, max_turns=1)
+    run = db_session.get_one(AgentRun, res.run.id)
+    assert retrospective.analysed(db_session, run.id)
+    assert harness.analyse_once(db_session, run, client=author, root=tmp_path) == []
+    queued = engine.create_run(db_session, engine.RunSpec.model_validate_json(run.spec_json))
+    with pytest.raises(ValueError, match="not finished"):
+        retrospective.analyse(db_session, queued.id, client=author, model="m")
+    # the worker analyses a parked redraw when it ends
+    queued.status = "failed"
+    db_session.commit()
+    author.findings = []
+    worker.step_one(db_session, queued.id, llm_client=author, artifact_root=tmp_path)
+    assert not retrospective.analysed(db_session, queued.id), "an already finished run is only summarised"
+    worker._finish(db_session, queued, tmp_path, author)  # pyright: ignore[reportPrivateUsage]
+    assert retrospective.analysed(db_session, queued.id)

@@ -185,3 +185,16 @@ def test_a_call_that_outlasts_the_wait_is_followed_not_resent(monkeypatch: pytes
     monkeypatch.setattr(sm, "poll", lambda job_id, **_k: None)
     with pytest.raises(llm.LlmInfrastructureError, match="did not finish"):
         client.complete(request)
+
+
+def test_the_services_own_503_is_retried_over_real_http(http_server: ScriptedServer):
+    http_server.route("POST", "/v1/chat/completions", {"detail": "overloaded"}, status=503, once=True)
+    http_server.route(
+        "POST",
+        "/v1/chat/completions",
+        {"model": "m", "choices": [{"message": {"role": "assistant", "content": "back"}, "finish_reason": "stop"}]},
+    )
+    waits: list[float] = []
+    client = llm.StrataModelsClient(http_server.url, sleep=waits.append)
+    assert client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}])).text == "back"
+    assert waits == [llm.StrataModelsClient.RETRY_WAITS_S[0]]

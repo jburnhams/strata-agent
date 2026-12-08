@@ -1,5 +1,3 @@
-# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
-# (numpy's overloads are partly unknown to pyright; the arrays here are checked by tests, not by the type checker)
 """Finding every copy of a small repeated thing (the balloons of a wallpaper) so one call can draw them all.
 
 Why instances and not only a lattice: `fit_lattice` gives two pitch vectors, which draws a perfectly regular pattern
@@ -86,10 +84,10 @@ def _matches(
     ones = np.ones_like(template)
     total, squares = correlate(gray, ones), correlate(gray**2, ones)
     spread = np.sqrt(np.maximum(squares - total**2 / template.size, 1e-6))
-    score = np.where(spread > 2.0 * np.sqrt(template.size), correlate(gray, template) / (spread * norm), 0.0)
+    score = np.where(spread > 2.0 * np.sqrt(template.size), correlate(gray, template) / (spread * norm), 0.0)  # pyright: ignore[reportUnknownMemberType]
     found: list[tuple[float, float]] = []
     ys, xs = np.nonzero(score >= MATCH_FLOOR)
-    for i in np.argsort(-score[ys, xs]):
+    for i in np.argsort(-score[ys, xs]):  # pyright: ignore[reportUnknownMemberType]
         x, y = float(xs[i] + hw), float(ys[i] + hh)
         if all(abs(x - fx) > side_w * 0.8 or abs(y - fy) > side_h * 0.8 for fx, fy in found):
             found.append((x, y))
@@ -105,33 +103,35 @@ def _group(colours: NDArray[np.float64], ground: NDArray[np.float64], k: int) ->
     or cast picture pastels differ very little in hue and a lot in how much light fell on them."""
     k = max(1, min(k, len(colours)))
     away = colours - ground
-    features = np.stack(
+    features = np.stack(  # pyright: ignore[reportUnknownMemberType]
         [away.mean(axis=1) * 0.25, (away[:, 0] - away[:, 1]) * 1.5, (away[:, 2] - (away[:, 0] + away[:, 1]) / 2)],
         axis=1,
     )
     # Start from copies far apart from each other, so a rare colour gets a group of its own.
-    picked = [int(np.argmax(((features - features.mean(axis=0)) ** 2).sum(axis=1)))]
+    picked = [int(np.argmax(((features - features.mean(axis=0)) ** 2).sum(axis=1)))]  # pyright: ignore[reportUnknownMemberType]
     while len(picked) < k:
         gap = ((features[:, None, :] - features[picked][None, :, :]) ** 2).sum(axis=2).min(axis=1)
-        picked.append(int(np.argmax(gap)))
+        picked.append(int(np.argmax(gap)))  # pyright: ignore[reportUnknownMemberType]
     centres = features[picked].copy()
     labels = np.zeros(len(colours), dtype=np.intp)
     for _ in range(20):
-        labels = np.argmin(((features[:, None, :] - centres[None, :, :]) ** 2).sum(axis=2), axis=1)
+        labels = np.argmin(((features[:, None, :] - centres[None, :, :]) ** 2).sum(axis=2), axis=1)  # pyright: ignore[reportUnknownMemberType]
         for c in range(k):
             if (labels == c).any():
                 centres[c] = features[labels == c].mean(axis=0)
     names: list[str] = []
     strong: list[str] = []
-    for c in range(k):
-        members = labels == c if (labels == c).any() else np.ones(len(colours), dtype=bool)
+    # Only groups with copies in them are reported, numbered in order.
+    kept = sorted({int(v) for v in labels})
+    for c in kept:
+        members = labels == c
         mean, behind = colours[members].mean(axis=0), ground[members].mean(axis=0)
         names.append(_hex(mean))
         # The ground (cast included, so a white point still removes it once), plus how much lighter the copies are,
         # plus their own hue made visible.
         off = mean - behind
         strong.append(_hex(behind + off.mean() + HUE_BOOST * (off - off.mean())))
-    return [int(v) for v in labels], names, strong
+    return [kept.index(int(v)) for v in labels], names, strong
 
 
 def _hex(rgb: NDArray[np.float64]) -> str:
@@ -157,10 +157,19 @@ def find_motifs(png: bytes, region: Box | None = None, *, exclude: list[Box] | N
         mask[max(0, y0) : max(0, y1), max(0, x0) : max(0, x1)] = False
     labels, n = connected_components(mask)
     found: list[tuple[int, float, float, float, float, NDArray[np.float64]]] = []
+    # One pass over the labelled pixels, grouped by label: a noisy crop has thousands of specks, and a scan of the whole
+    # picture for each of them is what made it slow.
+    ys_all, xs_all = np.nonzero(labels)
+    order = np.argsort(labels[ys_all, xs_all], kind="stable")  # pyright: ignore[reportUnknownMemberType]
+    ys_all, xs_all = ys_all[order], xs_all[order]
+    ends = np.cumsum(np.bincount(labels[ys_all, xs_all], minlength=n + 1))  # pyright: ignore[reportUnknownMemberType]
     for c in range(1, n + 1):
-        ys, xs = np.nonzero(labels == c)
+        start, end = int(ends[c - 1]), int(ends[c])
+        if end - start < MIN_AREA_PX:
+            continue
+        ys, xs = ys_all[start:end], xs_all[start:end]
         w, h = int(xs.max() - xs.min()) + 1, int(ys.max() - ys.min()) + 1
-        if ys.size < MIN_AREA_PX or max(w, h) > 3 * min(w, h) or max(w, h) > min(size) / 3:
+        if max(w, h) > 3 * min(w, h) or max(w, h) > min(size) / 3:
             continue
         found.append((int(ys.size), float(xs.mean()), float(ys.mean()), w, h, arr[ys, xs].mean(axis=0)))
     if found:

@@ -195,7 +195,8 @@ class StrataModelsClient:
                 # Waiting helps a service that is restarting and a provider that says it is overloaded (a 503 is not
                 # billed). Any other error answer would only be repeated.
                 gone = isinstance(e, sm.Unavailable) and "not reachable" in str(e)
-                busy = "HTTP 503" in str(e)
+                # The provider's 503 arrives inside a failed job; the service's own as an error answer.
+                busy = "HTTP 503" in str(e) or "answered 503" in str(e)
                 if not (gone or busy) or time.monotonic() - started > self.RETRY_ONLY_UNDER_S:
                     raise
                 self.sleep(wait)
@@ -231,9 +232,14 @@ class StrataModelsClient:
 
     def _follow(self, job_id: int) -> LlmResponse:
         """The answer of a call that is still going: asked about until it ends, never sent (and paid for) twice."""
+        deadline = time.monotonic() + self.JOB_WAIT_S
+        # The count bounds a test whose sleep does not move the clock; the clock bounds slow polls.
         for _ in range(int(self.JOB_WAIT_S / self.JOB_POLL_S)):
-            self.sleep(self.JOB_POLL_S)
-            answer = self.poll_async(job_id)
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            self.sleep(min(self.JOB_POLL_S, left))
+            answer = self.poll_async(job_id, timeout=max(1.0, min(self.timeout, deadline - time.monotonic())))
             if answer is not None:
                 return answer
         raise LlmInfrastructureError(f"strata-models job {job_id} did not finish in {int(self.JOB_WAIT_S)} s")
@@ -257,9 +263,9 @@ class StrataModelsClient:
         except sm.JobFailed as e:
             raise LlmError(str(e)) from e
 
-    def poll_async(self, job_id: int) -> LlmResponse | None:
+    def poll_async(self, job_id: int, *, timeout: float | None = None) -> LlmResponse | None:
         try:
-            raw = sm.poll(job_id, base_url=self.base_url, timeout=self.timeout)
+            raw = sm.poll(job_id, base_url=self.base_url, timeout=timeout or self.timeout)
         except sm.JobFailed as e:
             if _is_overflow(str(e)):
                 raise ContextOverflowError(str(e)) from e

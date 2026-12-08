@@ -64,6 +64,8 @@ def parse_verdict(text: str) -> dict[str, Any]:
     data = cast(dict[str, Any], raw)
     if data.get("closer") not in ("A", "B", "same") or data.get("good_enough") not in ("yes", "no"):
         raise ValueError("the answer needs closer A, B or same and good_enough yes or no")
+    if not str(data.get("reason") or "").strip() or not isinstance(data.get("worst_part", ""), str):
+        raise ValueError("the answer needs a reason in words, and worst_part as text")
     return data
 
 

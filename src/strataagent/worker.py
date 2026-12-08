@@ -4,6 +4,7 @@
 `queued` runs (high-priority runs complete synchronously; normal/low runs submit to `strata-models` and park)."""
 
 import json
+import logging
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -18,6 +19,8 @@ from strataagent.models import AgentRun, PipelineRun
 from strataagent.redraw import harness as redraw_harness
 from strataagent.tools import ToolGroup, ToolOverride, make_complete_tool
 from strataagent.vectorise import agent_harness
+
+logger = logging.getLogger(__name__)
 
 
 def _attach_mcp_tools(group: ToolGroup, spec: engine.RunSpec, run: AgentRun) -> None:
@@ -119,10 +122,17 @@ def _superseded(s: Session, run: AgentRun) -> bool:
     return bool(attempts) and run.id in attempts and attempts[-1] != run.id
 
 
-def _finish(s: Session, run: AgentRun, artifact_root: Path | None) -> engine.RunSummary:
+def _finish(
+    s: Session, run: AgentRun, artifact_root: Path | None, llm_client: llm.LlmClient | None = None
+) -> engine.RunSummary:
     """Summarise `run`, first recording a finished workload run's result (a vectorisation candidate) when it has one."""
     if run.status in engine.TERMINAL_STATUSES and not _superseded(s, run):
         agent_harness.finalize_run(s, run, root=artifact_root)
+        if llm_client is not None:
+            try:
+                redraw_harness.analyse_once(s, run, client=llm_client, root=artifact_root)
+            except (RuntimeError, ValueError, llm.LlmError):
+                logger.warning("The after-run analysis of run %s failed", run.id, exc_info=True)
     return engine.summarize_run(run)
 
 
@@ -173,7 +183,7 @@ def step_one(
     if updated is None:
         # Another worker holds this run's step; report it as it stands rather than driving it here.
         return engine.summarize_run(s.get_one(AgentRun, run_id))
-    return _finish(s, updated, artifact_root)
+    return _finish(s, updated, artifact_root, client)
 
 
 def tick(
@@ -204,7 +214,7 @@ def tick(
     touched.extend(_finish(s, row, artifact_root) for row in unfinished if not _superseded(s, row))
 
     resumed = engine.resume_waiting_runs(s, llm_client=client, tools_for_run=resolver, artifact_root=artifact_root)
-    touched.extend(_finish(s, r, artifact_root) for r in resumed)
+    touched.extend(_finish(s, r, artifact_root, client) for r in resumed)
 
     queued = list(s.scalars(select(AgentRun).where(AgentRun.status == "queued").order_by(AgentRun.id)).all())
     for row in queued:
@@ -215,5 +225,5 @@ def tick(
             continue
         updated = engine.drive_or_yield(s, row.id, llm_client=client, tools=tools, artifact_root=artifact_root)
         if updated is not None:
-            touched.append(_finish(s, updated, artifact_root))
+            touched.append(_finish(s, updated, artifact_root, client))
     return touched

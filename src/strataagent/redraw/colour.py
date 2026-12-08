@@ -111,12 +111,9 @@ def connected_components(mask: NDArray[np.bool_]) -> tuple[NDArray[np.intp], int
                 labels[y, x] = left or up
     roots = np.array([find(i) for i in range(next_label)], dtype=np.intp)
     flat = roots[labels]
-    uniq = np.unique(flat[flat > 0])
-    remap = {int(r): i + 1 for i, r in enumerate(uniq)}
-    out = np.zeros_like(flat)
-    for r, i in remap.items():
-        out[flat == r] = i
-    return out, len(remap)
+    # Renumber 1..n in one pass (0 stays the background), not one scan of the picture per component.
+    uniq, inverse = np.unique(np.concatenate([[0], flat.ravel()]), return_inverse=True)
+    return inverse[1:].reshape(flat.shape).astype(np.intp), len(uniq) - 1
 
 
 def colour_regions(

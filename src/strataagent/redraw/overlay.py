@@ -1,5 +1,3 @@
-# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
-# (numpy's overloads are partly unknown to pyright; the arrays here are checked by tests, not by the type checker)
 """Whether things are in the right place: the outlines of the reference laid over the outlines of the drawing.
 
 Why outlines and not pixels: a clean redraw is meant to differ in colour and grain from a soft, cast reference, so a
@@ -46,14 +44,16 @@ class Fit(ApiModel):
 def edges(png: bytes) -> Mask:
     with Image.open(io.BytesIO(png)) as im:
         grey = np.asarray(im.convert("L").filter(ImageFilter.GaussianBlur(1.0)), dtype=np.float64)
-    gy, gx = np.gradient(grey)
+    # A picture one pixel wide or high has no change along that side, and np.gradient refuses it.
+    gy = np.gradient(grey, axis=0) if grey.shape[0] > 1 else np.zeros_like(grey)  # pyright: ignore[reportUnknownMemberType]
+    gx = np.gradient(grey, axis=1) if grey.shape[1] > 1 else np.zeros_like(grey)  # pyright: ignore[reportUnknownMemberType]
     strength = np.hypot(gx, gy)
     mask = strength > EDGE_FLOOR
     # Thin each edge to the ridge of its gradient, so a soft edge on tape weighs the same as a sharp drawn one.
     across = np.abs(gx) >= np.abs(gy)
-    ridge_x = (strength >= np.roll(strength, 1, axis=1)) & (strength >= np.roll(strength, -1, axis=1))
-    ridge_y = (strength >= np.roll(strength, 1, axis=0)) & (strength >= np.roll(strength, -1, axis=0))
-    out = mask & np.where(across, ridge_x, ridge_y)
+    ridge_x = (strength >= np.roll(strength, 1, axis=1)) & (strength >= np.roll(strength, -1, axis=1))  # pyright: ignore[reportUnknownMemberType]
+    ridge_y = (strength >= np.roll(strength, 1, axis=0)) & (strength >= np.roll(strength, -1, axis=0))  # pyright: ignore[reportUnknownMemberType]
+    out = mask & np.where(across, ridge_x, ridge_y)  # pyright: ignore[reportUnknownMemberType]
     out[:2, :] = out[-2:, :] = False
     out[:, :2] = out[:, -2:] = False
     return out
@@ -65,11 +65,14 @@ def _grow(mask: Mask, by: int = TOLERANCE) -> Mask:
 
 
 def score(reference: Mask, drawing: Mask, region: Box | None = None) -> PositionScore:
+    """Matched over the whole picture and then counted in the region, so an edge just outside it still matches."""
+    placed_at, found_at = drawing & _grow(reference), reference & _grow(drawing)
     if region is not None:
         left, top, right, bottom = crop_box(reference.shape[1], reference.shape[0], region)
+        placed_at, found_at = placed_at[top:bottom, left:right], found_at[top:bottom, left:right]
         reference, drawing = reference[top:bottom, left:right], drawing[top:bottom, left:right]
-    placed = float((drawing & _grow(reference)).sum()) / max(1, int(drawing.sum()))
-    found = float((reference & _grow(drawing)).sum()) / max(1, int(reference.sum()))
+    placed = float(placed_at.sum()) / max(1, int(drawing.sum()))
+    found = float(found_at.sum()) / max(1, int(reference.sum()))
     both = 2 * placed * found / (placed + found) if placed + found else 0.0
     return PositionScore(placed=round(placed, 3), found=round(found, 3), score=round(both, 3))
 
@@ -81,6 +84,9 @@ def best_move(reference: Mask, shape: Mask, shape_id: str) -> Fit | None:
     if ys.size == 0:
         return None
     near = _grow(reference, 2)
+    # `edges` finds nothing in the outer two pixels of a rendering, so a move there would not survive being drawn.
+    near[:2, :] = near[-2:, :] = False
+    near[:, :2] = near[:, -2:] = False
     h, w = reference.shape
 
     def share(dx: int, dy: int) -> float:

@@ -1,5 +1,3 @@
-# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
-# (numpy's overloads are partly unknown to pyright; the arrays here are checked by tests, not by the type checker)
 """Tracing the parts of a picture into shapes that are already in place, so the author edits instead of looking.
 
 Why: in the first real runs the author spent most of its turns zooming in on each part and then guessing coordinates
@@ -65,12 +63,13 @@ def simplify(ring: list[tuple[float, float]], tolerance: float) -> list[tuple[fl
 
     def thin(run: list[tuple[float, float]]) -> list[tuple[float, float]]:
         (ax, ay), (bx, by) = run[0], run[-1]
-        length = math.hypot(bx - ax, by - ay)
+        dx, dy = bx - ax, by - ay
+        squared = dx * dx + dy * dy
         worst, at = 0.0, 0
         for i, (px, py) in enumerate(run[1:-1], start=1):
-            away = (
-                abs((bx - ax) * (ay - py) - (ax - px) * (by - ay)) / length if length else math.hypot(px - ax, py - ay)
-            )
+            # Distance to the segment itself, not its endless line: a spike past an end is not "on" it.
+            along = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / squared)) if squared else 0.0
+            away = math.hypot(px - ax - along * dx, py - ay - along * dy)
             if away > worst:
                 worst, at = away, i
         if worst <= tolerance:
@@ -92,7 +91,7 @@ def trace_mask(
         raise RuntimeError("potrace is not installed on PATH.")
     if not mask.any():
         return None
-    pbm = Image.fromarray(np.where(mask, 0, 255).astype(np.uint8)).convert("1", dither=Image.Dither.NONE)
+    pbm = Image.fromarray(np.where(mask, 0, 255).astype(np.uint8)).convert("1", dither=Image.Dither.NONE)  # pyright: ignore[reportUnknownMemberType]
     buf = io.BytesIO()
     pbm.save(buf, format="PPM")
     height = mask.shape[0]
@@ -149,7 +148,7 @@ def flat(png: bytes, part: Part) -> list[Shape]:
     )
     labels = np.asarray(quantised)
     pixels = np.asarray(big, dtype=np.float64)
-    order = sorted((int(v) for v in np.unique(labels)), key=lambda v: -int((labels == v).sum()))
+    order = sorted((int(v) for v in np.unique(labels)), key=lambda v: -int((labels == v).sum()))  # pyright: ignore[reportUnknownMemberType]
     shapes = [_rect(part.id, part.box, _hex(pixels[labels == order[0]].mean(axis=0)))]
     for n, value in enumerate(order[1:], start=1):
         mask = labels == value
@@ -171,13 +170,13 @@ def ink(png: bytes, part: Part) -> list[Shape]:
         dtype=np.float64,
     )
     darker = ground - grey
-    mask = darker > max(20.0, 0.45 * float(np.percentile(darker, 99)))
+    mask = darker > max(20.0, 0.45 * float(np.percentile(darker, 99)))  # pyright: ignore[reportUnknownMemberType]
     d = trace_mask(mask, origin=origin, scale=UPSCALE, speckle=UPSCALE * UPSCALE * 2)
     if not d:
         return []
     pixels = np.asarray(big, dtype=np.float64)
     # The darker end of the stroke's pixels: a soft stroke's middle value is half paper.
-    return [Shape(id=part.id, kind="path", params={"d": d}, fill=_hex(np.percentile(pixels[mask], 20, axis=0)))]
+    return [Shape(id=part.id, kind="path", params={"d": d}, fill=_hex(np.percentile(pixels[mask], 20, axis=0)))]  # pyright: ignore[reportUnknownMemberType]
 
 
 def _average_motif(png: bytes, found: motifs.Motifs) -> dict[str, Any]:
@@ -193,9 +192,9 @@ def _average_motif(png: bytes, found: motifs.Motifs) -> dict[str, Any]:
     if len(patches) < 4:
         return ellipse
     mean = np.mean(patches, axis=0)
-    edge = np.concatenate([mean[0], mean[-1], mean[:, 0], mean[:, -1]]).mean(axis=0)
+    edge = np.concatenate([mean[0], mean[-1], mean[:, 0], mean[:, -1]]).mean(axis=0)  # pyright: ignore[reportUnknownMemberType]
     away = np.sqrt(((mean - edge) ** 2).sum(axis=2))
-    img = Image.fromarray(np.clip(away / max(1.0, float(away.max())) * 255, 0, 255).astype(np.uint8))
+    img = Image.fromarray(np.clip(away / max(1.0, float(away.max())) * 255, 0, 255).astype(np.uint8))  # pyright: ignore[reportUnknownMemberType]
     big = np.asarray(img.resize((img.width * 6, img.height * 6), Image.Resampling.BICUBIC))
     d = trace_mask(big > 90, origin=(-hw - 0.5, -hh - 0.5), scale=6, speckle=60, outline=True)
     return {"kind": "path", "params": {"d": d}} if d else ellipse
@@ -225,7 +224,8 @@ def pattern(png: bytes, part: Part, exclude: list[Box]) -> tuple[list[Shape], mo
     shape = Shape(
         id=part.id, kind="scatter", params={"motif": _average_motif(png, found), "points": points}, fill=paint[0]
     )
-    return [shape], found
+    # What is shown and reported is what was drawn, merged colours included.
+    return [shape], found.model_copy(update={"hues": paint})
 
 
 def ground_colour(png: bytes, box: Box, exclude: list[Box]) -> str:

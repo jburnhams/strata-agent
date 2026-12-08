@@ -25,6 +25,9 @@ MotifKind = Literal["rect", "ellipse", "polygon", "path"]
 # would otherwise write millions of elements into one SVG.
 MAX_TILE_INSTANCES = 2500
 MAX_MOTIF_PARTS = 8
+# Copies times the size of one copy: what the renderer has to walk, however compactly the SVG says it.
+MAX_SCATTER_GEOMETRY = 4_000_000
+MIN_SCALE = 0.05
 MAX_SHAPES = 400
 
 _HEX = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
@@ -50,6 +53,8 @@ class Shape(ApiModel):
     stroke: str | None = None
     stroke_width: float = 1.0
     opacity: float = 1.0
+    # The traced part that made this shape, so tracing the part again replaces its own shapes and no others.
+    part: str | None = None
     # A move is an offset, so every kind (a path or a tile included) moves the same way.
     offset: tuple[float, float] = (0.0, 0.0)
 
@@ -131,19 +136,21 @@ def motif_parts(motif: Any) -> list[dict[str, Any]]:
 
 
 def _validate_scatter(params: dict[str, Any]) -> None:
-    motif_parts(params.get("motif"))
+    size = sum(len(str(p["params"])) for p in motif_parts(params.get("motif")))
     points = params.get("points")
     if not isinstance(points, list) or not 1 <= len(cast(list[Any], points)) <= MAX_TILE_INSTANCES:
         raise ValueError(f"scatter needs 'points': 1 to {MAX_TILE_INSTANCES} of [x, y] or [x, y, scale, '#hex'].")
+    if size * len(cast(list[Any], points)) > MAX_SCATTER_GEOMETRY:
+        raise ValueError("That motif is too detailed for so many copies: simplify its path or draw fewer.")
     for item in cast(list[Any], points):
         point = cast(list[Any], item) if isinstance(item, list) else []
         if len(point) not in (2, 3, 4):
             raise ValueError("A scatter point is [x, y], [x, y, scale] or [x, y, scale, '#hex'].")
         _pair(point[:2], "scatter point")
         if len(point) > 2 and (
-            isinstance(point[2], bool) or not isinstance(point[2], int | float) or not 0 < point[2] <= 10
+            isinstance(point[2], bool) or not isinstance(point[2], int | float) or not MIN_SCALE <= point[2] <= 10
         ):
-            raise ValueError("A scatter point's scale is a number above 0 and at most 10.")
+            raise ValueError("A scatter point's scale is a number from 0.05 to 10.")
         if len(point) > 3:
             if not isinstance(point[3], str):
                 raise ValueError("A scatter point's colour is a hex string.")
@@ -151,27 +158,29 @@ def _validate_scatter(params: dict[str, Any]) -> None:
 
 
 def _render_scatter(shape: Shape) -> str:
-    """Each copy written out, so a part without its own fill takes the copy's colour (no <use> inheritance to rely on)."""
-    parts = motif_parts(shape.params["motif"])
-    drawn: list[str] = []
+    """The motif once, and a `<use>` per copy: a part with no fill of its own inherits the copy's colour."""
+    body = ""
+    for part in motif_parts(shape.params["motif"]):
+        tag, attrs = _geometry_attrs(str(part["kind"]), cast(dict[str, Any], part["params"]))
+        if "fill" in part:
+            attrs += f' fill="{part["fill"] or "none"}"'
+        stroke = part.get("stroke", shape.stroke)
+        if stroke:
+            width = float(part.get("stroke_width", shape.stroke_width))
+            attrs += f' stroke="{stroke}" stroke-width="{_f(width)}" stroke-linejoin="round" stroke-linecap="round"'
+        body += f"<{tag} {attrs}/>"
+    uses: list[str] = []
     for point in cast(list[list[Any]], shape.params["points"]):
         scale = float(point[2]) if len(point) > 2 else 1.0
-        colour = str(point[3]) if len(point) > 3 else shape.fill
-        body = ""
-        for part in parts:
-            tag, attrs = _geometry_attrs(str(part["kind"]), cast(dict[str, Any], part["params"]))
-            paint = Shape(
-                id=shape.id,
-                kind="rect",
-                fill=part.get("fill", colour),
-                stroke=part.get("stroke", shape.stroke),
-                stroke_width=float(part.get("stroke_width", shape.stroke_width)),
-            )
-            body += f"<{tag} {attrs} {_paint(paint)}/>"
+        colour = str(point[3]) if len(point) > 3 else shape.fill or "none"
         size = f" scale({_f(scale)})" if scale != 1.0 else ""
-        drawn.append(f'<g transform="translate({_f(float(point[0]))} {_f(float(point[1]))}){size}">{body}</g>')
+        place = f"translate({_f(float(point[0]))} {_f(float(point[1]))}){size}"
+        uses.append(f'<use href="#m_{shape.id}" transform="{place}" fill="{colour}"/>')
     opacity = f' opacity="{_f(shape.opacity)}"' if shape.opacity < 1 else ""
-    return f'<g id="{shape.id}"{opacity}{_transform(shape)}>{"".join(drawn)}</g>'
+    return (
+        f'<defs><g id="m_{shape.id}">{body}</g></defs>'
+        f'<g id="{shape.id}"{opacity}{_transform(shape)}>{"".join(uses)}</g>'
+    )
 
 
 def validate_shape(shape: Shape) -> None:
@@ -376,8 +385,9 @@ class Drawing(ApiModel):
                 **params,
                 "points": [[*p[:3], table.get(str(p[3]).lower(), p[3])] if len(p) > 3 else p for p in points],
             }
-            if shape.fill:
-                update["fill"] = table.get(shape.fill.lower(), shape.fill)
+            pending = cast("str | None", update.get("fill", shape.fill))
+            if pending:
+                update["fill"] = table.get(pending.lower(), pending)
         z = changes.get("z")
         if z is not None and z not in ("front", "back") and (isinstance(z, bool) or not isinstance(z, int)):
             raise ValueError("z must be 'front', 'back' or an integer position.")

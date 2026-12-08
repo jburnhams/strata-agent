@@ -17,6 +17,8 @@ Rules this module enforces so a prompt does not have to:
 
 import io
 import json
+import re
+import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -271,11 +273,12 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
         """The answer to a change, with the result shown unless `show` is false: a look costs no extra turn."""
         if args.get("show") is False:
             return ToolResult(text=json.dumps({**answer, "version": vs.version}))
+        # The change is made: a look at it that fails must not report the change as failed, or a replay would drop it.
         try:
             ref, rendered = _sheet(ctx, [])
-        except (ValueError, svg_guard.SvgValidationError) as e:
-            return ToolResult(text=f"{json.dumps(answer)} (could not be shown: {e})")
-        position = overlay.score(vs.edges(), overlay.edges(rendered)).model_dump(mode="json")
+            position = overlay.score(vs.edges(), overlay.edges(rendered)).model_dump(mode="json")
+        except (ValueError, OSError, svg_guard.SvgValidationError) as e:
+            return ToolResult(text=json.dumps({**answer, "version": vs.version, "not_shown": str(e)}))
         text = json.dumps({**answer, "version": vs.version, "position": position})
         return ToolResult(text=text, artifacts=[ref], image_refs=[ref.sha256])
 
@@ -388,7 +391,7 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
             target = str(args.get("target") or "#eeece8")
             if region is None:
                 raise ValueError("set_white_point needs the region of something that should be white.")
-            if len(target) != 7 or not target.startswith("#"):
+            if not re.fullmatch(r"#[0-9a-fA-F]{6}", target):
                 raise ValueError("target is a colour like #eeece8.")
             vs.gains = colour.white_gains(vs.reference_png, region, target)
         except ValueError as e:
@@ -509,6 +512,8 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
         return shape.model_copy(update=update)
 
     def handle_parts(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        # A white point set by a call that then fails must not stay: a replay skips failed calls.
+        gains = vs.gains
         try:
             wanted, white = _parts(args.get("parts"))
             if white is not None:
@@ -546,13 +551,14 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
                 if ground is not None:
                     work.add(_paint_clean(ground), at=0)
                 # Tracing a part again replaces it where it lies.
-                old = [i for i, s in enumerate(work.shapes) if s.id == part.id or s.id.startswith(f"{part.id}_")]
+                old = [i for i, s in enumerate(work.shapes) if s.part == part.id or s.id == part.id]
                 work.shapes = [s for i, s in enumerate(work.shapes) if i not in old]
                 at = old[0] if old else len(work.shapes)
                 for n, shape in enumerate(shapes):
-                    work.add(_paint_clean(shape), at=at + n)
+                    work.add(_paint_clean(shape).model_copy(update={"part": part.id}), at=at + n)
                 made[part.id] = len(shapes)
-        except (ValueError, TypeError, RuntimeError, StopIteration) as e:
+        except (ValueError, TypeError, RuntimeError, StopIteration, OSError, subprocess.SubprocessError) as e:
+            vs.gains = gains
             return ToolResult(text=f"Error: {e} Nothing was drawn.", is_error=True)
         vs.drawing = work
         vs.snapshot()
@@ -571,12 +577,15 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
         }
         result = _changed(ctx, args, answer)
         if args.get("show") is not False:
-            sheet = _store(
-                ctx,
-                parts.close_ups(vs.reference_png, wanted, found, vs.clean),
-                kind="redraw_compare",
-                media_type="image/png",
-            )
+            try:
+                sheet = _store(
+                    ctx,
+                    parts.close_ups(vs.reference_png, wanted, found, vs.clean),
+                    kind="redraw_compare",
+                    media_type="image/png",
+                )
+            except (ValueError, OSError):
+                return result
             result.artifacts.append(sheet)
             # Kept in view for the whole run, so no part has to be zoomed in on again.
             result.pinned_image_refs.append(sheet.sha256)
@@ -606,8 +615,19 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
 
     def _alone(shape: Shape) -> overlay.Mask:
         """The outline one shape draws by itself, in a grey that shows on white whatever its own colour is."""
+        params = shape.params
+        if shape.kind == "scatter":
+
+            def grey(part: dict[str, Any]) -> dict[str, Any]:
+                return {k: ("#404040" if k in ("fill", "stroke") and v else v) for k, v in part.items()}
+
+            motif = params["motif"]
+            parts_in = cast(list[dict[str, Any]], motif if isinstance(motif, list) else [motif])
+            points = cast(list[list[Any]], params["points"])
+            params = {"motif": [grey(p) for p in parts_in], "points": [p[:3] for p in points]}
         flat = shape.model_copy(
             update={
+                "params": params,
                 "fill": "#404040" if shape.fill else None,
                 "stroke": "#404040" if shape.stroke else None,
                 "opacity": 1.0,
@@ -624,7 +644,9 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
             if raw is None:
                 shapes = [s for s in vs.drawing.shapes if s.kind not in ("tile", "scatter")][:MAX_BATCH]
             else:
-                shapes = [vs.drawing.find(str(i)) for i in cast(list[Any], raw)[:MAX_BATCH]]
+                # Each shape once, or an applied move would be applied twice.
+                names = list(dict.fromkeys(str(i) for i in cast(list[Any], raw)))
+                shapes = [vs.drawing.find(n) for n in names[:MAX_BATCH]]
             fits = [f for s in shapes if (f := overlay.best_move(vs.edges(), _alone(s), s.id)) is not None]
             moved: list[str] = []
             if args.get("apply") is True:
@@ -637,19 +659,23 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
                 if moved:
                     vs.drawing = work
                     vs.snapshot()
-            drawn = overlay.edges(_render(vs.drawing))
-        except (ValueError, KeyError, svg_guard.SvgValidationError) as e:
+        except (ValueError, KeyError, OSError, svg_guard.SvgValidationError) as e:
             return ToolResult(text=f"Error: {e.args[0] if e.args else e}", is_error=True)
-        answer = {
+        answer: dict[str, Any] = {
             "version": vs.version,
-            "position": overlay.score(vs.edges(), drawn, region).model_dump(mode="json"),
             "shapes": [f.model_dump(mode="json") for f in sorted(fits, key=lambda f: f.match)],
             "moved": moved,
             "picture": "green: edge in place; red: only in the reference; blue: only in your drawing.",
         }
-        if args.get("show") is False:
-            return ToolResult(text=json.dumps(answer))
-        ref = _store(ctx, overlay.picture(vs.edges(), drawn, region), kind="redraw_compare", media_type="image/png")
+        # As with a change: once moves are applied, a failure to score or show them is not a failure of the call.
+        try:
+            drawn = overlay.edges(_render(vs.drawing))
+            answer["position"] = overlay.score(vs.edges(), drawn, region).model_dump(mode="json")
+            if args.get("show") is False:
+                return ToolResult(text=json.dumps(answer))
+            ref = _store(ctx, overlay.picture(vs.edges(), drawn, region), kind="redraw_compare", media_type="image/png")
+        except (ValueError, OSError, svg_guard.SvgValidationError) as e:
+            return ToolResult(text=json.dumps({**answer, "not_shown": str(e)}))
         return ToolResult(text=json.dumps(answer), artifacts=[ref], image_refs=[ref.sha256])
 
     def _after_judge(kept: bool) -> str:
@@ -952,7 +978,9 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
     return ToolGroup([*specs, *keel_builtin_tools(), complete])
 
 
-def _context(sha: str, rubric: list[str], judge_model: str, w: int, h: int, background: str) -> dict[str, Any]:
+def _context(
+    sha: str, rubric: list[str], judge_model: str, w: int, h: int, background: str, retrospect: bool = True
+) -> dict[str, Any]:
     return {
         "workload": WORKLOAD,
         "reference_sha": sha,
@@ -961,7 +989,36 @@ def _context(sha: str, rubric: list[str], judge_model: str, w: int, h: int, back
         "width": w,
         "height": h,
         "background": background,
+        "retrospect": retrospect,
     }
+
+
+def analyse_once(
+    s: Session,
+    run: AgentRun,
+    *,
+    client: llm.LlmClient,
+    tools: ToolGroup | None = None,
+    root: Path | None = None,
+) -> list[retrospective.Finding]:
+    """The after-run analysis of a finished redraw run, once: whoever finishes the run (the command, or the worker for
+    a parked one) may call it. Nothing is done for an unfinished run, one that opted out or one already analysed."""
+    spec = engine.RunSpec.model_validate_json(run.spec_json)
+    if (
+        spec.context.get("workload") != WORKLOAD
+        or not spec.context.get("retrospect", True)
+        or run.status not in engine.TERMINAL_STATUSES
+        or retrospective.analysed(s, run.id)
+    ):
+        return []
+    return retrospective.analyse(
+        s,
+        run.id,
+        client=client,
+        model=settings.retrospective_model(),
+        tools_offered=tools.advertised_schemas() if tools else None,
+        artifact_root=root,
+    )
 
 
 def rebuild_session(
@@ -1096,7 +1153,7 @@ def run_redraw(
         budgets=engine.RunBudgets(max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=MAX_TOKENS_IN),
         criteria=rubric,
         inject_promoted_learnings=True,
-        context=_context(ref.sha256, rubric, judge_name, width, height, background),
+        context=_context(ref.sha256, rubric, judge_name, width, height, background, retrospect),
     )
     run = engine.create_run(s, spec)
     t0 = time.monotonic()
@@ -1104,19 +1161,11 @@ def run_redraw(
     while row.status in ("queued", "running"):
         row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
     result = finalize(s, row.id, root=root, seconds=time.monotonic() - t0)
-    # Every finished run is looked over, one that ran out of turns or failed included. A parked run is not finished.
-    if retrospect and row.status in engine.TERMINAL_STATUSES:
-        try:
-            result.findings = retrospective.analyse(
-                s,
-                row.id,
-                client=client,
-                model=settings.retrospective_model(),
-                tools_offered=tools.advertised_schemas(),
-                artifact_root=root,
-            )
-        except (RuntimeError, ValueError, llm.LlmError) as e:
-            result.notes.append(f"The after-run analysis failed: {e}")
+    # Every finished run is looked over, one that ran out of turns or failed included.
+    try:
+        result.findings = analyse_once(s, row, client=client, tools=tools, root=root)
+    except (RuntimeError, ValueError, llm.LlmError) as e:
+        result.notes.append(f"The after-run analysis failed: {e}")
     return result
 
 

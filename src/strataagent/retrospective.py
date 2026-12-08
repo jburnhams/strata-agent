@@ -83,6 +83,12 @@ def signals(s: Session, run_id: int) -> dict[str, Any]:
     }
 
 
+def analysed(s: Session, run_id: int) -> bool:
+    """Whether an analysis run for `run_id` has been started."""
+    rows = s.scalars(select(AgentRun.spec_json).where(AgentRun.template_name == TEMPLATE))
+    return any(engine.RunSpec.model_validate_json(r).context.get("analysed_run") == run_id for r in rows)
+
+
 def transcript(s: Session, run_id: int) -> str:
     """The calls in order with the start of each answer; the middle is dropped when it is too long to send."""
     lines: list[str] = []
@@ -145,12 +151,17 @@ def analyse(
     run = s.get(AgentRun, run_id)
     if run is None:
         raise KeyError(f"There is no run {run_id}.")
+    if run.status not in engine.TERMINAL_STATUSES:
+        raise ValueError(f"Run {run_id} has not finished (it is {run.status}); analyse it when it has.")
+    request = engine.RunSpec.model_validate_json(run.spec_json).initial_user_message
     offered = [
         f"- {t['function']['name']}: {str(t['function'].get('description') or '')[:200]}" for t in tools_offered or []
     ]
+    tools_text = ("Tools offered:\n" + "\n".join(offered) + "\n\n") if offered else ""
     message = (
-        ("Tools offered:\n" + "\n".join(offered) + "\n\n") if offered else ""
-    ) + f"Counts: {json.dumps(signals(s, run_id))}\n\nRecord:\n{transcript(s, run_id)}"
+        f"{tools_text}What the run was asked:\n{request[:1500]}\n\nHow it ended:\n{(run.outcome_json or '')[:2000]}\n\n"
+        f"Counts: {json.dumps(signals(s, run_id))}\n\nRecord:\n{transcript(s, run_id)}"
+    )
     spec = engine.RunSpec(
         template_name=TEMPLATE,
         system_prompt=PROMPT,
