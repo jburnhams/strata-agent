@@ -36,6 +36,7 @@ const TINY_PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd
 export const mock = {
   settings: { ...defaultSettings } as Settings,
   runs: [...initialRuns] as RunSummary[],
+  pictures: {} as Record<number, { sha256: string; label: string }[]>,
   templates: [...initialTemplates] as TemplateRecord[],
   events: { ...initialEvents } as Record<number, EventRecord[]>,
   problems: [...initialProblems] as ProblemReportOut[],
@@ -49,7 +50,9 @@ export const mock = {
 export function resetMock() {
   mock.settings = { ...defaultSettings }
   mock.runs = [...initialRuns]
+  mock.pictures = {}
   mock.templates = [...initialTemplates]
+  mock.pictures = {}
   mock.events = { ...initialEvents }
   mock.problems = [...initialProblems]
   mock.learnings = [...initialLearnings]
@@ -86,6 +89,7 @@ export const paths = {
   run: '/api/runs/:id',
   runEvents: '/api/runs/:id/events',
   runChildren: '/api/runs/:id/children',
+  runPictures: '/api/runs/:id/pictures',
   templates: '/api/templates',
   template: '/api/templates/:id',
   artifactRaw: '/api/artifacts/:sha/raw',
@@ -185,6 +189,11 @@ export const handlers = [
     const found = mock.runs.find(r => r.id === id)
     if (!found) return refused(`There is no run ${String(params.id)}.`, 404)
     return HttpResponse.json(mock.runs.filter(r => r.parent_run_id === id))
+  }),
+  http.get(at(paths.runPictures), ({ params }) => {
+    const id = Number(params.id)
+    if (!mock.runs.some(r => r.id === id)) return refused(`There is no run ${String(params.id)}.`, 404)
+    return HttpResponse.json(mock.pictures[id] ?? [])
   }),
   http.get(at(paths.templates), () => HttpResponse.json(mock.templates)),
   http.post(at(paths.templates), async ({ request }) => {

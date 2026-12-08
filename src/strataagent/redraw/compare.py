@@ -16,6 +16,8 @@ from strata_python.contracts import ApiModel
 from strataagent.redraw.colour import crop_box
 
 PANEL_MAX_SIDE = 640
+# A small crop is enlarged to this, or its detail could not be seen at all.
+PANEL_MIN_SIDE = 320
 GAP = 6
 
 
@@ -45,7 +47,8 @@ def side_by_side(reference_png: bytes, render_png: bytes, region: tuple[int, int
     ren = ren if ren.size == ref.size else ren.resize(ref.size, Image.Resampling.LANCZOS)
     ren_c = ren.crop(box)
     diff = Image.fromarray((255 - np.clip(_diff_array(ref_c, ren_c) * 4, 0, 1) * 255).astype(np.uint8)).convert("RGB")
-    scale = min(1.0, PANEL_MAX_SIDE / max(ref_c.size))
+    longest = max(ref_c.size)
+    scale = PANEL_MAX_SIDE / longest if longest > PANEL_MAX_SIDE else max(1.0, PANEL_MIN_SIDE / longest)
     size = (max(1, round(ref_c.width * scale)), max(1, round(ref_c.height * scale)))
     panels = [p.resize(size, Image.Resampling.LANCZOS) for p in (ref_c, ren_c, diff)]
     sheet = Image.new("RGB", (size[0] * 3 + GAP * 2, size[1]), (255, 0, 255))
@@ -53,6 +56,19 @@ def side_by_side(reference_png: bytes, render_png: bytes, region: tuple[int, int
         sheet.paste(p, (i * (size[0] + GAP), 0))
     out = io.BytesIO()
     sheet.save(out, format="PNG")
+    return out.getvalue()
+
+
+def stacked(sheets: list[bytes]) -> bytes:
+    """Several side-by-side sheets in one image, top to bottom, so several crops cost one look."""
+    images = [_rgb(s) for s in sheets]
+    out_im = Image.new("RGB", (max(i.width for i in images), sum(i.height for i in images) + GAP * (len(images) - 1)))
+    y = 0
+    for im in images:
+        out_im.paste(im, (0, y))
+        y += im.height + GAP
+    out = io.BytesIO()
+    out_im.save(out, format="PNG")
     return out.getvalue()
 
 

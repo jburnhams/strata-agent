@@ -19,7 +19,9 @@ Redraw (`strata-agent redraw`, see docs/still-redraw.md):
 
   redraw_model        model that draws (default: the chat role's model).
   redraw_judge_model  model that judges each step; a different model from the one that draws, by default the cheaper
-                      hosted model with the same role (a larger or paid model needs a stated reason)."""
+                      hosted model with the same role (a larger or paid model needs a stated reason).
+
+  retrospective_model  model that reads a finished run and files what got in its way (`strata-agent retrospective`)."""
 
 import math
 from typing import Literal, cast
@@ -65,6 +67,7 @@ SETTINGS = Settings(
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
         Setting("redraw_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("redraw_judge_model", default="gemini-3.8-flash-api", normalise=non_empty),
+        Setting("retrospective_model", default="gemini-3.8-flash-api", normalise=non_empty),
     ],
 )
 
@@ -121,3 +124,8 @@ def redraw_model() -> str:
 def redraw_judge_model() -> str:
     """Model that judges each step of a redraw run (a different model from the drawer)."""
     return SETTINGS.get("redraw_judge_model")
+
+
+def retrospective_model() -> str:
+    """Model that analyses a finished run's record."""
+    return SETTINGS.get("retrospective_model")
