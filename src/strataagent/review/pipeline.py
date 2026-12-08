@@ -36,6 +36,23 @@ TEMPLATE_NAME = "github.pr-review"
 MAX_DIFF_CHARS = 150_000
 
 
+# Larger PRs are skipped for now (Jonathan, 2026-12-07): a large diff ends the review's token budget (see docs/review.md).
+MAX_REVIEW_LINES = 1500
+MAX_REVIEW_FILES = 40
+
+
+def size_reason(lines: int, files: int) -> str | None:
+    """Why a diff of this size is not reviewed, or None. Counted on the diff actually reviewed (merge-base..the chosen head), so a
+    review pinned to an earlier head is judged by that commit's size, not the current head's."""
+    if lines > MAX_REVIEW_LINES or files > MAX_REVIEW_FILES:
+        return f"too large to review: {lines} changed lines in {files} files (limits {MAX_REVIEW_LINES} and {MAX_REVIEW_FILES})"
+    return None
+
+
+class TooLarge(RuntimeError):
+    """The diff of the chosen head is over the size limits: recorded as skipped, not failed."""
+
+
 class HeadMoved(RuntimeError):
     """The PR was pushed to between choosing a head to review and starting: the review would be of the wrong code."""
 
@@ -116,6 +133,9 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         co = checkout(rt.gh.clone_url(repo), expected, pr.base_sha, workdir, token=rt.gh.token or None)
         base["merge_base"] = co.base_sha
         ws = _workspace(rt, base)
+        why = size_reason(sum(f.added + f.removed for f in ws.diff.files), len(ws.diff.files))
+        if why is not None:
+            raise TooLarge(why)
         elided = [f.path for f in ws.diff.files if f.elided is not None]
         envelope = build_envelope(
             pr,

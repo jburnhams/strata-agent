@@ -7,7 +7,8 @@ from strata_python.github import PullRequest
 from strata_python.http_server import ScriptedServer
 
 from strataagent.models import PrReview
-from strataagent.review import dispatcher
+from strataagent.review import dispatcher, pipeline
+from strataagent.review.pipeline import size_reason
 from tests.unit.test_engine import FakeLlm
 from tests.utils.gitfixtures import Remote, make_remote
 from tests.utils.review_fixtures import FINDING, REPO, pr_json, read_then_complete, runtime, script_pr
@@ -149,7 +150,7 @@ def test_a_large_pr_is_skipped_and_a_small_one_is_not(remote: Remote) -> None:
     big = dispatcher.skip_reason(pr(remote, additions=1200, deletions=400))
     assert big is not None
     assert big.startswith("too large to review")
-    assert dispatcher.skip_reason(pr(remote, changed_files=dispatcher.MAX_REVIEW_FILES + 1)) is not None
+    assert dispatcher.skip_reason(pr(remote, changed_files=pipeline.MAX_REVIEW_FILES + 1)) is not None
 
 
 def test_a_closed_pr_is_reviewable_only_when_asked_for_history(remote: Remote) -> None:
@@ -225,3 +226,43 @@ def test_review_pr_checks_the_settle_time_on_the_head_it_fetches(
     rt = runtime(http_server, remote, tmp_path)
     assert dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(), settle=120) is None
     assert dispatcher.find(db_session, REPO, 7, remote.head) is None
+
+
+def test_size_limits_apply_to_the_diff_of_the_chosen_head_not_the_listed_totals(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the listing says the PR is small (the current head's totals), but the diff actually reviewed is over the limit
+    monkeypatch.setattr(pipeline, "MAX_REVIEW_LINES", 5)
+    script_pr(http_server, remote, 7)
+    row = dispatcher.review_pr(
+        db_session, runtime(http_server, remote, tmp_path), REPO, 7, llm_client=FakeLlm(read_then_complete([]))
+    )
+    assert row is not None
+    assert row.status == "skipped"
+    assert row.detail.startswith("too large to review")
+    assert size_reason(1, 1) is None
+
+
+def test_an_at_that_names_the_current_head_is_still_history(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote, 7)
+    with pytest.raises(ValueError, match="--dry-run"):
+        dispatcher.review_pr(
+            db_session, runtime(http_server, remote, tmp_path), REPO, 7, llm_client=FakeLlm(), at_sha=remote.head
+        )
+
+
+def test_a_back_test_does_not_supersede_the_current_heads_unfinished_review(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    moved = {"head": {"sha": "b" * 40, "ref": "x", "repo": {"full_name": REPO}}}
+    http_server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote, 7, **moved))
+    rt = runtime(http_server, remote, tmp_path)
+    current = dispatcher._claim(db_session, PullRequest.from_json(REPO, pr_json(remote, 7, **moved)), "running")  # pyright: ignore[reportPrivateUsage]
+    assert current is not None
+    dispatcher.review_pr(
+        db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])), allow_closed=True, at_sha=remote.head
+    )
+    db_session.refresh(current)
+    assert current.status == "running"  # still recoverable by poll

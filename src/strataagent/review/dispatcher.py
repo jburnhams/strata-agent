@@ -22,7 +22,14 @@ from strata_python.github import PullRequest
 
 from strataagent import llm, pipelines
 from strataagent.models import PipelineRun, PrReview
-from strataagent.review.pipeline import HeadMoved, ReviewRuntime, build_pipeline, remove_tree, workdir_for
+from strataagent.review.pipeline import (
+    HeadMoved,
+    ReviewRuntime,
+    build_pipeline,
+    remove_tree,
+    size_reason,
+    workdir_for,
+)
 
 OPEN_STATES = ("queued", "running")
 # A pass that is killed (the unit's TimeoutStartSec, a reboot) leaves its row `running` for good, and the head key would
@@ -49,11 +56,6 @@ def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
-# Larger PRs are skipped for now (Jonathan, 2026-12-07): a large diff ends the review's token budget (see docs/review.md).
-MAX_REVIEW_LINES = 1500
-MAX_REVIEW_FILES = 40
-
-
 FIRST_PAGE = 100  # the newest-updated pulls: a repository with more open PRs than this leaves the stalest ones unread (see `poll`)
 
 
@@ -62,7 +64,9 @@ def _age(updated_at: str) -> float:
     return (_now() - datetime.datetime.fromisoformat(updated_at.replace("Z", "+00:00"))).total_seconds()
 
 
-def skip_reason(pr: PullRequest, *, review_bots: bool = False, allow_closed: bool = False) -> str | None:
+def skip_reason(
+    pr: PullRequest, *, review_bots: bool = False, allow_closed: bool = False, pinned: bool = False
+) -> str | None:
     """Why a PR head is not reviewed, or None. Drafts are work in progress; bot authors (dependency bumps) are noise unless
     asked for; forks are code from outside the repository, and a review runs checks on it."""
     if pr.state != "open" and not allow_closed:
@@ -73,10 +77,9 @@ def skip_reason(pr: PullRequest, *, review_bots: bool = False, allow_closed: boo
         return "authored by a bot"
     if pr.is_fork:
         return "from a fork"
-    lines = pr.additions + pr.deletions
-    if lines > MAX_REVIEW_LINES or pr.changed_files > MAX_REVIEW_FILES:
-        return f"too large to review: {lines} changed lines in {pr.changed_files} files (limits {MAX_REVIEW_LINES} and {MAX_REVIEW_FILES})"
-    return None
+    # The PR's totals are the current head's: a cheap early skip for a live review. A review pinned to an earlier head is sized on its own diff
+    # (`pipeline.context_stage`), which is also the check a live review passes through.
+    return None if pinned else size_reason(pr.additions + pr.deletions, pr.changed_files)
 
 
 def find(s: Session, repo: str, number: int, head_sha: str) -> PrReview | None:
@@ -104,6 +107,8 @@ def _claim(s: Session, pr: PullRequest, status: str, detail: str = "", head_sha:
     except IntegrityError:
         s.rollback()
         return None
+    if head_sha:
+        return row  # a back-test row is history: it must not retire the current head's unfinished review (poll would never retry it)
     # Older heads of the same PR that never finished are superseded by this one.
     s.execute(
         update(PrReview)
@@ -137,12 +142,14 @@ def review_pr(
     `force` takes the head again: the old row is kept as `replaced` so the history of attempts is not lost.
     `allow_closed` reviews a merged or closed PR at its recorded head: the back-test on history (never with posting)."""
     pr = rt.gh.pull(repo, number)
-    pinned = at_sha != "" and at_sha != pr.head_sha
+    pinned = (
+        at_sha != ""
+    )  # any named commit is history, even the current head: it is never posted and sees no later comments
     if pinned and not allow_closed:
         raise ValueError("--at reviews history: run it with --dry-run")
     if settle and _age(pr.updated_at) < settle:
         return None  # pushed to since it was listed: the settle check is on the head about to be reviewed, not the listed one
-    head = at_sha if pinned else pr.head_sha
+    head = at_sha or pr.head_sha
     existing = find(s, repo, number, head)
     if existing is not None and not force:
         return existing
@@ -151,10 +158,10 @@ def review_pr(
         existing.detail = f"replaced; head {existing.head_sha}"  # the key below is renamed to free the unique slot
         existing.head_sha = f"{existing.head_sha[:30]}~{existing.id:09d}"[:40]
         s.commit()
-    why = skip_reason(pr, review_bots=review_bots, allow_closed=allow_closed)
+    why = skip_reason(pr, review_bots=review_bots, allow_closed=allow_closed, pinned=pinned)
     if why is not None:
-        return _claim(s, pr, "skipped", why, head) or find(s, repo, number, head)
-    row = _claim(s, pr, "running", "", head)
+        return _claim(s, pr, "skipped", why, at_sha) or find(s, repo, number, head)
+    row = _claim(s, pr, "running", "", at_sha)
     if row is None:
         return find(s, repo, number, head)
     workdir = workdir_for(rt, repo, number, head, row.id)
@@ -194,6 +201,8 @@ def _record(s: Session, row: PrReview, run: PipelineRun) -> None:
         review_id = result.get("review_id")
         row.github_review_id = review_id if isinstance(review_id, int) else None
         row.detail = str(result.get("state") or "")
+    elif str(out.get("error", "")).startswith("too large to review"):
+        row.status, row.detail = "skipped", str(out.get("error"))[:2000]
     elif str(out.get("error", "")).startswith("head moved"):
         # The context stage saw a push before it began; the pipeline reports its errors as a failed run, so the
         # dispatcher's `except HeadMoved` never sees it. The next poll reviews the new head.
