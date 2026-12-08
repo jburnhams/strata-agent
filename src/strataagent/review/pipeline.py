@@ -36,6 +36,23 @@ TEMPLATE_NAME = "github.pr-review"
 MAX_DIFF_CHARS = 150_000
 
 
+# Larger PRs are skipped for now (Jonathan, 2026-12-07): a large diff ends the review's token budget (see docs/review.md).
+MAX_REVIEW_LINES = 1500
+MAX_REVIEW_FILES = 40
+
+
+def size_reason(lines: int, files: int) -> str | None:
+    """Why a diff of this size is not reviewed, or None. Counted on the diff actually reviewed (merge-base..the chosen head), so a
+    review pinned to an earlier head is judged by that commit's size, not the current head's."""
+    if lines > MAX_REVIEW_LINES or files > MAX_REVIEW_FILES:
+        return f"too large to review: {lines} changed lines in {files} files (limits {MAX_REVIEW_LINES} and {MAX_REVIEW_FILES})"
+    return None
+
+
+class TooLarge(RuntimeError):
+    """The diff of the chosen head is over the size limits: recorded as skipped, not failed."""
+
+
 class HeadMoved(RuntimeError):
     """The PR was pushed to between choosing a head to review and starting: the review would be of the wrong code."""
 
@@ -104,7 +121,8 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
     def run(_s: Session, data: dict[str, Any], _root: Path | None) -> dict[str, Any]:
         repo, number, expected = str(data["repo"]), int(data["number"]), str(data["head_sha"])
         pr = rt.gh.pull(repo, number)
-        if pr.head_sha != expected:
+        pinned = bool(data.get("pinned"))  # a named earlier head: the PR's head is expected to differ
+        if pr.head_sha != expected and not pinned:
             raise HeadMoved(
                 f"head moved: {repo}#{number} head is {pr.head_sha[:8]}, not the {expected[:8]} chosen for review"
             )
@@ -115,13 +133,17 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         co = checkout(rt.gh.clone_url(repo), expected, pr.base_sha, workdir, token=rt.gh.token or None)
         base["merge_base"] = co.base_sha
         ws = _workspace(rt, base)
+        why = size_reason(sum(f.added + f.removed for f in ws.diff.files), len(ws.diff.files))
+        if why is not None:
+            raise TooLarge(why)
         elided = [f.path for f in ws.diff.files if f.elided is not None]
         envelope = build_envelope(
             pr,
             ws.diff,
-            rt.gh.review_comments(repo, number),
-            rt.gh.issue_comments(repo, number),
-            rt.gh.reviews(repo, number),
+            # A back-test reviews the code as it stood: the comments written since (the reviewers' own findings and the fixes) are not shown.
+            [] if pinned else rt.gh.review_comments(repo, number),
+            [] if pinned else rt.gh.issue_comments(repo, number),
+            [] if pinned else rt.gh.reviews(repo, number),
             conventions=rt.cfg.for_repo(repo).conventions,
             checks=[f"{n}: {c.description or ' '.join(c.argv)}" for n, c in sorted(ws.checks.items())],
         )
@@ -183,7 +205,8 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         found, problems = parse_findings(outcome.get("findings"))
         report = ReviewReport(summary=str(outcome.get("summary") or ""), findings=found)
         pr = rt.gh.pull(repo, number)
-        if pr.head_sha != head:
+        pinned = bool(data.get("pinned"))
+        if pr.head_sha != head and not pinned:
             return {
                 "result": {
                     "state": "stale",
@@ -197,7 +220,7 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             return {"result": {"state": "closed", "findings": len(found), "detail": f"PR is {pr.state}"}}
         plan = post.plan_post(
             report,
-            rt.gh.review_comments(repo, number),
+            [] if pinned else rt.gh.review_comments(repo, number),
             head_sha=head,
             model=rt.model,
             mention_allow=rt.cfg.mention_allow,
@@ -213,7 +236,7 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         }
         if not plan.worth_posting and not rt.post_clean:
             return {"result": {**result, "state": "clean" if not found else "all_held"}}
-        if not rt.post_reviews:
+        if not rt.post_reviews or pinned:  # an earlier head is history: it is never posted, whatever the setting
             return {"result": {**result, "state": "dry_run"}}
         try:
             review = rt.gh.post_review(repo, number, commit_id=head, body=plan.body, comments=plan.comments)
