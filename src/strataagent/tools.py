@@ -369,6 +369,10 @@ def make_complete_tool(
                 rec = by_text.get(req)
                 if rec is None:
                     problems.append(f"missing criterion: {req!r}")
+                elif rec.get("status") is None:
+                    problems.append(
+                        f"the entry for {req!r} has no 'status' field: add status 'met', 'not_met' or 'not_verified' to it"
+                    )
                 elif rec.get("status") != "met":
                     problems.append(f"criterion not met ({rec.get('status')!r}): {req!r}")
                 elif not str(rec.get("evidence") or "").strip():

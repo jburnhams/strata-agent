@@ -15,6 +15,7 @@ from strataagent import artifacts, cli, engine, llm, retrospective, settings, wo
 from strataagent.models import AgentRun, ProblemReport, RunEvent
 from strataagent.redraw import colour, compare, drawing, harness, judge, lattice, motifs, overlay, parts
 from strataagent.redraw.drawing import Drawing, Shape
+from strataagent.tools import make_complete_tool
 
 
 def _png(im: Image.Image) -> bytes:
@@ -790,3 +791,11 @@ def test_simplifying_an_outline_keeps_its_corners():
     square = [(x, 0.0) for x in side] + [(100.0, 100.0)] + [(0.0, 100.0)]
     assert parts.simplify(square, 0.4) == [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]
     assert parts.simplify(square[:3], 0.4) == square[:3]
+
+
+def test_a_criteria_entry_without_a_status_is_told_so():
+    tool = make_complete_tool(criteria=["c"])
+    ctx: Any = None
+    answer = tool.handler(ctx, {"status": "done", "summary": "s", "criteria": [{"criterion": "c", "evidence": "e"}]})
+    assert answer.is_error
+    assert "no 'status' field" in answer.text
