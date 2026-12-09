@@ -240,3 +240,23 @@ def test_a_call_cut_by_a_restart_is_retried_however_long_it_ran(monkeypatch: pyt
     with pytest.raises(llm.LlmInfrastructureError):
         client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
     assert len(calls) == 1
+
+
+def test_a_cut_call_is_not_asked_again_once_the_lease_would_be_overrun(monkeypatch: pytest.MonkeyPatch):
+    """Dropped calls are exempt from the 30 s rule only while the whole retry sequence plus one more longest call fits the lease."""
+    clock = [0.0]
+    monkeypatch.setattr(llm.time, "monotonic", lambda: clock[0])
+    calls: list[int] = []
+
+    def cut(*_a: object, **_k: object) -> None:
+        clock[0] += 1700.0  # each attempt ran 1700 s before it was cut
+        calls.append(1)
+        raise sm.Unavailable(
+            "strata-models is not reachable at http://x: Remote end closed connection without response"
+        )
+
+    monkeypatch.setattr(sm, "chat", cut)
+    client = llm.StrataModelsClient(timeout=1800.0, sleep=lambda _s: None)
+    with pytest.raises(llm.LlmInfrastructureError):
+        client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
+    assert len(calls) == 1  # 1700 s + 502 s of waits + a 1800 s call is more than the lease
