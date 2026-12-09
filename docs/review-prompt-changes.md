@@ -9,6 +9,7 @@ The reviewer's system prompt lives in `src/strataagent/review/envelope.py` (`SYS
 | v1 | `94bae9b` and earlier | Prompt as first written: report defects the author and CI would not catch; exclude style, naming and speculation; check the head commit before reporting. |
 | v2 | `6c31cc1` | Adds the checks the back-test found missing: call against callee signature; values flowing through the change (wrong source, id or key, discarded result); the state an error path leaves; tests that cannot fail. Asks for every substantiated defect, strongest first, not just the first. The style and naming exclusions are unchanged. |
 | v3 | this PR (strata-agent #57) | Wider scope and fewer turns, measured on ReviewBench with Ember as reviewer and judge: also asks for missing declarations, reliability gaps, false docs, maintainability and test gaps (`minor` when small), a pass over every changed file, batched reads and a target of about 12 turns. Held-out test set: score 0.332 to 0.403, recall 24.5 % to 30.9 %, turns 18.1 to 11.2 (see `docs/review.md`, Prompt v3; the ReviewBench protocol and per-run numbers are in the results repository). |
+| v4 | strata-agent (this change) | A conditional changed-contract check in the Method paragraph, from agent-design `spec/review.md` §4 "Changed contracts" and `spec/system-prompts.md` §2 (`all` role): when a changed return value, accepted input or error can break an unchanged consumer, use the diff first, then search for uses and batch narrow reads, trace one reachable input, stop when a guard or the failure settles the path, anchor on the changed line. **Not measured here.** agent-design records the benefit as untested (`HYP-REVIEW-CALLERS`) and says how to test it: held-out heads including changed-contract regressions, at least four paired runs per arm, same model, judge, budget and tools, reporting recall, precision, p95 tokens and incomplete reviews; keep the line only if recall rises beyond run variation without lowering precision or raising p95 tokens, otherwise revert it. |
 
 v2 text: `SYSTEM_PROMPT` at `6c31cc1`. v1 text: the same variable at `94bae9b`.
 
@@ -39,6 +40,7 @@ Three more blind runs of v1 and of v2 were planned to measure variance. The thre
 
 ## Open
 
+0. Run the v3-against-v4 paired ReviewBench test above and keep or revert the v4 line on its result.
 1. Repeat v2 runs once the Claude budget rolls over (2026-12-08), then judge them with all three judges and score at 3 and 10 lines.
 2. Choose a held-out test split (every fourth PR by number, as `review-eval.md` says) and rerun v1 and v2 on it.
 3. Add a second judge family once one is signed in (a codex sign-in on the eval machine has expired).

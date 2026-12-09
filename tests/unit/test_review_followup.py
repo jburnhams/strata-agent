@@ -10,7 +10,7 @@ from strata_python.http_server import ScriptedServer
 
 from strataagent import llm
 from strataagent.models import PipelineRun, PrReviewThread
-from strataagent.review import dispatcher, followup, post
+from strataagent.review import dispatcher, envelope, followup, post
 from strataagent.review.findings import Finding, ReviewReport
 from tests.unit.test_engine import FakeLlm
 from tests.utils.gitfixtures import Remote, git, make_remote
@@ -584,3 +584,11 @@ def test_classify_envelope_and_execute_thread_updates_edge_cases(
     row = db_session.scalar(select(PrReviewThread).where(PrReviewThread.thread_id == "T1"))
     assert row is not None
     assert row.status == "withdrawn"
+
+
+def test_both_review_prompts_carry_the_changed_contract_check():
+    # agent-design review.md "Changed contracts": the first review and the follow-up (which extends it) both trace a changed
+    # contract to an unchanged consumer, and a consumer that cannot be opened is no evidence.
+    for prompt in (envelope.SYSTEM_PROMPT, followup.FOLLOWUP_SYSTEM_PROMPT):
+        assert "break an unchanged consumer" in prompt
+        assert "no evidence for a finding" in prompt
