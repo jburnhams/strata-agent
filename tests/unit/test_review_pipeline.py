@@ -226,14 +226,19 @@ def test_the_pr_shows_a_status_comment_and_an_eyes_reaction_while_it_is_reviewed
     script_pr(http_server, remote)
     http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 9})
     rt = runtime(http_server, remote, tmp_path, post_reviews=True)
-    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    turns = read_then_complete([FINDING])
+    for turn in turns:  # what the model reports for each turn: the final comment sums it by type
+        assert isinstance(turn, llm.LlmResponse)
+        turn.resolved_model = "fake-model-1"
+        turn.usage = llm.LlmUsage(tokens_in=100, tokens_out=10, cache_read=40, cache_write=5, cost_usd=0.002)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(turns))
     assert row is not None
     assert row.status == "done", row.detail
     assert not rt.statuses  # forgotten once the review ended
     sent = [(r.method, r.path) for r in http_server.requests if r.method in ("POST", "PATCH", "DELETE")]
     assert ("POST", f"/repos/{REPO}/issues/7/reactions") in sent
     bodies = [
-        r.body.decode()
+        json.loads(r.body)["body"]
         for r in http_server.requests
         if r.method in ("POST", "PATCH") and "/issues/" in r.path and r.path.split("/")[-1] != "reactions"
     ]
@@ -243,6 +248,9 @@ def test_the_pr_shows_a_status_comment_and_an_eyes_reaction_while_it_is_reviewed
     assert ("POST", f"/repos/{REPO}/pulls/7/reviews") in sent
     assert "Reviewed" in bodies[-1]
     assert "posted in the review above" in bodies[-1]
+    assert "Tokens: " in bodies[-1]  # input, cache read, cache write, output, cost, turns, duration
+    assert "200 input (80 cache read, 10 cache write) · 20 output — $0.0040 — 2 turns" in bodies[-1]
+    assert "fake-model-1" in bodies[-1]
 
 
 def test_a_failing_status_call_never_fails_the_review(

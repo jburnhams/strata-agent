@@ -18,6 +18,39 @@ MIN_GAP_S = 20.0  # progress edits are spaced out: a review makes a tool call ev
 
 
 @dataclass
+class Usage:
+    """What the review's model calls took, by token type (from the run records), for the final comment."""
+
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cache_read: int = 0
+    cache_write: int = 0
+    cost_usd: float = 0.0
+    turns: int = 0
+    models: str = ""  # the models that answered (a size group such as `small` is resolved to one)
+
+    def line(self, seconds: float | None) -> str:
+        """`tokens_in` is the whole prompt, so the cached parts are shown inside it, not beside it."""
+        parts = [
+            f"{self.tokens_in:,} input ({self.cache_read:,} cache read, {self.cache_write:,} cache write)",
+            f"{self.tokens_out:,} output",
+        ]
+        if self.cost_usd <= 0:
+            cost = "cost not reported"  # a model on a plan or a spent budget answers with no price
+        else:
+            cost = f"${self.cost_usd:.4f}" if self.cost_usd < 0.1 else f"${self.cost_usd:.2f}"
+        who = f" — {self.models}" if self.models else ""
+        when = f" — {_duration(seconds)}" if seconds is not None else ""
+        return f"Tokens: {' · '.join(parts)} — {cost} — {self.turns} turn{'s' if self.turns != 1 else ''}{when}{who}"
+
+
+def _duration(seconds: float) -> str:
+    whole = max(0, round(seconds))
+    minutes, secs = divmod(whole, 60)
+    return f"{minutes} min {secs} s" if minutes else f"{secs} s"
+
+
+@dataclass
 class ReviewStatus:
     gh: ReviewGitHub
     repo: str
@@ -29,6 +62,7 @@ class ReviewStatus:
     _last_edit: float = field(default=0.0, init=False)
 
     _comment_id: int = field(default=0, init=False)
+    _started: float | None = field(default=None, init=False)
 
     def _write(self, text: str) -> None:
         body = f"{MARKER}\n{text}"
@@ -49,7 +83,7 @@ class ReviewStatus:
             self.gh.add_eyes(self.repo, self.number)
         except Exception as e:
             log.warning("could not react to %s#%s: %s", self.repo, self.number, e)
-        self._last_edit = self.clock()
+        self._last_edit = self._started = self.clock()
         self._write(f"👀 Reviewing {self._head} (automated, {self.model}). Reading the diff.")
 
     def tool_used(self, name: str, args: dict[str, Any]) -> None:
@@ -61,8 +95,8 @@ class ReviewStatus:
         latest = f" Latest: {name} {target}".rstrip()
         self._write(f"👀 Reviewing {self._head} (automated, {self.model}). {self.calls} tool calls so far.{latest}")
 
-    def finish(self, status: str, detail: str, findings: int, posted: int) -> None:
-        """Rewrite the comment with the outcome and take the 👀 off."""
+    def finish(self, status: str, detail: str, findings: int, posted: int, usage: Usage | None = None) -> None:
+        """Rewrite the comment with the outcome (and what the review took, when it ran) and take the 👀 off."""
         head = self._head
         if status == "done" and posted:
             text = f"Reviewed {head} (automated, {self.model}): {posted} comment{'s' if posted != 1 else ''} posted in the review above."
@@ -76,6 +110,9 @@ class ReviewStatus:
             text = f"The review of {head} did not finish ({detail[:200] or status})."
             if "infra_failure" in detail:
                 text += " It will be tried again."
+        if usage is not None and usage.turns:
+            took = None if self._started is None else self.clock() - self._started  # no duration when start() never ran
+            text += f"\n\n{usage.line(took)}"
         self._write(text)
         try:
             self.gh.remove_eyes(self.repo, self.number)
