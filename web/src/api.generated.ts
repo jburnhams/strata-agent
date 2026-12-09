@@ -1274,6 +1274,8 @@ export interface components {
             review_settle: string;
             /** Review Since */
             review_since: string;
+            /** Review Workers */
+            review_workers: string;
         };
         /** StrataAgentSystemInfo */
         StrataAgentSystemInfo: {

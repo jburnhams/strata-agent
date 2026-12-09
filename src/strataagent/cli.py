@@ -238,6 +238,8 @@ def cmd_review(a: argparse.Namespace) -> int:
                     review_bots=a.bots,
                     settle=settings.review_settle(),
                     since=settings.review_since(),
+                    workers=a.workers or settings.review_workers(),
+                    session_factory=db.session,
                 )
             out = [review_dispatcher.summarise(r) for r in rows]
     except (ValueError, KeyError) as e:
@@ -541,6 +543,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "--repo", action="append", help="owner/name (repeatable; default: the review_repos setting)"
             )
             sp.add_argument("--max", type=int, default=5, help="most reviews this pass (a bound on spend)")
+            sp.add_argument(
+                "--workers", type=int, default=0, help="reviews at once (default: the review_workers setting)"
+            )
         sp.add_argument("--post", action="store_true", help="post to GitHub (overrides the review_post setting)")
         sp.add_argument("--dry-run", action="store_true", help="record only, post nothing (overrides review_post)")
         sp.add_argument("--model", help="override the review_model setting")

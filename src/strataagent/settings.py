@@ -16,6 +16,7 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_model        model for the review run (default: the chat role's model).
   review_llm_timeout  seconds one model call may take in a review (default 1800).
   review_settle       seconds a pull request must stay unchanged before its head is reviewed (default 120).
+  review_workers      how many heads `review poll` reviews at once (default 12, the 12 calls Ember allows at once; a review mostly waits for the model).
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text).
 
@@ -58,6 +59,16 @@ def _timeout_seconds(value: str) -> str:
     return _seconds(value, allow_zero=False)
 
 
+def _workers(value: str) -> str:
+    try:
+        n = int(value.strip())
+    except ValueError:
+        raise ValueError(f"review_workers is a whole number from 1 to 32, not {value!r}") from None
+    if not 1 <= n <= 32:
+        raise ValueError(f"review_workers is a whole number from 1 to 32, not {value!r}")
+    return str(n)
+
+
 def _since(value: str) -> str:
     """Normaliser for `review_since`: empty, or a time with a zone (`Z` or an offset), so it compares with GitHub's timestamps."""
     text = value.strip()
@@ -82,6 +93,7 @@ SETTINGS = Settings(
         Setting("review_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("review_llm_timeout", default="1800", normalise=_timeout_seconds),
         Setting("review_settle", default="120", normalise=_settle_seconds),
+        Setting("review_workers", default="12", normalise=_workers),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
         Setting("redraw_model", default="claude-haiku-5-5-api", normalise=non_empty),
@@ -126,6 +138,11 @@ def review_llm_timeout() -> float:
 def review_settle() -> float:
     """Seconds a pull request must stay unchanged before `review poll` reviews its head, so a run of pushes is reviewed once."""
     return float(SETTINGS.get("review_settle"))
+
+
+def review_workers() -> int:
+    """How many heads `review poll` reviews at once."""
+    return int(SETTINGS.get("review_workers"))
 
 
 def review_model() -> str:
