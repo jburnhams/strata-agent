@@ -1091,7 +1091,11 @@ def step_run(
     # High-priority synchronous turn with one automatic overflow-stub retry.
     for _attempt in range(2):
         try:
-            resp = llm_client.complete(build_request())
+            request = build_request()
+            # Reading the history opened a transaction: end it before the call, which can take minutes. Postgres drops a session that
+            # sits idle in a transaction (strata-python's pool allows 120 s), and the turn's own writes come after the answer.
+            s.commit()
+            resp = llm_client.complete(request)
             break
         except llm.ContextOverflowError:
             if _handle_overflow(s, run, spec, state, artifact_root=artifact_root):

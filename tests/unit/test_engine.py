@@ -516,3 +516,31 @@ def test_a_cancelled_input_request_is_recorded_as_cancelled_not_as_a_plain_failu
     assert results[0]["name"] == "ask"
     assert results[0]["is_error"] is True
     assert results[0]["input_cancelled"] is True
+
+
+def test_no_transaction_is_open_while_the_model_call_runs(db_session: Session, tmp_path: Path) -> None:
+    """Postgres ends a session that sits idle in a transaction; a model call can take minutes, so the history read that builds the
+    request must be committed before it."""
+
+    class WatchingLlm(FakeLlm):
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            seen.append(db_session.in_transaction())
+            return super().complete(req)
+
+    seen: list[bool] = []
+    fake = WatchingLlm(
+        [
+            llm.LlmResponse(
+                text="done",
+                tool_calls=[llm.LlmToolCall(id="c1", name="Complete", arguments={"status": "done", "summary": "ok"})],
+                usage=llm.LlmUsage(tokens_in=10, tokens_out=5),
+            )
+        ]
+    )
+    run = engine.create_run(
+        db_session, engine.RunSpec(system_prompt="x", model="claude-haiku", priority="high", initial_user_message="go")
+    )
+    engine.drive_run(
+        db_session, run.id, llm_client=fake, tools=ToolGroup([make_complete_tool()]), artifact_root=tmp_path
+    )
+    assert seen == [False]
