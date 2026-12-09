@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**Review prompt v4: trace a changed contract to its consumers (branch `claude/review-changed-contracts`, PR #67)**
+Jonathan: implement the agent-design changes of 2026-12-09 (commit `2a575ac`, "Changed-contract review"). Only the single-stage finder applies here: strata-agent reviews with one prompt, and the design's `bugs` role belongs to the multi-stage pipeline.
+- `src/strataagent/review/envelope.py`: `SYSTEM_PROMPT` gains the changed-contract check (use the diff first, then search for uses and batch narrow reads, trace one reachable input, stop when a guard settles the path, anchor on the changed line, an unreadable or ambiguous consumer is no evidence). It rides on the existing token ceiling and the follow-up prompt, which extends this one.
+- `docs/review-prompt-changes.md`: row v4 and an open item. **Not measured:** the paired ReviewBench test agent-design asks for (`HYP-REVIEW-CALLERS`, at least four runs per arm on held-out heads) has not been run, so the line is in on the design's decision and is to be kept or reverted on that result.
+
 **PR `@mention` triggers: on-demand review and read-only Q&A (branch `feat/review-mentions`)**
 Jonathan: support tagging the bot on a PR either to run a review or to answer a specific question, with prompt-injection defenses.
 - `src/strataagent/models.py`, `src/strataagent/migrations/20261209_99010ad493cd_add_pr_review_triggers_table.py` (**new**): `pr_review_triggers` table deduplicating handled `(repo, number, comment_kind, comment_id)` mentions and tracking retry `attempts`.
