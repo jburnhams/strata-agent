@@ -11,6 +11,26 @@ Jonathan: why did PRs die in a restart; retry, and if it still fails let it resu
 - Tests in `tests/unit/test_llm.py` and `test_review_bench.py`.
 - Not done: resuming the old run from its ledger instead of reviewing again (the poller also starts a new attempt after 5 minutes, up to three).
 
+**An app installation lists its repositories from the installation**
+`review_repos = owner/*` expanded through `GET /user/repos`, which a GitHub App's installation token cannot call, so the first passes as the app failed (403). With `STRATA_AGENT_GITHUB_LOGIN` set to a bot login, `ReviewGitHub.owned_repos` pages `GET /installation/repositories` (the repositories the app is installed on; `expand_repos` still filters by owner). Branch `claude/app-repo-list`.
+- `src/strataagent/review/github.py`, `docs/review.md` ('Posting as a GitHub App'), `tests/unit/test_review_status.py`.
+
+**Update README for PR code review and add GitHub Pages documentation site**
+Asked by Jonathan: document the new code review agent functionality in the README, and add a static GitHub Pages documentation site built on `strata-react` (similar to `strata-stills/site`) using `strata-voice` to generate neutral, fact-grounded prose explaining the Keel Core design, evals-led workflow, and agentic-coded process. Branch `docs/readme-and-pages`.
+- `README.md`: added dedicated GitHub PR code review section (3-stage pipeline, no-shell tool boundaries, `RunCheck` isolation defaults, completion gate, outbound checks, live PR status, CLI commands, ReviewBench/evals), agentic-coding note, GitHub Pages link, and updated docs/tests lists.
+- `site/package.json`, `site/package-lock.json`, `site/index.html`, `site/tsconfig.json`, `site/vite.config.ts`, `site/vitest.config.ts`, `site/src/vite-env.d.ts` (**new**): Vite + React + TypeScript + Tailwind + `strata-react` configuration, lockfile, and Vitest setup for the static documentation site.
+- `site/src/index.css`, `site/src/theme.css`, `site/src/theme.generated.css` (**new**): Strata stylesheet imports and palette copied from `web/src/styles/`.
+- `site/src/main.tsx`, `site/src/App.tsx`, `site/src/content/siteData.ts` (**new**): app entry point, hash router + navigation shell, structured datasets, and page prose generated via `strata-voice writing compose create` from verified fact lists.
+- `site/src/pages/OverviewPage.tsx`, `site/src/pages/ArchitecturePage.tsx`, `site/src/pages/ReviewPage.tsx`, `site/src/pages/EvalsPage.tsx`, `site/src/pages/ProcessPage.tsx` (**new**): documentation site pages with interactive `PipelineDiagram` stages, feature status filter, and review/eval tables.
+- `site/tests/setup.ts`, `site/tests/site.test.tsx` (**new**): jsdom test setup and route smoke tests for all five pages.
+- `.github/workflows/pages.yml` (**new**): GitHub Pages build, test, and deploy workflow (`VITE_BASE=/strata-agent/`), with separate concurrency groups for PR validation vs deployment.
+- `.gitignore`: ignore `site/node_modules/`.
+
+**The review status comment ends with what the review took**
+Jonathan: include total tokens (by type) with the total cost and duration. When a review reached the model, the final status comment adds a line: input tokens (with the cache read and cache write inside it), output tokens, cost (or "cost not reported" for a free model), turns, wall time and the model that answered. Branch `claude/status-usage`.
+- `src/strataagent/review/status.py`: `Usage`, `ReviewStatus.finish(usage=)`; no duration when `start()` never ran. `dispatcher._usage` sums the pipeline run's agent runs (all of it best effort).
+- `tests/unit/test_review_status.py`, `test_review_pipeline.py`: the format, the sums, the duration and the omission cases.
+
 **Review poll reviews several heads at once**
 Jonathan: Muse Ember is free, use it to the maximum, run PRs in parallel across the platform. A pass reviewed its heads one after another although a review is mostly waiting for the model. Branch `claude/review-parallel`.
 - `src/strataagent/review/dispatcher.py`: `poll(workers=, session_factory=)` picks the heads first (one at a time, so none is taken twice) and reviews them on a thread pool, each on its own session; one worker is the old behaviour.

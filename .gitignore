@@ -10,6 +10,7 @@ htmlcov/
 .pytest_cache/
 .ruff_cache/
 web/node_modules/
+site/node_modules/
 src/strataagent/server/static/
 web/coverage/
 data/

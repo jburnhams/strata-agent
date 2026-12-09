@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>strata-agent — Keel Core, PR code review &amp; evals-led agent engineering</title>
+    <meta
+      name="description"
+      content="Technical documentation for strata-agent: a local-first, agentic-coded, evals-led agent platform implementing Keel Core on top of strata-models."
+    />
+    <script>
+      (function () {
+        try {
+          var s = localStorage.getItem("strata-color-scheme");
+          var dark = s === "dark" || (s !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          if (dark) document.documentElement.classList.add("dark");
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

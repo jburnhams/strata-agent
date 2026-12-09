@@ -1,5 +1,6 @@
 """The GitHub client the review uses."""
 
+import os
 from typing import Any, cast
 
 from strata_python.github import GitHub
@@ -9,7 +10,19 @@ class ReviewGitHub(GitHub):
     """strata-python's GitHub client plus the two reads polling many repositories needs (candidates to move upstream)."""
 
     def owned_repos(self) -> list[dict[str, Any]]:
-        """The repositories the token's account owns, private ones included (`GET /user/repos?affiliation=owner`)."""
+        """The repositories the token's account owns, private ones included (`GET /user/repos?affiliation=owner`); for a GitHub App's
+        installation token, which cannot read that, the repositories the app is installed on (`GET /installation/repositories`)."""
+        if os.environ.get("STRATA_AGENT_GITHUB_LOGIN", "").endswith("[bot]"):
+            out: list[dict[str, Any]] = []
+            for page in range(1, 41):
+                data = cast(
+                    dict[str, Any], self._get_json("/installation/repositories", {"per_page": 100, "page": page})
+                )
+                got = cast(list[dict[str, Any]], data.get("repositories") or [])
+                out += got
+                if len(got) < 100:
+                    break
+            return out
         return [dict(d) for d in self._pages("/user/repos", {"affiliation": "owner", "sort": "pushed"}, max_items=2000)]
 
     _me: str = ""
@@ -17,6 +30,9 @@ class ReviewGitHub(GitHub):
     def whoami(self) -> str:
         """The login the token belongs to (`GET /user`)."""
         if not self._me:  # one call per client: the login does not change
+            # A GitHub App's installation token cannot read /user: the poll script hands the bot's login (`name[bot]`) in the environment.
+            self._me = os.environ.get("STRATA_AGENT_GITHUB_LOGIN", "")
+        if not self._me:
             data = cast(dict[str, Any], self._get_json("/user"))
             self._me = str(data.get("login") or "")
         return self._me
