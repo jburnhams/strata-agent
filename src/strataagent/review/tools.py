@@ -11,8 +11,10 @@ to avoid. The need behind the ask ("read other files, run a build") is met by tw
 Result formats are decisions the back-test measures, so they are options (`numbered` on `ReadFile`/`FileDiff`): every
 line prefixed with its line number, which is what a finding must cite, or git's own text."""
 
+import ast
 import functools
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -130,6 +132,158 @@ def make_read_file(ws: ReviewWorkspace) -> ToolSpec:
     )
 
 
+DEFINITION_LINES = 40
+DEFINITION_MAX = 4
+_DEF_WORDS = r"(def|async def|class|function|func|fn|type|interface|struct|enum|trait|impl|const|let|var|export|public|private|protected|static)"
+
+
+OUTLINE_MAX = 250
+_KW = r"(?:export|default|pub(?:\([a-z]+\))?|public|private|protected|internal|static|async|abstract|final|override|open|data|sealed|unsafe|extern|const)"
+_DEF_LINE = re.compile(
+    rf"^(?P<indent>[ \t]{{0,8}})(?:{_KW}\s+)*(?P<kw>def|fn|func|function|class|interface|struct|enum|trait|impl|type|module|namespace|object|record|protocol|extension)\b[^\n]*"
+)
+_METHOD = re.compile(r"^(?P<indent>[ \t]{2,8})(?:(?:public|private|protected|static|async|override|final|get|set)\s+)*[A-Za-z_$][\w$]*\s*(?:<[^>\n]*>)?\([^)\n]*\)[^;\n=]*\{\s*$")
+_NOT_METHOD = ("if", "for", "while", "switch", "catch", "return", "else", "try", "with", "function", "constructor ")
+
+
+def _py_outline(text: str) -> list[tuple[int, int, int, str]] | None:
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return None
+    lines = text.split("\n")
+    out: list[tuple[int, int, int, str]] = []
+
+    def walk(body: list[ast.stmt], depth: int) -> None:
+        for node in body:
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                out.append((node.lineno, node.end_lineno or node.lineno, depth, lines[node.lineno - 1].strip()))
+                if depth < 2:
+                    walk(node.body, depth + 1)
+
+    walk(tree.body, 0)
+    return out
+
+
+def _generic_outline(text: str) -> list[tuple[int, int, int, str]]:
+    lines = text.split("\n")
+    heads: list[tuple[int, int, str]] = []
+    for i, raw in enumerate(lines, start=1):
+        m = _DEF_LINE.match(raw)
+        if m is None:
+            m2 = _METHOD.match(raw)
+            if m2 is None or raw.strip().startswith(_NOT_METHOD):
+                continue
+            m = m2
+        indent = len(m.group("indent").expandtabs(2))
+        heads.append((i, indent, raw.strip()))
+    out: list[tuple[int, int, int, str]] = []
+    for n, (line, indent, sig) in enumerate(heads):
+        end = len(lines)
+        for line2, indent2, _ in heads[n + 1 :]:
+            if indent2 <= indent:
+                end = line2 - 1
+                break
+        out.append((line, end, min(indent // 2, 3), sig))
+    return out
+
+
+def make_outline(ws: ReviewWorkspace) -> ToolSpec:
+    """The shape of a file: every function, class, type and method with its signature line and the lines it spans, so a reader asks for the
+    ranges it needs instead of the whole file (ReadFile of a whole file was most of what the reviews' tool results held)."""
+
+    def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        got = safe_path(ws.co.path, str(args.get("path") or ""))
+        if isinstance(got, str):
+            return _err(got)
+        full, rel = got
+        if not full.is_file() or full.stat().st_size > MAX_FILE_BYTES:
+            return _err(f"{rel} is not a readable text file at {ws.co.head_sha[:8]}.")
+        data = full.read_bytes()
+        if b"\0" in data[:8000]:
+            return _err(f"{rel} is a binary file.")
+        text = data.decode("utf-8", errors="replace")
+        entries = (_py_outline(text) if rel.endswith(".py") else None) or _generic_outline(text)
+        total = text.count("\n") + 1
+        if not entries:
+            return ToolResult(text=f"{rel}: {total} lines, no definitions found; use ReadFile.")
+        rows = [f"{a:>6}-{b:<6} {'  ' * d}{_clip(sig)[:200]}" for a, b, d, sig in entries[:OUTLINE_MAX]]
+        more = f"\n[{len(entries) - OUTLINE_MAX} more]" if len(entries) > OUTLINE_MAX else ""
+        return ToolResult(text=f"{rel} @ {ws.co.head_sha[:8]}, {total} lines; start-end then signature\n" + "\n".join(rows) + more)
+
+    return ToolSpec(
+        name="Outline",
+        description=(
+            "The shape of one file at the head commit: each function, class, type and method with its signature and the lines it spans "
+            "(`start-end`). Use it before ReadFile on a file you only need the interface of, then read just the ranges that matter."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "Path from the repository root."}},
+            "required": ["path"],
+        },
+        handler=handle,
+        read_only=True,
+    )
+
+
+def make_definition(ws: ReviewWorkspace) -> ToolSpec:
+    """Where a name is defined, and the lines that follow: a Grep for `def name` plus a ReadFile in one call. The back-test log showed
+    most Grep calls were `func X|type X` lookups followed by a read of the file that held it."""
+
+    def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        name = str(args.get("name") or "").strip()
+        if not name or not all(c.isalnum() or c in "_$." for c in name):
+            return _err("name is required: a function, class, type or variable name (letters, digits, _ and $).")
+        name = name.split(".")[-1]
+        pattern = rf"(^|[^A-Za-z0-9_$]){_DEF_WORDS}[^\n]*[^A-Za-z0-9_$.]{name}([^A-Za-z0-9_$]|$)|^\s*{name}\s*(:=|=|\(|:)"
+        try:
+            out = ws.co.git("grep", "-n", "-I", "--no-color", "-E", "-e", pattern, check=False, timeout=30)
+        except CheckoutError as e:
+            return _err(str(e))
+        hits: list[tuple[str, int]] = []
+        for row in out.split("\n"):
+            parts = row.split(":", 2)
+            if len(parts) == 3 and parts[1].isdigit():
+                hits.append((parts[0], int(parts[1])))
+        if not hits:
+            return ToolResult(text=f"No definition of {name!r} found at {ws.co.head_sha[:8]}: try Grep.")
+        # Tests last: the definition a reviewer wants is the code under test, not a test helper of the same name.
+        hits.sort(key=lambda h: ("test" in h[0].lower(), h[0], h[1]))
+        shown: list[str] = []
+        for path, line in hits[:DEFINITION_MAX]:
+            got = safe_path(ws.co.path, path)
+            if isinstance(got, str):
+                continue
+            full, rel = got
+            try:
+                lines = full.read_text(encoding="utf-8", errors="replace").split("\n")
+            except OSError:
+                continue
+            chunk = lines[line - 1 : line - 1 + DEFINITION_LINES]
+            body = "\n".join(f"{n:>6}  {_clip(t)}" for n, t in enumerate(chunk, start=line))
+            shown.append(f"{rel}:{line}\n{body}")
+        more = f"\n[{len(hits) - DEFINITION_MAX} more matches: pass a Grep with `paths`]" if len(hits) > DEFINITION_MAX else ""
+        text = "\n\n".join(shown) + more
+        return ToolResult(text=text[:MAX_RESULT_CHARS], truncated=bool(more))
+
+    return ToolSpec(
+        name="Definition",
+        description=(
+            "Find where a function, class, type or variable is defined at the head commit and read its first lines in the same call "
+            f"(up to {DEFINITION_MAX} places, {DEFINITION_LINES} lines each, line-numbered; test files last). Use it instead of a Grep for "
+            "`def name` followed by ReadFile. Not a parser: when it finds nothing, use Grep."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "The identifier, e.g. `parse_findings` or `Checkout`."}},
+            "required": ["name"],
+        },
+        handler=handle,
+        read_only=True,
+    )
+
+
 def make_grep(ws: ReviewWorkspace) -> ToolSpec:
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         pattern = str(args.get("pattern") or "")
@@ -148,9 +302,11 @@ def make_grep(ws: ReviewWorkspace) -> ToolSpec:
             pathspec.append(item)
         limit = max(1, min(_int(args, "max_matches", 50), 200))
         flag = "-F" if args.get("fixed") else "-E"
+        around = max(0, min(_int(args, "context", 0), 10))
         try:
             out = ws.co.git(
-                "grep", "-n", "-I", "--no-color", flag, "-e", pattern, "--", *pathspec, check=False, timeout=30
+                "grep", "-n", "-I", "--no-color", *([f"-C{around}"] if around else []), flag, "-e", pattern, "--", *pathspec,
+                check=False, timeout=30,
             )
         except CheckoutError as e:
             return _err(str(e))
@@ -179,6 +335,7 @@ def make_grep(ws: ReviewWorkspace) -> ToolSpec:
                 },
                 "fixed": {"type": "boolean"},
                 "max_matches": {"type": "integer"},
+                "context": {"type": "integer", "description": "Lines of context around each match, 0 to 10 (default 0)."},
             },
             "required": ["pattern"],
         },
@@ -377,7 +534,7 @@ def make_review_complete(diff: ReviewDiff) -> ToolSpec:
 
 
 def review_tools(ws: ReviewWorkspace) -> list[ToolSpec]:
-    tools = [make_read_file(ws), make_grep(ws), make_list_files(ws), make_file_diff(ws)]
+    tools = [make_read_file(ws), make_grep(ws), make_definition(ws), make_outline(ws), make_list_files(ws), make_file_diff(ws)]
     if ws.checks:
         tools.append(make_run_check(ws))
     tools.append(make_review_complete(ws.diff))
