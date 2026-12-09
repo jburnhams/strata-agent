@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**An app installation lists its repositories from the installation**
+`review_repos = owner/*` expanded through `GET /user/repos`, which a GitHub App's installation token cannot call, so the first passes as the app failed (403). With `STRATA_AGENT_GITHUB_LOGIN` set to a bot login, `ReviewGitHub.owned_repos` pages `GET /installation/repositories` (the repositories the app is installed on; `expand_repos` still filters by owner). Branch `claude/app-repo-list`.
+- `src/strataagent/review/github.py`, `docs/review.md` ('Posting as a GitHub App'), `tests/unit/test_review_status.py`.
+
 **Update README for PR code review and add GitHub Pages documentation site**
 Asked by Jonathan: document the new code review agent functionality in the README, and add a static GitHub Pages documentation site built on `strata-react` (similar to `strata-stills/site`) using `strata-voice` to generate neutral, fact-grounded prose explaining the Keel Core design, evals-led workflow, and agentic-coded process. Branch `docs/readme-and-pages`.
 - `README.md`: added dedicated GitHub PR code review section (3-stage pipeline, no-shell tool boundaries, `RunCheck` isolation defaults, completion gate, outbound checks, live PR status, CLI commands, ReviewBench/evals), agentic-coding note, GitHub Pages link, and updated docs/tests lists.

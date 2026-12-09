@@ -102,3 +102,33 @@ def test_the_login_comes_from_the_environment_for_a_github_app_token(
     monkeypatch.delenv("STRATA_AGENT_GITHUB_LOGIN")
     http_server.route("GET", "/user", {"login": "jonathan"})
     assert LocalGitHub(http_server.url, "").whoami() == "jonathan"
+
+
+def test_an_app_installation_lists_its_repositories_from_the_installation(
+    http_server: ScriptedServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STRATA_AGENT_GITHUB_LOGIN", "review-app[bot]")
+    http_server.route(
+        "GET",
+        "/installation/repositories",
+        {"total_count": 2, "repositories": [{"full_name": "a/b"}, {"full_name": "a/c"}]},
+    )
+    assert [r["full_name"] for r in LocalGitHub(http_server.url, "").owned_repos()] == ["a/b", "a/c"]
+    monkeypatch.delenv("STRATA_AGENT_GITHUB_LOGIN")
+    http_server.route("GET", "/user/repos", [{"full_name": "me/x"}])
+    assert [r["full_name"] for r in LocalGitHub(http_server.url, "").owned_repos()] == ["me/x"]
+
+
+def test_the_installation_listing_pages_until_a_short_page(
+    http_server: ScriptedServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STRATA_AGENT_GITHUB_LOGIN", "review-app[bot]")
+    page1 = [{"full_name": f"a/r{i}"} for i in range(100)]
+    page2 = [{"full_name": "a/last"}]
+    http_server.route("GET", "/installation/repositories", {"repositories": page1}, once=True)
+    http_server.route("GET", "/installation/repositories", {"repositories": page2})
+    got = [r["full_name"] for r in LocalGitHub(http_server.url, "").owned_repos()]
+    assert len(got) == 101
+    assert got[-1] == "a/last"
+    pages = [r.query.get("page") for r in http_server.requests if r.path == "/installation/repositories"]
+    assert pages == [["1"], ["2"]] or pages == ["1", "2"]

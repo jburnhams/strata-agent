@@ -59,7 +59,7 @@ When reviews are posted (not a dry run, not a history run), the poller reacts �
 
 ## Posting as a GitHub App
 
-`GITHUB_TOKEN` decides who the reviews and the status comment come from. On omarchy `~/.local/bin/strata-agent-app-token` (dotfiles) mints a one-hour installation token for the review GitHub App from `~/.config/strata-agent/review-app.pem` and `review-app.id` and prints it with the bot's login (`name[bot]`); the poll script uses it when the key is there and falls back to the `gh` login when not. An installation token cannot read `/user`, so the poll hands the login over in `STRATA_AGENT_GITHUB_LOGIN`, which is how the status comment finds its own earlier comment and 👀. The app needs Pull requests (write), Issues (write: the 👀 and the status comment), Contents (read) and Metadata (read), installed on all repositories.
+`GITHUB_TOKEN` decides who the reviews and the status comment come from. On omarchy `~/.local/bin/strata-agent-app-token` (dotfiles) mints a one-hour installation token for the review GitHub App from `~/.config/strata-agent/review-app.pem` and `review-app.id` and prints it with the bot's login (`name[bot]`); the poll script uses it when the key is there and falls back to the `gh` login when not. An installation token cannot read `/user`, so the poll hands the login over in `STRATA_AGENT_GITHUB_LOGIN`, which is how the status comment finds its own earlier comment and 👀, and which also makes `owner/*` list the repositories the app is installed on (an installation token cannot call `GET /user/repos`). The app needs Pull requests (write), Issues (write: the 👀 and the status comment), Contents (read) and Metadata (read), installed on all repositories.
 
 ## Findings and the completion gate
 
