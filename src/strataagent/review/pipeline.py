@@ -13,7 +13,7 @@ import contextlib
 import os
 import shutil
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
@@ -28,6 +28,7 @@ from strataagent.review.diff import DiffFormat, ReviewDiff, build_diff
 from strataagent.review.envelope import SYSTEM_PROMPT, build_envelope
 from strataagent.review.findings import Confidence, ReviewReport, parse_findings
 from strataagent.review.github import ReviewGitHub
+from strataagent.review.status import MARKER, ReviewStatus, watch_tools
 from strataagent.review.tools import ReviewWorkspace, review_tools
 from strataagent.tools import ToolGroup
 
@@ -74,6 +75,10 @@ class ReviewRuntime:
     max_cost_usd: float = 3.0
     # False only for a benchmark that must review every task to measure the reviewer itself (review/bench.py).
     enforce_size: bool = True
+    # The status shown on a PR while its head is reviewed (review/status.py), keyed (repo, number, head_sha); filled by the dispatcher.
+    statuses: dict[tuple[str, int, str], ReviewStatus] = field(
+        default_factory=lambda: dict[tuple[str, int, str], ReviewStatus]()
+    )
 
 
 def workdir_for(rt: ReviewRuntime, repo: str, number: int, head_sha: str, attempt: int = 0) -> Path:
@@ -144,7 +149,7 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             ws.diff,
             # A back-test reviews the code as it stood: the comments written since (the reviewers' own findings and the fixes) are not shown.
             [] if pinned else rt.gh.review_comments(repo, number),
-            [] if pinned else rt.gh.issue_comments(repo, number),
+            [] if pinned else [c for c in rt.gh.issue_comments(repo, number) if MARKER not in c.body],
             [] if pinned else rt.gh.reviews(repo, number),
             conventions=rt.cfg.for_repo(repo).conventions,
             checks=[f"{n}: {c.description or ' '.join(c.argv)}" for n, c in sorted(ws.checks.items())],
@@ -191,7 +196,9 @@ def review_stage(rt: ReviewRuntime) -> pipelines.AgentStage:
         )
 
     def build_tools(data: dict[str, Any]) -> ToolGroup:
-        return ToolGroup(review_tools(_workspace(rt, data)))
+        tools = review_tools(_workspace(rt, data))
+        status = rt.statuses.get((str(data["repo"]), int(data["number"]), str(data["head_sha"])))
+        return ToolGroup(watch_tools(tools, status) if status is not None else tools)
 
     return pipelines.AgentStage(name="review", build_spec=build_spec, build_tools=build_tools)
 

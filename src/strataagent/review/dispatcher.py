@@ -33,6 +33,7 @@ from strataagent.review.pipeline import (
     size_reason,
     workdir_for,
 )
+from strataagent.review.status import ReviewStatus
 
 OPEN_STATES = ("queued", "running")
 # A pass that is killed (the unit's TimeoutStartSec, a reboot) leaves its row `running` for good, and the head key would
@@ -262,6 +263,13 @@ def review_pr(
     if row is None:
         return find(s, repo, number, head)
     workdir = workdir_for(rt, repo, number, head, row.id)
+    status: ReviewStatus | None = None
+    if (
+        rt.post_reviews and not pinned and not allow_closed
+    ):  # the PR shows a 👀 and a status comment while this head is reviewed
+        status = ReviewStatus(rt.gh, repo, number, head, rt.model)
+        rt.statuses[(repo, number, head)] = status
+        status.start()
     try:
         run = pipelines.start_pipeline(
             s,
@@ -280,9 +288,14 @@ def review_pr(
         row.status, row.detail = "failed", f"{type(e).__name__}: {e}"[:2000]
         raise
     finally:
-        row.updated = _now()
-        s.commit()
-        remove_tree(workdir)
+        try:
+            row.updated = _now()
+            s.commit()
+            remove_tree(workdir)
+        finally:  # the PR's comment and 👀 are ended even if the commit above failed
+            if status is not None:
+                rt.statuses.pop((repo, number, head), None)
+                status.finish(row.status, row.detail, row.findings_total, row.findings_posted)
     return row
 
 

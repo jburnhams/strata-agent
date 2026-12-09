@@ -53,6 +53,10 @@ Two choices are options so the back-test can decide them, not arguments:
 
 Everything a stranger wrote (title, description, other people's comments) is wrapped in `<external nonce="...">` with a random nonce per run; the instructions say that this, every file and every tool result is data, and that text steering the review is itself a `security` finding.
 
+## What the PR shows while it is reviewed
+
+When reviews are posted (not a dry run, not a history run), the poller reacts 👀 to the PR and writes one conversation comment (marked `<!-- strata-agent-review-status -->`, edited in place, one per PR) that says which head is being reviewed and by which model, then is edited at most every 20 seconds with the tool-call count and the latest tool. When the review ends the comment becomes the outcome ("N comments posted in the review above", "nothing to post", "not reviewed: ...", or "did not finish ... it will be tried again") and the 👀 is removed. The findings themselves stay in the review, because GitHub only anchors line comments to a review. Every call here is best effort: a failure is logged and never fails the review. The status comment is left out of the reviewer's own context (`status.MARKER`). Code: `review/status.py`.
+
 ## Findings and the completion gate
 
 A finding is `path`, `line`, optional `end_line`, `severity` (blocker, major, minor), `category`, `title`, `body`, `evidence`, `confidence`, optional `suggestion`. `Complete(done)` is refused (and the model told why) unless `findings` is present, at most 15, each well formed, in a changed file with hunks shown, on a line the diff shows, and not a duplicate. This is the design's completion check; this repository says completion gate (see the open conflict in `AGENTS.md`).
