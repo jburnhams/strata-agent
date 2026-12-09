@@ -21,7 +21,6 @@ MAX_FILE_BYTES = 2_000_000
 DEFAULT_WINDOW = 400
 MAX_LINE_CHARS = 400
 MAX_RESULT_CHARS = 14_000
-CHECK_TAIL_CHARS = 8_000
 
 
 @dataclass
@@ -68,7 +67,7 @@ def clip(line: str) -> str:
     return line if len(line) <= MAX_LINE_CHARS else line[:MAX_LINE_CHARS] + f" [+{len(line) - MAX_LINE_CHARS} chars]"
 
 
-MAX_MULTI_CHARS = 30_000
+MAX_MULTI_CHARS = 20_000  # under the 24,000-character limit above which a result is stored and replaced by a preview
 
 
 def _suggest_paths(ws: RepoView, rel: str) -> list[str]:
@@ -87,30 +86,44 @@ def _suggest_paths(ws: RepoView, rel: str) -> list[str]:
     return out[:4]
 
 
+MAX_MULTI_ITEMS = 12
+
+
 def _many(args: dict[str, Any], key: str, one: Callable[[dict[str, Any]], ToolResult]) -> ToolResult | None:
     """A call that names several things at once (`paths: [..]`, `names: [..]`): each answered as if asked alone, in order, under one
-    size budget. None when the call names one thing the usual way."""
+    size budget, from its first line (a window given beside the list is not applied to every file). Items past the limit, or past the
+    budget, are named so the caller asks for them again. An error only when every item failed. None when the call names one thing."""
     raw = args.get(key)
     if not isinstance(raw, list) or not raw:
         return None
     singular = {"paths": "path", "names": "name"}[key]
+    items = [i for i in cast(list[Any], raw) if isinstance(i, str)]
     parts: list[str] = []
-    used, errors = 0, False
-    for item in cast(list[Any], raw)[:12]:
-        if not isinstance(item, str):
+    used, failed = 0, 0
+    skipped: list[str] = []
+    for n, item in enumerate(items):
+        if n >= MAX_MULTI_ITEMS or used >= MAX_MULTI_CHARS:
+            skipped.append(item)
             continue
-        res = one({**args, singular: item, key: None})
-        errors = errors or res.is_error
-        text = (
-            res.text
-            if used + len(res.text) <= MAX_MULTI_CHARS
-            else res.text[: max(0, MAX_MULTI_CHARS - used)] + "\n[call budget used: ask for the rest on its own]"
-        )
+        res = one({**args, singular: item, key: None, "start_line": None, "end_line": None})
+        failed += int(res.is_error)
+        text = res.text
+        if used + len(text) > MAX_MULTI_CHARS:
+            text = (
+                text[: max(0, MAX_MULTI_CHARS - used)]
+                + "\n[cut: the call's size budget is used; ask for the rest on its own]"
+            )
         used += len(text)
         parts.append(f"=== {item}\n{text}")
-        if used >= MAX_MULTI_CHARS:
-            break
-    return ToolResult(text="\n\n".join(parts), is_error=False, truncated=used >= MAX_MULTI_CHARS) if parts else None
+    if skipped:
+        parts.append(f"[not read in this call ({len(skipped)}): {', '.join(skipped)}; ask for them in another call]")
+    if not parts:
+        return None
+    return ToolResult(
+        text="\n\n".join(parts),
+        is_error=failed == len(items) - len(skipped) and failed > 0,
+        truncated=bool(skipped) or used >= MAX_MULTI_CHARS,
+    )
 
 
 def make_read_file(ws: RepoView) -> ToolSpec:
@@ -204,8 +217,13 @@ def _py_outline(text: str) -> list[tuple[int, int, int, str]] | None:
         for node in body:
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
                 out.append((node.lineno, node.end_lineno or node.lineno, depth, lines[node.lineno - 1].strip()))
-                if depth < 2:
+                if depth < 3:
                     walk(node.body, depth + 1)
+            elif isinstance(
+                node, ast.If | ast.Try | ast.With | ast.For | ast.While
+            ):  # a definition under a condition is still one
+                for block in (node.body, getattr(node, "orelse", []), *(h.body for h in getattr(node, "handlers", []))):
+                    walk(block, depth)
 
     walk(tree.body, 0)
     return out
@@ -270,7 +288,7 @@ def make_outline(ws: RepoView) -> ToolSpec:
         name="Outline",
         description=(
             "The shape of one file at the head commit: each function, class, type and method with its signature and the lines it spans "
-            "(`start-end`). Use it before ReadFile on a file you only need the interface of, then read just the ranges that matter."
+            "(`start-end`; nested to three levels, definitions under if/try included). Use it before ReadFile on a file you only need the interface of, then read just the ranges that matter."
         ),
         parameters={
             "type": "object",
@@ -398,6 +416,22 @@ def make_grep(ws: RepoView) -> ToolSpec:
         rows = [r for r in out.split("\n") if r]
         if not rows:
             return ToolResult(text=f"No matches for {pattern!r} at {ws.co.head_sha[:8]}.")
+        if around or whole:
+            # Context or function output is groups of rows (git separates them with `--`): the limit counts matches, not rows, so a
+            # group is never cut in the middle and the footer counts what is left.
+            groups: list[list[str]] = [[]]
+            for r in rows:
+                if r == "--":
+                    groups.append([])
+                else:
+                    groups[-1].append(clip(r))
+            groups = [g for g in groups if g]
+            shown = groups[:limit]
+            text = "\n--\n".join("\n".join(g) for g in shown)
+            more = (
+                f"\n[{len(groups) - limit} more matches: narrow `paths` or the pattern]" if len(groups) > limit else ""
+            )
+            return ToolResult(text=text[:MAX_RESULT_CHARS] + more, truncated=bool(more) or len(text) > MAX_RESULT_CHARS)
         kept = [clip(r) for r in rows[:limit]]
         more = f"\n[{len(rows) - limit} more matches: narrow `paths` or the pattern]" if len(rows) > limit else ""
         return ToolResult(text="\n".join(kept) + more, truncated=bool(more))

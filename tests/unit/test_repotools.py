@@ -87,7 +87,13 @@ def test_grep_can_show_context_or_the_whole_function(view: repotools.RepoView, d
     around = call(repotools.make_grep(view), db_session, pattern="item.price", context=2).text
     whole = call(repotools.make_grep(view), db_session, pattern="item.price", function=True).text
     assert len(around.splitlines()) > len(plain.splitlines())
-    assert len(whole.splitlines()) >= len(around.splitlines())
+    assert "def total(items):" in whole
+    assert "return out" in whole  # the whole enclosing function, first to last line
+    assert "--" not in whole.splitlines()[:5]
+    # The limit counts matches, never rows: one match with its function is whole, and the footer counts what is left.
+    two = call(repotools.make_grep(view), db_session, pattern="items", function=True, max_matches=1)
+    assert "more matches" in two.text
+    assert "def total(items):" in two.text
 
 
 def test_list_files_answers_a_missing_folder_with_the_nearest_one(
@@ -97,3 +103,23 @@ def test_list_files_answers_a_missing_folder_with_the_nearest_one(
     assert not out.is_error
     assert "nearest folder that exists is src" in out.text
     assert "app.py" in out.text
+
+
+def test_several_items_report_what_they_skipped_and_fail_only_when_all_fail(
+    view: repotools.RepoView, db_session: Session
+) -> None:
+    read = repotools.make_read_file(view)
+    many = [f"missing{i}.py" for i in range(15)]
+    out = call(read, db_session, paths=many)
+    assert out.is_error  # every item failed: the engine must see a failed call
+    assert "not read in this call (3)" in out.text
+    mixed = call(read, db_session, paths=["README.md", "missing.py"])
+    assert not mixed.is_error
+    windowed = call(read, db_session, paths=["src/app.py", "docs/new.md"], start_line=3, end_line=3)
+    assert "def total" in windowed.text  # a window beside a list is not applied to every file
+
+
+def test_the_python_outline_reaches_definitions_under_a_condition_and_deeper_nesting() -> None:
+    src = "if True:\n    def a():\n        pass\nclass C:\n    class D:\n        def m(self):\n            def inner():\n                pass\n"
+    sigs = [sig for _a, _b, _d, sig in repotools._py_outline(src) or []]  # pyright: ignore[reportPrivateUsage]
+    assert sigs == ["def a():", "class C:", "class D:", "def m(self):", "def inner():"]
