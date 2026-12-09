@@ -87,6 +87,14 @@ def parse_findings(raw: object) -> tuple[list[Finding], list[str]]:
     return found, problems
 
 
+def _nearest(anchors: set[int] | frozenset[int] | list[int], line: int) -> str:
+    """The shown lines either side of `line`, so a near miss is corrected in one step."""
+    below = max((a for a in anchors if a < line), default=None)
+    above = min((a for a in anchors if a > line), default=None)
+    near = [str(a) for a in (below, above) if a is not None]
+    return f"The nearest shown lines are {' and '.join(near)}. " if near else ""
+
+
 def gate(diff: ReviewDiff, args: dict[str, Any]) -> list[str]:
     """Problems that stop `Complete(done)`: empty means the review may end."""
     found, problems = parse_findings(args.get("findings"))
@@ -100,13 +108,14 @@ def gate(diff: ReviewDiff, args: dict[str, Any]) -> list[str]:
             continue
         if target.elided is not None:
             problems.append(
-                f"finding {n}: {f.path!r} has no hunks in the diff ({target.elided}); it cannot take a comment."
+                f"finding {n}: {f.path!r} has no hunks in the diff ({target.elided}); it cannot take a comment. "
+                "Anchor the point on a changed file the diff shows, or drop it."
             )
             continue
         if f.line not in target.anchors:
             problems.append(
                 f"finding {n}: line {f.line} of {f.path} is not in the diff; comments anchor to lines of the new file that "
-                "the diff shows. Use a line from a hunk, or drop the finding."
+                f"the diff shows. {_nearest(target.anchors, f.line)}Use a line from a hunk, or drop the finding."
             )
         if f.end_line is not None and f.end_line < f.line:
             problems.append(f"finding {n}: end_line {f.end_line} is before line {f.line}.")

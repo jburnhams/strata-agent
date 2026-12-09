@@ -12,6 +12,7 @@ Result formats are decisions the back-test measures, so they are options (`numbe
 line prefixed with its line number, which is what a finding must cite, or git's own text."""
 
 import ast
+import difflib
 import functools
 import os
 import re
@@ -19,6 +20,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
@@ -83,14 +85,64 @@ def _clip(line: str) -> str:
     return line if len(line) <= MAX_LINE_CHARS else line[:MAX_LINE_CHARS] + f" [+{len(line) - MAX_LINE_CHARS} chars]"
 
 
+MAX_MULTI_CHARS = 30_000
+
+
+def _suggest_paths(ws: ReviewWorkspace, rel: str) -> list[str]:
+    """Tracked files that look like the path the model asked for: the same file name elsewhere, or a close spelling."""
+    try:
+        listed = [r for r in ws.co.git("ls-files", check=False, timeout=30).split("\n") if r]
+    except CheckoutError:
+        return []
+    base = PurePosixPath(rel).name
+    same = [f for f in listed if PurePosixPath(f).name == base]
+    close = difflib.get_close_matches(rel, listed, n=3, cutoff=0.6)
+    out: list[str] = []
+    for f in [*same[:3], *close]:
+        if f not in out:
+            out.append(f)
+    return out[:4]
+
+
+def _many(args: dict[str, Any], key: str, one: Callable[[dict[str, Any]], ToolResult]) -> ToolResult | None:
+    """A call that names several things at once (`paths: [..]`, `names: [..]`): each answered as if asked alone, in order, under one
+    size budget. None when the call names one thing the usual way."""
+    raw = args.get(key)
+    if not isinstance(raw, list) or not raw:
+        return None
+    singular = {"paths": "path", "names": "name"}[key]
+    parts: list[str] = []
+    used, errors = 0, False
+    for item in cast(list[Any], raw)[:12]:
+        if not isinstance(item, str):
+            continue
+        res = one({**args, singular: item, key: None})
+        errors = errors or res.is_error
+        text = res.text if used + len(res.text) <= MAX_MULTI_CHARS else res.text[: max(0, MAX_MULTI_CHARS - used)] + "\n[call budget used: ask for the rest on its own]"
+        used += len(text)
+        parts.append(f"=== {item}\n{text}")
+        if used >= MAX_MULTI_CHARS:
+            break
+    return ToolResult(text="\n\n".join(parts), is_error=False, truncated=used >= MAX_MULTI_CHARS) if parts else None
+
+
 def make_read_file(ws: ReviewWorkspace) -> ToolSpec:
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        many = _many(args, "paths", lambda a: handle(_ctx, a))
+        if many is not None:
+            return many
         got = safe_path(ws.co.path, str(args.get("path") or ""))
         if isinstance(got, str):
             return _err(got)
         full, rel = got
+        if full.is_dir():  # the intent is clear: show what is there
+            return ListFilesImpl(ws, rel, note=f"{rel} is a folder, not a file; its entries:\n")
         if not full.is_file():
-            return _err(f"{rel} is not a file at {ws.co.head_sha[:8]} (use ListFiles to see what exists).")
+            hint = _suggest_paths(ws, rel)
+            return _err(
+                f"{rel} is not a file at {ws.co.head_sha[:8]}."
+                + (f" Did you mean: {', '.join(hint)}?" if hint else " Use ListFiles or Grep to find it.")
+            )
         if full.stat().st_size > MAX_FILE_BYTES:
             return _err(
                 f"{rel} is {full.stat().st_size:,} bytes, over the {MAX_FILE_BYTES:,}-byte read limit; use Grep."
@@ -122,10 +174,15 @@ def make_read_file(ws: ReviewWorkspace) -> ToolSpec:
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "Path from the repository root."},
+                "paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Several files in one call (instead of `path`): each is read from its first line, in order.",
+                },
                 "start_line": {"type": "integer"},
                 "end_line": {"type": "integer"},
             },
-            "required": ["path"],
+            "required": [],
         },
         handler=handle,
         read_only=True,
@@ -193,12 +250,19 @@ def make_outline(ws: ReviewWorkspace) -> ToolSpec:
     ranges it needs instead of the whole file (ReadFile of a whole file was most of what the reviews' tool results held)."""
 
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        many = _many(args, "paths", lambda a: handle(_ctx, a))
+        if many is not None:
+            return many
         got = safe_path(ws.co.path, str(args.get("path") or ""))
         if isinstance(got, str):
             return _err(got)
         full, rel = got
         if not full.is_file() or full.stat().st_size > MAX_FILE_BYTES:
-            return _err(f"{rel} is not a readable text file at {ws.co.head_sha[:8]}.")
+            hint = _suggest_paths(ws, rel) if not full.is_file() else []
+            return _err(
+                f"{rel} is not a readable text file at {ws.co.head_sha[:8]}."
+                + (f" Did you mean: {', '.join(hint)}?" if hint else "")
+            )
         data = full.read_bytes()
         if b"\0" in data[:8000]:
             return _err(f"{rel} is a binary file.")
@@ -219,8 +283,11 @@ def make_outline(ws: ReviewWorkspace) -> ToolSpec:
         ),
         parameters={
             "type": "object",
-            "properties": {"path": {"type": "string", "description": "Path from the repository root."}},
-            "required": ["path"],
+            "properties": {
+                "path": {"type": "string", "description": "Path from the repository root."},
+                "paths": {"type": "array", "items": {"type": "string"}, "description": "Several files in one call."},
+            },
+            "required": [],
         },
         handler=handle,
         read_only=True,
@@ -232,6 +299,9 @@ def make_definition(ws: ReviewWorkspace) -> ToolSpec:
     most Grep calls were `func X|type X` lookups followed by a read of the file that held it."""
 
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        many = _many(args, "names", lambda a: handle(_ctx, a))
+        if many is not None:
+            return many
         name = str(args.get("name") or "").strip()
         if not name or not all(c.isalnum() or c in "_$." for c in name):
             return _err("name is required: a function, class, type or variable name (letters, digits, _ and $).")
@@ -276,8 +346,11 @@ def make_definition(ws: ReviewWorkspace) -> ToolSpec:
         ),
         parameters={
             "type": "object",
-            "properties": {"name": {"type": "string", "description": "The identifier, e.g. `parse_findings` or `Checkout`."}},
-            "required": ["name"],
+            "properties": {
+                "name": {"type": "string", "description": "The identifier, e.g. `parse_findings` or `Checkout`."},
+                "names": {"type": "array", "items": {"type": "string"}, "description": "Several identifiers in one call."},
+            },
+            "required": [],
         },
         handler=handle,
         read_only=True,
@@ -344,11 +417,14 @@ def make_grep(ws: ReviewWorkspace) -> ToolSpec:
     )
 
 
-def make_list_files(ws: ReviewWorkspace) -> ToolSpec:
-    def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-        raw = str(args.get("path") or "").strip().strip("/")
-        if raw == ".":  # a model reads "the root" as "." as often as "": both mean the root
-            raw = ""
+def ListFilesImpl(ws: ReviewWorkspace, raw: str, note: str = "") -> ToolResult:
+    """One folder at the head commit. A folder that does not exist answers with its nearest folder that does (the intent is
+    clear: the model is looking for something around there), saying so."""
+    raw = raw.strip().strip("/")
+    if raw == ".":  # a model reads "the root" as "." as often as "": both mean the root
+        raw = ""
+    wanted, out = raw, ""
+    while True:
         rev = "HEAD"
         if raw:
             got = safe_path(ws.co.path, raw)
@@ -356,16 +432,26 @@ def make_list_files(ws: ReviewWorkspace) -> ToolSpec:
                 return _err(got)
             rev = f"HEAD:{got[1]}"
         out = ws.co.git("ls-tree", "-l", rev, check=False)
-        if not out.strip():
-            return _err(f"{raw or '.'} is not a folder of the repository at {ws.co.head_sha[:8]}.")
-        rows: list[str] = []
-        for line in out.split("\n")[:300]:
-            meta, _, name = line.partition("\t")
-            parts = meta.split()
-            if len(parts) < 4:
-                continue
-            rows.append(f"{name}/" if parts[1] == "tree" else f"{name}  ({parts[3]} bytes)")
-        return ToolResult(text="\n".join(rows))
+        if out.strip() or not raw:
+            break
+        raw = str(PurePosixPath(raw).parent) if "/" in raw else ""
+    if not out.strip():
+        return _err(f"{wanted or '.'} is not a folder of the repository at {ws.co.head_sha[:8]}.")
+    if raw != wanted and not note:
+        note = f"{wanted} is not a folder at {ws.co.head_sha[:8]}; the nearest folder that exists is {raw or '.'}:\n"
+    rows: list[str] = []
+    for line in out.split("\n")[:300]:
+        meta, _, name = line.partition("\t")
+        parts = meta.split()
+        if len(parts) < 4:
+            continue
+        rows.append(f"{name}/" if parts[1] == "tree" else f"{name}  ({parts[3]} bytes)")
+    return ToolResult(text=note + "\n".join(rows))
+
+
+def make_list_files(ws: ReviewWorkspace) -> ToolSpec:
+    def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        return ListFilesImpl(ws, str(args.get("path") or ""))
 
     return ToolSpec(
         name="ListFiles",

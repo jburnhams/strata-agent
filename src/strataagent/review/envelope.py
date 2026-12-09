@@ -50,7 +50,8 @@ first, up to the limit; do not stop at the first one.
 
 Reading. Every result stays in the conversation and is re-sent each turn, so read what you need, not whole files: Outline gives a
 file's functions, classes and types with their signatures and line ranges; Definition finds a name's definition and its first lines
-in one call; Grep takes `context` for lines around a match; ReadFile takes ranges. The diff already shows the changed lines with
+in one call; Grep takes `context` for lines around a match; ReadFile takes ranges. ReadFile and Outline take `paths`
+and Definition takes `names`: ask for several at once in a single call. The diff already shows the changed lines with
 context, so do not re-read them.
 
 Spend turns carefully: each turn re-sends everything so far. Put all the reads and greps you already know you need into ONE
