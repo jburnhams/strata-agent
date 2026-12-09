@@ -4,6 +4,17 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**Update README for PR code review and add GitHub Pages documentation site**
+Asked by Jonathan: document the new code review agent functionality in the README, and add a static GitHub Pages documentation site built on `strata-react` (similar to `strata-stills/site`) using `strata-voice` to generate neutral, fact-grounded prose explaining the Keel Core design, evals-led workflow, and agentic-coded process. Branch `docs/readme-and-pages`.
+- `README.md`: added dedicated GitHub PR code review section (3-stage pipeline, no-shell tool boundaries, `RunCheck` isolation defaults, completion gate, outbound checks, live PR status, CLI commands, ReviewBench/evals), agentic-coding note, GitHub Pages link, and updated docs/tests lists.
+- `site/package.json`, `site/package-lock.json`, `site/index.html`, `site/tsconfig.json`, `site/vite.config.ts`, `site/vitest.config.ts`, `site/src/vite-env.d.ts` (**new**): Vite + React + TypeScript + Tailwind + `strata-react` configuration, lockfile, and Vitest setup for the static documentation site.
+- `site/src/index.css`, `site/src/theme.css`, `site/src/theme.generated.css` (**new**): Strata stylesheet imports and palette copied from `web/src/styles/`.
+- `site/src/main.tsx`, `site/src/App.tsx`, `site/src/content/siteData.ts` (**new**): app entry point, hash router + navigation shell, structured datasets, and page prose generated via `strata-voice writing compose create` from verified fact lists.
+- `site/src/pages/OverviewPage.tsx`, `site/src/pages/ArchitecturePage.tsx`, `site/src/pages/ReviewPage.tsx`, `site/src/pages/EvalsPage.tsx`, `site/src/pages/ProcessPage.tsx` (**new**): documentation site pages with interactive `PipelineDiagram` stages, feature status filter, and review/eval tables.
+- `site/tests/setup.ts`, `site/tests/site.test.tsx` (**new**): jsdom test setup and route smoke tests for all five pages.
+- `.github/workflows/pages.yml` (**new**): GitHub Pages build, test, and deploy workflow (`VITE_BASE=/strata-agent/`), with separate concurrency groups for PR validation vs deployment.
+- `.gitignore`: ignore `site/node_modules/`.
+
 **Review poll reviews several heads at once**
 Jonathan: Muse Ember is free, use it to the maximum, run PRs in parallel across the platform. A pass reviewed its heads one after another although a review is mostly waiting for the model. Branch `claude/review-parallel`.
 - `src/strataagent/review/dispatcher.py`: `poll(workers=, session_factory=)` picks the heads first (one at a time, so none is taken twice) and reviews them on a thread pool, each on its own session; one worker is the old behaviour.
