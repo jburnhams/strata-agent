@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**A review lost to a strata-models restart is asked again (branch `claude/run-resume`)**
+Jonathan: why did PRs die in a restart; retry, and if it still fails let it resume when the service is back. Found: a long Muse call in flight when strata-models restarted failed with "Remote end closed connection" after more than 30 s, and the client treats a failure that slow as a timeout (asking again could pay twice), so it gave up at once and the benchmark task failed (5 of 25 dev PRs, twice).
+- `llm.py`: a closed or reset connection is a restart, not a timeout, so it is retried (the usual waits, about 8 minutes) however long the call had run, while the sequence (this attempt, the waits to come and one more longest call) fits the engine's lease (`LEASE_BUDGET_S`, 3300 s of 3600); a call that timed out after the same time is still not repeated.
+- `review/bench.py`: a task whose review ended as `infra_failure` is reviewed again (up to `INFRA_RETRIES`, 60 s apart), the poller's policy; any other failure still fails the task.
+- Tests in `tests/unit/test_llm.py` and `test_review_bench.py`.
+- Not done: resuming the old run from its ledger instead of reviewing again (the poller also starts a new attempt after 5 minutes, up to three).
+
 **Review prompt v3: wider scope, fewer turns (branch `claude/review-prompt-v2`; the third reviewer prompt, v1 and v2 are in `docs/review-prompt-changes.md`)**
 Jonathan: improve the review agent on ReviewBench (score, turns, request size, cache). Measured with the composite score in jburnhams/reviewbench-results `agent-eval/`.
 - `src/strataagent/review/envelope.py`: the system prompt asks for missing declarations, reliability gaps, false docs, maintainability and test gaps (`minor` when small), a pass over each changed file, and batched reads aiming for about 12 turns.
