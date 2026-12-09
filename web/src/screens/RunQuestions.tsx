@@ -1,0 +1,125 @@
+// The one question: "Is this run waiting for me, and what does it need to hear?"
+import { useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { AsyncButton, ChoiceGroup, DataView, Field, format, Skeleton, Status, Textarea, useAsyncAction, useLoad } from 'strata-react'
+import { api, type ClarifyRecord, keys } from '../api'
+
+function OpenQuestion({ gate, runId }: { gate: ClarifyRecord; runId: number }) {
+  const queryClient = useQueryClient()
+  const [option, setOption] = useState('')
+  const [text, setText] = useState('')
+  const send = useAsyncAction(
+    async () => {
+      try {
+        await api.post('/api/questions/{gate_id}/replies', {
+          path: { gate_id: gate.id },
+          json: { bound_digest: gate.bound_digest, option_id: option || null, text: text.trim() || null },
+        })
+      } finally {
+        // The run moved on (or the question closed), so every read of it is stale whichever way this went.
+        await queryClient.invalidateQueries({ queryKey: keys.run(runId) })
+        await queryClient.invalidateQueries({ queryKey: keys.runQuestions(runId) })
+        await queryClient.invalidateQueries({ queryKey: keys.runEvents(runId) })
+        await queryClient.invalidateQueries({ queryKey: keys.runs })
+      }
+    },
+    { validate: () => ({ answer: option || text.trim() ? undefined : 'Choose an option or write an answer.' }) },
+  )
+  return (
+    <form
+      aria-label="Answer the run's question"
+      noValidate
+      className="grid max-w-2xl gap-4 rounded-surface border border-border p-4"
+      onSubmit={e => {
+        e.preventDefault()
+        void send.run()
+      }}
+    >
+      <div className="grid gap-1">
+        <p className="type-body font-medium">{gate.question}</p>
+        {gate.context && <p className="type-body-sm text-muted-foreground">{gate.context}</p>}
+      </div>
+      {gate.options.length > 0 && (
+        <ChoiceGroup
+          legend="Options"
+          name={`question-${gate.id}`}
+          choices={gate.options.map(o => ({ value: o.id, label: o.label }))}
+          value={option}
+          onChange={setOption}
+          error={send.fieldErrors.answer}
+        />
+      )}
+      <Field
+        label={gate.options.length > 0 ? 'Add a note (optional)' : 'Your answer'}
+        error={gate.options.length > 0 ? undefined : send.fieldErrors.answer}
+        hint={`The run waits until ${format.dateTime(gate.expires)}, then stops.`}
+      >
+        <Textarea
+          rows={3}
+          value={text}
+          onChange={e => {
+            setText(e.target.value)
+            send.clearFieldError('answer')
+          }}
+        />
+      </Field>
+      <div className="flex flex-wrap items-center gap-3">
+        <AsyncButton
+          type="submit"
+          variant="default"
+          phase={send.phase}
+          error={send.error}
+          labels={{ idle: 'Send answer', pending: 'Sending…', done: 'Sent' }}
+        />
+      </div>
+    </form>
+  )
+}
+
+function Answered({ gate }: { gate: ClarifyRecord }) {
+  const chosen = gate.options.find(o => o.id === gate.option_id)?.label
+  const answer = [chosen, gate.answer].filter(Boolean).join('. ')
+  return (
+    <li className="grid gap-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="type-body font-medium">{gate.question}</span>
+        <Status tone={gate.state === 'resolved' ? 'success' : 'neutral'}>{gate.state === 'resolved' ? 'Answered' : 'Expired'}</Status>
+      </div>
+      {gate.state === 'resolved' && <span className="type-body-sm text-muted-foreground">{answer}</span>}
+    </li>
+  )
+}
+
+/** What the run asked a person. Most runs ask nothing, so the section is absent until there is a question. */
+export function RunQuestions({ runId }: { runId: number }) {
+  const load = useLoad({
+    queryKey: keys.runQuestions(runId),
+    queryFn: () => api.get('/api/runs/{run_id}/questions', { path: { run_id: runId } }),
+  })
+  if (load.status === 'ready' && load.data.length === 0) return null
+  return (
+    <section aria-labelledby="questions-heading" className="grid gap-3">
+      <h2 id="questions-heading" className="type-heading">
+        Questions
+      </h2>
+      <DataView state={load} isEmpty={rows => rows.length === 0} skeleton={<Skeleton className="h-32 w-full" />} empty={null}>
+        {gates => {
+          const open = gates.find(g => g.state === 'open')
+          const closed = gates.filter(g => g.state !== 'open')
+          return (
+            <div className="grid gap-4">
+              {open && <OpenQuestion key={open.id} gate={open} runId={runId} />}
+              {closed.length > 0 && (
+                <ul aria-label="Earlier questions" className="grid gap-3">
+                  {closed.map(g => (
+                    <Answered key={g.id} gate={g} />
+                  ))}
+                </ul>
+              )}
+            </div>
+          )
+        }}
+      </DataView>
+    </section>
+  )
+}

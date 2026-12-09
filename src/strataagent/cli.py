@@ -46,6 +46,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                     template_name=args.template,
                     model=args.model,
                     priority=args.priority,
+                    ask_user=args.ask_user or None,
                 ),
             )
             if args.execute:
@@ -479,6 +480,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     r.add_argument("--template", help="saved template name")
     r.add_argument("--model", help="override model/role name")
     r.add_argument("--priority", choices=list(settings.PRIORITIES), help="override scheduling priority")
+    r.add_argument(
+        "--ask-user", action="store_true", help="let the run ask a person a question and wait for the answer"
+    )
     r.add_argument("--execute", action="store_true", help="immediately step/submit the run against strata-models")
     r.add_argument("--json", action="store_true")
     r.set_defaults(fn=cmd_run)

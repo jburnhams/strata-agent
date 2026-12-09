@@ -14,7 +14,15 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel, Page
 
 from strataagent import engine, llm, settings
-from strataagent.models import AgentRun, AgentTemplate, Artifact, LearningCandidate, ProblemReport, RunEvent
+from strataagent.models import (
+    AgentRun,
+    AgentTemplate,
+    Artifact,
+    ClarifyGate,
+    LearningCandidate,
+    ProblemReport,
+    RunEvent,
+)
 
 MAX_NAME = 120
 MAX_DESCRIPTION = 500
@@ -75,6 +83,8 @@ class RunCreateIn(ApiModel):
     max_turns: int | None = None
     max_cost_usd: float | None = None
     criteria: list[str] | None = None
+    # Let the run ask a person a question with `AskUser` and wait for the answer.
+    ask_user: bool | None = None
 
 
 def _to_template(row: AgentTemplate) -> TemplateRecord:
@@ -285,6 +295,7 @@ def create_run_from_input(s: Session, body: RunCreateIn) -> engine.RunSummary:
         initial_user_message=prompt,
         budgets=budgets,
         criteria=body.criteria if body.criteria is not None else (tpl_spec.criteria if tpl_spec else []),
+        ask_user=bool(body.ask_user),
     )
     run = engine.create_run(s, spec)
     return engine.summarize_run(run)
@@ -302,6 +313,7 @@ def delete_run(s: Session, run_id: int) -> engine.RunSummary:
     s.execute(update(LearningCandidate).where(LearningCandidate.run_id == run_id).values(run_id=None))
     s.execute(update(AgentRun).where(AgentRun.parent_run_id == run_id).values(parent_run_id=None))
     s.execute(delete(RunEvent).where(RunEvent.run_id == run_id))
+    s.execute(delete(ClarifyGate).where(ClarifyGate.run_id == run_id))
     s.delete(row)
     s.commit()
     return summary

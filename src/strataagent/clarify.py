@@ -1,0 +1,203 @@
+"""Clarify gates: a run asks a person one question and parks as `waiting_human` until it is answered.
+
+Design: agent-design `spec/keel/outputs.md` §7d and `triggers-and-runs.md` §10 (first gate slice, decision row
+"Clarify gates, first slice"). One open gate per run; the parked run makes no model call; the reply resumes the *same*
+run with the answer as its next message; the gate expires after 7 days and then blocks the run. The reply is bound to
+`bound_digest`, the SHA-256 of the question as it was asked, so an answer given to a question that has since changed
+(or to a stale page) is refused, not silently applied to the wrong question.
+
+Not here yet, as the decision says: approval gates, edge approvals from other templates, spinoffs and channels. The
+vectorise edge approval (`gates.py`) stays its own table: it is tied to a pipeline and an SVG candidate."""
+
+import datetime as dt
+import hashlib
+import json
+from typing import Literal, cast
+
+from pydantic import Field, model_validator
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+from strata_python.contracts import ApiModel
+
+from strataagent import engine
+from strataagent.models import AgentRun, ClarifyGate
+
+# Under `defaults.policy` in the design; there is no policy file here yet, so the default is the constant.
+EXPIRY_DAYS = 7
+MAX_QUESTION = 4000
+MAX_OPTIONS = 4
+MAX_ANSWER = 4000
+
+ClarifyState = Literal["open", "resolved", "expired"]
+
+
+class ClarifyOption(ApiModel):
+    id: str
+    label: str
+
+
+class ClarifyReply(ApiModel):
+    """A person's answer: one of the options, free text, or both (the text then qualifies the option)."""
+
+    bound_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    option_id: str | None = None
+    text: str | None = Field(default=None, max_length=MAX_ANSWER)
+
+    @model_validator(mode="after")
+    def _something_answered(self) -> "ClarifyReply":
+        if self.option_id is None and not (self.text or "").strip():
+            raise ValueError("Choose an option or write an answer.")
+        return self
+
+
+class ClarifyRecord(ApiModel):
+    id: int
+    run_id: int
+    kind: Literal["clarify"] = "clarify"
+    state: ClarifyState
+    question: str
+    context: str
+    options: list[ClarifyOption]
+    bound_digest: str
+    created: dt.datetime
+    expires: dt.datetime
+    answer: str | None
+    option_id: str | None
+    replied_by: str | None
+    resolved: dt.datetime | None
+
+
+def _utc(value: dt.datetime) -> dt.datetime:
+    return value.replace(tzinfo=dt.UTC) if value.tzinfo is None else value.astimezone(dt.UTC)
+
+
+def digest(question: str, context: str, options: list[ClarifyOption]) -> str:
+    """What the reply is bound to: the question, its context and the options (ids and labels), canonically encoded."""
+    body = {"question": question, "context": context, "options": [o.model_dump() for o in options]}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _options(gate: ClarifyGate) -> list[ClarifyOption]:
+    return [ClarifyOption.model_validate(o) for o in json.loads(gate.options_json)]
+
+
+def record(gate: ClarifyGate) -> ClarifyRecord:
+    return ClarifyRecord(
+        id=gate.id,
+        run_id=gate.run_id,
+        state=cast(ClarifyState, gate.state),
+        question=gate.question,
+        context=gate.context,
+        options=_options(gate),
+        bound_digest=gate.bound_digest,
+        created=_utc(gate.created),
+        expires=_utc(gate.expires),
+        answer=gate.answer,
+        option_id=gate.option_id,
+        replied_by=gate.replied_by,
+        resolved=_utc(gate.resolved) if gate.resolved is not None else None,
+    )
+
+
+def open_gate(s: Session, run_id: int, question: str, context: str, option_labels: list[str]) -> ClarifyGate:
+    """Open the run's one clarify gate. Flushes; the engine commits it together with the run's `waiting_human`."""
+    if s.scalar(select(ClarifyGate.id).where(ClarifyGate.run_id == run_id, ClarifyGate.state == "open")) is not None:
+        raise ValueError("This run already has an open question; wait for its answer.")
+    options = [ClarifyOption(id=f"o{i}", label=label) for i, label in enumerate(option_labels, 1)]
+    now = dt.datetime.now(dt.UTC)
+    gate = ClarifyGate(
+        run_id=run_id,
+        question=question,
+        context=context,
+        options_json=json.dumps([o.model_dump() for o in options]),
+        bound_digest=digest(question, context, options),
+        expires=now + dt.timedelta(days=EXPIRY_DAYS),
+        created=now,
+    )
+    s.add(gate)
+    s.flush()
+    return gate
+
+
+def list_for_run(s: Session, run_id: int) -> list[ClarifyRecord]:
+    expire(s, run_id)
+    rows = s.scalars(select(ClarifyGate).where(ClarifyGate.run_id == run_id).order_by(ClarifyGate.id.desc()))
+    return [record(gate) for gate in rows]
+
+
+def expire(s: Session, run_id: int | None = None) -> None:
+    """Close every open gate past its time and block its run (the run cannot go on without the answer)."""
+    now = dt.datetime.now(dt.UTC)
+    due = select(ClarifyGate.id).where(ClarifyGate.state == "open", ClarifyGate.expires <= now)
+    if run_id is not None:
+        due = due.where(ClarifyGate.run_id == run_id)
+    ids = list(s.scalars(due))
+    if not ids:
+        return
+    # The conditional update is the claim, so a reply racing the expiry has exactly one winner.
+    claimed = s.execute(
+        update(ClarifyGate)
+        .where(ClarifyGate.id.in_(ids), ClarifyGate.state == "open")
+        .values(state="expired", resolved=now)
+        .returning(ClarifyGate.id, ClarifyGate.run_id)
+    ).all()
+    for gate_id, gate_run_id in claimed:
+        run = s.get(AgentRun, gate_run_id)
+        if run is not None and run.status == "waiting_human":
+            engine.block_waiting_run(s, run, "clarify_expired", gate_id=gate_id)
+    s.commit()
+
+
+def _answer_text(gate: ClarifyGate, body: ClarifyReply) -> str:
+    label = None
+    if body.option_id is not None:
+        label = next((o.label for o in _options(gate) if o.id == body.option_id), None)
+        if label is None:
+            raise ValueError(f"'{body.option_id}' is not one of the options of this question.")
+    note = (body.text or "").strip()
+    answer = f"{label}. {note}" if label and note else (label or note)
+    return f'A person answered your question "{gate.question}": {answer}'
+
+
+def reply(s: Session, gate_id: int, body: ClarifyReply) -> ClarifyRecord:
+    """Answer the gate and resume its run, in one transaction. A repeat of the same answer returns the same record."""
+    gate = s.get(ClarifyGate, gate_id)
+    if gate is None:
+        raise KeyError(f"There is no question {gate_id}.")
+    answer = _answer_text(gate, body)  # refuses an option the question does not have, before the claim
+    now = dt.datetime.now(dt.UTC)
+    # The conditional update is the claim; the run resumes in the same transaction, so a crash leaves both or neither.
+    claimed = s.scalars(
+        update(ClarifyGate)
+        .where(
+            ClarifyGate.id == gate_id,
+            ClarifyGate.state == "open",
+            ClarifyGate.bound_digest == body.bound_digest,
+            ClarifyGate.expires > now,
+        )
+        .values(
+            state="resolved",
+            answer=(body.text or "").strip() or None,
+            option_id=body.option_id,
+            replied_by="owner",
+            resolved=now,
+        )
+        .returning(ClarifyGate.run_id)
+        .execution_options(synchronize_session=False)
+    ).first()
+    if claimed is None:
+        s.rollback()
+        gate = s.get_one(ClarifyGate, gate_id, populate_existing=True)
+        if (
+            gate.state == "resolved"
+            and gate.bound_digest == body.bound_digest
+            and gate.option_id == body.option_id
+            and gate.answer == ((body.text or "").strip() or None)
+        ):
+            return record(gate)
+        expire(s, gate.run_id)
+        raise ValueError("This question is no longer open for that answer.")
+    run = s.get_one(AgentRun, claimed, populate_existing=True)
+    engine.resume_from_human(s, run, answer, gate_id=gate_id)
+    s.commit()
+    return record(s.get_one(ClarifyGate, gate_id, populate_existing=True))

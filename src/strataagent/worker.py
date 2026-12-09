@@ -14,8 +14,8 @@ from typing import Any, Literal
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from strataagent import engine, gates, llm, mcp_client, settings
-from strataagent.builtins import keel_builtin_tools
+from strataagent import clarify, engine, gates, llm, mcp_client, settings
+from strataagent.builtins import keel_builtin_tools, make_ask_user_tool
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.redraw import harness as redraw_harness
 from strataagent.tools import ToolGroup, ToolOverride, make_complete_tool
@@ -91,8 +91,10 @@ def default_tools_for_run(
         group = agent_harness.tools_for_vectorise_run(run, root=artifact_root, llm_client=llm_client)
         _attach_mcp_tools(group, spec, run)
         return group
-    if spec.criteria or spec.mcp_servers:
+    if spec.criteria or spec.mcp_servers or spec.ask_user:
         group = ToolGroup([*keel_builtin_tools(), make_complete_tool(criteria=spec.criteria)])
+        if spec.ask_user:
+            group.add(make_ask_user_tool())
         _attach_mcp_tools(group, spec, run)
         return group
     return ToolGroup([])
@@ -200,6 +202,7 @@ def tick(
     resolver = _resolve_tools_for_run(tools_for_run, artifact_root, client)
 
     gates.expire(s)
+    clarify.expire(s)
     # The engine commits terminal status before workload finalization. Recover the gap after a crash.
     unfinished = list(
         s.scalars(

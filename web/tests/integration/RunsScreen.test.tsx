@@ -1,6 +1,6 @@
 import { HttpResponse, http } from 'msw'
 import { describe, expect, it } from 'vite-plus/test'
-import { runsEmpty, runsError } from '../../src/mocks/handlers'
+import { questionFixture, runsEmpty, runsError } from '../../src/mocks/handlers'
 import { openApp, screen, waitFor } from '../utils/render'
 import { mock, server } from '../utils/server'
 
@@ -125,5 +125,78 @@ describe('Runs and Run Detail', () => {
     server.use(http.get('*/api/runs/:id/pictures', () => HttpResponse.json({ detail: 'Pictures are gone.' }, { status: 503 })))
     openApp('/runs/1')
     expect(await screen.findByRole('alert')).toHaveTextContent('The server could not answer (503)')
+  })
+})
+
+describe('A run waiting for a person', () => {
+  it('shows the question, sends the answer bound to it, and shows it answered', async () => {
+    mock.runs = mock.runs.map(r => (r.id === 3 ? { ...r, status: 'waiting_human' } : r))
+    mock.questions[3] = [questionFixture(3)]
+    const { user } = openApp('/runs/3')
+
+    expect(await screen.findByText('Which colour should the sky be?')).toBeInTheDocument()
+    expect(screen.getByText('The brief says both blue and grey.')).toBeInTheDocument()
+    // The question is the one thing to do here: its button is the page's one filled button.
+    await user.click(screen.getByRole('button', { name: 'Send answer' }))
+    expect(await screen.findByText('Choose an option or write an answer.')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('radio', { name: 'Grey' }))
+    await user.type(screen.getByRole('textbox', { name: 'Add a note (optional)' }), 'Slightly darker')
+    await user.click(screen.getByRole('button', { name: 'Send answer' }))
+
+    expect(await screen.findByText('Answered')).toBeInTheDocument()
+    expect(screen.getByText('Grey. Slightly darker')).toBeInTheDocument()
+    expect(screen.queryByRole('form', { name: "Answer the run's question" })).not.toBeInTheDocument()
+    expect(mock.runs.find(r => r.id === 3)?.status).toBe('queued')
+  })
+
+  it('says why a stale answer was refused and keeps the question', async () => {
+    mock.runs = mock.runs.map(r => (r.id === 3 ? { ...r, status: 'waiting_human' } : r))
+    mock.questions[3] = [{ ...questionFixture(3), bound_digest: 'c'.repeat(64) }]
+    server.use(
+      http.post('*/api/questions/:id/replies', () =>
+        HttpResponse.json({ detail: 'This question is no longer open for that answer.' }, { status: 400 }),
+      ),
+    )
+    const { user } = openApp('/runs/3')
+    await user.type(await screen.findByRole('textbox', { name: 'Add a note (optional)' }), 'Blue please')
+    await user.click(screen.getByRole('button', { name: 'Send answer' }))
+    expect(await screen.findByText(/This question is no longer open for that answer/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+  })
+
+  it('shows an expired question without a form, and no section for a run that asked nothing', async () => {
+    mock.questions[3] = [questionFixture(3, 'expired')]
+    const { unmount } = openApp('/runs/3')
+    expect(await screen.findByText('Expired')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Send answer' })).not.toBeInTheDocument()
+    unmount()
+
+    mock.questions = {}
+    openApp('/runs/2')
+    await screen.findByRole('heading', { level: 1, name: 'Run #2' })
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Questions' })).not.toBeInTheDocument())
+  })
+
+  it('takes a free-text answer to a question with no options, and an option alone', async () => {
+    mock.runs = mock.runs.map(r => (r.id === 3 ? { ...r, status: 'waiting_human' } : r))
+    mock.questions[3] = [{ ...questionFixture(3), options: [] }]
+    const { user } = openApp('/runs/3')
+    await user.click(await screen.findByRole('button', { name: 'Send answer' }))
+    expect(await screen.findByText('Choose an option or write an answer.')).toBeInTheDocument()
+    await user.type(screen.getByRole('textbox', { name: 'Your answer' }), 'A pale grey')
+    await user.click(screen.getByRole('button', { name: 'Send answer' }))
+    expect(await screen.findByText('Answered')).toBeInTheDocument()
+    expect(screen.getByText('A pale grey')).toBeInTheDocument()
+  })
+
+  it('sends an option with no note', async () => {
+    mock.runs = mock.runs.map(r => (r.id === 3 ? { ...r, status: 'waiting_human' } : r))
+    mock.questions[3] = [questionFixture(3)]
+    const { user } = openApp('/runs/3')
+    await user.click(await screen.findByRole('radio', { name: 'Blue' }))
+    await user.click(screen.getByRole('button', { name: 'Send answer' }))
+    expect(await screen.findByText('Answered')).toBeInTheDocument()
+    expect(screen.getByText('Blue')).toBeInTheDocument()
   })
 })

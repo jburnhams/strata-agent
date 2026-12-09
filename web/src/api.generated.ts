@@ -207,6 +207,23 @@ export interface paths {
         patch: operations["patch_problem_api_problems__problem_id__patch"];
         trace?: never;
     };
+    "/api/questions/{gate_id}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Question Reply */
+        post: operations["post_question_reply_api_questions__gate_id__replies_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs": {
         parameters: {
             query?: never;
@@ -303,6 +320,23 @@ export interface paths {
         };
         /** Get Run Pictures */
         get: operations["get_run_pictures_api_runs__run_id__pictures_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run Questions */
+        get: operations["get_run_questions_api_runs__run_id__questions_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -817,6 +851,69 @@ export interface components {
             /** Novel Tp Count */
             novel_tp_count: number;
         };
+        /** ClarifyOption */
+        ClarifyOption: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+        };
+        /** ClarifyRecord */
+        ClarifyRecord: {
+            /** Answer */
+            answer: string | null;
+            /** Bound Digest */
+            bound_digest: string;
+            /** Context */
+            context: string;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /**
+             * Expires
+             * Format: date-time
+             */
+            expires: string;
+            /** Id */
+            id: number;
+            /**
+             * Kind
+             * @default clarify
+             * @constant
+             */
+            kind: "clarify";
+            /** Option Id */
+            option_id: string | null;
+            /** Options */
+            options: components["schemas"]["ClarifyOption"][];
+            /** Question */
+            question: string;
+            /** Replied By */
+            replied_by: string | null;
+            /** Resolved */
+            resolved: string | null;
+            /** Run Id */
+            run_id: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "open" | "resolved" | "expired";
+        };
+        /**
+         * ClarifyReply
+         * @description A person's answer: one of the options, free text, or both (the text then qualifies the option).
+         */
+        ClarifyReply: {
+            /** Bound Digest */
+            bound_digest: string;
+            /** Option Id */
+            option_id?: string | null;
+            /** Text */
+            text?: string | null;
+        };
         /**
          * EventRecord
          * @description One recorded `RunEvent`.
@@ -1069,6 +1166,8 @@ export interface components {
          * @description Request body for queueing a new run (from a saved template or ad-hoc).
          */
         RunCreateIn: {
+            /** Ask User */
+            ask_user?: boolean | null;
             /** Criteria */
             criteria?: string[] | null;
             /** Initial User Message */
@@ -1937,6 +2036,41 @@ export interface operations {
             };
         };
     };
+    post_question_reply_api_questions__gate_id__replies_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                gate_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClarifyReply"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClarifyRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_runs_api_runs_get: {
         parameters: {
             query?: never;
@@ -2164,6 +2298,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunPicture"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_questions_api_runs__run_id__questions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClarifyRecord"][];
                 };
             };
             /** @description Validation Error */
