@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**Review prompt v2: wider scope, fewer turns (branch `claude/review-prompt-v2`)**
+Jonathan: improve the review agent on ReviewBench (score, turns, request size, cache). Measured with the composite score in jburnhams/reviewbench-results `agent-eval/`.
+- `src/strataagent/review/envelope.py`: the system prompt asks for missing declarations, reliability gaps, false docs, maintainability and test gaps (`minor` when small), a pass over each changed file, and batched reads aiming for about 12 turns.
+- `src/strataagent/review/bench.py`: the exported usage also carries `turns` and `cache_write_tokens`.
+- `docs/review.md`: the measured effect. Held-out test set, Ember judge: score 0.332 to 0.403, recall 24.5 % to 30.9 %, turns 18.1 to 11.2, cost per PR $0.026 to $0.018.
+
 **Review poll reviews several heads at once**
 Jonathan: Muse Ember is free, use it to the maximum, run PRs in parallel across the platform. A pass reviewed its heads one after another although a review is mostly waiting for the model. Branch `claude/review-parallel`.
 - `src/strataagent/review/dispatcher.py`: `poll(workers=, session_factory=)` picks the heads first (one at a time, so none is taken twice) and reviews them on a thread pool, each on its own session; one worker is the old behaviour.

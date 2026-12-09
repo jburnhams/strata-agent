@@ -77,6 +77,19 @@ One review per head, event `COMMENT` (never approves or blocks), bound to the he
 
 **Keeping scores.** `strata-agent review bench-import <run folder> --golden <ReviewBench>/golden` stores a judged run (`findings/` and `scoring/`) in the app's database (`bench_runs`, `bench_prs`), and the web app's **Benchmark** page lists the runs and shows, per PR, each finding with the judge's verdict and which known issues were found or missed. Scores are copied from ReviewBench's `results.json` (the macro average over PRs is the headline), never recomputed. The same `--name` replaces an earlier import. `review bench` writes its model, tokens and cost into the findings file; ReviewBench does not record what judging cost, so pass `--judge-cost`. Runs are only comparable when they share a judge model and the PR-set and golden hashes the page shows.
 
+### Prompt v2 (2026-12-09)
+
+The reviewer's instructions now also ask for missing declarations (a dependency, import or registration the new code needs), reliability gaps, false docs and comments, maintainability the change introduces and test gaps, as `minor` where small, and for a pass over every changed file; they also tell the model to batch independent reads into one turn and aim for about 12 turns (each turn re-sends the whole history). Measured with Muse Ember 1.1 as reviewer and judge (judge code unmodified), composite score (F1 x (0.75 + 0.25 E), see the results repo's `agent-eval/README.md`):
+
+| Set | Prompt | Precision / recall | Turns | Cost per PR (list price) | Score |
+|---|---|---|---|---|---|
+| dev, 24 PRs | before | 93.7 % / 26.2 % | 18.7 | $0.027 | 0.351 |
+| dev, 24 PRs | v2 | 94.6 % / 33.8 % | 13.6 | $0.022 | 0.430 |
+| test, 19 reviewed of 25 | before | 91.2 % / 24.5 % | 18.1 | $0.026 | 0.332 |
+| test, 19 reviewed of 25 | v2 | 90.6 % / 30.9 % | 11.2 | $0.018 | 0.403 |
+
+Trade-off to know: the benchmark's known issues are mostly `low` severity (about three quarters of the golden findings), so a prompt that finds small real defects scores higher; posted reviews get more `minor` comments. The post stage's holds (low confidence, ten comments) still apply.
+
 ## Back-test
 
 The design's recipe ([`spec/eval.md`](https://github.com/jburnhams/agent-design/blob/main/spec/eval.md) Suite 3) is a golden set from the organisation's own merged PRs: what human and bot reviewers flagged, plus lines the author changed afterwards. `strata-agent review run <merged PR> --dry-run --force` reviews a closed PR at its recorded head (`--dry-run` is what permits a closed PR, so history is never posted to), so a historic PR is a run; scoring is below once it exists.

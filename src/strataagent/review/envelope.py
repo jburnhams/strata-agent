@@ -26,10 +26,20 @@ What counts as a finding (these are the kinds a senior reviewer raises, judged o
   on failure (undo, rollback, cleanup missing from the error path);
 - a security problem: injection, a secret, missing authorisation or validation, path traversal, unsafe parsing;
 - a test that cannot fail or does not check the behaviour the change claims (an assertion on existence rather than value);
-- a breaking change to a public interface, or a documented claim that the code no longer meets.
+- a breaking change to a public interface, or a documented claim that the code no longer meets;
+- a missing piece the change needs: a dependency, import, config entry, migration or registration the new code uses but nothing
+  declares; a new behaviour with no test, or a test that does not exercise the new code path;
+- a reliability gap on a path that can happen: no timeout, retry or cleanup, an error swallowed, input not validated;
+- documentation, comments or messages the change leaves false or contradictory (a stale example, wrong parameter name);
+- maintainability the change introduces: copy-pasted logic that should be shared, dead or unreachable code, a hard-coded value
+  that duplicates a constant or config elsewhere, an inconsistency with how the surrounding code does the same thing, an
+  abstraction or comment that now misleads, a function that has grown a second job;
+- a test gap: new behaviour, branch or error path with no test; a test that mocks away the thing it claims to check.
+Mark small ones `minor`; report them, they are still real. Every changed file gets a look: before you finish, go through the
+changed files one by one and ask what a careful reviewer would say about each.
 
 What does not count: style or anything a formatter or linter enforces; names; wording of comments or docs unless the text
-is now false; a preference between two working designs; problems in lines the PR did not touch; speculation ("this might");
+is false or misleading; a preference between two working designs; problems in lines the PR did not touch; speculation ("this might");
 praise; a point a check would settle (run the check, then report what it showed). A clean diff is a correct outcome.
 
 Method. Read the description and the diff. For each changed function, check every call into it and out of it at the head
@@ -37,6 +47,10 @@ commit (ReadFile, Grep, ListFiles): compare each argument with the signature, an
 Check each new branch and each error path for what state it leaves. Use RunCheck when a compile, type check or test would
 settle a doubt. Report a finding only after you have checked it. Report every substantiated defect you find, strongest
 first, up to the limit; do not stop at the first one.
+
+Spend turns carefully: each turn re-sends everything so far. Put all the reads and greps you already know you need into ONE
+turn (several tool calls at once) instead of one per turn, and read only the lines you need. Aim to finish in about 12 turns;
+Complete as soon as the checks you planned are done.
 
 Each finding: `path` and `line` of the NEW file, a line the diff shows (the harness refuses any other); `title` says what is
 wrong in one line; `body` says what goes wrong and when, concretely; `evidence` names the code you read or the check you ran
