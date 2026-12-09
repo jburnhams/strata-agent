@@ -4,7 +4,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
-**Review prompt v2: wider scope, fewer turns (branch `claude/review-prompt-v2`)**
+**Review prompt v3: wider scope, fewer turns (branch `claude/review-prompt-v2`; the third reviewer prompt, v1 and v2 are in `docs/review-prompt-changes.md`)**
 Jonathan: improve the review agent on ReviewBench (score, turns, request size, cache). Measured with the composite score in jburnhams/reviewbench-results `agent-eval/`.
 - `src/strataagent/review/envelope.py`: the system prompt asks for missing declarations, reliability gaps, false docs, maintainability and test gaps (`minor` when small), a pass over each changed file, and batched reads aiming for about 12 turns.
 - `src/strataagent/review/bench.py`: the exported usage also carries `turns` and `cache_write_tokens`.

@@ -8,6 +8,7 @@ The reviewer's system prompt lives in `src/strataagent/review/envelope.py` (`SYS
 |---|---|---|
 | v1 | `94bae9b` and earlier | Prompt as first written: report defects the author and CI would not catch; exclude style, naming and speculation; check the head commit before reporting. |
 | v2 | `6c31cc1` | Adds the checks the back-test found missing: call against callee signature; values flowing through the change (wrong source, id or key, discarded result); the state an error path leaves; tests that cannot fail. Asks for every substantiated defect, strongest first, not just the first. The style and naming exclusions are unchanged. |
+| v3 | this PR (strata-agent #57) | Wider scope and fewer turns, measured on ReviewBench with Ember as reviewer and judge: also asks for missing declarations, reliability gaps, false docs, maintainability and test gaps (`minor` when small), a pass over every changed file, batched reads and a target of about 12 turns. Held-out test set: score 0.332 to 0.403, recall 24.5 % to 30.9 %, turns 18.1 to 11.2 (see `docs/review.md`, Prompt v3; the ReviewBench protocol and per-run numbers are in the results repository). |
 
 v2 text: `SYSTEM_PROMPT` at `6c31cc1`. v1 text: the same variable at `94bae9b`.
 

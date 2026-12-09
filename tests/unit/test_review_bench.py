@@ -96,6 +96,9 @@ def test_two_findings_on_one_line_are_kept_apart_when_one_is_held(
     assert out["model"] == "test-model"
     assert out["usage"]["total_tokens"] == out["usage"]["prompt_tokens"] + out["usage"]["completion_tokens"]
     assert out["usage"]["cost_usd"] >= 0
+    # The efficiency half of the composite score reads these (agent-eval in the results repository).
+    assert out["usage"]["turns"] >= 2
+    assert out["usage"]["cache_write_tokens"] >= 0
 
 
 def test_the_command_writes_the_findings_file(
