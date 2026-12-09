@@ -1,0 +1,58 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { ThemeProvider } from "strata-react";
+import { afterEach, describe, expect, it } from "vitest";
+import { App } from "../src/App";
+
+afterEach(() => {
+  cleanup();
+});
+
+function renderAt(path: string) {
+  return render(
+    <ThemeProvider>
+      <MemoryRouter initialEntries={[path]}>
+        <App />
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+}
+
+describe("strata-agent documentation site", () => {
+  it("renders the overview page with snapshot metrics and findings", () => {
+    renderAt("/");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/local-first agent platform/i);
+    expect(screen.getByText(/15 \/ 23/)).toBeInTheDocument();
+    expect(screen.getByText(/Three recorded evaluation findings/i)).toBeInTheDocument();
+    expect(screen.getByText(/Agentic-coded repository/i)).toBeInTheDocument();
+  });
+
+  it("renders the architecture page with feature status table", () => {
+    renderAt("/architecture");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Architecture and design boundaries/i);
+    expect(screen.getByText("FEAT-RUN-ENGINE")).toBeInTheDocument();
+    expect(screen.getByText("FEAT-DELEGATION-OBO")).toBeInTheDocument();
+  });
+
+  it("renders the code review page with pipeline and tools table", () => {
+    renderAt("/review");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/GitHub pull-request code review/i);
+    expect(screen.getByText("ReadFile")).toBeInTheDocument();
+    expect(screen.getByText("RunCheck")).toBeInTheDocument();
+    expect(screen.getByText(/No Bash \/ shell tool/i)).toBeInTheDocument();
+  });
+
+  it("renders the evals page with review back-test and harness trials", () => {
+    renderAt("/evals");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Evaluations, back-tests, and negative results/i);
+    expect(screen.getByText(/88% \(28\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Retrospect tool prompt A\/B/i)).toBeInTheDocument();
+  });
+
+  it("renders the process page explaining agentic coding and shared stack", () => {
+    renderAt("/process");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/How strata-agent is built/i);
+    expect(screen.getByText(/strata-agent is agentic-coded/i)).toBeInTheDocument();
+    expect(screen.getAllByText("strata-voice").length).toBeGreaterThanOrEqual(2);
+  });
+});

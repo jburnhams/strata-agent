@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**Update README for PR code review and add GitHub Pages documentation site**
+Asked by Jonathan: document the new code review agent functionality in the README, and add a static GitHub Pages documentation site built on `strata-react` (similar to `strata-stills/site`) using `strata-voice` to generate neutral, fact-grounded prose explaining the Keel Core design, evals-led workflow, and agentic-coded process. Branch `docs/readme-and-pages`.
+- `README.md`: added dedicated GitHub PR code review section (3-stage pipeline, no-shell tool boundaries, completion gate, outbound checks, live PR status, CLI commands, ReviewBench/evals), agentic-coding note, GitHub Pages link, and updated docs/tests lists.
+- `site/` (**new**): static React + Vite + Tailwind + `strata-react` documentation site (`Overview`, `Architecture`, `Code Review`, `Evals`, `Process`) with prose generated via `strata-voice writing compose create` from verified fact lists, interactive `PipelineDiagram` stages, feature status filter, review/eval tables, and Vitest + Testing Library route tests (`site/tests/site.test.tsx`).
+- `.github/workflows/pages.yml` (**new**): GitHub Pages build, test, and deploy workflow (`VITE_BASE=/strata-agent/`).
+- `.gitignore`: ignore `site/node_modules/`.
+
 **Review poll reviews several heads at once**
 Jonathan: Muse Ember is free, use it to the maximum, run PRs in parallel across the platform. A pass reviewed its heads one after another although a review is mostly waiting for the model. Branch `claude/review-parallel`.
 - `src/strataagent/review/dispatcher.py`: `poll(workers=, session_factory=)` picks the heads first (one at a time, so none is taken twice) and reviews them on a thread pool, each on its own session; one worker is the old behaviour.
