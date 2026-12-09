@@ -33,6 +33,7 @@ describe('Settings', () => {
       review_post: 'false',
       review_settle: '120',
       review_diff_format: 'numbered',
+      review_since: '',
     })
   })
 

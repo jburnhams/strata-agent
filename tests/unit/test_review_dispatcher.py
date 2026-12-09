@@ -327,9 +327,25 @@ def test_poll_leaves_heads_committed_before_since_alone_and_records_them(
     http_server.route(
         "GET", f"/repos/{REPO}/commits/{remote.head}", {"commit": {"committer": {"date": "2026-12-01T00:00:00Z"}}}
     )
+    http_server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote, 7, updated_at="2026-12-10T00:00:00Z"))
     rt = runtime(http_server, remote, tmp_path)
     rows = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm([]), since=since)
-    assert rows == []
+    assert [(r.number, r.status) for r in rows] == [(7, "skipped")]
     kept = db_session.scalars(select(PrReview)).all()
     assert [(r.number, r.status) for r in kept] == [(7, "skipped")]  # #8 was not even looked up
     assert "before the review start" in kept[0].detail
+
+
+def test_a_rename_of_source_into_documentation_is_still_reviewed(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    http_server.route(
+        "GET",
+        f"/repos/{REPO}/pulls/7/files",
+        [{"filename": "docs/notes.md", "previous_filename": "src/app.py", "status": "renamed"}],
+    )
+    rt = runtime(http_server, remote, tmp_path)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])))
+    assert row is not None
+    assert row.status != "skipped"

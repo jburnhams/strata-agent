@@ -200,6 +200,7 @@ def review_pr(
     allow_closed: bool = False,
     at_sha: str = "",
     settle: float = 0,
+    since: datetime.datetime | None = None,
 ) -> PrReview | None:
     """Review the PR's current head once, or the commit `at_sha` names (a head the PR had earlier: the back-test reviews the code
     its reviewers saw, not the fixed code now at the head; the diff is still merge-base..that commit, and nothing is ever posted). Returns its row (new, or the existing one when the head was already taken).
@@ -222,11 +223,16 @@ def review_pr(
         existing.detail = f"replaced; head {existing.head_sha}"  # the key below is renamed to free the unique slot
         existing.head_sha = f"{existing.head_sha[:30]}~{existing.id:09d}"[:40]
         s.commit()
+    if since is not None and not pinned and _before(rt.gh.commit_date(repo, head), since):
+        # Checked on the head fetched here, not the one the poll listed: a force-push in between must not slip an old head through.
+        return _claim(s, pr, "skipped", f"head committed before the review start ({since.isoformat()})") or find(
+            s, repo, number, head
+        )
     why = skip_reason(pr, review_bots=review_bots, allow_closed=allow_closed, pinned=pinned)
     if why is not None:
         return _claim(s, pr, "skipped", why, at_sha) or find(s, repo, number, head)
     if not pinned and not allow_closed:
-        why = files_reason([f.path for f in rt.gh.files(repo, number)])
+        why = files_reason([p for f in rt.gh.files(repo, number) for p in (f.path, f.previous_path or f.path)])
         if why is not None:
             return _claim(s, pr, "skipped", why) or find(s, repo, number, head)
     row = _claim(s, pr, "running", "", at_sha)
@@ -344,9 +350,6 @@ def poll(
             existing = find(s, repo, pr.number, pr.head_sha)
             if existing is not None and not _interrupted(existing):
                 continue
-            if since is not None and existing is None and _before(rt.gh.commit_date(repo, pr.head_sha), since):
-                _claim(s, pr, "skipped", f"head committed before the review start ({since.isoformat()})")
-                continue  # a comment or a label bumped the PR, not a push: the head is the backlog the start time leaves alone
             row = review_pr(
                 s,
                 rt,
@@ -356,6 +359,7 @@ def poll(
                 review_bots=review_bots,
                 force=existing is not None,
                 settle=settle,
+                since=since,  # a comment or a label that only bumped `updated_at` is not a new head: the check is on the head's commit date
             )
             if row is not None:
                 done.append(row)
