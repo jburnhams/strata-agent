@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { mock, questionFixture, runsEmpty, runsError, runsSlow } from '../src/mocks/handlers'
+import { approvalFixture, mock, questionFixture, runsEmpty, runsError, runsSlow } from '../src/mocks/handlers'
 import { AppAt } from './app-at'
 
 const meta = {
@@ -28,5 +28,12 @@ export const QuestionAnswered: Story = {
   render: () => <AppAt route="/runs/3" />,
   beforeEach: () => {
     mock.questions[3] = [questionFixture(3, 'resolved')]
+  },
+}
+export const WaitingForApproval: Story = {
+  render: () => <AppAt route="/runs/3" />,
+  beforeEach: () => {
+    mock.runs = mock.runs.map(r => (r.id === 3 ? { ...r, status: 'waiting_human' } : r))
+    mock.questions[3] = [approvalFixture(3)]
   },
 }

@@ -185,7 +185,7 @@ def test_ask_user_must_be_the_only_call_in_its_turn(db_session: Session, tmp_pat
         ({"question": "Q?", "options": ["a", "b", "c", "d", "e"]}, "2 to 4"),
         ({"question": "Q?", "options": ["a", " "]}, "2 to 4"),
         ({"question": "Q?", "options": ["a", "b" * (clarify.MAX_OPTION + 1)]}, "at most 200 characters"),
-        ({"question": "Q?", "kind": "approve"}, "only kind 'clarify'"),
+        ({"question": "Q?", "kind": "grant"}, "kind must be"),
         ({"question": "x" * (clarify.MAX_QUESTION + 1)}, "at most"),
     ],
 )

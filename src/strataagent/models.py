@@ -273,6 +273,13 @@ class ClarifyGate(Base):
     option_id: Mapped[str | None] = mapped_column(String(32), default=None)
     replied_by: Mapped[str | None] = mapped_column(String(32), default=None)
     resolved: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # `clarify` or `approve_action` (agent-design `gate.schema.json` kinds). An approve_action gate names the action
+    # in `action_json`; approving it starts `execute_run_id`, a fresh run that never sees the asking run's transcript.
+    kind: Mapped[str] = mapped_column(String(16), default="clarify", server_default="clarify")
+    action_json: Mapped[str | None] = mapped_column(Text, default=None)
+    execute_run_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("runs.id", ondelete="SET NULL"), default=None
+    )
 
 
 class PrReview(Base):

@@ -851,6 +851,20 @@ export interface components {
             /** Novel Tp Count */
             novel_tp_count: number;
         };
+        /**
+         * ClarifyAction
+         * @description The one action an `approve_action` gate asks about: what, on which target, by which steps.
+         */
+        ClarifyAction: {
+            /** Operation */
+            operation: string;
+            /** Staged Paths */
+            staged_paths: string[];
+            /** Steps */
+            steps: string;
+            /** Target */
+            target: string;
+        };
         /** ClarifyOption */
         ClarifyOption: {
             /** Id */
@@ -860,6 +874,7 @@ export interface components {
         };
         /** ClarifyRecord */
         ClarifyRecord: {
+            action: components["schemas"]["ClarifyAction"] | null;
             /** Answer */
             answer: string | null;
             /** Bound Digest */
@@ -871,6 +886,8 @@ export interface components {
              * Format: date-time
              */
             created: string;
+            /** Execute Run Id */
+            execute_run_id: number | null;
             /**
              * Expires
              * Format: date-time
@@ -881,9 +898,9 @@ export interface components {
             /**
              * Kind
              * @default clarify
-             * @constant
+             * @enum {string}
              */
-            kind: "clarify";
+            kind: "clarify" | "approve_action";
             /** Option Id */
             option_id: string | null;
             /** Options */

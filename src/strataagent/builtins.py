@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from PIL import Image, ImageOps
+from pydantic import ValidationError
 
 from strataagent import artifacts, clarify, llm
 from strataagent.models import AgentRun, LearningCandidate, ProblemReport
@@ -844,15 +845,28 @@ def make_ask_user_tool() -> ToolSpec:
 
     The run parks as `waiting_human` with no model call until a person answers on the run page, then continues with the
     answer as its next message. Granted per run (`RunSpec.ask_user`), never in the default bundle: a run nobody watches
-    would wait out the gate's expiry. Approve questions wait for a later slice."""
+    would wait out the gate's expiry. `kind: "approve"` asks a yes or no about one named action: a yes starts a fresh
+    run that takes the action without this run's transcript (second gate slice, `formats.md` §5)."""
 
     def _handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         question = str(args.get("question") or "").strip()
         context = str(args.get("context") or "").strip()
         raw_options = args.get("options")
         options = [str(o).strip() for o in cast(list[Any], raw_options)] if isinstance(raw_options, list) else []
-        if args.get("kind") not in (None, "clarify"):
-            return ToolResult(text="Error: only kind 'clarify' questions can be asked here.", is_error=True)
+        kind = args.get("kind")
+        if kind not in (None, "clarify", "approve"):
+            return ToolResult(text="Error: kind must be 'clarify' or 'approve'.", is_error=True)
+        action: clarify.ClarifyAction | None = None
+        if kind == "approve":
+            try:
+                action = clarify.ClarifyAction.model_validate(args.get("action") or {})
+            except ValidationError as e:
+                first = e.errors()[0]
+                where = ".".join(str(p) for p in first["loc"]) or "action"
+                return ToolResult(
+                    text=f"Error: an approve question needs a valid action ({where}: {first['msg']}).", is_error=True
+                )
+            options = []
         if not question:
             return ToolResult(text="Error: question must be non-empty.", is_error=True)
         if len(question) > clarify.MAX_QUESTION or len(context) > clarify.MAX_QUESTION:
@@ -872,7 +886,7 @@ def make_ask_user_tool() -> ToolSpec:
                 is_error=True,
             )
         try:
-            gate = clarify.open_gate(ctx.session, ctx.run_id, question, context, options)
+            gate = clarify.open_gate(ctx.session, ctx.run_id, question, context, options, action=action)
         except ValueError as e:
             return ToolResult(text=f"Error: {e}", is_error=True)
         return ToolResult(
@@ -891,7 +905,9 @@ def make_ask_user_tool() -> ToolSpec:
             "answer, or a precondition that turns out to be false. Do not use it for anything you could reasonably decide "
             "yourself; note judgment calls in your final report instead. Finish every part that does not depend on the "
             "answer first, then ask once: several open questions go in `question` as a numbered list. It must be the only "
-            "call in its turn."
+            "call in its turn. To get a yes or no for one action you must not take on your own (a push, a deletion, a "
+            "payment), set kind to `approve` and name the action; a yes ends this run and a new run takes exactly that "
+            "action, so put every step it needs in `action.steps`."
         ),
         parameters={
             "type": "object",
@@ -905,6 +921,19 @@ def make_ask_user_tool() -> ToolSpec:
                     "type": "array",
                     "items": {"type": "string"},
                     "description": "Optional: 2 to 4 concrete choices, if the question reduces to one. Omit for an open question.",
+                },
+                "kind": {"type": "string", "enum": ["clarify", "approve"], "description": "Default clarify."},
+                "action": {
+                    "type": "object",
+                    "description": "kind approve only: the one action to approve. The target must be named.",
+                    "properties": {
+                        "operation": {"type": "string"},
+                        "target": {"type": "string"},
+                        "steps": {"type": "string", "description": "Everything the acting run must do, in order."},
+                        "staged_paths": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["operation", "target", "steps"],
+                    "additionalProperties": False,
                 },
             },
             "required": ["question"],

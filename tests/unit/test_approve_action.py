@@ -1,0 +1,189 @@
+"""Approve-action gates (second gate slice): a yes starts a fresh run with no transcript; anything else resumes."""
+
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from strataagent import clarify, engine, worker
+from strataagent.models import AgentRun, ClarifyGate, PipelineRun
+from tests.unit.test_clarify import ScriptedLlm, call, tools
+
+ACTION = {
+    "operation": "push",
+    "target": "origin/main",
+    "steps": "git push origin HEAD:main",
+    "staged_paths": ["notes.md"],
+}
+
+
+def ask_approval(db_session: Session, tmp_path: Path) -> tuple[AgentRun, ScriptedLlm]:
+    fake = ScriptedLlm([call("AskUser", "a1", kind="approve", question="Push the fix?", action=ACTION)])
+    run = engine.create_run(
+        db_session, engine.RunSpec(initial_user_message="Fix the typo", ask_user=True, system_prompt="be careful")
+    )
+    out = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools(), artifact_root=tmp_path)
+    return out, fake
+
+
+def approve(db_session: Session, gate_id: int, **extra: object) -> clarify.ClarifyRecord:
+    gate = db_session.get_one(ClarifyGate, gate_id)
+    return clarify.reply(
+        db_session,
+        gate_id,
+        clarify.ClarifyReply(bound_digest=gate.bound_digest, **{"option_id": "approve", **extra}),  # pyright: ignore[reportArgumentType]
+    )
+
+
+def test_an_approval_parks_the_run_with_fixed_options_and_the_action(db_session: Session, tmp_path: Path):
+    run, _ = ask_approval(db_session, tmp_path)
+    assert run.status == "waiting_human"
+    [gate] = clarify.list_for_run(db_session, run.id)
+    assert gate.kind == "approve_action"
+    assert [(o.id, o.label) for o in gate.options] == [("approve", "Approve"), ("decline", "Decline")]
+    assert gate.action is not None
+    assert (gate.action.target, gate.action.staged_paths) == ("origin/main", ["notes.md"])
+
+
+def test_the_digest_covers_the_action(db_session: Session, tmp_path: Path):
+    run, _ = ask_approval(db_session, tmp_path)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    assert gate.action is not None
+    options = gate.options
+    other = gate.action.model_copy(update={"target": "origin/other"})
+    assert clarify.digest(gate.question, gate.context, options, other) != gate.bound_digest
+    assert clarify.digest(gate.question, gate.context, options, gate.action) == gate.bound_digest
+    # A clarify digest has no action key, so it is what it was before approvals existed.
+    assert clarify.digest("q", "", [], None) == clarify.digest("q", "", [])
+
+
+def test_a_yes_starts_a_fresh_run_without_the_transcript_and_ends_the_asking_run(db_session: Session, tmp_path: Path):
+    run, fake = ask_approval(db_session, tmp_path)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    done = approve(db_session, gate.id)
+    assert done.state == "resolved"
+    assert done.execute_run_id is not None
+
+    asking = db_session.get_one(AgentRun, run.id, populate_existing=True)
+    assert (asking.status, asking.outcome_json is not None) == ("done", True)
+    execute = db_session.get_one(AgentRun, done.execute_run_id)
+    assert (execute.status, execute.parent_run_id) == ("queued", run.id)
+
+    fake.responses.append(call("Complete", "c1", status="done", summary="pushed"))
+    finished = engine.drive_run(db_session, execute.id, llm_client=fake, tools=tools(), artifact_root=tmp_path)
+    assert finished.status == "done"
+    sent = fake.requests[-1].messages
+    assert [m["role"] for m in sent] == ["user"]  # no transcript of the asking run
+    body = sent[0]["content"]
+    assert "Fix the typo" in body
+    assert "<target>origin/main</target>" in body
+    assert "<path>notes.md</path>" in body
+    assert "Push the fix?" not in body
+    # The acting run cannot ask for another yes, but keeps the built-ins it needs to act and finish.
+    execute_spec = engine.RunSpec.model_validate_json(execute.spec_json)
+    assert (execute_spec.ask_user, execute_spec.keel_tools) == (False, True)
+    names = {t["function"]["name"] for t in worker.default_tools_for_run(execute).advertised_schemas()}
+    assert {"Complete", "Read"} <= names
+    assert "AskUser" not in names
+    events = [e for e in engine.list_events(db_session, run.id) if e.kind == "gate_resolved"]
+    assert events[-1].payload["execute_run_id"] == execute.id
+
+
+def test_a_decline_a_note_or_a_conditional_yes_resumes_the_asking_run(db_session: Session, tmp_path: Path):
+    for extra in ({"option_id": "decline"}, {"text": "yes, but on a branch"}):
+        run, _ = ask_approval(db_session, tmp_path)
+        [gate] = clarify.list_for_run(db_session, run.id)
+        done = approve(db_session, gate.id, **extra)
+        assert done.execute_run_id is None
+        resumed = db_session.get_one(AgentRun, run.id, populate_existing=True)
+        assert resumed.status == "queued"
+    assert db_session.scalars(select(AgentRun).where(AgentRun.parent_run_id.is_not(None))).first() is None
+
+
+def test_a_repeat_of_the_approval_returns_the_same_run(db_session: Session, tmp_path: Path):
+    run, _ = ask_approval(db_session, tmp_path)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    first = approve(db_session, gate.id)
+    again = approve(db_session, gate.id)
+    assert again.execute_run_id == first.execute_run_id
+    assert len(list(db_session.scalars(select(AgentRun).where(AgentRun.parent_run_id == run.id)))) == 1
+
+
+def test_an_approval_of_a_changed_action_is_refused(db_session: Session, tmp_path: Path):
+    run, _ = ask_approval(db_session, tmp_path)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    assert gate.action is not None
+    changed = clarify.digest(
+        gate.question, gate.context, gate.options, gate.action.model_copy(update={"target": "prod"})
+    )
+    with pytest.raises(ValueError, match="no longer open"):
+        clarify.reply(db_session, gate.id, clarify.ClarifyReply(bound_digest=changed, option_id="approve"))
+    assert db_session.get_one(AgentRun, run.id, populate_existing=True).status == "waiting_human"
+
+
+@pytest.mark.parametrize(
+    ("action", "message"),
+    [
+        ({"operation": "push", "target": "", "steps": "go"}, "target"),
+        ({"operation": "push", "target": "   ", "steps": "go"}, "target"),
+        ({"operation": "push", "target": "main"}, "steps"),
+        (None, "action"),
+    ],
+)
+def test_an_approval_must_name_its_target(
+    db_session: Session, tmp_path: Path, action: dict[str, object] | None, message: str
+):
+    fake = ScriptedLlm(
+        [
+            call("AskUser", "a1", kind="approve", question="Ok?", **({"action": action} if action else {})),
+            call("Complete", "c1", status="done", summary="no"),
+        ]
+    )
+    run = engine.create_run(db_session, engine.RunSpec(initial_user_message="go", ask_user=True))
+    out = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools(), artifact_root=tmp_path)
+    assert out.status == "done"
+    assert db_session.scalars(select(ClarifyGate)).first() is None
+    result = next(e for e in engine.list_events(db_session, run.id) if e.kind == "tool_result")
+    assert message in result.payload["text"]
+
+
+def test_an_unknown_kind_is_an_error(db_session: Session, tmp_path: Path):
+    fake = ScriptedLlm(
+        [call("AskUser", "a1", kind="grant", question="x"), call("Complete", "c1", status="done", summary="n")]
+    )
+    run = engine.create_run(db_session, engine.RunSpec(initial_user_message="go", ask_user=True))
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=tools(), artifact_root=tmp_path)
+    result = next(e for e in engine.list_events(db_session, run.id) if e.kind == "tool_result")
+    assert "kind must be" in result.payload["text"]
+
+
+def test_a_pipeline_stage_cannot_ask_for_approval_yet(db_session: Session, tmp_path: Path):
+    import datetime as dt
+
+    now = dt.datetime.now(dt.UTC)
+    pipeline = PipelineRun(
+        pipeline_name="p",
+        status="running",
+        current_stage=0,
+        input_json="{}",
+        state_json="{}",
+        output_json=None,
+        created=now,
+        updated=now,
+    )
+    db_session.add(pipeline)
+    db_session.flush()
+    fake = ScriptedLlm(
+        [
+            call("AskUser", "a1", kind="approve", question="Ok?", action=ACTION),
+            call("Complete", "c1", status="done", summary="n"),
+        ]
+    )
+    run = engine.create_run(
+        db_session, engine.RunSpec(initial_user_message="go", ask_user=True), pipeline_run_id=pipeline.id
+    )
+    out = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools(), artifact_root=tmp_path)
+    assert out.status == "done"
+    result = next(e for e in engine.list_events(db_session, run.id) if e.kind == "tool_result")
+    assert "pipeline stage cannot ask for approval" in result.payload["text"]

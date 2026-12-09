@@ -1,8 +1,33 @@
 // The one question: "Is this run waiting for me, and what does it need to hear?"
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { AsyncButton, ChoiceGroup, DataView, Field, format, Skeleton, Status, Textarea, useAsyncAction, useLoad } from 'strata-react'
+import {
+  AsyncButton,
+  ChoiceGroup,
+  DataView,
+  Field,
+  format,
+  Skeleton,
+  Status,
+  Textarea,
+  TextLink,
+  useAsyncAction,
+  useLoad,
+} from 'strata-react'
 import { api, type ClarifyRecord, keys } from '../api'
+
+/** What a yes would let the run do: named first, so nobody approves something unnamed. */
+function ActionSummary({ action }: { action: NonNullable<ClarifyRecord['action']> }) {
+  return (
+    <div className="grid gap-1 rounded-control bg-muted p-3">
+      <p className="type-body">
+        <strong>{action.operation}</strong> on <strong>{action.target}</strong>
+      </p>
+      <p className="type-body-sm whitespace-pre-wrap text-muted-foreground">{action.steps}</p>
+      {action.staged_paths.length > 0 && <p className="type-body-sm text-muted-foreground">Files: {action.staged_paths.join(', ')}</p>}
+    </div>
+  )
+}
 
 function OpenQuestion({ gate, runId }: { gate: ClarifyRecord; runId: number }) {
   const queryClient = useQueryClient()
@@ -39,6 +64,7 @@ function OpenQuestion({ gate, runId }: { gate: ClarifyRecord; runId: number }) {
         <p className="type-body font-medium">{gate.question}</p>
         {gate.context && <p className="type-body-sm text-muted-foreground">{gate.context}</p>}
       </div>
+      {gate.action && <ActionSummary action={gate.action} />}
       {gate.options.length > 0 && (
         <ChoiceGroup
           legend="Options"
@@ -69,7 +95,11 @@ function OpenQuestion({ gate, runId }: { gate: ClarifyRecord; runId: number }) {
           variant="default"
           phase={send.phase}
           error={send.error}
-          labels={{ idle: 'Send answer', pending: 'Sending…', done: 'Sent' }}
+          labels={
+            gate.kind === 'approve_action'
+              ? { idle: 'Send reply', pending: 'Sending…', done: 'Sent' }
+              : { idle: 'Send answer', pending: 'Sending…', done: 'Sent' }
+          }
         />
         {/* The button announces the refusal to a screen reader only; the sentence is shown here for everyone. */}
         {send.phase === 'error' && <p className="type-body-sm text-danger">{send.error}</p>}
@@ -88,6 +118,11 @@ function Answered({ gate }: { gate: ClarifyRecord }) {
         <Status tone={gate.state === 'resolved' ? 'success' : 'neutral'}>{gate.state === 'resolved' ? 'Answered' : 'Expired'}</Status>
       </div>
       {gate.state === 'resolved' && <span className="type-body-sm text-muted-foreground">{answer}</span>}
+      {gate.execute_run_id !== null && (
+        <span className="type-body-sm">
+          Approved: <TextLink to={`/runs/${gate.execute_run_id}`}>run #{gate.execute_run_id} was started to take the action</TextLink>
+        </span>
+      )}
     </li>
   )
 }

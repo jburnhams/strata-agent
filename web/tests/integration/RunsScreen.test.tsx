@@ -1,6 +1,6 @@
 import { HttpResponse, http } from 'msw'
 import { describe, expect, it } from 'vite-plus/test'
-import { questionFixture, runsEmpty, runsError } from '../../src/mocks/handlers'
+import { approvalFixture, questionFixture, runsEmpty, runsError } from '../../src/mocks/handlers'
 import { openApp, screen, waitFor } from '../utils/render'
 import { mock, server } from '../utils/server'
 
@@ -147,6 +147,37 @@ describe('A run waiting for a person', () => {
     expect(await screen.findByText('Answered')).toBeInTheDocument()
     expect(screen.getByText('Grey. Slightly darker')).toBeInTheDocument()
     expect(screen.queryByRole('form', { name: "Answer the run's question" })).not.toBeInTheDocument()
+    expect(mock.runs.find(r => r.id === 3)?.status).toBe('queued')
+  })
+
+  it('shows the action an approval covers, and a yes links the run that takes it', async () => {
+    mock.runs = mock.runs.map(r => (r.id === 3 ? { ...r, status: 'waiting_human' } : r))
+    mock.questions[3] = [approvalFixture(3)]
+    const { user } = openApp('/runs/3')
+
+    expect(await screen.findByText('Push the typo fix?')).toBeInTheDocument()
+    expect(screen.getByText('origin/main')).toBeInTheDocument()
+    expect(screen.getByText('git push origin HEAD:main')).toBeInTheDocument()
+    expect(screen.getByText('Files: notes.md')).toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: 'Approve' }))
+    await user.click(screen.getByRole('button', { name: 'Send reply' }))
+
+    expect(await screen.findByRole('link', { name: 'run #9 was started to take the action' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/runs/9'),
+    )
+    expect(mock.runs.find(r => r.id === 3)?.status).toBe('done')
+    expect(mock.runs.find(r => r.id === 9)?.status).toBe('queued')
+  })
+
+  it('a decline puts the asking run back in the queue', async () => {
+    mock.runs = mock.runs.map(r => (r.id === 3 ? { ...r, status: 'waiting_human' } : r))
+    mock.questions[3] = [approvalFixture(3)]
+    const { user } = openApp('/runs/3')
+    await user.click(await screen.findByRole('radio', { name: 'Decline' }))
+    await user.click(screen.getByRole('button', { name: 'Send reply' }))
+    expect(await screen.findByText('Answered')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /started to take the action/ })).not.toBeInTheDocument()
     expect(mock.runs.find(r => r.id === 3)?.status).toBe('queued')
   })
 

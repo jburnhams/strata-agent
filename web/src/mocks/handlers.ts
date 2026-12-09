@@ -96,6 +96,8 @@ export function questionFixture(runId: number, state: 'open' | 'resolved' | 'exp
       { id: 'o1', label: 'Blue' },
       { id: 'o2', label: 'Grey' },
     ],
+    action: null,
+    execute_run_id: null,
     bound_digest: 'b'.repeat(64),
     created: '2026-12-09T10:00:00Z',
     expires: '2026-12-16T10:00:00Z',
@@ -103,6 +105,29 @@ export function questionFixture(runId: number, state: 'open' | 'resolved' | 'exp
     option_id: state === 'resolved' ? 'o2' : null,
     replied_by: state === 'resolved' ? 'owner' : null,
     resolved: state === 'open' ? null : '2026-12-09T11:00:00Z',
+  }
+}
+
+/** An approval a run asked for with `AskUser kind=approve`: one named action, fixed Approve and Decline options. */
+export function approvalFixture(
+  runId: number,
+  state: 'open' | 'resolved' | 'expired' = 'open',
+  executeRunId: number | null = null,
+): ClarifyRecord {
+  return {
+    ...questionFixture(runId, state),
+    id: 2,
+    kind: 'approve_action',
+    question: 'Push the typo fix?',
+    context: '',
+    options: [
+      { id: 'approve', label: 'Approve' },
+      { id: 'decline', label: 'Decline' },
+    ],
+    action: { operation: 'push', target: 'origin/main', steps: 'git push origin HEAD:main', staged_paths: ['notes.md'] },
+    execute_run_id: executeRunId,
+    answer: null,
+    option_id: state === 'resolved' ? 'approve' : null,
   }
 }
 
@@ -244,9 +269,24 @@ export const handlers = [
     if (gate.state !== 'open' || gate.bound_digest !== body.bound_digest) {
       return refused('This question is no longer open for that answer.')
     }
-    const answered = { ...gate, state: 'resolved' as const, option_id: body.option_id, answer: body.text, replied_by: 'owner' }
+    // A yes with no note on an approval starts a fresh run (here run 9) and ends the asking one; anything else resumes it.
+    const executes = gate.kind === 'approve_action' && body.option_id === 'approve' && !body.text
+    const answered = {
+      ...gate,
+      state: 'resolved' as const,
+      option_id: body.option_id,
+      answer: body.text,
+      replied_by: 'owner',
+      execute_run_id: executes ? 9 : null,
+    }
     mock.questions[gate.run_id] = (mock.questions[gate.run_id] ?? []).map(g => (g.id === gate.id ? answered : g))
-    mock.runs = mock.runs.map(r => (r.id === gate.run_id ? { ...r, status: 'queued' } : r))
+    const asking = mock.runs.find(r => r.id === gate.run_id)
+    mock.runs = mock.runs.map(r => (r.id === gate.run_id ? { ...r, status: executes ? 'done' : 'queued' } : r))
+    if (executes && asking) {
+      // The child the server queues: it exists (so the link opens) and has not started.
+      const child: RunSummary = { ...asking, id: 9, status: 'queued', parent_run_id: asking.id, turns: 0, outcome: null, digest: null }
+      mock.runs = [child, ...mock.runs]
+    }
     return HttpResponse.json(answered)
   }),
   http.get(at(paths.templates), () => HttpResponse.json(mock.templates)),

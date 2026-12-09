@@ -80,6 +80,9 @@ class RunSpec(ApiModel):
     # Grants `AskUser` (a clarify question to a person that parks the run as `waiting_human`). Off by default: an
     # unattended run with nobody to answer would wait out the gate's 7 days (agent-design `tools.md`, AskUser rows).
     ask_user: bool = False
+    # Grants the Keel built-ins and `Complete` to a run with no criteria or MCP servers (which otherwise has no tools):
+    # the run an approval starts needs them to act and finish, but must not be able to ask again.
+    keel_tools: bool = False
 
 
 class RunDigest(ApiModel):
@@ -1447,6 +1450,28 @@ def resume_from_human(s: Session, run: AgentRun, answer: str, *, gate_id: int) -
     _emit(s, run, state, "gate_resolved", {"gate_id": gate_id, "kind": "clarify"})
     run.state_json = json.dumps(state)
     run.status = "queued"
+    run.updated = datetime.datetime.now(datetime.UTC)
+
+
+def end_approved_run(s: Session, run: AgentRun, *, gate_id: int, execute_run_id: int) -> None:
+    """End a `waiting_human` run whose approval started a fresh run to act. The caller commits."""
+    state: dict[str, Any] = json.loads(run.state_json)
+    _emit(
+        s, run, state, "gate_resolved", {"gate_id": gate_id, "kind": "approve_action", "execute_run_id": execute_run_id}
+    )
+    _finish_run(
+        s,
+        run,
+        state,
+        status="done",
+        outcome={
+            "status": "done",
+            "summary": f"Approved; run {execute_run_id} takes the action.",
+            "execute_run_id": execute_run_id,
+        },
+        reason="approved",
+    )
+    run.state_json = json.dumps(state)
     run.updated = datetime.datetime.now(datetime.UTC)
 
 
