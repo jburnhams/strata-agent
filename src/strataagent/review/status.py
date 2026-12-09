@@ -36,7 +36,10 @@ class Usage:
             f"{self.cache_write:,} cache write",
             f"{self.tokens_out:,} output",
         ]
-        cost = f"${self.cost_usd:.4f}" if self.cost_usd < 0.1 else f"${self.cost_usd:.2f}"
+        if self.cost_usd <= 0:
+            cost = "cost not reported"  # a model on a plan or a spent budget answers with no price
+        else:
+            cost = f"${self.cost_usd:.4f}" if self.cost_usd < 0.1 else f"${self.cost_usd:.2f}"
         who = f" — {self.models}" if self.models else ""
         return f"Tokens: {' · '.join(parts)} — {cost} — {self.turns} turn{'s' if self.turns != 1 else ''} — {_duration(seconds)}{who}"
 

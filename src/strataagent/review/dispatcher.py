@@ -348,7 +348,8 @@ def _retry_infrastructure(s: Session, row: PrReview) -> bool:
 
 
 def _usage(s: Session, row: PrReview) -> Usage | None:
-    """The model calls of the review's pipeline run, summed over its agent runs (None when it never reached the model)."""
+    """The model calls of the review's pipeline run, summed over its agent runs (None when there is no pipeline run on the row: a review
+    that ended before the pipeline returned, or never reached the model). A courtesy for the status comment, so no failure escapes."""
     if row.pipeline_run_id is None:
         return None
     try:
@@ -362,14 +363,14 @@ def _usage(s: Session, row: PrReview) -> Usage | None:
                 func.coalesce(func.sum(AgentRun.turns), 0),
             ).where(AgentRun.pipeline_run_id == row.pipeline_run_id)
         ).one()
-    except Exception:  # a courtesy line: never worth failing a review for
+        models = s.scalars(
+            select(AgentRun.resolved_model)
+            .where(AgentRun.pipeline_run_id == row.pipeline_run_id, AgentRun.resolved_model.is_not(None))
+            .distinct()
+        ).all()
+    except Exception:
         s.rollback()
         return None
-    models = s.scalars(
-        select(AgentRun.resolved_model)
-        .where(AgentRun.pipeline_run_id == row.pipeline_run_id, AgentRun.resolved_model.is_not(None))
-        .distinct()
-    ).all()
     return Usage(
         int(t[0]), int(t[1]), int(t[2]), int(t[3]), float(t[4]), int(t[5]), ", ".join(sorted(str(m) for m in models))
     )
