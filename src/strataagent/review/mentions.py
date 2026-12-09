@@ -116,9 +116,9 @@ def parse_mention(body: str, bot_logins: set[str]) -> ParsedMention | None:
     raw_tail = sanitized[m.start(1) : m.end(1)].strip().lstrip(":,-").strip()
     rest = sanitized[m.end() :].strip()
     lower = raw_tail.lower()
-    if lower in ("review", "re-review", "rereview") and not rest:
+    if lower in ("review", "re-review", "rereview"):
         return ParsedMention(mode="review", force=lower in ("re-review", "rereview"))
-    if lower in ("review --force", "review force", "force review") and not rest:
+    if lower in ("review --force", "review force", "force review"):
         return ParsedMention(mode="review", force=True)
     if not raw_tail and not rest:
         return ParsedMention(mode="review", force=False)
@@ -273,6 +273,8 @@ def answer_question(
         run = engine.drive_run(s, run.id, tools=ToolGroup(qa_tools(ws)), llm_client=llm_client)
         outcome = cast(dict[str, Any], json.loads(run.outcome_json or "{}"))
         raw_answer = str(outcome.get("answer") or outcome.get("summary") or "").strip()
+        if run.status == "blocked":
+            raise QaBlocked(str(outcome.get("summary") or "blocked"))
         if run.status != "done" or not raw_answer:
             raise RuntimeError(f"Q&A run ended {run.status}: {outcome.get('error') or outcome.get('summary') or ''}")
         body, _ = rewrite_outbound(
@@ -296,6 +298,49 @@ def _now() -> datetime.datetime:
 
 
 TRIGGER_INTERRUPTED_AFTER = datetime.timedelta(minutes=30)
+TRIGGER_RETRY_AFTER = datetime.timedelta(minutes=5)
+TRIGGER_MAX_ATTEMPTS = 3
+
+
+class QaBlocked(RuntimeError):
+    """The Q&A agent ended `blocked`: recorded as skipped, never retried."""
+
+
+def _is_retryable(row: PrReviewTrigger, now: datetime.datetime) -> bool:
+    if row.status in ("done", "skipped"):
+        return False
+    if row.attempts >= TRIGGER_MAX_ATTEMPTS:
+        return False
+    updated = row.updated.replace(tzinfo=datetime.UTC) if row.updated.tzinfo is None else row.updated
+    if row.status == "failed":
+        return now - updated >= TRIGGER_RETRY_AFTER
+    if row.status == "running":
+        return now - updated >= TRIGGER_INTERRUPTED_AFTER
+    return False
+
+
+def pr_needs_mention_scan(s: Session, repo: str, number: int, pr_updated_at: str) -> bool:
+    """True when `repo#number` may have new mentions or a retryable failed trigger (keeps quiet polls cheap)."""
+    from strataagent.models import PrReview
+
+    now = _now()
+    trig_rows = s.scalars(
+        select(PrReviewTrigger).where(PrReviewTrigger.repo == repo, PrReviewTrigger.number == number)
+    ).all()
+    if any(_is_retryable(r, now) for r in trig_rows):
+        return True
+    rev_rows = s.scalars(select(PrReview.updated).where(PrReview.repo == repo, PrReview.number == number)).all()
+    seen_times = [
+        (t.replace(tzinfo=datetime.UTC) if t.tzinfo is None else t)
+        for t in (*[r.updated for r in trig_rows], *rev_rows)
+    ]
+    if not seen_times or not pr_updated_at:
+        return True
+    try:
+        pr_ts = datetime.datetime.fromisoformat(pr_updated_at.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    return pr_ts > max(seen_times)
 
 
 def _claim_trigger(
@@ -319,17 +364,13 @@ def _claim_trigger(
         )
     )
     if existing is not None:
-        if existing.status in ("done", "skipped"):
+        if not _is_retryable(existing, now):
             return None
-        age = now - (
-            existing.updated.replace(tzinfo=datetime.UTC) if existing.updated.tzinfo is None else existing.updated
-        )
-        if existing.status == "running" and age < TRIGGER_INTERRUPTED_AFTER:
-            return None
-        # Retry a failed or interrupted trigger in place.
+        # Retry a failed or interrupted trigger in place, bounded by TRIGGER_MAX_ATTEMPTS.
         existing.mode = mode
         existing.status = trig_status
         existing.detail = detail
+        existing.attempts += 1
         existing.updated = now
         s.commit()
         return existing
@@ -355,20 +396,12 @@ def _claim_trigger(
 
 
 def _handled_keys(s: Session, repo: str, number: int) -> set[tuple[str, int]]:
-    """`(comment_kind, comment_id)` pairs already settled (or actively running), leaving failed/stale rows retryable."""
+    """`(comment_kind, comment_id)` pairs settled or not yet due for retry."""
     now = _now()
     rows = s.scalars(
         select(PrReviewTrigger).where(PrReviewTrigger.repo == repo, PrReviewTrigger.number == number)
     ).all()
-    settled: set[tuple[str, int]] = set()
-    for r in rows:
-        if r.status in ("done", "skipped"):
-            settled.add((r.comment_kind, r.comment_id))
-        elif r.status == "running":
-            updated = r.updated.replace(tzinfo=datetime.UTC) if r.updated.tzinfo is None else r.updated
-            if now - updated < TRIGGER_INTERRUPTED_AFTER:
-                settled.add((r.comment_kind, r.comment_id))
-    return settled
+    return {(r.comment_kind, r.comment_id) for r in rows if not _is_retryable(r, now)}
 
 
 def _thread_context_for(comment: ReviewComment, all_comments: Sequence[ReviewComment]) -> tuple[int, str]:
@@ -390,6 +423,7 @@ def handle_pr_mentions(
     number: int,
     *,
     llm_client: llm.LlmClient,
+    review_bots: bool = False,
     max_actions: int | None = None,
 ) -> list[PrReviewTrigger]:
     """Scan conversation and inline comments on `repo#number` for unhandled `@<bot>` mentions and act on them."""
@@ -445,33 +479,44 @@ def handle_pr_mentions(
                     row.status = "skipped"
                     row.detail = f"already reviewed (pr_review={already.id})"
                 else:
+                    # Re-run a previously failed review when explicitly asked via @mention.
+                    force_run = parsed.force or (already is not None and already.status == "failed")
                     actions_used += 1
-                    rev = dispatcher.review_pr(s, rt, repo, number, llm_client=llm_client, force=parsed.force)
+                    rev = dispatcher.review_pr(
+                        s, rt, repo, number, llm_client=llm_client, review_bots=review_bots, force=force_run
+                    )
                     row.status = (
                         "done" if rev is not None and rev.status == "done" else (rev.status if rev else "skipped")
                     )
                     row.detail = f"pr_review={rev.id} ({rev.detail})" if rev is not None else "no review started"
             else:
-                # Re-fetch PR right before Q&A so earlier review runs cannot leave Q&A answering about a stale head.
+                # Re-fetch PR right before Q&A so earlier review runs cannot leave Q&A answering about a stale/closed head.
                 fresh_pr = rt.gh.pull(repo, number)
-                actions_used += 1
-                run_id, reply_id, _ = answer_question(
-                    s,
-                    rt,
-                    fresh_pr,
-                    author=author,
-                    question=parsed.question,
-                    comment_kind=kind,
-                    reply_target_id=reply_target,
-                    where=where,
-                    thread_context=thread_ctx,
-                    llm_client=llm_client,
-                    attempt=row.id,
-                )
-                row.run_id = run_id
-                row.reply_comment_id = reply_id
-                row.status = "done"
-                row.detail = "posted" if reply_id is not None else "dry_run"
+                if fresh_pr.state != "open" or fresh_pr.is_fork:
+                    row.status = "skipped"
+                    row.detail = "fork PR" if fresh_pr.is_fork else f"PR is {fresh_pr.state}"
+                else:
+                    actions_used += 1
+                    run_id, reply_id, _ = answer_question(
+                        s,
+                        rt,
+                        fresh_pr,
+                        author=author,
+                        question=parsed.question,
+                        comment_kind=kind,
+                        reply_target_id=reply_target,
+                        where=where,
+                        thread_context=thread_ctx,
+                        llm_client=llm_client,
+                        attempt=row.id,
+                    )
+                    row.run_id = run_id
+                    row.reply_comment_id = reply_id
+                    row.status = "done"
+                    row.detail = "posted" if reply_id is not None else "dry_run"
+        except QaBlocked as e:
+            row.status = "skipped"
+            row.detail = f"blocked: {e}"[:1000]
         except Exception as e:
             row.status = "failed"
             row.detail = f"{type(e).__name__}: {e}"[:1000]

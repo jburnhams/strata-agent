@@ -33,6 +33,7 @@ def upgrade() -> None:
         sa.Column("status", sa.String(length=16), nullable=False),
         sa.Column("created", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("attempts", sa.Integer(), server_default="1", nullable=False),
         sa.Column("run_id", sa.Integer(), nullable=True),
         sa.Column("reply_comment_id", sa.BigInteger(), nullable=True),
         sa.Column("detail", sa.Text(), nullable=False),

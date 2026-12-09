@@ -34,6 +34,9 @@ def test_parse_mention_handles_review_ask_and_ignores_code_spans() -> None:
     assert mentions.parse_mention("@strata-reviewer review", bots) == mentions.ParsedMention("review", "", False)
     assert mentions.parse_mention("@strata-reviewer review --force", bots) == mentions.ParsedMention("review", "", True)
     assert mentions.parse_mention("@strata-reviewer re-review", bots) == mentions.ParsedMention("review", "", True)
+    assert mentions.parse_mention("@strata-reviewer review\nPlease take a look", bots) == mentions.ParsedMention(
+        "review", "", False
+    )
     asked = mentions.parse_mention("@strata-reviewer: does `average()` handle `[]`?\nCheck callers too.", bots)
     assert asked is not None
     assert asked.mode == "ask"
@@ -261,8 +264,11 @@ def test_review_tag_triggers_review_and_unauthorised_or_fork_is_skipped(
     assert fork_rows[0].status == "skipped"
     assert fork_rows[0].detail == "fork PR"
 
-    # Verify poll(..., check_mentions=True) handles a NEW mention on PR #7 (even with plain review already done)
-    # and respects max_reviews as a spend bound.
+    # Verify poll(..., check_mentions=True) handles a NEW mention on PR #7 (with updated_at bumped by the new comment)
+    # and enforces max_reviews=1 so a second ask mention (972) is deferred to the next pass.
+    import datetime
+
+    future_ts = (datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     http_server.routes.clear()
     script_pr(http_server, remote, number=7)
     http_server.routes.pop(("GET", f"/repos/{REPO}/issues/7/comments"), None)
@@ -282,9 +288,15 @@ def test_review_tag_triggers_review_and_unauthorised_or_fork_is_skipped(
                 "body": "@bot what does `total()` return?",
                 "created_at": "2026-12-09T12:06:00Z",
             },
+            {
+                "id": 972,
+                "user": {"login": "octo", "type": "User"},
+                "body": "@bot what does `first()` return?",
+                "created_at": "2026-12-09T12:07:00Z",
+            },
         ],
     )
-    http_server.route("GET", f"/repos/{REPO}/pulls", [pr_json(remote, number=7)])
+    http_server.route("GET", f"/repos/{REPO}/pulls", [pr_json(remote, number=7, updated_at=future_ts)])
     qa_fake = FakeLlm(
         [
             llm.LlmResponse(
@@ -301,13 +313,16 @@ def test_review_tag_triggers_review_and_unauthorised_or_fork_is_skipped(
     dispatcher.poll(db_session, rt, [REPO], llm_client=qa_fake, max_reviews=1, check_mentions=True)
     row_970 = db_session.scalar(select(PrReviewTrigger).where(PrReviewTrigger.comment_id == 970))
     row_971 = db_session.scalar(select(PrReviewTrigger).where(PrReviewTrigger.comment_id == 971))
+    row_972 = db_session.scalar(select(PrReviewTrigger).where(PrReviewTrigger.comment_id == 972))
     assert row_970 is not None
     assert row_970.status == "skipped"
     assert "already reviewed" in row_970.detail
     assert row_971 is not None
     assert row_971.status == "done"
+    assert row_972 is None  # deferred by max_reviews=1
 
-    # Same numeric comment_id in `review` namespace is NOT blocked by `issue` comment 971, and failed trigger retries.
+    # Same numeric comment_id in `review` namespace is NOT blocked by `issue` comment 971;
+    # failed trigger respects backoff (skipped immediately, retried once backoff elapses, capped at TRIGGER_MAX_ATTEMPTS).
     http_server.routes.clear()
     script_pr(
         http_server,
@@ -331,7 +346,14 @@ def test_review_tag_triggers_review_and_unauthorised_or_fork_is_skipped(
     assert len(failed_rows) == 1
     assert failed_rows[0].comment_kind == "review"
     assert failed_rows[0].status == "failed"
+    assert failed_rows[0].attempts == 1
 
+    # Immediate re-poll does NOT retry before TRIGGER_RETRY_AFTER backoff.
+    assert mentions.handle_pr_mentions(db_session, rt, REPO, 7, llm_client=FakeLlm([])) == []
+
+    # Once backoff elapses, it retries and increments attempts.
+    failed_rows[0].updated = datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=10)
+    db_session.commit()
     retry_rows = mentions.handle_pr_mentions(
         db_session,
         rt,
@@ -353,3 +375,4 @@ def test_review_tag_triggers_review_and_unauthorised_or_fork_is_skipped(
     )
     assert len(retry_rows) == 1
     assert retry_rows[0].status == "done"
+    assert retry_rows[0].attempts == 2

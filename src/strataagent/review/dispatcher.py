@@ -462,10 +462,10 @@ def poll(
     not the sum); each worker has a session of its own from `session_factory`, which `workers > 1` requires. The heads to review are
     chosen first, one at a time, so two workers never take the same head."""
     todo: list[tuple[str, PullRequest, int | None]] = []
-    open_prs: list[tuple[str, int]] = []
+    open_prs: list[tuple[str, PullRequest]] = []
     for repo in repos:
         for pr in rt.gh.pulls(repo, state="open", max_items=FIRST_PAGE):
-            open_prs.append((repo, pr.number))
+            open_prs.append((repo, pr))
             if len(todo) >= max_reviews:
                 if check_mentions:
                     continue
@@ -517,14 +517,20 @@ def poll(
         from strataagent.review import mentions
 
         remaining = max(0, max_reviews - len(reviewed))
-        for repo, number in open_prs:
+        for repo, pr in open_prs:
             if remaining <= 0:
                 break
+            if since is not None and _before(pr.updated_at, since):
+                continue
+            if not mentions.pr_needs_mention_scan(s, repo, pr.number, pr.updated_at):
+                continue
             try:
-                handled = mentions.handle_pr_mentions(s, rt, repo, number, llm_client=llm_client, max_actions=remaining)
+                handled = mentions.handle_pr_mentions(
+                    s, rt, repo, pr.number, llm_client=llm_client, review_bots=review_bots, max_actions=remaining
+                )
                 remaining -= sum(1 for row in handled if row.mode in ("review", "ask") and row.status != "skipped")
             except Exception as e:
-                log.warning("mention check failed on %s#%s: %s", repo, number, e)
+                log.warning("mention check failed on %s#%s: %s", repo, pr.number, e)
     return reviewed
 
 

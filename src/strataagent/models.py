@@ -295,7 +295,8 @@ class PrReviewThread(Base):
 class PrReviewTrigger(Base):
     """One `@mention` comment on a pull request handled by the review bot (on-demand review or read-only Q&A).
 
-    Keyed by `(repo, number, comment_id)` so polling never handles the same comment twice."""
+    Keyed by `(repo, number, comment_kind, comment_id)` so polling never handles the same comment twice across
+    GitHub's separate issue-comment and review-comment id namespaces."""
 
     __tablename__ = "pr_review_triggers"
     __table_args__ = (
@@ -313,6 +314,7 @@ class PrReviewTrigger(Base):
     status: Mapped[str] = mapped_column(String(16))  # "running" | "done" | "skipped" | "failed"
     created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
     updated: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     run_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("runs.id"), nullable=True, default=None)
     reply_comment_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None)
     detail: Mapped[str] = mapped_column(Text, default="")
