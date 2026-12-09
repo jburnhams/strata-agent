@@ -44,6 +44,8 @@ class RepoConfig(ApiModel):
 
 class ReviewConfig(ApiModel):
     mention_allow: list[str] = Field(default_factory=lambda: [])
+    # Logins allowed to trigger the bot by @mention on a PR (defaults to the repo owner when empty).
+    tag_allow: list[str] = Field(default_factory=lambda: [])
     require_isolation: bool = True  # refuse a check when the network cannot be cut off (see `tools.isolation_prefix`)
     repos: dict[str, RepoConfig] = Field(default_factory=lambda: {})
 

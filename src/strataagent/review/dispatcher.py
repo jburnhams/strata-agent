@@ -12,6 +12,7 @@ record."""
 
 import datetime
 import json
+import logging
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
@@ -34,6 +35,8 @@ from strataagent.review.pipeline import (
     workdir_for,
 )
 from strataagent.review.status import ReviewStatus, Usage
+
+log = logging.getLogger(__name__)
 
 OPEN_STATES = ("queued", "running")
 # A pass that is killed (the unit's TimeoutStartSec, a reboot) leaves its row `running` for good, and the head key would
@@ -453,6 +456,7 @@ def poll(
     since: datetime.datetime | None = None,
     workers: int = 1,
     session_factory: Callable[[], AbstractContextManager[Session]] | None = None,
+    check_mentions: bool = False,
 ) -> list[PrReview]:
     """Review new heads across `repos`, at most `max_reviews` this pass (a bound on spend; the rest wait for the next).
 
@@ -466,9 +470,13 @@ def poll(
     not the sum); each worker has a session of its own from `session_factory`, which `workers > 1` requires. The heads to review are
     chosen first, one at a time, so two workers never take the same head."""
     todo: list[tuple[str, PullRequest, int | None]] = []
+    open_prs: list[tuple[str, PullRequest]] = []
     for repo in repos:
         for pr in rt.gh.pulls(repo, state="open", max_items=FIRST_PAGE):
+            open_prs.append((repo, pr))
             if len(todo) >= max_reviews:
+                if check_mentions:
+                    continue
                 break
             if settle and _age(pr.updated_at) < settle:
                 continue  # still moving: the next pass takes it (`review_pr` checks again on the head it fetches)
@@ -494,21 +502,44 @@ def poll(
         )
 
     if workers <= 1 or len(todo) <= 1:
-        return [r for r in (one(s, item) for item in todo) if r is not None]
-    if session_factory is None:
-        raise ValueError("poll with several workers needs a session_factory: sessions are not shared between threads")
-    factory = session_factory
+        reviewed = [r for r in (one(s, item) for item in todo) if r is not None]
+    else:
+        if session_factory is None:
+            raise ValueError(
+                "poll with several workers needs a session_factory: sessions are not shared between threads"
+            )
+        factory = session_factory
 
-    def in_thread(item: tuple[str, PullRequest, int | None]) -> PrReview | None:
-        with factory() as own:
-            row = one(own, item)
-            if row is not None:
-                own.refresh(row)
-                own.expunge(row)  # it is read after its session closes
-            return row
+        def in_thread(item: tuple[str, PullRequest, int | None]) -> PrReview | None:
+            with factory() as own:
+                row = one(own, item)
+                if row is not None:
+                    own.refresh(row)
+                    own.expunge(row)  # it is read after its session closes
+                return row
 
-    with ThreadPoolExecutor(max_workers=min(workers, len(todo))) as pool:
-        return [r for r in pool.map(in_thread, todo) if r is not None]
+        with ThreadPoolExecutor(max_workers=min(workers, len(todo))) as pool:
+            reviewed = [r for r in pool.map(in_thread, todo) if r is not None]
+
+    if check_mentions:
+        from strataagent.review import mentions
+
+        remaining = max(0, max_reviews - len(reviewed))
+        for repo, pr in open_prs:
+            if remaining <= 0:
+                break
+            if since is not None and _before(pr.updated_at, since):
+                continue
+            if not mentions.pr_needs_mention_scan(s, repo, pr.number, pr.updated_at):
+                continue
+            try:
+                handled = mentions.handle_pr_mentions(
+                    s, rt, repo, pr.number, llm_client=llm_client, review_bots=review_bots, max_actions=remaining
+                )
+                remaining -= sum(1 for row in handled if row.mode in ("review", "ask") and row.status != "skipped")
+            except Exception as e:
+                log.warning("mention check failed on %s#%s: %s", repo, pr.number, e)
+    return reviewed
 
 
 def recent(s: Session, *, limit: int = 30) -> list[ReviewSummary]:

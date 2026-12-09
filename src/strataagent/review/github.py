@@ -220,6 +220,15 @@ class ReviewGitHub(GitHub):
         ).raise_for_status()
         return int(cast(dict[str, Any], reply.json())["id"])
 
+    def post_issue_comment(self, repo: str, number: int, body: str) -> int:
+        """Post a conversation comment on the PR; returns the new comment id."""
+        reply = self.http.post(
+            f"{self.api_url}/repos/{repo}/issues/{number}/comments",
+            json_body={"body": body},
+            headers=self._headers(),
+        ).raise_for_status()
+        return int(cast(dict[str, Any], reply.json())["id"])
+
     def resolve_thread(self, thread_id: str) -> bool:
         """Resolve a pull-request review thread by its GraphQL node id."""
         data = self._graphql(_RESOLVE_THREAD_MUTATION, {"threadId": thread_id})

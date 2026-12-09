@@ -4,6 +4,16 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**PR `@mention` triggers: on-demand review and read-only Q&A (branch `feat/review-mentions`)**
+Jonathan: support tagging the bot on a PR either to run a review or to answer a specific question, with prompt-injection defenses.
+- `src/strataagent/models.py`, `src/strataagent/migrations/20261209_99010ad493cd_add_pr_review_triggers_table.py` (**new**): `pr_review_triggers` table deduplicating handled `(repo, number, comment_kind, comment_id)` mentions and tracking retry `attempts`.
+- `src/strataagent/review/config.py`: `ReviewConfig.tag_allow` allowlist (defaults to repository owner when empty).
+- `src/strataagent/review/github.py`: `post_issue_comment` for conversation replies.
+- `src/strataagent/review/mentions.py` (**new**): `sanitize_untrusted`, `parse_mention`, `is_authorised_tagger`, read-only Q&A mode (`build_qa_envelope`, `qa_tools` without `RunCheck`/`Bash`, `answer_question`, `rewrite_outbound`), `pr_needs_mention_scan`, and `handle_pr_mentions`.
+- `src/strataagent/review/dispatcher.py`, `src/strataagent/cli.py`: `poll(..., check_mentions=...)` and `--no-mentions` flag on `review poll`.
+- `tests/unit/test_review_mentions.py` (**new**): unit and end-to-end tests for sanitization, parsing, authorisation, fork/bot rejection, conversation and inline Q&A, outbound rewrite, on-demand review, retry backoff, and deduplication.
+- `docs/review.md`: documented `@mention` triggers and prompt-injection guards.
+
 **Follow-up reviews: interdiff scoping, thread reconciliation, and resolution (branch `feat/review-followup`)**
 Jonathan: handle follow-up commits to an already-reviewed PR efficiently — check if previous comments were addressed and resolve them or reply, review new work without duplicating existing comments, and avoid resending the whole PR on every push.
 - `src/strataagent/models.py`, `src/strataagent/migrations/20261209_48533ed6a46e_add_pr_review_threads_table.py` (**new**): `pr_review_threads` table storing GraphQL thread ids, root comment ids, finding fingerprints, status (`open|resolved|withdrawn`), and `standing_firm_count`.
