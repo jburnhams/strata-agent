@@ -3,6 +3,7 @@
 `tick()` performs one pass: advances parked model jobs and MCP tasks, then drives any
 `queued` runs (high-priority runs complete synchronously; normal/low runs submit to `strata-models` and park)."""
 
+import datetime
 import json
 import logging
 import time
@@ -10,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from strataagent import engine, gates, llm, mcp_client, settings
@@ -216,7 +217,20 @@ def tick(
     resumed = engine.resume_waiting_runs(s, llm_client=client, tools_for_run=resolver, artifact_root=artifact_root)
     touched.extend(_finish(s, r, artifact_root, client) for r in resumed)
 
-    queued = list(s.scalars(select(AgentRun).where(AgentRun.status == "queued").order_by(AgentRun.id)).all())
+    # A run whose model call lost its driver (the process was killed) stays `running` with a lapsed lease: take it over from its checkpoint.
+    now = datetime.datetime.now(datetime.UTC)
+    queued = list(
+        s.scalars(
+            select(AgentRun)
+            .where(
+                or_(
+                    AgentRun.status == "queued",
+                    and_(AgentRun.status == "running", AgentRun.lease_token.is_not(None), AgentRun.lease_until < now),
+                )
+            )
+            .order_by(AgentRun.id)
+        ).all()
+    )
     for row in queued:
         try:
             tools = resolver(row)
