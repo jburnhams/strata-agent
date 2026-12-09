@@ -3846,6 +3846,57 @@
     "summary": "Get Run Trace"
    }
   },
+  "/api/runs/{run_id}/transcript": {
+   "get": {
+    "description": "Every turn of a run in one text: the system prompt, each request and answer, tokens and cache, tool calls and results.",
+    "operationId": "get_run_transcript_api_runs__run_id__transcript_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "title": "Run Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "max_result_chars",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "minimum": 0,
+       "title": "Max Result Chars",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "text/plain": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Run Transcript"
+   }
+  },
   "/api/settings": {
    "get": {
     "operationId": "get_settings_api_settings_get",

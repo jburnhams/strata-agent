@@ -50,6 +50,10 @@ def test_run_runs_trace_and_templates_commands(capsys: pytest.CaptureFixture[str
 
     assert cli.main(["trace", "1"]) == 0
     assert "run_started" in capsys.readouterr().out
+    assert cli.main(["transcript", "1"]) == 0
+    assert "# Run 1" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match=r"no run 999|There is no run 999"):
+        cli.main(["transcript", "999"])
     with pytest.raises(SystemExit, match="no run 999"):
         cli.main(["trace", "999"])
     with pytest.raises(SystemExit, match="Enter a task prompt"):

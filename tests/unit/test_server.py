@@ -59,6 +59,12 @@ def test_templates_runs_events_and_artifacts_api(client: TestClient):
     trace = client.get(f"/api/runs/{r1['id']}/trace")
     assert trace.status_code == 200
     assert "run_started" in trace.text
+    transcript = client.get(f"/api/runs/{r1['id']}/transcript")
+    assert transcript.status_code == 200
+    assert transcript.headers["content-type"].startswith("text/markdown")
+    assert f"# Run {r1['id']}" in transcript.text
+    assert client.get(f"/api/runs/{r1['id']}/transcript?max_result_chars=-1").status_code == 422
+    assert client.get("/api/runs/99999/transcript").status_code == 404
 
     with db.session() as s:
         ref = artifacts.store_bytes(s, b"SVGDATA", kind="svg", media_type="image/svg+xml")

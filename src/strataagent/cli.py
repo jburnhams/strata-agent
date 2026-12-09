@@ -108,6 +108,16 @@ def cmd_trace(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_transcript(args: argparse.Namespace) -> int:
+    try:
+        with db.session() as s:
+            text = engine.run_transcript(s, args.run_id, max_result_chars=args.max_result_chars)
+    except (KeyError, ValueError) as e:
+        sys.exit(str(e))
+    sys.stdout.write(text + "\n")
+    return 0
+
+
 def cmd_repin(args: argparse.Namespace) -> int:
     try:
         with db.session() as s:
@@ -500,6 +510,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     tr = sub.add_parser("trace", help="export a run's events as traces.jsonl")
     tr.add_argument("run_id", type=int)
     tr.set_defaults(fn=cmd_trace)
+
+    tc = sub.add_parser(
+        "transcript", help="a run's turns in one text: requests, answers, tokens, cache, tool calls and results"
+    )
+    tc.add_argument("run_id", type=int)
+    tc.add_argument(
+        "--max-result-chars", type=int, default=0, help="cut each tool result to this many characters (0: whole)"
+    )
+    tc.set_defaults(fn=cmd_transcript)
 
     rp = sub.add_parser(
         "repin",
