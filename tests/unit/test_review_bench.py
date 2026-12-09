@@ -83,22 +83,31 @@ def test_the_command_says_which_contract_variables_are_missing(monkeypatch: pyte
 def test_two_findings_on_one_line_are_kept_apart_when_one_is_held(
     remote: Remote, tmp_path: Path, db_session: Session
 ) -> None:
+    from strataagent import llm
+
     low = {**FINDING, "title": "a weaker second point on the same line", "confidence": "low", "severity": "minor"}
+    turns = read_then_complete([FINDING, low])
+    assert isinstance(turns[0], llm.LlmResponse)
+    assert isinstance(turns[1], llm.LlmResponse)
+    turns[0].usage = llm.LlmUsage(tokens_in=100, tokens_out=20, cache_read=50, cache_write=17, cost_usd=0.01)
+    turns[1].usage = llm.LlmUsage(tokens_in=120, tokens_out=30, cache_read=60, cache_write=23, cost_usd=0.02)
     out = bench.run_bench_task(
         db_session,
         env=env_for(remote, tmp_path),
         model="test-model",
-        llm_client=FakeLlm(read_then_complete([FINDING, low])),
+        llm_client=FakeLlm(turns),
         workdir=tmp_path / "work",
     )
     assert [f["message"].startswith(FINDING["title"]) for f in out["findings"]] == [True]
     assert out["usage"]["held"] == 1
     assert out["model"] == "test-model"
-    assert out["usage"]["total_tokens"] == out["usage"]["prompt_tokens"] + out["usage"]["completion_tokens"]
-    assert out["usage"]["cost_usd"] >= 0
+    assert out["usage"]["prompt_tokens"] == 220
+    assert out["usage"]["completion_tokens"] == 50
+    assert out["usage"]["total_tokens"] == 270
+    assert out["usage"]["cost_usd"] == pytest.approx(0.03)
     # The efficiency half of the composite score reads these (agent-eval in the results repository).
-    assert out["usage"]["turns"] >= 2
-    assert out["usage"]["cache_write_tokens"] >= 0
+    assert out["usage"]["turns"] == 2
+    assert out["usage"]["cache_write_tokens"] == 40
 
 
 def test_the_command_writes_the_findings_file(
