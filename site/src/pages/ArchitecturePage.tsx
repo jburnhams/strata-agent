@@ -33,7 +33,7 @@ export function ArchitecturePage() {
           <h2 className="type-heading text-foreground">Owned by strata-agent</h2>
           <ul className="space-y-1.5 type-body-sm text-muted-foreground list-disc pl-5">
             <li>Versioned templates, multi-stage pipelines, and sub-agent spawning</li>
-            <li>Resumable seven-state turn engine with DB leases (no open transactions during model calls)</li>
+            <li>Resumable nine-state turn engine with DB leases (no open transactions during model calls)</li>
             <li>Content-addressed SHA-256 artifact store and one-turn image retention</li>
             <li>Python-enforced ToolGroup grants, argument pinning, MCP tool snapshots, and completion gates</li>
             <li>Shared parent+child token and spend budget ledger</li>

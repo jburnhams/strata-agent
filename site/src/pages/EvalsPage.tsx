@@ -100,8 +100,9 @@ export function EvalsPage() {
           pipeline against ReviewBench tasks using the upstream contract (<code className="font-mono">RB_PR_JSON</code>,{" "}
           <code className="font-mono">RB_REPO</code>, <code className="font-mono">RB_OUT</code>) with unmodified
           upstream judging and scoring. <code className="font-mono text-foreground">review bench-import</code> loads
-          judged folders into the database for the web UI&apos;s Benchmark screen, recording PR-set and golden hashes so
-          only comparable runs are placed side by side.
+          judged folders into the database for the web UI&apos;s Benchmark screen, storing and displaying the judge
+          model, PR-set hash, and golden hash so readers can identify comparable runs (compare runs only when the judge
+          model and both hashes match).
         </p>
       </section>
 

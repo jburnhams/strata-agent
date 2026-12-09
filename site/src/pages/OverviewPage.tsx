@@ -8,7 +8,7 @@ const STAGE_NOTES: Record<string, string> = {
   trigger:
     "Work enters through the CLI, HTTP API, or the PR poller (deduplicated on repo, PR number, and head SHA, waiting for rapid pushes to settle).",
   engine:
-    "Keel Core drives a seven-state resumable turn machine. Synchronous steps hold a database lease rather than a row lock; normal/low runs park for Claude Message Batches.",
+    "Keel Core drives a nine-state resumable turn machine (including waiting_tool and budget_exhausted). Synchronous steps hold a database lease rather than a row lock; normal/low runs park for Claude Message Batches.",
   gates:
     "Python enforces ToolGroup grants, argument pinning, MCP tool-list SHA-256 snapshots, shared parent+child spend budgets, and pre-completion gates.",
   models:

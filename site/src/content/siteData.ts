@@ -23,7 +23,7 @@ export const VOICE_PROSE = {
   ],
   architecture: [
     "strata-agent implements Keel Core, the lean kernel of the Keel design in jburnhams/agent-design. There is a strict seam with strata-models. strata-models owns GPU VRAM, cloud API keys, spend budgets, routing and Claude Message Batches. strata-agent owns the turn loop, versioned templates, pipelines, artifacts, tools, budgets and traces.",
-    "The turn engine is a resumable state machine with seven states: queued, running, waiting_llm, waiting_human, done, failed and blocked. High-priority runs call strata-models synchronously. Normal and low-priority runs park and get swept into Claude Message Batches at 50% lower API cost. Synchronous steps hold a database lease rather than an open transaction row lock, so slow model calls don't hit Postgres idle-in-transaction timeouts, and a crashed driver can be taken over cleanly from its saved checkpoint.",
+    "The turn engine is a resumable state machine with nine states: queued, running, waiting_llm, waiting_tool, waiting_human, done, failed, blocked and budget_exhausted. High-priority runs call strata-models synchronously. Normal and low-priority runs park and get swept into Claude Message Batches at 50% lower API cost. Synchronous steps hold a database lease rather than an open transaction row lock, so slow model calls don't hit Postgres idle-in-transaction timeouts, and a crashed driver can be taken over cleanly from its saved checkpoint.",
     "Structural gates are enforced in Python rather than relying on prompts. They are ToolGroup grants, per-tool argument pinning, pre-completion gates and read/write boundaries. A shared budget ledger tracks tokens and spend across a run and all of its sub-agents, and it's checked before every model call, tool start and sub-agent spawn. Each run also pins a SHA-256 digest of every MCP server's tool list on first attach. If the schema changes, the run refuses to continue until it's explicitly repinned with strata-agent repin.",
     "Artifacts (images, SVGs, scene graphs and oversized tool outputs) live in a content-addressed SHA-256 store and are passed by artifact:// reference. Images are retained for one turn by default, so visual tool outputs don't pile up in every later turn's context.",
     "strata-agent doesn't implement all of agent-design yet. Of 23 feature records, 15 are implemented. Five are prototypes: gates, the MCP client, pipelines, triggers and workspace binding. Three haven't started: delegation on-behalf-of, deployment tiers, and sinks and continuations.",
@@ -63,7 +63,7 @@ export type FeatureStatusRow = {
 };
 
 export const FEATURE_STATUS: FeatureStatusRow[] = [
-  { id: "FEAT-RUN-ENGINE", area: "Resumable turn engine & DB leases", status: "implemented", note: "Seven-state machine; synchronous calls release the DB transaction behind a lease." },
+  { id: "FEAT-RUN-ENGINE", area: "Resumable turn engine & DB leases", status: "implemented", note: "Nine-state machine (including waiting_tool and budget_exhausted); synchronous calls release the DB transaction behind a lease." },
   { id: "FEAT-BATCH-PARKING", area: "Wave-batched parking", status: "implemented", note: "Normal/low priority runs park on strata-models Claude Message Batches (50% off)." },
   { id: "FEAT-ARTIFACT-STORE", area: "Content-addressed artifact store", status: "implemented", note: "SHA-256 blobs on disk with DB provenance; artifact:// refs + 1-turn image retention." },
   { id: "FEAT-BUDGET-LEDGER", area: "Shared tree budget ledger", status: "implemented", note: "Checked across parent + sub-agents before model calls, tool starts, and spawns." },
@@ -95,11 +95,11 @@ export type ReviewToolRow = {
 };
 
 export const REVIEW_TOOLS: ReviewToolRow[] = [
-  { tool: "ReadFile", purpose: "Read line-numbered slices of any file at the exact head commit.", boundary: "Confined to checkout (no .., no .git, no symlink escape); 400-line window; 2 MB cap; binary refused." },
+  { tool: "ReadFile", purpose: "Read line-numbered slices of any file at the exact head commit.", boundary: "Confined to checkout (no .., no .git, no symlink escape); 400 lines by default, configurable with end_line; 2 MB cap; binary refused." },
   { tool: "Grep", purpose: "Search the tree via git grep, returning path:line:text.", boundary: "No pathspec magic; 50 matches default (200 max); 400 chars per line." },
   { tool: "ListFiles", purpose: "List one directory with file sizes.", boundary: "Non-recursive; capped at 300 entries; confined to checkout." },
   { tool: "FileDiff", purpose: "Inspect the PR's change to one file with up to 60 lines of context.", boundary: "14,000-character cap per call." },
-  { tool: "RunCheck", purpose: "Run an owner-named compile, type-check, or test command.", boundary: "Only commands declared in ~/.strata-agent/review.json; no shell; scratch copy without .git; timeout; minimal env; no network via unshare -rn." },
+  { tool: "RunCheck", purpose: "Run an owner-named compile, type-check, or test command.", boundary: "Only commands declared in ~/.strata-agent/review.json; no shell; scratch copy without .git; timeout; minimal env; network isolation via unshare -rn required by default (refuses if unavailable unless require_isolation is false)." },
   { tool: "Complete", purpose: "Submit final status, summary, and structured findings.", boundary: "Completion gate refuses malformed, duplicate, out-of-diff, or unanchored findings (max 15)." },
 ];
 
