@@ -266,3 +266,86 @@ def test_a_back_test_does_not_supersede_the_current_heads_unfinished_review(
     )
     db_session.refresh(current)
     assert current.status == "running"  # still recoverable by poll
+
+
+@pytest.mark.parametrize(
+    ("paths", "reason"),
+    [
+        (["package.json", "package-lock.json"], "only dependency files changed"),
+        (["web/pnpm-lock.yaml", "uv.lock", "requirements-dev.txt"], "only dependency files changed"),
+        (["README.md", "docs/design/overview.png"], "only documentation changed"),
+        (["uv.lock", "CHANGELOG.md"], "only dependency and documentation files changed"),
+        (["src/app.py", "README.md"], None),
+        (["package.json", "src/app.js"], None),
+        ([], None),
+    ],
+)
+def test_files_reason_skips_dependency_only_and_documentation_only_changes(
+    paths: list[str], reason: str | None
+) -> None:
+    assert dispatcher.files_reason(paths) == reason
+
+
+def test_a_dependency_only_pr_is_recorded_as_skipped_without_a_review(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote, paths=["package.json", "package-lock.json"])
+    rt = runtime(http_server, remote, tmp_path)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm([]))
+    assert row is not None
+    assert (row.status, row.detail) == ("skipped", "only dependency files changed")
+
+
+def test_expand_repos_takes_an_owners_repositories_minus_forks_archived_and_exclusions() -> None:
+    class Gh:
+        def owned_repos(self) -> list[dict[str, object]]:
+            return [
+                {"full_name": "me/old", "pushed_at": "2026-01-01T00:00:00Z"},
+                {"full_name": "me/new", "pushed_at": "2026-12-01T00:00:00Z"},
+                {"full_name": "me/forked", "fork": True},
+                {"full_name": "me/gone", "archived": True},
+                {"full_name": "me/contest", "pushed_at": "2026-06-01T00:00:00Z"},
+                {"full_name": "org/shared", "pushed_at": "2026-12-05T00:00:00Z"},
+            ]
+
+    got = dispatcher.expand_repos(Gh(), ["me/*", "-me/contest", "other/lib", "me/new"])
+    assert got == ["me/new", "me/old", "other/lib"]
+    assert dispatcher.expand_repos(Gh(), ["a/b", "a/c"]) == ["a/b", "a/c"]  # no owner pattern: no API call needed
+
+
+def test_poll_leaves_heads_committed_before_since_alone_and_records_them(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    import datetime
+
+    since = datetime.datetime(2026, 12, 9, 7, 0, tzinfo=datetime.UTC)
+    http_server.route(
+        "GET",
+        f"/repos/{REPO}/pulls",
+        [pr_json(remote, 7, updated_at="2026-12-10T00:00:00Z"), pr_json(remote, 8, updated_at="2026-12-01T00:00:00Z")],
+    )
+    http_server.route(
+        "GET", f"/repos/{REPO}/commits/{remote.head}", {"commit": {"committer": {"date": "2026-12-01T00:00:00Z"}}}
+    )
+    http_server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote, 7, updated_at="2026-12-10T00:00:00Z"))
+    rt = runtime(http_server, remote, tmp_path)
+    rows = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm([]), since=since)
+    assert [(r.number, r.status) for r in rows] == [(7, "skipped")]
+    kept = db_session.scalars(select(PrReview)).all()
+    assert [(r.number, r.status) for r in kept] == [(7, "skipped")]  # #8 was not even looked up
+    assert "before the review start" in kept[0].detail
+
+
+def test_a_rename_of_source_into_documentation_is_still_reviewed(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    http_server.route(
+        "GET",
+        f"/repos/{REPO}/pulls/7/files",
+        [{"filename": "docs/notes.md", "previous_filename": "src/app.py", "status": "renamed"}],
+    )
+    rt = runtime(http_server, remote, tmp_path)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])))
+    assert row is not None
+    assert row.status != "skipped"

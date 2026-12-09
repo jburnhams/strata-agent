@@ -92,6 +92,7 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "review_post": "false",
         "review_settle": "120",
         "review_diff_format": "numbered",
+        "review_since": "",
     }
     assert client.put("/api/settings", json={"default_priority": "urgent"}).status_code == 400
     assert client.put("/api/settings", json={"default_model": "claude-opus", "default_priority": "high"}).json() == {
@@ -107,6 +108,7 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "review_post": "false",
         "review_settle": "120",
         "review_diff_format": "numbered",
+        "review_since": "",
     }
 
     runs: list[tuple[str, int, str]] = []

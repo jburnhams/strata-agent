@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any, cast
 
 from sqlalchemy.orm import Session
-from strata_python.github import GitHub
 from strata_python.gitrepo import Checkout, checkout
 from strata_python.http import HttpError
 
@@ -28,6 +27,7 @@ from strataagent.review.config import ReviewConfig
 from strataagent.review.diff import DiffFormat, ReviewDiff, build_diff
 from strataagent.review.envelope import SYSTEM_PROMPT, build_envelope
 from strataagent.review.findings import Confidence, ReviewReport, parse_findings
+from strataagent.review.github import ReviewGitHub
 from strataagent.review.tools import ReviewWorkspace, review_tools
 from strataagent.tools import ToolGroup
 
@@ -61,7 +61,7 @@ class HeadMoved(RuntimeError):
 class ReviewRuntime:
     """What a review needs from outside: the GitHub client, the model, the policy and where to put checkouts."""
 
-    gh: GitHub
+    gh: ReviewGitHub
     cfg: ReviewConfig
     workroot: Path
     model: str = "claude-haiku-5-5-api"

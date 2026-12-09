@@ -232,11 +232,12 @@ def cmd_review(a: argparse.Namespace) -> int:
                 rows = review_dispatcher.poll(
                     s,
                     rt,
-                    repos,
+                    review_dispatcher.expand_repos(rt.gh, repos),
                     llm_client=client,
                     max_reviews=a.max,
                     review_bots=a.bots,
                     settle=settings.review_settle(),
+                    since=settings.review_since(),
                 )
             out = [review_dispatcher.summarise(r) for r in rows]
     except (ValueError, KeyError) as e:

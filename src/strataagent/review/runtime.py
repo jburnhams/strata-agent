@@ -3,11 +3,10 @@
 import os
 from pathlib import Path
 
-from strata_python.github import GitHub
-
 from strataagent import settings
 from strataagent.review.config import load_config
 from strataagent.review.diff import DiffFormat
+from strataagent.review.github import ReviewGitHub
 from strataagent.review.pipeline import ReviewRuntime
 
 
@@ -21,7 +20,7 @@ def make_runtime(
 ) -> ReviewRuntime:
     """The runtime for this machine. `GITHUB_TOKEN` (or `GH_TOKEN`) is read by the client; without it only public
     repositories can be read and nothing can be posted."""
-    gh = GitHub(user_agent="strata-agent-review")
+    gh = ReviewGitHub(user_agent="strata-agent-review")
     return ReviewRuntime(
         gh=gh,
         cfg=load_config(),
