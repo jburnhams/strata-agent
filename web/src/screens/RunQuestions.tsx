@@ -120,7 +120,7 @@ function Answered({ gate }: { gate: ClarifyRecord }) {
       {gate.state === 'resolved' && <span className="type-body-sm text-muted-foreground">{answer}</span>}
       {gate.execute_run_id !== null && (
         <span className="type-body-sm">
-          Approved: <TextLink to={`/runs/${gate.execute_run_id}`}>run #{gate.execute_run_id} took the action</TextLink>
+          Approved: <TextLink to={`/runs/${gate.execute_run_id}`}>run #{gate.execute_run_id} was started to take the action</TextLink>
         </span>
       )}
     </li>

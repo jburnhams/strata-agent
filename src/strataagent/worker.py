@@ -91,7 +91,7 @@ def default_tools_for_run(
         group = agent_harness.tools_for_vectorise_run(run, root=artifact_root, llm_client=llm_client)
         _attach_mcp_tools(group, spec, run)
         return group
-    if spec.criteria or spec.mcp_servers or spec.ask_user:
+    if spec.criteria or spec.mcp_servers or spec.ask_user or spec.keel_tools:
         group = ToolGroup([*keel_builtin_tools(), make_complete_tool(criteria=spec.criteria)])
         if spec.ask_user:
             group.add(make_ask_user_tool())

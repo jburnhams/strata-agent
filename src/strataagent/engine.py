@@ -80,6 +80,9 @@ class RunSpec(ApiModel):
     # Grants `AskUser` (a clarify question to a person that parks the run as `waiting_human`). Off by default: an
     # unattended run with nobody to answer would wait out the gate's 7 days (agent-design `tools.md`, AskUser rows).
     ask_user: bool = False
+    # Grants the Keel built-ins and `Complete` to a run with no criteria or MCP servers (which otherwise has no tools):
+    # the run an approval starts needs them to act and finish, but must not be able to ask again.
+    keel_tools: bool = False
 
 
 class RunDigest(ApiModel):

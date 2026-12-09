@@ -280,7 +280,13 @@ export const handlers = [
       execute_run_id: executes ? 9 : null,
     }
     mock.questions[gate.run_id] = (mock.questions[gate.run_id] ?? []).map(g => (g.id === gate.id ? answered : g))
+    const asking = mock.runs.find(r => r.id === gate.run_id)
     mock.runs = mock.runs.map(r => (r.id === gate.run_id ? { ...r, status: executes ? 'done' : 'queued' } : r))
+    if (executes && asking) {
+      // The child the server queues: it exists (so the link opens) and has not started.
+      const child: RunSummary = { ...asking, id: 9, status: 'queued', parent_run_id: asking.id, turns: 0, outcome: null, digest: null }
+      mock.runs = [child, ...mock.runs]
+    }
     return HttpResponse.json(answered)
   }),
   http.get(at(paths.templates), () => HttpResponse.json(mock.templates)),

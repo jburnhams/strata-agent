@@ -162,8 +162,12 @@ describe('A run waiting for a person', () => {
     await user.click(screen.getByRole('radio', { name: 'Approve' }))
     await user.click(screen.getByRole('button', { name: 'Send reply' }))
 
-    expect(await screen.findByRole('link', { name: 'run #9 took the action' })).toHaveAttribute('href', expect.stringContaining('/runs/9'))
+    expect(await screen.findByRole('link', { name: 'run #9 was started to take the action' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/runs/9'),
+    )
     expect(mock.runs.find(r => r.id === 3)?.status).toBe('done')
+    expect(mock.runs.find(r => r.id === 9)?.status).toBe('queued')
   })
 
   it('a decline puts the asking run back in the queue', async () => {
@@ -173,7 +177,7 @@ describe('A run waiting for a person', () => {
     await user.click(await screen.findByRole('radio', { name: 'Decline' }))
     await user.click(screen.getByRole('button', { name: 'Send reply' }))
     expect(await screen.findByText('Answered')).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /took the action/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /started to take the action/ })).not.toBeInTheDocument()
     expect(mock.runs.find(r => r.id === 3)?.status).toBe('queued')
   })
 

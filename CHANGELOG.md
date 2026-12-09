@@ -12,6 +12,7 @@ Jonathan: pick up the other gate slices. This is the second, `approve_action` (`
 - `src/strataagent/engine.py`: `end_approved_run`.
 - `web/src/screens/RunQuestions.tsx`, `web/src/mocks/handlers.ts`, `web/stories/runs.stories.tsx`, `web/tests/integration/RunsScreen.test.tsx`, `web/openapi.json`, `web/src/api.generated.ts`: the action is shown (operation and target in bold, steps, files), the button reads "Send reply", an answered approval links the run that took it; story `WaitingForApproval` (baselines added by the workflow).
 - `tests/unit/test_approve_action.py` (**new**), `tests/unit/test_clarify.py`: tests; `docs/implementation-plan.md`.
+- Review fixes: blank `operation`, `target` or `steps` is refused (stripped first); the acting run gets `RunSpec.keel_tools` (new, with `worker.default_tools_for_run`) so turning `ask_user` off does not leave it with no tools; the link says the run "was started" to take the action, since it is only queued; the mock server creates the child run its link points to.
 - **Not built, and said so**: the bytes of staged files are not hashed (`formats.md` §5 says an approval lapses when they change; here only the action and path names are bound), a pipeline stage cannot ask for approval (refused when it asks, since the pipeline would wait on a run it does not know), principal sets.
 
 ## 2026-12-09

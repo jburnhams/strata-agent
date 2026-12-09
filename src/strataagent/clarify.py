@@ -22,7 +22,7 @@ import json
 import secrets
 from typing import Literal, cast
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
@@ -56,6 +56,15 @@ class ClarifyAction(ApiModel):
     target: str = Field(min_length=1, max_length=MAX_OPTION)  # empty is refused: nobody approves something unnamed
     steps: str = Field(min_length=1, max_length=MAX_QUESTION)
     staged_paths: list[str] = Field(default_factory=list, max_length=MAX_STAGED)
+
+    @field_validator("operation", "target", "steps")
+    @classmethod
+    def _named(cls, value: str) -> str:
+        """Strip, then refuse what is left empty: a target of spaces is still nobody approving something named."""
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        return value
 
 
 class ClarifyReply(ApiModel):
@@ -274,7 +283,7 @@ def _start_execute_run(s: Session, asking: AgentRun, gate: ClarifyGate, action: 
     """Queue the run that takes the approved action. It gets the original task and the action, not the transcript.
 
     It is a child of the asking run, so what it spends counts against the same tree budget. It cannot ask for another
-    approval (`ask_user` off): an approved action that wants a second yes is a new plan, and the asking run is the one
+    approval (`ask_user` off, `keel_tools` on so it keeps the built-ins it needs to act and finish): an approved action that wants a second yes is a new plan, and the asking run is the one
     that decides that. It is not a pipeline stage: a stage that asks for approval is refused when it asks (see
     `open_gate`), because the pipeline would wait on a run it does not know about."""
     spec = engine.RunSpec.model_validate_json(asking.spec_json)
@@ -289,7 +298,7 @@ def _start_execute_run(s: Session, asking: AgentRun, gate: ClarifyGate, action: 
     )
     return engine.create_run(
         s,
-        spec.model_copy(update={"initial_user_message": message, "ask_user": False}),
+        spec.model_copy(update={"initial_user_message": message, "ask_user": False, "keel_tools": True}),
         parent_run_id=asking.id,
         commit=False,
     )

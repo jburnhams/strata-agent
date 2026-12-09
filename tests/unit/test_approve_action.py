@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from strataagent import clarify, engine
+from strataagent import clarify, engine, worker
 from strataagent.models import AgentRun, ClarifyGate, PipelineRun
 from tests.unit.test_clarify import ScriptedLlm, call, tools
 
@@ -80,8 +80,12 @@ def test_a_yes_starts_a_fresh_run_without_the_transcript_and_ends_the_asking_run
     assert "<target>origin/main</target>" in body
     assert "<path>notes.md</path>" in body
     assert "Push the fix?" not in body
-    # The acting run cannot ask for another yes.
-    assert engine.RunSpec.model_validate_json(execute.spec_json).ask_user is False
+    # The acting run cannot ask for another yes, but keeps the built-ins it needs to act and finish.
+    execute_spec = engine.RunSpec.model_validate_json(execute.spec_json)
+    assert (execute_spec.ask_user, execute_spec.keel_tools) == (False, True)
+    names = {t["function"]["name"] for t in worker.default_tools_for_run(execute).advertised_schemas()}
+    assert {"Complete", "Read"} <= names
+    assert "AskUser" not in names
     events = [e for e in engine.list_events(db_session, run.id) if e.kind == "gate_resolved"]
     assert events[-1].payload["execute_run_id"] == execute.id
 
@@ -122,6 +126,7 @@ def test_an_approval_of_a_changed_action_is_refused(db_session: Session, tmp_pat
     ("action", "message"),
     [
         ({"operation": "push", "target": "", "steps": "go"}, "target"),
+        ({"operation": "push", "target": "   ", "steps": "go"}, "target"),
         ({"operation": "push", "target": "main"}, "steps"),
         (None, "action"),
     ],
