@@ -15,7 +15,7 @@ import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -200,6 +200,7 @@ def review_pr(
     llm_client: llm.LlmClient,
     review_bots: bool = False,
     force: bool = False,
+    replace_row: int | None = None,
     allow_closed: bool = False,
     at_sha: str = "",
     settle: float = 0,
@@ -219,6 +220,25 @@ def review_pr(
         return None  # pushed to since it was listed: the settle check is on the head about to be reviewed, not the listed one
     head = at_sha or pr.head_sha
     existing = find(s, repo, number, head)
+    if existing is not None and replace_row is not None:
+        # A poll chose to take over this one attempt (an interrupted pass, or a retry after an infrastructure failure). If another poll got
+        # there first the head now holds a different, fresher row, which must not be replaced on the strength of a stale choice.
+        taken = s.scalars(
+            update(PrReview)
+            .where(
+                PrReview.id == replace_row,
+                PrReview.id == existing.id,
+                PrReview.status == existing.status,
+                PrReview.updated == existing.updated,
+            )
+            .values(status="replaced")
+            .returning(PrReview.id)
+        ).first()
+        if taken is None:
+            s.rollback()
+            return find(s, repo, number, head)
+        s.refresh(existing)
+        force = True
     if existing is not None and not force:
         return existing
     if existing is not None:
@@ -286,7 +306,10 @@ def _record(s: Session, row: PrReview, run: PipelineRun) -> None:
         row.status, row.detail = "stale", str(out.get("error"))[:2000]
     else:
         row.status = "failed"
-        row.detail = json.dumps(out)[:2000]
+        outcome = out.get("outcome")
+        kind = str(cast(dict[str, Any], outcome).get("failure_kind") or "") if isinstance(outcome, dict) else ""
+        # The kind leads the detail: a long error text must not push it past the stored length (a poll reads it to decide on a retry).
+        row.detail = (f"{kind}: " if kind else "") + json.dumps(out)[:1900]
 
 
 # A review that failed because strata-models or its provider was down (the client had already waited and retried) is asked for again on a
@@ -296,7 +319,7 @@ INFRA_RETRIES = 3
 
 
 def _retry_infrastructure(s: Session, row: PrReview) -> bool:
-    if row.status != "failed" or '"failure_kind": "infra_failure"' not in row.detail:
+    if row.status != "failed" or not row.detail.startswith("infra_failure:"):
         return False
     updated = row.updated if row.updated.tzinfo else row.updated.replace(tzinfo=datetime.UTC)
     if _now() - updated < INFRA_RETRY_AFTER:
@@ -304,7 +327,9 @@ def _retry_infrastructure(s: Session, row: PrReview) -> bool:
     earlier = s.scalar(
         select(func.count())
         .select_from(PrReview)
-        .where(PrReview.repo == row.repo, PrReview.number == row.number, PrReview.head_sha.like(f"{row.head_sha[:30]}~%"))
+        .where(
+            PrReview.repo == row.repo, PrReview.number == row.number, PrReview.head_sha.like(f"{row.head_sha[:30]}~%")
+        )
     )
     return (earlier or 0) < INFRA_RETRIES
 
@@ -367,7 +392,7 @@ def poll(
     `workers` reviews that many heads at once (a review is mostly waiting for the model, so a pass of five takes as long as the slowest,
     not the sum); each worker has a session of its own from `session_factory`, which `workers > 1` requires. The heads to review are
     chosen first, one at a time, so two workers never take the same head."""
-    todo: list[tuple[str, PullRequest, bool]] = []
+    todo: list[tuple[str, PullRequest, int | None]] = []
     for repo in repos:
         for pr in rt.gh.pulls(repo, state="open", max_items=FIRST_PAGE):
             if len(todo) >= max_reviews:
@@ -379,10 +404,10 @@ def poll(
             existing = find(s, repo, pr.number, pr.head_sha)
             if existing is not None and not _interrupted(existing) and not _retry_infrastructure(s, existing):
                 continue
-            todo.append((repo, pr, existing is not None))
+            todo.append((repo, pr, existing.id if existing is not None else None))
 
-    def one(session: Session, item: tuple[str, PullRequest, bool]) -> PrReview | None:
-        repo, pr, force = item
+    def one(session: Session, item: tuple[str, PullRequest, int | None]) -> PrReview | None:
+        repo, pr, replace_row = item
         return review_pr(
             session,
             rt,
@@ -390,7 +415,7 @@ def poll(
             pr.number,
             llm_client=llm_client,
             review_bots=review_bots,
-            force=force,
+            replace_row=replace_row,
             settle=settle,
             since=since,  # a comment or a label that only bumped `updated_at` is not a new head: the check is on the head's commit date
         )
@@ -401,7 +426,7 @@ def poll(
         raise ValueError("poll with several workers needs a session_factory: sessions are not shared between threads")
     factory = session_factory
 
-    def in_thread(item: tuple[str, PullRequest, bool]) -> PrReview | None:
+    def in_thread(item: tuple[str, PullRequest, int | None]) -> PrReview | None:
         with factory() as own:
             row = one(own, item)
             if row is not None:

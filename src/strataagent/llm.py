@@ -169,7 +169,7 @@ class StrataModelsClient:
 
     # Waits between attempts when strata-models cannot be reached or a provider is overloaded.
     # About 8 minutes in all: a strata-models restart loads its models and can take several minutes (a 3.5 minute allowance lost a review on
-    # 2026-12-09). Together with the longest model call (1800 s) it stays inside the engine's lease (LEASE_SECONDS).
+    # 2026-12-09). With the longest model call (1800 s) and up to eight failed attempts (30 s each) it stays inside the engine's lease (LEASE_SECONDS).
     RETRY_WAITS_S: tuple[float, ...] = (2.0, 5.0, 15.0, 30.0, 60.0, 90.0, 120.0, 180.0)
     # An attempt that failed slower than this was a timeout, not a restart: asking again could pay for the call twice.
     RETRY_ONLY_UNDER_S = 30.0
