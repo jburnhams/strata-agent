@@ -381,3 +381,34 @@ def test_poll_with_workers_reviews_heads_at_once_and_each_once(
         )
         == []
     )
+
+
+def test_poll_asks_again_for_a_review_that_failed_on_infrastructure_a_few_times_only(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    http_server.route("GET", f"/repos/{REPO}/pulls", [pr_json(remote, 7)])
+    script_pr(http_server, remote, 7)
+    rt = runtime(http_server, remote, tmp_path)
+    pull = rt.gh.pull(REPO, 7)
+    infra = (
+        '{"stage": "review", "outcome": {"error": "strata-models is not reachable", "failure_kind": "infra_failure"}}'
+    )
+    long_ago = dispatcher.datetime.timedelta(minutes=10)
+
+    def fail_head(detail: str, age: dispatcher.datetime.timedelta = long_ago) -> None:
+        row = dispatcher.find(db_session, REPO, 7, pull.head_sha) or dispatcher._claim(db_session, pull, "running")
+        assert row is not None
+        row.status, row.detail, row.updated = "failed", detail, dispatcher._now() - age
+        db_session.commit()
+
+    fail_head('{"stage": "review", "outcome": {"error": "the model refused"}}')  # not infrastructure: stays failed
+    assert dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm()) == []
+    fail_head(infra, age=dispatcher.datetime.timedelta(seconds=30))  # too recent: the service may still be coming back
+    assert dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm()) == []
+
+    for _ in range(dispatcher.INFRA_RETRIES):
+        fail_head(infra)
+        rows = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm(read_then_complete([])))
+        assert [r.status for r in rows] == ["done"]
+    fail_head(infra)  # asked for the allowed number of times already: it stays failed
+    assert dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm()) == []

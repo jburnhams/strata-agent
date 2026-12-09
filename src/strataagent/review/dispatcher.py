@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
@@ -289,6 +289,26 @@ def _record(s: Session, row: PrReview, run: PipelineRun) -> None:
         row.detail = json.dumps(out)[:2000]
 
 
+# A review that failed because strata-models or its provider was down (the client had already waited and retried) is asked for again on a
+# later pass, a few times, not left failed for good: the head key would otherwise keep every later poll away from it.
+INFRA_RETRY_AFTER = datetime.timedelta(minutes=5)
+INFRA_RETRIES = 3
+
+
+def _retry_infrastructure(s: Session, row: PrReview) -> bool:
+    if row.status != "failed" or '"failure_kind": "infra_failure"' not in row.detail:
+        return False
+    updated = row.updated if row.updated.tzinfo else row.updated.replace(tzinfo=datetime.UTC)
+    if _now() - updated < INFRA_RETRY_AFTER:
+        return False
+    earlier = s.scalar(
+        select(func.count())
+        .select_from(PrReview)
+        .where(PrReview.repo == row.repo, PrReview.number == row.number, PrReview.head_sha.like(f"{row.head_sha[:30]}~%"))
+    )
+    return (earlier or 0) < INFRA_RETRIES
+
+
 def _interrupted(row: PrReview) -> bool:
     updated = row.updated if row.updated.tzinfo else row.updated.replace(tzinfo=datetime.UTC)
     return row.status == "running" and _now() - updated > INTERRUPTED_AFTER
@@ -357,7 +377,7 @@ def poll(
             if since is not None and _before(pr.updated_at, since):
                 continue  # not touched since the start: nothing to look up
             existing = find(s, repo, pr.number, pr.head_sha)
-            if existing is not None and not _interrupted(existing):
+            if existing is not None and not _interrupted(existing) and not _retry_infrastructure(s, existing):
                 continue
             todo.append((repo, pr, existing is not None))
 
