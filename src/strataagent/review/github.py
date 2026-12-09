@@ -10,7 +10,19 @@ class ReviewGitHub(GitHub):
     """strata-python's GitHub client plus the two reads polling many repositories needs (candidates to move upstream)."""
 
     def owned_repos(self) -> list[dict[str, Any]]:
-        """The repositories the token's account owns, private ones included (`GET /user/repos?affiliation=owner`)."""
+        """The repositories the token's account owns, private ones included (`GET /user/repos?affiliation=owner`); for a GitHub App's
+        installation token, which cannot read that, the repositories the app is installed on (`GET /installation/repositories`)."""
+        if os.environ.get("STRATA_AGENT_GITHUB_LOGIN", "").endswith("[bot]"):
+            out: list[dict[str, Any]] = []
+            for page in range(1, 41):
+                data = cast(
+                    dict[str, Any], self._get_json("/installation/repositories", {"per_page": 100, "page": page})
+                )
+                got = cast(list[dict[str, Any]], data.get("repositories") or [])
+                out += got
+                if len(got) < 100:
+                    break
+            return out
         return [dict(d) for d in self._pages("/user/repos", {"affiliation": "owner", "sort": "pushed"}, max_items=2000)]
 
     _me: str = ""
