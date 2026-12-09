@@ -105,6 +105,7 @@ def test_the_review_is_not_posted_if_the_head_moved_while_it_ran(
         http_server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote), once=True)
     pushed = pr_json(remote, head={"sha": "f" * 40, "ref": "pr", "repo": {"full_name": REPO}})
     http_server.route("GET", f"/repos/{REPO}/pulls/7", pushed)  # the post stage sees a push
+    http_server.route("GET", f"/repos/{REPO}/pulls/7/files", [{"filename": "src/app.py", "status": "modified"}])
     http_server.route("GET", f"/repos/{REPO}/pulls/7/comments", [])
     http_server.route("GET", f"/repos/{REPO}/issues/7/comments", [])
     http_server.route("GET", f"/repos/{REPO}/pulls/7/reviews", [])

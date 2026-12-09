@@ -1706,6 +1706,10 @@
      "review_settle": {
       "title": "Review Settle",
       "type": "string"
+     },
+     "review_since": {
+      "title": "Review Since",
+      "type": "string"
      }
     },
     "required": [
@@ -1713,6 +1717,7 @@
      "default_model",
      "default_priority",
      "review_repos",
+     "review_since",
      "review_model",
      "review_llm_timeout",
      "review_settle",

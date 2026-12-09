@@ -17,18 +17,19 @@ from typing import Any, cast
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from strata_python.github import GitHub, PullRequest, Review, ReviewComment
+from strata_python.github import PullRequest, Review, ReviewComment
 
 from strataagent import llm
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.review import dispatcher
 from strataagent.review.config import ReviewConfig
 from strataagent.review.findings import Finding, parse_findings
+from strataagent.review.github import ReviewGitHub
 from strataagent.review.pipeline import ReviewRuntime
 from strataagent.review.runtime import workroot
 
 
-class BenchGitHub(GitHub):
+class BenchGitHub(ReviewGitHub):
     """A GitHub client with no network: the PR is `pr.json`, the code is a local checkout, nobody has commented."""
 
     def __init__(self, pr_json: dict[str, Any], checkout: Path) -> None:

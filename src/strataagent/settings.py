@@ -8,7 +8,11 @@
 
 Pull-request review (`strata-agent review`, see docs/review.md); the GitHub token is `GITHUB_TOKEN` or `GH_TOKEN`, never a setting:
 
-  review_repos        `owner/name` repositories `review poll` watches (comma-separated in the environment).
+  review_repos        `owner/name` repositories `review poll` watches (comma-separated in the environment). `owner/*` is every
+                      repository the token's account owns under that name (forks and archived ones left out), and `-owner/name`
+                      takes one out again.
+  review_since        ISO time (`2026-12-09T07:00:00Z`): `review poll` leaves heads committed before it alone, so turning the
+                      poller on for many repositories does not review their backlog. Empty (default) means no limit.
   review_model        model for the review run (default: the chat role's model).
   review_llm_timeout  seconds one model call may take in a review (default 1800).
   review_settle       seconds a pull request must stay unchanged before its head is reviewed (default 120).
@@ -23,6 +27,7 @@ Redraw (`strata-agent redraw`, see docs/still-redraw.md):
 
   retrospective_model  model that reads a finished run and files what got in its way (`strata-agent retrospective`)."""
 
+import datetime
 import math
 from typing import Literal, cast
 
@@ -53,6 +58,19 @@ def _timeout_seconds(value: str) -> str:
     return _seconds(value, allow_zero=False)
 
 
+def _since(value: str) -> str:
+    """Normaliser for `review_since`: empty, or a time with a zone (`Z` or an offset), so it compares with GitHub's timestamps."""
+    text = value.strip()
+    if text:
+        try:
+            when = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError(f"review_since is an ISO time such as 2026-12-09T07:00:00Z, not {text!r}") from None
+        if when.tzinfo is None:
+            raise ValueError("review_since needs a zone: end it with Z or an offset such as +00:00")
+    return text
+
+
 SETTINGS = Settings(
     "strata-agent",
     [
@@ -60,6 +78,7 @@ SETTINGS = Settings(
         Setting("default_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("default_priority", default="normal", choices=list(PRIORITIES)),
         ListSetting("review_repos", sep=","),
+        Setting("review_since", default="", normalise=_since),
         Setting("review_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("review_llm_timeout", default="1800", normalise=_timeout_seconds),
         Setting("review_settle", default="120", normalise=_settle_seconds),
@@ -90,6 +109,12 @@ def default_priority() -> Priority:
 def review_repos() -> list[str]:
     """Repositories (`owner/name`) the review poller watches."""
     return SETTINGS.get_list("review_repos")
+
+
+def review_since() -> datetime.datetime | None:
+    """Heads committed before this time are not reviewed by `review poll` (None: no limit)."""
+    text = SETTINGS.get("review_since")
+    return datetime.datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
 
 
 def review_llm_timeout() -> float:

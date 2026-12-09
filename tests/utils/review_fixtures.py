@@ -3,19 +3,19 @@
 from pathlib import Path
 from typing import Any
 
-from strata_python.github import GitHub
 from strata_python.http import Http
 from strata_python.http_server import ScriptedServer
 
 from strataagent import llm
 from strataagent.review.config import ReviewConfig
+from strataagent.review.github import ReviewGitHub
 from strataagent.review.pipeline import ReviewRuntime
 from tests.utils.gitfixtures import Remote
 
 REPO = "octo/app"
 
 
-class LocalGitHub(GitHub):
+class LocalGitHub(ReviewGitHub):
     """The real client against the loopback API, cloning from a local repository instead of github.com."""
 
     def __init__(self, api_url: str, clone: str) -> None:
@@ -45,9 +45,19 @@ def pr_json(remote: Remote, number: int = 7, **over: Any) -> dict[str, Any]:
 
 
 def script_pr(
-    server: ScriptedServer, remote: Remote, number: int = 7, *, comments: list[dict[str, Any]] | None = None
+    server: ScriptedServer,
+    remote: Remote,
+    number: int = 7,
+    *,
+    comments: list[dict[str, Any]] | None = None,
+    paths: list[str] | None = None,
 ) -> None:
     server.route("GET", f"/repos/{REPO}/pulls/{number}", pr_json(remote, number))
+    server.route(
+        "GET",
+        f"/repos/{REPO}/pulls/{number}/files",
+        [{"filename": p, "status": "modified"} for p in paths or ["src/app.py"]],
+    )
     server.route("GET", f"/repos/{REPO}/pulls/{number}/comments", comments or [])
     server.route("GET", f"/repos/{REPO}/issues/{number}/comments", [])
     server.route("GET", f"/repos/{REPO}/pulls/{number}/reviews", [])

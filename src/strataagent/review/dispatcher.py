@@ -82,6 +82,70 @@ def skip_reason(
     return None if pinned else size_reason(pr.additions + pr.deletions, pr.changed_files)
 
 
+# What a "dependency-only" or "documentation-only" change touches: the manifests and lockfiles package managers rewrite, and prose.
+# A PR whose every file is one of these (or a mix of the two) has nothing for a code review to say.
+_DEPENDENCY_FILES = frozenset(
+    [
+        "package.json",
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "bun.lock",
+        "bun.lockb",
+        "uv.lock",
+        "poetry.lock",
+        "pdm.lock",
+        "pipfile",
+        "pipfile.lock",
+        "pyproject.toml",
+        "requirements.txt",
+        "cargo.toml",
+        "cargo.lock",
+        "go.mod",
+        "go.sum",
+        "gemfile",
+        "gemfile.lock",
+        "composer.json",
+        "composer.lock",
+        "packages.lock.json",
+        "dependabot.yml",
+        "renovate.json",
+        ".pre-commit-config.yaml",
+        ".python-version",
+        ".nvmrc",
+        ".node-version",
+        ".tool-versions",
+        "mise.toml",
+    ]
+)
+_DOC_SUFFIXES = (".md", ".mdx", ".rst", ".txt", ".adoc", ".png", ".jpg", ".jpeg", ".gif", ".svg")
+_DOC_NAMES = frozenset(
+    ["license", "licence", "copying", "notice", "authors", "contributors", "changelog", "codeowners"]
+)
+
+
+def _is_dependency(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1].lower()
+    return name in _DEPENDENCY_FILES or (name.startswith("requirements") and name.endswith(".txt"))
+
+
+def _is_doc(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1].lower()
+    return name in _DOC_NAMES or name.endswith(_DOC_SUFFIXES) or path.lower().startswith(("docs/", "doc/"))
+
+
+def files_reason(paths: list[str]) -> str | None:
+    """Why a PR is not reviewed given what it touches: only dependency manifests and lockfiles, or only documentation, or both."""
+    if not paths or not all(_is_dependency(p) or _is_doc(p) for p in paths):
+        return None
+    deps = any(_is_dependency(p) for p in paths)
+    docs = any(not _is_dependency(p) for p in paths)
+    if deps and docs:
+        return "only dependency and documentation files changed"
+    return "only dependency files changed" if deps else "only documentation changed"
+
+
 def find(s: Session, repo: str, number: int, head_sha: str) -> PrReview | None:
     return s.scalar(
         select(PrReview).where(PrReview.repo == repo, PrReview.number == number, PrReview.head_sha == head_sha)
@@ -161,6 +225,10 @@ def review_pr(
     why = skip_reason(pr, review_bots=review_bots, allow_closed=allow_closed, pinned=pinned)
     if why is not None:
         return _claim(s, pr, "skipped", why, at_sha) or find(s, repo, number, head)
+    if not pinned and not allow_closed:
+        why = files_reason([f.path for f in rt.gh.files(repo, number)])
+        if why is not None:
+            return _claim(s, pr, "skipped", why) or find(s, repo, number, head)
     row = _claim(s, pr, "running", "", at_sha)
     if row is None:
         return find(s, repo, number, head)
@@ -217,6 +285,35 @@ def _interrupted(row: PrReview) -> bool:
     return row.status == "running" and _now() - updated > INTERRUPTED_AFTER
 
 
+def _before(timestamp: str, since: datetime.datetime) -> bool:
+    return datetime.datetime.fromisoformat(timestamp.replace("Z", "+00:00")) < since
+
+
+def expand_repos(gh: Any, repos: list[str]) -> list[str]:
+    """`owner/*` becomes the repositories the token's account owns under that name (forks, archived and disabled ones left out),
+    and `-owner/name` removes one; plain names pass through. Newest-pushed first, so a busy account's active repositories are polled
+    before the quiet ones within the `max_reviews` bound."""
+    out: list[str] = []
+    skip = {r[1:].lower() for r in repos if r.startswith("-")}
+    owners = {r[:-2].lower() for r in repos if r.endswith("/*")}
+    if owners:
+        rows = sorted(gh.owned_repos(), key=lambda d: str(d.get("pushed_at") or ""), reverse=True)
+        out += [
+            str(d["full_name"])
+            for d in rows
+            if str(d["full_name"]).split("/")[0].lower() in owners
+            and not d.get("fork")
+            and not d.get("archived")
+            and not d.get("disabled")
+        ]
+    out += [r for r in repos if not r.startswith("-") and not r.endswith("/*")]
+    kept: dict[str, str] = {}
+    for r in out:
+        if r.lower() not in skip:
+            kept.setdefault(r.lower(), r)
+    return list(kept.values())
+
+
 def poll(
     s: Session,
     rt: ReviewRuntime,
@@ -226,6 +323,7 @@ def poll(
     max_reviews: int = 5,
     review_bots: bool = False,
     settle: float = 0,
+    since: datetime.datetime | None = None,
 ) -> list[PrReview]:
     """Review new heads across `repos`, at most `max_reviews` this pass (a bound on spend; the rest wait for the next).
 
@@ -241,9 +339,14 @@ def poll(
                 return done
             if settle and _age(pr.updated_at) < settle:
                 continue  # still moving: the next pass takes it (`review_pr` checks again on the head it fetches)
+            if since is not None and _before(pr.updated_at, since):
+                continue  # not touched since the start: nothing to look up
             existing = find(s, repo, pr.number, pr.head_sha)
             if existing is not None and not _interrupted(existing):
                 continue
+            if since is not None and existing is None and _before(rt.gh.commit_date(repo, pr.head_sha), since):
+                _claim(s, pr, "skipped", f"head committed before the review start ({since.isoformat()})")
+                continue  # a comment or a label bumped the PR, not a push: the head is the backlog the start time leaves alone
             row = review_pr(
                 s,
                 rt,
