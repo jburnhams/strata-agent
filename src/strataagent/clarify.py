@@ -19,13 +19,14 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import engine
-from strataagent.models import AgentRun, ClarifyGate
+from strataagent import engine, gates
+from strataagent.models import AgentRun, ClarifyGate, PipelineRun
 
 # Under `defaults.policy` in the design; there is no policy file here yet, so the default is the constant.
 EXPIRY_DAYS = 7
 MAX_QUESTION = 4000
 MAX_OPTIONS = 4
+MAX_OPTION = 200
 MAX_ANSWER = 4000
 
 ClarifyState = Literal["open", "resolved", "expired"]
@@ -120,6 +121,8 @@ def open_gate(s: Session, run_id: int, question: str, context: str, option_label
 
 
 def list_for_run(s: Session, run_id: int) -> list[ClarifyRecord]:
+    if s.get(AgentRun, run_id) is None:
+        raise KeyError(f"There is no run {run_id}.")
     expire(s, run_id)
     rows = s.scalars(select(ClarifyGate).where(ClarifyGate.run_id == run_id).order_by(ClarifyGate.id.desc()))
     return [record(gate) for gate in rows]
@@ -145,6 +148,11 @@ def expire(s: Session, run_id: int | None = None) -> None:
         run = s.get(AgentRun, gate_run_id)
         if run is not None and run.status == "waiting_human":
             engine.block_waiting_run(s, run, "clarify_expired", gate_id=gate_id)
+            # A pipeline stage that asked is parked as `waiting`; nothing advances it again, so end it here, as
+            # `gates.expire` does for an edge approval.
+            pipeline = s.get(PipelineRun, run.pipeline_run_id) if run.pipeline_run_id is not None else None
+            if pipeline is not None and pipeline.status == "waiting":
+                gates.mark_blocked(pipeline, "clarify_expired")
     s.commit()
 
 

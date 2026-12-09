@@ -859,9 +859,16 @@ def make_ask_user_tool() -> ToolSpec:
             return ToolResult(
                 text=f"Error: question and context are each at most {clarify.MAX_QUESTION} characters.", is_error=True
             )
-        if options and (not 2 <= len(options) <= clarify.MAX_OPTIONS or not all(options)):
+        if options and (
+            not 2 <= len(options) <= clarify.MAX_OPTIONS
+            or not all(options)
+            or any(len(o) > clarify.MAX_OPTION for o in options)
+        ):
             return ToolResult(
-                text=f"Error: options must be 2 to {clarify.MAX_OPTIONS} non-empty choices, or omitted for an open question.",
+                text=(
+                    f"Error: options must be 2 to {clarify.MAX_OPTIONS} non-empty choices of at most "
+                    f"{clarify.MAX_OPTION} characters each, or omitted for an open question."
+                ),
                 is_error=True,
             )
         try:

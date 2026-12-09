@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from strataagent import clarify, engine, llm, store, worker
 from strataagent.builtins import make_ask_user_tool
-from strataagent.models import AgentRun, ClarifyGate
+from strataagent.models import AgentRun, ClarifyGate, PipelineRun
 from strataagent.tools import ToolGroup, make_complete_tool
 
 
@@ -184,6 +184,7 @@ def test_ask_user_must_be_the_only_call_in_its_turn(db_session: Session, tmp_pat
         ({"question": "Q?", "options": ["only one"]}, "2 to 4"),
         ({"question": "Q?", "options": ["a", "b", "c", "d", "e"]}, "2 to 4"),
         ({"question": "Q?", "options": ["a", " "]}, "2 to 4"),
+        ({"question": "Q?", "options": ["a", "b" * (clarify.MAX_OPTION + 1)]}, "at most 200 characters"),
         ({"question": "Q?", "kind": "approve"}, "only kind 'clarify'"),
         ({"question": "x" * (clarify.MAX_QUESTION + 1)}, "at most"),
     ],
@@ -213,3 +214,34 @@ def test_deleting_a_run_removes_its_questions(db_session: Session, tmp_path: Pat
     run, _ = parked(db_session, tmp_path)
     store.delete_run(db_session, run.id)
     assert db_session.scalars(select(ClarifyGate)).first() is None
+
+
+def test_questions_of_a_missing_run_are_an_error_not_an_empty_list(db_session: Session):
+    with pytest.raises(KeyError, match="There is no run 99"):
+        clarify.list_for_run(db_session, 99)
+
+
+def test_an_expired_question_ends_the_pipeline_that_was_waiting_on_it(db_session: Session, tmp_path: Path):
+    pipeline = PipelineRun(
+        pipeline_name="p",
+        status="waiting",
+        current_stage=0,
+        input_json="{}",
+        state_json="{}",
+        output_json=None,
+        created=dt.datetime.now(dt.UTC),
+        updated=dt.datetime.now(dt.UTC),
+    )
+    db_session.add(pipeline)
+    db_session.flush()
+    fake = ScriptedLlm([call("AskUser", "a1", question="Which?")])
+    run = engine.create_run(
+        db_session, engine.RunSpec(initial_user_message="go", ask_user=True), pipeline_run_id=pipeline.id
+    )
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=tools(), artifact_root=tmp_path)
+    db_session.execute(update(ClarifyGate).values(expires=dt.datetime.now(dt.UTC) - dt.timedelta(seconds=1)))
+    db_session.commit()
+    clarify.expire(db_session)
+    ended = db_session.get_one(PipelineRun, pipeline.id, populate_existing=True)
+    assert ended.status == "blocked"
+    assert ended.output_json == '{"reason": "clarify_expired"}'
