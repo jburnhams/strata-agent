@@ -284,3 +284,20 @@ def test_cut_calls_are_asked_again_until_the_whole_sequence_would_overrun_the_le
         client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
     assert len(calls) == 2
     assert waits == [2.0]
+
+
+def test_the_chat_answer_carries_the_list_cost_beside_the_charge():
+    from strata_python.clients import models as sm
+
+    raw = {
+        "text": "ok",
+        "usage": {"prompt_tokens": 10, "completion_tokens": 2, "cost_usd": 0.0, "list_cost_usd": 0.0123},
+    }
+    usage = llm._from_chat_answer(sm.ChatAnswer.from_json(raw), raw).usage  # pyright: ignore[reportPrivateUsage]
+    assert (usage.cost_usd, usage.list_cost_usd, usage.listed_usd) == (0.0, 0.0123, 0.0123)
+    older = {"text": "ok", "usage": {"prompt_tokens": 10, "completion_tokens": 2, "cost_usd": 0.5}}
+    usage = llm._from_chat_answer(sm.ChatAnswer.from_json(older), older).usage  # pyright: ignore[reportPrivateUsage]
+    assert (usage.list_cost_usd, usage.listed_usd) == (
+        None,
+        0.5,
+    )  # a service that gives no list price: what was charged

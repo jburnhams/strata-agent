@@ -17,6 +17,14 @@ Jonathan: improve the review agent on ReviewBench (score, turns, request size, c
 - `src/strataagent/review/bench.py`: the exported usage also carries `turns` and `cache_write_tokens`.
 - `docs/review.md`: the measured effect. Held-out test set, Ember judge: score 0.332 to 0.403, recall 24.5 % to 30.9 %, turns 18.1 to 11.2, cost per PR $0.026 to $0.018.
 
+
+**List cost beside the charge, and the benchmark prices at the list price**
+Jonathan: strata-models now gives a call's list cost next to what was charged (a model that is free for now charges 0); show both on the review result, and use the list cost for benchmarks. Needs strata-models #301 deployed to carry real list figures; against an older service the list cost equals the charge. Branch `claude/list-cost`.
+- `src/strataagent/llm.py`: `LlmUsage.list_cost_usd` (None = the service did not say), `listed_usd`; read from the chat answer's `usage`.
+- `src/strataagent/models.py`, migration `7e4b2d9a3c15`, `engine.py`: `runs.list_cost_usd` accumulated per turn (a run begun before the column counts its earlier turns at what they cost).
+- `src/strataagent/review/status.py`, `dispatcher.py`: the status comment's line reads `$0.0000 charged, $0.0213 at list price` when they differ, one figure when they do not.
+- `src/strataagent/review/bench.py`: the findings file's `usage.cost_usd` is the list cost (so a ReviewBench score and `reviewer_cost_usd` price the reviewer as it will cost); `usage.charged_cost_usd` is what was charged.
+
 **An app installation lists its repositories from the installation**
 `review_repos = owner/*` expanded through `GET /user/repos`, which a GitHub App's installation token cannot call, so the first passes as the app failed (403). With `STRATA_AGENT_GITHUB_LOGIN` set to a bot login, `ReviewGitHub.owned_repos` pages `GET /installation/repositories` (the repositories the app is installed on; `expand_repos` still filters by owner). Branch `claude/app-repo-list`.
 - `src/strataagent/review/github.py`, `docs/review.md` ('Posting as a GitHub App'), `tests/unit/test_review_status.py`.

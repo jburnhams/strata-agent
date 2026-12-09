@@ -170,3 +170,13 @@ def test_finish_adds_the_usage_line_with_the_time_since_start_only_when_the_mode
     assert json.loads([r for r in http_server.requests if r.method in ("POST", "PATCH")][-1].body)["body"].endswith(
         "1 turn"
     )
+
+
+def test_the_cost_shows_what_was_charged_and_what_it_is_at_the_list_price_when_they_differ() -> None:
+    free = Usage(turns=2, cost_usd=0.0, list_cost_usd=0.0213).line(5)
+    assert "$0.0000 charged, $0.0213 at list price" in free
+    same = Usage(turns=2, cost_usd=0.05, list_cost_usd=0.05).line(5)
+    assert "$0.0500" in same
+    assert "charged" not in same
+    assert "$0.0500" in Usage(turns=2, cost_usd=0.05).line(5)  # no list price given: the one figure
+    assert "cost not reported" in Usage(turns=2).line(5)
