@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**Review prompt v3: wider scope, fewer turns (branch `claude/review-prompt-v2`; the third reviewer prompt, v1 and v2 are in `docs/review-prompt-changes.md`)**
+Jonathan: improve the review agent on ReviewBench (score, turns, request size, cache). Measured with the composite score in jburnhams/reviewbench-results `agent-eval/`.
+- `src/strataagent/review/envelope.py`: the system prompt asks for missing declarations, reliability gaps, false docs, maintainability and test gaps (`minor` when small), a pass over each changed file, and batched reads aiming for about 12 turns.
+- `src/strataagent/review/bench.py`: the exported usage also carries `turns` and `cache_write_tokens`.
+- `docs/review.md`: the measured effect. Held-out test set, Ember judge: score 0.332 to 0.403, recall 24.5 % to 30.9 %, turns 18.1 to 11.2, cost per PR $0.026 to $0.018.
+
 **An app installation lists its repositories from the installation**
 `review_repos = owner/*` expanded through `GET /user/repos`, which a GitHub App's installation token cannot call, so the first passes as the app failed (403). With `STRATA_AGENT_GITHUB_LOGIN` set to a bot login, `ReviewGitHub.owned_repos` pages `GET /installation/repositories` (the repositories the app is installed on; `expand_repos` still filters by owner). Branch `claude/app-repo-list`.
 - `src/strataagent/review/github.py`, `docs/review.md` ('Posting as a GitHub App'), `tests/unit/test_review_status.py`.
