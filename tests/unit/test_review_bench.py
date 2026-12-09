@@ -143,3 +143,48 @@ def test_a_review_lost_to_a_restart_is_asked_again_when_the_service_is_back(
     )
     assert len(out["findings"]) == 1
     assert waits == [bench.INFRA_RETRY_WAIT_S]
+
+
+def test_a_failure_that_is_not_infrastructure_is_not_asked_again_and_retries_are_bounded(
+    remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    from strataagent import llm
+
+    class Broken:
+        def __init__(self, error: llm.LlmError) -> None:
+            self.error, self.calls = error, 0
+
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            self.calls += 1
+            raise self.error
+
+        def submit_async(self, req: llm.LlmRequest) -> int:
+            raise self.error
+
+        def poll_async(self, job_id: int) -> llm.LlmResponse | None:
+            raise self.error
+
+    waits: list[float] = []
+    own = Broken(llm.LlmError("HTTP 400: bad request"))
+    with pytest.raises(RuntimeError, match="did not finish"):
+        bench.run_bench_task(
+            db_session,
+            env=env_for(remote, tmp_path),
+            model="m",
+            llm_client=own,
+            workdir=tmp_path / "w1",
+            sleep=waits.append,
+        )
+    assert waits == []  # the reviewer's own failure fails the task at once
+
+    infra = Broken(llm.LlmInfrastructureError("strata-models is not reachable: closed connection"))
+    with pytest.raises(RuntimeError, match="did not finish"):
+        bench.run_bench_task(
+            db_session,
+            env=env_for(remote, tmp_path),
+            model="m",
+            llm_client=infra,
+            workdir=tmp_path / "w2",
+            sleep=waits.append,
+        )
+    assert len(waits) == bench.dispatcher.INFRA_RETRIES  # asked again a bounded number of times, then the task fails

@@ -260,3 +260,26 @@ def test_a_cut_call_is_not_asked_again_once_the_lease_would_be_overrun(monkeypat
     with pytest.raises(llm.LlmInfrastructureError):
         client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
     assert len(calls) == 1  # 1700 s + 502 s of waits + a 1800 s call is more than the lease
+
+
+def test_cut_calls_are_asked_again_until_the_whole_sequence_would_overrun_the_lease(monkeypatch: pytest.MonkeyPatch):
+    """The bound is cumulative: two 600 s cuts are retried, the third attempt starts too late for a full call to fit, so it is not."""
+    clock = [0.0]
+    monkeypatch.setattr(llm.time, "monotonic", lambda: clock[0])
+    calls: list[int] = []
+
+    def cut(*_a: object, **_k: object) -> None:
+        clock[0] += 600.0
+        calls.append(1)
+        raise sm.Unavailable(
+            "strata-models is not reachable at http://x: Remote end closed connection without response"
+        )
+
+    monkeypatch.setattr(sm, "chat", cut)
+    waits: list[float] = []
+    client = llm.StrataModelsClient(
+        timeout=1800.0, sleep=lambda w: (waits.append(w), clock.__setitem__(0, clock[0] + w))[0]
+    )
+    with pytest.raises(llm.LlmInfrastructureError):
+        client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
+    assert 1 < len(calls) < len(llm.StrataModelsClient.RETRY_WAITS_S)

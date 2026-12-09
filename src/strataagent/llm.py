@@ -193,7 +193,7 @@ class StrataModelsClient:
 
     def _while_unreachable(self, call: Callable[[], _T]) -> _T:
         first = time.monotonic()
-        for wait in self.RETRY_WAITS_S:
+        for n, wait in enumerate(self.RETRY_WAITS_S):
             started = time.monotonic()
             try:
                 return call()
@@ -210,7 +210,7 @@ class StrataModelsClient:
                 )
                 # A cut call is asked again only while the whole sequence stays inside the engine's lease: this attempt, the waits still to
                 # come and one more call as long as the longest allowed would otherwise run past it (LEASE_SECONDS, 3600 s).
-                in_lease = time.monotonic() - first + sum(self.RETRY_WAITS_S) + self.timeout < self.LEASE_BUDGET_S
+                in_lease = time.monotonic() - first + sum(self.RETRY_WAITS_S[n:]) + self.timeout < self.LEASE_BUDGET_S
                 slow = time.monotonic() - started > self.RETRY_ONLY_UNDER_S
                 if not (gone or busy) or (slow and not (dropped and in_lease)):
                     raise
