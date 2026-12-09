@@ -167,6 +167,9 @@ def step_one(
         raise KeyError(f"There is no run {run_id}.")
     if row.status in engine.TERMINAL_STATUSES:
         return _finish(s, row, artifact_root)
+    if row.status == "waiting_human":
+        # Parked on a question: nothing to drive, and rebuilding its tools (MCP discovery) could fail the run.
+        return engine.summarize_run(row)
     pending = engine.pending_mcp_task(row)
     if pending and time.time() < min(pending.poll_at, pending.deadline):
         return engine.summarize_run(row)

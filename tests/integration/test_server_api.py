@@ -100,3 +100,39 @@ def test_vectorisation_approval_over_http(server: str, decision: str):
         assert pipeline.status == ("done" if decision == "approve" else "blocked")
         if decision == "approve":
             assert json.loads(pipeline.output_json or "{}")["svg_sha256"] == gate["bound_digest"]
+
+
+def test_a_question_is_read_and_answered_over_http_and_the_run_resumes(server: str, cli: Cli):
+    from strataagent import clarify, db
+    from strataagent.models import AgentRun
+
+    created = json.loads(cli("run", "Paint the sky", "--ask-user", "--json").stdout)
+    run_id = created["id"]
+    # The model's own call is not scripted here (it needs strata-models), so park the run as the engine does.
+    with db.session() as s:
+        gate = clarify.open_gate(s, run_id, "Which colour?", "The brief says both.", ["Blue", "Grey"])
+        s.get_one(AgentRun, run_id).status = "waiting_human"
+        s.commit()
+        digest = gate.bound_digest
+
+    status, questions = call(server, "GET", f"/api/runs/{run_id}/questions")
+    assert status == 200
+    assert [(q["state"], q["question"], [o["label"] for o in q["options"]]) for q in questions] == [
+        ("open", "Which colour?", ["Blue", "Grey"])
+    ]
+    assert call(server, "GET", "/api/runs/99/questions")[0] == 404
+
+    stale = call(
+        server, "POST", f"/api/questions/{questions[0]['id']}/replies", {"bound_digest": "0" * 64, "option_id": "o1"}
+    )
+    assert stale == (400, {"detail": "This question is no longer open for that answer.", "payload": None})
+    assert call(server, "GET", f"/api/runs/{run_id}")[1]["status"] == "waiting_human"
+
+    status, answered = call(
+        server,
+        "POST",
+        f"/api/questions/{questions[0]['id']}/replies",
+        {"bound_digest": digest, "option_id": "o2", "text": "darker"},
+    )
+    assert (status, answered["state"], answered["option_id"], answered["answer"]) == (200, "resolved", "o2", "darker")
+    assert call(server, "GET", f"/api/runs/{run_id}")[1]["status"] == "queued"

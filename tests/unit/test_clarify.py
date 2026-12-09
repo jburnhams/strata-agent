@@ -245,3 +245,15 @@ def test_an_expired_question_ends_the_pipeline_that_was_waiting_on_it(db_session
     ended = db_session.get_one(PipelineRun, pipeline.id, populate_existing=True)
     assert ended.status == "blocked"
     assert ended.output_json == '{"reason": "clarify_expired"}'
+
+
+def test_stepping_a_parked_run_leaves_it_parked_without_building_its_tools(db_session: Session, tmp_path: Path):
+    run, _ = parked(db_session, tmp_path)
+
+    def refuse(_run: AgentRun) -> ToolGroup:
+        raise AssertionError("a run waiting for a person has no tools to build")
+
+    summary = worker.step_one(
+        db_session, run.id, llm_client=ScriptedLlm([]), tools_for_run=refuse, artifact_root=tmp_path
+    )
+    assert summary.status == "waiting_human"

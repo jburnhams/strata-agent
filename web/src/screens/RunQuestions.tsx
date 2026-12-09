@@ -1,6 +1,6 @@
 // The one question: "Is this run waiting for me, and what does it need to hear?"
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AsyncButton, ChoiceGroup, DataView, Field, format, Skeleton, Status, Textarea, useAsyncAction, useLoad } from 'strata-react'
 import { api, type ClarifyRecord, keys } from '../api'
 
@@ -71,6 +71,8 @@ function OpenQuestion({ gate, runId }: { gate: ClarifyRecord; runId: number }) {
           error={send.error}
           labels={{ idle: 'Send answer', pending: 'Sending…', done: 'Sent' }}
         />
+        {/* The button announces the refusal to a screen reader only; the sentence is shown here for everyone. */}
+        {send.phase === 'error' && <p className="type-body-sm text-danger">{send.error}</p>}
       </div>
     </form>
   )
@@ -96,6 +98,15 @@ export function RunQuestions({ runId }: { runId: number }) {
     queryKey: keys.runQuestions(runId),
     queryFn: () => api.get('/api/runs/{run_id}/questions', { path: { run_id: runId } }),
   })
+  const queryClient = useQueryClient()
+  // Reading the questions closes a gate that ran out, and that ends the run: the header and the events read earlier are
+  // stale. Not the questions themselves: invalidating those would read them again.
+  const hasExpired = load.status === 'ready' && load.data.some(g => g.state === 'expired')
+  useEffect(() => {
+    if (!hasExpired) return
+    void queryClient.invalidateQueries({ queryKey: keys.run(runId), exact: true })
+    void queryClient.invalidateQueries({ queryKey: keys.runEvents(runId) })
+  }, [hasExpired, queryClient, runId])
   if (load.status === 'ready' && load.data.length === 0) return null
   return (
     <section aria-labelledby="questions-heading" className="grid gap-3">

@@ -161,7 +161,7 @@ describe('A run waiting for a person', () => {
     const { user } = openApp('/runs/3')
     await user.type(await screen.findByRole('textbox', { name: 'Add a note (optional)' }), 'Blue please')
     await user.click(screen.getByRole('button', { name: 'Send answer' }))
-    expect(await screen.findByText(/This question is no longer open for that answer/)).toBeInTheDocument()
+    expect((await screen.findAllByText(/This question is no longer open for that answer/)).length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
   })
 
