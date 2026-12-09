@@ -58,7 +58,6 @@ def test_read_file_windows_and_says_where_to_continue(ws: tools.ReviewWorkspace,
         (".git/config", ".git"),
         ("nope.py", "is not a file"),
         ("logo.bin", "binary"),
-        ("src", "is not a file"),
         ("", "relative to the repository root"),
     ],
 )
@@ -112,7 +111,12 @@ def test_list_files_shows_the_tree_at_the_head(ws: tools.ReviewWorkspace, db_ses
     assert "other.txt" not in root  # only on main
     assert call(tools.make_list_files(ws), db_session, path=".").text == root  # "." is the root too
     assert "app.py" in call(tools.make_list_files(ws), db_session, path="src").text
-    assert call(tools.make_list_files(ws), db_session, path="nope").is_error
+    near = call(
+        tools.make_list_files(ws), db_session, path="nope"
+    )  # a folder that is not there answers with the nearest that is
+    assert not near.is_error
+    assert "nearest folder that exists is ." in near.text
+    assert "README.md" in near.text
     assert call(tools.make_list_files(ws), db_session, path="../x").is_error
 
 
