@@ -1,5 +1,6 @@
 from typing import Any
 
+import pytest
 from strata_python.http_server import ScriptedServer
 
 from strataagent.review.status import MARKER, ReviewStatus, watch_tools
@@ -88,3 +89,16 @@ def test_nothing_that_goes_wrong_escapes_the_status(http_server: ScriptedServer)
     st.start()
     st.tool_used("ReadFile", {})
     st.finish("done", "posted", 1, 1)  # none of these raises
+
+
+def test_the_login_comes_from_the_environment_for_a_github_app_token(
+    http_server: ScriptedServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STRATA_AGENT_GITHUB_LOGIN", "review-app[bot]")
+    assert (
+        LocalGitHub(http_server.url, "").whoami() == "review-app[bot]"
+    )  # no /user call: an installation token cannot make one
+    assert http_server.requests == []
+    monkeypatch.delenv("STRATA_AGENT_GITHUB_LOGIN")
+    http_server.route("GET", "/user", {"login": "jonathan"})
+    assert LocalGitHub(http_server.url, "").whoami() == "jonathan"
