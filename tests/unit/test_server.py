@@ -91,6 +91,7 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "review_llm_timeout": "1800",
         "review_post": "false",
         "review_settle": "120",
+        "review_workers": "4",
         "review_diff_format": "numbered",
         "review_since": "",
     }
@@ -107,6 +108,7 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "review_llm_timeout": "1800",
         "review_post": "false",
         "review_settle": "120",
+        "review_workers": "4",
         "review_diff_format": "numbered",
         "review_since": "",
     }

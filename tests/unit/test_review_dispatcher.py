@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import select
@@ -349,3 +350,30 @@ def test_a_rename_of_source_into_documentation_is_still_reviewed(
     row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])))
     assert row is not None
     assert row.status != "skipped"
+
+
+def test_poll_with_workers_reviews_heads_at_once_and_each_once(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session, db_engine: Any
+) -> None:
+    """Two heads are reviewed by two workers, each on a session of its own, and the rows come back in listing order."""
+    http_server.route("GET", f"/repos/{REPO}/pulls", [pr_json(remote, 7), pr_json(remote, 8, draft=True)])
+    script_pr(http_server, remote, 7)
+    http_server.route("GET", f"/repos/{REPO}/pulls/8", pr_json(remote, 8, draft=True))
+    rt = runtime(http_server, remote, tmp_path)
+    with pytest.raises(ValueError, match="session_factory"):  # sessions are not shared between threads
+        dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm(), workers=2)
+    rows = dispatcher.poll(
+        db_session,
+        rt,
+        [REPO],
+        llm_client=FakeLlm(read_then_complete([FINDING])),
+        workers=2,
+        session_factory=lambda: Session(db_engine),
+    )
+    assert [(r.number, r.status) for r in rows] == [(7, "done"), (8, "skipped")]
+    assert (
+        dispatcher.poll(
+            db_session, rt, [REPO], llm_client=FakeLlm(), workers=2, session_factory=lambda: Session(db_engine)
+        )
+        == []
+    )

@@ -12,6 +12,9 @@ record."""
 
 import datetime
 import json
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager
 from typing import Any
 
 from sqlalchemy import select, update
@@ -330,6 +333,8 @@ def poll(
     review_bots: bool = False,
     settle: float = 0,
     since: datetime.datetime | None = None,
+    workers: int = 1,
+    session_factory: Callable[[], AbstractContextManager[Session]] | None = None,
 ) -> list[PrReview]:
     """Review new heads across `repos`, at most `max_reviews` this pass (a bound on spend; the rest wait for the next).
 
@@ -337,12 +342,16 @@ def poll(
     new. A push bumps `updated_at`, so a new head is among the newest-updated pulls; only a repository with more than FIRST_PAGE open
     pulls can hide one (pushed down by that many later updates before it was reviewed, or a repository added late), and it waits
     until its PR is updated again. `settle` seconds must pass since the PR last changed before its head is reviewed, so a push still being made (several commits
-    in a row) is reviewed once, not once per commit."""
-    done: list[PrReview] = []
+    in a row) is reviewed once, not once per commit.
+
+    `workers` reviews that many heads at once (a review is mostly waiting for the model, so a pass of five takes as long as the slowest,
+    not the sum); each worker has a session of its own from `session_factory`, which `workers > 1` requires. The heads to review are
+    chosen first, one at a time, so two workers never take the same head."""
+    todo: list[tuple[str, PullRequest, bool]] = []
     for repo in repos:
         for pr in rt.gh.pulls(repo, state="open", max_items=FIRST_PAGE):
-            if len(done) >= max_reviews:
-                return done
+            if len(todo) >= max_reviews:
+                break
             if settle and _age(pr.updated_at) < settle:
                 continue  # still moving: the next pass takes it (`review_pr` checks again on the head it fetches)
             if since is not None and _before(pr.updated_at, since):
@@ -350,20 +359,38 @@ def poll(
             existing = find(s, repo, pr.number, pr.head_sha)
             if existing is not None and not _interrupted(existing):
                 continue
-            row = review_pr(
-                s,
-                rt,
-                repo,
-                pr.number,
-                llm_client=llm_client,
-                review_bots=review_bots,
-                force=existing is not None,
-                settle=settle,
-                since=since,  # a comment or a label that only bumped `updated_at` is not a new head: the check is on the head's commit date
-            )
+            todo.append((repo, pr, existing is not None))
+
+    def one(session: Session, item: tuple[str, PullRequest, bool]) -> PrReview | None:
+        repo, pr, force = item
+        return review_pr(
+            session,
+            rt,
+            repo,
+            pr.number,
+            llm_client=llm_client,
+            review_bots=review_bots,
+            force=force,
+            settle=settle,
+            since=since,  # a comment or a label that only bumped `updated_at` is not a new head: the check is on the head's commit date
+        )
+
+    if workers <= 1 or len(todo) <= 1:
+        return [r for r in (one(s, item) for item in todo) if r is not None]
+    if session_factory is None:
+        raise ValueError("poll with several workers needs a session_factory: sessions are not shared between threads")
+    factory = session_factory
+
+    def in_thread(item: tuple[str, PullRequest, bool]) -> PrReview | None:
+        with factory() as own:
+            row = one(own, item)
             if row is not None:
-                done.append(row)
-    return done
+                own.refresh(row)
+                own.expunge(row)  # it is read after its session closes
+            return row
+
+    with ThreadPoolExecutor(max_workers=min(workers, len(todo))) as pool:
+        return [r for r in pool.map(in_thread, todo) if r is not None]
 
 
 def recent(s: Session, *, limit: int = 30) -> list[ReviewSummary]:
