@@ -36,7 +36,7 @@ def test_progress_edits_the_existing_comment_at_most_every_twenty_seconds_and_th
     st.tool_used("Grep", {"pattern": "average"})
     st.finish("done", "posted", 2, 2)
     patches = [r.body.decode() for r in http_server.requests if r.method == "PATCH"]
-    assert len(patches) == 3  # start, one progress edit, the outcome
+    assert len(patches) == 3  # the first write found the comment; the progress edit and the outcome are single edits
     assert "2 tool calls so far" in patches[1]
     assert "Latest: Grep average" in patches[1]
     assert "2 comments posted" in patches[2]
@@ -47,6 +47,7 @@ def test_the_outcome_wording_for_each_ending(http_server: ScriptedServer) -> Non
     http_server.route("GET", "/user", {"login": "bot"})
     http_server.route("GET", f"/repos/{REPO}/issues/7/comments", [])
     http_server.route("POST", f"/repos/{REPO}/issues/7/comments", {"id": 1})
+    http_server.route("PATCH", f"/repos/{REPO}/issues/comments/1", {"id": 1})
     http_server.route("GET", f"/repos/{REPO}/issues/7/reactions", [])
     st = make(http_server, [0.0])
     for args, want in (
@@ -56,7 +57,7 @@ def test_the_outcome_wording_for_each_ending(http_server: ScriptedServer) -> Non
         (("failed", '{"failure_kind": "infra_failure"}', 0, 0), "will be tried again"),
     ):
         st.finish(*args)
-        assert want in [r.body.decode() for r in http_server.requests if r.method == "POST"][-1]
+        assert want in [r.body.decode() for r in http_server.requests if r.method in ("POST", "PATCH")][-1]
 
 
 def test_watched_tools_report_after_they_run() -> None:
@@ -70,3 +71,20 @@ def test_watched_tools_report_after_they_run() -> None:
     [wrapped] = watch_tools([spec], Spy())  # type: ignore[arg-type]
     assert wrapped.handler(None, {"path": "x"}).text == "ok"  # type: ignore[arg-type]
     assert seen == [("ReadFile", {"path": "x"})]
+
+
+def test_nothing_that_goes_wrong_escapes_the_status(http_server: ScriptedServer) -> None:
+    class Broken(LocalGitHub):
+        def add_eyes(self, repo: str, number: int) -> None:
+            raise OSError("connection reset")
+
+        def upsert_comment(self, repo: str, number: int, marker: str, body: str) -> int:
+            raise RuntimeError("anything")
+
+        def remove_eyes(self, repo: str, number: int) -> None:
+            raise RuntimeError("anything")
+
+    st = ReviewStatus(Broken(http_server.url, ""), REPO, 7, "a" * 40, "m")
+    st.start()
+    st.tool_used("ReadFile", {})
+    st.finish("done", "posted", 1, 1)  # none of these raises

@@ -268,12 +268,14 @@ def review_pr(
         row.status, row.detail = "failed", f"{type(e).__name__}: {e}"[:2000]
         raise
     finally:
-        row.updated = _now()
-        s.commit()
-        remove_tree(workdir)
-        if status is not None:
-            rt.statuses.pop((repo, number, head), None)
-            status.finish(row.status, row.detail, row.findings_total, row.findings_posted)
+        try:
+            row.updated = _now()
+            s.commit()
+            remove_tree(workdir)
+        finally:  # the PR's comment and 👀 are ended even if the commit above failed
+            if status is not None:
+                rt.statuses.pop((repo, number, head), None)
+                status.finish(row.status, row.detail, row.findings_total, row.findings_posted)
     return row
 
 

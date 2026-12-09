@@ -1,13 +1,12 @@
 """What the poller shows on a PR while it reviews it: a 👀 reaction and one conversation comment it edits as the review goes, then rewrites
-with the outcome. Everything here is best effort: a GitHub error is logged and never fails or slows the review itself."""
+with the outcome. Everything here is best effort: whatever goes wrong is logged and never fails the review. The calls are made on the
+review's own thread (a progress edit is one request after the first write, at most every 20 s)."""
 
 import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
-
-from strata_python.http import HttpError
 
 from strataagent.review.github import ReviewGitHub
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
@@ -29,10 +28,16 @@ class ReviewStatus:
     calls: int = 0
     _last_edit: float = field(default=0.0, init=False)
 
+    _comment_id: int = field(default=0, init=False)
+
     def _write(self, text: str) -> None:
+        body = f"{MARKER}\n{text}"
         try:
-            self.gh.upsert_comment(self.repo, self.number, MARKER, f"{MARKER}\n{text}")
-        except (HttpError, KeyError, ValueError) as e:  # the comment is a courtesy
+            if self._comment_id:  # after the first write an edit is one request
+                self.gh.edit_comment(self.repo, self._comment_id, body)
+            else:
+                self._comment_id = self.gh.upsert_comment(self.repo, self.number, MARKER, body)
+        except Exception as e:  # the comment is a courtesy: nothing it hits may fail the review
             log.warning("could not write the review status on %s#%s: %s", self.repo, self.number, e)
 
     @property
@@ -42,7 +47,7 @@ class ReviewStatus:
     def start(self) -> None:
         try:
             self.gh.add_eyes(self.repo, self.number)
-        except HttpError as e:
+        except Exception as e:
             log.warning("could not react to %s#%s: %s", self.repo, self.number, e)
         self._last_edit = self.clock()
         self._write(f"👀 Reviewing {self._head} (automated, {self.model}). Reading the diff.")
@@ -74,7 +79,7 @@ class ReviewStatus:
         self._write(text)
         try:
             self.gh.remove_eyes(self.repo, self.number)
-        except HttpError as e:
+        except Exception as e:
             log.warning("could not remove the reaction on %s#%s: %s", self.repo, self.number, e)
 
 

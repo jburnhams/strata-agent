@@ -235,7 +235,7 @@ def test_the_pr_shows_a_status_comment_and_an_eyes_reaction_while_it_is_reviewed
     bodies = [
         r.body.decode()
         for r in http_server.requests
-        if r.path == f"/repos/{REPO}/issues/7/comments" and r.method == "POST"
+        if r.method in ("POST", "PATCH") and "/issues/" in r.path and r.path.split("/")[-1] != "reactions"
     ]
     assert "Reviewing" in bodies[0]
     assert "automated, test-model" in bodies[0]

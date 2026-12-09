@@ -12,10 +12,14 @@ class ReviewGitHub(GitHub):
         """The repositories the token's account owns, private ones included (`GET /user/repos?affiliation=owner`)."""
         return [dict(d) for d in self._pages("/user/repos", {"affiliation": "owner", "sort": "pushed"}, max_items=2000)]
 
+    _me: str = ""
+
     def whoami(self) -> str:
         """The login the token belongs to (`GET /user`)."""
-        data = cast(dict[str, Any], self._get_json("/user"))
-        return str(data.get("login") or "")
+        if not self._me:  # one call per client: the login does not change
+            data = cast(dict[str, Any], self._get_json("/user"))
+            self._me = str(data.get("login") or "")
+        return self._me
 
     def add_eyes(self, repo: str, number: int) -> None:
         """React 👀 to the PR (a second reaction by the same user is answered 200 and changes nothing)."""
@@ -36,6 +40,14 @@ class ReviewGitHub(GitHub):
                     f"{self.api_url}/repos/{repo}/issues/{number}/reactions/{item['id']}",
                     headers=self._headers(),
                 ).raise_for_status()
+
+    def edit_comment(self, repo: str, comment_id: int, body: str) -> None:
+        self.http.request(
+            "PATCH",
+            f"{self.api_url}/repos/{repo}/issues/comments/{comment_id}",
+            json_body={"body": body},
+            headers=self._headers(),
+        ).raise_for_status()
 
     def upsert_comment(self, repo: str, number: int, marker: str, body: str) -> int:
         """Write `body` (which must contain `marker`) as this user's conversation comment on the PR: edit the one that already carries the

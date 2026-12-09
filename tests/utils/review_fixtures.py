@@ -50,6 +50,7 @@ def script_status(server: ScriptedServer, number: int = 7) -> None:
     server.route("POST", f"/repos/{REPO}/issues/{number}/reactions", {"id": 1, "content": "eyes"})
     server.route("GET", f"/repos/{REPO}/issues/{number}/reactions", [])
     server.route("POST", f"/repos/{REPO}/issues/{number}/comments", {"id": 99})
+    server.route("PATCH", f"/repos/{REPO}/issues/comments/99", {"id": 99})
 
 
 def script_pr(
