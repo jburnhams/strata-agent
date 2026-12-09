@@ -240,6 +240,7 @@ def cmd_review(a: argparse.Namespace) -> int:
                     since=settings.review_since(),
                     workers=a.workers or settings.review_workers(),
                     session_factory=db.session,
+                    check_mentions=not a.no_mentions,
                 )
             out = [review_dispatcher.summarise(r) for r in rows]
     except (ValueError, KeyError) as e:
@@ -546,6 +547,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             sp.add_argument(
                 "--workers", type=int, default=0, help="reviews at once (default: the review_workers setting)"
             )
+            sp.add_argument("--no-mentions", action="store_true", help="skip scanning open PRs for @<bot> mentions")
         sp.add_argument("--post", action="store_true", help="post to GitHub (overrides the review_post setting)")
         sp.add_argument("--dry-run", action="store_true", help="record only, post nothing (overrides review_post)")
         sp.add_argument("--model", help="override the review_model setting")

@@ -292,6 +292,29 @@ class PrReviewThread(Base):
     standing_firm_count: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class PrReviewTrigger(Base):
+    """One `@mention` comment on a pull request handled by the review bot (on-demand review or read-only Q&A).
+
+    Keyed by `(repo, number, comment_id)` so polling never handles the same comment twice."""
+
+    __tablename__ = "pr_review_triggers"
+    __table_args__ = (UniqueConstraint("repo", "number", "comment_id"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    repo: Mapped[str] = mapped_column(String(200), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    comment_id: Mapped[int] = mapped_column(BigInteger)
+    comment_kind: Mapped[str] = mapped_column(String(16))  # "issue" | "review"
+    author: Mapped[str] = mapped_column(String(120))
+    mode: Mapped[str] = mapped_column(String(16))  # "review" | "ask" | "ignored"
+    status: Mapped[str] = mapped_column(String(16))  # "running" | "done" | "skipped" | "failed"
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    updated: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    run_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("runs.id"), nullable=True, default=None)
+    reply_comment_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None)
+    detail: Mapped[str] = mapped_column(Text, default="")
+
+
 class BenchRun(Base):
     """One judged ReviewBench run, imported from its folder (`review/bench_results.py`). The ratios are upstream's
     macro averages; `results_json` is its whole `results.json`."""

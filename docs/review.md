@@ -78,6 +78,14 @@ When a PR receives new commits after a completed review (`PrReview.status == "do
 - **Thread reconciliation:** open bot-authored threads (fetched via GitHub GraphQL `reviewThreads`, matching both REST `name[bot]` and GraphQL `name` logins) are classified into `code_changed`, `replied`, or `untouched`. Only `code_changed` and `replied` threads get `<code_then>` / `<changed_since>` reconciliation blocks; `Complete` requires `thread_updates` covering every one (`resolve_fixed`, `resolve_conceded`, `reply_standing_firm`, or `leave_open`). Replies pass the outbound text check, resolved threads call `resolveReviewThread`, and `pr_review_threads` enforces at most one `reply_standing_firm` per thread across all sessions.
 - **Anti-duplication & budgets:** `<review_state>` lists every open prior finding, `plan_post` also suppresses findings matching a prior finding's fingerprint (`finding_fingerprint`), non-blocker findings are gated to `<incremental_diff>` lines, and follow-up turns are capped at `FOLLOWUP_MAX_TURNS` (10).
 
+## Tagging the bot (`@mention`)
+
+`review/mentions.py` scans open PR conversation comments and inline review threads during `review poll` (opt out with `--no-mentions`) for unhandled `@<bot>` mentions (deduped in `pr_review_triggers` by `(repo, number, comment_id)`):
+
+- **On-demand review:** `@<bot>` or `@<bot> review` (with optional `force` / `--force` or `re-review`) runs the review pipeline on the current head.
+- **Read-only Q&A:** `@<bot> <question>` runs a short read-only pass (`ReadFile`, `Grep`, `ListFiles`, `FileDiff` only — no `Bash`, no `RunCheck`, no writes, capped at `QA_MAX_TURNS = 6` and `$0.50`) and replies in place (in-thread for inline comments, or in the PR conversation).
+- **Prompt-injection & authorisation guards:** bots and fork PRs are always skipped; only logins in `review.json`'s `tag_allow` (defaulting to the repository owner) may trigger. Untrusted text is sanitized (zero-width/bidi characters, HTML comments, and hidden HTML attributes stripped) and wrapped in per-run nonced `<external>` blocks separate from `<trigger_question>`, and every reply passes `rewrite_outbound`.
+
 ## Not built
 
 - The **second model** that validates each finding (agent-design `spec/review.md` §5) and the aggregation across specialists: the review is one agent, which the design's matched-spend rule makes the baseline anyway.
