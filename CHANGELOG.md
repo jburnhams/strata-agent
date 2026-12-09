@@ -4,6 +4,16 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**Follow-up reviews: interdiff scoping, thread reconciliation, and resolution (branch `feat/review-followup`)**
+Jonathan: handle follow-up commits to an already-reviewed PR efficiently — check if previous comments were addressed and resolve them or reply, review new work without duplicating existing comments, and avoid resending the whole PR on every push.
+- `src/strataagent/models.py`, `src/strataagent/migrations/20261209_48533ed6a46e_add_pr_review_threads_table.py` (**new**): `pr_review_threads` table storing GraphQL thread ids, root comment ids, finding fingerprints, status (`open|resolved|withdrawn`), and `standing_firm_count`.
+- `src/strataagent/review/github.py`: `ThreadComment`, `ReviewThread`, `_graphql`, `review_threads`, `reply_to_comment`, and `resolve_thread` (GraphQL `reviewThreads` + `resolveReviewThread`, REST thread replies).
+- `src/strataagent/review/diff.py`: `build_diff_between`, `ensure_commit_and_is_ancestor`, and `hunks_overlapping` for interdiffs and force-push/rebase detection.
+- `src/strataagent/review/followup.py` (**new**): prior-session lookup, thread classification (`code_changed` / `replied` / `untouched`), zero-token skip (`NothingNew`), compact interdiff-only envelope (`build_followup_envelope`), `FOLLOWUP_SYSTEM_PROMPT`, `gate_followup`, fingerprint hashing, and `execute_thread_updates` (enforcing `MAX_STANDING_FIRM_REPLIES = 1` and outbound text checks).
+- `src/strataagent/review/tools.py`, `post.py`, `pipeline.py`, `dispatcher.py`, `status.py`: wired follow-up mode, `thread_updates` on `Complete`, fingerprint deduplication, `NothingNew` skip handling, and thread counts in `ReviewStatus.finish`.
+- `tests/unit/test_review_followup.py` (**new**): end-to-end tests for fix resolution + new work review, zero-token skip, one-standing-firm-reply cap, force-push/rebase fallback, fingerprint deduplication, and `gate_followup`.
+- `docs/review.md`: documented follow-up reviews and removed interdiff re-review sessions from "Not built".
+
 **A review lost to a strata-models restart is asked again (branch `claude/run-resume`)**
 Jonathan: why did PRs die in a restart; retry, and if it still fails let it resume when the service is back. Found: a long Muse call in flight when strata-models restarted failed with "Remote end closed connection" after more than 30 s, and the client treats a failure that slow as a timeout (asking again could pay twice), so it gave up at once and the benchmark task failed (5 of 25 dev PRs, twice).
 - `llm.py`: a closed or reset connection is a restart, not a timeout, so it is retried (the usual waits, about 8 minutes) however long the call had run, while the sequence (this attempt, the waits to come and one more longest call) fits the engine's lease (`LEASE_BUDGET_S`, 3300 s of 3600); a call that timed out after the same time is still not repeated.

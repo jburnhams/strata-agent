@@ -266,6 +266,34 @@ class PrReview(Base):
     detail: Mapped[str] = mapped_column(Text, default="")
 
 
+class PrReviewThread(Base):
+    """One bot-authored inline review thread tracked across follow-up reviews of a pull request
+    (agent-design `spec/review.md` §7 and §11d).
+
+    Holds the GraphQL thread id (for resolution), the root REST comment id (for replies), a stable
+    finding fingerprint (for deduplication when lines shift), and `standing_firm_count` so the harness
+    enforces at most one standing-firm reply per thread across all sessions."""
+
+    __tablename__ = "pr_review_threads"
+    __table_args__ = (UniqueConstraint("repo", "number", "thread_id"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    repo: Mapped[str] = mapped_column(String(200), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    thread_id: Mapped[str] = mapped_column(String(120))
+    root_comment_id: Mapped[int] = mapped_column(BigInteger)
+    at_sha: Mapped[str] = mapped_column(String(40))
+    path: Mapped[str] = mapped_column(String(500))
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    updated: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    line: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    pr_review_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("pr_reviews.id"), nullable=True, default=None)
+    fingerprint: Mapped[str] = mapped_column(String(64), default="")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(24), default="open")
+    standing_firm_count: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class BenchRun(Base):
     """One judged ReviewBench run, imported from its folder (`review/bench_results.py`). The ratios are upstream's
     macro averages; `results_json` is its whole `results.json`."""

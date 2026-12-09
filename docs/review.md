@@ -69,10 +69,19 @@ A finding is `path`, `line`, optional `end_line`, `severity` (blocker, major, mi
 
 One review per head, event `COMMENT` (never approves or blocks), bound to the head SHA that was read. Held back: findings that repeat an existing comment (same file, within three lines, mostly the same words, whoever wrote it, including CodeRabbit), `low`-confidence findings that are not blockers, and anything over 10 comments. A review with no postable finding posts nothing (`post_clean` in the runtime). If GitHub refuses a line comment (422) the same findings go in the review body. Every string passes the **outbound text check** (`outbound.py`): mentions broken unless allowed, closing keywords broken, CI directives removed, slash-command lines put in code, and a disclosure line first.
 
+## Follow-up reviews (new commits on an already-reviewed PR)
+
+When a PR receives new commits after a completed review (`PrReview.status == "done"` on an earlier head SHA), `review/followup.py` switches the pipeline into a compact follow-up session (agent-design `spec/review.md` §3a, §7 and §11d):
+
+- **Interdiff & rebase safety:** the context stage fetches the previous reviewed head and checks ancestry (`merge-base`). If it is still an ancestor, only the interdiff (`last_head..head_sha`) is sent in `<incremental_diff>` (keeping prompt size proportional to the new commit rather than the whole PR; the reviewer can still call `FileDiff` or `ReadFile` when it needs broader context). On a force-push/rebase, `<incremental_diff>` is omitted (`rebased="true"`) and the review falls back to full scope.
+- **Zero-token skip:** if the interdiff is empty and no open bot-authored thread received a new reply, the review ends `skipped` with zero model calls.
+- **Thread reconciliation:** open bot-authored threads (fetched via GitHub GraphQL `reviewThreads`, matching both REST `name[bot]` and GraphQL `name` logins) are classified into `code_changed`, `replied`, or `untouched`. Only `code_changed` and `replied` threads get `<code_then>` / `<changed_since>` reconciliation blocks; `Complete` requires `thread_updates` covering every one (`resolve_fixed`, `resolve_conceded`, `reply_standing_firm`, or `leave_open`). Replies pass the outbound text check, resolved threads call `resolveReviewThread`, and `pr_review_threads` enforces at most one `reply_standing_firm` per thread across all sessions.
+- **Anti-duplication & budgets:** `<review_state>` lists every open prior finding, `plan_post` also suppresses findings matching a prior finding's fingerprint (`finding_fingerprint`), non-blocker findings are gated to `<incremental_diff>` lines, and follow-up turns are capped at `FOLLOWUP_MAX_TURNS` (10).
+
 ## Not built
 
 - The **second model** that validates each finding (agent-design `spec/review.md` §5) and the aggregation across specialists: the review is one agent, which the design's matched-spend rule makes the baseline anyway.
-- **Webhook** triggers (polling only); the **fix** stage and `review-fix` pipeline; **delegation** (it posts as whoever owns the token); a sandbox for `RunCheck`; re-review sessions with interdiffs (§7); a web screen (the CLI and the run records are the interface).
+- **Webhook** triggers (polling only); the **fix** stage and `review-fix` pipeline; **delegation** (it posts as whoever owns the token); a sandbox for `RunCheck`; a web screen (the CLI and the run records are the interface).
 - The post result records what the outbound text check changed under `rewrites`; it is not yet a run event.
 
 ## Benchmark: ReviewBench

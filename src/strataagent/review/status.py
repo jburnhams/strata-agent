@@ -106,11 +106,29 @@ class ReviewStatus:
         latest = f" Latest: {name} {target}".rstrip()
         self._write(f"👀 Reviewing {self._head} (automated, {self.model}). {self.calls} tool calls so far.{latest}")
 
-    def finish(self, status: str, detail: str, findings: int, posted: int, usage: Usage | None = None) -> None:
+    def finish(
+        self,
+        status: str,
+        detail: str,
+        findings: int,
+        posted: int,
+        usage: Usage | None = None,
+        *,
+        threads_resolved: int = 0,
+        threads_replied: int = 0,
+    ) -> None:
         """Rewrite the comment with the outcome (and what the review took, when it ran) and take the 👀 off."""
         head = self._head
+        thread_parts: list[str] = []
+        if threads_resolved:
+            thread_parts.append(f"{threads_resolved} thread{'s' if threads_resolved != 1 else ''} resolved")
+        if threads_replied:
+            thread_parts.append(f"{threads_replied} thread repl{'ies' if threads_replied != 1 else 'y'}")
+        thread_tail = f" ({', '.join(thread_parts)})" if thread_parts else ""
         if status == "done" and posted:
-            text = f"Reviewed {head} (automated, {self.model}): {posted} comment{'s' if posted != 1 else ''} posted in the review above."
+            text = f"Reviewed {head} (automated, {self.model}): {posted} comment{'s' if posted != 1 else ''} posted in the review above{thread_tail}."
+        elif status == "done" and thread_parts:
+            text = f"Reviewed {head} (automated, {self.model}): {', '.join(thread_parts)}; no new comments."
         elif status == "done":
             text = f"Reviewed {head} (automated, {self.model}): nothing to post" + (
                 f" ({findings} finding(s) held back)." if findings else "."

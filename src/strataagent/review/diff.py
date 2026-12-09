@@ -239,6 +239,22 @@ def _parse_section(lines: list[str], generated: tuple[str, ...], per_file_cap: i
     )
 
 
+def build_diff_between(
+    co: Checkout,
+    base_sha: str,
+    head_sha: str,
+    *,
+    context: int = 5,
+    fmt: DiffFormat = "unified",
+    generated: tuple[str, ...] = DEFAULT_GENERATED,
+    per_file_cap: int = 800,
+) -> ReviewDiff:
+    """The diff between two commits in `co`, built with the same flags, elision and anchor rules as `build_diff`."""
+    text = co.git("diff", f"-U{context}", "-M", "--no-color", "--no-ext-diff", base_sha, head_sha, max_bytes=30_000_000)
+    files = [_parse_section(section, generated, per_file_cap) for section in _split(text)]
+    return ReviewDiff(base_sha=base_sha, head_sha=head_sha, files=files, fmt=fmt)
+
+
 def build_diff(
     co: Checkout,
     *,
@@ -248,8 +264,43 @@ def build_diff(
     per_file_cap: int = 800,
 ) -> ReviewDiff:
     """The review diff of `co`: merge-base to head, built by the procedure above."""
-    text = co.git(
-        "diff", f"-U{context}", "-M", "--no-color", "--no-ext-diff", co.base_sha, co.head_sha, max_bytes=30_000_000
+    return build_diff_between(
+        co,
+        co.base_sha,
+        co.head_sha,
+        context=context,
+        fmt=fmt,
+        generated=generated,
+        per_file_cap=per_file_cap,
     )
-    files = [_parse_section(section, generated, per_file_cap) for section in _split(text)]
-    return ReviewDiff(base_sha=co.base_sha, head_sha=co.head_sha, files=files, fmt=fmt)
+
+
+def ensure_commit_and_is_ancestor(co: Checkout, older_sha: str, newer_sha: str) -> bool:
+    """Fetch `older_sha` if missing from the blobless checkout and check whether it is an ancestor of `newer_sha`.
+
+    Returns False on a force-push/rebase (or if `older_sha` can no longer be fetched) so the caller never
+    fabricates an interdiff across a history rewrite (agent-design `spec/review.md` §7a)."""
+    if not older_sha or not newer_sha:
+        return False
+    if co.git("cat-file", "-t", older_sha, check=False).strip() != "commit":
+        co.git("fetch", "--filter=blob:none", "origin", older_sha, check=False)
+    if co.git("cat-file", "-t", older_sha, check=False).strip() != "commit":
+        return False
+    return co.git("merge-base", older_sha, newer_sha, check=False).strip() == older_sha
+
+
+def hunks_overlapping(
+    diff: ReviewDiff, path: str, line: int | None, *, margin: int = 3, max_chars: int = 4000
+) -> str | None:
+    """Rendered interdiff hunks for `path` when `diff` touches `line ± margin` (or any line if `line` is None), else None."""
+    f = diff.file(path)
+    if f is None:
+        return None
+    if f.elided is not None:
+        return f"[{f.elided}]"
+    if line is not None:
+        window = range(max(1, line - margin), line + margin + 1)
+        if not any(n in f.anchors for n in window):
+            return None
+    rendered = f.render(diff.fmt).strip()
+    return rendered if len(rendered) <= max_chars else rendered[:max_chars] + f"\n[+{len(rendered) - max_chars} chars]"

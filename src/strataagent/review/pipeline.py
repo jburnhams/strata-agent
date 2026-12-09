@@ -10,6 +10,7 @@ so a stage never depends on a directory only a dead process knew about. Everythi
 pipeline run's state, which is also the record of what the review saw."""
 
 import contextlib
+import logging
 import os
 import shutil
 import stat
@@ -22,15 +23,23 @@ from strata_python.gitrepo import Checkout, checkout
 from strata_python.http import HttpError
 
 from strataagent import engine, pipelines
-from strataagent.review import post
+from strataagent.review import followup, post
 from strataagent.review.config import ReviewConfig
-from strataagent.review.diff import DiffFormat, ReviewDiff, build_diff
+from strataagent.review.diff import (
+    DiffFormat,
+    ReviewDiff,
+    build_diff,
+    build_diff_between,
+    ensure_commit_and_is_ancestor,
+)
 from strataagent.review.envelope import SYSTEM_PROMPT, build_envelope
 from strataagent.review.findings import Confidence, ReviewReport, parse_findings
 from strataagent.review.github import ReviewGitHub
 from strataagent.review.status import MARKER, ReviewStatus, watch_tools
 from strataagent.review.tools import ReviewWorkspace, review_tools
 from strataagent.tools import ToolGroup
+
+log = logging.getLogger(__name__)
 
 PIPELINE_NAME = "github.pr-review"
 TEMPLATE_NAME = "github.pr-review"
@@ -125,7 +134,7 @@ def _workspace(rt: ReviewRuntime, data: dict[str, Any]) -> ReviewWorkspace:
 
 
 def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
-    def run(_s: Session, data: dict[str, Any], _root: Path | None) -> dict[str, Any]:
+    def run(s: Session, data: dict[str, Any], _root: Path | None) -> dict[str, Any]:
         repo, number, expected = str(data["repo"]), int(data["number"]), str(data["head_sha"])
         pr = rt.gh.pull(repo, number)
         pinned = bool(data.get("pinned"))  # a named earlier head: the PR's head is expected to differ
@@ -140,6 +149,65 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         co = checkout(rt.gh.clone_url(repo), expected, pr.base_sha, workdir, token=rt.gh.token or None)
         base["merge_base"] = co.base_sha
         ws = _workspace(rt, base)
+        checks_desc = [f"{n}: {c.description or ' '.join(c.argv)}" for n, c in sorted(ws.checks.items())]
+        conventions = rt.cfg.for_repo(repo).conventions
+        prior = None if pinned else followup.find_prior_session(s, repo, number, expected)
+        if prior is not None:
+            rebased = not ensure_commit_and_is_ancestor(co, prior.last_head_sha, expected)
+            interdiff: ReviewDiff | None = None
+            if not rebased:
+                interdiff = build_diff_between(co, prior.last_head_sha, expected, fmt=rt.diff_format)
+                interdiff.fit(MAX_DIFF_CHARS)
+            size_diff = interdiff if interdiff is not None else ws.diff
+            why = size_reason(sum(f.added + f.removed for f in size_diff.files), len(size_diff.files))
+            if why is not None and rt.enforce_size:
+                raise TooLarge(why)
+            try:
+                threads = rt.gh.review_threads(repo, number)
+            except Exception as e:
+                log.warning("could not read review threads for %s#%s: %s", repo, number, e)
+                threads = []
+            bot_logins: set[str] = set()
+            try:
+                bot_logins = followup.bot_login_variants(rt.gh.whoami())
+            except Exception as e:
+                log.warning("could not read bot login for %s#%s: %s", repo, number, e)
+            db_threads = followup.load_db_threads(s, repo, number)
+            candidates = followup.classify_threads(threads, interdiff, bot_logins, db_threads, rebased=rebased)
+            to_reconcile = [c for c in candidates if c.kind in ("code_changed", "replied")]
+            if not rebased and interdiff is not None and not interdiff.files and not to_reconcile:
+                raise followup.NothingNew("no code changes or new replies since last review")
+            issue_comments = [c for c in rt.gh.issue_comments(repo, number) if MARKER not in c.body]
+            envelope = followup.build_followup_envelope(
+                pr,
+                ws.diff,
+                interdiff,
+                prior,
+                candidates,
+                issue_comments,
+                rebased=rebased,
+                conventions=conventions,
+                checks=checks_desc,
+            )
+            active = interdiff if interdiff is not None else ws.diff
+            return {
+                "workdir": str(workdir),
+                "pr_base_sha": pr.base_sha,
+                "merge_base": co.base_sha,
+                "title": pr.title,
+                "envelope": envelope,
+                "files": len(active.files),
+                "elided": [f.path for f in active.files if f.elided is not None],
+                "diff_chars": active.size_chars,
+                "followup": {
+                    "last_head_sha": prior.last_head_sha,
+                    "rebased": rebased,
+                    "prior_rounds": prior.prior_rounds,
+                    "reconcile_threads": {c.thread_id: c.to_state() for c in to_reconcile},
+                    "open_fingerprints": [c.fingerprint for c in candidates if c.fingerprint],
+                },
+            }
+
         why = size_reason(sum(f.added + f.removed for f in ws.diff.files), len(ws.diff.files))
         if why is not None and rt.enforce_size:
             raise TooLarge(why)
@@ -151,8 +219,8 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             [] if pinned else rt.gh.review_comments(repo, number),
             [] if pinned else [c for c in rt.gh.issue_comments(repo, number) if MARKER not in c.body],
             [] if pinned else rt.gh.reviews(repo, number),
-            conventions=rt.cfg.for_repo(repo).conventions,
-            checks=[f"{n}: {c.description or ' '.join(c.argv)}" for n, c in sorted(ws.checks.items())],
+            conventions=conventions,
+            checks=checks_desc,
         )
         return {
             "workdir": str(workdir),
@@ -174,29 +242,46 @@ REVIEW_MAX_INPUT_TOKENS = 3_000_000
 
 def review_stage(rt: ReviewRuntime) -> pipelines.AgentStage:
     def build_spec(data: dict[str, Any]) -> engine.RunSpec:
+        is_followup = bool(data.get("followup"))
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
             model=rt.model,
             priority="high",
-            system_prompt=SYSTEM_PROMPT,
+            system_prompt=followup.FOLLOWUP_SYSTEM_PROMPT if is_followup else SYSTEM_PROMPT,
             initial_user_message=str(data["envelope"]),
             # The back-test (2026-12-06) found the 2048-token default ended a first turn with no tool call, and the
             # 500k input budget stopped a large PR at 20 calls (each turn re-reads the growing history). Spend is
             # bounded by `max_cost_usd` and `max_turns`, so the token limits only need to be out of their way.
             max_tokens=REVIEW_MAX_OUTPUT_TOKENS,
             budgets=engine.RunBudgets(
-                max_turns=rt.max_turns, max_cost_usd=rt.max_cost_usd, max_tokens_in=REVIEW_MAX_INPUT_TOKENS
+                max_turns=min(rt.max_turns, followup.FOLLOWUP_MAX_TURNS) if is_followup else rt.max_turns,
+                max_cost_usd=rt.max_cost_usd,
+                max_tokens_in=REVIEW_MAX_INPUT_TOKENS,
             ),
             context={
                 "workload": "github-review",
                 "repo": data["repo"],
                 "number": data["number"],
                 "head_sha": data["head_sha"],
+                "followup": is_followup,
             },
         )
 
     def build_tools(data: dict[str, Any]) -> ToolGroup:
-        tools = review_tools(_workspace(rt, data))
+        ws = _workspace(rt, data)
+        fu = cast(dict[str, Any] | None, data.get("followup"))
+        interdiff: ReviewDiff | None = None
+        reconcile_ids: tuple[str, ...] = ()
+        if fu is not None:
+            reconcile_ids = tuple(str(k) for k in cast(dict[str, Any], fu.get("reconcile_threads") or {}))
+            if not fu.get("rebased") and ensure_commit_and_is_ancestor(
+                ws.co, str(fu["last_head_sha"]), str(data["head_sha"])
+            ):
+                interdiff = build_diff_between(
+                    ws.co, str(fu["last_head_sha"]), str(data["head_sha"]), fmt=rt.diff_format
+                )
+                interdiff.fit(MAX_DIFF_CHARS)
+        tools = review_tools(ws, interdiff=interdiff, reconcile_ids=reconcile_ids)
         status = rt.statuses.get((str(data["repo"]), int(data["number"]), str(data["head_sha"])))
         return ToolGroup(watch_tools(tools, status) if status is not None else tools)
 
@@ -204,7 +289,7 @@ def review_stage(rt: ReviewRuntime) -> pipelines.AgentStage:
 
 
 def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
-    def run(_s: Session, data: dict[str, Any], _root: Path | None) -> dict[str, Any]:
+    def run(s: Session, data: dict[str, Any], _root: Path | None) -> dict[str, Any]:
         repo, number, head = str(data["repo"]), int(data["number"]), str(data["head_sha"])
         outcome = cast(dict[str, Any], data.get("review") or {})
         if outcome.get("status") != "done":
@@ -227,6 +312,8 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             # Closed while the review ran: nothing is posted, and the head did not move, so it is not `stale`. A dry run
             # of a closed PR (the back-test) carries on and is recorded as an ordinary dry run.
             return {"result": {"state": "closed", "findings": len(found), "detail": f"PR is {pr.state}"}}
+        fu = cast(dict[str, Any] | None, data.get("followup"))
+        prior_fps = cast(list[str], fu.get("open_fingerprints") or []) if fu is not None else []
         plan = post.plan_post(
             report,
             [] if pinned else rt.gh.review_comments(repo, number),
@@ -234,16 +321,38 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             model=rt.model,
             mention_allow=rt.cfg.mention_allow,
             min_confidence=rt.min_confidence,
+            prior_fingerprints=prior_fps,
         )
+        thread_res = followup.ThreadExecutionResult(rewrites=[], details=[])
+        if fu is not None:
+            updates, u_problems = followup.parse_thread_updates(outcome.get("thread_updates"))
+            problems += u_problems
+            thread_res = followup.execute_thread_updates(
+                s,
+                rt.gh,
+                repo,
+                number,
+                updates,
+                cast(dict[str, dict[str, Any]], fu.get("reconcile_threads") or {}),
+                post_reviews=rt.post_reviews and not pinned,
+                mention_allow=rt.cfg.mention_allow,
+            )
+        all_rewrites = [r.kind for r in plan.rewrites] + [r.kind for r in (thread_res.rewrites or [])]
         result: dict[str, Any] = {
             "findings": len(found),
             "posted": len(plan.posted),
+            "threads_resolved": thread_res.resolved,
+            "threads_replied": thread_res.replied,
+            "thread_updates": thread_res.details or [],
             "held": [{"path": f.path, "line": f.line, "title": f.title, "why": why} for f, why in plan.held],
-            "rewrites": [r.kind for r in plan.rewrites],
+            "rewrites": all_rewrites,
             "malformed": problems,
             "body": plan.body,
         }
+        has_thread_action = bool(thread_res.resolved or thread_res.replied)
         if not plan.worth_posting and not rt.post_clean:
+            if has_thread_action:
+                return {"result": {**result, "state": "posted" if (rt.post_reviews and not pinned) else "dry_run"}}
             return {"result": {**result, "state": "clean" if not found else "all_held"}}
         if not rt.post_reviews or pinned:  # an earlier head is history: it is never posted, whatever the setting
             return {"result": {**result, "state": "dry_run"}}
