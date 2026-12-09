@@ -34,7 +34,7 @@ from strataagent.review.diff import ReviewDiff, number_lines
 from strataagent.tools import ToolContext, ToolResult, ToolSpec, make_complete_tool
 
 MAX_FILE_BYTES = 2_000_000
-DEFAULT_WINDOW = 400
+DEFAULT_WINDOW = 150
 MAX_LINE_CHARS = 400
 MAX_RESULT_CHARS = 14_000
 CHECK_TAIL_CHARS = 8_000
