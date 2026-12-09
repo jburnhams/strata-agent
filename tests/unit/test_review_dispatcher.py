@@ -1,13 +1,12 @@
 from pathlib import Path
-from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from strata_python.github import PullRequest
 from strata_python.http_server import ScriptedServer
 
-from strataagent.models import PrReview
+from strataagent.models import Base, PrReview
 from strataagent.review import dispatcher, pipeline
 from strataagent.review.pipeline import size_reason
 from tests.unit.test_engine import FakeLlm
@@ -353,9 +352,14 @@ def test_a_rename_of_source_into_documentation_is_still_reviewed(
 
 
 def test_poll_with_workers_reviews_heads_at_once_and_each_once(
-    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session, db_engine: Any
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path
 ) -> None:
-    """Two heads are reviewed by two workers, each on a session of its own, and the rows come back in listing order."""
+    """Two heads are reviewed by two workers, each on a session of its own, and the rows come back in listing order.
+    A file database of its own: the shared test engine holds one connection, which threads must not share."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'workers.db'}")
+    Base.metadata.create_all(engine)
+    db_session = Session(engine)
+    db_engine = engine
     http_server.route("GET", f"/repos/{REPO}/pulls", [pr_json(remote, 7), pr_json(remote, 8, draft=True)])
     script_pr(http_server, remote, 7)
     http_server.route("GET", f"/repos/{REPO}/pulls/8", pr_json(remote, 8, draft=True))
