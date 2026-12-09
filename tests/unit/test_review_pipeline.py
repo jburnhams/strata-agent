@@ -274,3 +274,36 @@ def test_a_dry_run_leaves_the_pr_alone(
     rt = runtime(http_server, remote, tmp_path)
     dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
     assert [r for r in http_server.requests if r.method != "GET"] == []
+
+
+def test_the_status_sums_the_pipeline_runs_with_the_list_cost_falling_back_to_the_charge(db_session: Session) -> None:
+    import datetime
+
+    from strataagent.models import AgentRun, PipelineRun
+
+    now = datetime.datetime.now(datetime.UTC)
+    run = PipelineRun(
+        pipeline_name="review", status="done", current_stage=0, state_json="{}", input_json="{}", output_json="{}", created=now, updated=now
+    )  # fmt: skip
+    db_session.add(run)
+    db_session.commit()
+    for charged, listed, model in (
+        (0.0, 0.02, "muse"),
+        (0.01, None, "haiku"),
+    ):  # a free-now run, and an older run with no list cost
+        db_session.add(
+            AgentRun(
+                template_name="t", template_version=1, status="done", priority="high", model="m", spec_json="{}",
+                state_json="{}", pipeline_run_id=run.id, cost_usd=charged, list_cost_usd=listed, turns=3, tokens_in=100,
+                tokens_out=10, cache_read=40, cache_write=5, resolved_model=model, pending_llm_job_id=None,
+                parent_run_id=None, stage_name=None,
+            )
+        )  # fmt: skip
+    db_session.commit()
+    row = PrReview(repo=REPO, number=1, head_sha="h", status="done", created=now, updated=now, pipeline_run_id=run.id)
+    usage = dispatcher._usage(db_session, row)  # pyright: ignore[reportPrivateUsage]
+    assert usage is not None
+    assert (usage.tokens_in, usage.tokens_out, usage.cache_read, usage.cache_write, usage.turns) == (200, 20, 80, 10, 6)
+    assert usage.cost_usd == pytest.approx(0.01)
+    assert usage.list_cost_usd == pytest.approx(0.03)  # 0.02 listed, and 0.01 charged for the run with no list cost
+    assert usage.models == "haiku, muse"

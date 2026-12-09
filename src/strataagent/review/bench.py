@@ -100,7 +100,9 @@ def model_usage(s: Session, pipeline_run_id: int) -> dict[str, Any]:
         # Beyond the contract (readers ignore them): what the efficiency half of the review score is made of.
         "cache_write_tokens": sum(r.cache_write for r in runs),
         "turns": sum(r.turns for r in runs),
-        "cost_usd": round(sum(r.cost_usd for r in runs), 6),
+        # A benchmark compares reviewers by what they cost at the list price: a model that is free for now would otherwise score $0.
+        "cost_usd": round(sum(r.cost_usd if r.list_cost_usd is None else r.list_cost_usd for r in runs), 6),
+        "charged_cost_usd": round(sum(r.cost_usd for r in runs), 6),
     }
 
 

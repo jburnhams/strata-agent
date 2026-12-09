@@ -386,6 +386,7 @@ def _usage(s: Session, row: PrReview) -> Usage | None:
                 func.coalesce(func.sum(AgentRun.cache_read), 0),
                 func.coalesce(func.sum(AgentRun.cache_write), 0),
                 func.coalesce(func.sum(AgentRun.cost_usd), 0.0),
+                func.coalesce(func.sum(func.coalesce(AgentRun.list_cost_usd, AgentRun.cost_usd)), 0.0),
                 func.coalesce(func.sum(AgentRun.turns), 0),
             ).where(AgentRun.pipeline_run_id == row.pipeline_run_id)
         ).one()
@@ -398,7 +399,14 @@ def _usage(s: Session, row: PrReview) -> Usage | None:
         s.rollback()
         return None
     return Usage(
-        int(t[0]), int(t[1]), int(t[2]), int(t[3]), float(t[4]), int(t[5]), ", ".join(sorted(str(m) for m in models))
+        int(t[0]),
+        int(t[1]),
+        int(t[2]),
+        int(t[3]),
+        float(t[4]),
+        float(t[5]),
+        int(t[6]),
+        ", ".join(sorted(str(m) for m in models)),
     )
 
 

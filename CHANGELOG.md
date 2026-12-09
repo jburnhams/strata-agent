@@ -6,12 +6,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 **PR `@mention` triggers: on-demand review and read-only Q&A (branch `feat/review-mentions`)**
 Jonathan: support tagging the bot on a PR either to run a review or to answer a specific question, with prompt-injection defenses.
-- `src/strataagent/models.py`, `src/strataagent/migrations/20261209_99010ad493cd_add_pr_review_triggers_table.py` (**new**): `pr_review_triggers` table deduplicating handled `(repo, number, comment_id)` mentions.
+- `src/strataagent/models.py`, `src/strataagent/migrations/20261209_99010ad493cd_add_pr_review_triggers_table.py` (**new**): `pr_review_triggers` table deduplicating handled `(repo, number, comment_kind, comment_id)` mentions and tracking retry `attempts`.
 - `src/strataagent/review/config.py`: `ReviewConfig.tag_allow` allowlist (defaults to repository owner when empty).
 - `src/strataagent/review/github.py`: `post_issue_comment` for conversation replies.
-- `src/strataagent/review/mentions.py` (**new**): `sanitize_untrusted`, `parse_mention`, `is_authorised_tagger`, read-only Q&A mode (`build_qa_envelope`, `qa_tools` without `RunCheck`/`Bash`, `answer_question`, `rewrite_outbound`), and `handle_pr_mentions`.
+- `src/strataagent/review/mentions.py` (**new**): `sanitize_untrusted`, `parse_mention`, `is_authorised_tagger`, read-only Q&A mode (`build_qa_envelope`, `qa_tools` without `RunCheck`/`Bash`, `answer_question`, `rewrite_outbound`), `pr_needs_mention_scan`, and `handle_pr_mentions`.
 - `src/strataagent/review/dispatcher.py`, `src/strataagent/cli.py`: `poll(..., check_mentions=...)` and `--no-mentions` flag on `review poll`.
-- `tests/unit/test_review_mentions.py` (**new**): unit and end-to-end tests for sanitization, parsing, authorisation, fork/bot rejection, conversation and inline Q&A, outbound rewrite, on-demand review, and deduplication.
+- `tests/unit/test_review_mentions.py` (**new**): unit and end-to-end tests for sanitization, parsing, authorisation, fork/bot rejection, conversation and inline Q&A, outbound rewrite, on-demand review, retry backoff, and deduplication.
 - `docs/review.md`: documented `@mention` triggers and prompt-injection guards.
 
 **Follow-up reviews: interdiff scoping, thread reconciliation, and resolution (branch `feat/review-followup`)**
@@ -36,6 +36,17 @@ Jonathan: improve the review agent on ReviewBench (score, turns, request size, c
 - `src/strataagent/review/envelope.py`: the system prompt asks for missing declarations, reliability gaps, false docs, maintainability and test gaps (`minor` when small), a pass over each changed file, and batched reads aiming for about 12 turns.
 - `src/strataagent/review/bench.py`: the exported usage also carries `turns` and `cache_write_tokens`.
 - `docs/review.md`: the measured effect. Held-out test set, Ember judge: score 0.332 to 0.403, recall 24.5 % to 30.9 %, turns 18.1 to 11.2, cost per PR $0.026 to $0.018.
+
+
+**List cost beside the charge, and the benchmark prices at the list price**
+Jonathan: strata-models now gives a call's list cost next to what was charged (a model that is free for now charges 0); show both on the review result, and use the list cost for benchmarks. Needs strata-models #301 deployed to carry real list figures; against an older service the list cost equals the charge. Branch `claude/list-cost`.
+- `src/strataagent/llm.py`: `LlmUsage.list_cost_usd` (None = the service did not say), `listed_usd`; read from the chat answer's `usage`.
+- `src/strataagent/models.py`, migration `7e4b2d9a3c15`, `engine.py`: `runs.list_cost_usd` accumulated per turn (a run begun before the column counts its earlier turns at what they cost).
+- `src/strataagent/review/status.py`, `dispatcher.py`: the status comment's line reads `$0.0000 charged, $0.0213 at list price` when they differ, one figure when they do not.
+- `src/strataagent/migrations/20261209_7e4b2d9a3c15_run_list_cost.py` (**new**): the nullable `runs.list_cost_usd` column.
+- `docs/review.md`: the cost wording and a 'Cost in a benchmark' paragraph.
+- `tests/unit/test_llm.py`, `test_engine.py`, `test_review_status.py`, `test_review_pipeline.py`, `test_review_bench.py`: the list cost over real HTTP (sync and batch), the per-turn sums, the comment wording (including costs that round alike), the status sums and the benchmark's usage.
+- `src/strataagent/review/bench.py`: the findings file's `usage.cost_usd` is the list cost (so a ReviewBench score and `reviewer_cost_usd` price the reviewer as it will cost); `usage.charged_cost_usd` is what was charged.
 
 **An app installation lists its repositories from the installation**
 `review_repos = owner/*` expanded through `GET /user/repos`, which a GitHub App's installation token cannot call, so the first passes as the app failed (403). With `STRATA_AGENT_GITHUB_LOGIN` set to a bot login, `ReviewGitHub.owned_repos` pages `GET /installation/repositories` (the repositories the app is installed on; `expand_repos` still filters by owner). Branch `claude/app-repo-list`.
