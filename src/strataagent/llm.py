@@ -9,7 +9,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol, TypeVar
+from typing import Any, Literal, Protocol, TypeVar, cast
 
 from pydantic import Field
 from strata_python.clients import models as sm
@@ -60,7 +60,14 @@ class LlmUsage(ApiModel):
     tokens_out: int = 0
     cache_read: int = 0
     cache_write: int = 0
-    cost_usd: float = 0.0
+    cost_usd: float = 0.0  # what was charged: 0 while a model is free
+    # What the call costs at the list price (strata-models `usage.list_cost_usd`); None from a service that does not say, which counts as cost_usd.
+    list_cost_usd: float | None = None
+
+    @property
+    def listed_usd(self) -> float:
+        """The list-price cost, or what was charged when the service gave none."""
+        return self.cost_usd if self.list_cost_usd is None else self.list_cost_usd
 
 
 class LlmRequest(ApiModel):
@@ -139,7 +146,16 @@ def _is_overflow(detail: str) -> bool:
     return "context" in low or "too long" in low or "maximum context length" in low
 
 
-def _from_chat_answer(ans: sm.ChatAnswer) -> LlmResponse:
+def _list_cost(raw: object) -> float | None:
+    """`usage.list_cost_usd` of a chat answer (strata_python's ChatAnswer does not carry it), or None."""
+    if not isinstance(raw, dict):
+        return None
+    usage: Any = cast(dict[str, Any], raw).get("usage")
+    value = cast(dict[str, Any], usage).get("list_cost_usd") if isinstance(usage, dict) else None
+    return float(value) if isinstance(value, (int, float)) else None
+
+
+def _from_chat_answer(ans: sm.ChatAnswer, raw: object = None) -> LlmResponse:
     return LlmResponse(
         text=ans.text,
         tool_calls=[
@@ -154,6 +170,7 @@ def _from_chat_answer(ans: sm.ChatAnswer) -> LlmResponse:
             cache_read=ans.usage.cache_read,
             cache_write=ans.usage.cache_write,
             cost_usd=ans.usage.cost_usd,
+            list_cost_usd=_list_cost(raw),
         ),
         batch_id=ans.batch_id,
     )
@@ -243,7 +260,7 @@ class StrataModelsClient:
             if still is None:
                 raise LlmInfrastructureError(str(e)) from e
             return self._follow(int(still.group(1)))
-        return _from_chat_answer(sm.ChatAnswer.from_json(raw))
+        return _from_chat_answer(sm.ChatAnswer.from_json(raw), raw)
 
     def _follow(self, job_id: int) -> LlmResponse:
         """The answer of a call that is still going: asked about until it ends, never sent (and paid for) twice."""
@@ -289,4 +306,4 @@ class StrataModelsClient:
             raise LlmInfrastructureError(str(e)) from e
         if raw is None:
             return None
-        return _from_chat_answer(sm.ChatAnswer.from_json(raw))
+        return _from_chat_answer(sm.ChatAnswer.from_json(raw), raw)

@@ -89,6 +89,8 @@ class AgentRun(Base):
     cache_read: Mapped[int] = mapped_column(Integer, default=0)
     cache_write: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    # The cost at the list price (what the run would cost once any freebie ends); None for a run from before the column, which counts as cost_usd.
+    list_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
     outcome_json: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
     created: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)

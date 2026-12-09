@@ -1,3 +1,4 @@
+import datetime
 import json
 from pathlib import Path
 
@@ -200,3 +201,34 @@ def test_a_failure_that_is_not_infrastructure_is_not_asked_again_and_retries_are
             sleep=waits.append,
         )
     assert len(waits) == bench.dispatcher.INFRA_RETRIES  # asked again a bounded number of times, then the task fails
+
+
+def test_a_benchmark_prices_the_reviewer_at_the_list_price_not_at_what_a_freebie_charged(db_session: Session) -> None:
+    from strataagent.models import AgentRun, PipelineRun
+    from strataagent.review.bench import model_usage
+
+    now = datetime.datetime.now(datetime.UTC)
+    pr = PipelineRun(
+        pipeline_name="review",
+        status="done",
+        current_stage=0,
+        state_json="{}",
+        input_json="{}",
+        output_json="{}",
+        created=now,
+        updated=now,
+    )
+    db_session.add(pr)
+    db_session.commit()
+    for charged, listed in ((0.0, 0.02), (0.01, None)):  # a free-now run and an older run with no list cost
+        db_session.add(
+            AgentRun(
+                template_name="t", template_version=1, status="done", priority="high", model="m", spec_json="{}",
+                state_json="{}", pipeline_run_id=pr.id, cost_usd=charged, list_cost_usd=listed,
+                resolved_model=None, pending_llm_job_id=None, parent_run_id=None, stage_name=None,
+            )
+        )  # fmt: skip
+    db_session.commit()
+    usage = model_usage(db_session, pr.id)
+    assert usage["cost_usd"] == 0.03  # the benchmark's figure: list price (an older run counts what it was charged)
+    assert usage["charged_cost_usd"] == 0.01

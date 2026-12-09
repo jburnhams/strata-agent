@@ -638,3 +638,21 @@ def test_the_worker_takes_over_a_run_whose_lease_lapsed(db_session: Session, tmp
         worker.tick(db_session, llm_client=FakeLlm([DONE]), tools_for_run=lambda _r: tools, artifact_root=tmp_path)
         == []
     )
+
+
+def test_a_run_adds_up_what_was_charged_and_the_list_cost_separately(db_session: Session, tmp_path: Path) -> None:
+    free = llm.LlmResponse(
+        text="done",
+        tool_calls=[llm.LlmToolCall(id="c1", name="Complete", arguments={"status": "done", "summary": "ok"})],
+        usage=llm.LlmUsage(tokens_in=10, tokens_out=5, cost_usd=0.0, list_cost_usd=0.02),
+    )
+    run, tools = _leased_run(db_session)
+    finished = engine.drive_run(db_session, run.id, llm_client=FakeLlm([free]), tools=tools, artifact_root=tmp_path)
+    assert (finished.cost_usd, finished.list_cost_usd) == (0.0, 0.02)
+    # A run begun before the column counts its earlier turns at what they cost.
+    old, tools = _leased_run(db_session)
+    old.cost_usd = 0.5
+    db_session.commit()
+    charged = DONE.model_copy(update={"usage": llm.LlmUsage(tokens_in=1, cost_usd=0.1)})
+    finished = engine.drive_run(db_session, old.id, llm_client=FakeLlm([charged]), tools=tools, artifact_root=tmp_path)
+    assert (finished.cost_usd, finished.list_cost_usd) == (0.6, 0.6)

@@ -610,6 +610,9 @@ def _apply_response(
     run.tokens_out += resp.usage.tokens_out
     run.cache_read += resp.usage.cache_read
     run.cache_write += resp.usage.cache_write
+    run.list_cost_usd = round(
+        (run.cost_usd if run.list_cost_usd is None else run.list_cost_usd) + resp.usage.listed_usd, 6
+    )  # before cost_usd moves: a run begun before the column counts its earlier turns at what they cost
     run.cost_usd = round(run.cost_usd + resp.usage.cost_usd, 6)
     state["overflow_retried"] = False
 
