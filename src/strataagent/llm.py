@@ -168,7 +168,9 @@ class StrataModelsClient:
     """Thin adapter from `LlmClient` onto `strata_python.clients.models`."""
 
     # Waits between attempts when strata-models cannot be reached or a provider is overloaded.
-    RETRY_WAITS_S: tuple[float, ...] = (2.0, 5.0, 15.0, 30.0, 60.0, 90.0)
+    # About 8 minutes in all: a strata-models restart loads its models and can take several minutes (a 3.5 minute allowance lost a review on
+    # 2026-12-09). With the longest model call (1800 s) and up to eight failed attempts (30 s each) it stays inside the engine's lease (LEASE_SECONDS).
+    RETRY_WAITS_S: tuple[float, ...] = (2.0, 5.0, 15.0, 30.0, 60.0, 90.0, 120.0, 180.0)
     # An attempt that failed slower than this was a timeout, not a restart: asking again could pay for the call twice.
     RETRY_ONLY_UNDER_S = 30.0
     # The longest a call that outlasted the service's own wait is followed before the run gives up on it.

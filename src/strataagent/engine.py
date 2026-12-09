@@ -936,8 +936,9 @@ class RunClaimLost(Exception):
 # commits first and holds a lease instead of a row lock: `lease_token` names the driver, `lease_until` is when the claim lapses
 # if that driver dies. A driver that finds a live lease yields (RunClaimLost); one that finds an expired lease takes the step over
 # by swapping the token; the old driver, if it comes back, finds its token gone and drops its answer. The lease outlasts the
-# longest model call a review allows (1800 s, settings.review_llm_timeout) with a margin.
-LEASE_SECONDS = 2400.0
+# longest model call a review allows (1800 s, settings.review_llm_timeout) plus the client's whole retry allowance (about 500 s of waits
+# and up to eight failed attempts of about 30 s each) with a margin.
+LEASE_SECONDS = 3600.0
 
 
 def _aware(when: datetime.datetime) -> datetime.datetime:

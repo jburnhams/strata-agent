@@ -155,7 +155,10 @@ def test_the_client_waits_out_an_unreachable_service_but_not_an_error_answer():
     assert waits == list(llm.StrataModelsClient.RETRY_WAITS_S)
 
 
-@pytest.mark.parametrize(("message", "waited"), [("HTTP 503: overloaded", 6), ("HTTP 400: bad request", 0)])
+@pytest.mark.parametrize(
+    ("message", "waited"),
+    [("HTTP 503: overloaded", len(llm.StrataModelsClient.RETRY_WAITS_S)), ("HTTP 400: bad request", 0)],
+)
 def test_the_client_waits_out_an_overloaded_provider_only(message: str, waited: int, monkeypatch: pytest.MonkeyPatch):
     def refuse(*_a: object, **_k: object) -> None:
         raise sm.JobFailed(message)

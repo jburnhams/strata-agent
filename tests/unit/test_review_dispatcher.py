@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -381,3 +382,78 @@ def test_poll_with_workers_reviews_heads_at_once_and_each_once(
         )
         == []
     )
+
+
+def test_poll_asks_again_for_a_review_that_failed_on_infrastructure_a_few_times_only(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    http_server.route("GET", f"/repos/{REPO}/pulls", [pr_json(remote, 7)])
+    script_pr(http_server, remote, 7)
+    rt = runtime(http_server, remote, tmp_path)
+    pull = rt.gh.pull(REPO, 7)
+    infra = 'infra_failure: {"stage": "review", "outcome": {"error": "strata-models is not reachable"}}'
+    long_ago = dispatcher.datetime.timedelta(minutes=10)
+
+    def fail_head(detail: str, age: dispatcher.datetime.timedelta = long_ago) -> None:
+        row = dispatcher.find(db_session, REPO, 7, pull.head_sha) or dispatcher._claim(db_session, pull, "running")
+        assert row is not None
+        row.status, row.detail, row.updated = "failed", detail, dispatcher._now() - age
+        db_session.commit()
+
+    fail_head('{"stage": "review", "outcome": {"error": "the model refused"}}')  # not infrastructure: stays failed
+    assert dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm()) == []
+    fail_head(infra, age=dispatcher.datetime.timedelta(seconds=30))  # too recent: the service may still be coming back
+    assert dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm()) == []
+
+    for _ in range(dispatcher.INFRA_RETRIES):
+        fail_head(infra)
+        rows = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm(read_then_complete([])))
+        assert [r.status for r in rows] == ["done"]
+    fail_head(infra)  # asked for the allowed number of times already: it stays failed
+    assert dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm()) == []
+
+
+def test_a_retry_chosen_from_a_stale_view_does_not_replace_a_fresher_attempt(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    http_server.route("GET", f"/repos/{REPO}/pulls", [pr_json(remote, 7)])
+    script_pr(http_server, remote, 7)
+    rt = runtime(http_server, remote, tmp_path)
+    pull = rt.gh.pull(REPO, 7)
+    old = dispatcher._claim(db_session, pull, "running")
+    assert old is not None
+    old.status = "failed"
+    old.detail = "infra_failure: {}"
+    db_session.commit()
+    stale_id = old.id
+    # Another poll retries first: its attempt is the live row now, and the failed one was renamed away.
+    fresh = dispatcher.review_pr(
+        db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])), replace_row=stale_id
+    )
+    assert fresh is not None
+    assert fresh.id != stale_id
+    # A second poll, still holding the stale choice, gets that fresh row back and starts nothing.
+    again = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(), replace_row=stale_id)
+    assert again is not None
+    assert again.id == fresh.id
+
+
+def test_the_failure_kind_survives_a_long_error_text() -> None:
+    row = PrReview(
+        repo="a/b", number=1, head_sha="h", status="running", created=dispatcher._now(), updated=dispatcher._now()
+    )
+    run = type(
+        "Run",
+        (),
+        {
+            "id": 1,
+            "status": "failed",
+            "output_json": json.dumps(
+                {"stage": "review", "outcome": {"error": "x" * 5000, "failure_kind": "infra_failure"}}
+            ),
+        },
+    )()
+    dispatcher._record(None, row, run)  # type: ignore[arg-type]
+    assert row.status == "failed"
+    assert row.detail.startswith("infra_failure:")
+    assert len(row.detail) <= 2000
