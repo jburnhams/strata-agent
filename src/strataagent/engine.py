@@ -1505,3 +1505,78 @@ def export_trace_jsonl(s: Session, run_id: int) -> str:
     """Serialise a run's event ledger as newline-delimited JSON (`traces.jsonl`)."""
     events = list_events(s, run_id)
     return "\n".join(e.model_dump_json() for e in events) + ("\n" if events else "")
+
+
+def run_transcript(s: Session, run_id: int, *, max_result_chars: int = 0) -> str:
+    """One readable document for a run: the system prompt, then each turn with what the model was sent, what it answered, the tokens and
+    cache it used, its tool calls and their results. The request of turn N is the system prompt plus every message above its heading
+    (the ledger keeps the conversation once, not a copy per request), so the document is the request apart from the tool definitions, which are not recorded, and from any result that was stubbed or any image that was sent (those show here as the ledger holds them). `max_result_chars` cuts
+    each tool result (0: whole, a negative number is refused), for a first look at a long run."""
+    if max_result_chars < 0:
+        raise ValueError("max_result_chars is 0 (whole results) or a number of characters to keep.")
+    run = s.get(AgentRun, run_id)
+    if run is None:
+        raise KeyError(f"There is no run {run_id}.")
+    state = json.loads(run.state_json or "{}")
+    messages = cast(list[dict[str, Any]], state.get("messages") or [])
+    responses = [e.payload for e in list_events(s, run_id) if e.kind == "llm_response"]
+    # A forked or retried run starts with assistant messages it inherited and never asked for: the run's own responses are the last ones,
+    # so the usage is matched from the end and the inherited turns say so instead of borrowing another turn's numbers.
+    own_from = sum(1 for m in messages if m.get("role") == "assistant") - len(responses)
+    out = [
+        f"# Run {run.id}: {run.template_name} on {run.resolved_model or run.model}",
+        f"status {run.status}, {run.turns} turns, {run.tokens_in:,} input tokens ({run.cache_read:,} read from cache, {run.cache_write:,} written), "
+        f"{run.tokens_out:,} output tokens, ${run.cost_usd:.4f}",
+        "",
+        "## System prompt",
+        str(state.get("effective_system_prompt") or ""),
+        "",
+    ]
+    turn, sent = 0, 0
+    calls: dict[str, str] = {}
+    for i, m in enumerate(messages):
+        role = m.get("role")
+        content = m.get("content")
+        text = content if isinstance(content, str) else json.dumps(content)
+        if role == "assistant":
+            turn += 1
+            u: dict[str, Any] = responses[turn - 1 - own_from] if turn - 1 >= own_from else {}
+            usage = cast(dict[str, Any], u.get("usage") or {})
+            out += [
+                f"## Turn {turn}",
+                f"request: system prompt + the {i} messages above ({sent:,} characters of text and tool-call arguments); "
+                + (
+                    f"stop {u.get('stop_reason', '?')}"
+                    if u
+                    else "inherited from the run this one continues: no usage here"
+                ),
+                f"tokens in {usage.get('tokens_in', 0):,}, cache read {usage.get('cache_read', 0):,}, cache write {usage.get('cache_write', 0):,}, "
+                f"out {usage.get('tokens_out', 0):,}, cost ${usage.get('cost_usd', 0):.5f}",
+                "### Response",
+                text.strip() or "(no text)",
+            ]
+            for tc in cast(list[dict[str, Any]], m.get("tool_calls") or []):
+                fn = cast(dict[str, Any], tc.get("function") or {})
+                calls[str(tc.get("id"))] = str(fn.get("name"))
+                out.append(f"- call {tc.get('id')}: {fn.get('name')}({fn.get('arguments')})")
+            out.append("")
+        elif role == "tool":
+            body = (
+                text
+                if max_result_chars <= 0 or len(text) <= max_result_chars
+                else text[:max_result_chars] + f"\n[+{len(text) - max_result_chars} chars]"
+            )
+            out += [
+                f"### Result of {calls.get(str(m.get('tool_call_id')), '?')} ({m.get('tool_call_id')}, {len(text):,} chars)",
+                body,
+                "",
+            ]
+        elif i == 0:
+            out += ["## First message", text, ""]
+        else:
+            out += [f"## {role} message", text, ""]
+        calls_json = cast(list[dict[str, Any]], m.get("tool_calls") or [])
+        sent += len(text) + sum(
+            len(str(cast(dict[str, Any], tc.get("function") or {}).get("arguments") or "")) for tc in calls_json
+        )
+    return "\n".join(out)

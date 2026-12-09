@@ -122,6 +122,33 @@ def test_sync_run_with_multimodal_tool_and_trace_export(db_session: Session, tmp
     assert next(e.payload["text"] for e in events if e.kind == "tool_result") == "crop ready"
     trace = engine.export_trace_jsonl(db_session, run.id)
     assert len(trace.strip().splitlines()) == len(events)
+    # The transcript puts every turn in one text: tokens and cache per turn, the calls and what each returned.
+    text = engine.run_transcript(db_session, run.id)
+    assert "## Turn 1" in text
+    assert (
+        "tokens in 5,000, cache read 0, cache write 5,000" in text.split("## Turn 2")[0]
+    )  # turn 1 gets turn 1's numbers
+    assert "tokens in 6,000, cache read 1,000" in text.split("## Turn 2")[1]
+    assert "cache read" in text
+    assert "crop ready" in text
+    assert "### Result of" in text
+    cut = engine.run_transcript(db_session, run.id, max_result_chars=3)
+    assert "crop ready" not in cut
+    assert "chars]" in cut
+    with pytest.raises(KeyError, match=r"no run|There is no run"):
+        engine.run_transcript(db_session, 9999)
+    with pytest.raises(ValueError, match="max_result_chars"):
+        engine.run_transcript(db_session, run.id, max_result_chars=-1)
+    # A run that inherited assistant turns does not borrow numbers for them: usage is matched from the end.
+    fork = engine.create_run(db_session, engine.RunSpec(model="claude-haiku", initial_user_message="again"))
+    state = json.loads(fork.state_json)
+    state["messages"] = [
+        *json.loads(db_session.get(engine.AgentRun, run.id).state_json)["messages"],
+        *state["messages"],
+    ]  # type: ignore[union-attr]
+    fork.state_json = json.dumps(state)
+    forked = engine.run_transcript(db_session, fork.id)
+    assert "inherited from the run this one continues" in forked
 
 
 def test_batch_wave_parks_and_resumes_across_runs(db_session: Session, tmp_path: Path):

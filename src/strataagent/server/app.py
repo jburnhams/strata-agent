@@ -17,6 +17,7 @@ error answers ({detail, payload}), and the web app's pages. Keel Core routes:
     GET    /api/runs/{id}/trace           traces.jsonl export
     GET    /api/runs/{id}/questions       the run's clarify gates (what `AskUser` asked), newest first
     POST   /api/questions/{id}/replies    answer one (bound to its `bound_digest`); the run resumes
+    GET    /api/runs/{id}/transcript      every turn in one text: requests, answers, tokens, cache, tool calls and results
     GET    /api/artifacts/{sha256}        artifact metadata
     GET    /api/artifacts/{sha256}/raw    raw artifact bytes with media_type
     GET    /api/bench/runs                imported ReviewBench runs, the latest first
@@ -123,6 +124,15 @@ def create_app() -> FastAPI:
     @app.post("/api/questions/{gate_id}/replies")
     def post_question_reply(gate_id: int, s: DbSession, body: clarify.ClarifyReply) -> clarify.ClarifyRecord:
         return clarify.reply(s, gate_id, body)
+
+    @app.get("/api/runs/{run_id}/transcript", response_class=PlainTextResponse)
+    def get_run_transcript(
+        run_id: int, s: DbSession, max_result_chars: Annotated[int, Query(ge=0)] = 0
+    ) -> PlainTextResponse:
+        """Every turn of a run in one text: the system prompt, each request and answer, tokens and cache, tool calls and results."""
+        return PlainTextResponse(
+            engine.run_transcript(s, run_id, max_result_chars=max_result_chars), media_type="text/markdown"
+        )
 
     @app.get("/api/runs/{run_id}/trace", response_class=PlainTextResponse)
     def get_run_trace(run_id: int, s: DbSession) -> PlainTextResponse:
