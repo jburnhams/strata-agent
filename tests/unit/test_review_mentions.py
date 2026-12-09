@@ -34,11 +34,17 @@ def test_parse_mention_handles_review_ask_and_ignores_code_spans() -> None:
     assert mentions.parse_mention("@strata-reviewer review", bots) == mentions.ParsedMention("review", "", False)
     assert mentions.parse_mention("@strata-reviewer review --force", bots) == mentions.ParsedMention("review", "", True)
     assert mentions.parse_mention("@strata-reviewer re-review", bots) == mentions.ParsedMention("review", "", True)
-    asked = mentions.parse_mention("@strata-reviewer: does average() handle empty lists?\nCheck callers too.", bots)
+    asked = mentions.parse_mention("@strata-reviewer: does `average()` handle `[]`?\nCheck callers too.", bots)
     assert asked is not None
     assert asked.mode == "ask"
-    assert "does average() handle empty lists?" in asked.question
+    assert "`average()`" in asked.question
+    assert "`[]`" in asked.question
     assert "Check callers too." in asked.question
+    # Mention alone on the first line followed by a question on the next line is `ask`, not `review`.
+    multiline = mentions.parse_mention("@strata-reviewer\nDoes `total()` handle negative qty?", bots)
+    assert multiline is not None
+    assert multiline.mode == "ask"
+    assert multiline.question == "Does `total()` handle negative qty?"
     # Mentions inside code fences or inline backticks are ignored.
     assert mentions.parse_mention("Use `@strata-reviewer review` to trigger it.", bots) is None
     assert mentions.parse_mention("```\n@strata-reviewer review\n```", bots) is None
@@ -255,9 +261,95 @@ def test_review_tag_triggers_review_and_unauthorised_or_fork_is_skipped(
     assert fork_rows[0].status == "skipped"
     assert fork_rows[0].detail == "fork PR"
 
-    # Verify poll(..., check_mentions=True) runs mention handling on open PRs.
+    # Verify poll(..., check_mentions=True) handles a NEW mention on PR #7 (even with plain review already done)
+    # and respects max_reviews as a spend bound.
+    http_server.routes.clear()
     script_pr(http_server, remote, number=7)
+    http_server.routes.pop(("GET", f"/repos/{REPO}/issues/7/comments"), None)
+    http_server.route(
+        "GET",
+        f"/repos/{REPO}/issues/7/comments",
+        [
+            {
+                "id": 970,
+                "user": {"login": "octo", "type": "User"},
+                "body": "@bot review",
+                "created_at": "2026-12-09T12:05:00Z",
+            },
+            {
+                "id": 971,
+                "user": {"login": "octo", "type": "User"},
+                "body": "@bot what does `total()` return?",
+                "created_at": "2026-12-09T12:06:00Z",
+            },
+        ],
+    )
     http_server.route("GET", f"/repos/{REPO}/pulls", [pr_json(remote, number=7)])
-    dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm([]), check_mentions=True)
-    stored = db_session.scalars(select(PrReviewTrigger)).all()
-    assert len(stored) == 3
+    qa_fake = FakeLlm(
+        [
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="c1",
+                        name="Complete",
+                        arguments={"status": "done", "summary": "Answered.", "answer": "The sum of price * qty."},
+                    )
+                ]
+            )
+        ]
+    )
+    dispatcher.poll(db_session, rt, [REPO], llm_client=qa_fake, max_reviews=1, check_mentions=True)
+    row_970 = db_session.scalar(select(PrReviewTrigger).where(PrReviewTrigger.comment_id == 970))
+    row_971 = db_session.scalar(select(PrReviewTrigger).where(PrReviewTrigger.comment_id == 971))
+    assert row_970 is not None
+    assert row_970.status == "skipped"
+    assert "already reviewed" in row_970.detail
+    assert row_971 is not None
+    assert row_971.status == "done"
+
+    # Same numeric comment_id in `review` namespace is NOT blocked by `issue` comment 971, and failed trigger retries.
+    http_server.routes.clear()
+    script_pr(
+        http_server,
+        remote,
+        number=7,
+        comments=[
+            {
+                "id": 971,
+                "path": "src/app.py",
+                "line": 13,
+                "original_line": 13,
+                "user": {"login": "octo", "type": "User"},
+                "body": "@bot check this line",
+                "created_at": "2026-12-09T12:07:00Z",
+            }
+        ],
+    )
+    failed_rows = mentions.handle_pr_mentions(
+        db_session, rt, REPO, 7, llm_client=FakeLlm([RuntimeError("transient error")])
+    )
+    assert len(failed_rows) == 1
+    assert failed_rows[0].comment_kind == "review"
+    assert failed_rows[0].status == "failed"
+
+    retry_rows = mentions.handle_pr_mentions(
+        db_session,
+        rt,
+        REPO,
+        7,
+        llm_client=FakeLlm(
+            [
+                llm.LlmResponse(
+                    tool_calls=[
+                        llm.LlmToolCall(
+                            id="c1",
+                            name="Complete",
+                            arguments={"status": "done", "summary": "Checked.", "answer": "Divides by len(items)."},
+                        )
+                    ]
+                )
+            ]
+        ),
+    )
+    assert len(retry_rows) == 1
+    assert retry_rows[0].status == "done"

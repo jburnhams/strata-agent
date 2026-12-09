@@ -38,7 +38,13 @@ def upgrade() -> None:
         sa.Column("detail", sa.Text(), nullable=False),
         sa.ForeignKeyConstraint(["run_id"], ["runs.id"], name=op.f("fk_pr_review_triggers_run_id_runs")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_pr_review_triggers")),
-        sa.UniqueConstraint("repo", "number", "comment_id", name=op.f("uq_pr_review_triggers_repo_number_comment_id")),
+        sa.UniqueConstraint(
+            "repo",
+            "number",
+            "comment_kind",
+            "comment_id",
+            name=op.f("uq_pr_review_triggers_repo_number_comment_kind_comment_id"),
+        ),
         sqlite_autoincrement=True,
     )
     with op.batch_alter_table("pr_review_triggers", schema=None) as batch_op:

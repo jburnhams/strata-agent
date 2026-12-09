@@ -95,29 +95,34 @@ def sanitize_untrusted(text: str) -> str:
     return cleaned.strip()
 
 
-def _strip_code_spans(text: str) -> str:
-    return _INLINE_CODE_RE.sub("", _FENCED_CODE_RE.sub("", text))
+def _mask_code_spans(text: str) -> str:
+    """Replace code spans with equal-length spaces so mention detection ignores code while preserving offsets."""
+    masked = _FENCED_CODE_RE.sub(lambda m: " " * len(m.group(0)), text)
+    return _INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), masked)
 
 
 def parse_mention(body: str, bot_logins: set[str]) -> ParsedMention | None:
     """Detect an `@<bot>` mention outside code blocks and classify it as `review` or `ask`."""
     if not bot_logins:
         return None
-    visible = _strip_code_spans(sanitize_untrusted(body))
+    sanitized = sanitize_untrusted(body)
+    masked = _mask_code_spans(sanitized)
     alts = "|".join(re.escape(login) for login in sorted(bot_logins, key=len, reverse=True))
     pattern = re.compile(rf"(?<![\w-])@(?:{alts})(?![\w\[\]-])([^\n]*)", re.IGNORECASE)
-    m = pattern.search(visible)
+    m = pattern.search(masked)
     if m is None:
         return None
-    tail = m.group(1).strip().lstrip(":,-").strip()
-    lower = tail.lower()
-    if lower in ("", "review", "re-review", "rereview"):
+    # Slice the original sanitized text so inline code and fenced blocks in the question stay intact.
+    raw_tail = sanitized[m.start(1) : m.end(1)].strip().lstrip(":,-").strip()
+    rest = sanitized[m.end() :].strip()
+    lower = raw_tail.lower()
+    if lower in ("review", "re-review", "rereview") and not rest:
         return ParsedMention(mode="review", force=lower in ("re-review", "rereview"))
-    if lower in ("review --force", "review force", "force review"):
+    if lower in ("review --force", "review force", "force review") and not rest:
         return ParsedMention(mode="review", force=True)
-    # Include subsequent non-empty lines if the tagger wrote a multi-line question.
-    rest = visible[m.end() :].strip()
-    full_q = f"{tail}\n{rest}".strip() if rest else tail
+    if not raw_tail and not rest:
+        return ParsedMention(mode="review", force=False)
+    full_q = f"{raw_tail}\n{rest}".strip() if (raw_tail and rest) else (raw_tail or rest)
     return ParsedMention(mode="ask", question=full_q[:MAX_QUESTION_CHARS])
 
 
@@ -290,6 +295,9 @@ def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
+TRIGGER_INTERRUPTED_AFTER = datetime.timedelta(minutes=30)
+
+
 def _claim_trigger(
     s: Session,
     repo: str,
@@ -302,6 +310,29 @@ def _claim_trigger(
     detail: str = "",
 ) -> PrReviewTrigger | None:
     now = _now()
+    existing = s.scalar(
+        select(PrReviewTrigger).where(
+            PrReviewTrigger.repo == repo,
+            PrReviewTrigger.number == number,
+            PrReviewTrigger.comment_kind == comment_kind,
+            PrReviewTrigger.comment_id == comment_id,
+        )
+    )
+    if existing is not None:
+        if existing.status in ("done", "skipped"):
+            return None
+        age = now - (
+            existing.updated.replace(tzinfo=datetime.UTC) if existing.updated.tzinfo is None else existing.updated
+        )
+        if existing.status == "running" and age < TRIGGER_INTERRUPTED_AFTER:
+            return None
+        # Retry a failed or interrupted trigger in place.
+        existing.mode = mode
+        existing.status = trig_status
+        existing.detail = detail
+        existing.updated = now
+        s.commit()
+        return existing
     row = PrReviewTrigger(
         repo=repo,
         number=number,
@@ -323,11 +354,21 @@ def _claim_trigger(
     return row
 
 
-def _handled_ids(s: Session, repo: str, number: int) -> set[int]:
+def _handled_keys(s: Session, repo: str, number: int) -> set[tuple[str, int]]:
+    """`(comment_kind, comment_id)` pairs already settled (or actively running), leaving failed/stale rows retryable."""
+    now = _now()
     rows = s.scalars(
-        select(PrReviewTrigger.comment_id).where(PrReviewTrigger.repo == repo, PrReviewTrigger.number == number)
+        select(PrReviewTrigger).where(PrReviewTrigger.repo == repo, PrReviewTrigger.number == number)
     ).all()
-    return set(rows)
+    settled: set[tuple[str, int]] = set()
+    for r in rows:
+        if r.status in ("done", "skipped"):
+            settled.add((r.comment_kind, r.comment_id))
+        elif r.status == "running":
+            updated = r.updated.replace(tzinfo=datetime.UTC) if r.updated.tzinfo is None else r.updated
+            if now - updated < TRIGGER_INTERRUPTED_AFTER:
+                settled.add((r.comment_kind, r.comment_id))
+    return settled
 
 
 def _thread_context_for(comment: ReviewComment, all_comments: Sequence[ReviewComment]) -> tuple[int, str]:
@@ -349,6 +390,7 @@ def handle_pr_mentions(
     number: int,
     *,
     llm_client: llm.LlmClient,
+    max_actions: int | None = None,
 ) -> list[PrReviewTrigger]:
     """Scan conversation and inline comments on `repo#number` for unhandled `@<bot>` mentions and act on them."""
     from strataagent.review import dispatcher
@@ -359,12 +401,12 @@ def handle_pr_mentions(
     pr = rt.gh.pull(repo, number)
     if pr.state != "open":
         return []
-    handled = _handled_ids(s, repo, number)
+    handled = _handled_keys(s, repo, number)
     issue_comments: list[IssueComment] = [
-        c for c in rt.gh.issue_comments(repo, number) if status.MARKER not in c.body and c.id not in handled
+        c for c in rt.gh.issue_comments(repo, number) if status.MARKER not in c.body and ("issue", c.id) not in handled
     ]
     review_comments = rt.gh.review_comments(repo, number)
-    unhandled_review = [c for c in review_comments if c.id not in handled]
+    unhandled_review = [c for c in review_comments if ("review", c.id) not in handled]
 
     results: list[PrReviewTrigger] = []
     candidates: list[tuple[Literal["issue", "review"], int, str, str, str, int, str, str]] = []
@@ -375,6 +417,7 @@ def handle_pr_mentions(
         where = f"{rc.path}:{rc.line or rc.original_line}"
         candidates.append(("review", rc.id, rc.author, rc.author_type, rc.body, root_id, where, ctx))
 
+    actions_used = 0
     for kind, cid, author, author_type, body, reply_target, where, thread_ctx in candidates:
         parsed = parse_mention(body, bot_logins)
         if parsed is None:
@@ -389,19 +432,33 @@ def handle_pr_mentions(
             if row is not None:
                 results.append(row)
             continue
+        if max_actions is not None and actions_used >= max_actions:
+            break
         row = _claim_trigger(s, repo, number, cid, kind, author, parsed.mode, "running")
         if row is None:
             continue
         try:
             if parsed.mode == "review":
-                rev = dispatcher.review_pr(s, rt, repo, number, llm_client=llm_client, force=parsed.force)
-                row.status = "done" if rev is not None and rev.status == "done" else (rev.status if rev else "skipped")
-                row.detail = f"pr_review={rev.id} ({rev.detail})" if rev is not None else "no review started"
+                fresh_pr = rt.gh.pull(repo, number)
+                already = None if parsed.force else dispatcher.find(s, repo, number, fresh_pr.head_sha)
+                if already is not None and already.status == "done":
+                    row.status = "skipped"
+                    row.detail = f"already reviewed (pr_review={already.id})"
+                else:
+                    actions_used += 1
+                    rev = dispatcher.review_pr(s, rt, repo, number, llm_client=llm_client, force=parsed.force)
+                    row.status = (
+                        "done" if rev is not None and rev.status == "done" else (rev.status if rev else "skipped")
+                    )
+                    row.detail = f"pr_review={rev.id} ({rev.detail})" if rev is not None else "no review started"
             else:
+                # Re-fetch PR right before Q&A so earlier review runs cannot leave Q&A answering about a stale head.
+                fresh_pr = rt.gh.pull(repo, number)
+                actions_used += 1
                 run_id, reply_id, _ = answer_question(
                     s,
                     rt,
-                    pr,
+                    fresh_pr,
                     author=author,
                     question=parsed.question,
                     comment_kind=kind,

@@ -467,6 +467,8 @@ def poll(
         for pr in rt.gh.pulls(repo, state="open", max_items=FIRST_PAGE):
             open_prs.append((repo, pr.number))
             if len(todo) >= max_reviews:
+                if check_mentions:
+                    continue
                 break
             if settle and _age(pr.updated_at) < settle:
                 continue  # still moving: the next pass takes it (`review_pr` checks again on the head it fetches)
@@ -514,9 +516,13 @@ def poll(
     if check_mentions:
         from strataagent.review import mentions
 
+        remaining = max(0, max_reviews - len(reviewed))
         for repo, number in open_prs:
+            if remaining <= 0:
+                break
             try:
-                mentions.handle_pr_mentions(s, rt, repo, number, llm_client=llm_client)
+                handled = mentions.handle_pr_mentions(s, rt, repo, number, llm_client=llm_client, max_actions=remaining)
+                remaining -= sum(1 for row in handled if row.mode in ("review", "ask") and row.status != "skipped")
             except Exception as e:
                 log.warning("mention check failed on %s#%s: %s", repo, number, e)
     return reviewed

@@ -298,7 +298,10 @@ class PrReviewTrigger(Base):
     Keyed by `(repo, number, comment_id)` so polling never handles the same comment twice."""
 
     __tablename__ = "pr_review_triggers"
-    __table_args__ = (UniqueConstraint("repo", "number", "comment_id"), {"sqlite_autoincrement": True})
+    __table_args__ = (
+        UniqueConstraint("repo", "number", "comment_kind", "comment_id"),
+        {"sqlite_autoincrement": True},
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
     repo: Mapped[str] = mapped_column(String(200), index=True)

@@ -80,9 +80,9 @@ When a PR receives new commits after a completed review (`PrReview.status == "do
 
 ## Tagging the bot (`@mention`)
 
-`review/mentions.py` scans open PR conversation comments and inline review threads during `review poll` (opt out with `--no-mentions`) for unhandled `@<bot>` mentions (deduped in `pr_review_triggers` by `(repo, number, comment_id)`):
+`review/mentions.py` scans open PR conversation comments and inline review threads during `review poll` (opt out with `--no-mentions`) for unhandled `@<bot>` mentions (deduped in `pr_review_triggers` by `(repo, number, comment_kind, comment_id)`, bounded by `max_reviews` alongside new-head reviews, with failed or interrupted triggers retried on the next pass):
 
-- **On-demand review:** `@<bot>` or `@<bot> review` (with optional `force` / `--force` or `re-review`) runs the review pipeline on the current head.
+- **On-demand review:** `@<bot>` or `@<bot> review` reviews the current head if it has not already been reviewed (recording `skipped` with `already reviewed` otherwise); `@<bot> review --force` or `@<bot> re-review` forces a fresh review.
 - **Read-only Q&A:** `@<bot> <question>` runs a short read-only pass (`ReadFile`, `Grep`, `ListFiles`, `FileDiff` only — no `Bash`, no `RunCheck`, no writes, capped at `QA_MAX_TURNS = 6` and `$0.50`) and replies in place (in-thread for inline comments, or in the PR conversation).
 - **Prompt-injection & authorisation guards:** bots and fork PRs are always skipped; only logins in `review.json`'s `tag_allow` (defaulting to the repository owner) may trigger. Untrusted text is sanitized (zero-width/bidi characters, HTML comments, and hidden HTML attributes stripped) and wrapped in per-run nonced `<external>` blocks separate from `<trigger_question>`, and every reply passes `rewrite_outbound`.
 
