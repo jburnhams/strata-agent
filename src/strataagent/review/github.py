@@ -1,5 +1,6 @@
 """The GitHub client the review uses."""
 
+import os
 from typing import Any, cast
 
 from strata_python.github import GitHub
@@ -17,6 +18,9 @@ class ReviewGitHub(GitHub):
     def whoami(self) -> str:
         """The login the token belongs to (`GET /user`)."""
         if not self._me:  # one call per client: the login does not change
+            # A GitHub App's installation token cannot read /user: the poll script hands the bot's login (`name[bot]`) in the environment.
+            self._me = os.environ.get("STRATA_AGENT_GITHUB_LOGIN", "")
+        if not self._me:
             data = cast(dict[str, Any], self._get_json("/user"))
             self._me = str(data.get("login") or "")
         return self._me
