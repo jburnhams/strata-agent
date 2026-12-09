@@ -201,3 +201,42 @@ def test_the_services_own_503_is_retried_over_real_http(http_server: ScriptedSer
     client = llm.StrataModelsClient(http_server.url, sleep=waits.append)
     assert client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}])).text == "back"
     assert waits == [llm.StrataModelsClient.RETRY_WAITS_S[0]]
+
+
+def test_a_call_cut_by_a_restart_is_retried_however_long_it_ran(monkeypatch: pytest.MonkeyPatch):
+    """A long Muse call in flight when strata-models restarts fails with a closed connection after minutes: that is the restart, not a
+    timeout, so it is asked again (it was lost, not billed). A call that merely timed out after the same time is still not repeated."""
+    clock = [0.0]
+    monkeypatch.setattr(llm.time, "monotonic", lambda: clock[0])
+    calls: list[int] = []
+
+    def cut(*_a: object, **_k: object) -> dict[str, object]:
+        clock[0] += 100.0  # the call ran for 100 s before it was cut
+        calls.append(1)
+        if len(calls) == 1:
+            raise sm.Unavailable(
+                "strata-models is not reachable at http://x: Remote end closed connection without response"
+            )
+        return {
+            "model": "m",
+            "choices": [{"message": {"role": "assistant", "content": "back"}, "finish_reason": "stop"}],
+        }
+
+    monkeypatch.setattr(sm, "chat", cut)
+    waits: list[float] = []
+    client = llm.StrataModelsClient(sleep=waits.append)
+    assert client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}])).text == "back"
+    assert len(calls) == 2
+    assert len(waits) == 1
+
+    calls.clear()
+
+    def slow_timeout(*_a: object, **_k: object) -> None:
+        clock[0] += 100.0
+        calls.append(1)
+        raise sm.Unavailable("strata-models is not reachable at http://x: timed out")
+
+    monkeypatch.setattr(sm, "chat", slow_timeout)
+    with pytest.raises(llm.LlmInfrastructureError):
+        client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
+    assert len(calls) == 1

@@ -171,7 +171,8 @@ class StrataModelsClient:
     # About 8 minutes in all: a strata-models restart loads its models and can take several minutes (a 3.5 minute allowance lost a review on
     # 2026-12-09). With the longest model call (1800 s) and up to eight failed attempts (30 s each) it stays inside the engine's lease (LEASE_SECONDS).
     RETRY_WAITS_S: tuple[float, ...] = (2.0, 5.0, 15.0, 30.0, 60.0, 90.0, 120.0, 180.0)
-    # An attempt that failed slower than this was a timeout, not a restart: asking again could pay for the call twice.
+    # An attempt that failed slower than this was a timeout, not a restart: asking again could pay for the call twice
+    # (unless the connection was cut by a restart: see `dropped` below).
     RETRY_ONLY_UNDER_S = 30.0
     # The longest a call that outlasted the service's own wait is followed before the run gives up on it.
     JOB_WAIT_S = 900.0
@@ -199,7 +200,12 @@ class StrataModelsClient:
                 gone = isinstance(e, sm.Unavailable) and "not reachable" in str(e)
                 # The provider's 503 arrives inside a failed job; the service's own as an error answer.
                 busy = "HTTP 503" in str(e) or "answered 503" in str(e)
-                if not (gone or busy) or time.monotonic() - started > self.RETRY_ONLY_UNDER_S:
+                # A call lost to a restart ("Remote end closed connection", "reset") ran for a long time before it was cut, and says nothing about
+                # a timeout: the service that held it is gone, so asking again after it is back cannot pay for the call twice.
+                dropped = gone and any(
+                    w in str(e).lower() for w in ("closed connection", "connection reset", "broken pipe")
+                )
+                if not (gone or busy) or (time.monotonic() - started > self.RETRY_ONLY_UNDER_S and not dropped):
                     raise
                 self.sleep(wait)
         return call()

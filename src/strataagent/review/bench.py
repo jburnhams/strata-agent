@@ -12,6 +12,8 @@ with a different policy without a new model call."""
 
 import json
 import os
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -99,6 +101,9 @@ def model_usage(s: Session, pipeline_run_id: int) -> dict[str, Any]:
     }
 
 
+INFRA_RETRY_WAIT_S = 60.0
+
+
 def run_bench_task(
     s: Session,
     *,
@@ -107,6 +112,7 @@ def run_bench_task(
     llm_client: llm.LlmClient,
     workdir: Path | None = None,
     enforce_size: bool = True,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
     pr_json = json.loads(Path(env["RB_PR_JSON"]).read_text())
@@ -125,6 +131,15 @@ def run_bench_task(
     os.environ.setdefault("GIT_CONFIG_KEY_0", "uploadpack.allowAnySHA1InWant")
     os.environ.setdefault("GIT_CONFIG_VALUE_0", "true")
     row = dispatcher.review_pr(s, rt, nwo, number, llm_client=llm_client, force=True, allow_closed=True, at_sha=head)
+    # The same policy as the poller (dispatcher.INFRA_RETRIES): a review that ended because strata-models went away is asked again once
+    # it is back, not scored as a miss. Only that kind: any other failure is the reviewer's own and the task fails.
+    for _ in range(dispatcher.INFRA_RETRIES):
+        if row is None or row.status != "failed" or not row.detail.startswith("infra_failure:"):
+            break
+        sleep(INFRA_RETRY_WAIT_S)
+        row = dispatcher.review_pr(
+            s, rt, nwo, number, llm_client=llm_client, force=True, allow_closed=True, at_sha=head
+        )
     if row is not None and row.status == "skipped":  # the product's own policy (too large): an honest empty review
         posted, held, usage = [], [], {"skipped": row.detail}
     elif row is None or row.status != "done" or row.pipeline_run_id is None:

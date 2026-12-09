@@ -109,3 +109,37 @@ def test_the_command_writes_the_findings_file(
         monkeypatch.setenv(k, v)
     assert cli.main(["review", "bench"]) == 0
     assert [f["file"] for f in json.loads(out_file.read_text())["findings"]] == ["src/app.py"]
+
+
+def test_a_review_lost_to_a_restart_is_asked_again_when_the_service_is_back(
+    remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    from strataagent import llm
+
+    inner = FakeLlm(read_then_complete([FINDING]))
+    seen: list[int] = []
+
+    class Restarting:
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            if not seen:
+                seen.append(1)
+                raise llm.LlmInfrastructureError("strata-models is not reachable: Remote end closed connection")
+            return inner.complete(req)
+
+        def submit_async(self, req: llm.LlmRequest) -> int:
+            return inner.submit_async(req)
+
+        def poll_async(self, job_id: int) -> llm.LlmResponse | None:
+            return inner.poll_async(job_id)
+
+    waits: list[float] = []
+    out = bench.run_bench_task(
+        db_session,
+        env=env_for(remote, tmp_path),
+        model="test-model",
+        llm_client=Restarting(),
+        workdir=tmp_path / "work",
+        sleep=waits.append,
+    )
+    assert len(out["findings"]) == 1
+    assert waits == [bench.INFRA_RETRY_WAIT_S]

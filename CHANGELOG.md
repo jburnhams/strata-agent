@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**A review lost to a strata-models restart is asked again (branch `claude/run-resume`)**
+Jonathan: why did PRs die in a restart; retry, and if it still fails let it resume when the service is back. Found: a long Muse call in flight when strata-models restarted failed with "Remote end closed connection" after more than 30 s, and the client treats a failure that slow as a timeout (asking again could pay twice), so it gave up at once and the benchmark task failed (5 of 25 dev PRs, twice).
+- `llm.py`: a closed or reset connection is a restart, not a timeout, so it is retried (the usual waits, about 8 minutes) however long the call had run; a call that timed out after the same time is still not repeated.
+- `review/bench.py`: a task whose review ended as `infra_failure` is reviewed again (up to `INFRA_RETRIES`, 60 s apart), the poller's policy; any other failure still fails the task.
+- Tests in `tests/unit/test_llm.py` and `test_review_bench.py`.
+- Not done: resuming the old run from its ledger instead of reviewing again (the poller also starts a new attempt after 5 minutes, up to three).
+
 **Review poll reviews several heads at once**
 Jonathan: Muse Ember is free, use it to the maximum, run PRs in parallel across the platform. A pass reviewed its heads one after another although a review is mostly waiting for the model. Branch `claude/review-parallel`.
 - `src/strataagent/review/dispatcher.py`: `poll(workers=, session_factory=)` picks the heads first (one at a time, so none is taken twice) and reviews them on a thread pool, each on its own session; one worker is the old behaviour.
