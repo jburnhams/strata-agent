@@ -295,8 +295,31 @@ def review_pr(
         finally:  # the PR's comment and 👀 are ended even if the commit above failed
             if status is not None:
                 rt.statuses.pop((repo, number, head), None)
-                status.finish(row.status, row.detail, row.findings_total, row.findings_posted, _usage(s, row))
+                resolved, replied = _thread_counts(s, row)
+                status.finish(
+                    row.status,
+                    row.detail,
+                    row.findings_total,
+                    row.findings_posted,
+                    _usage(s, row),
+                    threads_resolved=resolved,
+                    threads_replied=replied,
+                )
     return row
+
+
+def _thread_counts(s: Session, row: PrReview) -> tuple[int, int]:
+    """Threads resolved and replied to by this review, from its pipeline output (best effort)."""
+    if row.pipeline_run_id is None:
+        return 0, 0
+    try:
+        prun = s.get(PipelineRun, row.pipeline_run_id)
+        if prun is None:
+            return 0, 0
+        res = cast(dict[str, Any], json.loads(prun.output_json or "{}").get("result") or {})
+        return int(res.get("threads_resolved") or 0), int(res.get("threads_replied") or 0)
+    except Exception:
+        return 0, 0
 
 
 def _record(s: Session, row: PrReview, run: PipelineRun) -> None:
@@ -311,7 +334,7 @@ def _record(s: Session, row: PrReview, run: PipelineRun) -> None:
         review_id = result.get("review_id")
         row.github_review_id = review_id if isinstance(review_id, int) else None
         row.detail = str(result.get("state") or "")
-    elif str(out.get("error", "")).startswith("too large to review"):
+    elif str(out.get("error", "")).startswith(("too large to review", "no code changes or new replies")):
         row.status, row.detail = "skipped", str(out.get("error"))[:2000]
     elif str(out.get("error", "")).startswith("head moved"):
         # The context stage saw a push before it began; the pipeline reports its errors as a failed run, so the

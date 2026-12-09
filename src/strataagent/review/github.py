@@ -1,9 +1,72 @@
 """The GitHub client the review uses."""
 
 import os
+from dataclasses import dataclass, field
 from typing import Any, cast
 
 from strata_python.github import GitHub
+
+
+@dataclass(frozen=True)
+class ThreadComment:
+    """One comment inside a GitHub pull-request review thread."""
+
+    id: int
+    author: str
+    body: str
+    created_at: str = ""
+    original_commit: str = ""
+    diff_hunk: str = ""
+
+
+@dataclass(frozen=True)
+class ReviewThread:
+    """One inline review thread on a pull request, including its GraphQL node id and resolved state."""
+
+    id: str
+    is_resolved: bool
+    path: str
+    line: int | None
+    original_line: int | None
+    comments: tuple[ThreadComment, ...] = field(default_factory=tuple)
+
+
+_REVIEW_THREADS_QUERY = """
+query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id
+          isResolved
+          path
+          line
+          originalLine
+          comments(first: 50) {
+            nodes {
+              databaseId
+              author { login }
+              body
+              createdAt
+              diffHunk
+              originalCommit { oid }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+_RESOLVE_THREAD_MUTATION = """
+mutation($threadId: ID!) {
+  resolveReviewThread(input: {threadId: $threadId}) {
+    thread { id isResolved }
+  }
+}
+"""
 
 
 class ReviewGitHub(GitHub):
@@ -89,3 +152,77 @@ class ReviewGitHub(GitHub):
         commit = cast(dict[str, Any], data.get("commit") or {})
         committer = cast(dict[str, Any], commit.get("committer") or {})
         return str(committer.get("date") or "")
+
+    def _graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        """POST a GitHub GraphQL query or mutation to `{api_url}/graphql`."""
+        reply = self.http.post(
+            f"{self.api_url}/graphql",
+            json_body={"query": query, "variables": variables},
+            headers=self._headers(),
+        ).raise_for_status()
+        payload = cast(dict[str, Any], reply.json())
+        errors = payload.get("errors")
+        if errors:
+            raise RuntimeError(f"GitHub GraphQL error: {errors}")
+        return cast(dict[str, Any], payload.get("data") or {})
+
+    def review_threads(self, repo: str, number: int) -> list[ReviewThread]:
+        """All inline review threads on `repo#number` with resolved status and GraphQL thread ids."""
+        owner, _, name = repo.partition("/")
+        threads: list[ReviewThread] = []
+        cursor: str | None = None
+        for _ in range(20):
+            data = self._graphql(
+                _REVIEW_THREADS_QUERY,
+                {"owner": owner, "name": name, "number": number, "cursor": cursor},
+            )
+            repo_node = cast(dict[str, Any], data.get("repository") or {})
+            pr_node = cast(dict[str, Any], repo_node.get("pullRequest") or {})
+            conn = cast(dict[str, Any], pr_node.get("reviewThreads") or {})
+            for node in cast(list[dict[str, Any]], conn.get("nodes") or []):
+                comment_conn = cast(dict[str, Any], node.get("comments") or {})
+                comments: list[ThreadComment] = []
+                for c in cast(list[dict[str, Any]], comment_conn.get("nodes") or []):
+                    author = cast(dict[str, Any], c.get("author") or {})
+                    orig = cast(dict[str, Any], c.get("originalCommit") or {})
+                    comments.append(
+                        ThreadComment(
+                            id=int(c.get("databaseId") or 0),
+                            author=str(author.get("login") or ""),
+                            body=str(c.get("body") or ""),
+                            created_at=str(c.get("createdAt") or ""),
+                            original_commit=str(orig.get("oid") or ""),
+                            diff_hunk=str(c.get("diffHunk") or ""),
+                        )
+                    )
+                threads.append(
+                    ReviewThread(
+                        id=str(node.get("id") or ""),
+                        is_resolved=bool(node.get("isResolved")),
+                        path=str(node.get("path") or ""),
+                        line=int(node["line"]) if node.get("line") is not None else None,
+                        original_line=int(node["originalLine"]) if node.get("originalLine") is not None else None,
+                        comments=tuple(comments),
+                    )
+                )
+            page_info = cast(dict[str, Any], conn.get("pageInfo") or {})
+            if not page_info.get("hasNextPage") or not page_info.get("endCursor"):
+                break
+            cursor = str(page_info["endCursor"])
+        return threads
+
+    def reply_to_comment(self, repo: str, number: int, comment_id: int, body: str) -> int:
+        """Post a reply on an existing inline review comment thread; returns the new comment id."""
+        reply = self.http.post(
+            f"{self.api_url}/repos/{repo}/pulls/{number}/comments/{comment_id}/replies",
+            json_body={"body": body},
+            headers=self._headers(),
+        ).raise_for_status()
+        return int(cast(dict[str, Any], reply.json())["id"])
+
+    def resolve_thread(self, thread_id: str) -> bool:
+        """Resolve a pull-request review thread by its GraphQL node id."""
+        data = self._graphql(_RESOLVE_THREAD_MUTATION, {"threadId": thread_id})
+        res = cast(dict[str, Any], data.get("resolveReviewThread") or {})
+        thread = cast(dict[str, Any], res.get("thread") or {})
+        return bool(thread.get("isResolved"))

@@ -98,14 +98,18 @@ def plan_post(
     mention_allow: Sequence[str] = (),
     min_confidence: Confidence = "medium",
     max_comments: int = 10,
+    prior_fingerprints: Iterable[str] = (),
 ) -> PostPlan:
     """Choose the findings to post and render them. Pure: nothing is sent."""
+    from strataagent.review.followup import finding_fingerprint
+
+    known_fps = set(prior_fingerprints)
     plan = PostPlan(body="")
     ranked = sorted(report.findings, key=lambda f: ({"blocker": 0, "major": 1, "minor": 2}[f.severity], f.path, f.line))
     for f in ranked:
         if CONFIDENCE_RANK[f.confidence] < CONFIDENCE_RANK[min_confidence] and f.severity != "blocker":
             plan.held.append((f, f"{f.confidence} confidence"))
-        elif is_repeat(f, existing):
+        elif is_repeat(f, existing) or finding_fingerprint(f.path, f.category, f.title) in known_fps:
             plan.held.append((f, "already raised in an existing comment"))
         elif len(plan.posted) >= max_comments:
             plan.held.append((f, f"over the limit of {max_comments} comments per review"))

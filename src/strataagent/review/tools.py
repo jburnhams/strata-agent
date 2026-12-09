@@ -359,26 +359,48 @@ def make_run_check(ws: ReviewWorkspace) -> ToolSpec:
     )
 
 
-def make_review_complete(diff: ReviewDiff) -> ToolSpec:
-    """Keel's `Complete` ending with the review's findings and the completion gate (`findings.gate`)."""
+def make_review_complete(
+    diff: ReviewDiff,
+    *,
+    interdiff: ReviewDiff | None = None,
+    reconcile_ids: tuple[str, ...] = (),
+) -> ToolSpec:
+    """Keel's `Complete` ending with the review's findings and the completion gate (`findings.gate` / `followup.gate_followup`)."""
+    from strataagent.review import followup
+
+    is_followup = interdiff is not None or bool(reconcile_ids)
 
     def check(args: dict[str, Any]) -> list[str]:
         if "findings" not in args:
             return ["`findings` is required: pass [] when the PR has nothing to report."]
+        if is_followup:
+            return followup.gate_followup(diff, interdiff, reconcile_ids, args)
         return findings.gate(diff, args)
 
     spec = make_complete_tool(check=check)
     spec.parameters["properties"]["findings"] = findings.FINDINGS_SCHEMA
-    spec.description = (
-        "End the review. status='done' with `summary` (what the PR does and your overall read, two or three sentences) and "
-        "`findings`. The harness refuses a finding that is not anchored to a line of the diff; fix it or drop it."
-    )
+    if reconcile_ids:
+        spec.parameters["properties"]["thread_updates"] = followup.THREAD_UPDATES_SCHEMA
+        spec.description = (
+            "End the follow-up review. status='done' with `summary`, `findings` (new defects in <incremental_diff>, "
+            "or []), and `thread_updates` (one entry per thread in <threads_to_reconcile>)."
+        )
+    else:
+        spec.description = (
+            "End the review. status='done' with `summary` (what the PR does and your overall read, two or three sentences) and "
+            "`findings`. The harness refuses a finding that is not anchored to a line of the diff; fix it or drop it."
+        )
     return spec
 
 
-def review_tools(ws: ReviewWorkspace) -> list[ToolSpec]:
+def review_tools(
+    ws: ReviewWorkspace,
+    *,
+    interdiff: ReviewDiff | None = None,
+    reconcile_ids: tuple[str, ...] = (),
+) -> list[ToolSpec]:
     tools = [make_read_file(ws), make_grep(ws), make_list_files(ws), make_file_diff(ws)]
     if ws.checks:
         tools.append(make_run_check(ws))
-    tools.append(make_review_complete(ws.diff))
+    tools.append(make_review_complete(ws.diff, interdiff=interdiff, reconcile_ids=reconcile_ids))
     return tools
