@@ -26,7 +26,7 @@ export const defaultSettings: Settings = {
   review_settle: '120',
   review_diff_format: 'numbered',
   review_since: '',
-  review_workers: '4',
+  review_workers: '12',
 }
 
 export const initialTemplates: TemplateRecord[] = [

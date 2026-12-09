@@ -16,7 +16,7 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_model        model for the review run (default: the chat role's model).
   review_llm_timeout  seconds one model call may take in a review (default 1800).
   review_settle       seconds a pull request must stay unchanged before its head is reviewed (default 120).
-  review_workers      how many heads `review poll` reviews at once (default 4; a review mostly waits for the model).
+  review_workers      how many heads `review poll` reviews at once (default 12, the 12 calls Ember allows at once; a review mostly waits for the model).
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text).
 
@@ -93,7 +93,7 @@ SETTINGS = Settings(
         Setting("review_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("review_llm_timeout", default="1800", normalise=_timeout_seconds),
         Setting("review_settle", default="120", normalise=_settle_seconds),
-        Setting("review_workers", default="4", normalise=_workers),
+        Setting("review_workers", default="12", normalise=_workers),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
         Setting("redraw_model", default="claude-haiku-5-5-api", normalise=non_empty),

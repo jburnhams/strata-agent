@@ -7,7 +7,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 **Review poll reviews several heads at once**
 Jonathan: Muse Ember is free, use it to the maximum, run PRs in parallel across the platform. A pass reviewed its heads one after another although a review is mostly waiting for the model. Branch `claude/review-parallel`.
 - `src/strataagent/review/dispatcher.py`: `poll(workers=, session_factory=)` picks the heads first (one at a time, so none is taken twice) and reviews them on a thread pool, each on its own session; one worker is the old behaviour.
-- `src/strataagent/settings.py`, `cli.py`: setting `review_workers` (default 4, 1 to 32) and `review poll --workers`; `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts` follow.
+- `src/strataagent/settings.py`, `cli.py`: setting `review_workers` (default 12, 1 to 32) and `review poll --workers`; `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts` follow.
 - `tests/unit/test_review_dispatcher.py`: two heads, two workers; a missing factory is refused.
 - Needs strata-models #296 (a hosted model's calls overlap) to gain anything.
 
