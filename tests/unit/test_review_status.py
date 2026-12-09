@@ -140,3 +140,4 @@ def test_the_usage_line_gives_each_token_type_the_cost_the_turns_and_the_time() 
         "Tokens: 1,200 input · 250,000 cache read · 18,000 cache write · 3,400 output — $0.0123 — 9 turns — 4 min 12 s"
     )
     assert Usage(cost_usd=1.5, turns=1).line(7).endswith("$1.50 — 1 turn — 7 s")
+    assert Usage(turns=2, models="muse-ember-1.1").line(0).endswith("0 s — muse-ember-1.1")

@@ -27,6 +27,7 @@ class Usage:
     cache_write: int = 0
     cost_usd: float = 0.0
     turns: int = 0
+    models: str = ""  # the models that answered (a size group such as `small` is resolved to one)
 
     def line(self, seconds: float) -> str:
         parts = [
@@ -36,7 +37,8 @@ class Usage:
             f"{self.tokens_out:,} output",
         ]
         cost = f"${self.cost_usd:.4f}" if self.cost_usd < 0.1 else f"${self.cost_usd:.2f}"
-        return f"Tokens: {' · '.join(parts)} — {cost} — {self.turns} turn{'s' if self.turns != 1 else ''} — {_duration(seconds)}"
+        who = f" — {self.models}" if self.models else ""
+        return f"Tokens: {' · '.join(parts)} — {cost} — {self.turns} turn{'s' if self.turns != 1 else ''} — {_duration(seconds)}{who}"
 
 
 def _duration(seconds: float) -> str:

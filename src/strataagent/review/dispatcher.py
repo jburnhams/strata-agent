@@ -365,7 +365,14 @@ def _usage(s: Session, row: PrReview) -> Usage | None:
     except Exception:  # a courtesy line: never worth failing a review for
         s.rollback()
         return None
-    return Usage(int(t[0]), int(t[1]), int(t[2]), int(t[3]), float(t[4]), int(t[5]))
+    models = s.scalars(
+        select(AgentRun.resolved_model)
+        .where(AgentRun.pipeline_run_id == row.pipeline_run_id, AgentRun.resolved_model.is_not(None))
+        .distinct()
+    ).all()
+    return Usage(
+        int(t[0]), int(t[1]), int(t[2]), int(t[3]), float(t[4]), int(t[5]), ", ".join(sorted(str(m) for m in models))
+    )
 
 
 def _interrupted(row: PrReview) -> bool:
