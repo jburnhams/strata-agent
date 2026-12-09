@@ -1,9 +1,11 @@
+import datetime
 import json
 from collections import deque
 from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from strataagent import artifacts, engine, llm
@@ -516,3 +518,123 @@ def test_a_cancelled_input_request_is_recorded_as_cancelled_not_as_a_plain_failu
     assert results[0]["name"] == "ask"
     assert results[0]["is_error"] is True
     assert results[0]["input_cancelled"] is True
+
+
+def _leased_run(db_session: Session) -> tuple[AgentRun, ToolGroup]:
+    run = engine.create_run(
+        db_session, engine.RunSpec(system_prompt="x", model="claude-haiku", priority="high", initial_user_message="go")
+    )
+    return run, ToolGroup([make_complete_tool()])
+
+
+DONE = llm.LlmResponse(
+    text="done",
+    tool_calls=[llm.LlmToolCall(id="c1", name="Complete", arguments={"status": "done", "summary": "ok"})],
+    usage=llm.LlmUsage(tokens_in=10, tokens_out=5),
+)
+
+
+def test_no_transaction_is_open_while_the_model_call_runs_and_the_step_holds_a_lease(
+    db_session: Session, tmp_path: Path
+) -> None:
+    """Postgres ends a session that sits idle in a transaction; a model call can take minutes, so the history read that builds the
+    request is committed first, and a lease (not a row lock) keeps other drivers off the step meanwhile."""
+    seen: list[tuple[bool, str, bool]] = []
+
+    class WatchingLlm(FakeLlm):
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            other = Session(db_session.get_bind())
+            try:
+                row = other.get_one(AgentRun, rid)
+                seen.append((db_session.in_transaction(), row.status, row.lease_token is not None))
+                # A second driver finds the step leased and leaves it alone.
+                assert (
+                    engine.drive_or_yield(other, rid, llm_client=FakeLlm(), tools=tools, artifact_root=tmp_path) is None
+                )
+            finally:
+                other.close()
+            return super().complete(req)
+
+    run, tools = _leased_run(db_session)
+    rid = run.id
+    finished = engine.drive_run(db_session, rid, llm_client=WatchingLlm([DONE]), tools=tools, artifact_root=tmp_path)
+    assert seen == [(False, "running", True)]
+    assert finished.status == "done"
+    assert finished.lease_token is None
+    assert finished.lease_until is None
+
+
+def test_a_lapsed_lease_is_taken_over_from_the_saved_checkpoint(db_session: Session, tmp_path: Path) -> None:
+    class DyingLlm(FakeLlm):
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            raise KeyboardInterrupt  # the driver goes away mid-call, nothing is released
+
+    run, tools = _leased_run(db_session)
+    with pytest.raises(KeyboardInterrupt):
+        engine.drive_run(db_session, run.id, llm_client=DyingLlm(), tools=tools, artifact_root=tmp_path)
+    db_session.rollback()
+    stuck = db_session.get_one(AgentRun, run.id)
+    assert (stuck.status, stuck.lease_token is not None) == ("running", True)
+    # While the lease lives, another driver yields.
+    assert (
+        engine.drive_or_yield(db_session, run.id, llm_client=FakeLlm([DONE]), tools=tools, artifact_root=tmp_path)
+        is None
+    )
+    stuck.lease_until = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=1)
+    db_session.commit()
+    assert engine.lease_expired(stuck)
+    taken = engine.drive_or_yield(db_session, run.id, llm_client=FakeLlm([DONE]), tools=tools, artifact_root=tmp_path)
+    assert taken is not None
+    assert taken.status == "done"
+
+
+def test_a_driver_whose_lease_was_taken_over_drops_its_answer(db_session: Session, tmp_path: Path) -> None:
+    class SlowLlm(FakeLlm):
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            other = Session(db_session.get_bind())
+            try:  # the lease lapses and another driver takes the step over while this call is still out
+                other.execute(update(AgentRun).where(AgentRun.id == rid).values(lease_token="someone-else"))
+                other.commit()
+            finally:
+                other.close()
+            return super().complete(req)
+
+    run, tools = _leased_run(db_session)
+    rid = run.id
+    with pytest.raises(engine.RunClaimLost):
+        engine.step_run(db_session, rid, llm_client=SlowLlm([DONE]), tools=tools, artifact_root=tmp_path)
+    again = db_session.get_one(AgentRun, rid)
+    assert again.lease_token == "someone-else"
+    assert again.turns == 0  # its answer was not applied
+
+
+def test_the_worker_takes_over_a_run_whose_lease_lapsed(db_session: Session, tmp_path: Path) -> None:
+    from strataagent import worker
+
+    run, tools = _leased_run(db_session)
+    rid = run.id
+    now = datetime.datetime.now(datetime.UTC)
+    db_session.execute(
+        update(AgentRun)
+        .where(AgentRun.id == rid)
+        .values(status="running", lease_token="gone", lease_until=now - datetime.timedelta(minutes=1))
+    )
+    db_session.commit()
+    summaries = worker.tick(
+        db_session, llm_client=FakeLlm([DONE]), tools_for_run=lambda _r: tools, artifact_root=tmp_path
+    )
+    assert [(x.id, x.status) for x in summaries] == [(rid, "done")]
+
+    # A live lease is left to its driver.
+    other, _ = _leased_run(db_session)
+    oid = other.id
+    db_session.execute(
+        update(AgentRun)
+        .where(AgentRun.id == oid)
+        .values(status="running", lease_token="busy", lease_until=now + datetime.timedelta(minutes=30))
+    )
+    db_session.commit()
+    assert (
+        worker.tick(db_session, llm_client=FakeLlm([DONE]), tools_for_run=lambda _r: tools, artifact_root=tmp_path)
+        == []
+    )

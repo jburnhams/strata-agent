@@ -14,6 +14,7 @@ Built-in harness safeguards:
 import datetime
 import json
 import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -931,6 +932,52 @@ class RunClaimLost(Exception):
     """Another driver owns this run's next step. The losing driver must not submit, run tools or drive it further."""
 
 
+# A synchronous model call can take minutes, and Postgres ends a session that sits idle in a transaction. The step therefore
+# commits first and holds a lease instead of a row lock: `lease_token` names the driver, `lease_until` is when the claim lapses
+# if that driver dies. A driver that finds a live lease yields (RunClaimLost); one that finds an expired lease takes the step over
+# by swapping the token; the old driver, if it comes back, finds its token gone and drops its answer. The lease outlasts the
+# longest model call a review allows (1800 s, settings.review_llm_timeout) with a margin.
+LEASE_SECONDS = 2400.0
+
+
+def _aware(when: datetime.datetime) -> datetime.datetime:
+    return when if when.tzinfo else when.replace(tzinfo=datetime.UTC)
+
+
+def lease_expired(run: AgentRun) -> bool:
+    """True for a run that was waiting on a model call whose driver has gone: the lease has lapsed."""
+    return run.lease_token is not None and (
+        run.lease_until is None or _aware(run.lease_until) <= datetime.datetime.now(datetime.UTC)
+    )
+
+
+def _begin_lease(s: Session, run: AgentRun, state: dict[str, Any]) -> str:
+    """Save the step so far, take the lease and end the transaction, so nothing is held open across the model call. The state is saved
+    with it: a driver that takes over a lapsed lease resumes from exactly this checkpoint (event sequence numbers included)."""
+    token = uuid.uuid4().hex
+    now = datetime.datetime.now(datetime.UTC)
+    run.state_json = json.dumps(state)
+    run.lease_token = token
+    run.lease_until = now + datetime.timedelta(seconds=LEASE_SECONDS)
+    run.updated = now
+    s.commit()
+    return token
+
+
+def _end_lease(s: Session, run_id: int, token: str) -> None:
+    """Give the lease back when the model call returns. Only the holder's token matches: a driver whose lease lapsed and was taken
+    over drops its answer (RunClaimLost) instead of applying a second turn on top of the other driver's."""
+    held = s.scalars(
+        update(AgentRun)
+        .where(AgentRun.id == run_id, AgentRun.lease_token == token)
+        .values(lease_token=None, lease_until=None)
+        .returning(AgentRun.id)
+    ).first()
+    if held is None:
+        s.rollback()
+        raise RunClaimLost(run_id)
+
+
 def _llm_failure_outcome(e: llm.LlmError) -> dict[str, Any]:
     # An infrastructure failure is the one kind a stage retry policy may follow by default, whichever priority ran it.
     outcome: dict[str, Any] = {"error": str(e)}
@@ -971,6 +1018,21 @@ def step_run(
         if claimed is None:
             s.rollback()
             raise RunClaimLost(run_id)
+
+    if run.status == "running" and run.lease_token is not None:
+        if not lease_expired(run):
+            raise RunClaimLost(run_id)  # another driver is waiting on the model for this step
+        taken = s.scalars(
+            update(AgentRun)
+            .where(AgentRun.id == run.id, AgentRun.lease_token == run.lease_token)
+            .values(lease_token=None, lease_until=None)
+            .returning(AgentRun.id)
+        ).first()
+        if taken is None:
+            s.rollback()
+            raise RunClaimLost(run_id)
+        run.lease_token = None
+        run.lease_until = None  # the step below repeats the call from the saved checkpoint
 
     if run.status == "waiting_tool":
         continuation = state["mcp_turn"]
@@ -1088,12 +1150,15 @@ def step_run(
         s.commit()
         return run
 
-    # High-priority synchronous turn with one automatic overflow-stub retry.
+    # High-priority synchronous turn with one automatic overflow-stub retry. No transaction is open while the model answers: the
+    # request is built (it reads the history), the checkpoint is committed with a lease, and the lease is checked on the way back.
     for _attempt in range(2):
+        request = build_request()
+        token = _begin_lease(s, run, state)
         try:
-            resp = llm_client.complete(build_request())
-            break
+            resp = llm_client.complete(request)
         except llm.ContextOverflowError:
+            _end_lease(s, run.id, token)
             if _handle_overflow(s, run, spec, state, artifact_root=artifact_root):
                 endings_only = bool(state.get("final_turn_steered"))
                 continue
@@ -1102,11 +1167,14 @@ def step_run(
             s.commit()
             return run
         except llm.LlmError as e:
+            _end_lease(s, run.id, token)
             _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
             run.state_json = json.dumps(state)
             run.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
             return run
+        _end_lease(s, run.id, token)
+        break
     else:
         # Both attempts overflowed (first stubbed trailing tool results, second armed the final-turn steer);
         # persist the updated state so the next step runs the final-turn steer rather than replaying unstubbed history.

@@ -96,6 +96,9 @@ class AgentRun(Base):
     updated: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
     )
+    # The claim on a step that is waiting on a model call with no transaction open (engine.step_run): who holds it and until when.
+    lease_token: Mapped[str | None] = mapped_column(String(40), nullable=True, default=None)
+    lease_until: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
 
 
 class RunEvent(Base):

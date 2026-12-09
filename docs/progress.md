@@ -1,5 +1,10 @@
 # Progress log
 
+## 2026-12-09: A lease, not a row lock, across the model call
+
+- With the live Postgres database a review died with `terminating connection due to idle-in-transaction timeout`: a synchronous step held its transaction (and the row lock that gave it exclusive ownership of the run) for the whole model call, minutes with a slow model, and strata-python's pool ends a session idle in a transaction after 120 s.
+- A plain commit before the call (the first fix, #50, closed) lost the exclusivity: the engine's claim was the lock. The step now commits its checkpoint with a **lease** (`runs.lease_token`, `lease_until`, 2400 s: longer than the longest review model call) and calls the model with no transaction open. A driver that finds a live lease yields (`RunClaimLost`); one that finds it lapsed (the first driver was killed) takes the step over by clearing the token and repeating the call from the saved checkpoint, which the worker tick does for `running` runs with a lapsed lease; a driver that comes back after losing its lease finds its token gone and drops its answer. Saving the state with the lease keeps event sequence numbers unique across a takeover. Only the synchronous (`high` priority) call uses it; batch calls park the run (`waiting_llm`) as before.
+
 ## 2026-12-06: Reviewing GitHub pull requests
 
 - Built the review pipeline of agent-design for GitHub (`docs/review.md`). The design already had the pipeline (`spec/review.md`, `forge.review`, `pr-review.trigger.json`) but for Bitbucket and with no `Bash`; what was new here is the GitHub client, the exact-SHA checkout, the tools over it, polling as the trigger, and the post stage with the outbound text check.
