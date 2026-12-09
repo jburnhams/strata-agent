@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-09
 
+**An app installation lists its repositories from the installation**
+`review_repos = owner/*` expanded through `GET /user/repos`, which a GitHub App's installation token cannot call, so the first passes as the app failed (403). With `STRATA_AGENT_GITHUB_LOGIN` set to a bot login, `ReviewGitHub.owned_repos` pages `GET /installation/repositories` (the repositories the app is installed on; `expand_repos` still filters by owner). Branch `claude/app-repo-list`.
+- `src/strataagent/review/github.py`, `docs/review.md` ('Posting as a GitHub App'), `tests/unit/test_review_status.py`.
+
 **Review poll reviews several heads at once**
 Jonathan: Muse Ember is free, use it to the maximum, run PRs in parallel across the platform. A pass reviewed its heads one after another although a review is mostly waiting for the model. Branch `claude/review-parallel`.
 - `src/strataagent/review/dispatcher.py`: `poll(workers=, session_factory=)` picks the heads first (one at a time, so none is taken twice) and reviews them on a thread pool, each on its own session; one worker is the old behaviour.
