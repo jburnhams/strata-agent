@@ -15,6 +15,8 @@ error answers ({detail, payload}), and the web app's pages. Keel Core routes:
     DELETE /api/runs/{id}                 remove a run and its events
     GET    /api/runs/{id}/events          ordered RunEvent ledger for a run
     GET    /api/runs/{id}/trace           traces.jsonl export
+    GET    /api/runs/{id}/questions       the run's clarify gates (what `AskUser` asked), newest first
+    POST   /api/questions/{id}/replies    answer one (bound to its `bound_digest`); the run resumes
     GET    /api/artifacts/{sha256}        artifact metadata
     GET    /api/artifacts/{sha256}/raw    raw artifact bytes with media_type
     GET    /api/bench/runs                imported ReviewBench runs, the latest first
@@ -31,7 +33,7 @@ from strata_python import web
 from strata_python.contracts import Page
 from strata_python.db.web import DbSession, add_database
 
-from strataagent import __version__, artifacts, db, engine, gates, settings, store, system, worker
+from strataagent import __version__, artifacts, clarify, db, engine, gates, settings, store, system, worker
 from strataagent.review import bench_results
 from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
@@ -113,6 +115,14 @@ def create_app() -> FastAPI:
     @app.get("/api/runs/{run_id}/pictures")
     def get_run_pictures(run_id: int, s: DbSession) -> list[store.RunPicture]:
         return store.run_pictures(s, run_id)
+
+    @app.get("/api/runs/{run_id}/questions")
+    def get_run_questions(run_id: int, s: DbSession) -> list[clarify.ClarifyRecord]:
+        return clarify.list_for_run(s, run_id)
+
+    @app.post("/api/questions/{gate_id}/replies")
+    def post_question_reply(gate_id: int, s: DbSession, body: clarify.ClarifyReply) -> clarify.ClarifyRecord:
+        return clarify.reply(s, gate_id, body)
 
     @app.get("/api/runs/{run_id}/trace", response_class=PlainTextResponse)
     def get_run_trace(run_id: int, s: DbSession) -> PlainTextResponse:

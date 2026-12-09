@@ -78,6 +78,8 @@ class ToolResult:
     truncated: bool = False
     ending_status: str | None = None
     ending_payload: dict[str, Any] | None = None
+    # Set by a tool that opened a clarify gate (`AskUser`): the engine parks the run as `waiting_human` until it is answered.
+    waiting_gate_id: int | None = None
     normalisations: int = 0
     # Optional per-call override for read-only classification (e.g. deferred MCP CallMcpTool forwarding readOnlyHint).
     read_only: bool | None = None
@@ -112,6 +114,8 @@ class ToolSpec:
     no_spill: bool = False
     follows_mcp_tasks: bool = False
     allow_on_final_turn: bool = False
+    # The tool parks the run for a person (`AskUser`), so it must be the only call in its turn, like an ending tool.
+    parks_run: bool = False
     # Budget admission point this tool is checked at, when it is not an ordinary tool start (`sub_agent_spawn` for
     # SpawnSubagent). The engine records a refusal under this name, so the event says which point refused.
     admission: str | None = None
@@ -205,6 +209,12 @@ class ToolGroup:
     def finish_only_names(self) -> set[str]:
         """Names of granted tools that can only end a run (`use` = `finish`, such as `Complete`)."""
         return {name for name, (spec, _ov) in self._by_public_name.items() if spec.use == "finish"}
+
+    def parking_names(self) -> set[str]:
+        """Names of granted tools that park the run for a person (`ToolSpec.parks_run`)."""
+        return {
+            name for name, (spec, ov) in self._by_public_name.items() if spec.parks_run and ov.visibility != "hidden"
+        }
 
     def admission_point(self, public_name: str) -> str | None:
         """The budget admission point a granted tool declares (`ToolSpec.admission`), or None for a tool start."""

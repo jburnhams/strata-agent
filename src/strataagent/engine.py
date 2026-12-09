@@ -77,6 +77,9 @@ class RunSpec(ApiModel):
     # `eager` attaches every tool of each server as its own schema, whatever the catalog size, for a stage whose binding
     # names tools directly (a pipeline's `publish`). A worker that rebuilds the run from this spec then gets the same set.
     mcp_tools: Literal["auto", "eager"] = "auto"
+    # Grants `AskUser` (a clarify question to a person that parks the run as `waiting_human`). Off by default: an
+    # unattended run with nobody to answer would wait out the gate's 7 days (agent-design `tools.md`, AskUser rows).
+    ask_user: bool = False
 
 
 class RunDigest(ApiModel):
@@ -705,7 +708,11 @@ def _apply_tool_calls(
     unread: list[dict[str, Any]] = state.setdefault("unread", [])
     finish_only = tools.finish_only_names()
     # Preserve the original exclusivity check when resuming a suffix of the tool turn.
-    not_exclusive = continuation.get("not_exclusive", len(calls) > 1 and any(tc.name in finish_only for tc in calls))
+    # A tool that parks the run for a person (`AskUser`) is exclusive like an ending tool: the run stops after it, so a
+    # call beside it would be left with no result.
+    parks = tools.parking_names()
+    exclusive = finish_only | parks
+    not_exclusive = continuation.get("not_exclusive", len(calls) > 1 and any(tc.name in exclusive for tc in calls))
     allow_bookkeeping = not bool(state.get("final_turn_bookkeeping_done"))
     bookkeeping_recorded = bool(continuation.get("bookkeeping"))
     streaks: dict[str, int] = cast(dict[str, int], state.setdefault("tool_error_streaks", {}))
@@ -733,11 +740,12 @@ def _apply_tool_calls(
             res = tools.execute(ctx, tc.name, tc.arguments)
             if res.is_error and res.outcome is None and res.pending_mcp is None and not ctx.mcp_polled:
                 res = unknown_mcp_outcome()
-        elif not_exclusive and tc.name in finish_only:
+        elif not_exclusive and tc.name in exclusive:
             res = ToolResult(
                 text=(
                     f"Error (terminal_not_exclusive): {tc.name} must be the only tool call in its turn. The other calls "
-                    f"in this turn ran; read their results, then call {tc.name} on its own if you are finished."
+                    f"in this turn ran; read their results, then call {tc.name} on its own "
+                    f"{'when you have to ask' if tc.name in parks else 'if you are finished'}."
                 ),
                 is_error=True,
             )
@@ -838,6 +846,11 @@ def _apply_tool_calls(
         if res.ending_status is not None:
             outcome: dict[str, Any] = dict(res.ending_payload or {"status": res.ending_status})
             _finish_run(s, run, state, status=res.ending_status, outcome=outcome)
+            return
+        if res.waiting_gate_id is not None and not res.is_error:
+            # The tool opened a clarify gate in this same transaction: park the run until it is answered, with no model call.
+            run.status = "waiting_human"
+            _emit(s, run, state, "gate_opened", {"gate_id": res.waiting_gate_id, "kind": "clarify"})
             return
         if following and index + 1 < len(calls):
             park(calls[index + 1 :], None)
@@ -1420,6 +1433,29 @@ def resume_waiting_runs(
         if updated is not None:
             advanced.append(updated)
     return advanced
+
+
+def resume_from_human(s: Session, run: AgentRun, answer: str, *, gate_id: int) -> None:
+    """Take a `waiting_human` run back to `queued` with the person's answer as the next user message.
+
+    `queued`, not `running`: the worker drives queued runs, and a `running` run with no lease is nobody's. The caller
+    commits, in the same transaction that resolved the gate."""
+    if run.status != "waiting_human":
+        raise ValueError(f"Run {run.id} is {run.status}, not waiting for a person.")
+    state: dict[str, Any] = json.loads(run.state_json)
+    state["messages"].append({"role": "user", "content": answer})
+    _emit(s, run, state, "gate_resolved", {"gate_id": gate_id, "kind": "clarify"})
+    run.state_json = json.dumps(state)
+    run.status = "queued"
+    run.updated = datetime.datetime.now(datetime.UTC)
+
+
+def block_waiting_run(s: Session, run: AgentRun, reason: str, **outcome: Any) -> None:
+    """End a `waiting_human` run as `blocked` (its gate expired). The caller commits."""
+    state: dict[str, Any] = json.loads(run.state_json)
+    _finish_run(s, run, state, status="blocked", outcome={"error": reason, **outcome}, reason=reason)
+    run.state_json = json.dumps(state)
+    run.updated = datetime.datetime.now(datetime.UTC)
 
 
 def list_events(s: Session, run_id: int) -> list[EventRecord]:

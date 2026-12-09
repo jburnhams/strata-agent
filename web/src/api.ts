@@ -20,6 +20,7 @@ export type ProblemStatus = Schema<'ProblemReportUpdateIn'>['status']
 export type LearningCandidateOut = Schema<'LearningCandidateOut'>
 export type LearningStatus = Schema<'LearningStatusUpdateIn'>['status']
 export type RunDigest = Schema<'RunDigest'>
+export type ClarifyRecord = Schema<'ClarifyRecord'>
 export type BenchRunSummary = Schema<'BenchRunSummary'>
 export type BenchRunDetail = Schema<'BenchRunDetail'>
 export type BenchPrResult = Schema<'BenchPrResult'>
@@ -40,6 +41,7 @@ export const keys = {
   runEvents: (id: number) => ['runs', id, 'events'] as const,
   runChildren: (id: number) => ['runs', id, 'children'] as const,
   runPictures: (id: number) => ['runs', id, 'pictures'] as const,
+  runQuestions: (id: number) => ['runs', id, 'questions'] as const,
   problems: ['problems'] as const,
   learnings: ['learnings'] as const,
   templates: ['templates'],

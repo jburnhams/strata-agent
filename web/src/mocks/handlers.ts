@@ -2,6 +2,7 @@ import { delay, HttpResponse, http } from 'msw'
 import type {
   AgentArmResult,
   BackendInfo,
+  ClarifyRecord,
   EventRecord,
   LearningCandidateOut,
   LearningStatus,
@@ -45,6 +46,7 @@ export const mock = {
   vectorBackends: [...initialVectorBackends] as BackendInfo[],
   vectorItems: [...initialVectorItems] as VectorItemSummary[],
   vectorGates: {} as Record<number, components['schemas']['GateRecord'][]>,
+  questions: {} as Record<number, ClarifyRecord[]>,
   vectorCandidates: { ...initialVectorCandidates } as Record<number, VectorCandidateRecord[]>,
 }
 
@@ -60,6 +62,7 @@ export function resetMock() {
   mock.vectorBackends = [...initialVectorBackends]
   mock.vectorItems = [...initialVectorItems]
   mock.vectorGates = {}
+  mock.questions = {}
   mock.vectorCandidates = { ...initialVectorCandidates }
 }
 
@@ -80,6 +83,29 @@ export function vectorGateFixture(state: 'open' | 'expired' | 'superseded') {
   } satisfies components['schemas']['GateRecord']
 }
 
+/** A question a run asked with `AskUser`, as the server answers it. */
+export function questionFixture(runId: number, state: 'open' | 'resolved' | 'expired' = 'open'): ClarifyRecord {
+  return {
+    id: 1,
+    run_id: runId,
+    kind: 'clarify',
+    state,
+    question: 'Which colour should the sky be?',
+    context: 'The brief says both blue and grey.',
+    options: [
+      { id: 'o1', label: 'Blue' },
+      { id: 'o2', label: 'Grey' },
+    ],
+    bound_digest: 'b'.repeat(64),
+    created: '2026-12-09T10:00:00Z',
+    expires: '2026-12-16T10:00:00Z',
+    answer: state === 'resolved' ? 'Slightly darker' : null,
+    option_id: state === 'resolved' ? 'o2' : null,
+    replied_by: state === 'resolved' ? 'owner' : null,
+    resolved: state === 'open' ? null : '2026-12-09T11:00:00Z',
+  }
+}
+
 const at = (path: string) => `*${path}`
 
 export const paths = {
@@ -91,6 +117,8 @@ export const paths = {
   runEvents: '/api/runs/:id/events',
   runChildren: '/api/runs/:id/children',
   runPictures: '/api/runs/:id/pictures',
+  runQuestions: '/api/runs/:id/questions',
+  questionReply: '/api/questions/:id/replies',
   templates: '/api/templates',
   template: '/api/templates/:id',
   artifactRaw: '/api/artifacts/:sha/raw',
@@ -201,6 +229,25 @@ export const handlers = [
     const id = Number(params.id)
     if (!mock.runs.some(r => r.id === id)) return refused(`There is no run ${String(params.id)}.`, 404)
     return HttpResponse.json(mock.pictures[id] ?? [])
+  }),
+  http.get(at(paths.runQuestions), ({ params }) => {
+    const id = Number(params.id)
+    if (!mock.runs.some(r => r.id === id)) return refused(`There is no run ${String(params.id)}.`, 404)
+    return HttpResponse.json(mock.questions[id] ?? [])
+  }),
+  http.post(at(paths.questionReply), async ({ params, request }) => {
+    const body = (await request.json()) as { bound_digest: string; option_id: string | null; text: string | null }
+    const gate = Object.values(mock.questions)
+      .flat()
+      .find(g => g.id === Number(params.id))
+    if (!gate) return refused(`There is no question ${String(params.id)}.`, 404)
+    if (gate.state !== 'open' || gate.bound_digest !== body.bound_digest) {
+      return refused('This question is no longer open for that answer.')
+    }
+    const answered = { ...gate, state: 'resolved' as const, option_id: body.option_id, answer: body.text, replied_by: 'owner' }
+    mock.questions[gate.run_id] = (mock.questions[gate.run_id] ?? []).map(g => (g.id === gate.id ? answered : g))
+    mock.runs = mock.runs.map(r => (r.id === gate.run_id ? { ...r, status: 'queued' } : r))
+    return HttpResponse.json(answered)
   }),
   http.get(at(paths.templates), () => HttpResponse.json(mock.templates)),
   http.post(at(paths.templates), async ({ request }) => {

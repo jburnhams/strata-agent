@@ -600,6 +600,181 @@
     "title": "BenchScores",
     "type": "object"
    },
+   "ClarifyOption": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "label"
+    ],
+    "title": "ClarifyOption",
+    "type": "object"
+   },
+   "ClarifyRecord": {
+    "properties": {
+     "answer": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Answer"
+     },
+     "bound_digest": {
+      "title": "Bound Digest",
+      "type": "string"
+     },
+     "context": {
+      "title": "Context",
+      "type": "string"
+     },
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "expires": {
+      "format": "date-time",
+      "title": "Expires",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "kind": {
+      "const": "clarify",
+      "default": "clarify",
+      "title": "Kind",
+      "type": "string"
+     },
+     "option_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Option Id"
+     },
+     "options": {
+      "items": {
+       "$ref": "#/components/schemas/ClarifyOption"
+      },
+      "title": "Options",
+      "type": "array"
+     },
+     "question": {
+      "title": "Question",
+      "type": "string"
+     },
+     "replied_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Replied By"
+     },
+     "resolved": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resolved"
+     },
+     "run_id": {
+      "title": "Run Id",
+      "type": "integer"
+     },
+     "state": {
+      "enum": [
+       "open",
+       "resolved",
+       "expired"
+      ],
+      "title": "State",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "run_id",
+     "kind",
+     "state",
+     "question",
+     "context",
+     "options",
+     "bound_digest",
+     "created",
+     "expires",
+     "answer",
+     "option_id",
+     "replied_by",
+     "resolved"
+    ],
+    "title": "ClarifyRecord",
+    "type": "object"
+   },
+   "ClarifyReply": {
+    "description": "A person's answer: one of the options, free text, or both (the text then qualifies the option).",
+    "properties": {
+     "bound_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Bound Digest",
+      "type": "string"
+     },
+     "option_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Option Id"
+     },
+     "text": {
+      "anyOf": [
+       {
+        "maxLength": 4000,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Text"
+     }
+    },
+    "required": [
+     "bound_digest"
+    ],
+    "title": "ClarifyReply",
+    "type": "object"
+   },
    "EventRecord": {
     "description": "One recorded `RunEvent`.",
     "properties": {
@@ -1219,6 +1394,17 @@
    "RunCreateIn": {
     "description": "Request body for queueing a new run (from a saved template or ad-hoc).",
     "properties": {
+     "ask_user": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ask User"
+     },
      "criteria": {
       "anyOf": [
        {
@@ -3104,6 +3290,55 @@
     "summary": "Patch Problem"
    }
   },
+  "/api/questions/{gate_id}/replies": {
+   "post": {
+    "operationId": "post_question_reply_api_questions__gate_id__replies_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "gate_id",
+      "required": true,
+      "schema": {
+       "title": "Gate Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ClarifyReply"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ClarifyRecord"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Question Reply"
+   }
+  },
   "/api/runs": {
    "get": {
     "operationId": "get_runs_api_runs_get",
@@ -3423,6 +3658,49 @@
      }
     },
     "summary": "Get Run Pictures"
+   }
+  },
+  "/api/runs/{run_id}/questions": {
+   "get": {
+    "operationId": "get_run_questions_api_runs__run_id__questions_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "title": "Run Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ClarifyRecord"
+         },
+         "title": "Response Get Run Questions Api Runs  Run Id  Questions Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Run Questions"
    }
   },
   "/api/runs/{run_id}/step": {

@@ -19,6 +19,7 @@ import {
   useLoad,
 } from 'strata-react'
 import { api, keys, type RunSummary, statusTone } from '../api'
+import { RunQuestions } from './RunQuestions'
 
 const subagentColumns: Column<RunSummary>[] = [
   {
@@ -133,6 +134,9 @@ export function RunDetailScreen() {
           </div>
         )}
       </DataView>
+
+      {/* A run parked on a question needs the person before anything else on this page. */}
+      <RunQuestions runId={runId} />
 
       {/* Most runs have no pictures, so once that is known the section goes. */}
       {!(picturesLoad.status === 'ready' && picturesLoad.data.length === 0) && (

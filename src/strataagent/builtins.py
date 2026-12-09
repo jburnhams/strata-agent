@@ -16,7 +16,7 @@ from typing import Any, Literal, cast
 
 from PIL import Image, ImageOps
 
-from strataagent import artifacts, llm
+from strataagent import artifacts, clarify, llm
 from strataagent.models import AgentRun, LearningCandidate, ProblemReport
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
@@ -836,6 +836,82 @@ def make_spawn_subagent_tool(
         },
         handler=_handle,
         read_only=False,
+    )
+
+
+def make_ask_user_tool() -> ToolSpec:
+    """Keel `AskUser`, clarify kind only (agent-design `tools.md` AskUser; `outputs.md` §7d first gate slice).
+
+    The run parks as `waiting_human` with no model call until a person answers on the run page, then continues with the
+    answer as its next message. Granted per run (`RunSpec.ask_user`), never in the default bundle: a run nobody watches
+    would wait out the gate's expiry. Approve questions wait for a later slice."""
+
+    def _handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        question = str(args.get("question") or "").strip()
+        context = str(args.get("context") or "").strip()
+        raw_options = args.get("options")
+        options = [str(o).strip() for o in cast(list[Any], raw_options)] if isinstance(raw_options, list) else []
+        if args.get("kind") not in (None, "clarify"):
+            return ToolResult(text="Error: only kind 'clarify' questions can be asked here.", is_error=True)
+        if not question:
+            return ToolResult(text="Error: question must be non-empty.", is_error=True)
+        if len(question) > clarify.MAX_QUESTION or len(context) > clarify.MAX_QUESTION:
+            return ToolResult(
+                text=f"Error: question and context are each at most {clarify.MAX_QUESTION} characters.", is_error=True
+            )
+        if options and (
+            not 2 <= len(options) <= clarify.MAX_OPTIONS
+            or not all(options)
+            or any(len(o) > clarify.MAX_OPTION for o in options)
+        ):
+            return ToolResult(
+                text=(
+                    f"Error: options must be 2 to {clarify.MAX_OPTIONS} non-empty choices of at most "
+                    f"{clarify.MAX_OPTION} characters each, or omitted for an open question."
+                ),
+                is_error=True,
+            )
+        try:
+            gate = clarify.open_gate(ctx.session, ctx.run_id, question, context, options)
+        except ValueError as e:
+            return ToolResult(text=f"Error: {e}", is_error=True)
+        return ToolResult(
+            text=(
+                "Your question was sent to a person. This run now waits for the answer, which will arrive as the next "
+                "message. Do not call any other tool in the meantime."
+            ),
+            waiting_gate_id=gate.id,
+        )
+
+    return ToolSpec(
+        name="AskUser",
+        description=(
+            "Ask a person one blocking question and wait for the answer. Use it only when the task cannot proceed "
+            "correctly without a human decision: contradictory requirements, an irreversible choice with no clear right "
+            "answer, or a precondition that turns out to be false. Do not use it for anything you could reasonably decide "
+            "yourself; note judgment calls in your final report instead. Finish every part that does not depend on the "
+            "answer first, then ask once: several open questions go in `question` as a numbered list. It must be the only "
+            "call in its turn."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "description": "The specific question that needs a human answer."},
+                "context": {
+                    "type": "string",
+                    "description": "Why this is blocking, and what you have already tried or ruled out.",
+                },
+                "options": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional: 2 to 4 concrete choices, if the question reduces to one. Omit for an open question.",
+                },
+            },
+            "required": ["question"],
+            "additionalProperties": False,
+        },
+        handler=_handle,
+        parks_run=True,
     )
 
 

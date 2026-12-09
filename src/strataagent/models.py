@@ -13,11 +13,13 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     MetaData,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, MappedAsDataclass, mapped_column
 from strata_python.db import NAMING_CONVENTION
@@ -234,6 +236,41 @@ class Gate(Base):
     expires: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
     state: Mapped[str] = mapped_column(String(16), default="open")
     decision: Mapped[str | None] = mapped_column(String(16), default=None)
+    replied_by: Mapped[str | None] = mapped_column(String(32), default=None)
+    resolved: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+class ClarifyGate(Base):
+    """A question a run asked a person with `AskUser`, and the run parked as `waiting_human` until it is answered.
+
+    Separate from `Gate` (the vectorise edge approval, which is tied to a pipeline and an SVG artifact): a clarify gate
+    belongs to a run alone. agent-design `spec/keel/outputs.md` §7d, first slice: one open gate per run (the partial
+    unique index makes a second open one impossible, not just unlikely), expiry after 7 days, and a reply bound to
+    `bound_digest`, the SHA-256 of the question as it was asked, so an answer to a changed question is refused."""
+
+    __tablename__ = "clarify_gates"
+    __table_args__ = (
+        Index(
+            "uq_clarify_gates_open_run",
+            "run_id",
+            unique=True,
+            sqlite_where=text("state = 'open'"),
+            postgresql_where=text("state = 'open'"),
+        ),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    run_id: Mapped[int] = mapped_column(Integer, ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    question: Mapped[str] = mapped_column(Text)
+    context: Mapped[str] = mapped_column(Text)
+    options_json: Mapped[str] = mapped_column(Text)
+    bound_digest: Mapped[str] = mapped_column(String(64))
+    expires: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    state: Mapped[str] = mapped_column(String(16), default="open")
+    answer: Mapped[str | None] = mapped_column(Text, default=None)
+    option_id: Mapped[str | None] = mapped_column(String(32), default=None)
     replied_by: Mapped[str | None] = mapped_column(String(32), default=None)
     resolved: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
