@@ -2,6 +2,18 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-09 (approve gates)
+
+**Approve-action gates: a yes starts a fresh run that takes one named action (branch `claude/project-thread-pg4c8c`)**
+Jonathan: pick up the other gate slices. This is the second, `approve_action` (`outputs.md` §7d, `formats.md` §5 `kind: "approve"`); spinoff approvals and channels follow.
+- `src/strataagent/models.py`, `src/strataagent/migrations/20261209_c72d5d046828_*.py` (**new**): `clarify_gates` gains `kind` (default `clarify`), `action_json` and `execute_run_id`.
+- `src/strataagent/clarify.py`: `ClarifyAction`; `open_gate(..., action=)` fixes the options to Approve and Decline and binds the digest to the action (a clarify digest is unchanged); `reply` on an `approve` with no note queues `_start_execute_run` and ends the asking run, anything else resumes it as before. The execute run is a child (its spend counts in the same tree budget), gets the original task and the action in `<approved_action nonce=...>`, not the transcript, and cannot ask again (`ask_user` off).
+- `src/strataagent/builtins.py`: `AskUser` takes `kind: "approve"` and `action`; an empty target or missing steps is an error the model reads. **Correction** to the entry above: `kind: approve` is no longer refused.
+- `src/strataagent/engine.py`: `end_approved_run`.
+- `web/src/screens/RunQuestions.tsx`, `web/src/mocks/handlers.ts`, `web/stories/runs.stories.tsx`, `web/tests/integration/RunsScreen.test.tsx`, `web/openapi.json`, `web/src/api.generated.ts`: the action is shown (operation and target in bold, steps, files), the button reads "Send reply", an answered approval links the run that took it; story `WaitingForApproval` (baselines added by the workflow).
+- `tests/unit/test_approve_action.py` (**new**), `tests/unit/test_clarify.py`: tests; `docs/implementation-plan.md`.
+- **Not built, and said so**: the bytes of staged files are not hashed (`formats.md` §5 says an approval lapses when they change; here only the action and path names are bound), a pipeline stage cannot ask for approval (refused when it asks, since the pipeline would wait on a run it does not know), principal sets.
+
 ## 2026-12-09
 
 **Clarify gates: a run asks a person and waits as `waiting_human` (branch `claude/project-thread-pg4c8c`)**

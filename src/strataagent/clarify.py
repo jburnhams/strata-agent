@@ -6,12 +6,20 @@ run with the answer as its next message; the gate expires after 7 days and then 
 `bound_digest`, the SHA-256 of the question as it was asked, so an answer given to a question that has since changed
 (or to a stale page) is refused, not silently applied to the wrong question.
 
-Not here yet, as the decision says: approval gates, edge approvals from other templates, spinoffs and channels. The
-vectorise edge approval (`gates.py`) stays its own table: it is tied to a pipeline and an SVG candidate."""
+Second slice: an `approve_action` gate asks a yes or no about one named action. Approving it (the `approve` option, no
+note) starts a *fresh* run that holds the action and the original task but not the asking run's transcript, so text
+the first run read cannot steer the run that acts (`formats.md` §5); the asking run ends. Anything else (a decline, a
+note, a conditional yes) resumes the asking run as a clarify. The approval is bound to the action as asked
+(`bound_digest` covers the action, its steps and the staged path names); the *bytes* of staged files are not hashed
+here, so an approval does not yet lapse when a staged file changes.
+
+Not here yet: edge approvals from other templates, spinoffs and channels. The vectorise edge approval (`gates.py`)
+stays its own table: it is tied to a pipeline and an SVG candidate."""
 
 import datetime as dt
 import hashlib
 import json
+import secrets
 from typing import Literal, cast
 
 from pydantic import Field, model_validator
@@ -30,11 +38,24 @@ MAX_OPTION = 200
 MAX_ANSWER = 4000
 
 ClarifyState = Literal["open", "resolved", "expired"]
+ClarifyKind = Literal["clarify", "approve_action"]
+APPROVE = "approve"
+DECLINE = "decline"
+MAX_STAGED = 50
 
 
 class ClarifyOption(ApiModel):
     id: str
     label: str
+
+
+class ClarifyAction(ApiModel):
+    """The one action an `approve_action` gate asks about: what, on which target, by which steps."""
+
+    operation: str = Field(min_length=1, max_length=MAX_OPTION)
+    target: str = Field(min_length=1, max_length=MAX_OPTION)  # empty is refused: nobody approves something unnamed
+    steps: str = Field(min_length=1, max_length=MAX_QUESTION)
+    staged_paths: list[str] = Field(default_factory=list, max_length=MAX_STAGED)
 
 
 class ClarifyReply(ApiModel):
@@ -54,11 +75,13 @@ class ClarifyReply(ApiModel):
 class ClarifyRecord(ApiModel):
     id: int
     run_id: int
-    kind: Literal["clarify"] = "clarify"
+    kind: ClarifyKind = "clarify"
     state: ClarifyState
     question: str
     context: str
     options: list[ClarifyOption]
+    action: ClarifyAction | None
+    execute_run_id: int | None
     bound_digest: str
     created: dt.datetime
     expires: dt.datetime
@@ -72,9 +95,12 @@ def _utc(value: dt.datetime) -> dt.datetime:
     return value.replace(tzinfo=dt.UTC) if value.tzinfo is None else value.astimezone(dt.UTC)
 
 
-def digest(question: str, context: str, options: list[ClarifyOption]) -> str:
-    """What the reply is bound to: the question, its context and the options (ids and labels), canonically encoded."""
-    body = {"question": question, "context": context, "options": [o.model_dump() for o in options]}
+def digest(question: str, context: str, options: list[ClarifyOption], action: ClarifyAction | None = None) -> str:
+    """What the reply is bound to: the question, its context, the options (ids and labels) and, for an approval, the
+    action, canonically encoded. A clarify digest has no `action` key, so it is the same as before approvals existed."""
+    body: dict[str, object] = {"question": question, "context": context, "options": [o.model_dump() for o in options]}
+    if action is not None:
+        body["action"] = action.model_dump()
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -82,10 +108,17 @@ def _options(gate: ClarifyGate) -> list[ClarifyOption]:
     return [ClarifyOption.model_validate(o) for o in json.loads(gate.options_json)]
 
 
+def _action(gate: ClarifyGate) -> ClarifyAction | None:
+    return ClarifyAction.model_validate_json(gate.action_json) if gate.action_json else None
+
+
 def record(gate: ClarifyGate) -> ClarifyRecord:
     return ClarifyRecord(
         id=gate.id,
         run_id=gate.run_id,
+        kind=cast(ClarifyKind, gate.kind),
+        action=_action(gate),
+        execute_run_id=gate.execute_run_id,
         state=cast(ClarifyState, gate.state),
         question=gate.question,
         context=gate.context,
@@ -100,20 +133,40 @@ def record(gate: ClarifyGate) -> ClarifyRecord:
     )
 
 
-def open_gate(s: Session, run_id: int, question: str, context: str, option_labels: list[str]) -> ClarifyGate:
-    """Open the run's one clarify gate. Flushes; the engine commits it together with the run's `waiting_human`."""
+def open_gate(
+    s: Session,
+    run_id: int,
+    question: str,
+    context: str,
+    option_labels: list[str],
+    *,
+    action: ClarifyAction | None = None,
+) -> ClarifyGate:
+    """Open the run's one gate: a clarify question, or (with `action`) an approval of that action. Flushes; the engine
+    commits it together with the run's `waiting_human`."""
     if s.scalar(select(ClarifyGate.id).where(ClarifyGate.run_id == run_id, ClarifyGate.state == "open")) is not None:
         raise ValueError("This run already has an open question; wait for its answer.")
-    options = [ClarifyOption(id=f"o{i}", label=label) for i, label in enumerate(option_labels, 1)]
+    run = s.get(AgentRun, run_id)
+    if action is not None and run is not None and run.pipeline_run_id is not None:
+        raise ValueError(
+            "A pipeline stage cannot ask for approval yet; ask a clarify question or finish with a report."
+        )
+    if action is not None:
+        # The options of an approval are fixed, so a person never has to guess what a "yes" covers.
+        options = [ClarifyOption(id=APPROVE, label="Approve"), ClarifyOption(id=DECLINE, label="Decline")]
+    else:
+        options = [ClarifyOption(id=f"o{i}", label=label) for i, label in enumerate(option_labels, 1)]
     now = dt.datetime.now(dt.UTC)
     gate = ClarifyGate(
         run_id=run_id,
         question=question,
         context=context,
         options_json=json.dumps([o.model_dump() for o in options]),
-        bound_digest=digest(question, context, options),
+        bound_digest=digest(question, context, options, action),
         expires=now + dt.timedelta(days=EXPIRY_DAYS),
         created=now,
+        kind="approve_action" if action is not None else "clarify",
+        action_json=action.model_dump_json() if action is not None else None,
     )
     s.add(gate)
     s.flush()
@@ -206,6 +259,37 @@ def reply(s: Session, gate_id: int, body: ClarifyReply) -> ClarifyRecord:
         expire(s, gate.run_id)
         raise ValueError("This question is no longer open for that answer.")
     run = s.get_one(AgentRun, claimed, populate_existing=True)
-    engine.resume_from_human(s, run, answer, gate_id=gate_id)
+    action = _action(gate)
+    if action is not None and body.option_id == APPROVE and not (body.text or "").strip():
+        execute = _start_execute_run(s, run, gate, action)
+        engine.end_approved_run(s, run, gate_id=gate_id, execute_run_id=execute.id)
+        s.execute(update(ClarifyGate).where(ClarifyGate.id == gate_id).values(execute_run_id=execute.id))
+    else:
+        engine.resume_from_human(s, run, answer, gate_id=gate_id)
     s.commit()
     return record(s.get_one(ClarifyGate, gate_id, populate_existing=True))
+
+
+def _start_execute_run(s: Session, asking: AgentRun, gate: ClarifyGate, action: ClarifyAction) -> AgentRun:
+    """Queue the run that takes the approved action. It gets the original task and the action, not the transcript.
+
+    It is a child of the asking run, so what it spends counts against the same tree budget. It cannot ask for another
+    approval (`ask_user` off): an approved action that wants a second yes is a new plan, and the asking run is the one
+    that decides that. It is not a pipeline stage: a stage that asks for approval is refused when it asks (see
+    `open_gate`), because the pipeline would wait on a run it does not know about."""
+    spec = engine.RunSpec.model_validate_json(asking.spec_json)
+    nonce = secrets.token_hex(8)  # on both tags, so text inside the action cannot close the block early
+    staged = "".join(f"\n  <path>{p}</path>" for p in action.staged_paths)
+    message = (
+        f"{spec.initial_user_message}\n\n"
+        f"A person approved the action below (question {gate.id}, reply `approve`). Perform exactly this action, "
+        "verify it, and finish. Do not do anything beyond it; if it cannot be done as written, say so and stop.\n"
+        f'<approved_action nonce="{nonce}">\n  <operation>{action.operation}</operation>\n'
+        f'  <target>{action.target}</target>\n  <steps>{action.steps}</steps>{staged}\n</approved_action nonce="{nonce}">'
+    )
+    return engine.create_run(
+        s,
+        spec.model_copy(update={"initial_user_message": message, "ask_user": False}),
+        parent_run_id=asking.id,
+        commit=False,
+    )

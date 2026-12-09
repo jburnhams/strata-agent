@@ -1450,6 +1450,28 @@ def resume_from_human(s: Session, run: AgentRun, answer: str, *, gate_id: int) -
     run.updated = datetime.datetime.now(datetime.UTC)
 
 
+def end_approved_run(s: Session, run: AgentRun, *, gate_id: int, execute_run_id: int) -> None:
+    """End a `waiting_human` run whose approval started a fresh run to act. The caller commits."""
+    state: dict[str, Any] = json.loads(run.state_json)
+    _emit(
+        s, run, state, "gate_resolved", {"gate_id": gate_id, "kind": "approve_action", "execute_run_id": execute_run_id}
+    )
+    _finish_run(
+        s,
+        run,
+        state,
+        status="done",
+        outcome={
+            "status": "done",
+            "summary": f"Approved; run {execute_run_id} takes the action.",
+            "execute_run_id": execute_run_id,
+        },
+        reason="approved",
+    )
+    run.state_json = json.dumps(state)
+    run.updated = datetime.datetime.now(datetime.UTC)
+
+
 def block_waiting_run(s: Session, run: AgentRun, reason: str, **outcome: Any) -> None:
     """End a `waiting_human` run as `blocked` (its gate expired). The caller commits."""
     state: dict[str, Any] = json.loads(run.state_json)

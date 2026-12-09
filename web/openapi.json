@@ -600,6 +600,45 @@
     "title": "BenchScores",
     "type": "object"
    },
+   "ClarifyAction": {
+    "description": "The one action an `approve_action` gate asks about: what, on which target, by which steps.",
+    "properties": {
+     "operation": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Operation",
+      "type": "string"
+     },
+     "staged_paths": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 50,
+      "title": "Staged Paths",
+      "type": "array"
+     },
+     "steps": {
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Steps",
+      "type": "string"
+     },
+     "target": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Target",
+      "type": "string"
+     }
+    },
+    "required": [
+     "operation",
+     "target",
+     "steps",
+     "staged_paths"
+    ],
+    "title": "ClarifyAction",
+    "type": "object"
+   },
    "ClarifyOption": {
     "properties": {
      "id": {
@@ -620,6 +659,16 @@
    },
    "ClarifyRecord": {
     "properties": {
+     "action": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ClarifyAction"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "answer": {
       "anyOf": [
        {
@@ -644,6 +693,17 @@
       "title": "Created",
       "type": "string"
      },
+     "execute_run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Execute Run Id"
+     },
      "expires": {
       "format": "date-time",
       "title": "Expires",
@@ -654,8 +714,11 @@
       "type": "integer"
      },
      "kind": {
-      "const": "clarify",
       "default": "clarify",
+      "enum": [
+       "clarify",
+       "approve_action"
+      ],
       "title": "Kind",
       "type": "string"
      },
@@ -726,6 +789,8 @@
      "question",
      "context",
      "options",
+     "action",
+     "execute_run_id",
      "bound_digest",
      "created",
      "expires",
