@@ -263,7 +263,7 @@ def test_a_cut_call_is_not_asked_again_once_the_lease_would_be_overrun(monkeypat
 
 
 def test_cut_calls_are_asked_again_until_the_whole_sequence_would_overrun_the_lease(monkeypatch: pytest.MonkeyPatch):
-    """The bound is cumulative: two 600 s cuts are retried, the third attempt starts too late for a full call to fit, so it is not."""
+    """The bound is cumulative: one 600 s cut fits (600+502+1800 < 3300) and retries after 2 s, the second (1202+500+1800 > 3300) is refused."""
     clock = [0.0]
     monkeypatch.setattr(llm.time, "monotonic", lambda: clock[0])
     calls: list[int] = []
@@ -282,4 +282,5 @@ def test_cut_calls_are_asked_again_until_the_whole_sequence_would_overrun_the_le
     )
     with pytest.raises(llm.LlmInfrastructureError):
         client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
-    assert 1 < len(calls) < len(llm.StrataModelsClient.RETRY_WAITS_S)
+    assert len(calls) == 2
+    assert waits == [2.0]
