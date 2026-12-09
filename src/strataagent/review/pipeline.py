@@ -76,7 +76,9 @@ class ReviewRuntime:
     # False only for a benchmark that must review every task to measure the reviewer itself (review/bench.py).
     enforce_size: bool = True
     # The status shown on a PR while its head is reviewed (review/status.py), keyed (repo, number, head_sha); filled by the dispatcher.
-    statuses: dict[tuple[str, int, str], ReviewStatus] = field(default_factory=dict)
+    statuses: dict[tuple[str, int, str], ReviewStatus] = field(
+        default_factory=lambda: dict[tuple[str, int, str], ReviewStatus]()
+    )
 
 
 def workdir_for(rt: ReviewRuntime, repo: str, number: int, head_sha: str, attempt: int = 0) -> Path:
