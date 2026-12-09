@@ -97,6 +97,9 @@ def model_usage(s: Session, pipeline_run_id: int) -> dict[str, Any]:
         "completion_tokens": tokens_out,
         "total_tokens": tokens_in + tokens_out,
         "cached_tokens": sum(r.cache_read for r in runs),
+        # Beyond the contract (readers ignore them): what the efficiency half of the review score is made of.
+        "cache_write_tokens": sum(r.cache_write for r in runs),
+        "turns": sum(r.turns for r in runs),
         "cost_usd": round(sum(r.cost_usd for r in runs), 6),
     }
 
