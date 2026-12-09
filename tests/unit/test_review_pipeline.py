@@ -249,7 +249,7 @@ def test_the_pr_shows_a_status_comment_and_an_eyes_reaction_while_it_is_reviewed
     assert "Reviewed" in bodies[-1]
     assert "posted in the review above" in bodies[-1]
     assert "Tokens: " in bodies[-1]  # input, cache read, cache write, output, cost, turns, duration
-    assert "200 input · 80 cache read · 10 cache write · 20 output — $0.0040 — 2 turns" in bodies[-1]
+    assert "200 input (80 cache read, 10 cache write) · 20 output — $0.0040 — 2 turns" in bodies[-1]
     assert "fake-model-1" in bodies[-1]
 
 

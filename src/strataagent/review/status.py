@@ -29,11 +29,10 @@ class Usage:
     turns: int = 0
     models: str = ""  # the models that answered (a size group such as `small` is resolved to one)
 
-    def line(self, seconds: float) -> str:
+    def line(self, seconds: float | None) -> str:
+        """`tokens_in` is the whole prompt, so the cached parts are shown inside it, not beside it."""
         parts = [
-            f"{self.tokens_in:,} input",
-            f"{self.cache_read:,} cache read",
-            f"{self.cache_write:,} cache write",
+            f"{self.tokens_in:,} input ({self.cache_read:,} cache read, {self.cache_write:,} cache write)",
             f"{self.tokens_out:,} output",
         ]
         if self.cost_usd <= 0:
@@ -41,7 +40,8 @@ class Usage:
         else:
             cost = f"${self.cost_usd:.4f}" if self.cost_usd < 0.1 else f"${self.cost_usd:.2f}"
         who = f" — {self.models}" if self.models else ""
-        return f"Tokens: {' · '.join(parts)} — {cost} — {self.turns} turn{'s' if self.turns != 1 else ''} — {_duration(seconds)}{who}"
+        when = f" — {_duration(seconds)}" if seconds is not None else ""
+        return f"Tokens: {' · '.join(parts)} — {cost} — {self.turns} turn{'s' if self.turns != 1 else ''}{when}{who}"
 
 
 def _duration(seconds: float) -> str:
@@ -62,7 +62,7 @@ class ReviewStatus:
     _last_edit: float = field(default=0.0, init=False)
 
     _comment_id: int = field(default=0, init=False)
-    _started: float = field(default=0.0, init=False)
+    _started: float | None = field(default=None, init=False)
 
     def _write(self, text: str) -> None:
         body = f"{MARKER}\n{text}"
@@ -111,7 +111,8 @@ class ReviewStatus:
             if "infra_failure" in detail:
                 text += " It will be tried again."
         if usage is not None and usage.turns:
-            text += f"\n\n{usage.line(self.clock() - self._started)}"
+            took = None if self._started is None else self.clock() - self._started  # no duration when start() never ran
+            text += f"\n\n{usage.line(took)}"
         self._write(text)
         try:
             self.gh.remove_eyes(self.repo, self.number)

@@ -19,6 +19,11 @@ Asked by Jonathan: document the new code review agent functionality in the READM
 - `.github/workflows/pages.yml` (**new**): GitHub Pages build, test, and deploy workflow (`VITE_BASE=/strata-agent/`), with separate concurrency groups for PR validation vs deployment.
 - `.gitignore`: ignore `site/node_modules/`.
 
+**The review status comment ends with what the review took**
+Jonathan: include total tokens (by type) with the total cost and duration. When a review reached the model, the final status comment adds a line: input tokens (with the cache read and cache write inside it), output tokens, cost (or "cost not reported" for a free model), turns, wall time and the model that answered. Branch `claude/status-usage`.
+- `src/strataagent/review/status.py`: `Usage`, `ReviewStatus.finish(usage=)`; no duration when `start()` never ran. `dispatcher._usage` sums the pipeline run's agent runs (all of it best effort).
+- `tests/unit/test_review_status.py`, `test_review_pipeline.py`: the format, the sums, the duration and the omission cases.
+
 **Review poll reviews several heads at once**
 Jonathan: Muse Ember is free, use it to the maximum, run PRs in parallel across the platform. A pass reviewed its heads one after another although a review is mostly waiting for the model. Branch `claude/review-parallel`.
 - `src/strataagent/review/dispatcher.py`: `poll(workers=, session_factory=)` picks the heads first (one at a time, so none is taken twice) and reviews them on a thread pool, each on its own session; one worker is the old behaviour.
