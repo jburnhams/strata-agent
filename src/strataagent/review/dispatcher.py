@@ -24,7 +24,7 @@ from strata_python.contracts import ApiModel
 from strata_python.github import PullRequest
 
 from strataagent import llm, pipelines
-from strataagent.models import PipelineRun, PrReview
+from strataagent.models import AgentRun, PipelineRun, PrReview
 from strataagent.review.pipeline import (
     HeadMoved,
     ReviewRuntime,
@@ -33,7 +33,7 @@ from strataagent.review.pipeline import (
     size_reason,
     workdir_for,
 )
-from strataagent.review.status import ReviewStatus
+from strataagent.review.status import ReviewStatus, Usage
 
 OPEN_STATES = ("queued", "running")
 # A pass that is killed (the unit's TimeoutStartSec, a reboot) leaves its row `running` for good, and the head key would
@@ -295,7 +295,7 @@ def review_pr(
         finally:  # the PR's comment and 👀 are ended even if the commit above failed
             if status is not None:
                 rt.statuses.pop((repo, number, head), None)
-                status.finish(row.status, row.detail, row.findings_total, row.findings_posted)
+                status.finish(row.status, row.detail, row.findings_total, row.findings_posted, _usage(s, row))
     return row
 
 
@@ -345,6 +345,27 @@ def _retry_infrastructure(s: Session, row: PrReview) -> bool:
         )
     )
     return (earlier or 0) < INFRA_RETRIES
+
+
+def _usage(s: Session, row: PrReview) -> Usage | None:
+    """The model calls of the review's pipeline run, summed over its agent runs (None when it never reached the model)."""
+    if row.pipeline_run_id is None:
+        return None
+    try:
+        t = s.execute(
+            select(
+                func.coalesce(func.sum(AgentRun.tokens_in), 0),
+                func.coalesce(func.sum(AgentRun.tokens_out), 0),
+                func.coalesce(func.sum(AgentRun.cache_read), 0),
+                func.coalesce(func.sum(AgentRun.cache_write), 0),
+                func.coalesce(func.sum(AgentRun.cost_usd), 0.0),
+                func.coalesce(func.sum(AgentRun.turns), 0),
+            ).where(AgentRun.pipeline_run_id == row.pipeline_run_id)
+        ).one()
+    except Exception:  # a courtesy line: never worth failing a review for
+        s.rollback()
+        return None
+    return Usage(int(t[0]), int(t[1]), int(t[2]), int(t[3]), float(t[4]), int(t[5]))
 
 
 def _interrupted(row: PrReview) -> bool:

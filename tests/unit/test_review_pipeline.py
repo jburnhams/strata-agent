@@ -243,6 +243,8 @@ def test_the_pr_shows_a_status_comment_and_an_eyes_reaction_while_it_is_reviewed
     assert ("POST", f"/repos/{REPO}/pulls/7/reviews") in sent
     assert "Reviewed" in bodies[-1]
     assert "posted in the review above" in bodies[-1]
+    assert "Tokens: " in bodies[-1]  # input, cache read, cache write, output, cost, turns, duration
+    assert "2 turns" in bodies[-1]
 
 
 def test_a_failing_status_call_never_fails_the_review(
