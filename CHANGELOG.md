@@ -23,6 +23,9 @@ Jonathan: strata-models now gives a call's list cost next to what was charged (a
 - `src/strataagent/llm.py`: `LlmUsage.list_cost_usd` (None = the service did not say), `listed_usd`; read from the chat answer's `usage`.
 - `src/strataagent/models.py`, migration `7e4b2d9a3c15`, `engine.py`: `runs.list_cost_usd` accumulated per turn (a run begun before the column counts its earlier turns at what they cost).
 - `src/strataagent/review/status.py`, `dispatcher.py`: the status comment's line reads `$0.0000 charged, $0.0213 at list price` when they differ, one figure when they do not.
+- `src/strataagent/migrations/20261209_7e4b2d9a3c15_run_list_cost.py` (**new**): the nullable `runs.list_cost_usd` column.
+- `docs/review.md`: the cost wording and a 'Cost in a benchmark' paragraph.
+- `tests/unit/test_llm.py`, `test_engine.py`, `test_review_status.py`, `test_review_pipeline.py`, `test_review_bench.py`: the list cost over real HTTP (sync and batch), the per-turn sums, the comment wording (including costs that round alike), the status sums and the benchmark's usage.
 - `src/strataagent/review/bench.py`: the findings file's `usage.cost_usd` is the list cost (so a ReviewBench score and `reviewer_cost_usd` price the reviewer as it will cost); `usage.charged_cost_usd` is what was charged.
 
 **An app installation lists its repositories from the installation**

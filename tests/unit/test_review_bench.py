@@ -211,7 +211,7 @@ def test_a_benchmark_prices_the_reviewer_at_the_list_price_not_at_what_a_freebie
     pr = PipelineRun(
         pipeline_name="review",
         status="done",
-        current_stage="post",
+        current_stage=0,
         state_json="{}",
         input_json="{}",
         output_json="{}",

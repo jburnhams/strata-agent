@@ -180,3 +180,8 @@ def test_the_cost_shows_what_was_charged_and_what_it_is_at_the_list_price_when_t
     assert "charged" not in same
     assert "$0.0500" in Usage(turns=2, cost_usd=0.05).line(5)  # no list price given: the one figure
     assert "cost not reported" in Usage(turns=2).line(5)
+
+
+def test_costs_that_differ_by_less_than_a_cent_are_not_shown_as_equal() -> None:
+    line = Usage(turns=1, cost_usd=0.100, list_cost_usd=0.104).line(1)
+    assert "$0.100000 charged, $0.104000 at list price" in line

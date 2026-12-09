@@ -42,7 +42,10 @@ class Usage:
         elif abs(listed - self.cost_usd) < 1e-9:
             cost = _dollars(self.cost_usd)
         else:  # a freebie or discount: what was charged, and what the same review costs at the list price
-            cost = f"{_dollars(self.cost_usd)} charged, {_dollars(listed)} at list price"
+            charged, at_list = _dollars(self.cost_usd), _dollars(listed)
+            if charged == at_list:  # unequal but equal when rounded: say more, so the two do not read as the same
+                charged, at_list = f"${self.cost_usd:.6f}", f"${listed:.6f}"
+            cost = f"{charged} charged, {at_list} at list price"
         who = f" — {self.models}" if self.models else ""
         when = f" — {_duration(seconds)}" if seconds is not None else ""
         return f"Tokens: {' · '.join(parts)} — {cost} — {self.turns} turn{'s' if self.turns != 1 else ''}{when}{who}"

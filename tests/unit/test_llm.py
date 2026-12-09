@@ -301,3 +301,38 @@ def test_the_chat_answer_carries_the_list_cost_beside_the_charge():
         None,
         0.5,
     )  # a service that gives no list price: what was charged
+
+
+def test_the_list_cost_survives_the_real_http_path_sync_and_batch(http_server: ScriptedServer):
+    http_server.route(
+        "POST",
+        "/v1/chat/completions",
+        {
+            "model": "muse-ember-1.1",
+            "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}],
+            "usage": {"prompt_tokens": 50, "completion_tokens": 5, "cost_usd": 0.0, "list_cost_usd": 0.021},
+        },
+    )
+    http_server.route("POST", "/api/jobs/bulk", {"ids": [91]}, once=True)
+    http_server.route(
+        "GET",
+        "/api/jobs/91",
+        {
+            "id": 91,
+            "status": "done",
+            "result": {
+                "text": "batch",
+                "resolved_model": "muse-ember-1.1",
+                "usage": {"tokens_in": 100, "tokens_out": 20, "cost_usd": 0.0, "list_cost_usd": 0.034},
+            },
+        },
+    )
+    client = llm.StrataModelsClient(http_server.url)
+    sync = client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "hi"}]))
+    assert (sync.usage.cost_usd, sync.usage.list_cost_usd) == (0.0, 0.021)
+    job = client.submit_async(
+        llm.LlmRequest(model="m", priority="normal", messages=[{"role": "user", "content": "hi"}])
+    )
+    polled = client.poll_async(job)
+    assert polled is not None
+    assert (polled.usage.cost_usd, polled.usage.list_cost_usd) == (0.0, 0.034)
