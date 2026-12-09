@@ -44,6 +44,14 @@ def pr_json(remote: Remote, number: int = 7, **over: Any) -> dict[str, Any]:
     return base
 
 
+def script_status(server: ScriptedServer, number: int = 7) -> None:
+    """The calls the PR status makes (the 👀 and the status comment) while a review is posted."""
+    server.route("GET", "/user", {"login": "bot"})
+    server.route("POST", f"/repos/{REPO}/issues/{number}/reactions", {"id": 1, "content": "eyes"})
+    server.route("GET", f"/repos/{REPO}/issues/{number}/reactions", [])
+    server.route("POST", f"/repos/{REPO}/issues/{number}/comments", {"id": 99})
+
+
 def script_pr(
     server: ScriptedServer,
     remote: Remote,
@@ -61,6 +69,7 @@ def script_pr(
     server.route("GET", f"/repos/{REPO}/pulls/{number}/comments", comments or [])
     server.route("GET", f"/repos/{REPO}/issues/{number}/comments", [])
     server.route("GET", f"/repos/{REPO}/pulls/{number}/reviews", [])
+    script_status(server, number)
 
 
 def runtime(server: ScriptedServer, remote: Remote, tmp_path: Path, **over: Any) -> ReviewRuntime:

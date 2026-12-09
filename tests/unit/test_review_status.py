@@ -1,0 +1,72 @@
+from typing import Any
+
+from strata_python.http_server import ScriptedServer
+
+from strataagent.review.status import MARKER, ReviewStatus, watch_tools
+from strataagent.tools import ToolResult, ToolSpec
+from tests.utils.review_fixtures import REPO, LocalGitHub
+
+
+def make(server: ScriptedServer, clock: list[float]) -> ReviewStatus:
+    return ReviewStatus(LocalGitHub(server.url, ""), REPO, 7, "a" * 40, "m", clock=lambda: clock[0])
+
+
+def test_progress_edits_the_existing_comment_at_most_every_twenty_seconds_and_the_end_rewrites_it(
+    http_server: ScriptedServer,
+) -> None:
+    http_server.route("GET", "/user", {"login": "bot"})
+    http_server.route(
+        "GET",
+        f"/repos/{REPO}/issues/7/comments",
+        [{"id": 41, "user": {"login": "bot", "type": "User"}, "body": f"{MARKER}\nold", "created_at": ""}],
+    )
+    http_server.route("PATCH", f"/repos/{REPO}/issues/comments/41", {"id": 41})
+    http_server.route("POST", f"/repos/{REPO}/issues/7/reactions", {"id": 1})
+    http_server.route(
+        "GET",
+        f"/repos/{REPO}/issues/7/reactions",
+        [{"id": 5, "user": {"login": "bot"}}, {"id": 6, "user": {"login": "x"}}],
+    )
+    http_server.route("DELETE", f"/repos/{REPO}/issues/7/reactions/5", {})
+    clock = [100.0]
+    st = make(http_server, clock)
+    st.start()
+    st.tool_used("ReadFile", {"path": "src/app.py"})  # too soon after the start
+    clock[0] += 25
+    st.tool_used("Grep", {"pattern": "average"})
+    st.finish("done", "posted", 2, 2)
+    patches = [r.body.decode() for r in http_server.requests if r.method == "PATCH"]
+    assert len(patches) == 3  # start, one progress edit, the outcome
+    assert "2 tool calls so far" in patches[1]
+    assert "Latest: Grep average" in patches[1]
+    assert "2 comments posted" in patches[2]
+    assert [r.path for r in http_server.requests if r.method == "DELETE"] == [f"/repos/{REPO}/issues/7/reactions/5"]
+
+
+def test_the_outcome_wording_for_each_ending(http_server: ScriptedServer) -> None:
+    http_server.route("GET", "/user", {"login": "bot"})
+    http_server.route("GET", f"/repos/{REPO}/issues/7/comments", [])
+    http_server.route("POST", f"/repos/{REPO}/issues/7/comments", {"id": 1})
+    http_server.route("GET", f"/repos/{REPO}/issues/7/reactions", [])
+    st = make(http_server, [0.0])
+    for args, want in (
+        (("done", "clean", 0, 0), "nothing to post."),
+        (("done", "all_held", 2, 0), "2 finding(s) held back"),
+        (("skipped", "a draft", 0, 0), "Not reviewed"),
+        (("failed", '{"failure_kind": "infra_failure"}', 0, 0), "will be tried again"),
+    ):
+        st.finish(*args)
+        assert want in [r.body.decode() for r in http_server.requests if r.method == "POST"][-1]
+
+
+def test_watched_tools_report_after_they_run() -> None:
+    seen: list[tuple[str, Any]] = []
+
+    class Spy:
+        def tool_used(self, name: str, args: dict[str, Any]) -> None:
+            seen.append((name, args))
+
+    spec = ToolSpec(name="ReadFile", description="d", parameters={}, handler=lambda _c, _a: ToolResult(text="ok"))
+    [wrapped] = watch_tools([spec], Spy())  # type: ignore[arg-type]
+    assert wrapped.handler(None, {"path": "x"}).text == "ok"  # type: ignore[arg-type]
+    assert seen == [("ReadFile", {"path": "x"})]

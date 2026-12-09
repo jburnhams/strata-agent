@@ -12,7 +12,7 @@ from strataagent.review import dispatcher, pipeline
 from strataagent.review.config import CheckSpec, RepoConfig, ReviewConfig
 from tests.unit.test_engine import FakeLlm
 from tests.utils.gitfixtures import Remote, make_remote
-from tests.utils.review_fixtures import FINDING, REPO, pr_json, read_then_complete, runtime, script_pr
+from tests.utils.review_fixtures import FINDING, REPO, pr_json, read_then_complete, runtime, script_pr, script_status
 
 
 @pytest.fixture
@@ -21,7 +21,9 @@ def remote(tmp_path: Path) -> Remote:
 
 
 def posts(server: ScriptedServer) -> list[Any]:
-    return [r for r in server.requests if r.method == "POST"]
+    return [
+        r for r in server.requests if r.method == "POST" and r.path.endswith("/reviews")
+    ]  # not the status calls (reaction, comment)
 
 
 def test_a_review_is_posted_on_the_head_it_read(
@@ -109,6 +111,7 @@ def test_the_review_is_not_posted_if_the_head_moved_while_it_ran(
     http_server.route("GET", f"/repos/{REPO}/pulls/7/comments", [])
     http_server.route("GET", f"/repos/{REPO}/issues/7/comments", [])
     http_server.route("GET", f"/repos/{REPO}/pulls/7/reviews", [])
+    script_status(http_server)
     rt = runtime(http_server, remote, tmp_path, post_reviews=True)
     row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
     assert row is not None
@@ -215,3 +218,51 @@ def test_a_dry_run_of_a_closed_pr_is_done_not_stale(
     assert row is not None
     assert (row.status, row.detail, row.findings_total) == ("done", "dry_run", 1)
     assert not posts(http_server)
+
+
+def test_the_pr_shows_a_status_comment_and_an_eyes_reaction_while_it_is_reviewed(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 9})
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert row is not None
+    assert row.status == "done", row.detail
+    assert not rt.statuses  # forgotten once the review ended
+    sent = [(r.method, r.path) for r in http_server.requests if r.method in ("POST", "PATCH", "DELETE")]
+    assert ("POST", f"/repos/{REPO}/issues/7/reactions") in sent
+    bodies = [
+        r.body.decode()
+        for r in http_server.requests
+        if r.path == f"/repos/{REPO}/issues/7/comments" and r.method == "POST"
+    ]
+    assert "Reviewing" in bodies[0]
+    assert "automated, test-model" in bodies[0]
+    assert "status" in bodies[0]  # carries the marker the next edit finds it by
+    assert ("POST", f"/repos/{REPO}/pulls/7/reviews") in sent
+    assert "Reviewed" in bodies[-1]
+    assert "posted in the review above" in bodies[-1]
+
+
+def test_a_failing_status_call_never_fails_the_review(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 9})
+    http_server.route("POST", f"/repos/{REPO}/issues/7/reactions", {"message": "nope"}, status=403)
+    http_server.route("POST", f"/repos/{REPO}/issues/7/comments", {"message": "nope"}, status=403)
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert row is not None
+    assert row.status == "done"
+    assert row.findings_posted == 1
+
+
+def test_a_dry_run_leaves_the_pr_alone(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    rt = runtime(http_server, remote, tmp_path)
+    dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert [r for r in http_server.requests if r.method != "GET"] == []
