@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
@@ -49,6 +49,8 @@ class ReviewWorkspace:
     checks: dict[str, CheckSpec]
     numbered: bool = True
     require_isolation: bool = True
+    # Files whose outline the model has been given (a long file read without a range answers with its outline once).
+    outlined: set[str] = field(default_factory=lambda: set[str]())
 
 
 def _int(args: dict[str, Any], key: str, default: int) -> int:
@@ -153,6 +155,19 @@ def make_read_file(ws: ReviewWorkspace) -> ToolSpec:
         lines = data.decode("utf-8", errors="replace").split("\n")
         if lines and lines[-1] == "":
             lines.pop()
+        ranged = args.get("start_line") is not None or args.get("end_line") is not None
+        if not ranged and len(lines) > OUTLINE_FIRST_LINES and rel not in ws.outlined:
+            # The first look at a long file is its shape; the text follows on a ranged read or a repeat of this call.
+            ws.outlined.add(rel)
+            entries = (_py_outline(data.decode("utf-8", errors="replace")) if rel.endswith(".py") else None) or _generic_outline(
+                data.decode("utf-8", errors="replace")
+            )
+            if entries:
+                rows = [f"{a:>6}-{b:<6} {'  ' * d}{_clip(sig)[:200]}" for a, b, d, sig in entries[:OUTLINE_MAX]]
+                return ToolResult(
+                    text=f"{rel} @ {ws.co.head_sha[:8]} is {len(lines)} lines: its outline (start-end, signature). Ask for the parts you need "
+                    f"with ReadFile(path, start_line, end_line); the same call again reads from line 1.\n" + "\n".join(rows)
+                )
         start = max(1, _int(args, "start_line", 1))
         end = min(len(lines), _int(args, "end_line", start + DEFAULT_WINDOW - 1))
         if start > len(lines) and lines:
@@ -195,6 +210,7 @@ _DEF_WORDS = r"(def|async def|class|function|func|fn|type|interface|struct|enum|
 
 
 OUTLINE_MAX = 250
+OUTLINE_FIRST_LINES = 150
 _KW = r"(?:export|default|pub(?:\([a-z]+\))?|public|private|protected|internal|static|async|abstract|final|override|open|data|sealed|unsafe|extern|const)"
 _DEF_LINE = re.compile(
     rf"^(?P<indent>[ \t]{{0,8}})(?:{_KW}\s+)*(?P<kw>def|fn|func|function|class|interface|struct|enum|trait|impl|type|module|namespace|object|record|protocol|extension)\b[^\n]*"
