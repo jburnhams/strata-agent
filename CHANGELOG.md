@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-10
 
+**Revert the v4 method line; keep the reading change (branch `claude/revert-v4-line`)**
+Jonathan: recall is the first objective, cost second. Measured on 57 PRs in six languages, one run each, Ember: the v4 line (conditional changed-contract sentences) lowered recall by 6.2 points against v3 (paired t -2.4). v3 method text plus the reading paragraph and tools: recall 40.4 % against 41.6 % for v3 (paired -1.3 points, t -0.5) and 36.5 % for main (+5.4 points, t 2.1), 12.2 turns (v3 15.0), $0.0238 a review (v3 $0.0279), precision 88.7 % (v3 91.9 %).
+- `src/strataagent/review/envelope.py`: the four lines of the v4 method text removed. `docs/review-prompt-changes.md`: row v6, decision and the closed open item.
+
 **Gate channels, part 2: principal sets, a reply audit row for every answer, the outcome posted back, and replies to closed gates (branch `claude/project-thread-pg4c8c`)**
 Jonathan: implement the gate design as well as possible and close the gaps rather than leave them. agent-design `formats.md` §5a (who may answer, rule 3: a reply to a closed gate is recorded and resumes nothing) and `common.schema.json` `PrincipalSetRule`.
 - `src/strataagent/principals.py` (**new**): the rules (`principal`, `requested_by`, `trigger_owner`, `pr_author`, `issue_reporter`, `issue_assignee`, `named`, `team`) and their words.

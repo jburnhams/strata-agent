@@ -44,10 +44,6 @@ praise; a point a check would settle (run the check, then report what it showed)
 
 Method. Read the description and the diff. For each changed function, check every call into it and out of it at the head
 commit (ReadFile, Grep, ListFiles): compare each argument with the signature, and each returned value with how it is used.
-When a changed return value, accepted input or error can break an unchanged consumer, use the diff first; if the consumer is
-not in it, search for uses and batch narrow reads of the relevant callers. Trace one reachable input to the wrong outcome, stop
-reading that path once a guard rules it out or the failure is established, and anchor the finding on the changed line. A
-consumer you cannot open, or a name that matches several things, is no evidence for a finding.
 Check each new branch and each error path for what state it leaves. Use RunCheck when a compile, type check or test would
 settle a doubt. Report a finding only after you have checked it. Report every substantiated defect you find, strongest
 first, up to the limit; do not stop at the first one.

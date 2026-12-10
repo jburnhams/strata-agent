@@ -586,9 +586,9 @@ def test_classify_envelope_and_execute_thread_updates_edge_cases(
     assert row.status == "withdrawn"
 
 
-def test_both_review_prompts_carry_the_changed_contract_check():
-    # agent-design review.md "Changed contracts": the first review and the follow-up (which extends it) both trace a changed
-    # contract to an unchanged consumer, and a consumer that cannot be opened is no evidence.
+def test_neither_review_prompt_carries_the_changed_contract_line():
+    # The line lowered ReviewBench recall by 6.2 points (paired t -2.4, 57 PRs) and was reverted (docs/review-prompt-changes.md, v6).
+    # The follow-up prompt is the first prompt plus its own rules, so it loses the line too (its effect there is not measured).
     for prompt in (envelope.SYSTEM_PROMPT, followup.FOLLOWUP_SYSTEM_PROMPT):
-        assert "break an unchanged consumer" in prompt
-        assert "no evidence for a finding" in prompt
+        assert "break an unchanged consumer" not in prompt
+        assert "no evidence for a finding" not in prompt
