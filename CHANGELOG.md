@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-10
 
+**Approvals are bound to the bytes of their staged files (branch `claude/project-thread-pg4c8c`)**
+agent-design `formats.md` §5a: an approval is bound to the action and the bytes of the staged files, and lapses with `approval_inputs_changed` if they change. A run's files here are content-addressed artifacts, not a workspace of paths, so the files that can be hashed are staged paths written `artifact://<sha256>`; that is a design adaptation, and a staged path that is anything else still has no bytes to hash (asked of Jonathan in the PR).
+- `src/strataagent/clarify.py`: `inputs_digest` hashes the stored bytes of each `artifact://` staged path (a missing or altered blob counts as changed) and the digest the reply is bound to now covers it; asking over an artifact that does not exist is refused; a bare yes over files that changed is refused with `approval_inputs_changed`, the question is re-bound to the files as they are (a conditional update, like the claim in `reply`), and every principal reply so far is spent, so none is replayed against the new question. A blob that is gone is refused, at ask time and later, never bound as a digest a second yes could match. Files are read under the run's artifact root (kept on the gate as `artifact_root`), not only the default one.
+- `src/strataagent/builtins.py`: `AskUser` passes its `artifact_root` to `open_gate`.
+- `src/strataagent/channels.py`: the question comment's marker carries the digest (the old marker is still found), so a re-asked approval is posted again as a new comment; the reply that was refused is marked acted on so polling does not apply it twice.
+- `src/strataagent/models.py`, `src/strataagent/migrations/20261210_1d1bec854aa1_*.py` (**new**): `clarify_gates.inputs_digest` and `artifact_root`.
+- `tests/unit/test_approve_action.py`, `test_channels.py`: bound to bytes, changed file refused and re-asked, replay refused, missing file refused, re-asked on a thread.
+
 **A review post that GitHub answers with a 500 or a rate limit is asked again**
 A review of strata-takeout #45 was lost at the post step to a GitHub 500, after its whole cost; three more were lost to "API rate limit exceeded". Branch `claude/post-retry`.
 - `src/strataagent/review/pipeline.py`: `post_review_retrying` asks again after 5, 15, 45 and 120 s for a 5xx, an unreachable GitHub or a rate-limit answer (not for a 422 or other refusals), looking first for the review the failed call may have made so none is posted twice.
