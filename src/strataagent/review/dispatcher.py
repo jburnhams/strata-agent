@@ -250,18 +250,24 @@ def review_pr(
         existing.detail = f"replaced; head {existing.head_sha}"  # the key below is renamed to free the unique slot
         existing.head_sha = f"{existing.head_sha[:30]}~{existing.id:09d}"[:40]
         s.commit()
+
+    def skip(reason: str) -> PrReview | None:
+        """Record the head as skipped and, when reviews are posted, say so on the PR: a PR the poller has seen is never silent."""
+        row = _claim(s, pr, "skipped", reason, at_sha)
+        if row is not None and rt.post_reviews and not pinned and not allow_closed:
+            ReviewStatus(rt.gh, repo, number, head, rt.model).not_reviewing(reason)
+        return row or find(s, repo, number, head)
+
     if since is not None and not pinned and _before(rt.gh.commit_date(repo, head), since):
         # Checked on the head fetched here, not the one the poll listed: a force-push in between must not slip an old head through.
-        return _claim(s, pr, "skipped", f"head committed before the review start ({since.isoformat()})") or find(
-            s, repo, number, head
-        )
+        return skip(f"head committed before the review start ({since.isoformat()})")
     why = skip_reason(pr, review_bots=review_bots, allow_closed=allow_closed, pinned=pinned)
     if why is not None:
-        return _claim(s, pr, "skipped", why, at_sha) or find(s, repo, number, head)
+        return skip(why)
     if not pinned and not allow_closed:
         why = files_reason([p for f in rt.gh.files(repo, number) for p in (f.path, f.previous_path or f.path)])
         if why is not None:
-            return _claim(s, pr, "skipped", why) or find(s, repo, number, head)
+            return skip(why)
     row = _claim(s, pr, "running", "", at_sha)
     if row is None:
         return find(s, repo, number, head)
@@ -410,6 +416,11 @@ def _usage(s: Session, row: PrReview) -> Usage | None:
     )
 
 
+def _ready_after_draft(row: PrReview, pr: PullRequest) -> bool:
+    """A head skipped because the PR was a draft is reviewed once the PR is marked ready, with no new push needed."""
+    return row.status == "skipped" and row.detail == "a draft" and not pr.draft
+
+
 def _interrupted(row: PrReview) -> bool:
     updated = row.updated if row.updated.tzinfo else row.updated.replace(tzinfo=datetime.UTC)
     return row.status == "running" and _now() - updated > INTERRUPTED_AFTER
@@ -483,7 +494,12 @@ def poll(
             if since is not None and _before(pr.updated_at, since):
                 continue  # not touched since the start: nothing to look up
             existing = find(s, repo, pr.number, pr.head_sha)
-            if existing is not None and not _interrupted(existing) and not _retry_infrastructure(s, existing):
+            if (
+                existing is not None
+                and not _interrupted(existing)
+                and not _retry_infrastructure(s, existing)
+                and not _ready_after_draft(existing, pr)
+            ):
                 continue
             todo.append((repo, pr, existing.id if existing is not None else None))
 

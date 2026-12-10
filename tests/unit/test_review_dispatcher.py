@@ -457,3 +457,74 @@ def test_the_failure_kind_survives_a_long_error_text() -> None:
     assert row.status == "failed"
     assert row.detail.startswith("infra_failure:")
     assert len(row.detail) <= 2000
+
+
+def _status_bodies(server: ScriptedServer) -> list[str]:
+    return [
+        json.loads(r.body)["body"]
+        for r in server.requests
+        if r.method in ("POST", "PATCH") and "/issues/" in r.path and not r.path.endswith("/reactions")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("over", "words"),
+    [
+        ({"draft": True}, "it is a draft; it will be reviewed once it is marked ready for review"),
+        ({"user": {"login": "dependabot[bot]", "type": "Bot"}}, "it is authored by a bot"),
+        ({"head": {"sha": "a" * 40, "ref": "x", "repo": {"full_name": "someone/app"}}}, "it comes from a fork"),
+    ],
+)
+def test_a_pr_the_poller_will_not_review_still_gets_a_status_comment_saying_why(
+    http_server: ScriptedServer,
+    remote: Remote,
+    tmp_path: Path,
+    db_session: Session,
+    over: dict[str, object],
+    words: str,
+) -> None:
+    http_server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote, 7, **over))
+    script_pr(http_server, remote, 7)
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm())
+    assert row is not None
+    assert row.status == "skipped"
+    bodies = _status_bodies(http_server)
+    assert len(bodies) == 1
+    assert "Not reviewing" in bodies[0]
+    assert words in bodies[0]
+    assert [r for r in http_server.requests if r.path.endswith("/reactions")] == []  # nothing was started: no 👀
+
+
+def test_a_dry_run_says_nothing_on_a_pr_it_skips(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    http_server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote, 7, draft=True))
+    script_pr(http_server, remote, 7)
+    rt = runtime(http_server, remote, tmp_path)
+    dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm())
+    assert [r for r in http_server.requests if r.method != "GET"] == []
+
+
+def test_a_draft_is_reviewed_once_it_is_marked_ready_without_a_new_push(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    draft = pr_json(remote, 7, draft=True)
+    http_server.route("GET", f"/repos/{REPO}/pulls", [draft], once=True)
+    http_server.route("GET", f"/repos/{REPO}/pulls/7", draft, once=True)
+    http_server.route("GET", f"/repos/{REPO}/pulls", [draft], once=True)  # the second poll: still a draft
+    script_pr(http_server, remote, 7)  # afterwards the PR is ready (the pull is not a draft)
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    first = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm())
+    assert [(r.status, r.detail) for r in first] == [("skipped", "a draft")]
+    assert (
+        dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm()) == []
+    )  # still a draft: left alone, nothing said again
+
+    http_server.route("GET", f"/repos/{REPO}/pulls", [pr_json(remote, 7)])  # marked ready: the same head
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 9})
+    second = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert [r.status for r in second] == ["done"]
+    bodies = _status_bodies(http_server)
+    assert "draft" in bodies[0]
+    assert "Reviewed" in bodies[-1]

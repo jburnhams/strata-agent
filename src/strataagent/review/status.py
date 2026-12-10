@@ -106,6 +106,21 @@ class ReviewStatus:
         latest = f" Latest: {name} {target}".rstrip()
         self._write(f"👀 Reviewing {self._head} (automated, {self.model}). {self.calls} tool calls so far.{latest}")
 
+    def not_reviewing(self, reason: str) -> None:
+        """The PR was seen and will not be reviewed (yet): say so in the status comment, so a PR the poller has looked at is never silent."""
+        why = reason.rstrip(".")
+        if reason == "a draft":
+            why = "it is a draft; it will be reviewed once it is marked ready for review"
+        elif reason == "authored by a bot":
+            why = "it is authored by a bot"
+        elif reason == "from a fork":
+            why = "it comes from a fork (a review runs checks on the code)"
+        elif reason.startswith("head committed before the review start"):
+            why = "its latest commit is from before automatic review started; a new push will be reviewed"
+        elif reason.startswith("the PR is "):
+            why = reason.replace("the PR is", "it is", 1)
+        self._write(f"Not reviewing {self._head} (automated): {why}.")
+
     def finish(
         self,
         status: str,
