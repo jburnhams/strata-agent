@@ -70,6 +70,7 @@ export function vectorGateFixture(state: 'open' | 'expired' | 'superseded') {
   const candidate = (initialVectorCandidates[1] ?? [])[0] as VectorCandidateRecord
   return {
     id: 1,
+    gate_ref: 'gate_e0000000001',
     kind: 'edge_approval',
     pipeline_run_id: 1,
     run_id: 1,
@@ -436,17 +437,56 @@ export const handlers = [
   // A Haiku arm: a new run, and the arm's candidate added to the item (as the server records the best scene).
   http.get(at(paths.vectorGates), ({ params }) => HttpResponse.json(mock.vectorGates[Number(params.id)] ?? [])),
   http.post(at(paths.gateReply), async ({ params, request }) => {
-    const body = (await request.json()) as components['schemas']['GateReply']
+    const body = (await request.json()) as components['schemas']['ReplyRequest']
     const gate = Object.values(mock.vectorGates)
       .flat()
-      .find(g => g.id === Number(params.id))
-    if (!gate || gate.state !== 'open' || gate.bound_digest !== body.bound_digest)
+      .find(g => g.gate_ref === params.id)
+    if (!gate || gate.state !== 'open' || `sha256:${gate.bound_digest}` !== body.bound_digest)
       return refused('This approval is no longer open for that SVG.')
     gate.state = 'resolved'
-    gate.decision = body.decision
+    gate.decision = body.option_id as 'approve' | 'reject'
     gate.replied_by = 'owner'
     gate.resolved = new Date().toISOString()
-    return HttpResponse.json(gate)
+    const replyId = `${gate.gate_ref}-reply`
+    const view: components['schemas']['GateView'] = {
+      id: gate.gate_ref,
+      kind: 'edge_approval',
+      run_id: gate.run_id,
+      state: 'resolved',
+      question: {
+        text: 'Approve this vectorisation?',
+        context: `Candidate ${gate.candidate_id}.`,
+        options: [
+          { id: 'approve', label: 'Approve', implication: null },
+          { id: 'reject', label: 'Reject', implication: null },
+        ],
+        action: null,
+      },
+      bound_digest: `sha256:${gate.bound_digest}`,
+      principal_set: ['principal'],
+      answerable_by_note: 'May be answered by the people allowed to direct this bot.',
+      channels: [],
+      replies: [
+        {
+          id: replyId,
+          at: gate.resolved,
+          channel: 'ui',
+          author: { type: 'user', id: 'owner' },
+          from: 'principal',
+          text: '',
+          option_id: gate.decision,
+          match: 'exact',
+          acted_on: true,
+        },
+      ],
+      resolution: { reply_id: replyId, outcome: gate.decision === 'approve' ? 'continue' : 'decline', run_id: null },
+      expires_at: gate.expires,
+      created_at: gate.expires,
+      pipeline_run_id: gate.pipeline_run_id,
+      stage: null,
+      edge_id: 'review',
+    }
+    return HttpResponse.json(view)
   }),
   http.post(at(paths.vectorAgent), async ({ params, request }) => {
     const id = Number(params.id)
@@ -471,6 +511,7 @@ export const handlers = [
       mock.vectorGates[id] = [
         {
           id: runId,
+          gate_ref: `gate_e${String(runId).padStart(10, '0')}`,
           kind: 'edge_approval',
           pipeline_run_id: runId,
           run_id: runId,

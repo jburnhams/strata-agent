@@ -43,7 +43,7 @@ MAX_ANSWER = 4000
 MAX_OTHER_REPLIES = 10
 MAX_OTHER_REPLIES_CHARS = 6000
 
-ClarifyState = Literal["open", "resolved", "expired"]
+ClarifyState = Literal["open", "resolved", "expired", "cancelled"]
 ClarifyKind = Literal["clarify", "approve_action"]
 APPROVE = "approve"
 DECLINE = "decline"
@@ -329,6 +329,42 @@ def expire(s: Session, run_id: int | None = None) -> None:
     s.commit()
 
 
+def cancel(s: Session, gate_id: int) -> ClarifyRecord:
+    """Close an open gate on a principal's say-so: the run it parked ends `failed` (`gate_cancelled`), and a pipeline
+    stage that asked is ended with it. Repeating it returns the same record; a gate that was answered is not undone."""
+    gate = s.get(ClarifyGate, gate_id)
+    if gate is None:
+        raise KeyError(f"There is no question {gate_id}.")
+    now = dt.datetime.now(dt.UTC)
+    claimed = s.scalars(
+        update(ClarifyGate)
+        .where(ClarifyGate.id == gate_id, ClarifyGate.state == "open", ClarifyGate.expires > now)
+        .values(state="cancelled", resolved=now, replied_by="owner")
+        .returning(ClarifyGate.run_id)
+        .execution_options(synchronize_session=False)
+    ).first()
+    if claimed is None:
+        s.rollback()
+        expire(s, s.get_one(ClarifyGate, gate_id).run_id)  # past its time and not yet swept: it expired
+        gate = s.get_one(ClarifyGate, gate_id, populate_existing=True)
+        if gate.state == "cancelled":
+            return record(s, gate)
+        raise ValueError(f"This question is already {gate.state}, so it cannot be cancelled.")
+    run = s.get_one(AgentRun, claimed, populate_existing=True)
+    if run.status == "waiting_human":
+        engine.fail_run(s, run.id, "gate_cancelled", commit=False)
+        # Locked, so a driver that is just then parking the pipeline commits first and this sees `waiting`.
+        pipeline = (
+            s.get(PipelineRun, run.pipeline_run_id, with_for_update=True, populate_existing=True)
+            if run.pipeline_run_id is not None
+            else None
+        )
+        if pipeline is not None and pipeline.status == "waiting":
+            gates.mark_blocked(pipeline, "gate_cancelled")
+    s.commit()
+    return record(s, s.get_one(ClarifyGate, gate_id, populate_existing=True))
+
+
 def _answer_text(gate: ClarifyGate, body: ClarifyReply) -> str:
     label = None
     if body.option_id is not None:
@@ -371,6 +407,7 @@ def reply(
     replied_by: str = "owner",
     others: list[ClarifyReplyRecord] | None = None,
     source: ClarifyReplyRow | None = None,
+    ref: str | None = None,
 ) -> ClarifyRecord:
     """Answer the gate and resume its run, in one transaction. A repeat of the same answer returns the same record.
 
@@ -423,6 +460,7 @@ def reply(
             ClarifyReplyRow(
                 gate_id=gate_id,
                 ref=f"ui-{gate_id}",
+                in_reply_to=ref,
                 author=replied_by,
                 sender="principal",
                 text=(body.text or "").strip(),

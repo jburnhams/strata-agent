@@ -235,6 +235,7 @@ class Gate(Base):
     candidate_id: Mapped[int] = mapped_column(Integer)
     bound_digest: Mapped[str] = mapped_column(String(64), ForeignKey("artifacts.sha256"))
     expires: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    opened: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))  # when it was asked (expires - 7 days)
     state: Mapped[str] = mapped_column(String(16), default="open")
     decision: Mapped[str | None] = mapped_column(String(16), default=None)
     replied_by: Mapped[str | None] = mapped_column(String(32), default=None)
@@ -316,6 +317,9 @@ class ClarifyReply(Base):
     acted_on: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # `ui` for an answer on the run page, else the channel type (`github_pr`).
     channel: Mapped[str] = mapped_column(String(16), default="github_pr", server_default="github_pr")
+    # The channel message a run-page answer says it answers (`ReplyRequest.channel_message_ref`). Kept apart from `ref`,
+    # which is this row's own key: a comment polled from that message has its own row under the same ref.
+    in_reply_to: Mapped[str | None] = mapped_column(String(64), default=None)
 
 
 class PrReview(Base):

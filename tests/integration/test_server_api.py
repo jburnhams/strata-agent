@@ -87,14 +87,18 @@ def test_vectorisation_approval_over_http(server: str, decision: str):
     assert status == 200
     (gate,) = rows
     assert gate["state"] == "open"
-    path = f"/api/gates/{gate['id']}/replies"
-    assert call(server, "POST", path, {"decision": decision, "bound_digest": "0" * 64})[0] == 400
-    reply = {"decision": decision, "bound_digest": gate["bound_digest"]}
+    path = f"/api/gates/{gate['gate_ref']}/replies"
+    assert call(server, "POST", path, {"option_id": decision, "bound_digest": "sha256:" + "0" * 64})[0] == 400
+    assert call(server, "POST", path, {"option_id": decision})[0] == 400  # an approval names the digest it approves
+    status, waiting = call(server, "GET", "/api/gates?answerable_by=me")
+    assert [g["id"] for g in waiting["items"]] == [gate["gate_ref"]]
+    reply = {"option_id": decision, "bound_digest": f"sha256:{gate['bound_digest']}"}
     status, resolved = call(server, "POST", path, reply)
     assert status == 200
     assert resolved["state"] == "resolved"
-    assert resolved["decision"] == decision
+    assert resolved["resolution"]["outcome"] == ("continue" if decision == "approve" else "decline")
     assert call(server, "POST", path, reply) == (200, resolved)
+    assert call(server, "GET", "/api/gates?answerable_by=me")[1]["items"] == []
     with db.session() as s:
         pipeline = s.get_one(PipelineRun, pipeline_id)
         assert pipeline.status == ("done" if decision == "approve" else "blocked")
