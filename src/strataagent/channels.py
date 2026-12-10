@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from strata_python.github import IssueComment
 from strata_python.http import HttpError
@@ -39,6 +40,10 @@ log = logging.getLogger(__name__)
 
 
 MAX_REPLY_CHARS = 2000
+MAX_READ_CHARS = (
+    8000  # how much of a comment is sanitised at all: the hidden-markup scan is quadratic in the worst case
+)
+MARKER = "<!-- strata-"  # what the harness's own comments open with (the question, its outcome, review status)
 CLOSED_REPLY_DAYS = 7  # replies to a closed gate are still recorded for this long, and resume nothing
 _TRIM = " \t\r\n.!`'\"*"
 
@@ -150,8 +155,14 @@ def deliver(s: Session, gh: ReviewGitHub, cfg: review_config.ReviewConfig) -> No
         repo, number = _target(gate)
         spec = _spec(s, gate)
         try:
-            allowed = resolve(gh, repo, number, clarify.rules_of(gate), cfg, spec.requested_by)
-            gate.external_ref = str(gh.post_issue_comment(repo, number, render_question(gate, allowed)))
+            # A post GitHub accepted before the process stopped has no `external_ref`: find it by its marker rather than
+            # post a second question, which would put a reply made in between before the stored ref and lose it.
+            marker = f"<!-- strata-gate:{gate.id} -->"
+            posted = next((c.id for c in gh.issue_comments(repo, number) if c.body.lstrip().startswith(marker)), None)
+            if posted is None:
+                allowed = resolve(gh, repo, number, clarify.rules_of(gate), cfg, spec.requested_by)
+                posted = gh.post_issue_comment(repo, number, render_question(gate, allowed))
+            gate.external_ref = str(posted)
         except HttpError as e:
             log.warning("could not post question %s on %s#%s: %s", gate.id, repo, number, e)
             continue
@@ -160,17 +171,27 @@ def deliver(s: Session, gh: ReviewGitHub, cfg: review_config.ReviewConfig) -> No
 
 def match_option(text: str, record: clarify.ClarifyRecord) -> str | None:
     """The option a reply names exactly (its id or its label, ignoring case and trailing punctuation), else None."""
-    said = text.strip().strip(_TRIM).lower()
+    exact = text.strip().lower()
+    for option in record.options:  # the words as written first, so a label that ends in punctuation still matches
+        if exact in (option.id.lower(), option.label.lower()):
+            return option.id
+    said = exact.strip(_TRIM)
     for option in record.options:
-        if said in (option.id.lower(), option.label.lower()):
+        if said in (option.id.lower(), option.label.lower().strip(_TRIM)):
             return option.id
     return None
 
 
 def classify(comment: IssueComment, me: str, allowed: Allowed, gh: ReviewGitHub) -> clarify.ReplySender:
-    if comment.author_type == "Bot" or comment.author.endswith("[bot]") or comment.author == me:
+    # The token's own login is not enough to call a comment the agent's: with a person's token the owner's real replies
+    # share it. The agent's comments are told apart by their opening marker instead (`is_ours`).
+    if comment.author_type == "Bot" or comment.author.endswith("[bot]") or is_ours(comment):
         return "automation"
     return "principal" if allowed.permits(gh, comment.author) else "participant"
+
+
+def is_ours(comment: IssueComment) -> bool:
+    return comment.body.lstrip().startswith(MARKER)
 
 
 def _parse(created: str) -> dt.datetime:
@@ -201,12 +222,17 @@ def poll(s: Session, gh: ReviewGitHub, cfg: review_config.ReviewConfig) -> None:
         seen = set(s.scalars(select(ClarifyReply.ref).where(ClarifyReply.gate_id == gate.id)))
         after = int(cast(str, gate.external_ref))
         for c in sorted(comments, key=lambda c: c.id):
-            if c.id <= after or str(c.id) in seen or c.author == me or c.id == int(gate.mirror_ref or 0):
+            if c.id <= after or str(c.id) in seen or is_ours(c) or c.id == int(gate.mirror_ref or 0):
                 continue
-            text = sanitize_untrusted(c.body).strip()[:MAX_REPLY_CHARS]
-            if not text:
+            raw = c.body[:MAX_READ_CHARS]
+            whole = sanitize_untrusted(raw).strip()
+            if not whole:
                 continue  # nothing is left once the hidden parts are stripped, so there is nothing to answer with
-            option = match_option(text, record)
+            text = whole[:MAX_REPLY_CHARS]
+            # A choice is read from the whole reply: a long one that was cut can never count as a bare "approve".
+            option = (
+                match_option(whole, record) if len(c.body) <= MAX_READ_CHARS and len(whole) <= MAX_REPLY_CHARS else None
+            )
             s.add(
                 ClarifyReply(
                     gate_id=gate.id,
@@ -220,7 +246,11 @@ def poll(s: Session, gh: ReviewGitHub, cfg: review_config.ReviewConfig) -> None:
                     channel="github_pr",
                 )
             )
-        s.commit()
+        try:
+            s.commit()
+        except IntegrityError:  # another worker recorded the same comment first: its row stands
+            s.rollback()
+            continue
         if gate.state == "open":
             _answer(s, gate)
 

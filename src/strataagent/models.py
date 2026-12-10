@@ -19,6 +19,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, MappedAsDataclass, mapped_column
@@ -271,7 +272,7 @@ class ClarifyGate(Base):
     state: Mapped[str] = mapped_column(String(16), default="open")
     answer: Mapped[str | None] = mapped_column(Text, default=None)
     option_id: Mapped[str | None] = mapped_column(String(32), default=None)
-    replied_by: Mapped[str | None] = mapped_column(String(32), default=None)
+    replied_by: Mapped[str | None] = mapped_column(String(39), default=None)  # a GitHub login is up to 39
     resolved: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # `clarify` or `approve_action` (agent-design `gate.schema.json` kinds). An approve_action gate names the action
     # in `action_json`; approving it starts `execute_run_id`, a fresh run that never sees the asking run's transcript.
@@ -308,7 +309,7 @@ class ClarifyReply(Base):
     match: Mapped[str] = mapped_column(String(16))
     created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
     option_id: Mapped[str | None] = mapped_column(String(32), default=None)
-    acted_on: Mapped[bool] = mapped_column(Boolean, default=False)
+    acted_on: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # `ui` for an answer on the run page, else the channel type (`github_pr`).
     channel: Mapped[str] = mapped_column(String(16), default="github_pr", server_default="github_pr")
 

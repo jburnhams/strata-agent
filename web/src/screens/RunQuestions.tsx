@@ -46,7 +46,7 @@ function ChannelReplies({ gate }: { gate: ClarifyRecord }) {
   return (
     <div className="grid gap-1">
       <p className="type-body-sm text-muted-foreground">
-        Also posted on {gate.channel}. A reply there answers it here from {gate.principal_set.map(ruleWords).join(', ')}.
+        Channel {gate.channel}. A reply there answers it here from {gate.principal_set.map(ruleWords).join(', ')}.
         {gate.mirrored && ' How it ended is recorded there too.'}
       </p>
       {gate.replies.length > 0 && (

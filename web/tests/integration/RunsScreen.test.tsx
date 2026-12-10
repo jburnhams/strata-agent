@@ -174,7 +174,7 @@ describe('A run waiting for a person', () => {
     mock.runs = mock.runs.map(r => (r.id === 3 ? { ...r, status: 'waiting_human' } : r))
     mock.questions[3] = [channelFixture(3)]
     openApp('/runs/3')
-    expect(await screen.findByText(/Also posted on octo\/app#7/)).toBeInTheDocument()
+    expect(await screen.findByText(/Channel octo\/app#7/)).toBeInTheDocument()
     const replies = within(screen.getByRole('list', { name: 'Replies on the channel' }))
     expect(replies.getByText(/noted, cannot answer/)).toBeInTheDocument()
     expect(replies.getByText(/ignored/)).toBeInTheDocument()

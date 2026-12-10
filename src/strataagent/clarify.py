@@ -398,7 +398,9 @@ def reply(
         engine.end_approved_run(s, run, gate_id=gate_id, execute_run_id=execute.id)
         s.execute(update(ClarifyGate).where(ClarifyGate.id == gate_id).values(execute_run_id=execute.id))
     else:
-        engine.resume_from_human(s, run, answer + other_replies_block(others or []), gate_id=gate_id)
+        # Channel callers pass what they read; an answer on the run page hears the participants already recorded.
+        heard = [r for r in replies_of(s, gate_id) if r.sender == "participant"] if others is None else others
+        engine.resume_from_human(s, run, answer + other_replies_block(heard), gate_id=gate_id)
     s.commit()
     return record(s, s.get_one(ClarifyGate, gate_id, populate_existing=True))
 

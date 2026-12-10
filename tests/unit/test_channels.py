@@ -6,10 +6,11 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from strata_python.http_server import ScriptedServer
 
-from strataagent import channels, clarify, engine, store
+from strataagent import channels, clarify, engine, store, worker
 from strataagent.models import AgentRun, ClarifyGate, ClarifyReply
 from strataagent.principals import Named, NamedRule, TeamRule
 from strataagent.review import config as review_config
@@ -112,7 +113,7 @@ def test_a_principal_option_reply_answers_and_a_participant_note_travels_beside_
         comment(50, "octo", "blue"),  # before the question was posted: answers nothing
         comment(101, "visitor", "I prefer red, honestly"),
         comment(102, "ci-helper[bot]", "red", "Bot"),
-        comment(103, "strata-bot", "my own comment"),
+        comment(103, "strata-bot", "<!-- strata-gate:9:outcome -->\nmy own comment"),
         comment(104, "OCTO", "Blue."),
     )
     sync(db_session, github)
@@ -535,3 +536,114 @@ def test_a_context_and_an_unreadable_thread_are_handled(
 
 def test_a_malformed_team_names_nobody(github: LocalGitHub):
     assert github.is_team_member("no-slash", "ada") is False
+
+
+def test_a_cut_reply_is_never_a_bare_approval(
+    db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
+):
+    run = asking_run(
+        db_session, tmp_path, call("AskUser", "a1", kind="approve", question="Push the fix?", action=ACTION)
+    )
+    sync(db_session, github)
+    padded = "approve" + " " * 2100 + "but do not push yet"
+    say(http_server, comment(101, "octo", padded), comment(102, "octo", "approve " + "x" * 9000))
+    sync(db_session, github)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    assert gate.execute_run_id is None  # the qualified reply was read whole, so it is words, not a yes
+    assert gate.state == "resolved"
+    assert {r.match for r in gate.replies} == {"none"}
+
+
+def test_a_label_that_ends_in_punctuation_still_matches_as_written():
+    record = rec(options=[{"id": "o1", "label": "Done."}, {"id": "o2", "label": "Wait"}])
+    assert channels.match_option("Done.", record) == "o1"
+    assert channels.match_option("wait!", record) == "o2"
+    assert channels.match_option("done", record) == "o1"
+
+
+def test_the_owner_may_answer_with_the_login_the_token_uses(
+    db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
+):
+    http_server.routes.pop(("GET", "/user"))
+    http_server.route("GET", "/user", {"login": "octo"})  # a person's token: the agent posts as the owner too
+    run = clarify_run(db_session, tmp_path)
+    sync(db_session, github)
+    say(
+        http_server,
+        comment(101, "octo", "<!-- strata-agent-review-status -->\nReviewing"),  # the agent's own: ignored
+        comment(102, "octo", "blue"),
+    )
+    sync(db_session, github)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    assert (gate.replied_by, gate.option_id) == ("octo", "o2")
+    assert len(gate.replies) == 1
+
+
+def test_a_question_that_was_posted_but_not_recorded_is_found_not_reposted(
+    db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
+):
+    run = clarify_run(db_session, tmp_path)
+    gate = gate_of(db_session, run)
+    say(http_server, comment(77, "strata-bot", f"<!-- strata-gate:{gate.id} -->\n**Which colour?**"))
+    channels.deliver(db_session, github, CFG)
+    assert gate_of(db_session, run).external_ref == "77"
+    assert not [r for r in http_server.requests if r.method == "POST"]
+
+
+def test_a_long_login_is_recorded_whole(
+    db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
+):
+    login = "a" * 39
+    run = clarify_run(db_session, tmp_path)
+    cfg = ReviewConfig(tag_allow=[login])
+    channels.deliver(db_session, github, cfg)
+    say(http_server, comment(101, login, "blue"))
+    channels.poll(db_session, github, cfg)
+    assert clarify.list_for_run(db_session, run.id)[0].replied_by == login
+
+
+def test_an_answer_on_the_run_page_still_hands_over_what_participants_said(
+    db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
+):
+    run = clarify_run(db_session, tmp_path)
+    sync(db_session, github)
+    say(http_server, comment(101, "visitor", "I prefer red, honestly"))
+    sync(db_session, github)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    clarify.reply(db_session, gate.id, clarify.ClarifyReply(bound_digest=gate.bound_digest, option_id="o2"))
+    message = json.loads(db_session.get_one(AgentRun, run.id, populate_existing=True).state_json)["messages"][-1]
+    assert "I prefer red, honestly" in message["content"]
+
+
+def test_a_comment_recorded_by_another_worker_first_is_left_to_it(
+    db_session: Session,
+    tmp_path: Path,
+    github: LocalGitHub,
+    http_server: ScriptedServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    run = clarify_run(db_session, tmp_path)
+    sync(db_session, github)
+    say(http_server, comment(101, "octo", "blue"))
+    real = db_session.commit
+    calls: list[int] = []
+
+    def commit() -> None:
+        if not calls:  # the first commit is the one that loses the race on `(gate_id, ref)`
+            calls.append(1)
+            raise IntegrityError("insert", {}, Exception("duplicate"))
+        real()
+
+    monkeypatch.setattr(db_session, "commit", commit)
+    channels.poll(db_session, github, CFG)  # carries on rather than raising
+    monkeypatch.undo()
+    channels.poll(db_session, github, CFG)
+    assert clarify.list_for_run(db_session, run.id)[0].option_id == "o2"
+
+
+def test_a_failing_channel_sync_does_not_stop_the_worker(db_session: Session, monkeypatch: pytest.MonkeyPatch):
+    def boom(s: Session) -> None:
+        raise RuntimeError("github is down")
+
+    monkeypatch.setattr(channels, "sync", boom)
+    assert worker.tick(db_session) == []
