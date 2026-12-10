@@ -13,6 +13,7 @@ record."""
 import datetime
 import json
 import logging
+import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
@@ -365,6 +366,12 @@ def _record(s: Session, row: PrReview, run: PipelineRun) -> None:
         row.status = "failed"
         outcome = out.get("outcome")
         kind = str(cast(dict[str, Any], outcome).get("failure_kind") or "") if isinstance(outcome, dict) else ""
+        if (
+            not kind
+            and out.get("stage") == "post"
+            and re.search(r"answered (5\d\d|429)|rate limit", str(out.get("error", "")))
+        ):
+            kind = "infra_failure"  # GitHub was down or limiting us at the post step: a later poll asks again
         # The kind leads the detail: a long error text must not push it past the stored length (a poll reads it to decide on a retry).
         row.detail = (f"{kind}: " if kind else "") + json.dumps(out)[:1900]
 

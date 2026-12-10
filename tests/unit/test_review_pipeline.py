@@ -315,3 +315,63 @@ def test_the_status_sums_the_pipeline_runs_with_the_list_cost_falling_back_to_th
     assert usage.cost_usd == pytest.approx(0.01)
     assert usage.list_cost_usd == pytest.approx(0.03)  # 0.02 listed, and 0.01 charged for the run with no list cost
     assert usage.models == "haiku, muse"
+
+
+def _retry_runtime(http_server: ScriptedServer, remote: Remote, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    waits: list[float] = []
+    monkeypatch.setattr(pipeline, "_sleep", waits.append)
+    return runtime(http_server, remote, tmp_path, post_reviews=True), waits
+
+
+def test_a_review_post_that_gets_a_500_is_asked_again(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rt, waits = _retry_runtime(http_server, remote, tmp_path, monkeypatch)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"message": "boom"}, status=500, once=True)
+    http_server.route("GET", f"/repos/{REPO}/pulls/7/reviews", [])
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 9})
+    review = pipeline.post_review_retrying(rt, REPO, 7, head=remote.head, body="b", comments=[])
+    assert review.id == 9
+    assert waits == [pipeline.POST_RETRY_WAITS_S[0]]
+
+
+def test_a_500_that_made_the_review_after_all_does_not_post_a_second(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rt, _ = _retry_runtime(http_server, remote, tmp_path, monkeypatch)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"message": "boom"}, status=500)
+    made = {
+        "id": 4,
+        "user": {"login": "bot", "type": "Bot"},
+        "state": "COMMENTED",
+        "body": "b",
+        "commit_id": remote.head,
+    }
+    http_server.route("GET", f"/repos/{REPO}/pulls/7/reviews", [made])
+    review = pipeline.post_review_retrying(rt, REPO, 7, head=remote.head, body="b", comments=[])
+    assert review.id == 4
+    assert len([r for r in http_server.requests if r.method == "POST"]) == 1
+
+
+def test_a_rate_limited_post_waits_but_a_refusal_does_not(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from strata_python.http import HttpError
+
+    rt, waits = _retry_runtime(http_server, remote, tmp_path, monkeypatch)
+    http_server.route("GET", f"/repos/{REPO}/pulls/7/reviews", [])
+    http_server.route(
+        "POST", f"/repos/{REPO}/pulls/7/reviews", {"message": "API rate limit exceeded"}, status=403, once=True
+    )
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 3}, once=True)
+    assert pipeline.post_review_retrying(rt, REPO, 7, head=remote.head, body="b").id == 3
+    assert len(waits) == 1
+    http_server.route("POST", f"/repos/{REPO}/pulls/8/reviews", {"message": "Unprocessable"}, status=422)
+    with pytest.raises(HttpError):
+        pipeline.post_review_retrying(rt, REPO, 8, head=remote.head, body="b")
+    assert len(waits) == 1  # a 422 is not asked again
+    http_server.route("POST", f"/repos/{REPO}/pulls/9/reviews", {"message": "boom"}, status=500)
+    http_server.route("GET", f"/repos/{REPO}/pulls/9/reviews", [])
+    with pytest.raises(HttpError):
+        pipeline.post_review_retrying(rt, REPO, 9, head=remote.head, body="b")
+    assert len(waits) == 1 + len(pipeline.POST_RETRY_WAITS_S)  # it gives up after the allowed waits
