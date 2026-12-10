@@ -114,11 +114,16 @@ def resolve(
     return out
 
 
+def gate_marker(gate: ClarifyGate) -> str:
+    """Names this gate and this version of its question: asked again after its files changed, it is a new comment."""
+    return f"<!-- strata-gate:{gate.id}:{gate.bound_digest[:8]} -->"
+
+
 def render_question(gate: ClarifyGate, allowed: Allowed) -> str:
     """The comment that carries the question. It names who may answer, or says nobody can, so a gate is never silently
     unanswerable (`formats.md` §5a rule 1). Logins are written without `@`, so naming them pings nobody."""
     record = clarify.record_of(gate)
-    lines = [f"<!-- strata-gate:{gate.id} -->", f"**{record.question}**"]
+    lines = [gate_marker(gate), f"**{record.question}**"]
     if record.context:
         lines += ["", record.context]
     if record.action is not None:
@@ -157,8 +162,11 @@ def deliver(s: Session, gh: ReviewGitHub, cfg: review_config.ReviewConfig) -> No
         try:
             # A post GitHub accepted before the process stopped has no `external_ref`: find it by its marker rather than
             # post a second question, which would put a reply made in between before the stored ref and lose it.
-            marker = f"<!-- strata-gate:{gate.id} -->"
-            posted = next((c.id for c in gh.issue_comments(repo, number) if c.body.lstrip().startswith(marker)), None)
+            marker = gate_marker(gate)
+            legacy = f"<!-- strata-gate:{gate.id} -->"  # the marker before it carried the digest
+            posted = next(
+                (c.id for c in gh.issue_comments(repo, number) if c.body.lstrip().startswith((marker, legacy))), None
+            )
             if posted is None:
                 allowed = resolve(gh, repo, number, clarify.rules_of(gate), cfg, spec.requested_by)
                 posted = gh.post_issue_comment(repo, number, render_question(gate, allowed))
