@@ -163,7 +163,10 @@ def deliver(s: Session, gh: ReviewGitHub, cfg: review_config.ReviewConfig) -> No
             # A post GitHub accepted before the process stopped has no `external_ref`: find it by its marker rather than
             # post a second question, which would put a reply made in between before the stored ref and lose it.
             marker = gate_marker(gate)
-            posted = next((c.id for c in gh.issue_comments(repo, number) if c.body.lstrip().startswith(marker)), None)
+            legacy = f"<!-- strata-gate:{gate.id} -->"  # the marker before it carried the digest
+            posted = next(
+                (c.id for c in gh.issue_comments(repo, number) if c.body.lstrip().startswith((marker, legacy))), None
+            )
             if posted is None:
                 allowed = resolve(gh, repo, number, clarify.rules_of(gate), cfg, spec.requested_by)
                 posted = gh.post_issue_comment(repo, number, render_question(gate, allowed))

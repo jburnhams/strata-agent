@@ -21,6 +21,7 @@ import hashlib
 import json
 import re
 import secrets
+from pathlib import Path
 from typing import Literal, cast
 
 from pydantic import Field, TypeAdapter, field_validator, model_validator
@@ -29,7 +30,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, engine, gates
-from strataagent.models import AgentRun, Artifact, ClarifyGate, PipelineRun
+from strataagent.models import AgentRun, ClarifyGate, PipelineRun
 from strataagent.models import ClarifyReply as ClarifyReplyRow
 from strataagent.principals import DEFAULT_RULES, PrincipalRule
 
@@ -151,22 +152,23 @@ ARTIFACT_PATH = re.compile(r"^artifact://([0-9a-f]{64})$")
 INPUTS_CHANGED = "approval_inputs_changed"
 
 
-def inputs_digest(s: Session, action: ClarifyAction) -> str | None:
+def inputs_digest(s: Session, action: ClarifyAction, root: Path | None = None) -> str | None:
     """What the action's staged files are right now, as one hash (`formats.md` §5a: approval is bound to the action
     and the bytes of the staged files). A run's files are content-addressed artifacts, so a staged path written
-    `artifact://<sha256>` is hashed from the stored bytes (not trusted from its name): a blob that is gone or no
-    longer matches its name counts as changed. A path that is not an artifact ref names no stored bytes and
-    contributes only its name. None when nothing staged is an artifact, so such an action's digest is unchanged."""
+    `artifact://<sha256>` is hashed from the stored bytes (not trusted from its name), read under `root` as the run
+    reads them. A blob that is gone cannot be approved: it raises, so a missing file is never a digest value that a
+    later yes could match. A path that is not an artifact ref names no stored bytes and is not hashed. None when
+    nothing staged is an artifact, so such an action's digest is unchanged."""
     parts: list[tuple[str, str]] = []
     for path in sorted(action.staged_paths):
         found = ARTIFACT_PATH.match(path)
         if found is None:
             continue
         try:
-            _, data = artifacts.read_bytes(s, found.group(1))
-            parts.append((path, hashlib.sha256(data).hexdigest()))
-        except KeyError:
-            parts.append((path, "missing"))
+            _, data = artifacts.read_bytes(s, found.group(1), root=root)
+        except KeyError as e:
+            raise ValueError(f"The staged file {path} does not exist, so there is nothing to approve.") from e
+        parts.append((path, hashlib.sha256(data).hexdigest()))
     if not parts:
         return None
     return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()
@@ -250,6 +252,7 @@ def open_gate(
     option_labels: list[str],
     *,
     action: ClarifyAction | None = None,
+    artifact_root: Path | None = None,
 ) -> ClarifyGate:
     """Open the run's one gate: a clarify question, or (with `action`) an approval of that action. Flushes; the engine
     commits it together with the run's `waiting_human`."""
@@ -268,11 +271,7 @@ def open_gate(
         options = [ClarifyOption(id=APPROVE, label="Approve"), ClarifyOption(id=DECLINE, label="Decline")]
     else:
         options = [ClarifyOption(id=f"o{i}", label=label) for i, label in enumerate(option_labels, 1)]
-    inputs = inputs_digest(s, action) if action is not None else None
-    if action is not None and inputs is not None:
-        gone = [p for p in action.staged_paths if (m := ARTIFACT_PATH.match(p)) and s.get(Artifact, m.group(1)) is None]
-        if gone:
-            raise ValueError(f"The staged file {gone[0]} does not exist, so there is nothing to approve.")
+    inputs = inputs_digest(s, action, artifact_root) if action is not None else None
     now = dt.datetime.now(dt.UTC)
     gate = ClarifyGate(
         run_id=run_id,
@@ -281,6 +280,7 @@ def open_gate(
         options_json=json.dumps([o.model_dump() for o in options]),
         bound_digest=digest(question, context, options, action, inputs),
         inputs_digest=inputs,
+        artifact_root=str(artifact_root) if artifact_root is not None else None,
         expires=now + dt.timedelta(days=EXPIRY_DAYS),
         created=now,
         kind="approve_action" if action is not None else "clarify",
@@ -382,7 +382,7 @@ def reply(
     if gate is None:
         raise KeyError(f"There is no question {gate_id}.")
     answer = _answer_text(gate, body)  # refuses an option the question does not have, before the claim
-    _refuse_if_inputs_changed(s, gate, body, source)
+    _refuse_if_inputs_changed(s, gate, body)
     now = dt.datetime.now(dt.UTC)
     # The conditional update is the claim; the run resumes in the same transaction, so a crash leaves both or neither.
     claimed = s.scalars(
@@ -446,26 +446,44 @@ def reply(
     return record(s, s.get_one(ClarifyGate, gate_id, populate_existing=True))
 
 
-def _refuse_if_inputs_changed(
-    s: Session, gate: ClarifyGate, body: ClarifyReply, source: ClarifyReplyRow | None
-) -> None:
+def _refuse_if_inputs_changed(s: Session, gate: ClarifyGate, body: ClarifyReply) -> None:
     """A yes that would start the action is refused when the staged files are not what the person saw. The question is
     asked again: it is re-bound to the files as they are now (so the old reply cannot be replayed) and, on a channel,
-    posted again. The refused reply is spent (`acted_on`), so polling does not apply it a second time."""
+    posted again. Every principal reply so far is spent (`acted_on`), so polling does not apply one to the new question."""
     action = _action(gate)
     if action is None or gate.state != "open" or body.option_id != APPROVE or (body.text or "").strip():
         return
     if gate.bound_digest != body.bound_digest:
         return  # a stale reply is refused by the claim below, with its own sentence
-    now_inputs = inputs_digest(s, action)
+    root = Path(gate.artifact_root) if gate.artifact_root else None
+    try:
+        now_inputs = inputs_digest(s, action, root)
+    except ValueError as e:  # a file is gone: not asked again, since there is nothing to show; the yes is refused
+        raise ValueError(f"{INPUTS_CHANGED}: {e}") from e
     if now_inputs == gate.inputs_digest:
         return
-    gate.inputs_digest = now_inputs
-    gate.bound_digest = digest(gate.question, gate.context, _options(gate), action, now_inputs)
-    if gate.channel_json is not None:
-        gate.external_ref = None  # `channels.deliver` posts it again under the new digest
-    if source is not None:
-        source.acted_on = True
+    rebound = digest(gate.question, gate.context, _options(gate), action, now_inputs)
+    # Conditional like the claim in `reply`, so a reply that just resolved the gate is not overwritten.
+    changed = s.scalars(
+        update(ClarifyGate)
+        .where(ClarifyGate.id == gate.id, ClarifyGate.state == "open", ClarifyGate.bound_digest == gate.bound_digest)
+        .values(
+            inputs_digest=now_inputs,
+            bound_digest=rebound,
+            **({"external_ref": None} if gate.channel_json is not None else {}),  # `channels.deliver` asks again
+        )
+        .returning(ClarifyGate.id)
+        .execution_options(synchronize_session=False)
+    ).first()
+    if changed is None:
+        s.rollback()
+        raise ValueError("This question is no longer open for that answer.")
+    # Every principal reply recorded so far answered the old question: none may be applied to the new one.
+    s.execute(
+        update(ClarifyReplyRow)
+        .where(ClarifyReplyRow.gate_id == gate.id, ClarifyReplyRow.sender == "principal")
+        .values(acted_on=True)
+    )
     s.commit()
     raise ValueError(f"{INPUTS_CHANGED}: the staged files changed since this was asked, so it is asked again.")
 

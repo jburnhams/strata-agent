@@ -280,6 +280,8 @@ class ClarifyGate(Base):
     action_json: Mapped[str | None] = mapped_column(Text, default=None)
     # What the staged files hashed to when the question was asked (`clarify.inputs_digest`); a yes is refused if they differ.
     inputs_digest: Mapped[str | None] = mapped_column(String(64), default=None)
+    # Where the staged files are read when it is answered, if not the default artifact directory (a test or embedding).
+    artifact_root: Mapped[str | None] = mapped_column(String(512), default=None)
     execute_run_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("runs.id", ondelete="SET NULL"), default=None
     )

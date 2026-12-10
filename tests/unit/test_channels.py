@@ -652,7 +652,7 @@ def test_a_failing_channel_sync_does_not_stop_the_worker(db_session: Session, mo
 def test_an_approval_over_changed_files_is_asked_again_on_the_thread(
     db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
 ):
-    ref = staged_file(db_session)
+    ref = staged_file(db_session, tmp_path)
     fake = ScriptedLlm(
         [call("AskUser", "a1", kind="approve", question="Push?", action={**ACTION, "staged_paths": [ref]})]
     )
@@ -667,14 +667,24 @@ def test_an_approval_over_changed_files_is_asked_again_on_the_thread(
         artifact_root=tmp_path,
     )
     sync(db_session, github)
-    artifacts.artifact_path(db_session, ref.removeprefix("artifact://")).write_bytes(b"tampered")
-    say(http_server, comment(101, "octo", "approve"))
+    artifacts.artifact_path(db_session, ref.removeprefix("artifact://"), root=tmp_path).write_bytes(b"tampered")
+    say(http_server, comment(101, "octo", "approve"), comment(102, "octo", "approve"))  # a double post, one batch
     sync(db_session, github)
     [gate] = clarify.list_for_run(db_session, run.id)
     assert (gate.state, gate.execute_run_id) == ("open", None)  # the yes was not applied
-    assert gate.replies[0].acted_on is True  # and is spent, so polling does not apply it again
+    assert [r.acted_on for r in gate.replies] == [True, True]  # both spent: neither answers the new question
     sync(db_session, github)
     assert len([r for r in http_server.requests if r.method == "POST"]) == 2  # asked again, under a new marker
-    say(http_server, comment(101, "octo", "approve"), comment(103, "octo", "approve"))
+    say(http_server, comment(101, "octo", "approve"), comment(102, "octo", "approve"), comment(103, "octo", "approve"))
     sync(db_session, github)
     assert clarify.list_for_run(db_session, run.id)[0].execute_run_id is not None
+
+
+def test_a_question_posted_under_the_old_marker_is_still_found(
+    db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
+):
+    run = clarify_run(db_session, tmp_path)
+    gate = gate_of(db_session, run)
+    say(http_server, comment(77, "strata-bot", f"<!-- strata-gate:{gate.id} -->\n**Which colour?**"))
+    channels.deliver(db_session, github, CFG)
+    assert gate_of(db_session, run).external_ref == "77"

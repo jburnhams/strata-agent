@@ -189,8 +189,9 @@ def test_a_pipeline_stage_cannot_ask_for_approval_yet(db_session: Session, tmp_p
     assert "pipeline stage cannot ask for approval" in result.payload["text"]
 
 
-def staged_file(db_session: Session, data: bytes = b"the plan") -> str:
-    ref = artifacts.store_bytes(db_session, data, kind="file", media_type="text/plain")
+def staged_file(db_session: Session, root: Path, data: bytes = b"the plan") -> str:
+    """Stored under the run's own artifact root (not the default), as the engine reads files."""
+    ref = artifacts.store_bytes(db_session, data, kind="file", media_type="text/plain", root=root)
     return f"artifact://{ref.sha256}"
 
 
@@ -202,7 +203,7 @@ def ask_with(db_session: Session, tmp_path: Path, *paths: str) -> AgentRun:
 
 
 def test_an_approval_is_bound_to_the_bytes_of_its_staged_files(db_session: Session, tmp_path: Path):
-    ref = staged_file(db_session)
+    ref = staged_file(db_session, tmp_path)
     run = ask_with(db_session, tmp_path, ref)
     [gate] = clarify.list_for_run(db_session, run.id)
     row = db_session.scalars(select(ClarifyGate)).one()
@@ -213,11 +214,11 @@ def test_an_approval_is_bound_to_the_bytes_of_its_staged_files(db_session: Sessi
 
 
 def test_a_yes_over_files_that_changed_is_refused_and_the_question_asked_again(db_session: Session, tmp_path: Path):
-    ref = staged_file(db_session)
+    ref = staged_file(db_session, tmp_path)
     run = ask_with(db_session, tmp_path, ref)
     [gate] = clarify.list_for_run(db_session, run.id)
     old_digest = gate.bound_digest
-    artifacts.artifact_path(db_session, ref.removeprefix("artifact://")).write_bytes(b"tampered")
+    artifacts.artifact_path(db_session, ref.removeprefix("artifact://"), root=tmp_path).write_bytes(b"tampered")
     with pytest.raises(ValueError, match="approval_inputs_changed"):
         approve(db_session, gate.id)
     [again] = clarify.list_for_run(db_session, run.id)
@@ -239,3 +240,24 @@ def test_a_missing_staged_file_cannot_be_approved(db_session: Session):
     )
     with pytest.raises(ValueError, match="does not exist"):
         clarify.open_gate(db_session, run.id, "Push?", "", [], action=action)
+
+
+def test_a_blob_that_is_gone_is_never_approvable(db_session: Session, tmp_path: Path):
+    ref = staged_file(db_session, tmp_path)
+    sha = ref.removeprefix("artifact://")
+    artifacts.artifact_path(db_session, sha, root=tmp_path).unlink()  # the row stays, the file goes
+    run = engine.create_run(db_session, engine.RunSpec(initial_user_message="go", ask_user=True))
+    action = clarify.ClarifyAction(operation="push", target="main", steps="push", staged_paths=[ref])
+    with pytest.raises(ValueError, match="does not exist"):
+        clarify.open_gate(db_session, run.id, "Push?", "", [], action=action, artifact_root=tmp_path)
+
+
+def test_a_file_deleted_between_the_question_and_the_yes_stays_refused(db_session: Session, tmp_path: Path):
+    ref = staged_file(db_session, tmp_path)
+    run = ask_with(db_session, tmp_path, ref)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    artifacts.artifact_path(db_session, ref.removeprefix("artifact://"), root=tmp_path).unlink()
+    for _ in range(2):  # not re-bound to "gone", so a second yes does not slip through
+        with pytest.raises(ValueError, match=r"approval_inputs_changed: The staged file .* does not exist"):
+            approve(db_session, gate.id)
+    assert clarify.list_for_run(db_session, run.id)[0].bound_digest == gate.bound_digest
