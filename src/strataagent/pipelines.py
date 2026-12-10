@@ -120,6 +120,15 @@ def _checkpoint_attempt(pr: PipelineRun, state: dict[str, Any], run: AgentRun) -
     pr.updated = datetime.datetime.now(datetime.UTC)
 
 
+def replace_attempt(s: Session, pr: PipelineRun, previous: AgentRun, replacement: AgentRun) -> None:
+    """Make `replacement` the stage's active attempt in place of `previous` (an approved action takes over from the
+    run that asked for it). `previous` is then superseded, so the worker does not finalise it as the stage's result and
+    the stage's outcome is the replacement's. The caller commits."""
+    state: dict[str, Any] = json.loads(pr.state_json)
+    _attempts(state, previous.id)
+    _checkpoint_attempt(pr, state, replacement)
+
+
 def _interrupted_task(run: AgentRun) -> PendingMcpTask | None:
     interrupted = json.loads(run.state_json).get("interrupted_mcp_turn", {}).get("task")
     return PendingMcpTask.model_validate(interrupted) if interrupted else None

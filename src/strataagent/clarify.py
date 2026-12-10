@@ -29,7 +29,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import artifacts, engine, gates
+from strataagent import artifacts, engine, gates, pipelines
 from strataagent.models import AgentRun, ClarifyGate, PipelineRun
 from strataagent.models import ClarifyReply as ClarifyReplyRow
 from strataagent.principals import DEFAULT_RULES, PrincipalRule
@@ -262,10 +262,6 @@ def open_gate(
     run_spec = engine.RunSpec.model_validate_json(run.spec_json) if run is not None else None
     channel = run_spec.channel if run_spec is not None else None
     rules = run_spec.answerable_by if run_spec is not None else list(DEFAULT_RULES)
-    if action is not None and run is not None and run.pipeline_run_id is not None:
-        raise ValueError(
-            "A pipeline stage cannot ask for approval yet; ask a clarify question or finish with a report."
-        )
     if action is not None:
         # The options of an approval are fixed, so a person never has to guess what a "yes" covers.
         options = [ClarifyOption(id=APPROVE, label="Approve"), ClarifyOption(id=DECLINE, label="Decline")]
@@ -493,8 +489,9 @@ def _start_execute_run(s: Session, asking: AgentRun, gate: ClarifyGate, action: 
 
     It is a child of the asking run, so what it spends counts against the same tree budget. It cannot ask for another
     approval (`ask_user` off, `keel_tools` on so it keeps the built-ins it needs to act and finish): an approved action that wants a second yes is a new plan, and the asking run is the one
-    that decides that. It is not a pipeline stage: a stage that asks for approval is refused when it asks (see
-    `open_gate`), because the pipeline would wait on a run it does not know about."""
+    that decides that. When the asking run is a pipeline stage, the execute run takes its place as the stage's attempt
+    (same stage name, `pipelines.replace_attempt`), so the stage's outcome is what the approved action did and the
+    pipeline does not wait on a run it no longer follows."""
     spec = engine.RunSpec.model_validate_json(asking.spec_json)
     nonce = secrets.token_hex(8)  # on both tags, so text inside the action cannot close the block early
     staged = "".join(f"\n  <path>{p}</path>" for p in action.staged_paths)
@@ -505,9 +502,15 @@ def _start_execute_run(s: Session, asking: AgentRun, gate: ClarifyGate, action: 
         f'<approved_action nonce="{nonce}">\n  <operation>{action.operation}</operation>\n'
         f'  <target>{action.target}</target>\n  <steps>{action.steps}</steps>{staged}\n</approved_action nonce="{nonce}">'
     )
-    return engine.create_run(
+    execute = engine.create_run(
         s,
         spec.model_copy(update={"initial_user_message": message, "ask_user": False, "keel_tools": True}),
         parent_run_id=asking.id,
+        pipeline_run_id=asking.pipeline_run_id,
+        stage_name=asking.stage_name,
         commit=False,
     )
+    pipeline = s.get(PipelineRun, asking.pipeline_run_id) if asking.pipeline_run_id is not None else None
+    if pipeline is not None:
+        pipelines.replace_attempt(s, pipeline, asking, execute)
+    return execute

@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-10
 
+**A pipeline stage can ask for approval (branch `claude/project-thread-pg4c8c`)**
+agent-design `formats.md` §5a lets any run ask for an approved action; `open_gate` refused it for a pipeline stage because the pipeline would wait on a run it did not follow. Now a yes starts the execute run as the stage's own attempt.
+- `src/strataagent/pipelines.py`: `replace_attempt(s, pr, previous, replacement)` makes the replacement the stage's active attempt (it backfills the attempts list, then checkpoints), so the asking run counts as superseded and `worker._superseded` does not finalise it.
+- `src/strataagent/clarify.py`: the refusal in `open_gate` is **removed**; `_start_execute_run` gives the execute run the asking run's `pipeline_run_id` and `stage_name` and calls `replace_attempt`. The next `advance_pipeline` drives it and records its outcome as the stage's.
+- `tests/unit/test_approve_action.py`: the refusal test is replaced by one for the hand-over and one that advances a real pipeline through an approval to `done`.
+- Not changed: a pipeline is code, not a stored row, so whatever starts it must call `advance_pipeline` again after the answer (as it must after a clarify answer today); the worker has no generic way to do that.
+
 **Approvals are bound to the bytes of their staged files (branch `claude/project-thread-pg4c8c`)**
 agent-design `formats.md` §5a: an approval is bound to the action and the bytes of the staged files, and lapses with `approval_inputs_changed` if they change. A run's files here are content-addressed artifacts, not a workspace of paths, so the files that can be hashed are staged paths written `artifact://<sha256>`; that is a design adaptation, and a staged path that is anything else still has no bytes to hash (asked of Jonathan in the PR).
 - `src/strataagent/clarify.py`: `inputs_digest` hashes the stored bytes of each `artifact://` staged path (a missing or altered blob counts as changed) and the digest the reply is bound to now covers it; asking over an artifact that does not exist is refused; a bare yes over files that changed is refused with `approval_inputs_changed`, the question is re-bound to the files as they are (a conditional update, like the claim in `reply`), and every principal reply so far is spent, so none is replayed against the new question. A blob that is gone is refused, at ask time and later, never bound as a digest a second yes could match. Files are read under the run's artifact root (kept on the gate as `artifact_root`), not only the default one.

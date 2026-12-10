@@ -158,8 +158,9 @@ def test_an_unknown_kind_is_an_error(db_session: Session, tmp_path: Path):
     assert "kind must be" in result.payload["text"]
 
 
-def test_a_pipeline_stage_cannot_ask_for_approval_yet(db_session: Session, tmp_path: Path):
+def test_an_approved_stage_hands_the_stage_to_the_execute_run(db_session: Session, tmp_path: Path):
     import datetime as dt
+    import json
 
     now = dt.datetime.now(dt.UTC)
     pipeline = PipelineRun(
@@ -174,19 +175,26 @@ def test_a_pipeline_stage_cannot_ask_for_approval_yet(db_session: Session, tmp_p
     )
     db_session.add(pipeline)
     db_session.flush()
-    fake = ScriptedLlm(
-        [
-            call("AskUser", "a1", kind="approve", question="Ok?", action=ACTION),
-            call("Complete", "c1", status="done", summary="n"),
-        ]
-    )
+    fake = ScriptedLlm([call("AskUser", "a1", kind="approve", question="Ok?", action=ACTION)])
     run = engine.create_run(
-        db_session, engine.RunSpec(initial_user_message="go", ask_user=True), pipeline_run_id=pipeline.id
+        db_session,
+        engine.RunSpec(initial_user_message="go", ask_user=True),
+        pipeline_run_id=pipeline.id,
+        stage_name="act",
     )
     out = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools(), artifact_root=tmp_path)
-    assert out.status == "done"
-    result = next(e for e in engine.list_events(db_session, run.id) if e.kind == "tool_result")
-    assert "pipeline stage cannot ask for approval" in result.payload["text"]
+    assert out.status == "waiting_human"
+    gate = db_session.scalars(select(ClarifyGate)).one()
+    done = approve(db_session, gate.id)
+    execute = db_session.get_one(AgentRun, done.execute_run_id)
+    assert (execute.pipeline_run_id, execute.stage_name) == (pipeline.id, "act")
+    db_session.refresh(pipeline)
+    state = json.loads(pipeline.state_json)
+    assert state["active_run_id"] == execute.id
+    assert state["attempts"] == [run.id, execute.id]
+    assert pipeline.status == "running"
+    assert worker._superseded(db_session, db_session.get_one(AgentRun, run.id))
+    assert not worker._superseded(db_session, execute)
 
 
 def staged_file(db_session: Session, root: Path, data: bytes = b"the plan") -> str:
@@ -261,3 +269,34 @@ def test_a_file_deleted_between_the_question_and_the_yes_stays_refused(db_sessio
         with pytest.raises(ValueError, match=r"approval_inputs_changed: The staged file .* does not exist"):
             approve(db_session, gate.id)
     assert clarify.list_for_run(db_session, run.id)[0].bound_digest == gate.bound_digest
+
+
+def test_a_pipeline_goes_on_from_the_action_a_stage_had_approved(db_session: Session, tmp_path: Path):
+    """The asking run parks the pipeline; a yes starts the execute run as the stage's attempt, and the next advance
+    drives it and takes its outcome as the stage's, not the asking run's."""
+    from strataagent import pipelines
+
+    stage_tools = lambda _d: tools()  # noqa: E731
+    pipe = pipelines.Pipeline(
+        name="p",
+        stages=[
+            pipelines.AgentStage(
+                name="act",
+                build_spec=lambda _d: engine.RunSpec(initial_user_message="go", ask_user=True),
+                build_tools=stage_tools,
+            )
+        ],
+    )
+    fake = ScriptedLlm(
+        [
+            call("AskUser", "a1", kind="approve", question="Push?", action=ACTION),
+            call("Complete", "c1", status="done", summary="pushed"),
+        ]
+    )
+    pr = pipelines.start_pipeline(db_session, pipe, {}, llm_client=fake, artifact_root=tmp_path)
+    assert pr.status == "waiting"
+    gate = db_session.scalars(select(ClarifyGate)).one()
+    approve(db_session, gate.id)
+    done = pipelines.advance_pipeline(db_session, pr.id, pipe, llm_client=fake, artifact_root=tmp_path)
+    assert done.status == "done"
+    assert "pushed" in (done.output_json or "")
