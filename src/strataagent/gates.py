@@ -88,6 +88,7 @@ def open_review(s: Session, pipeline: PipelineRun, run_id: int, candidate: Vecto
             candidate_id=candidate.id,
             bound_digest=candidate.svg_sha256,
             expires=now + dt.timedelta(days=7),
+            opened=now,
         )
     )
     pipeline.state_json = json.dumps({"candidate_id": candidate.id, "svg_sha256": candidate.svg_sha256})
@@ -151,7 +152,7 @@ def cancel(s: Session, gate_id: int) -> GateRecord:
     now = dt.datetime.now(dt.UTC)
     pipeline_id = s.scalars(
         update(Gate)
-        .where(Gate.id == gate_id, Gate.state == "open")
+        .where(Gate.id == gate_id, Gate.state == "open", Gate.expires > now)
         .values(state="cancelled", resolved=now, replied_by="owner")
         .returning(Gate.pipeline_run_id)
         .execution_options(synchronize_session=False)
@@ -161,6 +162,8 @@ def cancel(s: Session, gate_id: int) -> GateRecord:
         raise KeyError(f"There is no gate {gate_id}.")
     if pipeline_id is None:
         s.rollback()
+        gate = s.get_one(Gate, gate_id, populate_existing=True)
+        expire(s, gate.item_id)  # past its time and not yet swept: it expired, it was not cancelled
         gate = s.get_one(Gate, gate_id, populate_existing=True)
         if gate.state == "cancelled":
             return _record(gate)

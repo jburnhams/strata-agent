@@ -447,7 +447,46 @@ export const handlers = [
     gate.decision = body.option_id as 'approve' | 'reject'
     gate.replied_by = 'owner'
     gate.resolved = new Date().toISOString()
-    return HttpResponse.json(gate)
+    const replyId = `${gate.gate_ref}-reply`
+    const view: components['schemas']['GateView'] = {
+      id: gate.gate_ref,
+      kind: 'edge_approval',
+      run_id: gate.run_id,
+      state: 'resolved',
+      question: {
+        text: 'Approve this vectorisation?',
+        context: `Candidate ${gate.candidate_id}.`,
+        options: [
+          { id: 'approve', label: 'Approve', implication: null },
+          { id: 'reject', label: 'Reject', implication: null },
+        ],
+        action: null,
+      },
+      bound_digest: `sha256:${gate.bound_digest}`,
+      principal_set: ['principal'],
+      answerable_by_note: 'May be answered by the people allowed to direct this bot.',
+      channels: [],
+      replies: [
+        {
+          id: replyId,
+          at: gate.resolved,
+          channel: 'ui',
+          author: { type: 'user', id: 'owner' },
+          from: 'principal',
+          text: '',
+          option_id: gate.decision,
+          match: 'exact',
+          acted_on: true,
+        },
+      ],
+      resolution: { reply_id: replyId, outcome: gate.decision === 'approve' ? 'continue' : 'decline', run_id: null },
+      expires_at: gate.expires,
+      created_at: gate.expires,
+      pipeline_run_id: gate.pipeline_run_id,
+      stage: null,
+      edge_id: 'review',
+    }
+    return HttpResponse.json(view)
   }),
   http.post(at(paths.vectorAgent), async ({ params, request }) => {
     const id = Number(params.id)

@@ -15,17 +15,18 @@ that person. `ReplyRequest` has no digest, so a reply answers the question as it
 it must name the digest it approves (`bound_digest`, an extension to the request), because the gate may have been
 re-asked over changed files since the person looked, and a bare click would then approve what they never saw."""
 
+import base64
 import datetime as dt
 import re
 from typing import Literal, cast
 
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel, Page
 
 from strataagent import clarify, gates
-from strataagent.models import ClarifyGate, Gate, PipelineRun, VectorItem
+from strataagent.models import ClarifyGate, Gate, VectorItem
 from strataagent.principals import DEFAULT_RULES, PrincipalRule, describe
 
 GateKind = Literal["clarify", "approve_action", "edge_approval", "spinoff_approval"]
@@ -167,11 +168,12 @@ def _clarify(s: Session, gate: ClarifyGate) -> GateView:
         # The reply that answered is the one acted on; a run-page answer has its own `ui` row.
         acted = [r for r in rec.replies if r.acted_on and r.sender == "principal"]
         if rec.kind == "approve_action":
+            # From what was said, not from the execute run, which can be deleted later: a bare yes executes.
             outcome: Outcome = (
-                "execute"
-                if rec.execute_run_id is not None
-                else "decline"
+                "decline"
                 if rec.option_id == clarify.DECLINE
+                else "execute"
+                if rec.option_id == clarify.APPROVE and not rec.answer
                 else "amend"
             )
         else:
@@ -207,12 +209,27 @@ def _clarify(s: Session, gate: ClarifyGate) -> GateView:
 
 def _edge(s: Session, gate: Gate) -> GateView:
     rec = gates.record_of(gate)
-    pipeline = s.get_one(PipelineRun, gate.pipeline_run_id)
     item = s.get(VectorItem, gate.item_id)
     resolution = None
-    if rec.state == "resolved" and rec.decision is not None:
+    replies: list[GateReplyView] = []
+    if rec.state == "resolved" and rec.decision is not None and rec.resolved is not None:
+        # The one decision, as the reply it was: the edge keeps who and when on the gate row itself.
+        reply_id = f"{edge_id(gate.id)}-reply"
+        replies.append(
+            GateReplyView(
+                id=reply_id,
+                at=rec.resolved,
+                channel="ui",
+                author=PrincipalRef(type="user", id=rec.replied_by or "owner"),
+                sender="principal",
+                text="",
+                option_id=rec.decision,
+                match="exact",
+                acted_on=True,
+            )
+        )
         resolution = GateResolution(
-            reply_id=edge_id(gate.id), outcome="continue" if rec.decision == "approve" else "decline", run_id=None
+            reply_id=reply_id, outcome="continue" if rec.decision == "approve" else "decline", run_id=None
         )
     return GateView(
         id=edge_id(gate.id),
@@ -229,20 +246,21 @@ def _edge(s: Session, gate: Gate) -> GateView:
         principal_set=list(DEFAULT_RULES),
         answerable_by_note=_note(list(DEFAULT_RULES)),
         channels=[],
-        replies=[],
+        replies=replies,
         resolution=resolution,
         expires_at=rec.expires,
-        created_at=pipeline.created if pipeline.created.tzinfo else pipeline.created.replace(tzinfo=dt.UTC),
+        created_at=_utc(gate.opened),
         pipeline_run_id=rec.pipeline_run_id,
         stage=None,
         edge_id="review",
     )
 
 
-def get(s: Session, gate_id: str) -> GateView:
+def get(s: Session, gate_id: str, *, expiring: bool = True) -> GateView:
     kind, n = parse_id(gate_id)
-    clarify.expire(s)
-    gates.expire(s)
+    if expiring:
+        clarify.expire(s)
+        gates.expire(s)
     if kind == "c":
         row = s.get(ClarifyGate, n)
         if row is None:
@@ -254,11 +272,18 @@ def get(s: Session, gate_id: str) -> GateView:
     return _edge(s, edge)
 
 
-def _after(cursor: str | None, s: Session) -> tuple[dt.datetime, str] | None:
-    if cursor is None:
-        return None
-    last = get(s, cursor)
-    return last.created_at, last.id
+def _cursor(created: dt.datetime, gate_id: str) -> str:
+    """Opaque: where the page ended, by time and id, so it holds after that gate is deleted."""
+    return base64.urlsafe_b64encode(f"{_utc(created).isoformat()}|{gate_id}".encode()).decode()
+
+
+def _from_cursor(cursor: str) -> tuple[dt.datetime, Literal["c", "e"], int]:
+    try:
+        stamp, _, gate_id = base64.urlsafe_b64decode(cursor.encode()).decode().partition("|")
+        kind, n = parse_id(gate_id)
+        return dt.datetime.fromisoformat(stamp), kind, n
+    except (ValueError, KeyError) as e:
+        raise ValueError("That is not a cursor this list gave.") from e
 
 
 def list_gates(
@@ -269,35 +294,45 @@ def list_gates(
     limit: int = 50,
     cursor: str | None = None,
 ) -> Page[GateView]:
-    """Newest first across both tables; `next` is the id of the last gate returned (the cursor to pass back)."""
+    """Newest first across both tables, ordered by when each was asked and then by id. The page is chosen from
+    `(time, id)` keys alone and only its own gates are loaded in full; `next` is a cursor for the key it ended on."""
     if answerable_by not in (None, "me"):
         raise ValueError("answerable_by can only be 'me'.")
     if state is not None and state not in ("open", "resolved", "expired", "superseded", "cancelled"):
         raise ValueError(f"'{state}' is not a gate state.")
+    if answerable_by == "me" and state not in (None, "open"):
+        return Page(items=[], next=None, total=None)
     clarify.expire(s)
     gates.expire(s)
     now = dt.datetime.now(dt.UTC)
     want = "open" if answerable_by == "me" else state
-    if answerable_by == "me" and state not in (None, "open"):
-        return Page(items=[], next=None, total=None)
-    start = _after(cursor, s)
-    q1 = select(ClarifyGate)
-    q2 = select(Gate)
+    q1 = select(ClarifyGate.created, ClarifyGate.id)
+    q2 = select(Gate.opened, Gate.id)
     if want is not None:
         q1, q2 = q1.where(ClarifyGate.state == want), q2.where(Gate.state == want)
     if answerable_by == "me":
         q1, q2 = q1.where(ClarifyGate.expires > now), q2.where(Gate.expires > now)
-    if start is not None:
-        q1 = q1.where(ClarifyGate.created <= start[0])
-    # Newest first; the edge gate has no creation time of its own, so its pipeline's stands in for it, and a cursor
-    # on the tie of two timestamps is settled by the id string.
-    rows = [_clarify(s, g) for g in s.scalars(q1.order_by(ClarifyGate.created.desc(), ClarifyGate.id.desc()))]
-    rows += [_edge(s, g) for g in s.scalars(q2.order_by(Gate.id.desc()))]
-    rows.sort(key=lambda g: (_utc(g.created_at), g.id), reverse=True)
-    if start is not None:
-        rows = [g for g in rows if (_utc(g.created_at), g.id) < (_utc(start[0]), start[1])]
-    page = rows[:limit]
-    return Page(items=page, next=page[-1].id if len(rows) > limit and page else None, total=None)
+    if cursor is not None:
+        at, kind, n = _from_cursor(cursor)
+        # Ids compare as strings, so at the same instant every clarify gate (`gate_c...`) sorts before an edge one.
+        q1 = q1.where(
+            ClarifyGate.created <= at
+            if kind == "e"
+            else or_(ClarifyGate.created < at, and_(ClarifyGate.created == at, ClarifyGate.id < n))
+        )
+        q2 = q2.where(or_(Gate.opened < at, and_(Gate.opened == at, Gate.id < n)) if kind == "e" else Gate.opened < at)
+    keys = [
+        (_utc(c), clarify_id(i))
+        for c, i in s.execute(q1.order_by(ClarifyGate.created.desc(), ClarifyGate.id.desc()).limit(limit + 1))
+    ]
+    keys += [
+        (_utc(c), edge_id(i)) for c, i in s.execute(q2.order_by(Gate.opened.desc(), Gate.id.desc()).limit(limit + 1))
+    ]
+    keys.sort(reverse=True)
+    page = keys[:limit]
+    items = [get(s, gate_id, expiring=False) for _, gate_id in page]
+    more = len(keys) > limit
+    return Page(items=items, next=_cursor(*page[-1]) if more and page else None, total=None)
 
 
 def _utc(value: dt.datetime) -> dt.datetime:
@@ -326,7 +361,7 @@ def reply(s: Session, gate_id: str, body: ReplyRequest) -> GateView:
             clarify.ClarifyReply(bound_digest=digest, option_id=body.option_id, text=body.text),
             ref=body.channel_message_ref,
         )
-        return get(s, gate_id)
+        return get(s, gate_id, expiring=False)
     edge = s.get(Gate, n)
     if edge is None:
         raise KeyError(f"There is no gate {gate_id}.")
@@ -336,7 +371,7 @@ def reply(s: Session, gate_id: str, body: ReplyRequest) -> GateView:
     if digest is None:
         raise ValueError("An approval reply names the digest it approves (`bound_digest`).")
     gates.reply(s, n, gates.GateReply(decision=body.option_id, bound_digest=digest))  # pyright: ignore[reportArgumentType]
-    return get(s, gate_id)
+    return get(s, gate_id, expiring=False)
 
 
 def cancel(s: Session, gate_id: str) -> GateView:
@@ -345,4 +380,4 @@ def cancel(s: Session, gate_id: str) -> GateView:
         clarify.cancel(s, n)
     else:
         gates.cancel(s, n)
-    return get(s, gate_id)
+    return get(s, gate_id, expiring=False)

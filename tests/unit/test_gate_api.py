@@ -83,7 +83,7 @@ def test_a_clarify_gate_is_answered_through_the_one_reply_path(db_session: Sessi
     assert done.resolution.outcome == "resume"
     [reply] = done.replies
     assert (reply.sender, reply.author.id, reply.channel, reply.acted_on) == ("principal", "owner", "ui", True)
-    assert db_session.scalars(select(ClarifyReply.ref)).one() == "msg-9"
+    assert db_session.scalars(select(ClarifyReply.in_reply_to)).one() == "msg-9"
     assert db_session.get_one(AgentRun, run.id).status != "waiting_human"
 
 
@@ -209,3 +209,136 @@ def test_the_routes_answer_over_http_with_the_schemas_field_names(client: TestCl
     answered = client.post(f"/api/gates/{gate['id']}/replies", json={"option_id": "o1"}).json()
     assert answered["replies"][0]["from"] == "principal"
     assert client.post(f"/api/gates/{gate['id']}:cancel").status_code == 400
+
+
+def test_a_cursor_holds_after_the_gate_it_names_is_deleted(db_session: Session, tmp_path: Path):
+    for _ in range(3):
+        parked(db_session, tmp_path)
+    first = gate_api.list_gates(db_session, limit=1)
+    assert first.next is not None
+    gone = db_session.get_one(ClarifyGate, gate_api.parse_id(first.items[0].id)[1])
+    db_session.get_one(AgentRun, gone.run_id).status = "failed"
+    db_session.delete(gone)
+    db_session.commit()
+    rest = gate_api.list_gates(db_session, cursor=first.next)
+    assert len(rest.items) == 2
+    assert gone.id not in {gate_api.parse_id(g.id)[1] for g in rest.items}
+    with pytest.raises(ValueError, match="not a cursor"):
+        gate_api.list_gates(db_session, cursor="nonsense")
+
+
+def test_gates_asked_at_the_same_instant_page_without_a_repeat_or_a_gap(db_session: Session, tmp_path: Path):
+    import datetime as dt
+
+    parked(db_session, tmp_path)
+    edge = edge_gate(db_session, tmp_path)
+    parked(db_session, tmp_path)
+    at = dt.datetime(2026, 12, 1, tzinfo=dt.UTC)
+    for g in db_session.scalars(select(ClarifyGate)):
+        g.created = at
+    for g in db_session.scalars(select(gates_model())):
+        g.opened = at
+    db_session.commit()
+    ids = [g.id for g in gate_api.list_gates(db_session).items]
+    assert ids == sorted(ids, reverse=True)
+    assert edge in ids
+    seen: list[str] = []
+    cursor = None
+    while True:
+        page = gate_api.list_gates(db_session, limit=1, cursor=cursor)
+        seen += [g.id for g in page.items]
+        cursor = page.next
+        if cursor is None:
+            break
+    assert seen == ids
+
+
+def gates_model():
+    from strataagent.models import Gate
+
+    return Gate
+
+
+def test_an_edge_decision_is_a_reply_with_who_and_when(db_session: Session, tmp_path: Path):
+    edge = edge_gate(db_session, tmp_path)
+    assert gate_api.get(db_session, edge).replies == []
+    gate = gate_api.get(db_session, edge)
+    done = gate_api.reply(db_session, edge, gate_api.ReplyRequest(option_id="approve", bound_digest=gate.bound_digest))
+    [reply] = done.replies
+    assert (reply.author.id, reply.option_id, reply.acted_on) == ("owner", "approve", True)
+    assert done.resolution is not None
+    assert done.resolution.reply_id == reply.id
+    cancelled = gate_api.cancel(db_session, edge_gate_two(db_session, tmp_path))
+    assert cancelled.replies == []
+
+
+def edge_gate_two(db_session: Session, tmp_path: Path) -> str:
+    item = sweep.seed_starter_corpus(db_session, root=tmp_path)[2]
+    detail = sweep.run_baseline_sweep(db_session, item.id, backends=["vtracer"], root=tmp_path)
+    candidate = db_session.get_one(VectorCandidate, detail.candidates[0].id)
+    pipeline = gates.start_review(db_session, item.id)
+    run = engine.create_run(db_session, engine.RunSpec(initial_user_message="Vectorise"), pipeline_run_id=pipeline.id)
+    gates.open_review(db_session, pipeline, run.id, candidate)
+    db_session.commit()
+    return gates.list_for_item(db_session, item.id)[0].gate_ref
+
+
+def test_a_referenced_channel_message_does_not_collide_with_the_polled_comment(db_session: Session, tmp_path: Path):
+    from strataagent.models import ClarifyReply as Row
+
+    run, _ = parked(db_session, tmp_path)
+    [gate] = gate_api.list_gates(db_session).items
+    n = gate_api.parse_id(gate.id)[1]
+    import datetime as dt
+
+    db_session.add(
+        Row(
+            gate_id=n,
+            ref="c-77",
+            author="bob",
+            sender="participant",
+            text="blue",
+            match="none",
+            created=dt.datetime.now(dt.UTC),
+            channel="github_pr",
+        )
+    )
+    db_session.commit()
+    done = gate_api.reply(db_session, gate.id, gate_api.ReplyRequest(option_id="o1", channel_message_ref="c-77"))
+    assert done.state == "resolved"
+    assert {r.channel for r in done.replies} == {"github_pr", "ui"}
+    assert db_session.scalars(select(Row.in_reply_to).where(Row.channel == "ui")).one() == "c-77"
+    assert run.id
+
+
+def test_a_gate_past_its_time_is_expired_not_cancelled(db_session: Session, tmp_path: Path):
+    import datetime as dt
+
+    run, _ = parked(db_session, tmp_path)
+    [gate] = gate_api.list_gates(db_session).items
+    db_session.get_one(ClarifyGate, 1).expires = dt.datetime.now(dt.UTC) - dt.timedelta(minutes=1)
+    db_session.commit()
+    with pytest.raises(ValueError, match="already expired"):
+        gate_api.cancel(db_session, gate.id)
+    assert db_session.get_one(AgentRun, run.id, populate_existing=True).status == "blocked"
+    edge = edge_gate(db_session, tmp_path)
+    db_session.get_one(gates_model(), 1).expires = dt.datetime.now(dt.UTC) - dt.timedelta(minutes=1)
+    db_session.commit()
+    with pytest.raises(ValueError, match="already expired"):
+        gate_api.cancel(db_session, edge)
+
+
+def test_an_approval_stays_an_execute_after_its_run_is_deleted(db_session: Session, tmp_path: Path):
+    ask_approval(db_session, tmp_path)
+    [gate] = gate_api.list_gates(db_session).items
+    done = gate_api.reply(
+        db_session, gate.id, gate_api.ReplyRequest(option_id="approve", bound_digest=gate.bound_digest)
+    )
+    assert done.resolution is not None
+    execute_id = done.resolution.run_id
+    from strataagent import store
+
+    store.delete_run(db_session, execute_id or 0)
+    again = gate_api.get(db_session, gate.id)
+    assert again.resolution is not None
+    assert (again.resolution.outcome, again.resolution.run_id) == ("execute", None)

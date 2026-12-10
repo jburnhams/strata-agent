@@ -338,13 +338,14 @@ def cancel(s: Session, gate_id: int) -> ClarifyRecord:
     now = dt.datetime.now(dt.UTC)
     claimed = s.scalars(
         update(ClarifyGate)
-        .where(ClarifyGate.id == gate_id, ClarifyGate.state == "open")
+        .where(ClarifyGate.id == gate_id, ClarifyGate.state == "open", ClarifyGate.expires > now)
         .values(state="cancelled", resolved=now, replied_by="owner")
         .returning(ClarifyGate.run_id)
         .execution_options(synchronize_session=False)
     ).first()
     if claimed is None:
         s.rollback()
+        expire(s, s.get_one(ClarifyGate, gate_id).run_id)  # past its time and not yet swept: it expired
         gate = s.get_one(ClarifyGate, gate_id, populate_existing=True)
         if gate.state == "cancelled":
             return record(s, gate)
@@ -352,7 +353,12 @@ def cancel(s: Session, gate_id: int) -> ClarifyRecord:
     run = s.get_one(AgentRun, claimed, populate_existing=True)
     if run.status == "waiting_human":
         engine.fail_run(s, run.id, "gate_cancelled", commit=False)
-        pipeline = s.get(PipelineRun, run.pipeline_run_id) if run.pipeline_run_id is not None else None
+        # Locked, so a driver that is just then parking the pipeline commits first and this sees `waiting`.
+        pipeline = (
+            s.get(PipelineRun, run.pipeline_run_id, with_for_update=True, populate_existing=True)
+            if run.pipeline_run_id is not None
+            else None
+        )
         if pipeline is not None and pipeline.status == "waiting":
             gates.mark_blocked(pipeline, "gate_cancelled")
     s.commit()
@@ -453,7 +459,8 @@ def reply(
         s.add(
             ClarifyReplyRow(
                 gate_id=gate_id,
-                ref=ref or f"ui-{gate_id}",  # `ref` is the channel message the caller says this answers
+                ref=f"ui-{gate_id}",
+                in_reply_to=ref,
                 author=replied_by,
                 sender="principal",
                 text=(body.text or "").strip(),
