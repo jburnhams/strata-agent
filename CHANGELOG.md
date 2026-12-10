@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-10
 
+**Every PR the poller sees gets a status comment, and a draft is reviewed once it is ready**
+Jonathan: it is hard to tell whether a PR has been seen; comment on all of them, drafts and bots included, either "not reviewing because X" or the live review status. Branch `claude/status-all`.
+- `src/strataagent/review/dispatcher.py`: `review_pr` writes the status comment whenever it skips a head (draft, bot, fork, too large, dependency-only or documentation-only, head older than the review start) when reviews are posted; a dry run or history run writes nothing. `_ready_after_draft`: a head skipped as a draft is taken again when the PR is no longer a draft (no new push needed).
+- `src/strataagent/review/status.py`: `ReviewStatus.not_reviewing(reason)`.
+- `src/strataagent/models.py`, `migrations/20261210_7db2eda024f2_pr_reviews_noted_at.py` (**new**): `pr_reviews.noted_at`, set when the status comment has said what became of the head. `dispatcher._backfill_notes` says it (up to 30 a pass) for current heads skipped before the comment existed or in a dry run, so no PR touched since the start stays silent; later polls leave them alone. `review_pr` also takes a ready draft again for `review run` and mentions, not only the poll; `not_reviewing` takes a crashed attempt's 👀 off.
+- `docs/review.md`: the skip comments, the backfill and the draft rule.
+- `tests/unit/test_review_dispatcher.py`: the comment for each skip reason, nothing on a dry run or a history run, the backfill (once), a draft reviewed once ready (poll and `review_pr`), a stale 👀 removed.
+
 **Revert the v4 method line; keep the reading change (branch `claude/revert-v4-line`)**
 Jonathan: recall is the first objective, cost second. Measured on 57 PRs in six languages, one run each, Ember: the v4 line (conditional changed-contract sentences) lowered recall by 6.2 points against v3 (paired t -2.4). v3 method text plus the reading paragraph and tools: recall 40.4 % against 41.6 % for v3 (paired -1.3 points, t -0.5) and 36.5 % for main (+5.4 points, t 2.1), 12.2 turns (v3 15.0), $0.0238 a review (v3 $0.0279), precision 88.7 % (v3 91.9 %).
 - `src/strataagent/review/envelope.py`: the four lines of the v4 method text removed. `docs/review-prompt-changes.md`: row v6, decision and the closed open item.

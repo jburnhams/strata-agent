@@ -224,6 +224,10 @@ def review_pr(
         return None  # pushed to since it was listed: the settle check is on the head about to be reviewed, not the listed one
     head = at_sha or pr.head_sha
     existing = find(s, repo, number, head)
+    if existing is not None and replace_row is None and not force and not pinned and _ready_after_draft(existing, pr):
+        replace_row = (
+            existing.id
+        )  # `review run`, a mention and the poll all take a head again once its draft is marked ready
     if existing is not None and replace_row is not None:
         # A poll chose to take over this one attempt (an interrupted pass, or a retry after an infrastructure failure). If another poll got
         # there first the head now holds a different, fresher row, which must not be replaced on the strength of a stale choice.
@@ -250,18 +254,26 @@ def review_pr(
         existing.detail = f"replaced; head {existing.head_sha}"  # the key below is renamed to free the unique slot
         existing.head_sha = f"{existing.head_sha[:30]}~{existing.id:09d}"[:40]
         s.commit()
+
+    def skip(reason: str) -> PrReview | None:
+        """Record the head as skipped and, when reviews are posted, say so on the PR: a PR the poller has seen is never silent."""
+        row = _claim(s, pr, "skipped", reason, at_sha)
+        said = row is not None and rt.post_reviews and not pinned and not allow_closed
+        if row is not None and said and ReviewStatus(rt.gh, repo, number, head, rt.model).not_reviewing(reason):
+            row.noted_at = _now()
+            s.commit()
+        return row or find(s, repo, number, head)
+
     if since is not None and not pinned and _before(rt.gh.commit_date(repo, head), since):
         # Checked on the head fetched here, not the one the poll listed: a force-push in between must not slip an old head through.
-        return _claim(s, pr, "skipped", f"head committed before the review start ({since.isoformat()})") or find(
-            s, repo, number, head
-        )
+        return skip(f"head committed before the review start ({since.isoformat()})")
     why = skip_reason(pr, review_bots=review_bots, allow_closed=allow_closed, pinned=pinned)
     if why is not None:
-        return _claim(s, pr, "skipped", why, at_sha) or find(s, repo, number, head)
+        return skip(why)
     if not pinned and not allow_closed:
         why = files_reason([p for f in rt.gh.files(repo, number) for p in (f.path, f.previous_path or f.path)])
         if why is not None:
-            return _claim(s, pr, "skipped", why) or find(s, repo, number, head)
+            return skip(why)
     row = _claim(s, pr, "running", "", at_sha)
     if row is None:
         return find(s, repo, number, head)
@@ -299,7 +311,7 @@ def review_pr(
             if status is not None:
                 rt.statuses.pop((repo, number, head), None)
                 resolved, replied = _thread_counts(s, row)
-                status.finish(
+                noted = status.finish(
                     row.status,
                     row.detail,
                     row.findings_total,
@@ -308,6 +320,12 @@ def review_pr(
                     threads_resolved=resolved,
                     threads_replied=replied,
                 )
+                if noted:
+                    try:
+                        row.noted_at = _now()
+                        s.commit()
+                    except Exception:  # the mark only spares a later poll one write
+                        s.rollback()
     return row
 
 
@@ -410,6 +428,36 @@ def _usage(s: Session, row: PrReview) -> Usage | None:
     )
 
 
+BACKFILL_PER_PASS = (
+    30  # a pass says it on at most this many PRs: the rest follow on the next, so a first pass cannot flood GitHub
+)
+
+
+def _backfill_notes(
+    s: Session, rt: ReviewRuntime, open_prs: list[tuple[str, PullRequest]], since: datetime.datetime | None
+) -> None:
+    """Say why on every PR whose current head was skipped before the status comment existed, or in a dry run (so `noted_at` is empty):
+    a PR the poller has seen is never silent. Open PRs touched since the start only; once said, `noted_at` keeps later polls quiet."""
+    said = 0
+    for repo, pr in open_prs:
+        if said >= BACKFILL_PER_PASS:
+            return
+        if since is not None and _before(pr.updated_at, since):
+            continue
+        row = find(s, repo, pr.number, pr.head_sha)
+        if row is None or row.status != "skipped" or row.noted_at is not None or _ready_after_draft(row, pr):
+            continue
+        said += 1
+        if ReviewStatus(rt.gh, repo, pr.number, pr.head_sha, rt.model).not_reviewing(row.detail):
+            row.noted_at = _now()
+            s.commit()
+
+
+def _ready_after_draft(row: PrReview, pr: PullRequest) -> bool:
+    """A head skipped because the PR was a draft is reviewed once the PR is marked ready, with no new push needed."""
+    return row.status == "skipped" and row.detail == "a draft" and not pr.draft
+
+
 def _interrupted(row: PrReview) -> bool:
     updated = row.updated if row.updated.tzinfo else row.updated.replace(tzinfo=datetime.UTC)
     return row.status == "running" and _now() - updated > INTERRUPTED_AFTER
@@ -483,7 +531,12 @@ def poll(
             if since is not None and _before(pr.updated_at, since):
                 continue  # not touched since the start: nothing to look up
             existing = find(s, repo, pr.number, pr.head_sha)
-            if existing is not None and not _interrupted(existing) and not _retry_infrastructure(s, existing):
+            if (
+                existing is not None
+                and not _interrupted(existing)
+                and not _retry_infrastructure(s, existing)
+                and not _ready_after_draft(existing, pr)
+            ):
                 continue
             todo.append((repo, pr, existing.id if existing is not None else None))
 
@@ -520,6 +573,9 @@ def poll(
 
         with ThreadPoolExecutor(max_workers=min(workers, len(todo))) as pool:
             reviewed = [r for r in pool.map(in_thread, todo) if r is not None]
+
+    if rt.post_reviews:
+        _backfill_notes(s, rt, open_prs, since)
 
     if check_mentions:
         from strataagent.review import mentions
