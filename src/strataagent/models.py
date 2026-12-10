@@ -280,6 +280,31 @@ class ClarifyGate(Base):
     execute_run_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("runs.id", ondelete="SET NULL"), default=None
     )
+    # Where the question is also posted (agent-design `ChannelRef`): `{"type": "github_pr", "target": "owner/repo#7"}`.
+    # `external_ref` is the id of the posted comment, which replies are matched after; None until it is delivered.
+    channel_json: Mapped[str | None] = mapped_column(Text, default=None)
+    external_ref: Mapped[str | None] = mapped_column(String(64), default=None)
+
+
+class ClarifyReply(Base):
+    """One reply to a gate that arrived on its channel. `sender` (principal, participant, automation), `option_id` and
+    `match` are the harness's assertions; `text` is untrusted. Only a `principal` reply can answer the gate; a
+    `participant` reply is kept and handed over beside the principal's, an `automation` reply is recorded and ignored
+    (`formats.md` §5a). `(gate_id, ref)` is unique so polling the same comment twice records it once."""
+
+    __tablename__ = "clarify_replies"
+    __table_args__ = (UniqueConstraint("gate_id", "ref"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    gate_id: Mapped[int] = mapped_column(Integer, ForeignKey("clarify_gates.id", ondelete="CASCADE"), index=True)
+    ref: Mapped[str] = mapped_column(String(64))
+    author: Mapped[str] = mapped_column(String(200))
+    sender: Mapped[str] = mapped_column(String(16))
+    text: Mapped[str] = mapped_column(Text)
+    match: Mapped[str] = mapped_column(String(16))
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    option_id: Mapped[str | None] = mapped_column(String(32), default=None)
+    acted_on: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class PrReview(Base):

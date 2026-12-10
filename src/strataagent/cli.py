@@ -47,6 +47,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                     model=args.model,
                     priority=args.priority,
                     ask_user=args.ask_user or None,
+                    channel=args.channel,
                 ),
             )
             if args.execute:
@@ -492,6 +493,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     r.add_argument("--priority", choices=list(settings.PRIORITIES), help="override scheduling priority")
     r.add_argument(
         "--ask-user", action="store_true", help="let the run ask a person a question and wait for the answer"
+    )
+    r.add_argument(
+        "--channel",
+        metavar="OWNER/REPO#N",
+        help="also post the run's questions on this GitHub PR or issue and take replies from it (needs --ask-user)",
     )
     r.add_argument("--execute", action="store_true", help="immediately step/submit the run against strata-models")
     r.add_argument("--json", action="store_true")

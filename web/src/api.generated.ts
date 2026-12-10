@@ -899,6 +899,8 @@ export interface components {
             answer: string | null;
             /** Bound Digest */
             bound_digest: string;
+            /** Channel */
+            channel: string | null;
             /** Context */
             context: string;
             /**
@@ -929,6 +931,8 @@ export interface components {
             question: string;
             /** Replied By */
             replied_by: string | null;
+            /** Replies */
+            replies: components["schemas"]["ClarifyReplyRecord"][];
             /** Resolved */
             resolved: string | null;
             /** Run Id */
@@ -950,6 +954,37 @@ export interface components {
             option_id?: string | null;
             /** Text */
             text?: string | null;
+        };
+        /**
+         * ClarifyReplyRecord
+         * @description A reply that arrived on the gate's channel. `sender` and `match` are the harness's assertions, `text` is not.
+         */
+        ClarifyReplyRecord: {
+            /** Acted On */
+            acted_on: boolean;
+            /** Author */
+            author: string;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Id */
+            id: number;
+            /**
+             * Match
+             * @enum {string}
+             */
+            match: "exact" | "none";
+            /** Option Id */
+            option_id: string | null;
+            /**
+             * Sender
+             * @enum {string}
+             */
+            sender: "principal" | "participant" | "automation";
+            /** Text */
+            text: string;
         };
         /**
          * EventRecord
@@ -1205,6 +1240,8 @@ export interface components {
         RunCreateIn: {
             /** Ask User */
             ask_user?: boolean | null;
+            /** Channel */
+            channel?: string | null;
             /** Criteria */
             criteria?: string[] | null;
             /** Initial User Message */

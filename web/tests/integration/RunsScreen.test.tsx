@@ -1,7 +1,7 @@
 import { HttpResponse, http } from 'msw'
 import { describe, expect, it } from 'vite-plus/test'
-import { approvalFixture, questionFixture, runsEmpty, runsError } from '../../src/mocks/handlers'
-import { openApp, screen, waitFor } from '../utils/render'
+import { approvalFixture, channelFixture, questionFixture, runsEmpty, runsError } from '../../src/mocks/handlers'
+import { openApp, screen, waitFor, within } from '../utils/render'
 import { mock, server } from '../utils/server'
 
 describe('Runs and Run Detail', () => {
@@ -168,6 +168,23 @@ describe('A run waiting for a person', () => {
     )
     expect(mock.runs.find(r => r.id === 3)?.status).toBe('done')
     expect(mock.runs.find(r => r.id === 9)?.status).toBe('queued')
+  })
+
+  it('shows where a question was also posted and who said what there', async () => {
+    mock.runs = mock.runs.map(r => (r.id === 3 ? { ...r, status: 'waiting_human' } : r))
+    mock.questions[3] = [channelFixture(3)]
+    openApp('/runs/3')
+    expect(await screen.findByText(/Also posted on octo\/app#7/)).toBeInTheDocument()
+    const replies = within(screen.getByRole('list', { name: 'Replies on the channel' }))
+    expect(replies.getByText(/noted, cannot answer/)).toBeInTheDocument()
+    expect(replies.getByText(/ignored/)).toBeInTheDocument()
+  })
+
+  it('names the person who answered on the channel', async () => {
+    mock.questions[3] = [channelFixture(3, 'resolved')]
+    openApp('/runs/3')
+    expect(await screen.findByText(/Grey \(octo\)/)).toBeInTheDocument()
+    expect(screen.getByText(/can answer/)).toBeInTheDocument()
   })
 
   it('a decline puts the asking run back in the queue', async () => {

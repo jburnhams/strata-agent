@@ -684,6 +684,17 @@
       "title": "Bound Digest",
       "type": "string"
      },
+     "channel": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Channel"
+     },
      "context": {
       "title": "Context",
       "type": "string"
@@ -755,6 +766,13 @@
       ],
       "title": "Replied By"
      },
+     "replies": {
+      "items": {
+       "$ref": "#/components/schemas/ClarifyReplyRecord"
+      },
+      "title": "Replies",
+      "type": "array"
+     },
      "resolved": {
       "anyOf": [
        {
@@ -791,6 +809,8 @@
      "options",
      "action",
      "execute_run_id",
+     "channel",
+     "replies",
      "bound_digest",
      "created",
      "expires",
@@ -838,6 +858,72 @@
      "bound_digest"
     ],
     "title": "ClarifyReply",
+    "type": "object"
+   },
+   "ClarifyReplyRecord": {
+    "description": "A reply that arrived on the gate's channel. `sender` and `match` are the harness's assertions, `text` is not.",
+    "properties": {
+     "acted_on": {
+      "title": "Acted On",
+      "type": "boolean"
+     },
+     "author": {
+      "title": "Author",
+      "type": "string"
+     },
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "match": {
+      "enum": [
+       "exact",
+       "none"
+      ],
+      "title": "Match",
+      "type": "string"
+     },
+     "option_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Option Id"
+     },
+     "sender": {
+      "enum": [
+       "principal",
+       "participant",
+       "automation"
+      ],
+      "title": "Sender",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "author",
+     "sender",
+     "text",
+     "option_id",
+     "match",
+     "acted_on",
+     "created"
+    ],
+    "title": "ClarifyReplyRecord",
     "type": "object"
    },
    "EventRecord": {
@@ -1469,6 +1555,18 @@
        }
       ],
       "title": "Ask User"
+     },
+     "channel": {
+      "anyOf": [
+       {
+        "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Channel"
      },
      "criteria": {
       "anyOf": [

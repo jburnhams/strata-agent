@@ -19,6 +19,7 @@ from strataagent.models import (
     AgentTemplate,
     Artifact,
     ClarifyGate,
+    ClarifyReply,
     LearningCandidate,
     ProblemReport,
     RunEvent,
@@ -85,6 +86,8 @@ class RunCreateIn(ApiModel):
     criteria: list[str] | None = None
     # Let the run ask a person a question with `AskUser` and wait for the answer.
     ask_user: bool | None = None
+    # Also post the run's gate questions on a GitHub PR or issue (`owner/repo#N`) and take replies from there.
+    channel: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$")
 
 
 def _to_template(row: AgentTemplate) -> TemplateRecord:
@@ -255,6 +258,9 @@ def create_run_from_input(s: Session, body: RunCreateIn) -> engine.RunSummary:
     if not prompt:
         raise ValueError("Enter a task prompt for the run.")
 
+    if body.channel and not body.ask_user:
+        raise ValueError("A channel carries a run's questions, so the run needs ask_user.")
+
     tpl_spec: TemplateSpec | None = None
     tpl_name = "adhoc"
     tpl_ver = 1
@@ -296,6 +302,7 @@ def create_run_from_input(s: Session, body: RunCreateIn) -> engine.RunSummary:
         budgets=budgets,
         criteria=body.criteria if body.criteria is not None else (tpl_spec.criteria if tpl_spec else []),
         ask_user=bool(body.ask_user),
+        channel=engine.GateChannel(target=body.channel) if body.channel else None,
     )
     run = engine.create_run(s, spec)
     return engine.summarize_run(run)
@@ -313,6 +320,9 @@ def delete_run(s: Session, run_id: int) -> engine.RunSummary:
     s.execute(update(LearningCandidate).where(LearningCandidate.run_id == run_id).values(run_id=None))
     s.execute(update(AgentRun).where(AgentRun.parent_run_id == run_id).values(parent_run_id=None))
     s.execute(delete(RunEvent).where(RunEvent.run_id == run_id))
+    s.execute(
+        delete(ClarifyReply).where(ClarifyReply.gate_id.in_(select(ClarifyGate.id).where(ClarifyGate.run_id == run_id)))
+    )
     s.execute(delete(ClarifyGate).where(ClarifyGate.run_id == run_id))
     s.delete(row)
     s.commit()
