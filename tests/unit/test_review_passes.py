@@ -102,7 +102,7 @@ def test_a_pass_that_fails_does_not_lose_the_first_pass(remote: Remote, tmp_path
     fake = FakeLlm([done([at(13)]), blocked])
     out = run(remote, tmp_path, db_session, fake, 2)
     assert len(out["findings"]) == 1
-    assert "pool" not in out  # fewer than two passes finished: the first pass's review stands as it was
+    assert out["pool"]["stages"] == {"review": 1}  # one pass finished: its review stands as it was
 
 
 def test_a_third_pass_runs_when_asked(remote: Remote, tmp_path: Path, db_session: Session) -> None:
@@ -141,3 +141,41 @@ def test_the_passes_setting_is_one_to_three() -> None:
     for bad in ("0", "4", "two"):
         with pytest.raises(ValueError, match="review_passes is 1, 2 or 3"):
             settings._passes(bad)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_when_only_the_first_pass_finishes_its_candidates_are_still_recorded(
+    remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    blocked = llm.LlmResponse(
+        tool_calls=[
+            llm.LlmToolCall(id="b", name="Complete", arguments={"status": "blocked", "summary": "x", "findings": []})
+        ]
+    )
+    held = at(1, "held back", "tests/test_app.py", confidence="low")
+    fake = FakeLlm([done([at(13), held]), blocked])
+    out = run(remote, tmp_path, db_session, fake, 2)
+    assert len(out["findings"]) == 1
+    assert [c["finding"]["title"] for c in out["candidates"]][
+        1
+    ] == "held back"  # the held finding is kept for a re-pool
+    assert out["pool"]["stages"] == {"review": 2}
+
+
+def test_a_failed_second_pass_and_a_good_third_pool_the_first_and_third(
+    remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    blocked = llm.LlmResponse(
+        tool_calls=[
+            llm.LlmToolCall(id="b", name="Complete", arguments={"status": "blocked", "summary": "x", "findings": []})
+        ]
+    )
+    fake = FakeLlm([done([at(13)]), blocked, done([at(1, "third pass point", "tests/test_app.py")])])
+    out = run(remote, tmp_path, db_session, fake, 3)
+    assert len(out["findings"]) == 2
+    assert out["pool"]["stages"] == {"review": 1, "pass3": 1}
+
+
+def test_passes_outside_one_to_three_are_refused(remote: Remote, tmp_path: Path, db_session: Session) -> None:
+    for n in (0, 4):
+        with pytest.raises(ValueError, match="passes is 1 to 3"):
+            run(remote, tmp_path, db_session, FakeLlm([]), n)

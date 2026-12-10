@@ -63,9 +63,11 @@ def _best(group: list[dict[str, Any]]) -> dict[str, Any]:
 def pool(cands: list[dict[str, Any]], min_confidence: str = "medium") -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """The findings that survive pooling, and what it did.
 
-    Candidates in one file within `NEAR` lines are one point, kept once with the strongest wording. Points that more passes saw come first
-    (agreement between independent passes is the best evidence a point is real), then by severity, then in pass order. No cap is applied:
-    the post stage has its own."""
+    Candidates in one file within `NEAR` lines of a point's first line are one point, kept once with the strongest wording. The result lists
+    points that more passes saw first, then by severity, then in pass order. No cap is applied here, and the post stage then orders what it
+    takes by severity, file and line before its own cap of ten (`post.plan_post`), so the order matters only to what a reader of the stored
+    candidates sees; at the cap, agreement does not decide what is posted. The distance is measured from the first line of the group, in pass
+    order, as it was in the measured runs; two different defects within three lines of each other are one point."""
     held = [c for c in cands if postable(c, min_confidence)]
     groups = proximity_groups(held)
 

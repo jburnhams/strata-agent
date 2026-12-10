@@ -8,7 +8,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 ReviewBench (57 pull requests, six languages) showed two independent passes found 6.3 points more of the known defects than one (paired t +2.5) with unchanged precision, and a third added nothing; a second look at the first pass's own findings and the `References` and `BaseRead` tools did not clear the noise. Branch `claude/review-pooled-passes`.
 - `src/strataagent/review/passes.py` (**new**): candidates (every finding with its pass) and `pool` (findings within three lines of each other in one file are one point, strongest wording, more passes first).
 - `src/strataagent/review/pipeline.py`: `ReviewRuntime.passes`; `review_stage` takes a name, `skip` and `tolerate`; `pass_stage`, `merge_stage`; `build_pipeline` adds them when `passes` is above 1. The extra passes are copies of the first, wait for it to finish and skip follow-up reviews.
-- `src/strataagent/pipelines.py`: `AgentStage.skip` and `AgentStage.tolerate`.
+- `src/strataagent/pipelines.py`: `AgentStage.skip` and `AgentStage.tolerate` (a tolerated stage is never retried through an MCP task, which can block the pipeline).
 - `src/strataagent/settings.py`, `review/runtime.py`, `cli.py` (`review bench --passes`), `review/bench.py` (candidates and pool beside the findings file), `web/` (settings type and fixture).
 - `docs/review-prompt-changes.md`, `docs/review.md`, `docs/progress.md`: the measurements and the setting. Default is 1.
 - `tests/unit/test_review_passes.py` (**new**), `test_pipelines.py`, `test_server.py`.

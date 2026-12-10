@@ -248,6 +248,8 @@ def _schedule_retry(
         for item in outcome.get("unknown_tasks", [])
     ):
         return False
+    if task is not None and stage.tolerate:
+        return False  # a tolerated stage never blocks the pipeline, and a task retry can (expired handle): it is recorded instead
     if task is not None:
         # Only an explicitly classified interruption can pass the policy check above.
         _retry_task(s, pr, state, run, task)

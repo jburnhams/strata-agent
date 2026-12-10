@@ -241,6 +241,7 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
     return pipelines.DeterministicStage(name="context", fn=run)
 
 
+MAX_PASSES = 3  # a third pass added no recall (docs/review-prompt-changes.md), so more are not offered
 REVIEW_MAX_OUTPUT_TOKENS = 16_384
 REVIEW_MAX_INPUT_TOKENS = 3_000_000
 
@@ -306,7 +307,6 @@ def review_stage(
         build_tools=build_tools,
         skip=skip,
         tolerate=tolerate,
-        retry=pipelines.RetryPolicy(max_attempts=3, on=("infra_failure", "lease_lost")) if tolerate else None,
     )
 
 
@@ -332,11 +332,14 @@ def merge_stage(rt: ReviewRuntime, names: list[str]) -> pipelines.DeterministicS
     def run(_s: Session, data: dict[str, Any], _root: Path | None) -> dict[str, Any]:
         first = _outcome(data, "review")
         done = [(n, o) for n in names if (o := _outcome(data, n)) is not None and o.get("status") == "done"]
-        if first is None or first.get("status") != "done" or len(done) < 2:
+        if first is None or first.get("status") != "done" or data.get("followup"):
             return {}
         cands = passes.candidates_of(done)
         kept, info = passes.pool(cands, rt.min_confidence)
         info["stages"] = {n: sum(1 for c in cands if c["stage"] == n) for n, _ in done}
+        if len(done) < 2:
+            # Only the first pass finished: its review stands exactly as it was, but its candidates (the held ones too) are still recorded.
+            return {"candidates": cands, "pool": info}
         summaries = [str(o.get("summary") or "") for _, o in done]
         return {
             "pass1": first,
@@ -461,6 +464,8 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
 
 def build_pipeline(rt: ReviewRuntime) -> pipelines.Pipeline:
     """context, review, then (when `rt.passes` is above 1) the other passes and the merge that pools them, then post."""
+    if not 1 <= rt.passes <= MAX_PASSES:
+        raise ValueError(f"passes is 1 to {MAX_PASSES}, not {rt.passes!r}")
     extra = [pass_stage(rt, n) for n in range(2, rt.passes + 1)]
     stages: list[pipelines.PipelineStage] = [context_stage(rt), review_stage(rt), *extra]
     if extra:
