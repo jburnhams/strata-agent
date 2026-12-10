@@ -14,6 +14,7 @@ import logging
 import os
 import shutil
 import stat
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -288,6 +289,35 @@ def review_stage(rt: ReviewRuntime) -> pipelines.AgentStage:
     return pipelines.AgentStage(name="review", build_spec=build_spec, build_tools=build_tools)
 
 
+# GitHub answers a review POST with a 500, or a rate-limit 403, now and then; the review is already paid for, so the post waits and asks again
+# (a POST is not idempotent: before each retry it looks for the review the failed call may have created).
+POST_RETRY_WAITS_S: tuple[float, ...] = (5.0, 15.0, 45.0, 120.0)
+_sleep = time.sleep
+
+
+def _transient(e: HttpError) -> bool:
+    return e.status >= 500 or e.status == 0 or e.limited or (e.status == 403 and "rate limit" in str(e).lower())
+
+
+def post_review_retrying(rt: ReviewRuntime, repo: str, number: int, *, head: str, body: str, comments: Any = ()) -> Any:
+    comments = list(comments)
+    for wait in (*POST_RETRY_WAITS_S, None):
+        try:
+            return rt.gh.post_review(repo, number, commit_id=head, body=body, comments=comments)
+        except HttpError as e:
+            if not _transient(e) or wait is None:
+                raise
+            log.warning("posting the review on %s#%s failed (%s); asking again in %.0f s", repo, number, e, wait)
+            _sleep(wait)
+            try:
+                made = [r for r in rt.gh.reviews(repo, number) if r.commit_id == head and r.body == body]
+            except HttpError:
+                made = []
+            if made:
+                return made[-1]  # the failed call went through after all: do not post a second review
+    raise AssertionError("unreachable: the last attempt returns or raises")  # pragma: no cover
+
+
 def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
     def run(s: Session, data: dict[str, Any], _root: Path | None) -> dict[str, Any]:
         repo, number, head = str(data["repo"]), int(data["number"]), str(data["head_sha"])
@@ -357,12 +387,12 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         if not rt.post_reviews or pinned:  # an earlier head is history: it is never posted, whatever the setting
             return {"result": {**result, "state": "dry_run"}}
         try:
-            review = rt.gh.post_review(repo, number, commit_id=head, body=plan.body, comments=plan.comments)
+            review = post_review_retrying(rt, repo, number, head=head, body=plan.body, comments=plan.comments)
         except HttpError as e:
             if e.status != 422:
                 raise
-            review = rt.gh.post_review(
-                repo, number, commit_id=head, body=post.body_with_findings(plan, mention_allow=rt.cfg.mention_allow)
+            review = post_review_retrying(
+                rt, repo, number, head=head, body=post.body_with_findings(plan, mention_allow=rt.cfg.mention_allow)
             )
             result["fallback"] = "findings placed in the review body: GitHub refused a line comment"
         return {"result": {**result, "state": "posted", "review_id": review.id}}

@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-10
 
+**A review post that GitHub answers with a 500 or a rate limit is asked again**
+A review of strata-takeout #45 was lost at the post step to a GitHub 500, after its whole cost; three more were lost to "API rate limit exceeded". Branch `claude/post-retry`.
+- `src/strataagent/review/pipeline.py`: `post_review_retrying` asks again after 5, 15, 45 and 120 s for a 5xx, an unreachable GitHub or a rate-limit answer (not for a 422 or other refusals), looking first for the review the failed call may have made so none is posted twice.
+- `src/strataagent/review/dispatcher.py`: a post-stage failure from GitHub (5xx, 429, rate limit) is recorded `infra_failure`, so a later poll takes the head again (up to three times).
+- `tests/unit/test_review_pipeline.py`, `test_review_dispatcher.py`: the retry, the duplicate guard, no wait on a refusal, giving up after the waits, the marker.
+- Outside the repo (dotfiles): the one-minute check now starts passes over only the repositories with PRs updated in the last ten minutes; a full pass over every repository was listing 71 repositories each time and used up the app's hourly allowance.
+
 **Every PR the poller sees gets a status comment, and a draft is reviewed once it is ready**
 Jonathan: it is hard to tell whether a PR has been seen; comment on all of them, drafts and bots included, either "not reviewing because X" or the live review status. Branch `claude/status-all`.
 - `src/strataagent/review/dispatcher.py`: `review_pr` writes the status comment whenever it skips a head (draft, bot, fork, too large, dependency-only or documentation-only, head older than the review start) when reviews are posted; a dry run or history run writes nothing. `_ready_after_draft`: a head skipped as a draft is taken again when the PR is no longer a draft (no new push needed).

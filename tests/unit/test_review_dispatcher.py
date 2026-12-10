@@ -626,3 +626,18 @@ def test_review_pr_itself_takes_a_ready_draft_again(
     second = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
     assert second is not None
     assert second.status == "done"  # no force, no new push: it was marked ready
+
+
+def test_a_post_stage_failure_from_github_is_marked_for_a_later_retry() -> None:
+    now = dispatcher._now()  # pyright: ignore[reportPrivateUsage]
+    row = PrReview(repo="a/b", number=1, head_sha="h", status="running", created=now, updated=now)
+    for error, marked in (
+        ("api.github.com answered 500", True),
+        ("api.github.com answered 403: API rate limit exceeded", True),
+        ("api.github.com answered 404", False),
+    ):
+        run = type(
+            "Run", (), {"id": 1, "status": "failed", "output_json": json.dumps({"stage": "post", "error": error})}
+        )()
+        dispatcher._record(None, row, run)  # type: ignore[arg-type]  # pyright: ignore[reportPrivateUsage]
+        assert row.detail.startswith("infra_failure:") is marked
