@@ -27,6 +27,7 @@ from strata_python.github import PullRequest
 
 from strataagent import llm, pipelines
 from strataagent.models import AgentRun, PipelineRun, PrReview
+from strataagent.review import followup
 from strataagent.review.pipeline import (
     HeadMoved,
     ReviewRuntime,
@@ -73,7 +74,12 @@ def _age(updated_at: str) -> float:
 
 
 def skip_reason(
-    pr: PullRequest, *, review_bots: bool = False, allow_closed: bool = False, pinned: bool = False
+    pr: PullRequest,
+    *,
+    review_bots: bool = False,
+    allow_closed: bool = False,
+    pinned: bool = False,
+    check_size: bool = True,
 ) -> str | None:
     """Why a PR head is not reviewed, or None. Drafts are work in progress; bot authors (dependency bumps) are noise unless
     asked for; forks are code from outside the repository, and a review runs checks on it."""
@@ -85,9 +91,9 @@ def skip_reason(
         return "authored by a bot"
     if pr.is_fork:
         return "from a fork"
-    # The PR's totals are the current head's: a cheap early skip for a live review. A review pinned to an earlier head is sized on its own diff
-    # (`pipeline.context_stage`), which is also the check a live review passes through.
-    return None if pinned else size_reason(pr.additions + pr.deletions, pr.changed_files)
+    # The PR's totals are the current head's: a cheap early skip for a live initial review. A review pinned to an earlier head or a
+    # follow-up review is sized on its own diff (`pipeline.context_stage`: the interdiff, or full diff if rebased).
+    return None if (pinned or not check_size) else size_reason(pr.additions + pr.deletions, pr.changed_files)
 
 
 # What a "dependency-only" or "documentation-only" change touches: the manifests and lockfiles package managers rewrite, and prose.
@@ -256,11 +262,18 @@ def review_pr(
         existing.head_sha = f"{existing.head_sha[:30]}~{existing.id:09d}"[:40]
         s.commit()
 
+    prior = None if pinned else followup.find_prior_session(s, repo, number, head)
+    prior_sha = prior.last_head_sha if prior is not None else ""
+
     def skip(reason: str) -> PrReview | None:
         """Record the head as skipped and, when reviews are posted, say so on the PR: a PR the poller has seen is never silent."""
         row = _claim(s, pr, "skipped", reason, at_sha)
         said = row is not None and rt.post_reviews and not pinned and not allow_closed
-        if row is not None and said and ReviewStatus(rt.gh, repo, number, head, rt.model).not_reviewing(reason):
+        if (
+            row is not None
+            and said
+            and ReviewStatus(rt.gh, repo, number, head, rt.model, prior_head_sha=prior_sha).not_reviewing(reason)
+        ):
             row.noted_at = _now()
             s.commit()
         return row or find(s, repo, number, head)
@@ -268,7 +281,7 @@ def review_pr(
     if since is not None and not pinned and _before(rt.gh.commit_date(repo, head), since):
         # Checked on the head fetched here, not the one the poll listed: a force-push in between must not slip an old head through.
         return skip(f"head committed before the review start ({since.isoformat()})")
-    why = skip_reason(pr, review_bots=review_bots, allow_closed=allow_closed, pinned=pinned)
+    why = skip_reason(pr, review_bots=review_bots, allow_closed=allow_closed, pinned=pinned, check_size=prior is None)
     if why is not None:
         return skip(why)
     if not pinned and not allow_closed:
@@ -283,7 +296,7 @@ def review_pr(
     if (
         rt.post_reviews and not pinned and not allow_closed
     ):  # the PR shows a 👀 and a status comment while this head is reviewed
-        status = ReviewStatus(rt.gh, repo, number, head, rt.model)
+        status = ReviewStatus(rt.gh, repo, number, head, rt.model, prior_head_sha=prior_sha)
         rt.statuses[(repo, number, head)] = status
         status.start()
     try:
@@ -455,7 +468,11 @@ def _backfill_notes(
         if row is None or row.status != "skipped" or row.noted_at is not None or _ready_after_draft(row, pr):
             continue
         said += 1
-        if ReviewStatus(rt.gh, repo, pr.number, pr.head_sha, rt.model).not_reviewing(row.detail):
+        prior = followup.find_prior_session(s, repo, pr.number, pr.head_sha)
+        prior_sha = prior.last_head_sha if prior is not None else ""
+        if ReviewStatus(rt.gh, repo, pr.number, pr.head_sha, rt.model, prior_head_sha=prior_sha).not_reviewing(
+            row.detail
+        ):
             row.noted_at = _now()
             s.commit()
 

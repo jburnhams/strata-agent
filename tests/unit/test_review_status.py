@@ -185,3 +185,88 @@ def test_the_cost_shows_what_was_charged_and_what_it_is_at_the_list_price_when_t
 def test_costs_that_differ_by_less_than_a_cent_are_not_shown_as_equal() -> None:
     line = Usage(turns=1, cost_usd=0.100, list_cost_usd=0.104).line(1)
     assert "$0.100000 charged, $0.104000 at list price" in line
+
+
+def test_followup_status_comment_reports_mode_progress_and_outcomes(http_server: ScriptedServer) -> None:
+    http_server.route("GET", "/user", {"login": "bot"})
+    http_server.route("GET", f"/repos/{REPO}/issues/7/comments", [])
+    http_server.route("POST", f"/repos/{REPO}/issues/7/comments", {"id": 1})
+    http_server.route("PATCH", f"/repos/{REPO}/issues/comments/1", {"id": 1})
+    http_server.route("POST", f"/repos/{REPO}/issues/7/reactions", {"id": 1})
+    http_server.route("GET", f"/repos/{REPO}/issues/7/reactions", [])
+    clock = [100.0]
+    st = ReviewStatus(
+        LocalGitHub(http_server.url, ""),
+        REPO,
+        7,
+        "b" * 40,
+        "m",
+        prior_head_sha="a" * 40,
+        clock=lambda: clock[0],
+    )
+
+    def last_body() -> str:
+        return json.loads([r for r in http_server.requests if r.method in ("POST", "PATCH")][-1].body)["body"]
+
+    st.start()
+    assert "Follow-up review of `bbbbbbbb` (since `aaaaaaaa`, automated, m)" in last_body()
+
+    st.followup_plan(rebased=False, files=2, added=15, removed=4, threads_replied=1, threads_changed=1)
+    plan_body = last_body()
+    assert "incremental diff `aaaaaaaa..bbbbbbbb` (2 files, +15/-4)" in plan_body
+    assert "reconciling 2 open threads (1 replied, 1 code changed)" in plan_body
+
+    clock[0] += 25
+    st.tool_used("ReadFile", {"path": "src/app.py"})
+    assert (
+        "Follow-up review of `bbbbbbbb` (incremental from `aaaaaaaa`, automated, m). 1 tool calls so far."
+        in last_body()
+    )
+
+    st.finish("done", "posted", 1, 1, threads_resolved=1)
+    assert (
+        "Follow-up review of `bbbbbbbb` (incremental from `aaaaaaaa`, automated, m): 1 comment posted in the review above (1 thread resolved)."
+        in last_body()
+    )
+
+    st.finish("done", "posted", 0, 0, threads_resolved=2)
+    assert "2 threads resolved; no new comments." in last_body()
+
+    st.finish("done", "clean", 0, 0)
+    assert "nothing to post." in last_body()
+
+    st.finish("skipped", "no code changes or new replies since last review", 0, 0)
+    assert (
+        "No follow-up review of `bbbbbbbb` (since `aaaaaaaa`, automated): no code changes or new replies since last review."
+        in last_body()
+    )
+
+    st.finish("failed", "infra_failure: timeout", 0, 0)
+    assert "The follow-up review of `bbbbbbbb` (since `aaaaaaaa`) did not finish" in last_body()
+    assert "It will be tried again." in last_body()
+
+    st.not_reviewing("a draft")
+    assert "Not running follow-up review of `bbbbbbbb` (since `aaaaaaaa`, automated): it is a draft" in last_body()
+
+
+def test_followup_plan_wording_for_rebase_and_thread_replies_only(http_server: ScriptedServer) -> None:
+    http_server.route("GET", "/user", {"login": "bot"})
+    http_server.route("GET", f"/repos/{REPO}/issues/7/comments", [])
+    http_server.route("POST", f"/repos/{REPO}/issues/7/comments", {"id": 1})
+    http_server.route("PATCH", f"/repos/{REPO}/issues/comments/1", {"id": 1})
+    http_server.route("GET", f"/repos/{REPO}/issues/7/reactions", [])
+    st = ReviewStatus(LocalGitHub(http_server.url, ""), REPO, 7, "b" * 40, "m")
+
+    def last_body() -> str:
+        return json.loads([r for r in http_server.requests if r.method in ("POST", "PATCH")][-1].body)["body"]
+
+    st.followup_plan(rebased=True, files=5, added=0, removed=0, prior_head_sha="a" * 40)
+    assert "full diff after rebase/force-push since `aaaaaaaa` (5 files); no open threads to reconcile." in last_body()
+
+    st.followup_plan(rebased=False, files=0, added=0, removed=0, threads_replied=1)
+    assert "no code changes since `aaaaaaaa`; reconciling 1 open thread (1 replied)." in last_body()
+    st.finish("done", "posted", 0, 0, threads_replied=1)
+    assert (
+        "Follow-up review of `bbbbbbbb` (thread replies since `aaaaaaaa`, automated, m): 1 thread reply; no new comments."
+        in last_body()
+    )

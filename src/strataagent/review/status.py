@@ -68,12 +68,14 @@ class ReviewStatus:
     number: int
     head_sha: str
     model: str
+    prior_head_sha: str = ""
     clock: Callable[[], float] = time.monotonic
     calls: int = 0
     _last_edit: float = field(default=0.0, init=False)
 
     _comment_id: int = field(default=0, init=False)
     _started: float | None = field(default=None, init=False)
+    _followup_mode: str = field(default="", init=False)
 
     def _write(self, text: str) -> bool:
         """Write the comment; True when it was written (False: logged, and the review goes on)."""
@@ -92,13 +94,68 @@ class ReviewStatus:
     def _head(self) -> str:
         return f"`{self.head_sha[:8]}`"
 
+    @property
+    def _prior(self) -> str:
+        return f"`{self.prior_head_sha[:8]}`"
+
+    @property
+    def _is_followup(self) -> bool:
+        return bool(self.prior_head_sha)
+
     def start(self) -> None:
         try:
             self.gh.add_eyes(self.repo, self.number)
         except Exception as e:
             log.warning("could not react to %s#%s: %s", self.repo, self.number, e)
         self._last_edit = self._started = self.clock()
-        self._write(f"👀 Reviewing {self._head} (automated, {self.model}). Reading the diff.")
+        if self._is_followup:
+            self._write(
+                f"👀 Follow-up review of {self._head} (since {self._prior}, automated, {self.model}). "
+                "Checking changes and open threads."
+            )
+        else:
+            self._write(f"👀 Reviewing {self._head} (automated, {self.model}). Reading the diff.")
+
+    def followup_plan(
+        self,
+        *,
+        rebased: bool,
+        files: int,
+        added: int,
+        removed: int,
+        threads_replied: int = 0,
+        threads_changed: int = 0,
+        prior_head_sha: str = "",
+    ) -> None:
+        """Record and publish how a follow-up review is running (incremental diff vs rebase fallback, plus thread count)."""
+        if prior_head_sha and not self.prior_head_sha:
+            self.prior_head_sha = prior_head_sha
+        if rebased:
+            self._followup_mode = f"full diff after rebase from {self._prior}"
+            scope = f"full diff after rebase/force-push since {self._prior} ({files} file{'s' if files != 1 else ''})"
+        elif files > 0:
+            self._followup_mode = f"incremental from {self._prior}"
+            scope = (
+                f"incremental diff `{self.prior_head_sha[:8]}..{self.head_sha[:8]}` "
+                f"({files} file{'s' if files != 1 else ''}, +{added}/-{removed})"
+            )
+        else:
+            self._followup_mode = f"thread replies since {self._prior}"
+            scope = f"no code changes since {self._prior}"
+        total_threads = threads_replied + threads_changed
+        if total_threads:
+            reasons: list[str] = []
+            if threads_replied:
+                reasons.append(f"{threads_replied} replied")
+            if threads_changed:
+                reasons.append(f"{threads_changed} code changed")
+            threads_part = (
+                f"reconciling {total_threads} open thread{'s' if total_threads != 1 else ''} ({', '.join(reasons)})"
+            )
+        else:
+            threads_part = "no open threads to reconcile"
+        self._last_edit = self.clock()
+        self._write(f"👀 Follow-up review of {self._head} (automated, {self.model}): {scope}; {threads_part}.")
 
     def tool_used(self, name: str, args: dict[str, Any]) -> None:
         self.calls += 1
@@ -107,7 +164,14 @@ class ReviewStatus:
         self._last_edit = self.clock()
         target = str(args.get("path") or args.get("pattern") or "")[:80]
         latest = f" Latest: {name} {target}".rstrip()
-        self._write(f"👀 Reviewing {self._head} (automated, {self.model}). {self.calls} tool calls so far.{latest}")
+        if self._is_followup:
+            mode = self._followup_mode or f"since {self._prior}"
+            self._write(
+                f"👀 Follow-up review of {self._head} ({mode}, automated, {self.model}). "
+                f"{self.calls} tool calls so far.{latest}"
+            )
+        else:
+            self._write(f"👀 Reviewing {self._head} (automated, {self.model}). {self.calls} tool calls so far.{latest}")
 
     def not_reviewing(self, reason: str) -> bool:
         """The PR was seen and will not be reviewed (yet): say so in the status comment, so a PR the poller has looked at is never silent."""
@@ -122,7 +186,11 @@ class ReviewStatus:
             why = "its latest commit is from before automatic review started; a new push will be reviewed"
         elif reason.startswith("the PR is "):
             why = reason.replace("the PR is", "it is", 1)
-        written = self._write(f"Not reviewing {self._head} (automated): {why}.")
+        if self._is_followup:
+            text = f"Not running follow-up review of {self._head} (since {self._prior}, automated): {why}."
+        else:
+            text = f"Not reviewing {self._head} (automated): {why}."
+        written = self._write(text)
         self._clear_eyes()  # a crashed earlier attempt at this PR may have left its 👀
         return written
 
@@ -151,20 +219,42 @@ class ReviewStatus:
         if threads_replied:
             thread_parts.append(f"{threads_replied} thread repl{'ies' if threads_replied != 1 else 'y'}")
         thread_tail = f" ({', '.join(thread_parts)})" if thread_parts else ""
-        if status == "done" and posted:
-            text = f"Reviewed {head} (automated, {self.model}): {posted} comment{'s' if posted != 1 else ''} posted in the review above{thread_tail}."
-        elif status == "done" and thread_parts:
-            text = f"Reviewed {head} (automated, {self.model}): {', '.join(thread_parts)}; no new comments."
-        elif status == "done":
-            text = f"Reviewed {head} (automated, {self.model}): nothing to post" + (
-                f" ({findings} finding(s) held back)." if findings else "."
-            )
-        elif status in ("skipped", "stale"):
-            text = f"Not reviewed {head}: {detail or status}."
+        if self._is_followup:
+            mode = self._followup_mode or f"since {self._prior}"
+            if status == "done" and posted:
+                text = (
+                    f"Follow-up review of {head} ({mode}, automated, {self.model}): "
+                    f"{posted} comment{'s' if posted != 1 else ''} posted in the review above{thread_tail}."
+                )
+            elif status == "done" and thread_parts:
+                text = f"Follow-up review of {head} ({mode}, automated, {self.model}): {', '.join(thread_parts)}; no new comments."
+            elif status == "done":
+                text = f"Follow-up review of {head} ({mode}, automated, {self.model}): nothing to post" + (
+                    f" ({findings} finding(s) held back)." if findings else "."
+                )
+            elif status in ("skipped", "stale"):
+                text = f"No follow-up review of {head} (since {self._prior}, automated): {detail or status}."
+            else:
+                text = (
+                    f"The follow-up review of {head} (since {self._prior}) did not finish ({detail[:200] or status})."
+                )
+                if "infra_failure" in detail:
+                    text += " It will be tried again."
         else:
-            text = f"The review of {head} did not finish ({detail[:200] or status})."
-            if "infra_failure" in detail:
-                text += " It will be tried again."
+            if status == "done" and posted:
+                text = f"Reviewed {head} (automated, {self.model}): {posted} comment{'s' if posted != 1 else ''} posted in the review above{thread_tail}."
+            elif status == "done" and thread_parts:
+                text = f"Reviewed {head} (automated, {self.model}): {', '.join(thread_parts)}; no new comments."
+            elif status == "done":
+                text = f"Reviewed {head} (automated, {self.model}): nothing to post" + (
+                    f" ({findings} finding(s) held back)." if findings else "."
+                )
+            elif status in ("skipped", "stale"):
+                text = f"Not reviewed {head}: {detail or status}."
+            else:
+                text = f"The review of {head} did not finish ({detail[:200] or status})."
+                if "infra_failure" in detail:
+                    text += " It will be tried again."
         if usage is not None and usage.turns:
             took = None if self._started is None else self.clock() - self._started  # no duration when start() never ran
             text += f"\n\n{usage.line(took)}"
