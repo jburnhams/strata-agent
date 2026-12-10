@@ -288,6 +288,8 @@ def outcome_text(record: clarify.ClarifyRecord) -> str:
     """The record of how a gate ended, for the thread."""
     if record.state == "expired":
         return "This question expired unanswered, so the run was stopped."
+    if record.state == "cancelled":
+        return "This question was cancelled by the owner, so the run was stopped."
     who = f"`{record.replied_by}`" if record.replied_by not in (None, "owner") else "the owner, on the run page"
     chosen = next((o.label for o in record.options if o.id == record.option_id), None)
     said = ". ".join(x for x in (chosen, record.answer) if x) or "answered"

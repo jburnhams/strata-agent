@@ -13,7 +13,7 @@ from strataagent.models import Gate, PipelineRun, VectorCandidate
 
 PIPELINE = "vectorise.review"
 Decision = Literal["approve", "reject"]
-GateState = Literal["open", "resolved", "expired", "superseded"]
+GateState = Literal["open", "resolved", "expired", "superseded", "cancelled"]
 
 
 class GateReply(ApiModel):
@@ -23,6 +23,7 @@ class GateReply(ApiModel):
 
 class GateRecord(ApiModel):
     id: int
+    gate_ref: str  # the id of this gate in the one gate resource (`gate_api`, `/api/gates/{gate_ref}`)
     kind: Literal["edge_approval"] = "edge_approval"
     pipeline_run_id: int
     run_id: int | None
@@ -42,6 +43,7 @@ def _utc(value: dt.datetime) -> dt.datetime:
 def _record(gate: Gate) -> GateRecord:
     return GateRecord(
         id=gate.id,
+        gate_ref=f"gate_e{gate.id:010d}",
         pipeline_run_id=gate.pipeline_run_id,
         run_id=gate.run_id,
         candidate_id=gate.candidate_id,
@@ -52,6 +54,10 @@ def _record(gate: Gate) -> GateRecord:
         resolved=_utc(gate.resolved) if gate.resolved is not None else None,
         expires=_utc(gate.expires),
     )
+
+
+def record_of(gate: Gate) -> GateRecord:
+    return _record(gate)
 
 
 def start_review(s: Session, item_id: int) -> PipelineRun:
@@ -138,6 +144,30 @@ def expire(s: Session, item_id: int | None = None) -> None:
     )
     _finish_edges(s, changed, "approval_expired")
     s.commit()
+
+
+def cancel(s: Session, gate_id: int) -> GateRecord:
+    """Close an open edge approval on a principal's say-so; the pipeline it held is blocked (`approval_cancelled`)."""
+    now = dt.datetime.now(dt.UTC)
+    pipeline_id = s.scalars(
+        update(Gate)
+        .where(Gate.id == gate_id, Gate.state == "open")
+        .values(state="cancelled", resolved=now, replied_by="owner")
+        .returning(Gate.pipeline_run_id)
+        .execution_options(synchronize_session=False)
+    ).first()
+    gate = s.get(Gate, gate_id, populate_existing=True)
+    if gate is None:
+        raise KeyError(f"There is no gate {gate_id}.")
+    if pipeline_id is None:
+        s.rollback()
+        gate = s.get_one(Gate, gate_id, populate_existing=True)
+        if gate.state == "cancelled":
+            return _record(gate)
+        raise ValueError(f"This approval is already {gate.state}, so it cannot be cancelled.")
+    _finish_edges(s, [pipeline_id], "approval_cancelled")
+    s.commit()
+    return _record(gate)
 
 
 def list_for_item(s: Session, item_id: int) -> list[GateRecord]:

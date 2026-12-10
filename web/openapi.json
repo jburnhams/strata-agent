@@ -600,6 +600,25 @@
     "title": "BenchScores",
     "type": "object"
    },
+   "ChannelRef": {
+    "properties": {
+     "target": {
+      "title": "Target",
+      "type": "string"
+     },
+     "type": {
+      "const": "github_pr",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "target"
+    ],
+    "title": "ChannelRef",
+    "type": "object"
+   },
    "ClarifyAction": {
     "description": "The one action an `approve_action` gate asks about: what, on which target, by which steps.",
     "properties": {
@@ -822,7 +841,8 @@
       "enum": [
        "open",
        "resolved",
-       "expired"
+       "expired",
+       "cancelled"
       ],
       "title": "State",
       "type": "string"
@@ -1051,6 +1071,137 @@
     "title": "Folder",
     "type": "object"
    },
+   "GateAction": {
+    "properties": {
+     "operation": {
+      "title": "Operation",
+      "type": "string"
+     },
+     "staged_paths": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Staged Paths",
+      "type": "array"
+     },
+     "steps": {
+      "title": "Steps",
+      "type": "string"
+     },
+     "target": {
+      "title": "Target",
+      "type": "string"
+     }
+    },
+    "required": [
+     "operation",
+     "target",
+     "steps",
+     "staged_paths"
+    ],
+    "title": "GateAction",
+    "type": "object"
+   },
+   "GateChannel": {
+    "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
+     },
+     "external_ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "External Ref"
+     },
+     "purpose": {
+      "enum": [
+       "conversation",
+       "mirror"
+      ],
+      "title": "Purpose",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "external_ref",
+     "purpose"
+    ],
+    "title": "GateChannel",
+    "type": "object"
+   },
+   "GateOption": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "implication": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Implication"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "label",
+     "implication"
+    ],
+    "title": "GateOption",
+    "type": "object"
+   },
+   "GateQuestion": {
+    "properties": {
+     "action": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/GateAction"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "context": {
+      "title": "Context",
+      "type": "string"
+     },
+     "options": {
+      "items": {
+       "$ref": "#/components/schemas/GateOption"
+      },
+      "title": "Options",
+      "type": "array"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text",
+     "context",
+     "options",
+     "action"
+    ],
+    "title": "GateQuestion",
+    "type": "object"
+   },
    "GateRecord": {
     "properties": {
      "bound_digest": {
@@ -1079,6 +1230,10 @@
      "expires": {
       "format": "date-time",
       "title": "Expires",
+      "type": "string"
+     },
+     "gate_ref": {
+      "title": "Gate Ref",
       "type": "string"
      },
      "id": {
@@ -1134,7 +1289,8 @@
        "open",
        "resolved",
        "expired",
-       "superseded"
+       "superseded",
+       "cancelled"
       ],
       "title": "State",
       "type": "string"
@@ -1142,6 +1298,7 @@
     },
     "required": [
      "id",
+     "gate_ref",
      "kind",
      "pipeline_run_id",
      "run_id",
@@ -1156,27 +1313,274 @@
     "title": "GateRecord",
     "type": "object"
    },
-   "GateReply": {
+   "GateReplyView": {
     "properties": {
-     "bound_digest": {
-      "pattern": "^[0-9a-f]{64}$",
-      "title": "Bound Digest",
+     "acted_on": {
+      "title": "Acted On",
+      "type": "boolean"
+     },
+     "at": {
+      "format": "date-time",
+      "title": "At",
       "type": "string"
      },
-     "decision": {
+     "author": {
+      "$ref": "#/components/schemas/PrincipalRef"
+     },
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "from": {
       "enum": [
-       "approve",
-       "reject"
+       "principal",
+       "participant",
+       "automation"
       ],
-      "title": "Decision",
+      "title": "From",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "match": {
+      "enum": [
+       "exact",
+       "inferred",
+       "none"
+      ],
+      "title": "Match",
+      "type": "string"
+     },
+     "option_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Option Id"
+     },
+     "text": {
+      "title": "Text",
       "type": "string"
      }
     },
     "required": [
-     "decision",
-     "bound_digest"
+     "id",
+     "at",
+     "channel",
+     "author",
+     "from",
+     "text",
+     "option_id",
+     "match",
+     "acted_on"
     ],
-    "title": "GateReply",
+    "title": "GateReplyView",
+    "type": "object"
+   },
+   "GateResolution": {
+    "properties": {
+     "outcome": {
+      "enum": [
+       "resume",
+       "execute",
+       "continue",
+       "amend",
+       "decline"
+      ],
+      "title": "Outcome",
+      "type": "string"
+     },
+     "reply_id": {
+      "title": "Reply Id",
+      "type": "string"
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Id"
+     }
+    },
+    "required": [
+     "reply_id",
+     "outcome",
+     "run_id"
+    ],
+    "title": "GateResolution",
+    "type": "object"
+   },
+   "GateView": {
+    "properties": {
+     "answerable_by_note": {
+      "title": "Answerable By Note",
+      "type": "string"
+     },
+     "bound_digest": {
+      "title": "Bound Digest",
+      "type": "string"
+     },
+     "channels": {
+      "items": {
+       "$ref": "#/components/schemas/GateChannel"
+      },
+      "title": "Channels",
+      "type": "array"
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "edge_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Edge Id"
+     },
+     "expires_at": {
+      "format": "date-time",
+      "title": "Expires At",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "clarify",
+       "approve_action",
+       "edge_approval",
+       "spinoff_approval"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "pipeline_run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pipeline Run Id"
+     },
+     "principal_set": {
+      "items": {
+       "anyOf": [
+        {
+         "enum": [
+          "principal",
+          "requested_by",
+          "issue_assignee",
+          "issue_reporter",
+          "pr_author",
+          "trigger_owner"
+         ],
+         "type": "string"
+        },
+        {
+         "$ref": "#/components/schemas/NamedRule-Output"
+        },
+        {
+         "$ref": "#/components/schemas/TeamRule"
+        }
+       ]
+      },
+      "title": "Principal Set",
+      "type": "array"
+     },
+     "question": {
+      "$ref": "#/components/schemas/GateQuestion"
+     },
+     "replies": {
+      "items": {
+       "$ref": "#/components/schemas/GateReplyView"
+      },
+      "title": "Replies",
+      "type": "array"
+     },
+     "resolution": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/GateResolution"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Id"
+     },
+     "stage": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stage"
+     },
+     "state": {
+      "enum": [
+       "open",
+       "resolved",
+       "expired",
+       "superseded",
+       "cancelled"
+      ],
+      "title": "State",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "kind",
+     "run_id",
+     "state",
+     "question",
+     "bound_digest",
+     "principal_set",
+     "answerable_by_note",
+     "channels",
+     "replies",
+     "resolution",
+     "expires_at",
+     "created_at",
+     "pipeline_run_id",
+     "stage",
+     "edge_id"
+    ],
+    "title": "GateView",
     "type": "object"
    },
    "HTTPValidationError": {
@@ -1359,6 +1763,46 @@
     "title": "NamedRule",
     "type": "object"
    },
+   "Page_GateView_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/GateView"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next"
+     },
+     "total": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Total"
+     }
+    },
+    "required": [
+     "items",
+     "next",
+     "total"
+    ],
+    "title": "Page[GateView]",
+    "type": "object"
+   },
    "Page_LearningCandidateOut_": {
     "properties": {
      "items": {
@@ -1506,6 +1950,29 @@
     "title": "PilotReport",
     "type": "object"
    },
+   "PrincipalRef": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "type": {
+      "enum": [
+       "user",
+       "service",
+       "team"
+      ],
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "id"
+    ],
+    "title": "PrincipalRef",
+    "type": "object"
+   },
    "ProblemReportOut": {
     "description": "One structured agent problem report queued for human triage (`ReportProblem`, memory.md §6).",
     "properties": {
@@ -1608,6 +2075,59 @@
      "status"
     ],
     "title": "ProblemReportUpdateIn",
+    "type": "object"
+   },
+   "ReplyRequest": {
+    "description": "The schema's `ReplyRequest`, plus `bound_digest` (required for an approval, see the module's opening).",
+    "properties": {
+     "bound_digest": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bound Digest"
+     },
+     "channel_message_ref": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Channel Message Ref"
+     },
+     "option_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Option Id"
+     },
+     "text": {
+      "anyOf": [
+       {
+        "maxLength": 4000,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Text"
+     }
+    },
+    "title": "ReplyRequest",
     "type": "object"
    },
    "RunBudgets": {
@@ -3015,6 +3535,135 @@
     "summary": "Get Bench Run"
    }
   },
+  "/api/gates": {
+   "get": {
+    "operationId": "get_gates_api_gates_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "state",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "State"
+      }
+     },
+     {
+      "in": "query",
+      "name": "answerable_by",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Answerable By"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "cursor",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Cursor"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_GateView_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Gates"
+   }
+  },
+  "/api/gates/{gate_id}": {
+   "get": {
+    "operationId": "get_gate_api_gates__gate_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "gate_id",
+      "required": true,
+      "schema": {
+       "title": "Gate Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GateView"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Gate"
+   }
+  },
   "/api/gates/{gate_id}/replies": {
    "post": {
     "operationId": "post_gate_reply_api_gates__gate_id__replies_post",
@@ -3025,7 +3674,7 @@
       "required": true,
       "schema": {
        "title": "Gate Id",
-       "type": "integer"
+       "type": "string"
       }
      }
     ],
@@ -3033,7 +3682,7 @@
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/GateReply"
+        "$ref": "#/components/schemas/ReplyRequest"
        }
       }
      },
@@ -3044,7 +3693,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/GateRecord"
+         "$ref": "#/components/schemas/GateView"
         }
        }
       },
@@ -3062,6 +3711,45 @@
      }
     },
     "summary": "Post Gate Reply"
+   }
+  },
+  "/api/gates/{gate_id}:cancel": {
+   "post": {
+    "operationId": "post_gate_cancel_api_gates__gate_id__cancel_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "gate_id",
+      "required": true,
+      "schema": {
+       "title": "Gate Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GateView"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Gate Cancel"
    }
   },
   "/api/health": {

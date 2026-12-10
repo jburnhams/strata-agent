@@ -70,6 +70,7 @@ export function vectorGateFixture(state: 'open' | 'expired' | 'superseded') {
   const candidate = (initialVectorCandidates[1] ?? [])[0] as VectorCandidateRecord
   return {
     id: 1,
+    gate_ref: 'gate_e0000000001',
     kind: 'edge_approval',
     pipeline_run_id: 1,
     run_id: 1,
@@ -436,14 +437,14 @@ export const handlers = [
   // A Haiku arm: a new run, and the arm's candidate added to the item (as the server records the best scene).
   http.get(at(paths.vectorGates), ({ params }) => HttpResponse.json(mock.vectorGates[Number(params.id)] ?? [])),
   http.post(at(paths.gateReply), async ({ params, request }) => {
-    const body = (await request.json()) as components['schemas']['GateReply']
+    const body = (await request.json()) as components['schemas']['ReplyRequest']
     const gate = Object.values(mock.vectorGates)
       .flat()
-      .find(g => g.id === Number(params.id))
-    if (!gate || gate.state !== 'open' || gate.bound_digest !== body.bound_digest)
+      .find(g => g.gate_ref === params.id)
+    if (!gate || gate.state !== 'open' || `sha256:${gate.bound_digest}` !== body.bound_digest)
       return refused('This approval is no longer open for that SVG.')
     gate.state = 'resolved'
-    gate.decision = body.decision
+    gate.decision = body.option_id as 'approve' | 'reject'
     gate.replied_by = 'owner'
     gate.resolved = new Date().toISOString()
     return HttpResponse.json(gate)
@@ -471,6 +472,7 @@ export const handlers = [
       mock.vectorGates[id] = [
         {
           id: runId,
+          gate_ref: `gate_e${String(runId).padStart(10, '0')}`,
           kind: 'edge_approval',
           pipeline_run_id: runId,
           run_id: runId,
