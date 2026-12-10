@@ -325,3 +325,23 @@ def test_a_busy_thread_hands_over_the_latest_replies_within_a_budget():
     assert "earlier replies left out for length" in block
     assert clarify.other_replies_block(many[:1]).count("left out") == 0
     assert clarify.other_replies_block([]) == ""
+
+
+def test_an_empty_principal_row_is_never_chosen_to_answer(db_session: Session, tmp_path: Path, github: LocalGitHub):
+    run = clarify_run(db_session, tmp_path)
+    sync(db_session, github)
+    gate = gate_of(db_session, run)
+    db_session.add(
+        ClarifyReply(
+            gate_id=gate.id,
+            ref="101",
+            author="octo",
+            sender="principal",
+            text="",
+            match="none",
+            created=dt.datetime.now(dt.UTC),
+        )
+    )
+    db_session.commit()
+    channels._answer(db_session, gate)  # pyright: ignore[reportPrivateUsage]
+    assert clarify.list_for_run(db_session, run.id)[0].state == "open"

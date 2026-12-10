@@ -294,10 +294,11 @@ def other_replies_block(replies: list[ClarifyReplyRecord]) -> str:
     kept: list[ClarifyReplyRecord] = []
     budget = MAX_OTHER_REPLIES_CHARS
     for r in reversed(said):  # the most recent first, so a busy thread keeps what was said last
-        if len(kept) >= MAX_OTHER_REPLIES or budget < len(r.text):
+        cost = len(r.text) + len(r.author) + 40  # the text and its markup
+        if len(kept) >= MAX_OTHER_REPLIES or budget < cost:
             break
         kept.append(r)
-        budget -= len(r.text)
+        budget -= cost
     kept.reverse()
     skipped = len(said) - len(kept)
     body = "".join(f'\n  <reply from="{r.sender}" author="{r.author}">{r.text}</reply>' for r in kept)

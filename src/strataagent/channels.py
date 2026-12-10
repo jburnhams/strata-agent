@@ -157,7 +157,7 @@ def poll(s: Session, gh: ReviewGitHub, cfg: review_config.ReviewConfig) -> None:
 def _answer(s: Session, gate: ClarifyGate) -> None:
     """Answer the gate with its first principal reply that has not been acted on."""
     rows = list(s.scalars(select(ClarifyReply).where(ClarifyReply.gate_id == gate.id).order_by(ClarifyReply.id)))
-    chosen = next((r for r in rows if r.sender == "principal" and not r.acted_on), None)
+    chosen = next((r for r in rows if r.sender == "principal" and not r.acted_on and (r.option_id or r.text)), None)
     if chosen is None:
         return
     others = [r for r in clarify.replies_of(s, gate.id) if r.sender == "participant"]
