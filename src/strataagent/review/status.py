@@ -75,7 +75,8 @@ class ReviewStatus:
     _comment_id: int = field(default=0, init=False)
     _started: float | None = field(default=None, init=False)
 
-    def _write(self, text: str) -> None:
+    def _write(self, text: str) -> bool:
+        """Write the comment; True when it was written (False: logged, and the review goes on)."""
         body = f"{MARKER}\n{text}"
         try:
             if self._comment_id:  # after the first write an edit is one request
@@ -84,6 +85,8 @@ class ReviewStatus:
                 self._comment_id = self.gh.upsert_comment(self.repo, self.number, MARKER, body)
         except Exception as e:  # the comment is a courtesy: nothing it hits may fail the review
             log.warning("could not write the review status on %s#%s: %s", self.repo, self.number, e)
+            return False
+        return True
 
     @property
     def _head(self) -> str:
@@ -106,7 +109,7 @@ class ReviewStatus:
         latest = f" Latest: {name} {target}".rstrip()
         self._write(f"👀 Reviewing {self._head} (automated, {self.model}). {self.calls} tool calls so far.{latest}")
 
-    def not_reviewing(self, reason: str) -> None:
+    def not_reviewing(self, reason: str) -> bool:
         """The PR was seen and will not be reviewed (yet): say so in the status comment, so a PR the poller has looked at is never silent."""
         why = reason.rstrip(".")
         if reason == "a draft":
@@ -119,7 +122,15 @@ class ReviewStatus:
             why = "its latest commit is from before automatic review started; a new push will be reviewed"
         elif reason.startswith("the PR is "):
             why = reason.replace("the PR is", "it is", 1)
-        self._write(f"Not reviewing {self._head} (automated): {why}.")
+        written = self._write(f"Not reviewing {self._head} (automated): {why}.")
+        self._clear_eyes()  # a crashed earlier attempt at this PR may have left its 👀
+        return written
+
+    def _clear_eyes(self) -> None:
+        try:
+            self.gh.remove_eyes(self.repo, self.number)
+        except Exception as e:
+            log.warning("could not remove the reaction on %s#%s: %s", self.repo, self.number, e)
 
     def finish(
         self,
@@ -131,7 +142,7 @@ class ReviewStatus:
         *,
         threads_resolved: int = 0,
         threads_replied: int = 0,
-    ) -> None:
+    ) -> bool:
         """Rewrite the comment with the outcome (and what the review took, when it ran) and take the 👀 off."""
         head = self._head
         thread_parts: list[str] = []
@@ -157,11 +168,9 @@ class ReviewStatus:
         if usage is not None and usage.turns:
             took = None if self._started is None else self.clock() - self._started  # no duration when start() never ran
             text += f"\n\n{usage.line(took)}"
-        self._write(text)
-        try:
-            self.gh.remove_eyes(self.repo, self.number)
-        except Exception as e:
-            log.warning("could not remove the reaction on %s#%s: %s", self.repo, self.number, e)
+        written = self._write(text)
+        self._clear_eyes()
+        return written
 
 
 def watch_tools(tools: list[ToolSpec], status: ReviewStatus) -> list[ToolSpec]:

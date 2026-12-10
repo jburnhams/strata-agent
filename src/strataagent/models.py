@@ -340,6 +340,9 @@ class PrReview(Base):
     findings_posted: Mapped[int] = mapped_column(Integer, default=0)
     github_review_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None)
     detail: Mapped[str] = mapped_column(Text, default="")
+    # When the PR's status comment last said what became of this head (a review's outcome, or why it is not reviewed): None until then, so a
+    # poll that posts can say it once for a head that was skipped before the comment existed or in a dry run.
+    noted_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
 
 
 class PrReviewThread(Base):
