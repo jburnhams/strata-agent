@@ -2713,6 +2713,10 @@
       "title": "Review Model",
       "type": "string"
      },
+     "review_passes": {
+      "title": "Review Passes",
+      "type": "string"
+     },
      "review_post": {
       "title": "Review Post",
       "type": "string"
@@ -2747,6 +2751,7 @@
      "review_llm_timeout",
      "review_settle",
      "review_workers",
+     "review_passes",
      "review_post",
      "review_diff_format",
      "redraw_model",

@@ -1692,6 +1692,8 @@ export interface components {
             review_llm_timeout: string;
             /** Review Model */
             review_model: string;
+            /** Review Passes */
+            review_passes: string;
             /** Review Post */
             review_post: string;
             /** Review Repos */

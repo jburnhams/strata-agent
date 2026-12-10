@@ -32,6 +32,15 @@ agent-design `formats.md` §5a: an approval is bound to the action and the bytes
 - `src/strataagent/models.py`, `src/strataagent/migrations/20261210_1d1bec854aa1_*.py` (**new**): `clarify_gates.inputs_digest` and `artifact_root`.
 - `tests/unit/test_approve_action.py`, `test_channels.py`: bound to bytes, changed file refused and re-asked, replay refused, missing file refused, re-asked on a thread.
 
+**Independent review passes, pooled (`review_passes`)**
+ReviewBench (57 pull requests, six languages) showed two independent passes found 6 to 8 points more of the known defects than one (paired t +2.2 to +2.5) with unchanged precision at about twice the cost, and a third added nothing; a second look at the first pass's own findings and the `References` and `BaseRead` tools did not clear the noise. Branch `claude/review-pooled-passes`.
+- `src/strataagent/review/passes.py` (**new**): candidates (every finding with its pass) and `pool` (findings within three lines of each other in one file are one point, strongest wording, more passes first).
+- `src/strataagent/review/pipeline.py`: `ReviewRuntime.passes`; `review_stage` takes a name, `skip` and `tolerate`; `pass_stage`, `merge_stage`; `build_pipeline` adds them when `passes` is above 1. The extra passes are copies of the first, wait for it to finish and skip follow-up reviews.
+- `src/strataagent/pipelines.py`: `AgentStage.skip` and `AgentStage.tolerate` (a tolerated stage is never retried through an MCP task, which can block the pipeline).
+- `src/strataagent/settings.py`, `review/runtime.py`, `cli.py` (`review bench --passes`), `review/bench.py` (candidates and pool beside the findings file), `web/` (settings type and fixture).
+- `docs/review-prompt-changes.md`, `docs/review.md`, `docs/progress.md`: the measurements and the setting. Default is 1.
+- `tests/unit/test_review_passes.py` (**new**), `test_pipelines.py`, `test_server.py`.
+
 **A review post that GitHub answers with a 500 or a rate limit is asked again**
 A review of strata-takeout #45 was lost at the post step to a GitHub 500, after its whole cost; three more were lost to "API rate limit exceeded". Branch `claude/post-retry`.
 - `src/strataagent/review/pipeline.py`: `post_review_retrying` asks again after 5, 15, 45 and 120 s for a 5xx, an unreachable GitHub or a rate-limit answer (not for a 422 or other refusals), looking first for the review the failed call may have made so none is posted twice.

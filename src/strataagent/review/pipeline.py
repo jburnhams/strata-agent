@@ -15,6 +15,7 @@ import os
 import shutil
 import stat
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -24,7 +25,7 @@ from strata_python.gitrepo import Checkout, checkout
 from strata_python.http import HttpError
 
 from strataagent import engine, pipelines
-from strataagent.review import followup, post
+from strataagent.review import followup, passes, post
 from strataagent.review.config import ReviewConfig
 from strataagent.review.diff import (
     DiffFormat,
@@ -83,6 +84,9 @@ class ReviewRuntime:
     post_clean: bool = False
     max_turns: int = 40
     max_cost_usd: float = 3.0
+    # Independent review passes whose findings are pooled (review/passes.py): 1 is the single pass; 2 costs about 1.8 times as much for
+    # about six points more recall (ReviewBench, docs/review-prompt-changes.md); a third pass added none. A follow-up review is always one pass.
+    passes: int = 1
     # False only for a benchmark that must review every task to measure the reviewer itself (review/bench.py).
     enforce_size: bool = True
     # The status shown on a PR while its head is reviewed (review/status.py), keyed (repo, number, head_sha); filled by the dispatcher.
@@ -237,11 +241,21 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
     return pipelines.DeterministicStage(name="context", fn=run)
 
 
+MAX_PASSES = 3  # a third pass added no recall (docs/review-prompt-changes.md), so more are not offered
 REVIEW_MAX_OUTPUT_TOKENS = 16_384
 REVIEW_MAX_INPUT_TOKENS = 3_000_000
 
 
-def review_stage(rt: ReviewRuntime) -> pipelines.AgentStage:
+def review_stage(
+    rt: ReviewRuntime,
+    name: str = "review",
+    *,
+    skip: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
+    tolerate: bool = False,
+) -> pipelines.AgentStage:
+    """One review agent. The extra passes are copies of the first (same message, prompt, model and tools) under another stage name; a copy is
+    `tolerate`d, so one that fails does not lose what the first pass and the others found."""
+
     def build_spec(data: dict[str, Any]) -> engine.RunSpec:
         is_followup = bool(data.get("followup"))
         return engine.RunSpec(
@@ -261,6 +275,7 @@ def review_stage(rt: ReviewRuntime) -> pipelines.AgentStage:
             ),
             context={
                 "workload": "github-review",
+                "stage": name,
                 "repo": data["repo"],
                 "number": data["number"],
                 "head_sha": data["head_sha"],
@@ -286,7 +301,54 @@ def review_stage(rt: ReviewRuntime) -> pipelines.AgentStage:
         status = rt.statuses.get((str(data["repo"]), int(data["number"]), str(data["head_sha"])))
         return ToolGroup(watch_tools(tools, status) if status is not None else tools)
 
-    return pipelines.AgentStage(name="review", build_spec=build_spec, build_tools=build_tools)
+    return pipelines.AgentStage(
+        name=name,
+        build_spec=build_spec,
+        build_tools=build_tools,
+        skip=skip,
+        tolerate=tolerate,
+    )
+
+
+def _outcome(data: dict[str, Any], name: str) -> dict[str, Any] | None:
+    out = data.get(name)
+    return cast(dict[str, Any], out) if isinstance(out, dict) else None
+
+
+def _first_pass_done(data: dict[str, Any]) -> dict[str, Any] | None:
+    """A pass beyond the first runs only for a full review whose first pass finished; a follow-up review (one push since the last) is one pass."""
+    first = _outcome(data, "review")
+    ok = first is not None and first.get("status") == "done" and not data.get("followup")
+    return None if ok else {"status": "skipped"}
+
+
+def pass_stage(rt: ReviewRuntime, n: int) -> pipelines.AgentStage:
+    return review_stage(rt, f"pass{n}", skip=_first_pass_done, tolerate=True)
+
+
+def merge_stage(rt: ReviewRuntime, names: list[str]) -> pipelines.DeterministicStage:
+    """Pool the findings of the passes that finished into the one review outcome the post stage reads. Every finding stays in `candidates`."""
+
+    def run(_s: Session, data: dict[str, Any], _root: Path | None) -> dict[str, Any]:
+        first = _outcome(data, "review")
+        done = [(n, o) for n in names if (o := _outcome(data, n)) is not None and o.get("status") == "done"]
+        if first is None or first.get("status") != "done" or data.get("followup"):
+            return {}
+        cands = passes.candidates_of(done)
+        kept, info = passes.pool(cands, rt.min_confidence)
+        info["stages"] = {n: sum(1 for c in cands if c["stage"] == n) for n, _ in done}
+        if len(done) < 2:
+            # Only the first pass finished: its review stands exactly as it was, but its candidates (the held ones too) are still recorded.
+            return {"candidates": cands, "pool": info}
+        summaries = [str(o.get("summary") or "") for _, o in done]
+        return {
+            "pass1": first,
+            "candidates": cands,
+            "pool": info,
+            "review": {**first, "findings": kept, "summary": " ".join(x for x in summaries if x)[:2000]},
+        }
+
+    return pipelines.DeterministicStage(name="merge", fn=run)
 
 
 # GitHub answers a review POST with a 500, or a rate-limit 403, now and then; the review is already paid for, so the post waits and asks again
@@ -401,4 +463,11 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
 
 
 def build_pipeline(rt: ReviewRuntime) -> pipelines.Pipeline:
-    return pipelines.Pipeline(name=PIPELINE_NAME, stages=[context_stage(rt), review_stage(rt), post_stage(rt)])
+    """context, review, then (when `rt.passes` is above 1) the other passes and the merge that pools them, then post."""
+    if not 1 <= rt.passes <= MAX_PASSES:
+        raise ValueError(f"passes is 1 to {MAX_PASSES}, not {rt.passes!r}")
+    extra = [pass_stage(rt, n) for n in range(2, rt.passes + 1)]
+    stages: list[pipelines.PipelineStage] = [context_stage(rt), review_stage(rt), *extra]
+    if extra:
+        stages.append(merge_stage(rt, ["review", *(st.name for st in extra)]))
+    return pipelines.Pipeline(name=PIPELINE_NAME, stages=[*stages, post_stage(rt)])

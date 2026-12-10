@@ -106,6 +106,13 @@ def model_usage(s: Session, pipeline_run_id: int) -> dict[str, Any]:
     }
 
 
+def bench_extras(run: PipelineRun) -> dict[str, Any]:
+    """What a multi-pass review recorded beyond the contract (readers ignore it): every candidate with its pass, and what pooling did, so a
+    result can be re-pooled or cut to the first k passes without a new review."""
+    state = cast(dict[str, Any], json.loads(run.state_json or "{}").get("data", {}))
+    return {k: state[k] for k in ("candidates", "pool") if k in state}
+
+
 INFRA_RETRY_WAIT_S = 60.0
 
 
@@ -117,6 +124,7 @@ def run_bench_task(
     llm_client: llm.LlmClient,
     workdir: Path | None = None,
     enforce_size: bool = True,
+    passes: int = 1,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
@@ -130,6 +138,7 @@ def run_bench_task(
         model=model,
         post_reviews=False,
         enforce_size=enforce_size,
+        passes=passes,
     )
     # The checkout is fetched by SHA from a local path: git refuses a SHA that is not an advertised ref unless told otherwise.
     os.environ.setdefault("GIT_CONFIG_COUNT", "1")
@@ -146,7 +155,7 @@ def run_bench_task(
             s, rt, nwo, number, llm_client=llm_client, force=True, allow_closed=True, at_sha=head
         )
     if row is not None and row.status == "skipped":  # the product's own policy (too large): an honest empty review
-        posted, held, usage = [], [], {"skipped": row.detail}
+        posted, held, usage, extras = [], [], {"skipped": row.detail}, {}
     elif row is None or row.status != "done" or row.pipeline_run_id is None:
         detail = f"{row.status} {row.detail}" if row else "no row"
         raise RuntimeError(f"review of {nwo}#{number} did not finish: {detail}")  # the task fails, as in the benchmark
@@ -156,6 +165,7 @@ def run_bench_task(
             raise RuntimeError(f"pipeline run {row.pipeline_run_id} of {nwo}#{number} is missing")
         posted, held = bench_findings(run)
         usage = {"held": len(held), **model_usage(s, run.id)}
+        extras = bench_extras(run)
     agent = env.get("RB_AGENT", "strata-agent")
     return {
         "pr": {"repo": str(pr_json["repo"]), "pr_number": number, "base": str(pr_json["base"]), "head": head},
@@ -172,4 +182,6 @@ def run_bench_task(
             for f in posted
         ],
         "usage": usage,
+        "passes": passes,
+        **extras,
     }
