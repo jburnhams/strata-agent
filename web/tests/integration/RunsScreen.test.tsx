@@ -174,10 +174,12 @@ describe('A run waiting for a person', () => {
     mock.runs = mock.runs.map(r => (r.id === 3 ? { ...r, status: 'waiting_human' } : r))
     mock.questions[3] = [channelFixture(3)]
     openApp('/runs/3')
-    expect(await screen.findByText(/Also posted on octo\/app#7/)).toBeInTheDocument()
+    expect(await screen.findByText(/Channel octo\/app#7/)).toBeInTheDocument()
     const replies = within(screen.getByRole('list', { name: 'Replies on the channel' }))
     expect(replies.getByText(/noted, cannot answer/)).toBeInTheDocument()
     expect(replies.getByText(/ignored/)).toBeInTheDocument()
+    expect(screen.getByText(/from the pull request author, ada, members of acme\/core/)).toBeInTheDocument()
+    expect(screen.queryByText(/recorded there too/)).not.toBeInTheDocument()
   })
 
   it('names the person who answered on the channel', async () => {
@@ -185,6 +187,23 @@ describe('A run waiting for a person', () => {
     openApp('/runs/3')
     expect(await screen.findByText(/Grey \(octo\)/)).toBeInTheDocument()
     expect(screen.getByText(/can answer/)).toBeInTheDocument()
+    expect(screen.getByText(/came after the question closed, resumed nothing/)).toBeInTheDocument()
+    expect(screen.getByText(/How it ended is recorded there too/)).toBeInTheDocument()
+  })
+
+  it('says which rules name who may answer, and that an answer on the run page is kept beside the channel replies', async () => {
+    const gate = channelFixture(3, 'resolved')
+    mock.questions[3] = [
+      {
+        ...gate,
+        principal_set: ['principal', 'requested_by', 'trigger_owner', 'issue_reporter', 'issue_assignee'],
+        replies: [{ ...gate.replies[0], id: 9, channel: 'ui', author: 'owner', sender: 'principal', acted_on: true }],
+      },
+    ]
+    openApp('/runs/3')
+    expect(await screen.findByText(/the people allowed to direct the bot, whoever requested the run/)).toBeInTheDocument()
+    expect(screen.getByText(/the issue reporter, the issue assignees/)).toBeInTheDocument()
+    expect(screen.getByText(/answered on the run page/)).toBeInTheDocument()
   })
 
   it('a decline puts the asking run back in the queue', async () => {

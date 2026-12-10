@@ -22,7 +22,7 @@ import json
 import secrets
 from typing import Literal, cast
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, TypeAdapter, field_validator, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
@@ -30,6 +30,7 @@ from strata_python.contracts import ApiModel
 from strataagent import engine, gates
 from strataagent.models import AgentRun, ClarifyGate, PipelineRun
 from strataagent.models import ClarifyReply as ClarifyReplyRow
+from strataagent.principals import DEFAULT_RULES, PrincipalRule
 
 # Under `defaults.policy` in the design; there is no policy file here yet, so the default is the constant.
 EXPIRY_DAYS = 7
@@ -91,6 +92,7 @@ class ClarifyReplyRecord(ApiModel):
     """A reply that arrived on the gate's channel. `sender` and `match` are the harness's assertions, `text` is not."""
 
     id: int
+    channel: str
     author: str
     sender: ReplySender
     text: str
@@ -111,6 +113,8 @@ class ClarifyRecord(ApiModel):
     action: ClarifyAction | None
     execute_run_id: int | None
     channel: str | None  # where it was also posted, as `owner/repo#N`
+    principal_set: list[PrincipalRule]  # who may answer, resolved when a reply arrives
+    mirrored: bool  # the outcome was recorded on the channel
     replies: list[ClarifyReplyRecord]
     bound_digest: str
     created: dt.datetime
@@ -151,6 +155,7 @@ def _replies(s: Session, gate_id: int) -> list[ClarifyReplyRecord]:
     return [
         ClarifyReplyRecord(
             id=r.id,
+            channel=r.channel,
             author=r.author,
             sender=cast(ReplySender, r.sender),
             text=r.text,
@@ -163,9 +168,17 @@ def _replies(s: Session, gate_id: int) -> list[ClarifyReplyRecord]:
     ]
 
 
+def rules_of(gate: ClarifyGate) -> list[PrincipalRule]:
+    if not gate.principal_json:
+        return list(DEFAULT_RULES)
+    return TypeAdapter(list[PrincipalRule]).validate_json(gate.principal_json)
+
+
 def record(s: Session | None, gate: ClarifyGate) -> ClarifyRecord:
     return ClarifyRecord(
         channel=_channel_target(gate),
+        principal_set=rules_of(gate),
+        mirrored=gate.mirror_ref is not None,
         replies=_replies(s, gate.id) if s is not None else [],
         id=gate.id,
         run_id=gate.run_id,
@@ -209,7 +222,9 @@ def open_gate(
     if s.scalar(select(ClarifyGate.id).where(ClarifyGate.run_id == run_id, ClarifyGate.state == "open")) is not None:
         raise ValueError("This run already has an open question; wait for its answer.")
     run = s.get(AgentRun, run_id)
-    channel = engine.RunSpec.model_validate_json(run.spec_json).channel if run is not None else None
+    run_spec = engine.RunSpec.model_validate_json(run.spec_json) if run is not None else None
+    channel = run_spec.channel if run_spec is not None else None
+    rules = run_spec.answerable_by if run_spec is not None else list(DEFAULT_RULES)
     if action is not None and run is not None and run.pipeline_run_id is not None:
         raise ValueError(
             "A pipeline stage cannot ask for approval yet; ask a clarify question or finish with a report."
@@ -231,6 +246,7 @@ def open_gate(
         kind="approve_action" if action is not None else "clarify",
         action_json=action.model_dump_json() if action is not None else None,
         channel_json=channel.model_dump_json() if channel is not None else None,
+        principal_json=TypeAdapter(list[PrincipalRule]).dump_json(rules).decode() if rules != DEFAULT_RULES else None,
     )
     s.add(gate)
     s.flush()
@@ -314,11 +330,14 @@ def reply(
     *,
     replied_by: str = "owner",
     others: list[ClarifyReplyRecord] | None = None,
+    source: ClarifyReplyRow | None = None,
 ) -> ClarifyRecord:
     """Answer the gate and resume its run, in one transaction. A repeat of the same answer returns the same record.
 
     `replied_by` is the person the harness attested (the owner on the run page, a login on a channel); `others` are
-    what other people said meanwhile, appended to a *resume* only: an execute run never gets them."""
+    what other people said meanwhile, appended to a *resume* only: an execute run never gets them. `source` is the recorded
+    channel reply that answers; without one the answer came from the run page and is recorded here, so every answer
+    has its reply row (`ui`, the one authenticated person)."""
     gate = s.get(ClarifyGate, gate_id)
     if gate is None:
         raise KeyError(f"There is no question {gate_id}.")
@@ -356,13 +375,32 @@ def reply(
         expire(s, gate.run_id)
         raise ValueError("This question is no longer open for that answer.")
     run = s.get_one(AgentRun, claimed, populate_existing=True)
+    if source is not None:
+        source.acted_on = True
+    else:
+        s.add(
+            ClarifyReplyRow(
+                gate_id=gate_id,
+                ref=f"ui-{gate_id}",
+                author=replied_by,
+                sender="principal",
+                text=(body.text or "").strip(),
+                match="exact" if body.option_id else "none",
+                created=now,
+                option_id=body.option_id,
+                acted_on=True,
+                channel="ui",
+            )
+        )
     action = _action(gate)
     if action is not None and body.option_id == APPROVE and not (body.text or "").strip():
         execute = _start_execute_run(s, run, gate, action)
         engine.end_approved_run(s, run, gate_id=gate_id, execute_run_id=execute.id)
         s.execute(update(ClarifyGate).where(ClarifyGate.id == gate_id).values(execute_run_id=execute.id))
     else:
-        engine.resume_from_human(s, run, answer + other_replies_block(others or []), gate_id=gate_id)
+        # Channel callers pass what they read; an answer on the run page hears the participants already recorded.
+        heard = [r for r in replies_of(s, gate_id) if r.sender == "participant"] if others is None else others
+        engine.resume_from_human(s, run, answer + other_replies_block(heard), gate_id=gate_id)
     s.commit()
     return record(s, s.get_one(ClarifyGate, gate_id, populate_existing=True))
 

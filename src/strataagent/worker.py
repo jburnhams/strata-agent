@@ -206,7 +206,13 @@ def tick(
 
     gates.expire(s)
     clarify.expire(s)
-    channels.sync(s)
+    try:
+        channels.sync(s)
+    except (
+        Exception
+    ):  # a channel problem (GitHub, a bad row) must not stop unrelated runs; the gate stays for the run page
+        logger.exception("syncing gate channels failed; carrying on with the runs")
+        s.rollback()
     # The engine commits terminal status before workload finalization. Recover the gap after a crash.
     unfinished = list(
         s.scalars(

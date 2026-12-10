@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 from strata_python.github import GitHub
+from strata_python.http import HttpError
 
 
 @dataclass(frozen=True)
@@ -219,6 +220,22 @@ class ReviewGitHub(GitHub):
             headers=self._headers(),
         ).raise_for_status()
         return int(cast(dict[str, Any], reply.json())["id"])
+
+    def issue(self, repo: str, number: int) -> dict[str, Any]:
+        """The issue (or pull request) as GitHub keeps it: its reporter (`user`) and `assignees`."""
+        return cast(dict[str, Any], self._get_json(f"/repos/{repo}/issues/{number}"))
+
+    def is_team_member(self, team: str, login: str) -> bool:
+        """Whether `login` is an active member of `org/team-slug`. A team that does not exist, or that this token may
+        not read, has no members as far as a gate is concerned (so nobody is let in by an error)."""
+        org, _, slug = team.partition("/")
+        if not org or not slug:
+            return False
+        try:
+            data = cast(dict[str, Any], self._get_json(f"/orgs/{org}/teams/{slug}/memberships/{login}"))
+        except HttpError:
+            return False
+        return data.get("state") == "active"
 
     def post_issue_comment(self, repo: str, number: int, body: str) -> int:
         """Post a conversation comment on the PR; returns the new comment id."""

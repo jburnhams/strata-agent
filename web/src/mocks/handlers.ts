@@ -99,6 +99,8 @@ export function questionFixture(runId: number, state: 'open' | 'resolved' | 'exp
     action: null,
     execute_run_id: null,
     channel: null,
+    principal_set: ['principal'],
+    mirrored: false,
     replies: [],
     bound_digest: 'b'.repeat(64),
     created: '2026-12-09T10:00:00Z',
@@ -117,9 +119,12 @@ export function channelFixture(runId: number, state: 'open' | 'resolved' = 'open
   return {
     ...base,
     channel: 'octo/app#7',
+    principal_set: ['pr_author', { named: { type: 'user', id: 'ada' } }, { team: 'acme/core' }],
+    mirrored: state === 'resolved',
     replies: [
       {
         id: 1,
+        channel: 'github_pr',
         author: 'visitor',
         sender: 'participant',
         text: 'I prefer grey, honestly',
@@ -130,6 +135,7 @@ export function channelFixture(runId: number, state: 'open' | 'resolved' = 'open
       },
       {
         id: 2,
+        channel: 'github_pr',
         author: 'ci-helper[bot]',
         sender: 'automation',
         text: 'blue',
@@ -142,6 +148,7 @@ export function channelFixture(runId: number, state: 'open' | 'resolved' = 'open
         ? [
             {
               id: 3,
+              channel: 'github_pr',
               author: 'octo',
               sender: 'principal' as const,
               text: 'grey',
@@ -149,6 +156,21 @@ export function channelFixture(runId: number, state: 'open' | 'resolved' = 'open
               match: 'exact' as const,
               acted_on: true,
               created: '2026-12-09T11:00:00Z',
+            },
+          ]
+        : []),
+      ...(state === 'resolved'
+        ? [
+            {
+              id: 4,
+              channel: 'github_pr',
+              author: 'octo',
+              sender: 'principal' as const,
+              text: 'actually blue',
+              option_id: 'o1',
+              match: 'exact' as const,
+              acted_on: false,
+              created: '2026-12-09T12:00:00Z',
             },
           ]
         : []),

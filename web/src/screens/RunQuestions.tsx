@@ -18,19 +18,42 @@ import { api, type ClarifyRecord, keys } from '../api'
 
 const SENDER_WORDS = { principal: 'can answer', participant: 'noted, cannot answer', automation: 'ignored' } as const
 
+type Rule = ClarifyRecord['principal_set'][number]
+
+/** A rule in the words a person would use. */
+function ruleWords(rule: Rule): string {
+  if (typeof rule === 'object') return 'named' in rule ? rule.named.id : `members of ${rule.team}`
+  return {
+    principal: 'the people allowed to direct the bot',
+    requested_by: 'whoever requested the run',
+    trigger_owner: 'whoever requested the run',
+    pr_author: 'the pull request author',
+    issue_reporter: 'the issue reporter',
+    issue_assignee: 'the issue assignees',
+  }[rule]
+}
+
+/** What a reply did, so a late one is not mistaken for an answer. */
+function replyWords(r: ClarifyRecord['replies'][number], closed: boolean): string {
+  if (r.channel === 'ui') return 'answered on the run page'
+  if (r.sender === 'principal' && !r.acted_on && closed) return 'came after the question closed, resumed nothing'
+  return SENDER_WORDS[r.sender]
+}
+
 /** What was said where the question was also posted, and who of them counts. */
 function ChannelReplies({ gate }: { gate: ClarifyRecord }) {
   if (!gate.channel) return null
   return (
     <div className="grid gap-1">
       <p className="type-body-sm text-muted-foreground">
-        Also posted on {gate.channel}. A reply there from someone allowed to answer answers it here.
+        Channel {gate.channel}. A reply there answers it here from {gate.principal_set.map(ruleWords).join(', ')}.
+        {gate.mirrored && ' How it ended is recorded there too.'}
       </p>
       {gate.replies.length > 0 && (
         <ul aria-label="Replies on the channel" className="grid gap-1">
           {gate.replies.map(r => (
             <li key={r.id} className="type-body-sm">
-              <strong>{r.author}</strong> ({SENDER_WORDS[r.sender]}): {r.text}
+              <strong>{r.author}</strong> ({replyWords(r, gate.state !== 'open')}): {r.text}
             </li>
           ))}
         </ul>

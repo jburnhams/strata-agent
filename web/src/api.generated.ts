@@ -923,10 +923,14 @@ export interface components {
              * @enum {string}
              */
             kind: "clarify" | "approve_action";
+            /** Mirrored */
+            mirrored: boolean;
             /** Option Id */
             option_id: string | null;
             /** Options */
             options: components["schemas"]["ClarifyOption"][];
+            /** Principal Set */
+            principal_set: (("principal" | "requested_by" | "issue_assignee" | "issue_reporter" | "pr_author" | "trigger_owner") | components["schemas"]["NamedRule-Output"] | components["schemas"]["TeamRule"])[];
             /** Question */
             question: string;
             /** Replied By */
@@ -964,6 +968,8 @@ export interface components {
             acted_on: boolean;
             /** Author */
             author: string;
+            /** Channel */
+            channel: string;
             /**
              * Created
              * Format: date-time
@@ -1119,6 +1125,36 @@ export interface components {
              */
             status: "candidate" | "promoted" | "rejected";
         };
+        /** Named */
+        "Named-Input": {
+            /** Id */
+            id: string;
+            /**
+             * Type
+             * @default user
+             * @enum {string}
+             */
+            type: "user" | "service" | "team";
+        };
+        /** Named */
+        "Named-Output": {
+            /** Id */
+            id: string;
+            /**
+             * Type
+             * @default user
+             * @enum {string}
+             */
+            type: "user" | "service" | "team";
+        };
+        /** NamedRule */
+        "NamedRule-Input": {
+            named: components["schemas"]["Named-Input"];
+        };
+        /** NamedRule */
+        "NamedRule-Output": {
+            named: components["schemas"]["Named-Output"];
+        };
         /** Page[LearningCandidateOut] */
         Page_LearningCandidateOut_: {
             /** Items */
@@ -1238,6 +1274,8 @@ export interface components {
          * @description Request body for queueing a new run (from a saved template or ad-hoc).
          */
         RunCreateIn: {
+            /** Answerable By */
+            answerable_by?: (("principal" | "requested_by" | "issue_assignee" | "issue_reporter" | "pr_author" | "trigger_owner") | components["schemas"]["NamedRule-Input"] | components["schemas"]["TeamRule"])[] | null;
             /** Ask User */
             ask_user?: boolean | null;
             /** Channel */
@@ -1254,6 +1292,8 @@ export interface components {
             model?: string | null;
             /** Priority */
             priority?: ("high" | "normal" | "low") | null;
+            /** Requested By */
+            requested_by?: string | null;
             /** System Prompt */
             system_prompt?: string | null;
             /** Template Name */
@@ -1513,6 +1553,11 @@ export interface components {
         SweepRequest: {
             /** Backends */
             backends?: string[] | null;
+        };
+        /** TeamRule */
+        TeamRule: {
+            /** Team */
+            team: string;
         };
         /**
          * TemplateIn

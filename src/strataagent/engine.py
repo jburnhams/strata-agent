@@ -27,6 +27,7 @@ from strata_python.contracts import ApiModel
 from strataagent import artifacts, llm
 from strataagent.mcp_client import SNAPSHOT_REFUSAL_PREFIX, McpError, McpToolSnapshotChanged
 from strataagent.models import AgentRun, LearningCandidate, ProblemReport, RunEvent
+from strataagent.principals import DEFAULT_RULES, PrincipalRule
 from strataagent.tools import PendingMcpTask, ToolContext, ToolGroup, ToolResult, unknown_mcp_outcome
 
 RunStatus = Literal[
@@ -91,6 +92,9 @@ class RunSpec(ApiModel):
     # Grants the Keel built-ins and `Complete` to a run with no criteria or MCP servers (which otherwise has no tools):
     # the run an approval starts needs them to act and finish, but must not be able to ask again.
     keel_tools: bool = False
+    # Who asked for the run (a login on a channel; `owner` is the one person at the run page) and who may answer its gates.
+    requested_by: str = "owner"
+    answerable_by: list[PrincipalRule] = Field(default_factory=lambda: list(DEFAULT_RULES))
     # Also post the run's gate questions here and take replies from here (`channels.py`).
     channel: GateChannel | None = None
 
