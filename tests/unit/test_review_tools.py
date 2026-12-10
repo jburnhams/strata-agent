@@ -167,7 +167,7 @@ def test_run_check_is_refused_when_the_network_cannot_be_cut(
 
 def test_review_tools_include_run_check_only_when_checks_exist(ws: tools.ReviewWorkspace) -> None:
     names = [t.name for t in tools.review_tools(ws)]
-    assert names == ["ReadFile", "Grep", "ListFiles", "FileDiff", "RunCheck", "Complete"]
+    assert names == ["ReadFile", "Grep", "Definition", "Outline", "ListFiles", "FileDiff", "RunCheck", "Complete"]
     bare = tools.ReviewWorkspace(co=ws.co, diff=ws.diff, checks={})
     assert "RunCheck" not in [t.name for t in tools.review_tools(bare)]
 

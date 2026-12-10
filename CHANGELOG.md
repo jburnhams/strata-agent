@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-10
+
+**The review agent reads less: Definition, Outline, grep context and a reading paragraph (branch `claude/review-read-less`)**
+Jonathan: improve the review agent's efficiency (fewer turns, smaller requests) with better tools and context. Measured on 57 PRs across six languages (TypeScript, Python, Go, C#, JavaScript, Rust), one run each, Ember reviewer and judge, paired against the same prompt without this change:
+- turns 14.8 to 12.8 (paired t -2.8), cost per review $0.0277 to $0.0232 at list price (t -3.4), mean request 38.2k to 34.1k tokens (t -3.6); recall unchanged (41.6 % both), precision 91.9 % to 90.0 %, composite score 0.491 to 0.491 (the efficiency share of the score is small).
+- `src/strataagent/review/tools.py`: the review agent is also offered `Definition` and `Outline` (shared module `repotools.py`).
+- `src/strataagent/review/envelope.py`: a "Reading" paragraph: results are re-sent every turn, so read what you need; Outline, Definition, grep `context`, ReadFile ranges; the diff already shows the changed lines.
+- Measured again on current main (v3 plus the v4 line), 56 PRs: score 0.449 to 0.481, recall 36.5 % to 39.6 % (not significant), precision 90.8 % to 94.0 %, turns 11.6 to 12.9, cost per review $0.0230 to $0.0236. Also found: the v4 line itself lowers recall against v3 by 6.2 points (paired t -2.4) while saving 3.4 turns and 17 % cost (`docs/review-prompt-changes.md`). Not separated: which half (tools or paragraph) does the work; per-language differences are inside the noise (8 to 10 PRs a language, a standard error of about 5 points). Other variants tried on the same PRs (wider scope with performance, accessibility and API findings; a 150-line window) did not beat the baseline: see `docs/progress.md`.
+
 ## 2026-12-09 (approve gates)
 
 **Approve-action gates: a yes starts a fresh run that takes one named action (branch `claude/project-thread-pg4c8c`)**

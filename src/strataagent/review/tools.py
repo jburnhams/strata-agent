@@ -4,7 +4,7 @@ read the tree at the head SHA, search it, list it, see one file's diff again, an
 Why these and not a shell (agent-design says review roles have no `Bash`): a model that can run any command on a
 machine that holds the owner's tokens, reading a PR written by anyone, is the confused-deputy case the design is built
 to avoid. The need behind the ask ("read other files, run a build") is met by two narrower things:
-- reads go through `ReadFile`, `Grep` and `ListFiles`, which are confined to the checkout and cap what they return;
+- reads go through `ReadFile`, `Grep`, `Definition`, `Outline` and `ListFiles`, which are confined to the checkout and cap what they return;
 - builds go through `RunCheck`, which runs only commands named in `review.json` (never in the PR), with no shell,
   in a scratch copy of the tree, with a timeout, a minimal environment and (where the OS allows) no network.
 
@@ -37,8 +37,10 @@ from strataagent.repotools import (
     RepoView,
     err,
     int_arg,
+    make_definition,
     make_grep,
     make_list_files,
+    make_outline,
     make_read_file,
 )
 from strataagent.repotools import (
@@ -236,7 +238,14 @@ def review_tools(
     interdiff: ReviewDiff | None = None,
     reconcile_ids: tuple[str, ...] = (),
 ) -> list[ToolSpec]:
-    tools = [make_read_file(ws), make_grep(ws), make_list_files(ws), make_file_diff(ws)]
+    tools = [
+        make_read_file(ws),
+        make_grep(ws),
+        make_definition(ws),
+        make_outline(ws),
+        make_list_files(ws),
+        make_file_diff(ws),
+    ]
     if ws.checks:
         tools.append(make_run_check(ws))
     tools.append(make_review_complete(ws.diff, interdiff=interdiff, reconcile_ids=reconcile_ids))
