@@ -260,6 +260,10 @@ def open_gate(
         raise ValueError("This run already has an open question; wait for its answer.")
     run = s.get(AgentRun, run_id)
     run_spec = engine.RunSpec.model_validate_json(run.spec_json) if run is not None else None
+    if run_spec is not None and not run_spec.ask_user:
+        # Granted per run. The stage or tool group that a driver builds may still offer the tool (a pipeline stage's own
+        # tools), so the grant is checked here too: an approved action's run is made with it off and must stay so.
+        raise ValueError("This run was not granted AskUser.")
     channel = run_spec.channel if run_spec is not None else None
     rules = run_spec.answerable_by if run_spec is not None else list(DEFAULT_RULES)
     if action is not None:
@@ -431,7 +435,11 @@ def reply(
         )
     action = _action(gate)
     if action is not None and body.option_id == APPROVE and not (body.text or "").strip():
-        execute = _start_execute_run(s, run, gate, action)
+        try:
+            execute = _start_execute_run(s, run, gate, action)
+        except ValueError:  # the stage moved on: nothing was claimed or started, so the gate stays as it was
+            s.rollback()
+            raise
         engine.end_approved_run(s, run, gate_id=gate_id, execute_run_id=execute.id)
         s.execute(update(ClarifyGate).where(ClarifyGate.id == gate_id).values(execute_run_id=execute.id))
     else:
@@ -510,7 +518,7 @@ def _start_execute_run(s: Session, asking: AgentRun, gate: ClarifyGate, action: 
         stage_name=asking.stage_name,
         commit=False,
     )
-    pipeline = s.get(PipelineRun, asking.pipeline_run_id) if asking.pipeline_run_id is not None else None
-    if pipeline is not None:
+    if asking.pipeline_run_id is not None:
+        pipeline = s.get_one(PipelineRun, asking.pipeline_run_id, populate_existing=True)
         pipelines.replace_attempt(s, pipeline, asking, execute)
     return execute

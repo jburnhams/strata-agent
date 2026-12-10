@@ -182,6 +182,7 @@ def test_an_approved_stage_hands_the_stage_to_the_execute_run(db_session: Sessio
         pipeline_run_id=pipeline.id,
         stage_name="act",
     )
+    pipeline.state_json = json.dumps({"active_run_id": run.id})
     out = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools(), artifact_root=tmp_path)
     assert out.status == "waiting_human"
     gate = db_session.scalars(select(ClarifyGate)).one()
@@ -271,32 +272,95 @@ def test_a_file_deleted_between_the_question_and_the_yes_stays_refused(db_sessio
     assert clarify.list_for_run(db_session, run.id)[0].bound_digest == gate.bound_digest
 
 
-def test_a_pipeline_goes_on_from_the_action_a_stage_had_approved(db_session: Session, tmp_path: Path):
-    """The asking run parks the pipeline; a yes starts the execute run as the stage's attempt, and the next advance
-    drives it and takes its outcome as the stage's, not the asking run's."""
+def stage_pipeline(retry: object = None):
     from strataagent import pipelines
 
-    stage_tools = lambda _d: tools()  # noqa: E731
-    pipe = pipelines.Pipeline(
+    return pipelines.Pipeline(
         name="p",
         stages=[
             pipelines.AgentStage(
                 name="act",
                 build_spec=lambda _d: engine.RunSpec(initial_user_message="go", ask_user=True),
-                build_tools=stage_tools,
+                build_tools=lambda _d: tools(),  # offers AskUser to the execute run too
+                retry=retry,  # pyright: ignore[reportArgumentType]
             )
         ],
     )
+
+
+def test_a_pipeline_goes_on_from_the_action_a_stage_had_approved(db_session: Session, tmp_path: Path):
+    """The asking run parks the pipeline; a yes starts the execute run as the stage's attempt, and the next advance
+    drives it and takes its outcome as the stage's, not the asking run's. The stage's tools offer AskUser, but the
+    execute run was not granted it, so a second ask is refused instead of looping."""
+    from strataagent import pipelines
+
+    pipe = stage_pipeline()
     fake = ScriptedLlm(
         [
             call("AskUser", "a1", kind="approve", question="Push?", action=ACTION),
+            call("AskUser", "a2", kind="approve", question="Again?", action=ACTION),
             call("Complete", "c1", status="done", summary="pushed"),
         ]
     )
     pr = pipelines.start_pipeline(db_session, pipe, {}, llm_client=fake, artifact_root=tmp_path)
     assert pr.status == "waiting"
     gate = db_session.scalars(select(ClarifyGate)).one()
-    approve(db_session, gate.id)
+    done_gate = approve(db_session, gate.id)
     done = pipelines.advance_pipeline(db_session, pr.id, pipe, llm_client=fake, artifact_root=tmp_path)
     assert done.status == "done"
     assert "pushed" in (done.output_json or "")
+    assert len(db_session.scalars(select(ClarifyGate)).all()) == 1
+    asked = [e for e in engine.list_events(db_session, done_gate.execute_run_id or 0) if e.kind == "tool_result"]
+    assert "was not granted AskUser" in asked[0].payload["text"]
+
+
+def test_the_worker_leaves_a_stage_handover_to_the_pipeline(db_session: Session, tmp_path: Path):
+    """Its generic tools are not the stage's, so a tick before the next advance must not drive the execute run."""
+    from strataagent import pipelines
+
+    pipe = stage_pipeline()
+    fake = ScriptedLlm([call("AskUser", "a1", kind="approve", question="Push?", action=ACTION)])
+    pr = pipelines.start_pipeline(db_session, pipe, {}, llm_client=fake, artifact_root=tmp_path)
+    done_gate = approve(db_session, db_session.scalars(select(ClarifyGate)).one().id)
+    assert worker.tick(db_session, llm_client=fake, artifact_root=tmp_path) == []
+    execute = db_session.get_one(AgentRun, done_gate.execute_run_id)
+    assert execute.status == "queued"
+    assert pr.id == execute.pipeline_run_id
+
+
+def test_a_handover_does_not_use_up_a_retry_attempt(db_session: Session, tmp_path: Path):
+    from strataagent import pipelines
+
+    pipe = stage_pipeline(pipelines.RetryPolicy(max_attempts=2, on=("failed",)))
+    fake = ScriptedLlm(
+        [
+            call("AskUser", "a1", kind="approve", question="Push?", action=ACTION),
+            call("Complete", "c1", status="failed", summary="no"),
+            call("Complete", "c2", status="done", summary="second try"),
+        ]
+    )
+    pr = pipelines.start_pipeline(db_session, pipe, {}, llm_client=fake, artifact_root=tmp_path)
+    approve(db_session, db_session.scalars(select(ClarifyGate)).one().id)
+    done = pipelines.advance_pipeline(db_session, pr.id, pipe, llm_client=fake, artifact_root=tmp_path)
+    assert done.status == "done"  # the execute run failed once and got its one retry
+    assert "second try" in (done.output_json or "")
+
+
+def test_a_yes_is_refused_once_the_stage_has_moved_on(db_session: Session, tmp_path: Path):
+    """A retry replaced the asking run: its approval must not pull the pipeline back."""
+    import json
+
+    from strataagent import pipelines
+
+    pipe = stage_pipeline()
+    fake = ScriptedLlm([call("AskUser", "a1", kind="approve", question="Push?", action=ACTION)])
+    pr = pipelines.start_pipeline(db_session, pipe, {}, llm_client=fake, artifact_root=tmp_path)
+    gate = db_session.scalars(select(ClarifyGate)).one()
+    state = json.loads(pr.state_json)
+    state["active_run_id"] = None
+    pr.state_json = json.dumps(state)
+    db_session.commit()
+    with pytest.raises(ValueError, match="moved on"):
+        approve(db_session, gate.id)
+    assert db_session.get_one(ClarifyGate, gate.id).state == "open"
+    assert db_session.scalars(select(AgentRun).where(AgentRun.parent_run_id.is_not(None))).first() is None
