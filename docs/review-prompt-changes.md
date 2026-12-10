@@ -22,10 +22,10 @@ The prompt is unchanged by this entry. `review_passes` (setting; `ReviewRuntime.
 | passes | recall vs one pass | precision | cost per review |
 |---|---|---|---|
 | 1 | baseline (41.6 %) | 92.7 % | $0.026 (list price), 13 turns |
-| 2 | +6.3 points (paired t +2.5) | +0.1 points (t +0.0) | about 1.8 times (estimated from the pass count) |
+| 2 | +8.1 points (paired t +2.2), run on its own; +6.3 (t +2.5) as the first two passes of the three-pass run | -0.7 (t -0.4); +0.1 | $0.051, 1.95 times, 27 turns |
 | 3 | +6.3 points (t +2.2); no gain over two passes (t -0.0) | -3.3 points (t -1.3) | $0.071, 2.7 times, 38 turns |
 
-57 pull requests in six languages, one run each, Muse Ember 1.1 as reviewer and judge, paired by pull request; noise floor (the same configuration run twice) -1.3 points of recall. The two-pass row is the first two passes of the three-pass run, re-pooled from the stored candidates; a run of two passes on its own is the confirmation (see the progress entry). Default stays 1: two passes double the model spend of every review, which is a choice of the deployment, not of the code. Also measured and not adopted: a second look at the first pass's own findings (generic +3.9 points, t +1.5; naming the unopened changed files +2.9, t +1.0; about 2 and 1.8 times the cost), a `References` tool (+1.7, t +0.6) and a `BaseRead` tool (-0.1, t -0.0). Run records: agent-design `data/evaluations/EVAL-REVIEWBENCH-REPEATED-DISCOVERY.yaml`.
+57 pull requests in six languages, one run each, Muse Ember 1.1 as reviewer and judge, paired by pull request; noise floor (the same configuration run twice) -1.3 points of recall. The two-pass row has two measurements: a run of two passes on its own, and the first two passes of the three-pass run re-pooled from its stored candidates; they agree within noise (+1.7 points apart, t +0.5). Default stays 1: two passes double the model spend of every review, which is a choice of the deployment, not of the code. Also measured and not adopted: a second look at the first pass's own findings (generic +3.9 points, t +1.5; naming the unopened changed files +2.9, t +1.0; about 2 and 1.8 times the cost), a `References` tool (+1.7, t +0.6) and a `BaseRead` tool (-0.1, t -0.0). Run records: agent-design `data/evaluations/EVAL-REVIEWBENCH-REPEATED-DISCOVERY.yaml`.
 
 ## Evidence
 

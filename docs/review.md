@@ -10,7 +10,7 @@ strata-agent review poll --post --max 5       # review every new head across rev
 strata-agent review list                      # what was reviewed, how it ended
 ```
 
-`review_passes` (default `1`; 2 or 3) is how many independent review passes are pooled into the one review (`review/passes.py`, `docs/review-prompt-changes.md`, "Review passes"): two passes found about six points more of the known defects on ReviewBench for about 1.8 times the cost, and a third found no more. A follow-up review is always one pass.
+`review_passes` (default `1`; 2 or 3) is how many independent review passes are pooled into the one review (`review/passes.py`, `docs/review-prompt-changes.md`, "Review passes"): two passes found about six points more of the known defects on ReviewBench for about twice the cost, and a third found no more. A follow-up review is always one pass.
 
 `review_post` (default `false`) decides whether reviews are posted when neither `--post` nor `--dry-run` is given. The owner's decision of 2026-12-06 is to post from the first version; the setting stays `false` until the token and `review.json` are in place on the machine that runs it.
 
