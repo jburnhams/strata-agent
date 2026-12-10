@@ -1439,7 +1439,7 @@ export interface components {
         };
         /**
          * ReplyRequest
-         * @description The schema's `ReplyRequest`, plus `bound_digest` (required for an approval, see the module's opening).
+         * @description The schema's `ReplyRequest`, plus `bound_digest` (required on every gate, see the module's opening).
          */
         ReplyRequest: {
             /** Bound Digest */
