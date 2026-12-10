@@ -36,13 +36,13 @@ Three more blind runs of v1 and of v2 were planned to measure variance. The thre
 
 ## Decision and status
 
-- **Adopted: v5 (the "Reading" paragraph and the `Definition`/`Outline` tools)** on efficiency: paired over 57 PRs, 2 fewer turns, 16 % lower cost per review, equal recall (results repository, `agent-eval/README.md`, round 4). The prompt measured there is v3's, not the v4 line below; v5 on top of v4 is not measured.
+- **Adopted: v5 (the "Reading" paragraph and the `Definition`/`Outline` tools)** on efficiency: paired over 57 PRs, 2 fewer turns, 16 % lower cost per review, equal recall (results repository, `agent-eval/README.md`, round 4). Measured again on current main (57 PRs, six languages, one run each, Ember): main (v3 plus the v4 line) scores 0.449, recall 36.5 %, 11.6 turns, $0.0230 a review; main plus v5 scores 0.481, recall 39.6 %, precision 94.0 %, 12.9 turns, $0.0236 (recall +2.4 points, not significant). The v3 prompt without the v4 line scored 0.491 (recall 41.6 %, 15.0 turns, $0.0279).
 - **Adopted: v3** (strata-agent #57). Supersedes v2 (`6c31cc1`, which had raised blind precision by 15 points on the 20-PR back-test). On the ReviewBench held-out test set with Ember, v3 raised score from 0.332 to 0.403 and recall from 24.5 % to 30.9 % while cutting turns from 18.1 to 11.2.
 - **Still open from the 20-PR back-test:** v2 was written after reading misses on the same 20 PRs it was scored on, and only one run per configuration was scored; confirming v2/v3 on the held-out 20-PR split and measuring repeat variance remain open.
 
 ## Open
 
-0. Run the v3-against-v4 paired ReviewBench test above and keep or revert the v4 line on its result.
+0. The v3-against-v4 paired test on 57 PRs: the v4 line lowered recall by 6.2 points (paired t -2.4) and score from 0.491 to 0.449, and saved 3.4 turns and 17 % of the cost per review. Keep it only if that trade is wanted; v5 recovers part of the recall (above).
 1. Repeat v2 runs once the Claude budget rolls over (2026-12-08), then judge them with all three judges and score at 3 and 10 lines.
 2. Choose a held-out test split (every fourth PR by number, as `review-eval.md` says) and rerun v1 and v2 on it.
 3. Add a second judge family once one is signed in (a codex sign-in on the eval machine has expired).
