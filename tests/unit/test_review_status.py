@@ -270,3 +270,62 @@ def test_followup_plan_wording_for_rebase_and_thread_replies_only(http_server: S
         "Follow-up review of `bbbbbbbb` (thread replies since `aaaaaaaa`, automated, m): 1 thread reply; no new comments."
         in last_body()
     )
+
+
+def test_followup_posts_a_new_comment_leaving_the_prior_review_comment_intact(http_server: ScriptedServer) -> None:
+    http_server.route("GET", "/user", {"login": "bot"})
+    http_server.route(
+        "GET",
+        f"/repos/{REPO}/issues/7/comments",
+        [
+            {
+                "id": 41,
+                "user": {"login": "bot", "type": "User"},
+                "body": f"{MARKER}\nReviewed `aaaaaaaa` (automated, m): 2 comments posted.",
+                "created_at": "",
+            }
+        ],
+        once=True,
+    )
+    http_server.route("POST", f"/repos/{REPO}/issues/7/comments", {"id": 99})
+    http_server.route("PATCH", f"/repos/{REPO}/issues/comments/99", {"id": 99})
+    http_server.route("POST", f"/repos/{REPO}/issues/7/reactions", {"id": 1})
+    http_server.route("GET", f"/repos/{REPO}/issues/7/reactions", [])
+
+    st = ReviewStatus(LocalGitHub(http_server.url, ""), REPO, 7, "b" * 40, "m", prior_head_sha="a" * 40)
+    st.start()
+    st.finish("done", "clean", 0, 0)
+
+    # Initial comment #41 was never touched; a new comment #99 was POSTed and then PATCHed on finish.
+    assert [r.path for r in http_server.requests if r.method == "POST" and r.path.endswith("/comments")] == [
+        f"/repos/{REPO}/issues/7/comments"
+    ]
+    assert [r.path for r in http_server.requests if r.method == "PATCH"] == [f"/repos/{REPO}/issues/comments/99"]
+    posted_body = json.loads(
+        next(r for r in http_server.requests if r.method == "POST" and r.path.endswith("/comments")).body
+    )["body"]
+    assert posted_body.startswith(f"{MARKER}\n<!-- strata-agent-review-head:bbbbbbbb -->\n")
+
+    # A retry of the same follow-up head updates comment #99 in place rather than posting another comment.
+    http_server.route(
+        "GET",
+        f"/repos/{REPO}/issues/7/comments",
+        [
+            {
+                "id": 41,
+                "user": {"login": "bot", "type": "User"},
+                "body": f"{MARKER}\nReviewed `aaaaaaaa`",
+                "created_at": "",
+            },
+            {"id": 99, "user": {"login": "bot", "type": "User"}, "body": posted_body, "created_at": ""},
+        ],
+    )
+    retry = ReviewStatus(LocalGitHub(http_server.url, ""), REPO, 7, "b" * 40, "m", prior_head_sha="a" * 40)
+    retry.start()
+    assert [r.path for r in http_server.requests if r.method == "POST" and r.path.endswith("/comments")] == [
+        f"/repos/{REPO}/issues/7/comments"
+    ]
+    assert [r.path for r in http_server.requests if r.method == "PATCH"] == [
+        f"/repos/{REPO}/issues/comments/99",
+        f"/repos/{REPO}/issues/comments/99",
+    ]

@@ -77,14 +77,23 @@ class ReviewStatus:
     _started: float | None = field(default=None, init=False)
     _followup_mode: str = field(default="", init=False)
 
+    @property
+    def _upsert_marker(self) -> str:
+        """Follow-up reviews get a new comment per head SHA so they appear at the bottom of the PR timeline
+        without overwriting the earlier review's status comment, while retries/progress still edit in place."""
+        if self._is_followup:
+            return f"<!-- strata-agent-review-head:{self.head_sha[:8]} -->"
+        return MARKER
+
     def _write(self, text: str) -> bool:
         """Write the comment; True when it was written (False: logged, and the review goes on)."""
-        body = f"{MARKER}\n{text}"
+        prefix = f"{MARKER}\n{self._upsert_marker}" if self._is_followup else MARKER
+        body = f"{prefix}\n{text}"
         try:
             if self._comment_id:  # after the first write an edit is one request
                 self.gh.edit_comment(self.repo, self._comment_id, body)
             else:
-                self._comment_id = self.gh.upsert_comment(self.repo, self.number, MARKER, body)
+                self._comment_id = self.gh.upsert_comment(self.repo, self.number, self._upsert_marker, body)
         except Exception as e:  # the comment is a courtesy: nothing it hits may fail the review
             log.warning("could not write the review status on %s#%s: %s", self.repo, self.number, e)
             return False
