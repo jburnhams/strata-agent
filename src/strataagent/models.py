@@ -278,6 +278,8 @@ class ClarifyGate(Base):
     # in `action_json`; approving it starts `execute_run_id`, a fresh run that never sees the asking run's transcript.
     kind: Mapped[str] = mapped_column(String(16), default="clarify", server_default="clarify")
     action_json: Mapped[str | None] = mapped_column(Text, default=None)
+    # What the staged files hashed to when the question was asked (`clarify.inputs_digest`); a yes is refused if they differ.
+    inputs_digest: Mapped[str | None] = mapped_column(String(64), default=None)
     execute_run_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("runs.id", ondelete="SET NULL"), default=None
     )

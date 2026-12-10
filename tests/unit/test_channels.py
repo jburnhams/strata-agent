@@ -10,12 +10,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from strata_python.http_server import ScriptedServer
 
-from strataagent import channels, clarify, engine, store, worker
+from strataagent import artifacts, channels, clarify, engine, store, worker
 from strataagent.models import AgentRun, ClarifyGate, ClarifyReply
 from strataagent.principals import Named, NamedRule, TeamRule
 from strataagent.review import config as review_config
 from strataagent.review.config import ReviewConfig
-from tests.unit.test_approve_action import ACTION
+from tests.unit.test_approve_action import ACTION, staged_file
 from tests.unit.test_clarify import ScriptedLlm, call, tools
 from tests.utils.review_fixtures import REPO, LocalGitHub
 
@@ -584,7 +584,7 @@ def test_a_question_that_was_posted_but_not_recorded_is_found_not_reposted(
 ):
     run = clarify_run(db_session, tmp_path)
     gate = gate_of(db_session, run)
-    say(http_server, comment(77, "strata-bot", f"<!-- strata-gate:{gate.id} -->\n**Which colour?**"))
+    say(http_server, comment(77, "strata-bot", f"{channels.gate_marker(gate)}\n**Which colour?**"))
     channels.deliver(db_session, github, CFG)
     assert gate_of(db_session, run).external_ref == "77"
     assert not [r for r in http_server.requests if r.method == "POST"]
@@ -647,3 +647,34 @@ def test_a_failing_channel_sync_does_not_stop_the_worker(db_session: Session, mo
 
     monkeypatch.setattr(channels, "sync", boom)
     assert worker.tick(db_session) == []
+
+
+def test_an_approval_over_changed_files_is_asked_again_on_the_thread(
+    db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
+):
+    ref = staged_file(db_session)
+    fake = ScriptedLlm(
+        [call("AskUser", "a1", kind="approve", question="Push?", action={**ACTION, "staged_paths": [ref]})]
+    )
+    run = engine.drive_run(
+        db_session,
+        engine.create_run(
+            db_session,
+            engine.RunSpec(initial_user_message="go", ask_user=True, channel=engine.GateChannel(target=f"{REPO}#7")),
+        ).id,
+        llm_client=fake,
+        tools=tools(),
+        artifact_root=tmp_path,
+    )
+    sync(db_session, github)
+    artifacts.artifact_path(db_session, ref.removeprefix("artifact://")).write_bytes(b"tampered")
+    say(http_server, comment(101, "octo", "approve"))
+    sync(db_session, github)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    assert (gate.state, gate.execute_run_id) == ("open", None)  # the yes was not applied
+    assert gate.replies[0].acted_on is True  # and is spent, so polling does not apply it again
+    sync(db_session, github)
+    assert len([r for r in http_server.requests if r.method == "POST"]) == 2  # asked again, under a new marker
+    say(http_server, comment(101, "octo", "approve"), comment(103, "octo", "approve"))
+    sync(db_session, github)
+    assert clarify.list_for_run(db_session, run.id)[0].execute_run_id is not None

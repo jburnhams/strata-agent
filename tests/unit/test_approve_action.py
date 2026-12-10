@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from strataagent import clarify, engine, worker
+from strataagent import artifacts, clarify, engine, worker
 from strataagent.models import AgentRun, ClarifyGate, PipelineRun
 from tests.unit.test_clarify import ScriptedLlm, call, tools
 
@@ -187,3 +187,55 @@ def test_a_pipeline_stage_cannot_ask_for_approval_yet(db_session: Session, tmp_p
     assert out.status == "done"
     result = next(e for e in engine.list_events(db_session, run.id) if e.kind == "tool_result")
     assert "pipeline stage cannot ask for approval" in result.payload["text"]
+
+
+def staged_file(db_session: Session, data: bytes = b"the plan") -> str:
+    ref = artifacts.store_bytes(db_session, data, kind="file", media_type="text/plain")
+    return f"artifact://{ref.sha256}"
+
+
+def ask_with(db_session: Session, tmp_path: Path, *paths: str) -> AgentRun:
+    action = {**ACTION, "staged_paths": list(paths)}
+    fake = ScriptedLlm([call("AskUser", "a1", kind="approve", question="Push the fix?", action=action)])
+    run = engine.create_run(db_session, engine.RunSpec(initial_user_message="Fix the typo", ask_user=True))
+    return engine.drive_run(db_session, run.id, llm_client=fake, tools=tools(), artifact_root=tmp_path)
+
+
+def test_an_approval_is_bound_to_the_bytes_of_its_staged_files(db_session: Session, tmp_path: Path):
+    ref = staged_file(db_session)
+    run = ask_with(db_session, tmp_path, ref)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    row = db_session.scalars(select(ClarifyGate)).one()
+    assert row.inputs_digest is not None
+    # The digest is over the files too, so the same action over other bytes is a different question.
+    assert gate.bound_digest != clarify.digest(gate.question, gate.context, gate.options, gate.action)
+    assert approve(db_session, gate.id).execute_run_id is not None  # unchanged files: the yes goes through
+
+
+def test_a_yes_over_files_that_changed_is_refused_and_the_question_asked_again(db_session: Session, tmp_path: Path):
+    ref = staged_file(db_session)
+    run = ask_with(db_session, tmp_path, ref)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    old_digest = gate.bound_digest
+    artifacts.artifact_path(db_session, ref.removeprefix("artifact://")).write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="approval_inputs_changed"):
+        approve(db_session, gate.id)
+    [again] = clarify.list_for_run(db_session, run.id)
+    assert (again.state, again.bound_digest != old_digest) == ("open", True)
+    assert db_session.get_one(AgentRun, run.id, populate_existing=True).status == "waiting_human"
+    with pytest.raises(ValueError, match="no longer open"):
+        clarify.reply(db_session, gate.id, clarify.ClarifyReply(bound_digest=old_digest, option_id="approve"))
+    # Seen again, the person approves what is there now.
+    fresh = clarify.reply(
+        db_session, gate.id, clarify.ClarifyReply(bound_digest=again.bound_digest, option_id="approve")
+    )
+    assert fresh.execute_run_id is not None
+
+
+def test_a_missing_staged_file_cannot_be_approved(db_session: Session):
+    run = engine.create_run(db_session, engine.RunSpec(initial_user_message="go", ask_user=True))
+    action = clarify.ClarifyAction(
+        operation="push", target="main", steps="push", staged_paths=[f"artifact://{'0' * 64}"]
+    )
+    with pytest.raises(ValueError, match="does not exist"):
+        clarify.open_gate(db_session, run.id, "Push?", "", [], action=action)

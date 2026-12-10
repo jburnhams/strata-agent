@@ -19,6 +19,7 @@ stays its own table: it is tied to a pipeline and an SVG candidate."""
 import datetime as dt
 import hashlib
 import json
+import re
 import secrets
 from typing import Literal, cast
 
@@ -27,8 +28,8 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import engine, gates
-from strataagent.models import AgentRun, ClarifyGate, PipelineRun
+from strataagent import artifacts, engine, gates
+from strataagent.models import AgentRun, Artifact, ClarifyGate, PipelineRun
 from strataagent.models import ClarifyReply as ClarifyReplyRow
 from strataagent.principals import DEFAULT_RULES, PrincipalRule
 
@@ -129,13 +130,46 @@ def _utc(value: dt.datetime) -> dt.datetime:
     return value.replace(tzinfo=dt.UTC) if value.tzinfo is None else value.astimezone(dt.UTC)
 
 
-def digest(question: str, context: str, options: list[ClarifyOption], action: ClarifyAction | None = None) -> str:
+def digest(
+    question: str,
+    context: str,
+    options: list[ClarifyOption],
+    action: ClarifyAction | None = None,
+    inputs: str | None = None,
+) -> str:
     """What the reply is bound to: the question, its context, the options (ids and labels) and, for an approval, the
     action, canonically encoded. A clarify digest has no `action` key, so it is the same as before approvals existed."""
     body: dict[str, object] = {"question": question, "context": context, "options": [o.model_dump() for o in options]}
     if action is not None:
         body["action"] = action.model_dump()
+    if inputs is not None:
+        body["inputs"] = inputs  # the bytes of the staged files, so a changed file is a different question
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+ARTIFACT_PATH = re.compile(r"^artifact://([0-9a-f]{64})$")
+INPUTS_CHANGED = "approval_inputs_changed"
+
+
+def inputs_digest(s: Session, action: ClarifyAction) -> str | None:
+    """What the action's staged files are right now, as one hash (`formats.md` §5a: approval is bound to the action
+    and the bytes of the staged files). A run's files are content-addressed artifacts, so a staged path written
+    `artifact://<sha256>` is hashed from the stored bytes (not trusted from its name): a blob that is gone or no
+    longer matches its name counts as changed. A path that is not an artifact ref names no stored bytes and
+    contributes only its name. None when nothing staged is an artifact, so such an action's digest is unchanged."""
+    parts: list[tuple[str, str]] = []
+    for path in sorted(action.staged_paths):
+        found = ARTIFACT_PATH.match(path)
+        if found is None:
+            continue
+        try:
+            _, data = artifacts.read_bytes(s, found.group(1))
+            parts.append((path, hashlib.sha256(data).hexdigest()))
+        except KeyError:
+            parts.append((path, "missing"))
+    if not parts:
+        return None
+    return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()
 
 
 def _options(gate: ClarifyGate) -> list[ClarifyOption]:
@@ -234,13 +268,19 @@ def open_gate(
         options = [ClarifyOption(id=APPROVE, label="Approve"), ClarifyOption(id=DECLINE, label="Decline")]
     else:
         options = [ClarifyOption(id=f"o{i}", label=label) for i, label in enumerate(option_labels, 1)]
+    inputs = inputs_digest(s, action) if action is not None else None
+    if action is not None and inputs is not None:
+        gone = [p for p in action.staged_paths if (m := ARTIFACT_PATH.match(p)) and s.get(Artifact, m.group(1)) is None]
+        if gone:
+            raise ValueError(f"The staged file {gone[0]} does not exist, so there is nothing to approve.")
     now = dt.datetime.now(dt.UTC)
     gate = ClarifyGate(
         run_id=run_id,
         question=question,
         context=context,
         options_json=json.dumps([o.model_dump() for o in options]),
-        bound_digest=digest(question, context, options, action),
+        bound_digest=digest(question, context, options, action, inputs),
+        inputs_digest=inputs,
         expires=now + dt.timedelta(days=EXPIRY_DAYS),
         created=now,
         kind="approve_action" if action is not None else "clarify",
@@ -342,6 +382,7 @@ def reply(
     if gate is None:
         raise KeyError(f"There is no question {gate_id}.")
     answer = _answer_text(gate, body)  # refuses an option the question does not have, before the claim
+    _refuse_if_inputs_changed(s, gate, body, source)
     now = dt.datetime.now(dt.UTC)
     # The conditional update is the claim; the run resumes in the same transaction, so a crash leaves both or neither.
     claimed = s.scalars(
@@ -403,6 +444,30 @@ def reply(
         engine.resume_from_human(s, run, answer + other_replies_block(heard), gate_id=gate_id)
     s.commit()
     return record(s, s.get_one(ClarifyGate, gate_id, populate_existing=True))
+
+
+def _refuse_if_inputs_changed(
+    s: Session, gate: ClarifyGate, body: ClarifyReply, source: ClarifyReplyRow | None
+) -> None:
+    """A yes that would start the action is refused when the staged files are not what the person saw. The question is
+    asked again: it is re-bound to the files as they are now (so the old reply cannot be replayed) and, on a channel,
+    posted again. The refused reply is spent (`acted_on`), so polling does not apply it a second time."""
+    action = _action(gate)
+    if action is None or gate.state != "open" or body.option_id != APPROVE or (body.text or "").strip():
+        return
+    if gate.bound_digest != body.bound_digest:
+        return  # a stale reply is refused by the claim below, with its own sentence
+    now_inputs = inputs_digest(s, action)
+    if now_inputs == gate.inputs_digest:
+        return
+    gate.inputs_digest = now_inputs
+    gate.bound_digest = digest(gate.question, gate.context, _options(gate), action, now_inputs)
+    if gate.channel_json is not None:
+        gate.external_ref = None  # `channels.deliver` posts it again under the new digest
+    if source is not None:
+        source.acted_on = True
+    s.commit()
+    raise ValueError(f"{INPUTS_CHANGED}: the staged files changed since this was asked, so it is asked again.")
 
 
 def _start_execute_run(s: Session, asking: AgentRun, gate: ClarifyGate, action: ClarifyAction) -> AgentRun:
