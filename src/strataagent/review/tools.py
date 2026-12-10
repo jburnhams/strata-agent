@@ -37,8 +37,10 @@ from strataagent.repotools import (
     RepoView,
     err,
     int_arg,
+    make_definition,
     make_grep,
     make_list_files,
+    make_outline,
     make_read_file,
 )
 from strataagent.repotools import (
@@ -236,7 +238,14 @@ def review_tools(
     interdiff: ReviewDiff | None = None,
     reconcile_ids: tuple[str, ...] = (),
 ) -> list[ToolSpec]:
-    tools = [make_read_file(ws), make_grep(ws), make_list_files(ws), make_file_diff(ws)]
+    tools = [
+        make_read_file(ws),
+        make_grep(ws),
+        make_definition(ws),
+        make_outline(ws),
+        make_list_files(ws),
+        make_file_diff(ws),
+    ]
     if ws.checks:
         tools.append(make_run_check(ws))
     tools.append(make_review_complete(ws.diff, interdiff=interdiff, reconcile_ids=reconcile_ids))

@@ -50,7 +50,15 @@ def test_a_review_is_posted_on_the_head_it_read(
     assert f"Head SHA: {remote.head}" in first.messages[0]["content"]
     assert "    13 +    return total(items) / len(items)" in first.messages[0]["content"]
     assert "You review one GitHub pull request" in first.system
-    assert [t["function"]["name"] for t in first.tools] == ["ReadFile", "Grep", "ListFiles", "FileDiff", "Complete"]
+    assert [t["function"]["name"] for t in first.tools] == [
+        "ReadFile",
+        "Grep",
+        "Definition",
+        "Outline",
+        "ListFiles",
+        "FileDiff",
+        "Complete",
+    ]
     assert not (rt.workroot / f"octo_app-7-{remote.head[:12]}").exists()  # the checkout is removed
 
 

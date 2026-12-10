@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-10
+
+**The review agent reads less: Definition, Outline, grep context and a reading paragraph (branch `claude/review-read-less`)**
+Jonathan: improve the review agent's efficiency (fewer turns, smaller requests) with better tools and context. Measured on 57 PRs across six languages (TypeScript, Python, Go, C#, JavaScript, Rust), one run each, Ember reviewer and judge, paired against the same prompt without this change:
+- turns 14.8 to 12.8 (paired t -2.8), cost per review $0.0277 to $0.0232 at list price (t -3.4), mean request 38.2k to 34.1k tokens (t -3.6); recall unchanged (41.6 % both), precision 91.9 % to 90.0 %, composite score 0.491 to 0.491 (the efficiency share of the score is small).
+- `src/strataagent/review/tools.py`: the review agent is also offered `Definition` and `Outline` (shared module `repotools.py`).
+- `src/strataagent/review/envelope.py`: a "Reading" paragraph: results are re-sent every turn, so read what you need; Outline, Definition, grep `context`, ReadFile ranges; the diff already shows the changed lines.
+- Not shown by the data: which half (tools or paragraph) does the work; per-language differences are inside the noise (8 to 10 PRs a language, a standard error of about 5 points). Other variants tried on the same PRs (wider scope v4, a 150-line window) did not beat the baseline: see `docs/progress.md`.
+
 ## 2026-12-09 (approve gates)
 
 **Approve-action gates: a yes starts a fresh run that takes one named action (branch `claude/project-thread-pg4c8c`)**
@@ -14,6 +23,13 @@ Jonathan: pick up the other gate slices. This is the second, `approve_action` (`
 - `tests/unit/test_approve_action.py` (**new**), `tests/unit/test_clarify.py`: tests; `docs/implementation-plan.md`.
 - Review fixes: blank `operation`, `target` or `steps` is refused (stripped first); the acting run gets `RunSpec.keel_tools` (new, with `worker.default_tools_for_run`) so turning `ask_user` off does not leave it with no tools; the link says the run "was started" to take the action, since it is only queued; the mock server creates the child run its link points to.
 - **Not built, and said so**: the bytes of staged files are not hashed (`formats.md` §5 says an approval lapses when they change; here only the action and path names are bound), a pipeline stage cannot ask for approval (refused when it asks, since the pipeline would wait on a run it does not know), principal sets.
+
+**The review agent reads less: Definition, Outline, grep context and a reading paragraph (branch `claude/review-read-less`)**
+Jonathan: improve the review agent's efficiency (fewer turns, smaller requests) with better tools and context. Measured on 57 PRs across six languages (TypeScript, Python, Go, C#, JavaScript, Rust), one run each, Ember reviewer and judge, paired against the same prompt without this change:
+- turns 14.8 to 12.8 (paired t -2.8), cost per review $0.0277 to $0.0232 at list price (t -3.4), mean request 38.2k to 34.1k tokens (t -3.6); recall unchanged (41.6 % both), precision 91.9 % to 90.0 %, composite score 0.491 to 0.491 (the efficiency share of the score is small).
+- `src/strataagent/review/tools.py`: the review agent is also offered `Definition` and `Outline` (shared module `repotools.py`).
+- `src/strataagent/review/envelope.py`: a "Reading" paragraph: results are re-sent every turn, so read what you need; Outline, Definition, grep `context`, ReadFile ranges; the diff already shows the changed lines.
+- Not shown by the data: which half (tools or paragraph) does the work; per-language differences are inside the noise (8 to 10 PRs a language, a standard error of about 5 points). Other variants tried on the same PRs (wider scope v4, a 150-line window) did not beat the baseline: see `docs/progress.md`.
 
 ## 2026-12-09
 

@@ -52,6 +52,11 @@ Check each new branch and each error path for what state it leaves. Use RunCheck
 settle a doubt. Report a finding only after you have checked it. Report every substantiated defect you find, strongest
 first, up to the limit; do not stop at the first one.
 
+Reading. Every result stays in the conversation and is re-sent each turn, so read what you need, not whole files: Outline gives a
+file's functions, classes and types with their signatures and line ranges; Definition finds a name's definition and its first lines
+in one call; Grep takes `context` for lines around a match; ReadFile takes ranges. The diff already shows the changed lines with
+context, so do not re-read them.
+
 Spend turns carefully: each turn re-sends everything so far. Put all the reads and greps you already know you need into ONE
 turn (several tool calls at once) instead of one per turn, and read only the lines you need. Aim to finish in about 12 turns;
 Complete as soon as the checks you planned are done.
