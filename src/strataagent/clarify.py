@@ -37,6 +37,8 @@ MAX_QUESTION = 4000
 MAX_OPTIONS = 4
 MAX_OPTION = 200
 MAX_ANSWER = 4000
+MAX_OTHER_REPLIES = 10
+MAX_OTHER_REPLIES_CHARS = 6000
 
 ClarifyState = Literal["open", "resolved", "expired"]
 ClarifyKind = Literal["clarify", "approve_action"]
@@ -288,11 +290,19 @@ def other_replies_block(replies: list[ClarifyReplyRecord]) -> str:
     if not replies:
         return ""
     nonce = secrets.token_hex(8)
-    body = "".join(
-        f'\n  <reply from="{r.sender}" author="{r.author}">{r.text}</reply>'
-        for r in replies
-        if r.sender == "participant"
-    )
+    said = [r for r in replies if r.sender == "participant"]
+    kept: list[ClarifyReplyRecord] = []
+    budget = MAX_OTHER_REPLIES_CHARS
+    for r in reversed(said):  # the most recent first, so a busy thread keeps what was said last
+        if len(kept) >= MAX_OTHER_REPLIES or budget < len(r.text):
+            break
+        kept.append(r)
+        budget -= len(r.text)
+    kept.reverse()
+    skipped = len(said) - len(kept)
+    body = "".join(f'\n  <reply from="{r.sender}" author="{r.author}">{r.text}</reply>' for r in kept)
+    if skipped:
+        body = f"\n  <note>{skipped} earlier repl{'y' if skipped == 1 else 'ies'} left out for length</note>" + body
     return f'\n\n<other_replies nonce="{nonce}">{body}\n</other_replies nonce="{nonce}">' if body else ""
 
 

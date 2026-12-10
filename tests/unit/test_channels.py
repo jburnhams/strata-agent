@@ -11,6 +11,7 @@ from strata_python.http_server import ScriptedServer
 
 from strataagent import channels, clarify, engine, store
 from strataagent.models import AgentRun, ClarifyGate, ClarifyReply
+from strataagent.review import config as review_config
 from strataagent.review.config import ReviewConfig
 from tests.unit.test_approve_action import ACTION
 from tests.unit.test_clarify import ScriptedLlm, call, tools
@@ -277,3 +278,50 @@ def test_matching_ignores_case_and_trailing_punctuation(db_session: Session, tmp
     assert channels.match_option(" **Blue!** ", record) == "o2"
     assert channels.match_option("o1", record) == "o1"
     assert channels.match_option("blue please", record) is None
+
+
+def test_a_reply_with_nothing_left_after_sanitising_is_not_recorded_and_does_not_wedge_the_gate(
+    db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
+):
+    run = clarify_run(db_session, tmp_path)
+    sync(db_session, github)
+    say(http_server, comment(101, "octo", "<!-- only a hidden note -->"))
+    sync(db_session, github)
+    assert clarify.list_for_run(db_session, run.id)[0].replies == []
+    say(http_server, comment(101, "octo", "<!-- only a hidden note -->"), comment(102, "octo", "red"))
+    sync(db_session, github)
+    assert clarify.list_for_run(db_session, run.id)[0].option_id == "o1"
+
+
+def test_a_malformed_review_config_stops_channel_sync_not_the_worker(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    clarify_run(db_session, tmp_path)
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "review.json").write_text("{not json")
+    monkeypatch.setattr(review_config, "config_path", lambda: home / "review.json")
+    channels.sync(db_session)  # would raise if the file were read unguarded, and would reach for GitHub otherwise
+
+
+def test_a_busy_thread_hands_over_the_latest_replies_within_a_budget():
+    many = [
+        clarify.ClarifyReplyRecord(
+            id=i,
+            author=f"p{i}",
+            sender="participant",
+            text="x" * 1000,
+            option_id=None,
+            match="none",
+            acted_on=False,
+            created=dt.datetime.now(dt.UTC),
+        )
+        for i in range(30)
+    ]
+    block = clarify.other_replies_block(many)
+    assert block.count("<reply ") <= clarify.MAX_OTHER_REPLIES
+    assert 'author="p29"' in block
+    assert 'author="p0"' not in block
+    assert "earlier replies left out for length" in block
+    assert clarify.other_replies_block(many[:1]).count("left out") == 0
+    assert clarify.other_replies_block([]) == ""

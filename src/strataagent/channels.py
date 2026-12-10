@@ -135,6 +135,8 @@ def poll(s: Session, gh: ReviewGitHub, cfg: review_config.ReviewConfig) -> None:
             if c.id <= after or str(c.id) in seen or c.author == me:
                 continue
             text = sanitize_untrusted(c.body).strip()[:MAX_REPLY_CHARS]
+            if not text:
+                continue  # nothing is left once the hidden parts are stripped, so there is nothing to answer with
             option = match_option(text, record)
             s.add(
                 ClarifyReply(
@@ -159,15 +161,15 @@ def _answer(s: Session, gate: ClarifyGate) -> None:
     if chosen is None:
         return
     others = [r for r in clarify.replies_of(s, gate.id) if r.sender == "participant"]
-    body = clarify.ClarifyReply(
-        bound_digest=gate.bound_digest,
-        option_id=chosen.option_id,
-        # An exact option is the whole answer; anything else is the person's own words.
-        text=None if chosen.option_id else (chosen.text or None),
-    )
     try:
+        body = clarify.ClarifyReply(
+            bound_digest=gate.bound_digest,
+            option_id=chosen.option_id,
+            # An exact option is the whole answer; anything else is the person's own words.
+            text=None if chosen.option_id else (chosen.text or None),
+        )
         clarify.reply(s, gate.id, body, replied_by=chosen.author, others=others)
-    except ValueError as e:
+    except ValueError as e:  # pydantic's ValidationError is one too
         # The gate closed (expired, or answered on the run page) between the read and the answer: nothing to do.
         log.info("reply %s did not answer question %s: %s", chosen.ref, gate.id, e)
         s.rollback()
@@ -182,7 +184,12 @@ def sync(s: Session, gh: ReviewGitHub | None = None) -> None:
     waiting = s.scalar(select(ClarifyGate.id).where(ClarifyGate.state == "open", ClarifyGate.channel_json.is_not(None)))
     if waiting is None:
         return
+    try:
+        cfg = review_config.load_config()
+    except ValueError as e:
+        # A wrong review.json must not stop the worker driving runs: say so, and leave the gates to the run page.
+        log.warning("not syncing gate channels: review.json is not valid: %s", e)
+        return
     client = gh or ReviewGitHub(user_agent="strata-agent-gates")
-    cfg = review_config.load_config()
     deliver(s, client, cfg)
     poll(s, client, cfg)
