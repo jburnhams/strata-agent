@@ -11,6 +11,7 @@ from strata_python.http_server import ScriptedServer
 
 from strataagent import channels, clarify, engine, store
 from strataagent.models import AgentRun, ClarifyGate, ClarifyReply
+from strataagent.principals import Named, NamedRule, TeamRule
 from strataagent.review import config as review_config
 from strataagent.review.config import ReviewConfig
 from tests.unit.test_approve_action import ACTION
@@ -200,7 +201,9 @@ def test_a_gate_answered_on_the_run_page_first_takes_no_channel_answer(
     say(http_server, comment(101, "octo", "blue"))
     sync(db_session, github)
     [after] = clarify.list_for_run(db_session, run.id)
-    assert (after.option_id, after.replied_by, after.replies) == ("o1", "owner", [])
+    # The run-page answer is kept as an audit row, and the late channel reply is recorded but acted on by nothing.
+    assert (after.option_id, after.replied_by) == ("o1", "owner")
+    assert [(r.channel, r.acted_on) for r in after.replies] == [("ui", True), ("github_pr", False)]
 
 
 def test_a_reply_that_loses_the_race_is_recorded_and_changes_nothing(
@@ -225,7 +228,8 @@ def test_a_reply_that_loses_the_race_is_recorded_and_changes_nothing(
     db_session.commit()
     clarify.reply(db_session, gate.id, clarify.ClarifyReply(bound_digest=gate.bound_digest, option_id="o1"))
     channels._answer(db_session, gate)  # pyright: ignore[reportPrivateUsage]
-    assert db_session.scalars(select(ClarifyReply)).one().acted_on is False
+    rows = db_session.scalars(select(ClarifyReply).where(ClarifyReply.channel == "github_pr")).all()
+    assert [r.acted_on for r in rows] == [False]
     assert clarify.list_for_run(db_session, run.id)[0].option_id == "o1"
 
 
@@ -308,6 +312,7 @@ def test_a_busy_thread_hands_over_the_latest_replies_within_a_budget():
     many = [
         clarify.ClarifyReplyRecord(
             id=i,
+            channel="github_pr",
             author=f"p{i}",
             sender="participant",
             text="x" * 1000,
@@ -345,3 +350,188 @@ def test_an_empty_principal_row_is_never_chosen_to_answer(db_session: Session, t
     db_session.commit()
     channels._answer(db_session, gate)  # pyright: ignore[reportPrivateUsage]
     assert clarify.list_for_run(db_session, run.id)[0].state == "open"
+
+
+ISSUE = f"/repos/{REPO}/issues/7"
+
+
+def answerable(db_session: Session, tmp_path: Path, *rules: object, requested_by: str = "owner") -> AgentRun:
+    return asking_run(
+        db_session,
+        tmp_path,
+        call("AskUser", "a1", question="Which colour?", options=["red", "blue"]),
+        answerable_by=list(rules),
+        requested_by=requested_by,
+    )
+
+
+def posted(http_server: ScriptedServer) -> str:
+    return next(r for r in http_server.requests if r.method == "POST").body.decode()
+
+
+def test_the_pr_author_and_the_requester_may_answer_and_the_owner_may_not(
+    db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
+):
+    http_server.route("GET", ISSUE, {"user": {"login": "Dana"}, "assignees": []})
+    run = answerable(db_session, tmp_path, "pr_author", "requested_by", requested_by="Lee")
+    channels.deliver(db_session, github, CFG)
+    assert "Only `dana`, `lee` can answer here" in posted(http_server)
+    say(http_server, comment(101, "octo", "red"), comment(102, "lee", "blue"))
+    channels.poll(db_session, github, CFG)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    assert (gate.replied_by, gate.option_id) == ("lee", "o2")
+    assert next(r for r in gate.replies if r.author == "octo").sender == "participant"
+
+
+def test_assignees_are_read_when_the_reply_arrives_not_when_asked(
+    db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
+):
+    http_server.route("GET", ISSUE, {"user": {"login": "dana"}, "assignees": [{"login": "ada"}]})
+    run = answerable(db_session, tmp_path, "issue_assignee")
+    channels.deliver(db_session, github, CFG)
+    http_server.routes.pop(("GET", ISSUE))
+    http_server.route("GET", ISSUE, {"user": {"login": "dana"}, "assignees": [{"login": "bo"}]})  # reassigned
+    say(http_server, comment(101, "ada", "red"), comment(102, "bo", "blue"))
+    channels.poll(db_session, github, CFG)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    assert (gate.replied_by, gate.option_id) == ("bo", "o2")
+
+
+def test_a_named_login_and_a_team_may_answer(
+    db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
+):
+    http_server.route("GET", "/orgs/acme/teams/core/memberships/pat", {"state": "active"})
+    http_server.route("GET", "/orgs/acme/teams/core/memberships/sam", {"state": "pending"})
+    http_server.route("GET", "/orgs/acme/teams/core/memberships/ghost", {"message": "Not Found"}, status=404)
+    run = answerable(db_session, tmp_path, NamedRule(named=Named(id="Kit")), TeamRule(team="acme/core"))
+    channels.deliver(db_session, github, CFG)
+    assert "Only `kit`, members of acme/core can answer here" in posted(http_server)
+    say(http_server, comment(101, "sam", "red"), comment(102, "ghost", "red"), comment(103, "pat", "blue"))
+    channels.poll(db_session, github, CFG)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    assert (gate.replied_by, gate.option_id) == (
+        "pat",
+        "o2",
+    )  # a pending member and an unknown team lookup (404) are out
+    assert {r.author: r.sender for r in gate.replies} == {
+        "sam": "participant",
+        "ghost": "participant",
+        "pat": "principal",
+    }
+
+
+def test_a_gate_nobody_can_answer_says_so_and_stays_for_the_run_page(
+    db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
+):
+    http_server.route("GET", ISSUE, {"message": "gone"}, status=404)  # unreadable: the rule names nobody
+    run = answerable(db_session, tmp_path, "issue_assignee")
+    channels.deliver(db_session, github, CFG)
+    assert "Nobody can answer here right now (the issue assignees)" in posted(http_server)
+    say(http_server, comment(101, "octo", "red"))
+    channels.poll(db_session, github, CFG)
+    assert clarify.list_for_run(db_session, run.id)[0].state == "open"
+
+
+def test_the_outcome_is_posted_once_when_the_gate_is_answered_on_the_run_page(
+    db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
+):
+    run = clarify_run(db_session, tmp_path)
+    channels.sync(db_session, github)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    clarify.reply(db_session, gate.id, clarify.ClarifyReply(bound_digest=gate.bound_digest, option_id="o1"))
+    channels.sync(db_session, github)
+    channels.sync(db_session, github)
+    outcomes = [r.body.decode() for r in http_server.requests if r.method == "POST" and b":outcome" in r.body]
+    assert len(outcomes) == 1
+    assert "Answered by the owner, on the run page: red. The run continues." in outcomes[0]
+    assert gate_of(db_session, run).mirror_ref == "100"
+
+
+def test_a_failed_outcome_post_is_tried_again(
+    db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
+):
+    run = clarify_run(db_session, tmp_path)
+    channels.sync(db_session, github)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    clarify.reply(db_session, gate.id, clarify.ClarifyReply(bound_digest=gate.bound_digest, text="neither"))
+    http_server.routes.pop(("POST", COMMENTS))
+    http_server.route("POST", COMMENTS, {"message": "boom"}, status=500, once=True)
+    http_server.route("POST", COMMENTS, {"id": 105})
+    channels.mirror(db_session, github)
+    assert gate_of(db_session, run).mirror_ref is None
+    channels.mirror(db_session, github)
+    assert gate_of(db_session, run).mirror_ref == "105"
+
+
+def test_a_late_reply_to_a_closed_gate_is_recorded_and_resumes_nothing(
+    db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
+):
+    run = clarify_run(db_session, tmp_path)
+    sync(db_session, github)
+    say(http_server, comment(101, "octo", "red"))
+    sync(db_session, github)
+    channels.mirror(db_session, github)
+    say(
+        http_server, comment(101, "octo", "red"), comment(102, "octo", "actually blue"), comment(100, "strata-bot", "x")
+    )
+    sync(db_session, github)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    assert (gate.option_id, gate.state) == ("o1", "resolved")
+    assert [(r.text, r.acted_on) for r in gate.replies] == [("red", True), ("actually blue", False)]
+    assert db_session.get_one(AgentRun, run.id, populate_existing=True).status == "queued"
+
+
+def rec(**kw: object) -> clarify.ClarifyRecord:
+    now = dt.datetime.now(dt.UTC)
+    base: dict[str, object] = {
+        "id": 1, "run_id": 1, "kind": "clarify", "state": "resolved", "question": "q", "context": "", "options": [],
+        "action": None, "execute_run_id": None, "channel": None, "principal_set": ["principal"], "mirrored": False,
+        "replies": [], "bound_digest": "d", "created": now, "expires": now, "answer": None, "option_id": None,
+        "replied_by": "owner", "resolved": now,
+    }  # fmt: skip
+    return clarify.ClarifyRecord.model_validate(base | kw)
+
+
+def test_each_way_a_gate_can_end_reads_plainly():
+    assert channels.outcome_text(rec(state="expired")) == "This question expired unanswered, so the run was stopped."
+    assert "Approved by `ada`. Run 9 takes the action." in channels.outcome_text(
+        rec(replied_by="ada", execute_run_id=9)
+    )
+    assert "Answered by `ada`: use blue. The run continues." in channels.outcome_text(
+        rec(replied_by="ada", answer="use blue")
+    )
+    assert "Answered by the owner, on the run page: answered." in channels.outcome_text(rec())
+
+
+def test_who_may_answer_is_refused_without_a_channel(db_session: Session):
+    with pytest.raises(ValueError, match="name one with channel"):
+        store.create_run_from_input(
+            db_session, store.RunCreateIn(initial_user_message="go", ask_user=True, requested_by="ada")
+        )
+    made = store.create_run_from_input(
+        db_session,
+        store.RunCreateIn(
+            initial_user_message="go",
+            ask_user=True,
+            channel=f"{REPO}#7",
+            answerable_by=["pr_author", NamedRule(named=Named(id="ada"))],
+            requested_by="lee",
+        ),
+    )
+    spec = engine.RunSpec.model_validate_json(db_session.get_one(AgentRun, made.id).spec_json)
+    assert (spec.requested_by, len(spec.answerable_by)) == ("lee", 2)
+
+
+def test_a_context_and_an_unreadable_thread_are_handled(
+    db_session: Session, tmp_path: Path, github: LocalGitHub, http_server: ScriptedServer
+):
+    asking_run(db_session, tmp_path, call("AskUser", "a1", question="Which?", context="The build is red."))
+    channels.deliver(db_session, github, CFG)
+    assert "The build is red." in posted(http_server)
+    http_server.routes.pop(("GET", COMMENTS))
+    http_server.route("GET", COMMENTS, {"message": "boom"}, status=500)
+    channels.poll(db_session, github, CFG)  # logs and carries on; the next pass reads it again
+
+
+def test_a_malformed_team_names_nobody(github: LocalGitHub):
+    assert github.is_team_member("no-slash", "ada") is False

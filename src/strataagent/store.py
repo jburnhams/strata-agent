@@ -24,6 +24,7 @@ from strataagent.models import (
     ProblemReport,
     RunEvent,
 )
+from strataagent.principals import PrincipalRule
 
 MAX_NAME = 120
 MAX_DESCRIPTION = 500
@@ -88,6 +89,10 @@ class RunCreateIn(ApiModel):
     ask_user: bool | None = None
     # Also post the run's gate questions on a GitHub PR or issue (`owner/repo#N`) and take replies from there.
     channel: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$")
+    # Who may answer on the channel (`principals.py`); omitted means the people allowed to direct the bot.
+    answerable_by: list[PrincipalRule] | None = None
+    # The GitHub login of whoever asked for the run, for the `requested_by` rule.
+    requested_by: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9-]*$", max_length=39)
 
 
 def _to_template(row: AgentTemplate) -> TemplateRecord:
@@ -260,6 +265,8 @@ def create_run_from_input(s: Session, body: RunCreateIn) -> engine.RunSummary:
 
     if body.channel and not body.ask_user:
         raise ValueError("A channel carries a run's questions, so the run needs ask_user.")
+    if (body.answerable_by or body.requested_by) and not body.channel:
+        raise ValueError("Who may answer is decided on a channel, so name one with channel.")
 
     tpl_spec: TemplateSpec | None = None
     tpl_name = "adhoc"
@@ -304,6 +311,10 @@ def create_run_from_input(s: Session, body: RunCreateIn) -> engine.RunSummary:
         ask_user=bool(body.ask_user),
         channel=engine.GateChannel(target=body.channel) if body.channel else None,
     )
+    if body.answerable_by:
+        spec.answerable_by = body.answerable_by
+    if body.requested_by:
+        spec.requested_by = body.requested_by
     run = engine.create_run(s, spec)
     return engine.summarize_run(run)
 

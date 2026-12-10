@@ -4,6 +4,16 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-10
 
+**Gate channels, part 2: principal sets, a reply audit row for every answer, the outcome posted back, and replies to closed gates (branch `claude/project-thread-pg4c8c`)**
+Jonathan: implement the gate design as well as possible and close the gaps rather than leave them. agent-design `formats.md` §5a (who may answer, rule 3: a reply to a closed gate is recorded and resumes nothing) and `common.schema.json` `PrincipalSetRule`.
+- `src/strataagent/principals.py` (**new**): the rules (`principal`, `requested_by`, `trigger_owner`, `pr_author`, `issue_reporter`, `issue_assignee`, `named`, `team`) and their words.
+- `src/strataagent/channels.py`: rules are resolved when a reply arrives (a reassigned issue's new assignee may answer, the old one may not), through the issue and team membership on GitHub; a rule that names nobody adds nobody, and a question nobody can answer says so and points to the run page. `poll` also reads gates closed in the last 7 days and records what is said there without acting on it. `mirror` posts how each gate ended, once.
+- `src/strataagent/clarify.py`, `src/strataagent/models.py`, `src/strataagent/migrations/20261210_35d62f53c37f_*.py` (**new**): `clarify_gates.principal_json` and `mirror_ref`, `clarify_replies.channel`; an answer on the run page leaves a `ui` reply row too, so every answer has an audit row; `acted_on` is set on the reply that answered.
+- `src/strataagent/review/github.py`: `issue` and `is_team_member`.
+- `src/strataagent/engine.py`, `store.py`, `cli.py`: `RunSpec.answerable_by` and `requested_by`, the same on `RunCreateIn`, `run --answerable-by` (repeatable: a rule name, `@login`, `org/team`) and `--requested-by`; naming either without a channel is refused.
+- `web/`: the run page names who may answer and that the outcome is recorded on the thread, and labels a run-page answer and a reply that came after the question closed; mocks, tests, generated API types.
+- `tests/unit/test_channels.py`, `test_cli.py`: each rule, team membership, reassignment, the nobody-can-answer wording, mirror once and retry, late replies.
+
 **Gate channels: a question is also posted on a GitHub PR and a principal's reply there answers it (branch `claude/project-thread-pg4c8c`)**
 Jonathan chose "channels first" for the remaining gate slices. agent-design `outputs.md` §7d (a gate has channels and the external ref its replies are matched on), `medium.md` §5c, `formats.md` §5a (who may answer).
 - `src/strataagent/channels.py` (**new**): `deliver` posts each open gate's question as a PR conversation comment (through `rewrite_outbound`, naming who may answer), `poll` records the comments made after it, `classify` makes each reply a `principal` (the review `tag_allow`, else the repository owner), a `participant` or `automation` (a bot, this bot), and the first principal reply answers the gate. A reply is matched to an option only if it names its id or label exactly (`match`); otherwise it is the person's own words. `sync` runs from `worker.tick` and builds no GitHub client when no open gate has a channel.

@@ -7,12 +7,13 @@ import sys
 import threading
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast, get_args
 
 from strata_python import cli as shared
 from strata_python.tasks import Ticker
 
 from strataagent import __version__, db, engine, llm, settings, store, worker
+from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, TeamRule
 from strataagent.review import dispatcher as review_dispatcher
 from strataagent.review import runtime as review_runtime
 from strataagent.vectorise import agent_harness as vec_agent
@@ -36,6 +37,17 @@ def create_app() -> "FastAPI":
     return create()
 
 
+def _rule(text: str) -> PrincipalRule:
+    """`@login` is one person, `org/team` a team, anything else a rule name (`principal`, `pr_author`, ...)."""
+    if text.startswith("@"):
+        return NamedRule(named=Named(id=text[1:]))
+    if "/" in text:
+        return TeamRule(team=text)
+    if text not in get_args(RuleName):
+        sys.exit(f"{text!r} is not a rule: use one of {', '.join(get_args(RuleName))}, @login or org/team.")
+    return cast(PrincipalRule, text)
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     try:
         with db.session() as s:
@@ -48,6 +60,8 @@ def cmd_run(args: argparse.Namespace) -> int:
                     priority=args.priority,
                     ask_user=args.ask_user or None,
                     channel=args.channel,
+                    answerable_by=[_rule(r) for r in args.answerable_by] or None,
+                    requested_by=args.requested_by,
                 ),
             )
             if args.execute:
@@ -499,6 +513,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="OWNER/REPO#N",
         help="also post the run's questions on this GitHub PR or issue and take replies from it (needs --ask-user)",
     )
+    r.add_argument(
+        "--answerable-by",
+        action="append",
+        default=[],
+        metavar="RULE",
+        help="who may answer on the channel, repeatable: principal (default), requested_by, pr_author, issue_reporter, "
+        "issue_assignee, @login or org/team",
+    )
+    r.add_argument("--requested-by", metavar="LOGIN", help="the GitHub login of whoever asked (for requested_by)")
     r.add_argument("--execute", action="store_true", help="immediately step/submit the run against strata-models")
     r.add_argument("--json", action="store_true")
     r.set_defaults(fn=cmd_run)

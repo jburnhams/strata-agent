@@ -733,6 +733,10 @@
       "title": "Kind",
       "type": "string"
      },
+     "mirrored": {
+      "title": "Mirrored",
+      "type": "boolean"
+     },
      "option_id": {
       "anyOf": [
        {
@@ -749,6 +753,31 @@
        "$ref": "#/components/schemas/ClarifyOption"
       },
       "title": "Options",
+      "type": "array"
+     },
+     "principal_set": {
+      "items": {
+       "anyOf": [
+        {
+         "enum": [
+          "principal",
+          "requested_by",
+          "issue_assignee",
+          "issue_reporter",
+          "pr_author",
+          "trigger_owner"
+         ],
+         "type": "string"
+        },
+        {
+         "$ref": "#/components/schemas/NamedRule-Output"
+        },
+        {
+         "$ref": "#/components/schemas/TeamRule"
+        }
+       ]
+      },
+      "title": "Principal Set",
       "type": "array"
      },
      "question": {
@@ -810,6 +839,8 @@
      "action",
      "execute_run_id",
      "channel",
+     "principal_set",
+     "mirrored",
      "replies",
      "bound_digest",
      "created",
@@ -871,6 +902,10 @@
       "title": "Author",
       "type": "string"
      },
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
      "created": {
       "format": "date-time",
       "title": "Created",
@@ -915,6 +950,7 @@
     },
     "required": [
      "id",
+     "channel",
      "author",
      "sender",
      "text",
@@ -1252,6 +1288,77 @@
     "title": "LearningStatusUpdateIn",
     "type": "object"
    },
+   "Named-Input": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "type": {
+      "default": "user",
+      "enum": [
+       "user",
+       "service",
+       "team"
+      ],
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ],
+    "title": "Named",
+    "type": "object"
+   },
+   "Named-Output": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "type": {
+      "default": "user",
+      "enum": [
+       "user",
+       "service",
+       "team"
+      ],
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "id"
+    ],
+    "title": "Named",
+    "type": "object"
+   },
+   "NamedRule-Input": {
+    "properties": {
+     "named": {
+      "$ref": "#/components/schemas/Named-Input"
+     }
+    },
+    "required": [
+     "named"
+    ],
+    "title": "NamedRule",
+    "type": "object"
+   },
+   "NamedRule-Output": {
+    "properties": {
+     "named": {
+      "$ref": "#/components/schemas/Named-Output"
+     }
+    },
+    "required": [
+     "named"
+    ],
+    "title": "NamedRule",
+    "type": "object"
+   },
    "Page_LearningCandidateOut_": {
     "properties": {
      "items": {
@@ -1545,6 +1652,38 @@
    "RunCreateIn": {
     "description": "Request body for queueing a new run (from a saved template or ad-hoc).",
     "properties": {
+     "answerable_by": {
+      "anyOf": [
+       {
+        "items": {
+         "anyOf": [
+          {
+           "enum": [
+            "principal",
+            "requested_by",
+            "issue_assignee",
+            "issue_reporter",
+            "pr_author",
+            "trigger_owner"
+           ],
+           "type": "string"
+          },
+          {
+           "$ref": "#/components/schemas/NamedRule-Input"
+          },
+          {
+           "$ref": "#/components/schemas/TeamRule"
+          }
+         ]
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Answerable By"
+     },
      "ask_user": {
       "anyOf": [
        {
@@ -1634,6 +1773,19 @@
        }
       ],
       "title": "Priority"
+     },
+     "requested_by": {
+      "anyOf": [
+       {
+        "maxLength": 39,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Requested By"
      },
      "system_prompt": {
       "anyOf": [
@@ -2240,6 +2392,19 @@
      }
     },
     "title": "SweepRequest",
+    "type": "object"
+   },
+   "TeamRule": {
+    "properties": {
+     "team": {
+      "title": "Team",
+      "type": "string"
+     }
+    },
+    "required": [
+     "team"
+    ],
+    "title": "TeamRule",
     "type": "object"
    },
    "TemplateIn": {

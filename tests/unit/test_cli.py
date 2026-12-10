@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from strataagent import cli, db, store
+from strataagent import cli, db, engine, store
+from strataagent.models import AgentRun
 from strataagent.server import app as server_app
 
 
@@ -78,3 +79,24 @@ def test_set_serve_and_openapi_commands(
     out = tmp_path / "openapi.json"
     assert cli.main(["openapi", "-o", str(out)]) == 0
     assert '"/api/runs/page"' in out.read_text(encoding="utf8")
+
+
+def test_run_says_who_may_answer_on_its_channel(capsys: pytest.CaptureFixture[str], db_env: str):
+    base = ["run", "Fix it", "--ask-user", "--channel", "octo/app#7", "--json"]
+    assert (
+        cli.main([*base, "--answerable-by", "pr_author", "--answerable-by", "@ada", "--answerable-by", "acme/core"])
+        == 0
+    )
+    rules = json.loads(capsys.readouterr().out)
+    assert rules["id"] == 1
+    with db.session() as s:
+        spec = engine.RunSpec.model_validate_json(s.get_one(AgentRun, 1).spec_json)
+    assert [r if isinstance(r, str) else r.model_dump() for r in spec.answerable_by] == [
+        "pr_author",
+        {"named": {"type": "user", "id": "ada"}},
+        {"team": "acme/core"},
+    ]
+    with pytest.raises(SystemExit, match="not a rule"):
+        cli.main([*base, "--answerable-by", "everyone"])
+    with pytest.raises(SystemExit, match="name one with channel"):
+        cli.main(["run", "Fix it", "--ask-user", "--requested-by", "ada"])
