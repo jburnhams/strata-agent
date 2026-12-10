@@ -14,7 +14,7 @@ from typing import Any, Literal
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from strataagent import clarify, engine, gates, llm, mcp_client, settings
+from strataagent import channels, clarify, engine, gates, llm, mcp_client, settings
 from strataagent.builtins import keel_builtin_tools, make_ask_user_tool
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.redraw import harness as redraw_harness
@@ -206,6 +206,7 @@ def tick(
 
     gates.expire(s)
     clarify.expire(s)
+    channels.sync(s)
     # The engine commits terminal status before workload finalization. Recover the gap after a crash.
     unfinished = list(
         s.scalars(

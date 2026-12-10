@@ -29,6 +29,7 @@ from strata_python.contracts import ApiModel
 
 from strataagent import engine, gates
 from strataagent.models import AgentRun, ClarifyGate, PipelineRun
+from strataagent.models import ClarifyReply as ClarifyReplyRow
 
 # Under `defaults.policy` in the design; there is no policy file here yet, so the default is the constant.
 EXPIRY_DAYS = 7
@@ -36,6 +37,8 @@ MAX_QUESTION = 4000
 MAX_OPTIONS = 4
 MAX_OPTION = 200
 MAX_ANSWER = 4000
+MAX_OTHER_REPLIES = 10
+MAX_OTHER_REPLIES_CHARS = 6000
 
 ClarifyState = Literal["open", "resolved", "expired"]
 ClarifyKind = Literal["clarify", "approve_action"]
@@ -81,6 +84,22 @@ class ClarifyReply(ApiModel):
         return self
 
 
+ReplySender = Literal["principal", "participant", "automation"]
+
+
+class ClarifyReplyRecord(ApiModel):
+    """A reply that arrived on the gate's channel. `sender` and `match` are the harness's assertions, `text` is not."""
+
+    id: int
+    author: str
+    sender: ReplySender
+    text: str
+    option_id: str | None
+    match: Literal["exact", "none"]
+    acted_on: bool
+    created: dt.datetime
+
+
 class ClarifyRecord(ApiModel):
     id: int
     run_id: int
@@ -91,6 +110,8 @@ class ClarifyRecord(ApiModel):
     options: list[ClarifyOption]
     action: ClarifyAction | None
     execute_run_id: int | None
+    channel: str | None  # where it was also posted, as `owner/repo#N`
+    replies: list[ClarifyReplyRecord]
     bound_digest: str
     created: dt.datetime
     expires: dt.datetime
@@ -121,8 +142,31 @@ def _action(gate: ClarifyGate) -> ClarifyAction | None:
     return ClarifyAction.model_validate_json(gate.action_json) if gate.action_json else None
 
 
-def record(gate: ClarifyGate) -> ClarifyRecord:
+def _channel_target(gate: ClarifyGate) -> str | None:
+    return engine.GateChannel.model_validate_json(gate.channel_json).target if gate.channel_json else None
+
+
+def _replies(s: Session, gate_id: int) -> list[ClarifyReplyRecord]:
+    rows = s.scalars(select(ClarifyReplyRow).where(ClarifyReplyRow.gate_id == gate_id).order_by(ClarifyReplyRow.id))
+    return [
+        ClarifyReplyRecord(
+            id=r.id,
+            author=r.author,
+            sender=cast(ReplySender, r.sender),
+            text=r.text,
+            option_id=r.option_id,
+            match=cast(Literal["exact", "none"], r.match),
+            acted_on=r.acted_on,
+            created=_utc(r.created),
+        )
+        for r in rows
+    ]
+
+
+def record(s: Session | None, gate: ClarifyGate) -> ClarifyRecord:
     return ClarifyRecord(
+        channel=_channel_target(gate),
+        replies=_replies(s, gate.id) if s is not None else [],
         id=gate.id,
         run_id=gate.run_id,
         kind=cast(ClarifyKind, gate.kind),
@@ -142,6 +186,15 @@ def record(gate: ClarifyGate) -> ClarifyRecord:
     )
 
 
+def record_of(gate: ClarifyGate) -> ClarifyRecord:
+    """The gate as a record without its replies: for a caller that holds the row and has no use for them."""
+    return record(None, gate)
+
+
+def replies_of(s: Session, gate_id: int) -> list[ClarifyReplyRecord]:
+    return _replies(s, gate_id)
+
+
 def open_gate(
     s: Session,
     run_id: int,
@@ -156,6 +209,7 @@ def open_gate(
     if s.scalar(select(ClarifyGate.id).where(ClarifyGate.run_id == run_id, ClarifyGate.state == "open")) is not None:
         raise ValueError("This run already has an open question; wait for its answer.")
     run = s.get(AgentRun, run_id)
+    channel = engine.RunSpec.model_validate_json(run.spec_json).channel if run is not None else None
     if action is not None and run is not None and run.pipeline_run_id is not None:
         raise ValueError(
             "A pipeline stage cannot ask for approval yet; ask a clarify question or finish with a report."
@@ -176,6 +230,7 @@ def open_gate(
         created=now,
         kind="approve_action" if action is not None else "clarify",
         action_json=action.model_dump_json() if action is not None else None,
+        channel_json=channel.model_dump_json() if channel is not None else None,
     )
     s.add(gate)
     s.flush()
@@ -187,7 +242,7 @@ def list_for_run(s: Session, run_id: int) -> list[ClarifyRecord]:
         raise KeyError(f"There is no run {run_id}.")
     expire(s, run_id)
     rows = s.scalars(select(ClarifyGate).where(ClarifyGate.run_id == run_id).order_by(ClarifyGate.id.desc()))
-    return [record(gate) for gate in rows]
+    return [record(s, gate) for gate in rows]
 
 
 def expire(s: Session, run_id: int | None = None) -> None:
@@ -229,8 +284,41 @@ def _answer_text(gate: ClarifyGate, body: ClarifyReply) -> str:
     return f'A person answered your question "{gate.question}": {answer}'
 
 
-def reply(s: Session, gate_id: int, body: ClarifyReply) -> ClarifyRecord:
-    """Answer the gate and resume its run, in one transaction. A repeat of the same answer returns the same record."""
+def other_replies_block(replies: list[ClarifyReplyRecord]) -> str:
+    """What other people said on the channel, handed over beside the principal's answer and never inside it. Run-nonced
+    like every untrusted block, so a reply cannot close it early (`formats.md` §5a rule 2)."""
+    if not replies:
+        return ""
+    nonce = secrets.token_hex(8)
+    said = [r for r in replies if r.sender == "participant"]
+    kept: list[ClarifyReplyRecord] = []
+    budget = MAX_OTHER_REPLIES_CHARS
+    for r in reversed(said):  # the most recent first, so a busy thread keeps what was said last
+        cost = len(r.text) + len(r.author) + 40  # the text and its markup
+        if len(kept) >= MAX_OTHER_REPLIES or budget < cost:
+            break
+        kept.append(r)
+        budget -= cost
+    kept.reverse()
+    skipped = len(said) - len(kept)
+    body = "".join(f'\n  <reply from="{r.sender}" author="{r.author}">{r.text}</reply>' for r in kept)
+    if skipped:
+        body = f"\n  <note>{skipped} earlier repl{'y' if skipped == 1 else 'ies'} left out for length</note>" + body
+    return f'\n\n<other_replies nonce="{nonce}">{body}\n</other_replies nonce="{nonce}">' if body else ""
+
+
+def reply(
+    s: Session,
+    gate_id: int,
+    body: ClarifyReply,
+    *,
+    replied_by: str = "owner",
+    others: list[ClarifyReplyRecord] | None = None,
+) -> ClarifyRecord:
+    """Answer the gate and resume its run, in one transaction. A repeat of the same answer returns the same record.
+
+    `replied_by` is the person the harness attested (the owner on the run page, a login on a channel); `others` are
+    what other people said meanwhile, appended to a *resume* only: an execute run never gets them."""
     gate = s.get(ClarifyGate, gate_id)
     if gate is None:
         raise KeyError(f"There is no question {gate_id}.")
@@ -249,7 +337,7 @@ def reply(s: Session, gate_id: int, body: ClarifyReply) -> ClarifyRecord:
             state="resolved",
             answer=(body.text or "").strip() or None,
             option_id=body.option_id,
-            replied_by="owner",
+            replied_by=replied_by,
             resolved=now,
         )
         .returning(ClarifyGate.run_id)
@@ -264,7 +352,7 @@ def reply(s: Session, gate_id: int, body: ClarifyReply) -> ClarifyRecord:
             and gate.option_id == body.option_id
             and gate.answer == ((body.text or "").strip() or None)
         ):
-            return record(gate)
+            return record(s, gate)
         expire(s, gate.run_id)
         raise ValueError("This question is no longer open for that answer.")
     run = s.get_one(AgentRun, claimed, populate_existing=True)
@@ -274,9 +362,9 @@ def reply(s: Session, gate_id: int, body: ClarifyReply) -> ClarifyRecord:
         engine.end_approved_run(s, run, gate_id=gate_id, execute_run_id=execute.id)
         s.execute(update(ClarifyGate).where(ClarifyGate.id == gate_id).values(execute_run_id=execute.id))
     else:
-        engine.resume_from_human(s, run, answer, gate_id=gate_id)
+        engine.resume_from_human(s, run, answer + other_replies_block(others or []), gate_id=gate_id)
     s.commit()
-    return record(s.get_one(ClarifyGate, gate_id, populate_existing=True))
+    return record(s, s.get_one(ClarifyGate, gate_id, populate_existing=True))
 
 
 def _start_execute_run(s: Session, asking: AgentRun, gate: ClarifyGate, action: ClarifyAction) -> AgentRun:

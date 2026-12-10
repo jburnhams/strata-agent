@@ -98,6 +98,8 @@ export function questionFixture(runId: number, state: 'open' | 'resolved' | 'exp
     ],
     action: null,
     execute_run_id: null,
+    channel: null,
+    replies: [],
     bound_digest: 'b'.repeat(64),
     created: '2026-12-09T10:00:00Z',
     expires: '2026-12-16T10:00:00Z',
@@ -105,6 +107,54 @@ export function questionFixture(runId: number, state: 'open' | 'resolved' | 'exp
     option_id: state === 'resolved' ? 'o2' : null,
     replied_by: state === 'resolved' ? 'owner' : null,
     resolved: state === 'open' ? null : '2026-12-09T11:00:00Z',
+  }
+}
+
+/** A question also posted on a pull request, with what people said there: a participant's note, a bot's, and (once
+ * answered) the principal's reply. */
+export function channelFixture(runId: number, state: 'open' | 'resolved' = 'open'): ClarifyRecord {
+  const base = questionFixture(runId, state)
+  return {
+    ...base,
+    channel: 'octo/app#7',
+    replies: [
+      {
+        id: 1,
+        author: 'visitor',
+        sender: 'participant',
+        text: 'I prefer grey, honestly',
+        option_id: null,
+        match: 'none',
+        acted_on: false,
+        created: '2026-12-09T10:30:00Z',
+      },
+      {
+        id: 2,
+        author: 'ci-helper[bot]',
+        sender: 'automation',
+        text: 'blue',
+        option_id: 'o1',
+        match: 'exact',
+        acted_on: false,
+        created: '2026-12-09T10:31:00Z',
+      },
+      ...(state === 'resolved'
+        ? [
+            {
+              id: 3,
+              author: 'octo',
+              sender: 'principal' as const,
+              text: 'grey',
+              option_id: 'o2',
+              match: 'exact' as const,
+              acted_on: true,
+              created: '2026-12-09T11:00:00Z',
+            },
+          ]
+        : []),
+    ],
+    replied_by: state === 'resolved' ? 'octo' : null,
+    answer: null,
   }
 }
 

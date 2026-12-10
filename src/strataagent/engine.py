@@ -50,6 +50,14 @@ class RunBudgets(ApiModel):
     consecutive_error_note_threshold: int = 3
 
 
+class GateChannel(ApiModel):
+    """Where a run's gate questions are also posted (agent-design `ChannelRef`). One type so far: a GitHub pull request
+    or issue conversation, `target` being `owner/repo#N`. The model never sees it."""
+
+    type: Literal["github_pr"] = "github_pr"
+    target: str = Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$")
+
+
 class RunSpec(ApiModel):
     """Pinned configuration for one agent run."""
 
@@ -83,6 +91,8 @@ class RunSpec(ApiModel):
     # Grants the Keel built-ins and `Complete` to a run with no criteria or MCP servers (which otherwise has no tools):
     # the run an approval starts needs them to act and finish, but must not be able to ask again.
     keel_tools: bool = False
+    # Also post the run's gate questions here and take replies from here (`channels.py`).
+    channel: GateChannel | None = None
 
 
 class RunDigest(ApiModel):

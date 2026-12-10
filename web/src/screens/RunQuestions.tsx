@@ -16,6 +16,29 @@ import {
 } from 'strata-react'
 import { api, type ClarifyRecord, keys } from '../api'
 
+const SENDER_WORDS = { principal: 'can answer', participant: 'noted, cannot answer', automation: 'ignored' } as const
+
+/** What was said where the question was also posted, and who of them counts. */
+function ChannelReplies({ gate }: { gate: ClarifyRecord }) {
+  if (!gate.channel) return null
+  return (
+    <div className="grid gap-1">
+      <p className="type-body-sm text-muted-foreground">
+        Also posted on {gate.channel}. A reply there from someone allowed to answer answers it here.
+      </p>
+      {gate.replies.length > 0 && (
+        <ul aria-label="Replies on the channel" className="grid gap-1">
+          {gate.replies.map(r => (
+            <li key={r.id} className="type-body-sm">
+              <strong>{r.author}</strong> ({SENDER_WORDS[r.sender]}): {r.text}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 /** What a yes would let the run do: named first, so nobody approves something unnamed. */
 function ActionSummary({ action }: { action: NonNullable<ClarifyRecord['action']> }) {
   return (
@@ -65,6 +88,7 @@ function OpenQuestion({ gate, runId }: { gate: ClarifyRecord; runId: number }) {
         {gate.context && <p className="type-body-sm text-muted-foreground">{gate.context}</p>}
       </div>
       {gate.action && <ActionSummary action={gate.action} />}
+      <ChannelReplies gate={gate} />
       {gate.options.length > 0 && (
         <ChoiceGroup
           legend="Options"
@@ -117,7 +141,13 @@ function Answered({ gate }: { gate: ClarifyRecord }) {
         <span className="type-body font-medium">{gate.question}</span>
         <Status tone={gate.state === 'resolved' ? 'success' : 'neutral'}>{gate.state === 'resolved' ? 'Answered' : 'Expired'}</Status>
       </div>
-      {gate.state === 'resolved' && <span className="type-body-sm text-muted-foreground">{answer}</span>}
+      {gate.state === 'resolved' && (
+        <span className="type-body-sm text-muted-foreground">
+          {answer}
+          {gate.replied_by && gate.replied_by !== 'owner' ? ` (${gate.replied_by})` : ''}
+        </span>
+      )}
+      <ChannelReplies gate={gate} />
       {gate.execute_run_id !== null && (
         <span className="type-body-sm">
           Approved: <TextLink to={`/runs/${gate.execute_run_id}`}>run #{gate.execute_run_id} was started to take the action</TextLink>
