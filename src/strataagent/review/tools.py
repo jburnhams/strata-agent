@@ -4,7 +4,7 @@ read the tree at the head SHA, search it, list it, see one file's diff again, an
 Why these and not a shell (agent-design says review roles have no `Bash`): a model that can run any command on a
 machine that holds the owner's tokens, reading a PR written by anyone, is the confused-deputy case the design is built
 to avoid. The need behind the ask ("read other files, run a build") is met by two narrower things:
-- reads go through `ReadFile`, `Grep` and `ListFiles`, which are confined to the checkout and cap what they return;
+- reads go through `ReadFile`, `Grep`, `Definition`, `Outline` and `ListFiles`, which are confined to the checkout and cap what they return;
 - builds go through `RunCheck`, which runs only commands named in `review.json` (never in the PR), with no shell,
   in a scratch copy of the tree, with a timeout, a minimal environment and (where the OS allows) no network.
 

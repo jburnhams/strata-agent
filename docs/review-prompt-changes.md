@@ -36,6 +36,7 @@ Three more blind runs of v1 and of v2 were planned to measure variance. The thre
 
 ## Decision and status
 
+- **Adopted: v5 (the "Reading" paragraph and the `Definition`/`Outline` tools)** on efficiency: paired over 57 PRs, 2 fewer turns, 16 % lower cost per review, equal recall (results repository, `agent-eval/README.md`, round 4). The prompt measured there is v3's, not the v4 line below; v5 on top of v4 is not measured.
 - **Adopted: v3** (strata-agent #57). Supersedes v2 (`6c31cc1`, which had raised blind precision by 15 points on the 20-PR back-test). On the ReviewBench held-out test set with Ember, v3 raised score from 0.332 to 0.403 and recall from 24.5 % to 30.9 % while cutting turns from 18.1 to 11.2.
 - **Still open from the 20-PR back-test:** v2 was written after reading misses on the same 20 PRs it was scored on, and only one run per configuration was scored; confirming v2/v3 on the held-out 20-PR split and measuring repeat variance remain open.
 
