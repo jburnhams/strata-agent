@@ -17,6 +17,8 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_llm_timeout  seconds one model call may take in a review (default 1800).
   review_settle       seconds a pull request must stay unchanged before its head is reviewed (default 120).
   review_workers      how many heads `review poll` reviews at once (default 12, the 12 calls Ember allows at once; a review mostly waits for the model).
+  review_passes       independent review passes pooled into one review: 1 (default), 2 or 3. Two raised recall about six points on ReviewBench
+                      for about 1.8 times the cost, a third added none (docs/review-prompt-changes.md).
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text).
 
@@ -59,6 +61,16 @@ def _timeout_seconds(value: str) -> str:
     return _seconds(value, allow_zero=False)
 
 
+def _passes(value: str) -> str:
+    try:
+        n = int(value.strip())
+    except ValueError:
+        raise ValueError(f"review_passes is 1, 2 or 3, not {value!r}") from None
+    if not 1 <= n <= 3:
+        raise ValueError(f"review_passes is 1, 2 or 3, not {value!r}")
+    return str(n)
+
+
 def _workers(value: str) -> str:
     try:
         n = int(value.strip())
@@ -94,6 +106,7 @@ SETTINGS = Settings(
         Setting("review_llm_timeout", default="1800", normalise=_timeout_seconds),
         Setting("review_settle", default="120", normalise=_settle_seconds),
         Setting("review_workers", default="12", normalise=_workers),
+        Setting("review_passes", default="1", normalise=_passes),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
         Setting("redraw_model", default="claude-haiku-5-5-api", normalise=non_empty),
@@ -138,6 +151,11 @@ def review_llm_timeout() -> float:
 def review_settle() -> float:
     """Seconds a pull request must stay unchanged before `review poll` reviews its head, so a run of pushes is reviewed once."""
     return float(SETTINGS.get("review_settle"))
+
+
+def review_passes() -> int:
+    """How many independent review passes are pooled (1 is the single pass)."""
+    return int(SETTINGS.get("review_passes"))
 
 
 def review_workers() -> int:

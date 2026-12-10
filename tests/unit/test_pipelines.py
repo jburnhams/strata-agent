@@ -389,3 +389,58 @@ def test_synchronous_service_unavailability_can_retry(db_session: Session):
     first, second = fake.requests
     assert first.run_id != second.run_id
     assert json.loads(row.state_json)["stage_attempts"]["0"] == [first.run_id, second.run_id]
+
+
+def _agent(name: str, **kw: Any) -> pipelines.AgentStage:
+    return pipelines.AgentStage(
+        name=name,
+        build_spec=lambda _d: engine.RunSpec(model="m", priority="high", initial_user_message="go"),
+        build_tools=lambda _d: ToolGroup([make_complete_tool()]),
+        **kw,
+    )
+
+
+def _complete(status: str, summary: str = "s") -> llm.LlmResponse:
+    return llm.LlmResponse(
+        tool_calls=[llm.LlmToolCall(id="c1", name="Complete", arguments={"status": status, "summary": summary})]
+    )
+
+
+def test_a_stage_that_skips_itself_stores_its_outcome_and_starts_no_run(db_session: Session):
+    pipe = pipelines.Pipeline(
+        name="skips",
+        stages=[
+            _agent("maybe", skip=lambda d: {"status": "skipped"} if d["go"] is False else None),
+            pipelines.DeterministicStage(name="after", fn=lambda _s, d, _r: {"saw": d["maybe"]["status"]}),
+        ],
+    )
+    fake = FakeLlm([])
+    pr = pipelines.start_pipeline(db_session, pipe, {"go": False}, llm_client=fake)
+    assert pr.status == "done"
+    assert json.loads(pr.output_json or "{}")["saw"] == "skipped"
+    assert fake.requests == []  # no run was started for the skipped stage
+
+    fake = FakeLlm([_complete("done", "ran")])
+    pr = pipelines.start_pipeline(db_session, pipe, {"go": True}, llm_client=fake)
+    assert json.loads(pr.output_json or "{}")["saw"] == "done"
+    assert len(fake.requests) == 1
+
+
+def test_a_tolerated_stage_that_ends_blocked_is_recorded_and_the_pipeline_goes_on(db_session: Session):
+    pipe = pipelines.Pipeline(
+        name="tolerates",
+        stages=[
+            _agent("extra", tolerate=True),
+            pipelines.DeterministicStage(name="after", fn=lambda _s, d, _r: {"saw": d["extra"]}),
+        ],
+    )
+    pr = pipelines.start_pipeline(db_session, pipe, {}, llm_client=FakeLlm([_complete("blocked", "unclear")]))
+    assert pr.status == "done"
+    saw = json.loads(pr.output_json or "{}")["saw"]
+    assert (saw["status"], saw["tolerated"], saw["summary"]) == ("blocked", True, "unclear")
+
+    # The same stage without `tolerate` stops the pipeline, as before.
+    strict = pipelines.Pipeline(name="strict", stages=[_agent("extra")])
+    assert (
+        pipelines.start_pipeline(db_session, strict, {}, llm_client=FakeLlm([_complete("blocked")])).status == "blocked"
+    )

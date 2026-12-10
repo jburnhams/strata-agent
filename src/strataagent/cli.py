@@ -171,7 +171,12 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
     client: llm.LlmClient = llm.StrataModelsClient(settings.models_url(), timeout=settings.review_llm_timeout())
     with db.session() as s:
         out = bench.run_bench_task(
-            s, env=env, model=a.model or settings.review_model(), llm_client=client, enforce_size=not a.no_size_limit
+            s,
+            env=env,
+            model=a.model or settings.review_model(),
+            llm_client=client,
+            enforce_size=not a.no_size_limit,
+            passes=a.passes or settings.review_passes(),
         )
     Path(env["RB_OUT"]).write_text(json.dumps(out, indent=1))
     print(f"  {len(out['findings'])} finding(s) -> {env['RB_OUT']}")
@@ -611,6 +616,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "bench", help="review one ReviewBench task (RB_* variables, AGENT_CONTRACT.md) and write its findings file"
     )
     rb.add_argument("--model", help="override the review_model setting")
+    rb.add_argument("--passes", type=int, choices=[1, 2, 3], help="override review_passes")
     rb.add_argument(
         "--no-size-limit",
         action="store_true",

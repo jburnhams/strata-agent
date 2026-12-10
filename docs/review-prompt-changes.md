@@ -15,6 +15,18 @@ The reviewer's system prompt lives in `src/strataagent/review/envelope.py` (`SYS
 
 v2 text: `SYSTEM_PROMPT` at `6c31cc1`. v1 text: the same variable at `94bae9b`.
 
+## Review passes (not a prompt change)
+
+The prompt is unchanged by this entry. `review_passes` (setting; `ReviewRuntime.passes`; `review bench --passes N`) runs the same reviewer N times independently and pools what the passes found (`review/passes.py`: findings in one file within three lines are one point, kept once with the strongest wording; points that more passes saw come first). A pass beyond the first starts only after the first finished and never on a follow-up review; one that fails is recorded and the others still count.
+
+| passes | recall vs one pass | precision | cost per review |
+|---|---|---|---|
+| 1 | baseline (41.6 %) | 92.7 % | $0.026 (list price), 13 turns |
+| 2 | +6.3 points (paired t +2.5) | +0.1 points (t +0.0) | about 1.8 times (estimated from the pass count) |
+| 3 | +6.3 points (t +2.2); no gain over two passes (t -0.0) | -3.3 points (t -1.3) | $0.071, 2.7 times, 38 turns |
+
+57 pull requests in six languages, one run each, Muse Ember 1.1 as reviewer and judge, paired by pull request; noise floor (the same configuration run twice) -1.3 points of recall. The two-pass row is the first two passes of the three-pass run, re-pooled from the stored candidates; a run of two passes on its own is the confirmation (see the progress entry). Default stays 1: two passes double the model spend of every review, which is a choice of the deployment, not of the code. Also measured and not adopted: a second look at the first pass's own findings (generic +3.9 points, t +1.5; naming the unopened changed files +2.9, t +1.0; about 2 and 1.8 times the cost), a `References` tool (+1.7, t +0.6) and a `BaseRead` tool (-0.1, t -0.0). Run records: agent-design `data/evaluations/EVAL-REVIEWBENCH-REPEATED-DISCOVERY.yaml`.
+
 ## Evidence
 
 Corpus: 20 merged PRs with human or bot inline comments (4 strata-agent, 5 strata-python, 4 strata-react, 6 strata-models). The score is against a **consensus wanted set**: a finding or reviewer comment is "wanted" when at least 2 of 3 judges (two Claude models and one Gemini model, paid keys) label it substantive. Of 274 candidates, 212 are wanted (63 of 82 findings; 149 of 192 reviewer comments). Judges agree on 81–88% of items.

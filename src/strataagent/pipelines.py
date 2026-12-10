@@ -48,6 +48,12 @@ class AgentStage:
     build_spec: Callable[[dict[str, Any]], engine.RunSpec]
     build_tools: Callable[[dict[str, Any]], ToolGroup]
     retry: RetryPolicy | None = None
+    # Decides from the state, before any run exists, that this stage has nothing to do: a dict is stored as the stage's outcome exactly as a
+    # run's would be, and None means run it. For stages that exist only in some runs (a second look, the groups of a large pull request).
+    skip: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None
+    # A run that ends in anything but `done` (after any retries) is recorded as the stage's outcome and the pipeline goes on, instead of stopping
+    # with that status: for one of several stages whose siblings' results are still worth having.
+    tolerate: bool = False
 
 
 PipelineStage = DeterministicStage | AgentStage
@@ -310,6 +316,16 @@ def advance_pipeline(
 
         # AgentStage: start a new run or resume the active parked run for this stage.
         active_id: int | None = pstate.get("active_run_id")
+        if active_id is None and stage.skip is not None:
+            skipped = stage.skip(data)
+            if skipped is not None:
+                data[stage.name] = skipped
+                pstate["data"] = data
+                pr.current_stage += 1
+                pr.state_json = json.dumps(pstate, sort_keys=True)
+                pr.updated = datetime.datetime.now(datetime.UTC)
+                s.commit()
+                continue
         if active_id is None:
             tools = stage.build_tools(data)
             if not _lock_checkpoint(s, pr) or pr.state_json != json.dumps(pstate, sort_keys=True):
@@ -360,12 +376,12 @@ def advance_pipeline(
 
         pstate["active_run_id"] = None
         outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
-        if run.status != "done":
-            if _schedule_retry(s, pr, pstate, stage, run, outcome):
-                s.commit()
-                if pr.status == "blocked":
-                    return pr
-                continue
+        if run.status != "done" and _schedule_retry(s, pr, pstate, stage, run, outcome):
+            s.commit()
+            if pr.status == "blocked":
+                return pr
+            continue
+        if run.status != "done" and not stage.tolerate:
             pr.status = run.status
             output = {"stage": stage.name, "run_id": run.id, "outcome": outcome}
             if outcome.get("error") == "expired_task_handle":
@@ -376,6 +392,8 @@ def advance_pipeline(
             s.commit()
             return pr
 
+        if run.status != "done":
+            outcome = {**outcome, "status": run.status, "tolerated": True}
         pstate.setdefault("stage_attempts", {})[str(pr.current_stage)] = _attempts(pstate, run.id)
         for key in ("retry", "attempts"):
             pstate.pop(key, None)
