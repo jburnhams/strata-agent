@@ -77,7 +77,11 @@ def test_a_clarify_gate_is_answered_through_the_one_reply_path(db_session: Sessi
     assert [o.id for o in gate.question.options] == ["o1", "o2"]
     assert gate.principal_set == ["principal"]
     assert gate.bound_digest.startswith("sha256:")
-    done = gate_api.reply(db_session, gate.id, gate_api.ReplyRequest(option_id="o2", channel_message_ref="msg-9"))
+    done = gate_api.reply(
+        db_session,
+        gate.id,
+        gate_api.ReplyRequest(option_id="o2", channel_message_ref="msg-9", bound_digest=gate.bound_digest),
+    )
     assert done.state == "resolved"
     assert done.resolution is not None
     assert done.resolution.outcome == "resume"
@@ -160,7 +164,7 @@ def test_cancelling_a_question_fails_its_run_and_repeating_it_is_harmless(db_ses
 def test_an_answered_question_cannot_be_cancelled(db_session: Session, tmp_path: Path):
     parked(db_session, tmp_path)
     [gate] = gate_api.list_gates(db_session).items
-    gate_api.reply(db_session, gate.id, gate_api.ReplyRequest(option_id="o1"))
+    gate_api.reply(db_session, gate.id, gate_api.ReplyRequest(option_id="o1", bound_digest=gate.bound_digest))
     with pytest.raises(ValueError, match="already resolved"):
         gate_api.cancel(db_session, gate.id)
 
@@ -206,7 +210,11 @@ def test_the_routes_answer_over_http_with_the_schemas_field_names(client: TestCl
     assert client.get(f"/api/gates/{gate['id']}").json()["id"] == gate["id"]
     assert client.get("/api/gates/gate_c0000000999").status_code == 404
     assert client.get("/api/gates", params={"answerable_by": "x"}).status_code == 400
-    answered = client.post(f"/api/gates/{gate['id']}/replies", json={"option_id": "o1"}).json()
+    bare = client.post(f"/api/gates/{gate['id']}/replies", json={"option_id": "o1"})
+    assert bare.status_code == 400
+    answered = client.post(
+        f"/api/gates/{gate['id']}/replies", json={"option_id": "o1", "bound_digest": gate["bound_digest"]}
+    ).json()
     assert answered["replies"][0]["from"] == "principal"
     assert client.post(f"/api/gates/{gate['id']}:cancel").status_code == 400
 
@@ -304,7 +312,11 @@ def test_a_referenced_channel_message_does_not_collide_with_the_polled_comment(d
         )
     )
     db_session.commit()
-    done = gate_api.reply(db_session, gate.id, gate_api.ReplyRequest(option_id="o1", channel_message_ref="c-77"))
+    done = gate_api.reply(
+        db_session,
+        gate.id,
+        gate_api.ReplyRequest(option_id="o1", channel_message_ref="c-77", bound_digest=gate.bound_digest),
+    )
     assert done.state == "resolved"
     assert {r.channel for r in done.replies} == {"github_pr", "ui"}
     assert db_session.scalars(select(Row.in_reply_to).where(Row.channel == "ui")).one() == "c-77"
@@ -342,3 +354,13 @@ def test_an_approval_stays_an_execute_after_its_run_is_deleted(db_session: Sessi
     again = gate_api.get(db_session, gate.id)
     assert again.resolution is not None
     assert (again.resolution.outcome, again.resolution.run_id) == ("execute", None)
+
+
+def test_a_clarify_reply_without_the_digest_is_refused_and_a_stale_one_too(db_session: Session, tmp_path: Path):
+    parked(db_session, tmp_path)
+    [gate] = gate_api.list_gates(db_session).items
+    with pytest.raises(ValueError, match="names the digest"):
+        gate_api.reply(db_session, gate.id, gate_api.ReplyRequest(option_id="o1"))
+    with pytest.raises(ValueError, match="no longer open"):
+        gate_api.reply(db_session, gate.id, gate_api.ReplyRequest(option_id="o1", bound_digest="sha256:" + "0" * 64))
+    assert gate_api.get(db_session, gate.id).state == "open"

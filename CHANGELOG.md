@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-10
 
+**A reply on the gate resource always names the digest it answers (branch `claude/project-thread-pg4c8c`)**
+agent-design `outputs.md` §7d binds a clarify reply to the question shown, and refuses an answer to a changed question; the one gate resource let a clarify reply through without it (only approvals needed one). Found reviewing agent-design's record of the build.
+- `src/strataagent/gate_api.py`: `bound_digest` is required for every kind, so a clarify answer to a question that changed since it was read is refused, as on the run page; the opening comment and `ReplyRequest` say so.
+- `tests/unit/test_gate_api.py`: replies carry the digest; a bare or stale clarify reply is refused and the gate stays open; over HTTP a bare reply is a 400.
+
 **One gate resource: list, read, answer and cancel across both kinds (branch `claude/project-thread-pg4c8c`)**
 agent-design `outputs.md` §7d and `api.md`: everything waiting on a person is one resource, `GET /v1/gates?answerable_by=me&state=open`, one reply path and a `:cancel`, whatever the kind. Clarify questions and approvals lived at `/api/runs/{id}/questions` and `/api/questions/{id}/replies`, and the vectorisation edge approval at `/api/gates/{n}/replies`, so a person had no one place to look.
 - `src/strataagent/gate_api.py` (**new**): `GateView` in the shape of `gate.schema.json` (question with options and the named action, `bound_digest` as `sha256:`, principal set and a note saying who may answer, channels with the posted ids, replies with `from`, a resolution with `outcome` `resume`, `execute`, `continue`, `amend` or `decline`, `expires_at`, `created_at`), `list_gates` (newest first across both tables, `state`, `answerable_by=me`, `limit`, `cursor`), `get`, `reply` and `cancel`. Ids are `gate_c` or `gate_e` plus the row id padded to ten digits, which fits the schema's `Id` and cannot collide between the two tables.

@@ -11,9 +11,10 @@ one back; the old integer route of the edge approval (`/api/gates/{n}/replies`) 
 
 Adaptations, each raised with the design: the app has one authenticated person, so `answerable_by=me` is every open
 gate that has not expired (the owner is always in the principal set, `principals.py`), and the author of a reply is
-that person. `ReplyRequest` has no digest, so a reply answers the question as it stands; an approval is the exception:
-it must name the digest it approves (`bound_digest`, an extension to the request), because the gate may have been
-re-asked over changed files since the person looked, and a bare click would then approve what they never saw."""
+that person. `ReplyRequest` has no digest, so every reply here must also name the digest of the gate it answers
+(`bound_digest`, an extension to the request, as `outputs.md` §7d's first slice binds a clarify reply to its question):
+the gate may have been re-asked over changed files or a changed question since the person looked, and a bare click
+would then answer, or approve, what they never saw."""
 
 import base64
 import datetime as dt
@@ -125,7 +126,7 @@ class GateView(ApiModel):
 
 
 class ReplyRequest(ApiModel):
-    """The schema's `ReplyRequest`, plus `bound_digest` (required for an approval, see the module's opening)."""
+    """The schema's `ReplyRequest`, plus `bound_digest` (required on every gate, see the module's opening)."""
 
     text: str | None = Field(default=None, max_length=clarify.MAX_ANSWER)
     option_id: str | None = None
@@ -352,9 +353,7 @@ def reply(s: Session, gate_id: str, body: ReplyRequest) -> GateView:
             raise KeyError(f"There is no gate {gate_id}.")
         digest = _bare(body.bound_digest)
         if digest is None:
-            if row.kind == "approve_action":
-                raise ValueError("An approval reply names the digest it approves (`bound_digest`).")
-            digest = row.bound_digest
+            raise ValueError("A reply names the digest of the question it answers (`bound_digest`).")
         clarify.reply(
             s,
             n,
