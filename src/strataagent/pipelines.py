@@ -120,6 +120,28 @@ def _checkpoint_attempt(pr: PipelineRun, state: dict[str, Any], run: AgentRun) -
     pr.updated = datetime.datetime.now(datetime.UTC)
 
 
+def replace_attempt(s: Session, pr: PipelineRun, previous: AgentRun, replacement: AgentRun) -> None:
+    """Make `replacement` the stage's active attempt in place of `previous` (an approved action takes over from the
+    run that asked for it). `previous` is then superseded, so the worker does not finalise it as the stage's result and
+    the stage's outcome is the replacement's. The hand-over is recorded in `handovers` so it does not use up a retry
+    attempt (`_tries`). Locked like every other attempt change, and refused unless `previous` is still the stage's
+    active attempt, so a pipeline that retried or moved on is not pulled back. The caller commits; it must have loaded
+    `pr` fresh (`populate_existing`)."""
+    state: dict[str, Any] = json.loads(pr.state_json)
+    if state.get("active_run_id") != previous.id or previous.stage_name is None:
+        raise ValueError("The stage has moved on from the run that asked, so there is nothing to hand over.")
+    if not _lock_checkpoint(s, pr):
+        raise ValueError("The pipeline changed while this was handed over; ask again.")
+    _attempts(state, previous.id)
+    state.setdefault("handovers", []).append(replacement.id)
+    _checkpoint_attempt(pr, state, replacement)
+
+
+def _tries(state: dict[str, Any], attempts: list[int]) -> int:
+    """Attempts that count against a retry policy: an approval's hand-over continues the attempt that asked."""
+    return len([a for a in attempts if a not in state.get("handovers", [])])
+
+
 def _interrupted_task(run: AgentRun) -> PendingMcpTask | None:
     interrupted = json.loads(run.state_json).get("interrupted_mcp_turn", {}).get("task")
     return PendingMcpTask.model_validate(interrupted) if interrupted else None
@@ -213,7 +235,7 @@ def retry_interrupted_stage(
         raise ValueError("The interrupted attempt has no acknowledged MCP task to follow.")
     attempts = _attempts(state, previous.id)
     policy = _retry_policy(state, stage)
-    if policy is not None and len(attempts) >= policy.max_attempts:
+    if policy is not None and _tries(state, attempts) >= policy.max_attempts:
         s.rollback()
         raise ValueError("The stage has reached its attempt limit.")
     state["retry"] = policy.model_dump(mode="json") if policy else None
@@ -233,7 +255,7 @@ def _schedule_retry(
         return False
     state["retry"] = policy.model_dump(mode="json")
     attempts = _attempts(state, run.id)
-    if len(attempts) >= policy.max_attempts:
+    if _tries(state, attempts) >= policy.max_attempts:
         return False
 
     task = _interrupted_task(run)

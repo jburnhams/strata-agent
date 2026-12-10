@@ -29,7 +29,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import artifacts, engine, gates
+from strataagent import artifacts, engine, gates, pipelines
 from strataagent.models import AgentRun, ClarifyGate, PipelineRun
 from strataagent.models import ClarifyReply as ClarifyReplyRow
 from strataagent.principals import DEFAULT_RULES, PrincipalRule
@@ -260,12 +260,12 @@ def open_gate(
         raise ValueError("This run already has an open question; wait for its answer.")
     run = s.get(AgentRun, run_id)
     run_spec = engine.RunSpec.model_validate_json(run.spec_json) if run is not None else None
+    if run_spec is not None and not run_spec.ask_user:
+        # Granted per run. The stage or tool group that a driver builds may still offer the tool (a pipeline stage's own
+        # tools), so the grant is checked here too: an approved action's run is made with it off and must stay so.
+        raise ValueError("This run was not granted AskUser.")
     channel = run_spec.channel if run_spec is not None else None
     rules = run_spec.answerable_by if run_spec is not None else list(DEFAULT_RULES)
-    if action is not None and run is not None and run.pipeline_run_id is not None:
-        raise ValueError(
-            "A pipeline stage cannot ask for approval yet; ask a clarify question or finish with a report."
-        )
     if action is not None:
         # The options of an approval are fixed, so a person never has to guess what a "yes" covers.
         options = [ClarifyOption(id=APPROVE, label="Approve"), ClarifyOption(id=DECLINE, label="Decline")]
@@ -435,7 +435,11 @@ def reply(
         )
     action = _action(gate)
     if action is not None and body.option_id == APPROVE and not (body.text or "").strip():
-        execute = _start_execute_run(s, run, gate, action)
+        try:
+            execute = _start_execute_run(s, run, gate, action)
+        except ValueError:  # the stage moved on: nothing was claimed or started, so the gate stays as it was
+            s.rollback()
+            raise
         engine.end_approved_run(s, run, gate_id=gate_id, execute_run_id=execute.id)
         s.execute(update(ClarifyGate).where(ClarifyGate.id == gate_id).values(execute_run_id=execute.id))
     else:
@@ -493,8 +497,9 @@ def _start_execute_run(s: Session, asking: AgentRun, gate: ClarifyGate, action: 
 
     It is a child of the asking run, so what it spends counts against the same tree budget. It cannot ask for another
     approval (`ask_user` off, `keel_tools` on so it keeps the built-ins it needs to act and finish): an approved action that wants a second yes is a new plan, and the asking run is the one
-    that decides that. It is not a pipeline stage: a stage that asks for approval is refused when it asks (see
-    `open_gate`), because the pipeline would wait on a run it does not know about."""
+    that decides that. When the asking run is a pipeline stage, the execute run takes its place as the stage's attempt
+    (same stage name, `pipelines.replace_attempt`), so the stage's outcome is what the approved action did and the
+    pipeline does not wait on a run it no longer follows."""
     spec = engine.RunSpec.model_validate_json(asking.spec_json)
     nonce = secrets.token_hex(8)  # on both tags, so text inside the action cannot close the block early
     staged = "".join(f"\n  <path>{p}</path>" for p in action.staged_paths)
@@ -505,9 +510,15 @@ def _start_execute_run(s: Session, asking: AgentRun, gate: ClarifyGate, action: 
         f'<approved_action nonce="{nonce}">\n  <operation>{action.operation}</operation>\n'
         f'  <target>{action.target}</target>\n  <steps>{action.steps}</steps>{staged}\n</approved_action nonce="{nonce}">'
     )
-    return engine.create_run(
+    execute = engine.create_run(
         s,
         spec.model_copy(update={"initial_user_message": message, "ask_user": False, "keel_tools": True}),
         parent_run_id=asking.id,
+        pipeline_run_id=asking.pipeline_run_id,
+        stage_name=asking.stage_name,
         commit=False,
     )
+    if asking.pipeline_run_id is not None:
+        pipeline = s.get_one(PipelineRun, asking.pipeline_run_id, populate_existing=True)
+        pipelines.replace_attempt(s, pipeline, asking, execute)
+    return execute

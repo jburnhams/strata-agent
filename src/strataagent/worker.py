@@ -125,6 +125,18 @@ def _superseded(s: Session, run: AgentRun) -> bool:
     return bool(attempts) and run.id in attempts and attempts[-1] != run.id
 
 
+def _is_stage_handover(s: Session, run: AgentRun) -> bool:
+    """A queued run that an approval made its pipeline stage's attempt. Only `advance_pipeline` has the stage's own
+    tools (and completion gate) for it; the generic tools here would act without them and finish the stage early."""
+    if run.status != "queued" or run.pipeline_run_id is None:
+        return False
+    pr = s.get(PipelineRun, run.pipeline_run_id)
+    if pr is None or pr.pipeline_name == gates.PIPELINE:
+        return False
+    state = json.loads(pr.state_json)
+    return run.id in state.get("handovers", []) and state.get("active_run_id") == run.id
+
+
 def _finish(
     s: Session, run: AgentRun, artifact_root: Path | None, llm_client: llm.LlmClient | None = None
 ) -> engine.RunSummary:
@@ -245,6 +257,8 @@ def tick(
         ).all()
     )
     for row in queued:
+        if _is_stage_handover(s, row):
+            continue
         try:
             tools = resolver(row)
         except mcp_client.McpError as e:
