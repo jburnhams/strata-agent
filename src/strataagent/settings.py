@@ -74,7 +74,7 @@ def _passes(value: str) -> str:
 
 def _max_comments(value: str) -> str:
     text = value.strip().lower()
-    if text in ("none", "off", "0"):
+    if text == "none":
         return "none"  # no limit
     try:
         n = int(text)

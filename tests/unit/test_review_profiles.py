@@ -30,9 +30,9 @@ def test_the_two_profiles_are_the_product_and_the_best_measured_recall() -> None
 
 def test_the_comment_limit_setting_is_a_number_or_none() -> None:
     assert settings._max_comments(" 20 ") == "20"  # pyright: ignore[reportPrivateUsage]
-    for off in ("none", "NONE", "0"):
+    for off in ("none", "NONE"):
         assert settings._max_comments(off) == "none"  # pyright: ignore[reportPrivateUsage]
-    for bad in ("101", "-1", "many"):
+    for bad in ("0", "off", "101", "-1", "many"):
         with pytest.raises(ValueError, match="review_max_comments"):
             settings._max_comments(bad)  # pyright: ignore[reportPrivateUsage]
 

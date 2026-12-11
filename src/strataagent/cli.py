@@ -629,7 +629,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="normal: one pass, 15 comments at most; extended: two pooled passes, no limit (review/profiles.py)",
     )
     rb.add_argument("--passes", type=int, choices=[1, 2, 3], help="override the profile's passes")
-    rb.add_argument("--max-comments", type=int, help="override the profile's comment limit (0: no limit)")
+    rb.add_argument(
+        "--max-comments",
+        type=int,
+        choices=range(0, 101),
+        metavar="0-100",
+        help="override the profile's comment limit (0: no limit)",
+    )
     rb.add_argument(
         "--no-size-limit",
         action="store_true",
