@@ -1,6 +1,7 @@
 """Replaying reviews on stored pull requests and scoring them against the gold findings."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -203,7 +204,8 @@ def make_remote(tmp: Path) -> tuple[Path, str, str]:
 def test_checkout_reuses_one_bare_clone_and_holds_both_commits(tmp_path: Path) -> None:
     remote, base, head = make_remote(tmp_path)
     env = replay.git_env("tok", tmp_path)
-    assert (tmp_path / "askpass.sh").stat().st_mode & 0o100
+    if os.name == "posix":
+        assert (tmp_path / "askpass.sh").stat().st_mode & 0o100
     repos = tmp_path / "repos"
     repo = replay.checkout(repos, "ada/app", 1, base, head, env, remote=str(remote))
     assert repo.name == "ada_app.git"
