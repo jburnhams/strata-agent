@@ -320,6 +320,7 @@ def review_pr(
                     _usage(s, row),
                     threads_resolved=resolved,
                     threads_replied=replied,
+                    result=_result(s, row),
                 )
                 if noted:
                     try:
@@ -328,6 +329,19 @@ def review_pr(
                     except Exception:  # the mark only spares a later poll one write
                         s.rollback()
     return row
+
+
+def _result(s: Session, row: PrReview) -> dict[str, Any]:
+    """The post stage's result of the review's pipeline run (best effort), for the check run's annotations and text."""
+    if row.pipeline_run_id is None:
+        return {}
+    try:
+        prun = s.get(PipelineRun, row.pipeline_run_id)
+        return (
+            cast(dict[str, Any], json.loads(prun.output_json or "{}").get("result") or {}) if prun is not None else {}
+        )
+    except Exception:
+        return {}
 
 
 def _thread_counts(s: Session, row: PrReview) -> tuple[int, int]:

@@ -375,3 +375,18 @@ def test_a_rate_limited_post_waits_but_a_refusal_does_not(
     with pytest.raises(HttpError):
         pipeline.post_review_retrying(rt, REPO, 9, head=remote.head, body="b")
     assert len(waits) == 1 + len(pipeline.POST_RETRY_WAITS_S)  # it gives up after the allowed waits
+
+
+def test_the_post_result_carries_the_posted_findings_as_check_annotations(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 9})
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert row is not None
+    [note] = dispatcher._result(db_session, row)["annotations"]  # pyright: ignore[reportPrivateUsage]
+    assert note["path"] == FINDING["path"]
+    assert note["start_line"] == FINDING["line"]
+    assert note["annotation_level"] in ("failure", "warning", "notice")
+    assert note["title"] == FINDING["title"]

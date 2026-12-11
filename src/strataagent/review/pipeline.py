@@ -443,6 +443,18 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             "rewrites": all_rewrites,
             "malformed": problems,
             "body": plan.body,
+            # What was posted, as check-run annotations on its lines (review/status.py).
+            "annotations": [
+                {
+                    "path": f.path,
+                    "start_line": f.line,
+                    "end_line": max(f.line, f.end_line or f.line),
+                    "annotation_level": {"blocker": "failure", "major": "warning"}.get(f.severity, "notice"),
+                    "title": f.title[:255],
+                    "message": f.body[:60000],
+                }
+                for f in plan.posted
+            ],
         }
         has_thread_action = bool(thread_res.resolved or thread_res.replied)
         if not plan.worth_posting and not rt.post_clean:

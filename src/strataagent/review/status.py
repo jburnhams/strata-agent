@@ -6,7 +6,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from strataagent.review.github import ReviewGitHub
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
@@ -14,6 +14,9 @@ from strataagent.tools import ToolContext, ToolResult, ToolSpec
 log = logging.getLogger(__name__)
 
 MARKER = "<!-- strata-agent-review-status -->"
+CHECK_NAME = "strata-agent review"  # the check run on the PR's Checks tab
+MAX_ANNOTATIONS = 50  # GitHub accepts this many annotations in one create or update call
+_LEVELS = {"blocker": "failure", "major": "warning", "minor": "notice"}  # a finding's severity as an annotation level
 MIN_GAP_S = 20.0  # progress edits are spaced out: a review makes a tool call every few seconds
 
 
@@ -73,6 +76,7 @@ class ReviewStatus:
     _last_edit: float = field(default=0.0, init=False)
 
     _comment_id: int = field(default=0, init=False)
+    _check_id: int = field(default=0, init=False)
     _started: float | None = field(default=None, init=False)
 
     def _write(self, text: str) -> bool:
@@ -88,6 +92,39 @@ class ReviewStatus:
             return False
         return True
 
+    def _check(
+        self,
+        status: str,
+        title: str,
+        summary: str,
+        *,
+        conclusion: str = "",
+        text: str = "",
+        annotations: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Show the same on the PR's Checks tab: create the check run, or update it once there is one. Best effort like the comment, and
+        switched off for the rest of the process after a 403: the app has no Checks permission (yet), and every call would fail the same."""
+        if self.gh.checks_off:
+            return
+        output: dict[str, Any] = {"title": title[:255], "summary": summary[:65000]}
+        if text:
+            output["text"] = text[:65000]
+        if annotations:
+            output["annotations"] = annotations[:MAX_ANNOTATIONS]
+        try:
+            if self._check_id:
+                self.gh.update_check_run(self.repo, self._check_id, status=status, output=output, conclusion=conclusion)
+            else:
+                self._check_id = self.gh.create_check_run(
+                    self.repo, self.head_sha, CHECK_NAME, status=status, output=output, conclusion=conclusion
+                )
+        except Exception as e:
+            if "403" in str(e):
+                self.gh.checks_off = True
+                log.warning("the review app cannot write check runs (grant Checks: Read & write): %s", e)
+            else:
+                log.warning("could not write the check run on %s@%s: %s", self.repo, self.head_sha[:8], e)
+
     @property
     def _head(self) -> str:
         return f"`{self.head_sha[:8]}`"
@@ -99,6 +136,11 @@ class ReviewStatus:
             log.warning("could not react to %s#%s: %s", self.repo, self.number, e)
         self._last_edit = self._started = self.clock()
         self._write(f"👀 Reviewing {self._head} (automated, {self.model}). Reading the diff.")
+        self._check(
+            "in_progress",
+            f"Reviewing {self.head_sha[:8]}",
+            f"Automated review by strata-agent ({self.model}) is reading the diff.",
+        )
 
     def tool_used(self, name: str, args: dict[str, Any]) -> None:
         self.calls += 1
@@ -108,6 +150,7 @@ class ReviewStatus:
         target = str(args.get("path") or args.get("pattern") or "")[:80]
         latest = f" Latest: {name} {target}".rstrip()
         self._write(f"👀 Reviewing {self._head} (automated, {self.model}). {self.calls} tool calls so far.{latest}")
+        self._check("in_progress", f"Reviewing {self.head_sha[:8]}", f"{self.calls} tool calls so far.{latest}")
 
     def not_reviewing(self, reason: str) -> bool:
         """The PR was seen and will not be reviewed (yet): say so in the status comment, so a PR the poller has looked at is never silent."""
@@ -123,6 +166,7 @@ class ReviewStatus:
         elif reason.startswith("the PR is "):
             why = reason.replace("the PR is", "it is", 1)
         written = self._write(f"Not reviewing {self._head} (automated): {why}.")
+        self._check("completed", "Not reviewing", f"Not reviewing {self.head_sha[:8]}: {why}.", conclusion="skipped")
         self._clear_eyes()  # a crashed earlier attempt at this PR may have left its 👀
         return written
 
@@ -142,6 +186,7 @@ class ReviewStatus:
         *,
         threads_resolved: int = 0,
         threads_replied: int = 0,
+        result: dict[str, Any] | None = None,
     ) -> bool:
         """Rewrite the comment with the outcome (and what the review took, when it ran) and take the 👀 off."""
         head = self._head
@@ -169,8 +214,34 @@ class ReviewStatus:
             took = None if self._started is None else self.clock() - self._started  # no duration when start() never ran
             text += f"\n\n{usage.line(took)}"
         written = self._write(text)
+        self._finish_check(status, detail, findings, posted, text, result or {})
         self._clear_eyes()
         return written
+
+    def _finish_check(
+        self, status: str, detail: str, findings: int, posted: int, text: str, result: dict[str, Any]
+    ) -> None:
+        """Complete the check run. Never `failure`: a review is advice, and a red check would hold up a merge; findings are `neutral` with
+        annotations on their lines, a clean review is `success`, and a head that was not reviewed is `skipped`."""
+        head = self.head_sha[:8]
+        raw: list[Any] = cast(list[Any], result.get("annotations") or [])
+        annotations: list[dict[str, Any]] = [cast(dict[str, Any], a) for a in raw if isinstance(a, dict)]
+        body = str(result.get("body") or "")
+        if status == "done" and posted:
+            self._check(
+                "completed",
+                f"{posted} comment{'s' if posted != 1 else ''} on {head}",
+                text,
+                conclusion="neutral",
+                text=body,
+                annotations=annotations,
+            )
+        elif status == "done":
+            self._check("completed", f"Nothing to flag on {head}", text, conclusion="success", text=body)
+        elif status in ("skipped", "stale"):
+            self._check("completed", "Not reviewed", text, conclusion="skipped")
+        else:
+            self._check("completed", f"Review of {head} did not finish", text, conclusion="neutral")
 
 
 def watch_tools(tools: list[ToolSpec], status: ReviewStatus) -> list[ToolSpec]:
