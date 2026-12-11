@@ -10,7 +10,7 @@ from sqlalchemy import case, func, select
 from strataagent import db, llm, settings
 from strataagent.models import RdItem, RdPr, RdReviewRun
 from strataagent.review.github import ReviewGitHub
-from strataagent.reviewdata import collect, enrich, triage
+from strataagent.reviewdata import collect, enrich, golden, triage
 from strataagent.reviewdata.features import as_dict
 
 # Left out of the default repository list: a repository whose pull requests are not ours to learn from.
@@ -209,6 +209,27 @@ def cmd_stats(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_golden(a: argparse.Namespace) -> int:
+    """Label every pull request from its judged reviews and what became of them (`golden.py`): print the summary, and
+    with `--out` write one JSON line per labelled pull request."""
+    with db.session() as s:
+        labels = golden.build(s, repos=set(a.repo) if a.repo else None)
+    if a.out:
+        with open(a.out, "w", encoding="utf-8") as fh:
+            golden.dump(labels, fh)
+    summ = golden.summary(labels)
+    if a.json:
+        print(json.dumps(summ, indent=1))
+        return 0
+    print(f"labels {summ['version']}: {summ['pull_requests']} pull requests")
+    for k, v in sorted(summ["sets"].items(), key=lambda kv: -kv[1]):
+        print(f"  set {k:<14}{v}")
+    print("  gold findings: " + ", ".join(f"{k} {v}" for k, v in sorted(summ["gold_findings"].items())))
+    for r in summ["reviewers"][: a.top]:
+        print(f"  {r['reviewer']:<34}{r['total']:>6} findings, {r['confirmed_share']:.0%} confirmed")
+    return 0
+
+
 def add_parser(sub: Any) -> None:
     """Add the `review-data` command to the top-level parser's subcommands (`sub`, from `add_subparsers`)."""
     rd = sub.add_parser(
@@ -250,6 +271,12 @@ def add_parser(sub: Any) -> None:
     f.add_argument("--recompute", action="store_true", help="every pull request, not only those on an older version")
     f.add_argument("--limit", type=int, default=0, help="fetch patches for at most this many pull requests (0: all)")
     f.set_defaults(fn=cmd_features)
+    g = rsub.add_parser("golden", help="label pull requests (findings, clean, needed a fix) from the judged reviews")
+    g.add_argument("--repo", action="append", help="owner/name: only this repository (repeatable)")
+    g.add_argument("--out", help="write one JSON line per labelled pull request to this file")
+    g.add_argument("--top", type=int, default=25)
+    g.add_argument("--json", action="store_true")
+    g.set_defaults(fn=cmd_golden)
     st = rsub.add_parser("stats", help="what the store holds")
     st.add_argument("--top", type=int, default=25)
     st.add_argument("--json", action="store_true")
