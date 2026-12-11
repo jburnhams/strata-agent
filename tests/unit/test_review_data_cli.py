@@ -221,3 +221,18 @@ def test_a_rate_limit_error_ends_the_run_instead_of_hammering(
     monkeypatch.setattr(cli.collect, "collect_repo", limited)
     assert cli.cmd_collect(ns(repo=["ada/app", "ada/other"])) == 0
     assert calls == ["ada/app"]
+
+
+def test_golden_prints_a_summary_and_writes_lines(
+    gh: FakeGh, db_session: Session, tmp_path: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cli.cmd_update(ns())
+    capsys.readouterr()
+    out = tmp_path / "labels.jsonl"
+    assert cli.cmd_golden(argparse.Namespace(repo=None, out=str(out), top=5, json=False)) == 0
+    text = capsys.readouterr().out
+    assert "labels g1:" in text
+    assert "gold findings:" in text
+    assert out.read_text().count("\n") >= 1
+    assert cli.cmd_golden(argparse.Namespace(repo=["ada/app"], out=None, top=5, json=True)) == 0
+    assert json.loads(capsys.readouterr().out)["version"] == "g1"

@@ -72,6 +72,11 @@ def _is_source(path: str) -> bool:
     return not TEST_PATH.search(path) and language(path) not in ("docs", "config") and not _ASSET.search(path)
 
 
+def is_code(path: str) -> bool:
+    """Hand-written code: not a test, document, config, asset, lockfile or generated file."""
+    return _is_source(path) and not _LOCK.search(path) and not _GENERATED.search(path)
+
+
 def _entropy(counts: Counter[str]) -> float:
     total = sum(counts.values())
     return round(-sum(c / total * math.log2(c / total) for c in counts.values() if c > 0), 3) if total else 0.0
