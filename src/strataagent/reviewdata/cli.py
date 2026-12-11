@@ -3,7 +3,7 @@
 import argparse
 import json
 import sys
-from typing import Any, cast
+from typing import Any
 
 from sqlalchemy import case, func, select
 
@@ -22,6 +22,7 @@ DEFAULT_REPOS = ["jburnhams/*", "-jburnhams/teleport-contest"]
 # stopped early has no watermark, so it is walked again, and a pull request without patches is fetched next time.
 RESERVE = 1500
 SPEND = 2000
+_SEEN: dict[int, int] = {}  # client -> allowance at its first look, to measure what a stage spent
 
 
 def budget_left(gh: ReviewGitHub, spend: int = SPEND) -> bool:
@@ -34,9 +35,10 @@ def budget_left(gh: ReviewGitHub, spend: int = SPEND) -> bool:
         return True
     if not isinstance(left, int):
         return True
-    start = cast(int, getattr(gh, "rd_start", left))
-    gh.rd_start = max(start, left)  # type: ignore[attr-defined]  # a reset window raises it
-    return left > RESERVE and (spend <= 0 or gh.rd_start - left < spend)  # type: ignore[attr-defined]
+    top = _SEEN[id(gh)] = max(
+        _SEEN.get(id(gh), left), left
+    )  # the allowance when this client first looked (a reset raises it)
+    return left > RESERVE and (spend <= 0 or top - left < spend)
 
 
 def rate_limited(e: Exception) -> bool:
