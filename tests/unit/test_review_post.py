@@ -134,3 +134,14 @@ def test_a_range_is_posted_with_its_last_line_as_line() -> None:
     )
     c = plan.comments[0]
     assert (c.line, c.start_line) == (12, 10)
+
+
+def test_the_default_limit_is_fifteen_and_none_posts_everything() -> None:
+    many = [finding(line=n, title=f"problem number {n}") for n in range(1, 21)]
+    report = ReviewReport(summary="s", findings=many)
+    capped = post.plan_post(report, [], head_sha="b" * 40, model="m")
+    assert (post.DEFAULT_MAX_COMMENTS, len(capped.posted)) == (15, 15)
+    assert any("over the limit of 15" in why for _, why in capped.held)
+    unlimited = post.plan_post(report, [], head_sha="b" * 40, model="m", max_comments=None)
+    assert len(unlimited.posted) == 20
+    assert not unlimited.held

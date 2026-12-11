@@ -27,6 +27,7 @@ export const defaultSettings: Settings = {
   review_diff_format: 'numbered',
   review_since: '',
   review_passes: '1',
+  review_max_comments: '15',
   review_workers: '12',
 }
 

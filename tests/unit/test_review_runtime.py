@@ -54,6 +54,10 @@ def test_runtime_reads_settings_and_overrides() -> None:
     over = runtime.make_runtime(post=False, model="m2", diff_format="numbered")
     assert (over.model, over.post_reviews, over.diff_format) == ("m2", False, "numbered")
     assert rt.workroot == Path(settings.SETTINGS.home()) / "review-work"
+    assert rt.max_comments == 15
+    settings.SETTINGS.save({"review_max_comments": "none", "review_passes": "2"})
+    unlimited = runtime.make_runtime()
+    assert (unlimited.max_comments, unlimited.passes) == (None, 2)
 
 
 def test_posting_needs_a_token(monkeypatch: pytest.MonkeyPatch) -> None:

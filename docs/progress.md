@@ -1,5 +1,9 @@
 # Progress log
 
+## 2026-12-11: Comment limit 15, and a normal and an extended profile
+
+Decision (owner, 2026-12-11): normal is one pass and at most 15 comments; extended is two pooled passes and no limit, used for the benchmark only for now. The measurements behind the limit are in `docs/review-prompt-changes.md`, "Comment limit". Not measured yet for small pull requests: the recall of two passes with the limit removed (replays are being judged).
+
 ## 2026-12-10: Independent passes raise recall; a second look at the first pass's own findings does not (ReviewBench)
 
 Hypotheses from agent-design (`HYP-REVIEW-REPEATED-DISCOVERY`, `COVERAGE-PROMPT`, `SYMBOL-REFERENCES`, `BASE-READ`) measured on the 57-pull-request, six-language set, one run each, Muse Ember 1.1 as reviewer and judge, paired by pull request, judge code unmodified; baseline is main (prompt v6) at 41.6 % recall and 92.7 % precision, and the same configuration run twice differs by -1.3 points of recall (t -0.6).

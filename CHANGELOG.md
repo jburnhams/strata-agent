@@ -20,6 +20,15 @@ agent-design `orchestration.md` §6, `pipelines.md` §7f and `outputs.md` §7c: 
 - `docs/implementation-plan.md`, `tests/unit/README.md`: the gate item and the ledger rows.
 - Design adaptations, each in the agent-design decision row: `params` carry literals only (no expression language here) and `on.expr` is refused; the approve-then-execute edge is built in rather than declared; a spin-off approval is answered at the run page and the API, and posting it on a channel is refused until channels carry it; `run_as: service` is refused (no service principal yet); `bind` is `report_hash` only, since a proposal cannot change once filed; the per-subject cap lives on the template's `spinoffs` because this app has no declarative pipelines. Not built: the `health=` queries (`orphan_dependency` and the others), and a per-gate delivery lock beyond the unique key.
 
+**Comment limit 15 (was 10), `review_max_comments`, and review profiles**
+Owner's decision: a normal profile (one pass, 15 comments) and an extended one (two pooled passes, no limit), the extended one used only for the benchmark for now. Branch `claude/review-profiles`.
+- `src/strataagent/review/post.py`: `DEFAULT_MAX_COMMENTS = 15`; `plan_post(max_comments=None)` posts every postable finding.
+- `src/strataagent/settings.py`, `review/pipeline.py`: setting `review_max_comments` (a number to 100, or `none`; default 15); `ReviewRuntime.max_comments` is passed to the post stage.
+- `src/strataagent/review/profiles.py` (**new**): `normal` and `extended`.
+- `src/strataagent/cli.py`, `review/bench.py`: `review bench --profile normal|extended` (`--passes`, `--max-comments` override); the findings file records `max_comments`.
+- `web/` (settings type, fixtures, settings screen test), `docs/review.md`, `docs/review-prompt-changes.md`, `docs/progress.md`.
+- `tests/unit/test_review_profiles.py` (**new**), `test_review_post.py`, `test_server.py`.
+
 ## 2026-12-10
 
 **A reply on the gate resource always names the digest it answers (branch `claude/project-thread-pg4c8c`)**

@@ -19,6 +19,7 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_workers      how many heads `review poll` reviews at once (default 12, the 12 calls Ember allows at once; a review mostly waits for the model).
   review_passes       independent review passes pooled into one review: 1 (default), 2 or 3. Two raised recall about six points on ReviewBench
                       for about 1.8 times the cost, a third added none (docs/review-prompt-changes.md).
+  review_max_comments the most comments one review posts: a whole number from 1 to 100, or `none` for no limit (default 15).
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text).
 
@@ -71,6 +72,19 @@ def _passes(value: str) -> str:
     return str(n)
 
 
+def _max_comments(value: str) -> str:
+    text = value.strip().lower()
+    if text == "none":
+        return "none"  # no limit
+    try:
+        n = int(text)
+    except ValueError:
+        raise ValueError(f"review_max_comments is a whole number from 1 to 100, or none, not {value!r}") from None
+    if not 1 <= n <= 100:
+        raise ValueError(f"review_max_comments is a whole number from 1 to 100, or none, not {value!r}")
+    return str(n)
+
+
 def _workers(value: str) -> str:
     try:
         n = int(value.strip())
@@ -107,6 +121,7 @@ SETTINGS = Settings(
         Setting("review_settle", default="120", normalise=_settle_seconds),
         Setting("review_workers", default="12", normalise=_workers),
         Setting("review_passes", default="1", normalise=_passes),
+        Setting("review_max_comments", default="15", normalise=_max_comments),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
         Setting("redraw_model", default="claude-haiku-5-5-api", normalise=non_empty),
@@ -151,6 +166,12 @@ def review_llm_timeout() -> float:
 def review_settle() -> float:
     """Seconds a pull request must stay unchanged before `review poll` reviews its head, so a run of pushes is reviewed once."""
     return float(SETTINGS.get("review_settle"))
+
+
+def review_max_comments() -> int | None:
+    """Comments one review posts at most; None is no limit."""
+    value = SETTINGS.get("review_max_comments")
+    return None if value == "none" else int(value)
 
 
 def review_passes() -> int:
