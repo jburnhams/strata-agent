@@ -74,7 +74,12 @@ def _age(updated_at: str) -> float:
 
 
 def skip_reason(
-    pr: PullRequest, *, review_bots: bool = False, allow_closed: bool = False, pinned: bool = False
+    pr: PullRequest,
+    *,
+    review_bots: bool = False,
+    allow_closed: bool = False,
+    pinned: bool = False,
+    large: bool = False,
 ) -> str | None:
     """Why a PR head is not reviewed, or None. Drafts are work in progress; bot authors (dependency bumps) are noise unless
     asked for; forks are code from outside the repository, and a review runs checks on it."""
@@ -87,8 +92,8 @@ def skip_reason(
     if pr.is_fork:
         return "from a fork"
     # The PR's totals are the current head's: a cheap early skip for a live review. A review pinned to an earlier head is sized on its own diff
-    # (`pipeline.context_stage`), which is also the check a live review passes through.
-    return None if pinned else size_reason(pr.additions + pr.deletions, pr.changed_files)
+    # (`pipeline.context_stage`), which is also the check a live review passes through. A large PR (`large`: the runtime reviews those) is not skipped here.
+    return None if pinned or large else size_reason(pr.additions + pr.deletions, pr.changed_files)
 
 
 # What a "dependency-only" or "documentation-only" change touches: the manifests and lockfiles package managers rewrite, and prose.
@@ -269,7 +274,7 @@ def review_pr(
     if since is not None and not pinned and _before(rt.gh.commit_date(repo, head), since):
         # Checked on the head fetched here, not the one the poll listed: a force-push in between must not slip an old head through.
         return skip(f"head committed before the review start ({since.isoformat()})")
-    why = skip_reason(pr, review_bots=review_bots, allow_closed=allow_closed, pinned=pinned)
+    why = skip_reason(pr, review_bots=review_bots, allow_closed=allow_closed, pinned=pinned, large=rt.large_prs)
     if why is not None:
         return skip(why)
     if not pinned and not allow_closed:

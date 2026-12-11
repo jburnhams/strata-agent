@@ -6,6 +6,7 @@ takes a profile; the poller and `review run` follow the settings (`review_passes
 
 from dataclasses import dataclass
 
+from strataagent.review.pipeline import DEFAULT_LARGE_MAX_COMMENTS
 from strataagent.review.post import DEFAULT_MAX_COMMENTS
 
 
@@ -13,11 +14,12 @@ from strataagent.review.post import DEFAULT_MAX_COMMENTS
 class Profile:
     passes: int
     max_comments: int | None  # None: no limit
+    large_max_comments: int | None  # for a pull request over the size limits (review/large.py)
 
 
 PROFILES: dict[str, Profile] = {
-    "normal": Profile(passes=1, max_comments=DEFAULT_MAX_COMMENTS),
-    "extended": Profile(passes=2, max_comments=None),
+    "normal": Profile(passes=1, max_comments=DEFAULT_MAX_COMMENTS, large_max_comments=DEFAULT_LARGE_MAX_COMMENTS),
+    "extended": Profile(passes=2, max_comments=None, large_max_comments=None),
 }
 
 

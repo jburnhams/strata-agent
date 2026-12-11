@@ -22,6 +22,9 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_passes       independent review passes pooled into one review: 1 (default), 2 or 3. Two raised recall about six points on ReviewBench
                       for about 1.8 times the cost, a third added none (docs/review-prompt-changes.md).
   review_max_comments the most comments one review posts: a whole number from 1 to 100, or `none` for no limit (default 15).
+  review_large        `true` (default) reviews a pull request over 1,500 changed lines or 40 files by splitting it between reviewers, each reading
+                      its share in pages; `false` skips it, as before 2026-12-11 (docs/review.md, "Large pull requests").
+  review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default: no limit).
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text).
 
@@ -93,6 +96,13 @@ def _max_comments(value: str) -> str:
     return str(n)
 
 
+def _large_max_comments(value: str) -> str:
+    try:
+        return _max_comments(value)
+    except ValueError:
+        raise ValueError(f"review_large_max_comments is a whole number from 1 to 100, or none, not {value!r}") from None
+
+
 def _workers(value: str) -> str:
     try:
         n = int(value.strip())
@@ -143,6 +153,8 @@ SETTINGS = Settings(
         Setting("review_workers", default="12", normalise=_workers),
         Setting("review_passes", default="1", normalise=_passes),
         Setting("review_max_comments", default="15", normalise=_max_comments),
+        Setting("review_large", default="true", normalise=boolean),
+        Setting("review_large_max_comments", default="none", normalise=_large_max_comments),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
         Setting("review_data_model", default="small", normalise=non_empty),
@@ -198,6 +210,17 @@ def review_settle() -> float:
 def review_max_comments() -> int | None:
     """Comments one review posts at most; None is no limit."""
     value = SETTINGS.get("review_max_comments")
+    return None if value == "none" else int(value)
+
+
+def review_large() -> bool:
+    """Whether a pull request over the size limits is reviewed (split between reviewers) rather than skipped."""
+    return SETTINGS.get("review_large") == "true"
+
+
+def review_large_max_comments() -> int | None:
+    """Comments a large pull request posts at most; None is no limit."""
+    value = SETTINGS.get("review_large_max_comments")
     return None if value == "none" else int(value)
 
 

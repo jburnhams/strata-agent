@@ -3559,6 +3559,14 @@
       "title": "Review Diff Format",
       "type": "string"
      },
+     "review_large": {
+      "title": "Review Large",
+      "type": "string"
+     },
+     "review_large_max_comments": {
+      "title": "Review Large Max Comments",
+      "type": "string"
+     },
      "review_llm_timeout": {
       "title": "Review Llm Timeout",
       "type": "string"
@@ -3612,6 +3620,8 @@
      "review_workers",
      "review_passes",
      "review_max_comments",
+     "review_large",
+     "review_large_max_comments",
      "review_post",
      "review_diff_format",
      "review_data_model",

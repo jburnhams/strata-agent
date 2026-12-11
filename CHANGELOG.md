@@ -4,6 +4,17 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-11
 
+**Large pull requests are reviewed: split between reviewers, read in pages (branch `claude/review-large-prs`)**
+A pull request over 1,500 changed lines or 40 files was skipped; it is now reviewed (ReviewBench's 55 such pull requests: recall 46.7 % with no comment limit against 27.3 % for one reviewer paging through the diff)
+- `src/strataagent/review/large.py` (**new**): the plan (files in patch order cut into groups of about 60,000 characters, at most 8), pages, the manifest of every file with its group, the `DiffPage` tool, the group prompt and turn budgets
+- `src/strataagent/review/pipeline.py`: the context stage plans a large PR (state key `large`) instead of raising `TooLarge`; `worker_stage` (`w1`..`w8`, tolerated); `review_stage` takes a system prompt, message, scope and turn budget; `_workspace` can leave the diff whole or restrict it to a group's files; the merge stage pools the groups; `ReviewRuntime.large_prs` and `large_max_comments` (`DEFAULT_LARGE_MAX_COMMENTS`, none); a follow-up over the limits is a whole large review; `TooLarge` is now only a diff over `large.MAX_LARGE_CHARS`, or `review_large` off
+- `src/strataagent/review/envelope.py`: `envelope_head` (the opening message before the file list) split out of `build_envelope`
+- `src/strataagent/review/dispatcher.py`: `skip_reason(large=...)` no longer skips a large PR when the runtime reviews them
+- `src/strataagent/settings.py`, `review/runtime.py`: settings `review_large` (default `true`) and `review_large_max_comments` (default `none`: no limit; 1 to 100); `web/openapi.json`, `web/src/api.generated.ts` and the mock settings follow
+- `src/strataagent/review/profiles.py`, `cli.py`, `review/bench.py`: profiles carry a large-PR limit (none in both); `review bench --large-max-comments`, `--no-large`; the findings file records `large_prs`, `large_max_comments` and the split
+- `tests/unit/test_review_large.py` (**new**): the plan, pages, manifest and `DiffPage`; a large PR through the pipeline (one reviewer per group, a reviewer that does not finish, the comment limit, `review_large` off, a diff beyond reading); a follow-up over the limits; the settings; `test_review_dispatcher.py` tests of the old skip run with `large_prs=False`
+- `docs/review.md` ("Large pull requests"), `docs/review-prompt-changes.md`, `docs/progress.md`
+
 **The check run and the status comment link to the review's run page**
 Jonathan: add the details page behind the check's "Details" link. New setting `review_details_url` (this app's address as a reader reaches it, for example `https://host.example/strata-agent`); a finished review's check run `details_url` and its status comment link to `<base>/runs/<agent run id>`, the existing run page with the transcript, tokens and events. Empty (default): no link. Branch `claude/check-details`.
 - `src/strataagent/settings.py`, `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`, `web/tests/integration/SettingsScreen.test.tsx`, `tests/unit/test_server.py`: the setting and its surfaces.

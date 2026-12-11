@@ -35,6 +35,8 @@ def make_runtime(
         details_url=settings.review_details_url(),
         passes=settings.review_passes() if passes is None else passes,
         max_comments=settings.review_max_comments(),
+        large_prs=settings.review_large(),
+        large_max_comments=settings.review_large_max_comments(),
     )
 
 
