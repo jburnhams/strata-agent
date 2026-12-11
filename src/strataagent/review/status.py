@@ -17,6 +17,12 @@ MARKER = "<!-- strata-agent-review-status -->"
 CHECK_NAME = "strata-agent review"  # the check run on the PR's Checks tab
 MAX_ANNOTATIONS = 50  # GitHub accepts this many annotations in one create or update call
 _LEVELS = {"blocker": "failure", "major": "warning", "minor": "notice"}  # a finding's severity as an annotation level
+
+
+def annotation_level(severity: str) -> str:
+    return _LEVELS.get(severity, "notice")
+
+
 MIN_GAP_S = 20.0  # progress edits are spaced out: a review makes a tool call every few seconds
 
 
@@ -77,6 +83,7 @@ class ReviewStatus:
 
     _comment_id: int = field(default=0, init=False)
     _check_id: int = field(default=0, init=False)
+    _check_dead: bool = field(default=False, init=False)
     _started: float | None = field(default=None, init=False)
 
     def _write(self, text: str) -> bool:
@@ -104,13 +111,17 @@ class ReviewStatus:
     ) -> None:
         """Show the same on the PR's Checks tab: create the check run, or update it once there is one. Best effort like the comment, and
         switched off for the rest of the process after a 403: the app has no Checks permission (yet), and every call would fail the same."""
-        if self.gh.checks_off:
+        if self.gh.checks_off or (self._check_dead and status == "in_progress"):
             return
         output: dict[str, Any] = {"title": title[:255], "summary": summary[:65000]}
         if text:
             output["text"] = text[:65000]
         if annotations:
             output["annotations"] = annotations[:MAX_ANNOTATIONS]
+            if len(annotations) > MAX_ANNOTATIONS:
+                output["summary"] += (
+                    f"\n\n{len(annotations) - MAX_ANNOTATIONS} more comments are in the review (a check shows 50 annotations)."
+                )
         try:
             if self._check_id:
                 self.gh.update_check_run(self.repo, self._check_id, status=status, output=output, conclusion=conclusion)
@@ -119,11 +130,15 @@ class ReviewStatus:
                     self.repo, self.head_sha, CHECK_NAME, status=status, output=output, conclusion=conclusion
                 )
         except Exception as e:
-            if "403" in str(e):
+            if "Resource not accessible by integration" in str(
+                e
+            ):  # the missing permission, not a rate limit (which is also a 403)
                 self.gh.checks_off = True
                 log.warning("the review app cannot write check runs (grant Checks: Read & write): %s", e)
             else:
                 log.warning("could not write the check run on %s@%s: %s", self.repo, self.head_sha[:8], e)
+                if not self._check_id and status == "in_progress":
+                    self._check_dead = True  # a failed create may still have made the run: no more creates until the one that completes it
 
     @property
     def _head(self) -> str:
@@ -236,8 +251,16 @@ class ReviewStatus:
                 text=body,
                 annotations=annotations,
             )
-        elif status == "done":
+        elif status == "done" and not findings:
             self._check("completed", f"Nothing to flag on {head}", text, conclusion="success", text=body)
+        elif status == "done":
+            self._check(
+                "completed",
+                f"{findings} finding{'s' if findings != 1 else ''} held back on {head}",
+                text,
+                conclusion="neutral",
+                text=body,
+            )
         elif status in ("skipped", "stale"):
             self._check("completed", "Not reviewed", text, conclusion="skipped")
         else:

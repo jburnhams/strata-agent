@@ -237,6 +237,11 @@ def test_a_review_shows_on_the_checks_tab_from_start_to_outcome(http_server: Scr
     ("args", "conclusion", "title"),
     [
         (("done", "clean", 0, 0), "success", "Nothing to flag on aaaaaaaa"),
+        (
+            ("done", "all_held", 2, 0),
+            "neutral",
+            "2 findings held back on aaaaaaaa",
+        ),  # not clean: findings were held back
         (("skipped", "a draft", 0, 0), "skipped", "Not reviewed"),
         (("failed", "infra_failure: {}", 0, 0), "neutral", "Review of aaaaaaaa did not finish"),
     ],
@@ -289,3 +294,45 @@ def test_a_refused_check_run_is_tried_once_then_left_alone_without_failing_anyth
         )
         > 0
     )  # the comment still went
+
+
+def test_a_rate_limit_is_not_taken_for_a_missing_permission_and_creates_are_not_repeated(
+    http_server: ScriptedServer,
+) -> None:
+    _script_comment_calls(http_server)
+    http_server.route(
+        "POST", f"/repos/{REPO}/check-runs", {"message": "API rate limit exceeded"}, status=403, once=True
+    )
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 9})
+    clock = [0.0]
+    st = make(http_server, clock)
+    st.gh.checks_off = False
+    st.start()  # the create fails: this is a rate limit, not a permission
+    assert not st.gh.checks_off
+    clock[0] += 25
+    st.tool_used("ReadFile", {"path": "x"})  # no second create while the first may have made the run
+    assert len(_checks(http_server)) == 1
+    st.finish("done", "clean", 0, 0)  # the outcome is one create that completes the run
+    assert [(m, b["status"]) for m, _, b in _checks(http_server)] == [("POST", "in_progress"), ("POST", "completed")]
+
+
+def test_more_than_fifty_annotations_say_so(http_server: ScriptedServer) -> None:
+    _script_comment_calls(http_server)
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 3})
+    st = make(http_server, [0.0])
+    st.gh.checks_off = False
+    notes = [
+        {
+            "path": "a.py",
+            "start_line": i + 1,
+            "end_line": i + 1,
+            "annotation_level": "notice",
+            "title": "t",
+            "message": "m",
+        }
+        for i in range(60)
+    ]
+    st.finish("done", "posted", 60, 60, result={"annotations": notes})
+    [(_, _, body)] = _checks(http_server)
+    assert len(body["output"]["annotations"]) == 50
+    assert "10 more comments are in the review" in body["output"]["summary"]

@@ -388,5 +388,26 @@ def test_the_post_result_carries_the_posted_findings_as_check_annotations(
     [note] = dispatcher._result(db_session, row)["annotations"]  # pyright: ignore[reportPrivateUsage]
     assert note["path"] == FINDING["path"]
     assert note["start_line"] == FINDING["line"]
-    assert note["annotation_level"] in ("failure", "warning", "notice")
+    assert (
+        note["annotation_level"] == "warning"
+    )  # FINDING is a major finding: blocker is failure, major warning, minor notice
     assert note["title"] == FINDING["title"]
+
+
+def test_annotation_text_passes_the_same_outbound_check_as_the_review(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 9})
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    finding = {
+        **FINDING,
+        "title": "Ping @outsider here",
+        "body": FINDING["body"] + " Closes #99 and @outsider should look.",
+    }
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([finding])))
+    assert row is not None
+    [note] = dispatcher._result(db_session, row)["annotations"]  # pyright: ignore[reportPrivateUsage]
+    assert "@outsider" not in note["title"]  # the mention is broken, as in the review comment
+    assert "@outsider" not in note["message"]
+    assert "Closes #99" not in note["message"]  # and the closing keyword
