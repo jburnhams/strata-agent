@@ -185,3 +185,154 @@ def test_the_cost_shows_what_was_charged_and_what_it_is_at_the_list_price_when_t
 def test_costs_that_differ_by_less_than_a_cent_are_not_shown_as_equal() -> None:
     line = Usage(turns=1, cost_usd=0.100, list_cost_usd=0.104).line(1)
     assert "$0.100000 charged, $0.104000 at list price" in line
+
+
+def _checks(server: ScriptedServer) -> list[tuple[str, str, dict[str, Any]]]:
+    return [(r.method, r.path, json.loads(r.body)) for r in server.requests if "/check-runs" in r.path]
+
+
+def _script_comment_calls(server: ScriptedServer) -> None:
+    server.route("GET", "/user", {"login": "bot"})
+    server.route("GET", f"/repos/{REPO}/issues/7/comments", [])
+    server.route("POST", f"/repos/{REPO}/issues/7/comments", {"id": 1})
+    server.route("PATCH", f"/repos/{REPO}/issues/comments/1", {"id": 1})
+    server.route("POST", f"/repos/{REPO}/issues/7/reactions", {"id": 1})
+    server.route("GET", f"/repos/{REPO}/issues/7/reactions", [])
+
+
+def test_a_review_shows_on_the_checks_tab_from_start_to_outcome(http_server: ScriptedServer) -> None:
+    _script_comment_calls(http_server)
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 77})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/77", {"id": 77})
+    clock = [0.0]
+    st = make(http_server, clock)
+    st.gh.checks_off = False
+    st.start()
+    clock[0] += 25
+    st.tool_used("ReadFile", {"path": "src/app.py"})
+    note = {
+        "path": "src/app.py",
+        "start_line": 3,
+        "end_line": 3,
+        "annotation_level": "warning",
+        "title": "t",
+        "message": "m",
+    }
+    st.finish("done", "posted", 1, 1, Usage(turns=2), result={"body": "the review body", "annotations": [note]})
+    runs = _checks(http_server)
+    assert [(m, p.rsplit("/", 1)[-1]) for m, p, _ in runs] == [("POST", "check-runs"), ("PATCH", "77"), ("PATCH", "77")]
+    created, progress, done = (r[2] for r in runs)
+    assert (created["name"], created["head_sha"], created["status"]) == ("strata-agent review", "a" * 40, "in_progress")
+    assert "Latest: ReadFile src/app.py" in progress["output"]["summary"]
+    assert (done["status"], done["conclusion"]) == (
+        "completed",
+        "neutral",
+    )  # findings never fail a check: a review is advice
+    assert done["output"]["title"] == "1 comment on aaaaaaaa"
+    assert done["output"]["text"] == "the review body"
+    assert done["output"]["annotations"] == [note]
+
+
+@pytest.mark.parametrize(
+    ("args", "conclusion", "title"),
+    [
+        (("done", "clean", 0, 0), "success", "Nothing to flag on aaaaaaaa"),
+        (
+            ("done", "all_held", 2, 0),
+            "neutral",
+            "2 findings held back on aaaaaaaa",
+        ),  # not clean: findings were held back
+        (("skipped", "a draft", 0, 0), "skipped", "Not reviewed"),
+        (("failed", "infra_failure: {}", 0, 0), "neutral", "Review of aaaaaaaa did not finish"),
+    ],
+)
+def test_the_check_conclusion_for_each_ending(
+    http_server: ScriptedServer, args: tuple[Any, ...], conclusion: str, title: str
+) -> None:
+    _script_comment_calls(http_server)
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 5})
+    st = make(http_server, [0.0])
+    st.gh.checks_off = False
+    st.finish(*args)  # no start(): a completed check run is created in one call
+    [(method, _, body)] = _checks(http_server)
+    assert method == "POST"
+    assert (body["status"], body["conclusion"], body["output"]["title"]) == ("completed", conclusion, title)
+
+
+def test_a_pr_that_is_not_reviewed_gets_a_skipped_check_run(http_server: ScriptedServer) -> None:
+    _script_comment_calls(http_server)
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 5})
+    st = make(http_server, [0.0])
+    st.gh.checks_off = False
+    assert st.not_reviewing("authored by a bot")
+    [(_, _, body)] = _checks(http_server)
+    assert (body["conclusion"], body["output"]["summary"]) == (
+        "skipped",
+        "Not reviewing aaaaaaaa: it is authored by a bot.",
+    )
+
+
+def test_a_refused_check_run_is_tried_once_then_left_alone_without_failing_anything(
+    http_server: ScriptedServer,
+) -> None:
+    _script_comment_calls(http_server)
+    http_server.route(
+        "POST", f"/repos/{REPO}/check-runs", {"message": "Resource not accessible by integration"}, status=403
+    )
+    st = make(http_server, [0.0])
+    st.gh.checks_off = False
+    st.start()
+    st.finish("done", "clean", 0, 0)
+    st.not_reviewing("a draft")
+    assert len(_checks(http_server)) == 1  # the 403 switched the check runs off for the rest of the process
+    assert st.gh.checks_off
+    assert (
+        len(
+            json.loads(
+                [r for r in http_server.requests if r.method in ("POST", "PATCH") and "/issues/" in r.path][-1].body
+            )["body"]
+        )
+        > 0
+    )  # the comment still went
+
+
+def test_a_rate_limit_is_not_taken_for_a_missing_permission_and_creates_are_not_repeated(
+    http_server: ScriptedServer,
+) -> None:
+    _script_comment_calls(http_server)
+    http_server.route(
+        "POST", f"/repos/{REPO}/check-runs", {"message": "API rate limit exceeded"}, status=403, once=True
+    )
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 9})
+    clock = [0.0]
+    st = make(http_server, clock)
+    st.gh.checks_off = False
+    st.start()  # the create fails: this is a rate limit, not a permission
+    assert not st.gh.checks_off
+    clock[0] += 25
+    st.tool_used("ReadFile", {"path": "x"})  # no second create while the first may have made the run
+    assert len(_checks(http_server)) == 1
+    st.finish("done", "clean", 0, 0)  # the outcome is one create that completes the run
+    assert [(m, b["status"]) for m, _, b in _checks(http_server)] == [("POST", "in_progress"), ("POST", "completed")]
+
+
+def test_more_than_fifty_annotations_say_so(http_server: ScriptedServer) -> None:
+    _script_comment_calls(http_server)
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 3})
+    st = make(http_server, [0.0])
+    st.gh.checks_off = False
+    notes = [
+        {
+            "path": "a.py",
+            "start_line": i + 1,
+            "end_line": i + 1,
+            "annotation_level": "notice",
+            "title": "t",
+            "message": "m",
+        }
+        for i in range(60)
+    ]
+    st.finish("done", "posted", 60, 60, result={"annotations": notes})
+    [(_, _, body)] = _checks(http_server)
+    assert len(body["output"]["annotations"]) == 50
+    assert "10 more comments are in the review" in body["output"]["summary"]

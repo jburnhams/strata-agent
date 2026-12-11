@@ -38,7 +38,8 @@ from strataagent.review.diff import (
 from strataagent.review.envelope import SYSTEM_PROMPT, build_envelope, envelope_head, render_existing
 from strataagent.review.findings import Confidence, ReviewReport, parse_findings
 from strataagent.review.github import ReviewGitHub
-from strataagent.review.status import MARKER, ReviewStatus, watch_tools
+from strataagent.review.outbound import rewrite_outbound
+from strataagent.review.status import MARKER, ReviewStatus, annotation_level, watch_tools
 from strataagent.review.tools import ReviewWorkspace, review_tools
 from strataagent.tools import ToolGroup
 
@@ -641,6 +642,18 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             "rewrites": all_rewrites,
             "malformed": problems,
             "body": plan.body,
+            # What was posted, as check-run annotations on its lines (review/status.py); the text passes the same outbound check as the review.
+            "annotations": [
+                {
+                    "path": f.path,
+                    "start_line": f.line,
+                    "end_line": max(f.line, f.end_line or f.line),
+                    "annotation_level": annotation_level(f.severity),
+                    "title": rewrite_outbound(f.title, mention_allow=rt.cfg.mention_allow)[0][:255],
+                    "message": rewrite_outbound(f.body, mention_allow=rt.cfg.mention_allow)[0][:60000],
+                }
+                for f in plan.posted
+            ],
         }
         has_thread_action = bool(thread_res.resolved or thread_res.replied)
         if not plan.worth_posting and not rt.post_clean:
