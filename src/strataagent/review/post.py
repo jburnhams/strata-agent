@@ -89,6 +89,11 @@ def disclosure_line(model: str, head_sha: str) -> str:
     )
 
 
+# Comments one review posts at most (None: no limit). 15 on 2026-12-11, from 10: on ReviewBench's large pull requests recall rose from 23 % at 10
+# to 33 % at 20 and 43 % with no limit while precision stayed at 93 to 95 % (docs/review-prompt-changes.md, "Comment limit").
+DEFAULT_MAX_COMMENTS = 15
+
+
 def plan_post(
     report: ReviewReport,
     existing: Sequence[ReviewComment],
@@ -97,7 +102,7 @@ def plan_post(
     model: str,
     mention_allow: Sequence[str] = (),
     min_confidence: Confidence = "medium",
-    max_comments: int = 10,
+    max_comments: int | None = DEFAULT_MAX_COMMENTS,
     prior_fingerprints: Iterable[str] = (),
 ) -> PostPlan:
     """Choose the findings to post and render them. Pure: nothing is sent."""
@@ -111,7 +116,7 @@ def plan_post(
             plan.held.append((f, f"{f.confidence} confidence"))
         elif is_repeat(f, existing) or finding_fingerprint(f.path, f.category, f.title) in known_fps:
             plan.held.append((f, "already raised in an existing comment"))
-        elif len(plan.posted) >= max_comments:
+        elif max_comments is not None and len(plan.posted) >= max_comments:
             plan.held.append((f, f"over the limit of {max_comments} comments per review"))
         else:
             text, changes = rewrite_outbound(render_finding(f), mention_allow=mention_allow)

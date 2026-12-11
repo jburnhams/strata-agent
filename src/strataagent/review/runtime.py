@@ -33,6 +33,7 @@ def make_runtime(
         post_reviews=settings.review_post() if post is None else post,
         diff_format=diff_format or settings.review_diff_format(),
         passes=settings.review_passes() if passes is None else passes,
+        max_comments=settings.review_max_comments(),
     )
 
 

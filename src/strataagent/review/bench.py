@@ -23,7 +23,7 @@ from strata_python.github import PullRequest, Review, ReviewComment
 
 from strataagent import llm
 from strataagent.models import AgentRun, PipelineRun
-from strataagent.review import dispatcher
+from strataagent.review import dispatcher, post
 from strataagent.review.config import ReviewConfig
 from strataagent.review.findings import Finding, parse_findings
 from strataagent.review.github import ReviewGitHub
@@ -125,6 +125,7 @@ def run_bench_task(
     workdir: Path | None = None,
     enforce_size: bool = True,
     passes: int = 1,
+    max_comments: int | None = post.DEFAULT_MAX_COMMENTS,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
@@ -139,6 +140,7 @@ def run_bench_task(
         post_reviews=False,
         enforce_size=enforce_size,
         passes=passes,
+        max_comments=max_comments,
     )
     # The checkout is fetched by SHA from a local path: git refuses a SHA that is not an advertised ref unless told otherwise.
     os.environ.setdefault("GIT_CONFIG_COUNT", "1")
@@ -183,5 +185,6 @@ def run_bench_task(
         ],
         "usage": usage,
         "passes": passes,
+        "max_comments": max_comments,
         **extras,
     }

@@ -12,6 +12,8 @@ strata-agent review list                      # what was reviewed, how it ended
 
 `review_passes` (default `1`; 2 or 3) is how many independent review passes are pooled into the one review (`review/passes.py`, `docs/review-prompt-changes.md`, "Review passes"): two passes found about six points more of the known defects on ReviewBench for about twice the cost, and a third found no more. A follow-up review is always one pass.
 
+`review_max_comments` (default `15`, from 10; a whole number to 100, or `none`) is the most comments one review posts; what is over it is held back and counted. **Profiles** (`review/profiles.py`): `normal` is one pass and 15 comments; `extended` is two pooled passes and no limit, each part raised recall on ReviewBench (the two together are not yet measured as one run), for about twice the cost. Each pass is held to 15 findings by the completion gate, so the limit only binds above 15 with several passes or reviewers. Only `review bench --profile extended` uses it for now (`--passes` and `--max-comments` override); the poller and `review run` follow the two settings.
+
 `review_post` (default `false`) decides whether reviews are posted when neither `--post` nor `--dry-run` is given. The owner's decision of 2026-12-06 is to post from the first version; the setting stays `false` until the token and `review.json` are in place on the machine that runs it.
 
 ## What a review does
@@ -71,7 +73,7 @@ A finding is `path`, `line`, optional `end_line`, `severity` (blocker, major, mi
 
 ## Posting
 
-One review per head, event `COMMENT` (never approves or blocks), bound to the head SHA that was read. Held back: findings that repeat an existing comment (same file, within three lines, mostly the same words, whoever wrote it, including CodeRabbit), `low`-confidence findings that are not blockers, and anything over 10 comments. A review with no postable finding posts nothing (`post_clean` in the runtime). If GitHub refuses a line comment (422) the same findings go in the review body. Every string passes the **outbound text check** (`outbound.py`): mentions broken unless allowed, closing keywords broken, CI directives removed, slash-command lines put in code, and a disclosure line first.
+One review per head, event `COMMENT` (never approves or blocks), bound to the head SHA that was read. Held back: findings that repeat an existing comment (same file, within three lines, mostly the same words, whoever wrote it, including CodeRabbit), `low`-confidence findings that are not blockers, and anything over the comment limit (`review_max_comments`, default 15; `none` for no limit). A review with no postable finding posts nothing (`post_clean` in the runtime). If GitHub refuses a line comment (422) the same findings go in the review body. Every string passes the **outbound text check** (`outbound.py`): mentions broken unless allowed, closing keywords broken, CI directives removed, slash-command lines put in code, and a disclosure line first.
 
 ## Follow-up reviews (new commits on an already-reviewed PR)
 
@@ -115,7 +117,7 @@ The reviewer's instructions now also ask for missing declarations (a dependency,
 | test, 19 reviewed of 25 | before | 91.2 % / 24.5 % | 18.1 | $0.026 | 0.332 |
 | test, 19 reviewed of 25 | v3 | 90.6 % / 30.9 % | 11.2 | $0.018 | 0.403 |
 
-Trade-off to know: the benchmark's known issues are mostly `low` severity (about three quarters of the golden findings), so a prompt that finds small real defects scores higher; posted reviews get more `minor` comments. The post stage's holds (low confidence, ten comments) still apply.
+Trade-off to know: the benchmark's known issues are mostly `low` severity (about three quarters of the golden findings), so a prompt that finds small real defects scores higher; posted reviews get more `minor` comments. The post stage's holds (low confidence, the comment limit) still apply.
 
 ## Back-test
 

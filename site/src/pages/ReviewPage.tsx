@@ -8,7 +8,7 @@ const REVIEW_STAGE_NOTES: Record<string, string> = {
   review:
     "Model stage: inspects the checkout with confined read-only tools (ReadFile, Grep, ListFiles, FileDiff) and owner-configured RunCheck commands. No Bash tool. Ends only through Complete(findings) once every finding passes the completion gate.",
   post:
-    "Deterministic Python stage: re-reads the PR and posts nothing if the head SHA moved. Suppresses repeats (including bot comments), low-confidence non-blockers, and anything past 10 comments. Rewrites outbound text (mentions, closing keywords, CI directives, slash commands, disclosure) and posts one COMMENT review.",
+    "Deterministic Python stage: re-reads the PR and posts nothing if the head SHA moved. Suppresses repeats (including bot comments), low-confidence non-blockers, and anything past the comment limit (15 by default). Rewrites outbound text (mentions, closing keywords, CI directives, slash commands, disclosure) and posts one COMMENT review.",
 };
 
 const REVIEW_STEPS: PipelineStep[] = [

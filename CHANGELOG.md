@@ -2,6 +2,17 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-11
+
+**Comment limit 15 (was 10), `review_max_comments`, and review profiles**
+Owner's decision: a normal profile (one pass, 15 comments) and an extended one (two pooled passes, no limit), the extended one used only for the benchmark for now. Branch `claude/review-profiles`.
+- `src/strataagent/review/post.py`: `DEFAULT_MAX_COMMENTS = 15`; `plan_post(max_comments=None)` posts every postable finding.
+- `src/strataagent/settings.py`, `review/pipeline.py`: setting `review_max_comments` (a number to 100, or `none`; default 15); `ReviewRuntime.max_comments` is passed to the post stage.
+- `src/strataagent/review/profiles.py` (**new**): `normal` and `extended`.
+- `src/strataagent/cli.py`, `review/bench.py`: `review bench --profile normal|extended` (`--passes`, `--max-comments` override); the findings file records `max_comments`.
+- `web/` (settings type, fixtures, settings screen test), `docs/review.md`, `docs/review-prompt-changes.md`, `docs/progress.md`.
+- `tests/unit/test_review_profiles.py` (**new**), `test_review_post.py`, `test_server.py`.
+
 ## 2026-12-10
 
 **A reply on the gate resource always names the digest it answers (branch `claude/project-thread-pg4c8c`)**
