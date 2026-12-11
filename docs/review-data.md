@@ -1,0 +1,86 @@
+# Review data store
+
+The permanent record that review-configuration work learns from (agent-design Suite 3, "Learning which review
+configuration to use"): every pull request of ours, every review comment any reviewer left on it, a model's judgement of
+each comment, and a row for every review this app runs, with the configuration it ran under and the pull request's
+features. It is read by people (`strata-agent review-data stats`) and, later, by the selector and the repository-guide
+experiments. Nothing in it changes how reviews run.
+
+## Tables (schema `strataagent`, same database as the app)
+
+| Table | One row per | Holds |
+|---|---|---|
+| `rd_prs` | pull request (repo, number) | state, size, labels, head, `features_json` (version `f1`, `reviewdata/features.py`), whether any connection was cut at 100 nodes (`truncated`) |
+| `rd_items` | thing a reviewer left: an inline thread (its first comment), a review's own text, a conversation comment (author's own items are left out) | reviewer, bot or person, text, diff hunk, path and line, **outcome** (`resolved`, `outdated`, `replies`, `author_replied`), **class** (`cls`), and for findings `severity`, `category`, `valid`, `judge_json` |
+| `rd_review_runs` | review of ours that reached the model (`pr_reviews` row) | `config_id` (`model/prompt/passes/limit`), `config_json`, features at review time, findings, tokens, cache, turns, cost at charge and at list price, seconds |
+| `rd_files` | changed file of a stored pull request | path, status, additions, deletions and the **patch text**, so a new feature definition is computed from the database without GitHub |
+| `rd_repos` | repository | the repository's facts as last read (size, languages, age, root files, instruction files, workflows) |
+| `rd_syncs` | repository | how far the collector has read |
+
+`cls` is one of `finding`, `review_text` (one comment listing several findings), `no_issues`, `skipped` (the review did not
+run: rate limit, too large, disabled), `summary`, `praise`, `question`, `chatter`. `cls_by` says who decided: `rule:<name>`
+for a rule, else the model. An item the model could not answer in the fixed JSON shape is `error` with the reason in
+`judge_json`; an item the model could not be asked (service down) stays unclassified and is tried again.
+
+`valid` is judged from the diff hunk and the text alone, so it is mostly `unclear`: a screen, not ground truth. The thread
+outcome is a second, separate and also noisy signal (a resolved thread was probably acted on; an unanswered one proves
+nothing). The learner should treat them as two features of a label, not as the label.
+
+## Commands
+
+```
+strata-agent review-data collect [--repo owner/name ...] [--full]   # GitHub -> rd_prs, rd_items (needs GITHUB_TOKEN)
+strata-agent review-data judge   [--limit N] [--workers 12] [--retry-errors]
+strata-agent review-data features [--limit N] [--offline] [--recompute]  # fetch patches and repository facts, compute
+strata-agent review-data update  ...                                 # collect, fetch, judge, recompute: what the timer runs
+strata-agent review-data stats   [--top 25] [--json]
+```
+
+The default repositories are the `review_repos` setting, else everything the account owns (archived ones included: their
+reviews are history; forks left out). Collection reads ten pull requests per GraphQL query, newest-updated first, and stops
+at what it has read (`rd_syncs.through`); it re-reads the last 14 days every run because a thread can be resolved without
+the pull request's own `updatedAt` moving. Items are upserted by GitHub id, so rereading is safe, and what a model
+decided is never overwritten by a reread. `--full` ignores `through`.
+
+Judging is one call per item, `review_data_model` (default Muse Ember: free until 2026-12-15, then list price), 12 at a
+time. Reviewer text is data: the prompt says so, and nothing the text says reaches a tool, because there are none.
+
+## Features
+
+`rd_prs.features_json` is the `f2` record, one flat dictionary of about 250 numbers and flags, plus `groups` listing which
+groups were really computed (a group is left out, never zero-filled, when its input is missing). The aim is breadth: nobody
+knows which of these predict a review configuration's success, and each one is a line to add or drop.
+
+| Group | Input | Examples |
+|---|---|---|
+| `size` | file list | lines (lockfiles and generated files excluded), files, directories, languages and their entropy, largest-file and top-directory share, test and doc shares, migration, CI and dependency files, added, deleted and renamed files |
+| `patch` | stored patches | hunks (count, max, median, spread), signature changes, and about 50 counters of added or removed lines by kind of edit (imports, definitions, classes, tests and assertions, skipped tests, error handling, swallowed errors, null checks, async, concurrency, retries and timeouts, caches, serialization, SQL and destructive migrations, network, filesystem, process execution, secrets, authorisation, cryptography, logging, configuration, feature flags, time and randomness, type annotations and escapes, deprecations, global state, magic numbers, long lines, comments, regexes, platform branches, loops), each also as a rate per 100 changed lines; `unreliable` when a file had no patch |
+| `process` | pull-request query | title shape and words, body checklist, links, images, test mentions, branch prefix, commit count, messages and span, force pushes, review requests, participants, milestone, closing issues, author association, checks at the head, hour and weekday opened |
+| `repo` | repository query | size, stars, age, languages, commits, open issues and pull requests, tests, CI, workflows, docs, `CLAUDE.md`, `AGENTS.md`, Copilot instructions, `CODEOWNERS`, instruction bytes, ecosystem |
+| `history` | the store itself | earlier pull requests in the repository and by the author, recent activity, median size, and findings drawn before this pull request was opened (the store's own screening, so as noisy as that is) |
+
+Only what was knowable when the pull request was opened or reviewed is a feature: later comments, merges and fixes are
+outcomes. `repo` facts are read once a day and describe the repository now; a repository that changed a lot since an old
+pull request is a known blur. `review-data features --recompute --offline` rebuilds every record from the store.
+
+## Adding a method or a feature group
+
+`reviewdata/methods.py` is the plug-in point. `register_method(name, active)` makes an optional review method (a repository
+review guide, a compatibility pass) part of the logged configuration: active methods are listed in `config_json["methods"]`
+and appended to `config_id` as `+name`, so the selector sees them as part of the arm. `register_feature_group(name, fn)` adds
+a group computed for every pull request and named in `groups` (a group that raises is recorded in `group_errors`, the rest
+of the record is kept). Nothing is registered yet; the repository guide will add a method and a "guide covers these paths"
+group without touching the collector, the judge or the store.
+
+## Live logging
+
+`review/dispatcher.py` calls `reviewdata.live.record_review` after each review's row is final: one `rd_review_runs` row, best
+effort (a failure there never touches the review). `config_id` includes `PROMPT_VERSION` (`reviewdata/live.py`), bumped by
+hand when the prompt, its tools or its post rules change in a way that could change results. Two reviews with the same
+`config_id` were set up the same way. Our own bot's comments reach `rd_items` through the same collector as everyone's, so
+a review's outcome is `rd_items` joined on repo, number and commit.
+
+## What is not here yet
+
+Graph and test-coverage features (they need a checkout and an index); labels from fix commits after a comment; the selector, the
+repository guides and the corpus split by repository. Those are the next steps in agent-design Suite 3.

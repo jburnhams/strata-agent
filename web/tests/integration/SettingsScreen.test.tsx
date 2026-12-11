@@ -37,6 +37,7 @@ describe('Settings', () => {
       review_details_url: '',
       review_passes: '1',
       review_max_comments: '15',
+      review_data_model: 'muse-ember-1.1-api',
       review_workers: '12',
     })
   })

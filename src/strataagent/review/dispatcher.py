@@ -36,6 +36,7 @@ from strataagent.review.pipeline import (
     workdir_for,
 )
 from strataagent.review.status import ReviewStatus, Usage
+from strataagent.reviewdata.live import record_review
 
 log = logging.getLogger(__name__)
 
@@ -307,6 +308,11 @@ def review_pr(
         try:
             row.updated = _now()
             s.commit()
+            try:  # the configuration, features and cost of this review for the review data store; never fails a review
+                if rt.log_review_data:
+                    record_review(s, row, rt, usage=_usage(s, row), seconds=(row.updated - row.created).total_seconds())
+            except Exception:
+                s.rollback()
             remove_tree(workdir)
         finally:  # the PR's comment and 👀 are ended even if the commit above failed
             if status is not None:
