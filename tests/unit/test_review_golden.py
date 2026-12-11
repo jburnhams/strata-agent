@@ -131,6 +131,8 @@ def test_needed_a_fix_by_revert_and_by_overlapping_lines(db_session: Session) ->
     a = pr(db_session, 10, title="Add cache")
     b = pr(db_session, 11, title="Fix cache eviction", days=3)
     c = pr(db_session, 12, title="Fix config typo", days=4)
+    cfg = pr(db_session, 19, title="Add settings", days=3)
+    cfg_fix = pr(db_session, 20, title="Fix settings doc", days=5)
     d = pr(db_session, 13, title="Add retries", days=1)
     pr(db_session, 14, title='Revert "Add retries" (#13)', days=8)
     far = pr(db_session, 15, title="Fix cache again", days=60)
@@ -141,6 +143,8 @@ def test_needed_a_fix_by_revert_and_by_overlapping_lines(db_session: Session) ->
         (a, {"cache.py": "@@ -8,3 +10,11 @@\n+x\n"}),  # the new code sits at lines 10-20
         (b, {"cache.py": "@@ -12,3 +12,3 @@\n-y\n+z\n", "x.py": "@@ -1 +1 @@\n"}),  # and this fix changes lines 12-14
         (c, {"cfg.py": "@@ -1 +1 @@\n"}),
+        (cfg, {"docs/settings.md": "@@ -1,2 +1,9 @@\n"}),
+        (cfg_fix, {"docs/settings.md": "@@ -2,1 +2,1 @@\n"}),  # the same lines of a document: not code
         (d, {"retry.py": "@@ -1,2 +1,9 @@\n"}),
         (far, {"cache.py": "@@ -12,3 +12,3 @@\n"}),
         (other, {"cache.py": "@@ -12,3 +12,3 @@\n"}),
@@ -166,7 +170,10 @@ def test_needed_a_fix_by_revert_and_by_overlapping_lines(db_session: Session) ->
     assert by[13].fix["pr"] == 14
     assert "needed_a_fix" in by[13].sets
     assert by[17].fix == {"pr": 18, "how": "same_files", "sure": "weak", "files": ["log.py"]}
-    assert by[17].sets == ["clean"]  # a shared file alone is recorded but is not a member of the set
+    assert by[17].sets == ["clean"]
+    assert (
+        19 not in by or "needed_a_fix" not in by[19].sets
+    )  # a fix of a document only is not a fix of code  # a shared file alone is recorded but is not a member of the set
     assert not any(lab.fix and lab.fix["pr"] in (15, 16) for lab in by.values())  # outside the window, other repository
 
 
@@ -200,3 +207,24 @@ def test_dump_writes_one_json_line_each(db_session: Session) -> None:
     assert row["version"] == golden.LABEL_VERSION
     assert row["sets"] == ["findings"]
     assert row["findings"][0]["grade"] == "confirmed"
+
+
+def test_clean_is_not_blocked_by_a_rejected_finding_but_is_by_review_text(db_session: Session) -> None:
+    rejected = pr(db_session, 1)
+    item(db_session, rejected, 1, "coderabbit", "summary", kind="comment")
+    item(db_session, rejected, 2, "gemini", "summary", kind="comment")
+    item(db_session, rejected, 3, "gemini", "finding", valid="no")
+    wrapper = pr(db_session, 2)
+    item(db_session, wrapper, 4, "coderabbit", "summary", kind="comment")
+    item(db_session, wrapper, 5, "gemini", "review_text", kind="review")
+    by = {lab.number: lab for lab in golden.build(db_session)}
+    assert by[1].sets == ["clean"]  # a rejected finding is not a real one
+    assert by[2].sets == []  # a review body may hold findings nobody read: one reader left, not two
+
+
+def test_build_can_be_limited_to_several_repositories(db_session: Session) -> None:
+    for repo in ("ada/a", "ada/b", "ada/c"):
+        p = pr(db_session, 1, repo=repo)
+        item(db_session, p, hash(repo) % 1000, "codex", "finding", resolved=True)
+    assert {lab.repo for lab in golden.build(db_session, repos={"ada/a", "ada/c"})} == {"ada/a", "ada/c"}
+    assert len(golden.build(db_session)) == 3

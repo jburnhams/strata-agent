@@ -178,11 +178,11 @@ def _later_fix(prs: list[RdPr], files: dict[int, Ranges]) -> dict[int, dict[str,
     return {**weak, **out}  # a lines or revert hit replaces a weak one
 
 
-def build(s: Session, *, repo: str | None = None) -> list[PrLabels]:
+def build(s: Session, *, repos: set[str] | None = None) -> list[PrLabels]:
     """The labels of every pull request that a reviewer other than its author has read (and the ones a later fix names)."""
     pq = select(RdPr)
-    if repo:
-        pq = pq.where(RdPr.repo == repo)
+    if repos:
+        pq = pq.where(RdPr.repo.in_(repos))
     prs = list(s.scalars(pq))
     by_id = {p.id: p for p in prs}
     items: dict[int, list[RdItem]] = defaultdict(list)
@@ -218,7 +218,10 @@ def build(s: Session, *, repo: str | None = None) -> list[PrLabels]:
                 )
             )
         gold = [f for f in lab.findings if not f.own and f.grade in ("confirmed", "plausible")]
-        found_by = {f.reviewer for f in lab.findings if not f.own}
+        # Who may have raised something real: anyone with a finding not rejected, and any reviewer whose review text could hold
+        # findings of its own (a review body is not read for them), so neither can make a pull request look clean.
+        found_by = {f.reviewer for f in lab.findings if not f.own and f.grade != "rejected"}
+        found_by |= {i.reviewer for i in third if i.cls == "review_text"}
         lab.clean_by = sorted({i.reviewer for i in third if i.cls == "no_issues"})
         readers_without_findings = [r for r in lab.reviewers if r not in found_by]
         if gold:

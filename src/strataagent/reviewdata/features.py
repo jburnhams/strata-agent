@@ -74,7 +74,7 @@ def _is_source(path: str) -> bool:
 
 def is_code(path: str) -> bool:
     """Hand-written code: not a test, document, config, asset, lockfile or generated file."""
-    return _is_source(path) and not _LOCK.search(path) and not _GENERATED.search(path)
+    return _is_source(path) and not _DOC.search(path) and not _LOCK.search(path) and not _GENERATED.search(path)
 
 
 def _entropy(counts: Counter[str]) -> float:

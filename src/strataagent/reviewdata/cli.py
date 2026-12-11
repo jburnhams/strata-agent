@@ -213,7 +213,7 @@ def cmd_golden(a: argparse.Namespace) -> int:
     """Label every pull request from its judged reviews and what became of them (`golden.py`): print the summary, and
     with `--out` write one JSON line per labelled pull request."""
     with db.session() as s:
-        labels = golden.build(s, repo=a.repo[0] if a.repo else None)
+        labels = golden.build(s, repos=set(a.repo) if a.repo else None)
     if a.out:
         with open(a.out, "w", encoding="utf-8") as fh:
             golden.dump(labels, fh)
@@ -272,7 +272,7 @@ def add_parser(sub: Any) -> None:
     f.add_argument("--limit", type=int, default=0, help="fetch patches for at most this many pull requests (0: all)")
     f.set_defaults(fn=cmd_features)
     g = rsub.add_parser("golden", help="label pull requests (findings, clean, needed a fix) from the judged reviews")
-    g.add_argument("--repo", action="append", help="owner/name: only this repository")
+    g.add_argument("--repo", action="append", help="owner/name: only this repository (repeatable)")
     g.add_argument("--out", help="write one JSON line per labelled pull request to this file")
     g.add_argument("--top", type=int, default=25)
     g.add_argument("--json", action="store_true")
