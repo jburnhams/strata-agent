@@ -254,7 +254,7 @@ def cmd_replay(a: argparse.Namespace) -> int:
     if os.environ.get("GITHUB_TOKEN") is None and os.environ.get("GH_TOKEN") is None:
         sys.exit("Replaying needs a GitHub token: set GITHUB_TOKEN (or GH_TOKEN).")
     with db.session() as s:
-        labels = golden.build(s, repo=None)
+        labels = golden.build(s)
         chosen = replay.targets(
             labels,
             sets=tuple(a.set or ["findings", "clean"]),
