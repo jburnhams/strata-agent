@@ -15,6 +15,11 @@ A pull request over 1,500 changed lines or 40 files was skipped; it is now revie
 - `tests/unit/test_review_large.py` (**new**): the plan, pages, manifest and `DiffPage`; a large PR through the pipeline (one reviewer per group, a reviewer that does not finish, the comment limit, `review_large` off, a diff beyond reading); a follow-up over the limits; the settings; `test_review_dispatcher.py` tests of the old skip run with `large_prs=False`
 - `docs/review.md` ("Large pull requests"), `docs/review-prompt-changes.md`, `docs/progress.md`
 
+**Review data: bot templates settled by rule, and a spend limit on GitHub's shared allowance**
+Jonathan: check the filter on live items, and set a limit for the future. An offline pass over 5,044 collected items showed thousands of fixed bot templates (Codex summary, receipt and wrapper comments, Jules greeting, cubic and Greptile summaries, CodeRabbit auto replies) reaching the model; rules now settle them (a Codex clean receipt only when short). The first backfill also spent the hourly GraphQL allowance the reviews and poller share, so each stage now leaves `RESERVE` (1,500) points untouched and spends at most `--spend` (default 2,000, 0 for no cap); a stopped repository has no watermark and is walked again next run.
+- `src/strataagent/reviewdata/triage.py`, `cli.py`, `collect.py`: the rules, `budget_left`, `collect_repo(ok=)`, `--spend`.
+- `tests/unit/test_review_data.py`, `test_review_data_cli.py`: the template cases and the limits.
+
 **The check run and the status comment link to the review's run page**
 Jonathan: add the details page behind the check's "Details" link. New setting `review_details_url` (this app's address as a reader reaches it, for example `https://host.example/strata-agent`); a finished review's check run `details_url` and its status comment link to `<base>/runs/<agent run id>`, the existing run page with the transcript, tokens and events. Empty (default): no link. Branch `claude/check-details`.
 - `src/strataagent/settings.py`, `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`, `web/tests/integration/SettingsScreen.test.tsx`, `tests/unit/test_server.py`: the setting and its surfaces.

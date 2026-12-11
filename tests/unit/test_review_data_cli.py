@@ -94,6 +94,7 @@ def ns(**kw: Any) -> argparse.Namespace:
         "top": 5,
         "json": False,
         "offline": False,
+        "spend": 0,
         "recompute": False,
     }
     return argparse.Namespace(**{**base, **kw})
@@ -183,6 +184,11 @@ def test_budget_left_reads_the_graphql_allowance_and_trusts_when_unknown() -> No
             return {"resources": {"graphql": {"remaining": self.left}}}
 
     assert cli.budget_left(G(5000)) is True  # type: ignore[arg-type]
+    capped = G(5000)
+    assert cli.budget_left(capped, 300) is True  # type: ignore[arg-type]
+    capped.left = 4600  # 400 spent since the first look, over the 300 cap
+    assert cli.budget_left(capped, 300) is False  # type: ignore[arg-type]
+    assert cli.budget_left(capped, 0) is True  # type: ignore[arg-type]  # no cap
     assert cli.budget_left(G(cli.RESERVE)) is False  # type: ignore[arg-type]
     assert cli.budget_left(G(None)) is True  # type: ignore[arg-type]
     assert cli.budget_left(G("boom")) is True  # type: ignore[arg-type]
@@ -191,7 +197,7 @@ def test_budget_left_reads_the_graphql_allowance_and_trusts_when_unknown() -> No
 def test_collect_stops_without_a_watermark_when_the_allowance_runs_out(
     gh: FakeGh, db_session: Session, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def spent(_gh: Any) -> bool:
+    def spent(_gh: Any, _spend: int = 0) -> bool:
         return False
 
     monkeypatch.setattr(cli, "budget_left", spent)

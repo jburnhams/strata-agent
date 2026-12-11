@@ -3,7 +3,7 @@
 import argparse
 import json
 import sys
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import case, func, select
 
@@ -17,19 +17,26 @@ from strataagent.reviewdata.features import as_dict
 DEFAULT_REPOS = ["jburnhams/*", "-jburnhams/teleport-contest"]
 
 
-# GraphQL points left for the review pipeline and the poller, which share the token: a backfill stops before spending them,
-# and the repositories it did not finish have no watermark, so the next run walks them again.
-RESERVE = 1000
+# GitHub's hourly GraphQL allowance is shared with the review pipeline and the poller. A run leaves `RESERVE` points untouched
+# and spends at most `SPEND` points a stage (collect, patch fetch); what it did not finish waits for the next run: a repository
+# stopped early has no watermark, so it is walked again, and a pull request without patches is fetched next time.
+RESERVE = 1500
+SPEND = 2000
 
 
-def budget_left(gh: ReviewGitHub) -> bool:
-    """True while the token has more than `RESERVE` GraphQL points (`GET /rate_limit` costs none); unknown counts as yes."""
+def budget_left(gh: ReviewGitHub, spend: int = SPEND) -> bool:
+    """True while the token has more than `RESERVE` GraphQL points and this stage has spent less than `spend` (0: no cap);
+    `GET /rate_limit` costs none. An unreadable allowance counts as yes."""
     try:
         data = as_dict(gh._get_json("/rate_limit"))  # pyright: ignore[reportPrivateUsage]
         left = as_dict(as_dict(data.get("resources")).get("graphql")).get("remaining")
-        return not isinstance(left, int) or left > RESERVE
     except Exception:
         return True
+    if not isinstance(left, int):
+        return True
+    start = cast(int, getattr(gh, "rd_start", left))
+    gh.rd_start = max(start, left)  # type: ignore[attr-defined]  # a reset window raises it
+    return left > RESERVE and (spend <= 0 or gh.rd_start - left < spend)  # type: ignore[attr-defined]
 
 
 def rate_limited(e: Exception) -> bool:
@@ -66,14 +73,14 @@ def cmd_collect(a: argparse.Namespace) -> int:
     total = collect.Counts()
     with db.session() as s:
         for repo in repos:
-            if not budget_left(gh):
+            if not budget_left(gh, a.spend):
                 print(
                     f"  stopping at {repo}: GitHub's GraphQL allowance is nearly spent; the next run resumes",
                     file=sys.stderr,
                 )
                 break
             try:
-                c = collect.collect_repo(s, gh._graphql, repo, full=a.full, ok=lambda: budget_left(gh))  # pyright: ignore[reportPrivateUsage]
+                c = collect.collect_repo(s, gh._graphql, repo, full=a.full, ok=lambda: budget_left(gh, a.spend))  # pyright: ignore[reportPrivateUsage]
             except Exception as e:  # one unreadable repository does not stop the others
                 s.rollback()
                 print(f"  {repo}: failed: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
@@ -101,7 +108,7 @@ def cmd_features(a: argparse.Namespace) -> int:
                 sys.exit("Fetching patches needs a GitHub token: set GITHUB_TOKEN (or GH_TOKEN), or use --offline.")
             q = select(RdPr).where(RdPr.files_fetched.is_(False)).order_by(RdPr.created.desc())
             for i, pr in enumerate(s.scalars(q.limit(a.limit) if a.limit else q).all()):
-                if i % 25 == 24 and not budget_left(gh):
+                if i % 25 == 24 and not budget_left(gh, a.spend):
                     print(
                         "  stopping the patch fetch: GitHub's allowance is nearly spent; the next run resumes",
                         file=sys.stderr,
@@ -153,7 +160,9 @@ def cmd_judge(a: argparse.Namespace) -> int:
 def cmd_update(a: argparse.Namespace) -> int:
     """Collect, fetch what is missing, judge what is new, then recompute features (their history counts use the judging):
     the command the timer runs."""
-    rc = cmd_collect(a) or cmd_features(argparse.Namespace(offline=False, limit=a.fetch_limit, recompute=False))
+    rc = cmd_collect(a) or cmd_features(
+        argparse.Namespace(offline=False, limit=a.fetch_limit, recompute=False, spend=a.spend)
+    )
     rc = rc or cmd_judge(a)
     return rc or cmd_features(argparse.Namespace(offline=True, limit=0, recompute=True))
 
@@ -207,6 +216,9 @@ def add_parser(sub: Any) -> None:
 
     def common(sp: argparse.ArgumentParser) -> None:
         sp.add_argument("--repo", action="append", help="owner/name (repeatable; default: review_repos, else all ours)")
+        sp.add_argument(
+            "--spend", type=int, default=SPEND, help="GraphQL points one stage may spend before it stops (0: no cap)"
+        )
         sp.add_argument("--full", action="store_true", help="read every pull request again, not only the recent ones")
 
     def judging(sp: argparse.ArgumentParser) -> None:
@@ -231,6 +243,7 @@ def add_parser(sub: Any) -> None:
     f = rsub.add_parser(
         "features", help="fetch missing patches and repository facts, then compute every feature record"
     )
+    f.add_argument("--spend", type=int, default=SPEND, help="GraphQL points the fetch may spend (0: no cap)")
     f.add_argument("--offline", action="store_true", help="no GitHub: compute from what is stored")
     f.add_argument("--recompute", action="store_true", help="every pull request, not only those on an older version")
     f.add_argument("--limit", type=int, default=0, help="fetch patches for at most this many pull requests (0: all)")
