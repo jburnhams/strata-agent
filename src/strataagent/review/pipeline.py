@@ -53,9 +53,9 @@ MAX_DIFF_CHARS = 150_000
 # 2026-12-11 it was skipped (a large diff ended the single reviewer's token budget); with `review_large` off it still is.
 MAX_REVIEW_LINES = 1500
 MAX_REVIEW_FILES = 40
-# The most comments a large pull request posts by default: the median large PR gets 22 findings and the 90th percentile 61 (ReviewBench), and
-# at a limit of 10 a split review lost half its recall. Set with `review_large_max_comments`.
-DEFAULT_LARGE_MAX_COMMENTS = 40
+# The most comments a large pull request posts by default: none, the owner's choice (2026-12-11). The median large PR gets 22 findings and the
+# 90th percentile 61 (ReviewBench), and at a limit of 10 a split review lost half its recall. Set with `review_large_max_comments`.
+DEFAULT_LARGE_MAX_COMMENTS: int | None = None
 
 
 def size_reason(lines: int, files: int) -> str | None:

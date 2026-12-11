@@ -289,12 +289,12 @@ def test_the_single_reviewer_is_skipped_for_a_large_pr_and_only_then() -> None:
 # --- settings --------------------------------------------------------------------------------------------------------------------
 
 
-def test_large_review_is_on_by_default_with_a_comment_limit_of_forty() -> None:
+def test_large_review_is_on_by_default_with_no_comment_limit() -> None:
     rt = runtime.make_runtime()
-    assert (rt.large_prs, rt.large_max_comments) == (True, 40)
-    settings.SETTINGS.save({"review_large": "false", "review_large_max_comments": "none"})
+    assert (rt.large_prs, rt.large_max_comments) == (True, None)
+    settings.SETTINGS.save({"review_large": "false", "review_large_max_comments": "25"})
     off = runtime.make_runtime()
-    assert (off.large_prs, off.large_max_comments) == (False, None)
+    assert (off.large_prs, off.large_max_comments) == (False, 25)
 
 
 def test_the_large_comment_limit_setting_is_a_number_or_none() -> None:

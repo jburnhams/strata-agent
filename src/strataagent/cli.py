@@ -630,7 +630,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--profile",
         choices=["normal", "extended"],
         default="normal",
-        help="normal: one pass, 15 comments at most (40 on a large PR); extended: two pooled passes, no limit (review/profiles.py)",
+        help="normal: one pass, 15 comments at most (none on a large PR); extended: two pooled passes, no limit (review/profiles.py)",
     )
     rb.add_argument("--passes", type=int, choices=[1, 2, 3], help="override the profile's passes")
     rb.add_argument(

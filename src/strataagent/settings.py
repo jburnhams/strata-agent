@@ -22,7 +22,7 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_max_comments the most comments one review posts: a whole number from 1 to 100, or `none` for no limit (default 15).
   review_large        `true` (default) reviews a pull request over 1,500 changed lines or 40 files by splitting it between reviewers, each reading
                       its share in pages; `false` skips it, as before 2026-12-11 (docs/review.md, "Large pull requests").
-  review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default 40).
+  review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default: no limit).
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text).
 
@@ -133,7 +133,7 @@ SETTINGS = Settings(
         Setting("review_passes", default="1", normalise=_passes),
         Setting("review_max_comments", default="15", normalise=_max_comments),
         Setting("review_large", default="true", normalise=boolean),
-        Setting("review_large_max_comments", default="40", normalise=_large_max_comments),
+        Setting("review_large_max_comments", default="none", normalise=_large_max_comments),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
         Setting("redraw_model", default="claude-haiku-5-5-api", normalise=non_empty),
