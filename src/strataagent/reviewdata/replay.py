@@ -29,7 +29,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 from strataagent import llm
+from strataagent.models import RdReplay
 from strataagent.review.profiles import PROFILES
 from strataagent.reviewdata.golden import GoldFinding, PrLabels
 
@@ -497,3 +501,93 @@ def score_dir(
         if progress:
             progress(i + 1, len(results))
     return scores
+
+
+# ---- the database ----------------------------------------------------------------------------------------------------
+
+
+def _when(text: Any) -> datetime.datetime | None:
+    return datetime.datetime.fromisoformat(text) if isinstance(text, str) and text else None
+
+
+def _iso(t: datetime.datetime | None) -> str | None:
+    return t.replace(tzinfo=t.tzinfo or datetime.UTC).isoformat() if t else None
+
+
+def _same(old: Any, new: Any) -> bool:
+    """Equal, a stored time without a zone (SQLite) counting as UTC."""
+    if isinstance(old, datetime.datetime) and old.tzinfo is None:
+        old = old.replace(tzinfo=datetime.UTC)
+    return old == new
+
+
+def store_results(session: Session, out_dir: Path, *, scorer: str = "") -> int:
+    """Copy every result under `out_dir`, with its score file when it has one, into `rd_replays` so a replay is kept in the
+    database and not only as a file. Idempotent: a row is found by (repository, pull request, arm, repeat) and updated, a
+    stored score is not dropped by a result that has none yet. Returns the number of rows added or changed."""
+    changed = 0
+    for res in load_results(out_dir):
+        key = (res["repo"], int(res["number"]), res["arm"]["name"], int(res["repeat"]))
+        sp = result_path(out_dir, key[2], key[0], key[1], key[3]).with_suffix(".score.json")
+        score = sp.read_text() if sp.exists() else ""
+        row = session.scalar(
+            select(RdReplay).where(
+                RdReplay.repo == key[0], RdReplay.number == key[1], RdReplay.arm == key[2], RdReplay.repeat == key[3]
+            )
+        )
+        new: dict[str, Any] = {
+            "version": str(res.get("version", "")),
+            "head_sha": str(res.get("head", "")),
+            "arm_json": json.dumps(res["arm"]),
+            "status": str(res["status"]),
+            "detail": str(res.get("detail", "")),
+            "findings_json": json.dumps(res.get("findings") or []),
+            "usage_json": json.dumps(res.get("usage") or {}),
+            "started": _when(res.get("started")),
+            "finished": _when(res.get("finished")),
+        }
+        if score:
+            new.update({"score_json": score, "scored": bool(json.loads(score).get("scored")), "scorer": scorer})
+        if row is None:
+            session.add(
+                RdReplay(repo=key[0], number=key[1], arm=key[2], repeat=key[3], **cast(Any, {"score_json": "", **new}))
+            )
+            changed += 1
+            continue
+        if any(_same(getattr(row, k), v) is False for k, v in new.items()):
+            for k, v in new.items():
+                setattr(row, k, v)
+            changed += 1
+    session.commit()
+    return changed
+
+
+def stored_results(session: Session, arm: str | None = None) -> list[dict[str, Any]]:
+    """The stored replays in the shape of result files, each with its score (if any) under `score`."""
+    out: list[dict[str, Any]] = []
+    for r in session.scalars(select(RdReplay).order_by(RdReplay.id)):
+        if arm and r.arm != arm:
+            continue
+        out.append(
+            {
+                "version": r.version,
+                "arm": json.loads(r.arm_json),
+                "repo": r.repo,
+                "number": r.number,
+                "repeat": r.repeat,
+                "head": r.head_sha,
+                "status": r.status,
+                "detail": r.detail,
+                "findings": json.loads(r.findings_json),
+                "usage": json.loads(r.usage_json),
+                "started": _iso(r.started),
+                "finished": _iso(r.finished),
+                "score": json.loads(r.score_json) if r.score_json else None,
+            }
+        )
+    return out
+
+
+def stored_scores(session: Session) -> list[dict[str, Any]]:
+    """The score dictionaries of the stored replays (the same rows `score_dir` writes as `.score.json` files)."""
+    return [r["score"] for r in stored_results(session) if r["score"]]

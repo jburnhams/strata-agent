@@ -325,6 +325,21 @@ def cmd_replay(a: argparse.Namespace) -> int:
             finished += 1
             if finished % 10 == 0 or rc:
                 print(f"  {finished}/{len(jobs)} replays done", flush=True)
+                _store_replays(out)
+    _store_replays(out)
+    return 0
+
+
+def _store_replays(out: Path, scorer: str = "") -> int:
+    """Keep the replay results in the database (the batch runs against the live one; a scratch run stores into its own)."""
+    with db.session() as s:
+        return replay.store_results(s, out, scorer=scorer)
+
+
+def cmd_replay_import(a: argparse.Namespace) -> int:
+    """Copy the replay result and score files into the database (idempotent; `replay` and `replay-score` do it too)."""
+    out, _ = _replay_dirs(a)
+    print(f"{_store_replays(out)} replay row(s) added or changed")
     return 0
 
 
@@ -359,6 +374,7 @@ def cmd_replay_score(a: argparse.Namespace) -> int:
     out, _ = _replay_dirs(a)
     client = llm.StrataModelsClient(settings.models_url(), timeout=300)
     scores = replay.score_dir(client, a.model or settings.review_data_model(), out, arm=a.arm, redo=a.redo)
+    _store_replays(out, scorer=a.model or settings.review_data_model())
     rep = replay.report(scores)
     if a.json:
         print(json.dumps(rep, indent=1))
@@ -381,7 +397,9 @@ def cmd_router(a: argparse.Namespace) -> int:
     """The selector experiment on scored replays: fixed arm, rules, ridge and (if installed) XGBoost against the oracle,
     on unseen repositories and on later pull requests (`router.py`)."""
     out, _ = _replay_dirs(a)
-    scores = router.load_scores(out)
+    _store_replays(out)  # whatever is only in files goes into the database first
+    with db.session() as s:
+        scores = replay.stored_scores(s)
     if not scores:
         sys.exit(f"no scored replays under {out}: run `review-data replay` then `replay-score`")
     with db.session() as s:
@@ -511,6 +529,9 @@ def add_parser(sub: Any) -> None:
     rs.add_argument("--redo", action="store_true", help="score again what already has a score")
     rs.add_argument("--json", action="store_true")
     rs.set_defaults(fn=cmd_replay_score)
+    ri = rsub.add_parser("replay-import", help="copy replay result and score files into the database")
+    replay_dirs(ri)
+    ri.set_defaults(fn=cmd_replay_import)
     ro = rsub.add_parser(
         "router", help="the selector experiment on scored replays: fixed, rules, ridge, xgboost, oracle"
     )

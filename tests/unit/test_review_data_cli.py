@@ -290,13 +290,18 @@ def test_replay_writes_targets_and_runs_one_subprocess_per_missing_result(
 
         path = replay.result_path(tmp_path / "out", "normal", "ada/app", 1, 0)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"status": "done"}))
+        path.write_text(
+            json.dumps({"status": "done", "repo": "ada/app", "number": 1, "repeat": 0, "arm": {"name": "normal"}})
+        )
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
     monkeypatch.setenv("STRATA_DB_LIVE", "1")
     assert cli.cmd_replay(_replay_args(tmp_path)) == 0
     assert len(ran) == 2
+    from strataagent.reviewdata import replay as _replay
+
+    assert [r["status"] for r in _replay.stored_results(db_session)] == ["done"]  # kept in the database
     assert all("STRATA_DB_LIVE" not in e for e in homes)  # a replay never sees the live database
     assert all(e["STRATA_AGENT_HOME"] for e in homes)
     captured = capsys.readouterr()
@@ -411,7 +416,13 @@ def test_router_prints_the_experiment_and_refuses_an_empty_folder(
     for s in scores:
         d = out / s["arm"]
         d.mkdir(parents=True, exist_ok=True)
-        (d / f"{s['repo'].replace('/', '_')}__{s['number']}__r0.score.json").write_text(json.dumps(s))
+        stem = f"{s['repo'].replace('/', '_')}__{s['number']}__r0"
+        (d / f"{stem}.json").write_text(
+            json.dumps(
+                {"arm": {"name": s["arm"]}, "repo": s["repo"], "number": s["number"], "repeat": 0, "status": "done"}
+            )
+        )
+        (d / f"{stem}.score.json").write_text(json.dumps(s))
     args = argparse.Namespace(out_dir=str(out), features="all", folds=3, boot=20, json=False, repos_dir=None)
     assert cli.cmd_router(args) == 0
     text = capsys.readouterr().out

@@ -292,3 +292,29 @@ def test_score_dir_scores_new_results_once_and_reports_errors(tmp_path: Path) ->
     assert (
         json.loads(path.with_suffix(".score.json").read_text())["scored"] is True
     )  # an error is not saved over a score
+
+
+def test_store_results_keeps_replays_and_scores_in_the_database_once(tmp_path: Path, db_session: Session) -> None:
+    out = tmp_path / "out"
+    path = replay.result_path(out, "normal", "ada/app", 1, 0)
+    path.parent.mkdir(parents=True)
+    row = {**result(FINDINGS), "arm": {"name": "normal", "model": "small"}, "head": "a" * 40, "version": "r1"}
+    row["started"], row["finished"] = "2026-12-11T10:00:00+00:00", "2026-12-11T10:05:00+00:00"
+    path.write_text(json.dumps(row))
+    failed = replay.result_path(out, "extended", "ada/app", 1, 0)
+    failed.parent.mkdir(parents=True)
+    failed.write_text(json.dumps({**result([], status="failed", arm="extended"), "detail": "boom"}))
+    assert replay.store_results(db_session, out) == 2
+    assert replay.store_results(db_session, out) == 0  # nothing new: nothing changed
+    assert replay.stored_scores(db_session) == []
+    path.with_suffix(".score.json").write_text(json.dumps({"scored": True, "arm": "normal", "gold": 2}))
+    assert replay.store_results(db_session, out, scorer="small") == 1
+    assert replay.stored_scores(db_session) == [{"scored": True, "arm": "normal", "gold": 2}]
+    path.write_text(json.dumps({**row, "status": "skipped"}))  # a changed result keeps the stored score
+    assert replay.store_results(db_session, out) == 1
+    got = {r["arm"]["name"]: r for r in replay.stored_results(db_session)}
+    assert got["normal"]["status"] == "skipped"
+    assert got["normal"]["score"]["gold"] == 2
+    assert got["normal"]["finished"] == "2026-12-11T10:05:00+00:00"
+    assert got["extended"]["detail"] == "boom"
+    assert [r["arm"]["name"] for r in replay.stored_results(db_session, "extended")] == ["extended"]

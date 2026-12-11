@@ -657,3 +657,30 @@ class RdRepo(Base):
     repo: Mapped[str] = mapped_column(String(200), unique=True)
     facts_json: Mapped[str] = mapped_column(Text)
     collected: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+
+
+class RdReplay(Base):
+    """One replay of a stored pull request under one review arm (`reviewdata/replay.py`): what the arm posted, what it cost
+    and, once scored, how it did against the gold findings. One row per repository, pull request, arm and repeat; the row
+    the selector experiment (`reviewdata/router.py`) learns from, so a replay is never lost with its result file."""
+
+    __tablename__ = "rd_replays"
+    __table_args__ = (UniqueConstraint("repo", "number", "arm", "repeat"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    repo: Mapped[str] = mapped_column(String(200), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    arm: Mapped[str] = mapped_column(String(60), index=True)
+    repeat: Mapped[int] = mapped_column(Integer)
+    version: Mapped[str] = mapped_column(String(12))
+    head_sha: Mapped[str] = mapped_column(String(40))
+    arm_json: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(12))  # done | skipped | failed
+    detail: Mapped[str] = mapped_column(Text)
+    findings_json: Mapped[str] = mapped_column(Text)
+    usage_json: Mapped[str] = mapped_column(Text)
+    started: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    score_json: Mapped[str] = mapped_column(Text, default="")  # the scorer's whole answer; empty until scored
+    scored: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    scorer: Mapped[str] = mapped_column(String(60), default="")
