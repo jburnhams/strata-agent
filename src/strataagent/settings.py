@@ -25,6 +25,11 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text).
 
+Review data store (`strata-agent review-data`, see docs/review-data.md):
+
+  review_data_model   model that screens and judges reviewer comments (default: the `small` group, so it follows whichever small model
+                      strata-models currently puts first, Muse Ember at the time of writing; a model that reads a comment and its diff hunk and answers in a fixed JSON shape is enough).
+
 Redraw (`strata-agent redraw`, see docs/still-redraw.md):
 
   redraw_model        model that draws (default: the chat role's model).
@@ -140,6 +145,7 @@ SETTINGS = Settings(
         Setting("review_max_comments", default="15", normalise=_max_comments),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
+        Setting("review_data_model", default="small", normalise=non_empty),
         Setting("redraw_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("redraw_judge_model", default="gemini-3.8-flash-api", normalise=non_empty),
         Setting("retrospective_model", default="gemini-3.8-flash-api", normalise=non_empty),
@@ -203,6 +209,10 @@ def review_passes() -> int:
 def review_workers() -> int:
     """How many heads `review poll` reviews at once."""
     return int(SETTINGS.get("review_workers"))
+
+
+def review_data_model() -> str:
+    return SETTINGS.get("review_data_model")
 
 
 def review_model() -> str:

@@ -16,6 +16,7 @@ from strataagent import __version__, db, engine, llm, settings, store, worker
 from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, TeamRule
 from strataagent.review import dispatcher as review_dispatcher
 from strataagent.review import runtime as review_runtime
+from strataagent.reviewdata import cli as review_data_cli
 from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
 from strataagent.vectorise import eval_export as vec_eval_export
@@ -589,6 +590,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     lr.add_argument("--json", action="store_true")
     lr.set_defaults(fn=cmd_learnings)
 
+    review_data_cli.add_parser(sub)
     rv = sub.add_parser("review", help="review GitHub pull requests (run one, poll the configured repositories, list)")
     rsub = rv.add_subparsers(dest="review_cmd", required=True)
     for name, text in (("run", "review one pull request at its current head"), ("poll", "review every new head")):

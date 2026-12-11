@@ -7,10 +7,11 @@ from sqlalchemy.orm import Session
 from strata_python.github import PullRequest
 from strata_python.http_server import ScriptedServer
 
-from strataagent.models import Base, PrReview
+from strataagent.models import Base, PrReview, RdReviewRun
 from strataagent.review import dispatcher, pipeline
 from strataagent.review.pipeline import size_reason
 from tests.unit.test_engine import FakeLlm
+from tests.unit.test_review_data import node
 from tests.utils.gitfixtures import Remote, make_remote
 from tests.utils.review_fixtures import FINDING, REPO, pr_json, read_then_complete, runtime, script_pr
 
@@ -641,3 +642,63 @@ def test_a_post_stage_failure_from_github_is_marked_for_a_later_retry() -> None:
         )()
         dispatcher._record(None, row, run)  # type: ignore[arg-type]  # pyright: ignore[reportPrivateUsage]
         assert row.detail.startswith("infra_failure:") is marked
+
+
+def test_a_review_that_ran_is_logged_with_its_configuration_and_features(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    http_server.route(
+        "GET",
+        f"/repos/{REPO}/pulls/7/files",
+        [
+            {
+                "filename": "src/app.py",
+                "status": "modified",
+                "additions": 3,
+                "deletions": 1,
+                "changes": 4,
+                "patch": "@@ -1 +1,3 @@\n+import json\n+x = 1\n+y = 2\n-z = 0\n",
+            }
+        ],
+    )
+    script_pr(http_server, remote, 7)
+    graphql_pr = {"data": {"repository": {"pullRequest": node(7, headRefOid=remote.head)}}}
+    graphql_repo = {
+        "data": {
+            "repository": {
+                "isPrivate": False,
+                "diskUsage": 5,
+                "primaryLanguage": {"name": "Python"},
+                "languages": {"edges": []},
+                "root": {"entries": [{"name": "tests"}]},
+                "workflows": None,
+            }
+        }
+    }
+    http_server.route("POST", "/graphql", graphql_pr, once=True)
+    http_server.route("POST", "/graphql", graphql_repo, once=True)
+    rt = runtime(http_server, remote, tmp_path, log_review_data=True)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert row is not None
+    logged = db_session.scalars(select(RdReviewRun)).one()
+    assert logged.pr_review_id == row.id
+    assert "/p1/c15#" in logged.config_id
+    assert logged.findings_total == 1
+    feat = json.loads(logged.features_json)
+    assert feat["version"] == "f2"
+    assert feat["n_import_added"] == 1
+    assert "repo" in feat["groups"]
+    assert json.loads(logged.config_json)["prompt"]
+
+
+def test_a_failing_data_log_never_fails_the_review(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote, 7)
+    http_server.route("POST", "/graphql", {"data": {"repository": {"pullRequest": node(7, headRefOid="d" * 40)}}})
+    rt = runtime(http_server, remote, tmp_path, log_review_data=True)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert row is not None
+    assert row.status == "done"
+    logged = db_session.scalars(select(RdReviewRun)).one()
+    assert "head moved" in json.loads(logged.features_json)["error"]  # the files are not the ones reviewed

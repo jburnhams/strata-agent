@@ -37,6 +37,7 @@ describe('Settings', () => {
       review_details_url: '',
       review_passes: '1',
       review_max_comments: '15',
+      review_data_model: 'small',
       review_workers: '12',
     })
   })

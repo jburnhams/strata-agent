@@ -90,6 +90,8 @@ class ReviewRuntime:
     passes: int = 1
     # Comments one review posts at most; None is no limit (review/post.py, `DEFAULT_MAX_COMMENTS`).
     max_comments: int | None = post.DEFAULT_MAX_COMMENTS
+    # Whether each review is logged to the review data store with its configuration and the pull request's features (reviewdata/live.py).
+    log_review_data: bool = True
     # False only for a benchmark that must review every task to measure the reviewer itself (review/bench.py).
     enforce_size: bool = True
     # Where a finished review's check run links to ('' for no link): this app's address as a reader reaches it; see settings.review_details_url.
