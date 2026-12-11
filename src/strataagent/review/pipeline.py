@@ -376,7 +376,8 @@ def review_stage(
 
     def build_tools(data: dict[str, Any]) -> ToolGroup:
         sc = scope(data) if scope else None
-        ws = _workspace(rt, data, paths=sc.paths if sc else None)
+        # A group's reviewer is shown, and held to, the whole diff of its files: the single review's size fit would elide hunks its pages show.
+        ws = _workspace(rt, data, paths=sc.paths if sc else None, fit=sc is None)
         fu = cast(dict[str, Any] | None, data.get("followup"))
         interdiff: ReviewDiff | None = None
         reconcile_ids: tuple[str, ...] = ()
@@ -489,18 +490,17 @@ def worker_names() -> list[str]:
 
 def large_merge(rt: ReviewRuntime, data: dict[str, Any]) -> dict[str, Any]:
     """The findings of the group reviewers, pooled like the passes' (the groups' files are disjoint, so this only drops repeats at the seams)."""
-    done = [(n, o) for n in worker_names() if (o := _outcome(data, n)) is not None and o.get("status") == "done"]
+    outcomes = [(n, o) for n in worker_names() if (o := _outcome(data, n)) is not None]
+    done = [(n, o) for n, o in outcomes if o.get("status") == "done"]
     planned = len(_plan(data).groups)
     if not done:
-        return {
-            "review": {
-                "status": "failed",
-                "error": f"none of the {planned} reviewers of this large pull request finished",
-            }
-        }
-    cands = passes.candidates_of(done)
+        # Nothing was read to the end: the run fails (and is asked again), rather than posting an empty review as if the pull request were clean.
+        raise RuntimeError(f"none of the {planned} reviewers of this large pull request finished")
+    # What a reviewer that stopped early (blocked, out of turns) had already found is kept with the finished ones'.
+    usable = [(n, o) for n, o in outcomes if o.get("status") == "done" or o.get("findings")]
+    cands = passes.candidates_of(usable)
     kept, info = passes.pool(cands, rt.min_confidence)
-    info["stages"] = {n: sum(1 for c in cands if c["stage"] == n) for n, _ in done}
+    info["stages"] = {n: sum(1 for c in cands if c["stage"] == n) for n, _ in usable}
     summaries = [str(o.get("summary") or "") for _, o in done]
     note = (
         ""

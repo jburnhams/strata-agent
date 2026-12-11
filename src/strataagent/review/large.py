@@ -87,7 +87,10 @@ def render_pages(files: list[FileDiff], fmt: DiffFormat, page_chars: int | None 
             parts: list[str] = []
             chunk: list[str] = []
             n = 0
+            budget = max(200, page_chars - len(f.header) - 80)
             for row in body.split("\n"):
+                if len(row) > budget:  # one line longer than a page (minified code, a data blob): cut, and say so
+                    row = row[: budget - 60] + f" [line cut: {len(row) - budget + 60} more characters]"
                 if n + len(row) + 1 > page_chars - len(f.header) - 80 and chunk:
                     parts.append("\n".join(chunk) + "\n")
                     chunk, n = [], 0

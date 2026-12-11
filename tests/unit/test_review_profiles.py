@@ -24,6 +24,7 @@ def remote(tmp_path: Path) -> Remote:
 def test_the_two_profiles_are_the_product_and_the_best_measured_recall() -> None:
     assert (PROFILES["normal"].passes, PROFILES["normal"].max_comments) == (1, post.DEFAULT_MAX_COMMENTS)
     assert (PROFILES["extended"].passes, PROFILES["extended"].max_comments) == (2, None)
+    assert (PROFILES["normal"].large_max_comments, PROFILES["extended"].large_max_comments) == (None, None)
     with pytest.raises(ValueError, match="unknown review profile 'deluxe'"):
         profile("deluxe")
 
@@ -93,6 +94,11 @@ def test_the_bench_command_takes_a_profile(
     assert (seen["passes"], seen["max_comments"]) == (2, None)
     assert cli.main(["review", "bench"]) == 0
     assert (seen["passes"], seen["max_comments"]) == (1, 15)
+    assert (seen["large_prs"], seen["large_max_comments"]) == (True, None)
+    assert cli.main(["review", "bench", "--no-large", "--large-max-comments", "30"]) == 0
+    assert (seen["large_prs"], seen["large_max_comments"]) == (False, 30)
+    assert cli.main(["review", "bench", "--large-max-comments", "0"]) == 0
+    assert seen["large_max_comments"] is None
     assert cli.main(["review", "bench", "--profile", "extended", "--passes", "1", "--max-comments", "20"]) == 0
     assert (seen["passes"], seen["max_comments"]) == (1, 20)
     assert json.loads((tmp_path / "out.json").read_text()) == {"findings": []}

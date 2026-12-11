@@ -205,19 +205,58 @@ def test_a_group_reviewer_that_does_not_finish_does_not_lose_the_others(
         ]
     )
     # the first group holds docs/new.md (the diff is in path order)
-    out = run(remote, tmp_path, db_session, FakeLlm([done([at(4, "a point", "docs/new.md")]), blocked, blocked]))
+    out = run(
+        remote, tmp_path, db_session, FakeLlm([done([at(4, "a point", "docs/new.md")]), *[blocked] * large.MAX_GROUPS])
+    )
     assert len(out["large"]["groups"]) >= 2
     assert [f["file"] for f in out["findings"]] == ["docs/new.md"]
     assert out["pool"]["stages"] == {"w1": 1}
 
 
-def test_when_no_group_reviewer_finishes_the_review_does_not_finish() -> None:
+def test_when_no_group_reviewer_finishes_the_run_fails_rather_than_posting_an_empty_review() -> None:
     rt = pipeline.ReviewRuntime(gh=None, cfg=None, workroot=Path("."))  # type: ignore[arg-type]
     plan = large.make_plan(diff_of(("a.py", 1))).to_json()
     data = {"large": {"plan": plan}, "w1": {"status": "failed", "tolerated": True}}
+    with pytest.raises(RuntimeError, match="none of the 1 reviewers"):
+        pipeline.large_merge(rt, data)
+
+
+def test_what_a_reviewer_found_before_it_stopped_is_kept_with_the_finished_ones() -> None:
+    rt = pipeline.ReviewRuntime(gh=None, cfg=None, workroot=Path("."))  # type: ignore[arg-type]
+    plan = large.make_plan(diff_of(("a.py", 1), ("b.py", 1)), page_chars=60).to_json()
+    data = {
+        "large": {"plan": plan},
+        "w1": {"status": "done", "summary": "one", "findings": [at(1, "first point", "a.py")]},
+        "w2": {"status": "blocked", "summary": "two", "findings": [at(1, "second point", "b.py")]},
+        "w3": {"status": "failed", "tolerated": True},
+    }
     out = pipeline.large_merge(rt, data)
-    assert out["review"]["status"] == "failed"
-    assert "none of the 1 reviewers" in out["review"]["error"]
+    assert out["pool"]["stages"] == {"w1": 1, "w2": 1}
+    assert [f["path"] for f in out["review"]["findings"]] == ["a.py", "b.py"]
+    assert "did not finish" in out["review"]["summary"]
+
+
+def test_a_group_with_several_pages_fetches_them_and_a_finding_on_the_whole_diff_is_accepted(
+    remote: Remote, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(large, "PAGE_CHARS", 500)
+    monkeypatch.setattr(large, "MAX_GROUPS", 1)
+    fetch = llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="p2", name="DiffPage", arguments={"page": 2})])
+    fake = FakeLlm([fetch, done([at(13)])])
+    out = run(remote, tmp_path, db_session, fake)
+    [group] = out["large"]["groups"]
+    assert group["pages"] > 1
+    assert "[" + str(group["pages"] - 1) + " more pages" in text_of(fake.requests[0])
+    assert "<diff_page 2 of" in json.dumps(fake.requests[1].messages)
+    assert [f["file"] for f in out["findings"]] == ["src/app.py"]
+
+
+def test_one_line_longer_than_a_page_is_cut_rather_than_overflowing_it() -> None:
+    f = file_diff("min.js", 1)
+    f.hunks = "@@ -1,1 +1,1 @@\n+" + "x" * 5000 + "\n+y\n"
+    pages = large.render_pages([f], "unified", 1000)
+    assert all(len(p) < 1100 for p in pages)
+    assert any("[line cut:" in p for p in pages)
 
 
 def test_passes_do_not_apply_to_a_large_pr(remote: Remote, tmp_path: Path, db_session: Session) -> None:
