@@ -41,6 +41,8 @@ export const initialTemplates: TemplateRecord[] = [
       system_prompt: 'Select clean, editable vector candidates.',
       model: 'claude-haiku',
       priority: 'normal',
+      spinoffs: null,
+      continuations: [],
       budgets: {
         max_turns: 15,
         max_tokens_in: 500_000,
@@ -62,6 +64,8 @@ export const initialTemplates: TemplateRecord[] = [
       system_prompt: 'Pick the best curve.',
       model: 'claude-haiku',
       priority: 'low',
+      spinoffs: null,
+      continuations: [],
       budgets: {
         max_turns: 10,
         max_tokens_in: 500_000,

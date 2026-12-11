@@ -16,7 +16,7 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import engine, llm
+from strataagent import engine, llm, spinoffs
 from strataagent.mcp_client import McpError
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.tools import PendingMcpTask, ToolGroup
@@ -321,6 +321,24 @@ def advance_pipeline(
 
     while pr.current_stage < len(pipeline.stages):
         stage = pipeline.stages[pr.current_stage]
+        if pstate.get("waiting_on"):
+            # The stage's run ended `blocked` on work it spun off (`spinoffs.py`): wait for it, or start the next attempt.
+            if not _lock_checkpoint(s, pr) or json.loads(pr.state_json) != pstate:
+                s.rollback()  # another driver is resuming this stage; two attempts must not be created
+                return s.get_one(PipelineRun, pipeline_run_id)
+            resumed = spinoffs.resume_run(s, pr, pstate)
+            if resumed is None:
+                pr.state_json = json.dumps(pstate, sort_keys=True)
+                pr.updated = datetime.datetime.now(datetime.UTC)
+                s.commit()
+                return pr
+            _attempts(pstate, resumed.id)
+            # A hand-over, like an approval's: the stage did not fail, so this attempt uses none of its retries.
+            pstate.setdefault("handovers", []).append(resumed.id)
+            _checkpoint_attempt(pr, pstate, resumed)
+            s.commit()
+            pstate = json.loads(pr.state_json)
+            data = dict(pstate.get("data") or {})
         if isinstance(stage, DeterministicStage):
             try:
                 updates = stage.fn(s, dict(data), artifact_root)
@@ -399,6 +417,9 @@ def advance_pipeline(
             return pr
 
         pstate["active_run_id"] = None
+        if run.status in engine.TERMINAL_STATUSES and spinoffs.after_run(s, pr, pstate, run):
+            s.commit()
+            return pr
         outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
         if run.status != "done" and _schedule_retry(s, pr, pstate, stage, run, outcome):
             s.commit()
@@ -419,7 +440,7 @@ def advance_pipeline(
         if run.status != "done":
             outcome = {**outcome, "status": run.status, "tolerated": True}
         pstate.setdefault("stage_attempts", {})[str(pr.current_stage)] = _attempts(pstate, run.id)
-        for key in ("retry", "attempts"):
+        for key in ("retry", "attempts", "dependency_attempts"):
             pstate.pop(key, None)
         data[stage.name] = outcome
         pstate["data"] = data

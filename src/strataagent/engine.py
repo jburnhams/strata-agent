@@ -19,12 +19,22 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, cast
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, llm
+from strataagent.continuations import (
+    Continuation,
+    SpinoffPolicy,
+)
+from strataagent.continuations import (
+    GateChannel as GateChannel,
+)
+from strataagent.continuations import (
+    check as check_continuations,
+)
 from strataagent.mcp_client import SNAPSHOT_REFUSAL_PREFIX, McpError, McpToolSnapshotChanged
 from strataagent.models import AgentRun, LearningCandidate, ProblemReport, RunEvent
 from strataagent.principals import DEFAULT_RULES, PrincipalRule
@@ -49,14 +59,6 @@ class RunBudgets(ApiModel):
     overflow_stub_floor: int = 200
     # Keel agent-design `spec/tools.md` §425: inject a `<system-reminder>` note after N consecutive errors on one tool.
     consecutive_error_note_threshold: int = 3
-
-
-class GateChannel(ApiModel):
-    """Where a run's gate questions are also posted (agent-design `ChannelRef`). One type so far: a GitHub pull request
-    or issue conversation, `target` being `owner/repo#N`. The model never sees it."""
-
-    type: Literal["github_pr"] = "github_pr"
-    target: str = Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$")
 
 
 class RunSpec(ApiModel):
@@ -97,6 +99,17 @@ class RunSpec(ApiModel):
     answerable_by: list[PrincipalRule] = Field(default_factory=lambda: list(DEFAULT_RULES))
     # Also post the run's gate questions here and take replies from here (`channels.py`).
     channel: GateChannel | None = None
+    # The work this template may hand on (`continuations.py`): `Complete` gains `spun_off` when set, and each relation
+    # it offers has a declared edge saying what the harness does with a proposal.
+    spinoffs: SpinoffPolicy | None = None
+    continuations: list[Continuation] = Field(default_factory=list[Continuation])
+    # What the work is about (an issue or pull request key): the cap on open pipeline runs per subject counts it.
+    subject: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def _declared_edges_are_honourable(self) -> "RunSpec":
+        check_continuations(self.spinoffs, self.continuations)
+        return self
 
 
 class RunDigest(ApiModel):

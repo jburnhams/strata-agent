@@ -10,6 +10,7 @@ import type {
   ProblemStatus,
   RunSummary,
   Settings,
+  SpinoffRecord,
   TemplateRecord,
   VectorCandidateRecord,
   VectorItemSummary,
@@ -47,6 +48,7 @@ export const mock = {
   vectorItems: [...initialVectorItems] as VectorItemSummary[],
   vectorGates: {} as Record<number, components['schemas']['GateRecord'][]>,
   questions: {} as Record<number, ClarifyRecord[]>,
+  spinoffs: {} as Record<number, SpinoffRecord[]>,
   vectorCandidates: { ...initialVectorCandidates } as Record<number, VectorCandidateRecord[]>,
 }
 
@@ -63,6 +65,7 @@ export function resetMock() {
   mock.vectorItems = [...initialVectorItems]
   mock.vectorGates = {}
   mock.questions = {}
+  mock.spinoffs = {}
   mock.vectorCandidates = { ...initialVectorCandidates }
 }
 
@@ -110,6 +113,35 @@ export function questionFixture(runId: number, state: 'open' | 'resolved' | 'exp
     option_id: state === 'resolved' ? 'o2' : null,
     replied_by: state === 'resolved' ? 'owner' : null,
     resolved: state === 'open' ? null : '2026-12-09T11:00:00Z',
+  }
+}
+
+/** A proposal a run made: waiting on the person, started on its own, or not started because a rule stopped it. */
+export function spinoffFixture(runId: number, variant: 'waiting' | 'started' | 'declined' | 'dropped' = 'waiting'): SpinoffRecord {
+  const gated = variant === 'waiting' || variant === 'dropped'
+  return {
+    id: 1,
+    gate_ref: gated ? 'gate_s0000000001' : null,
+    parent_run_id: runId,
+    relation: 'follows_this',
+    edge_id: 'follow',
+    title: 'Update the parser docs',
+    rationale: 'The docs name the old option, and that is outside the files this run may touch.',
+    paths: ['docs/'],
+    kinds: [],
+    state: variant === 'declined' ? 'declined' : 'filed',
+    reason: variant === 'declined' ? 'depth' : null,
+    created: '2026-12-11T09:00:00Z',
+    child_pipeline_run_id: variant === 'declined' ? null : 7,
+    child_run_id: variant === 'started' ? 11 : null,
+    child_status: variant === 'declined' ? null : variant === 'started' ? 'running' : variant === 'dropped' ? 'abandoned' : 'waiting',
+    gate_state: variant === 'waiting' ? 'open' : variant === 'dropped' ? 'expired' : null,
+    bound_digest: gated ? 'd'.repeat(64) : null,
+    expires: gated ? '2026-12-18T09:00:00Z' : null,
+    decision: null,
+    replied_by: null,
+    resolved: variant === 'dropped' ? '2026-12-18T09:00:00Z' : null,
+    answerable_by: ['principal'],
   }
 }
 
@@ -216,6 +248,7 @@ export const paths = {
   runChildren: '/api/runs/:id/children',
   runPictures: '/api/runs/:id/pictures',
   runQuestions: '/api/runs/:id/questions',
+  runSpinoffs: '/api/runs/:id/spinoffs',
   questionReply: '/api/questions/:id/replies',
   templates: '/api/templates',
   template: '/api/templates/:id',
@@ -333,6 +366,30 @@ export const handlers = [
     if (!mock.runs.some(r => r.id === id)) return refused(`There is no run ${String(params.id)}.`, 404)
     return HttpResponse.json(mock.questions[id] ?? [])
   }),
+  http.get(at(paths.runSpinoffs), ({ params }) => {
+    const id = Number(params.id)
+    if (!mock.runs.some(r => r.id === id)) return refused(`There is no run ${String(params.id)}.`, 404)
+    const proposals = mock.spinoffs[id] ?? []
+    // A started proposal links to its child's run page, so that run exists once the proposal says it does.
+    for (const p of proposals) {
+      const childId = p.child_run_id
+      if (childId != null && !mock.runs.some(r => r.id === childId)) {
+        const child: RunSummary = {
+          ...(mock.runs[0] as RunSummary),
+          id: childId,
+          parent_run_id: p.parent_run_id,
+          pipeline_run_id: p.child_pipeline_run_id,
+          template_name: 'adhoc',
+          status: 'running',
+          turns: 0,
+          cost_usd: 0,
+          outcome: null,
+        }
+        mock.runs = [...mock.runs, child]
+      }
+    }
+    return HttpResponse.json(proposals)
+  }),
   http.post(at(paths.questionReply), async ({ params, request }) => {
     const body = (await request.json()) as { bound_digest: string; option_id: string | null; text: string | null }
     const gate = Object.values(mock.questions)
@@ -370,6 +427,8 @@ export const handlers = [
       system_prompt?: string
       model?: string | null
       priority?: Settings['default_priority'] | null
+      spinoffs?: TemplateRecord['spec']['spinoffs']
+      continuations?: TemplateRecord['spec']['continuations']
     }
     const name = (b.name ?? '').trim()
     if (!name) return refused('Enter a template name.')
@@ -384,6 +443,8 @@ export const handlers = [
         system_prompt: b.system_prompt ?? '',
         model: b.model?.trim() || mock.settings.default_model,
         priority: b.priority ?? mock.settings.default_priority,
+        spinoffs: b.spinoffs ?? null,
+        continuations: b.continuations ?? [],
         budgets: {
           max_turns: 20,
           max_tokens_in: 500_000,
@@ -438,6 +499,68 @@ export const handlers = [
   http.get(at(paths.vectorGates), ({ params }) => HttpResponse.json(mock.vectorGates[Number(params.id)] ?? [])),
   http.post(at(paths.gateReply), async ({ params, request }) => {
     const body = (await request.json()) as components['schemas']['ReplyRequest']
+    const proposal = Object.values(mock.spinoffs)
+      .flat()
+      .find(p => p.gate_ref === params.id)
+    if (proposal) {
+      if (proposal.gate_state !== 'open' || `sha256:${proposal.bound_digest}` !== body.bound_digest)
+        return refused('This approval is no longer open for that proposal.')
+      const approved = body.option_id === 'approve'
+      const answered: SpinoffRecord = {
+        ...proposal,
+        gate_state: 'resolved',
+        decision: approved ? 'approve' : 'reject',
+        replied_by: 'owner',
+        resolved: '2026-12-11T10:00:00Z',
+        child_run_id: approved ? 11 : null,
+        child_status: approved ? 'running' : 'abandoned',
+      }
+      mock.spinoffs[proposal.parent_run_id] = (mock.spinoffs[proposal.parent_run_id] ?? []).map(p => (p.id === proposal.id ? answered : p))
+      const resolvedAt = answered.resolved ?? '2026-12-11T10:00:00Z'
+      const view: components['schemas']['GateView'] = {
+        id: proposal.gate_ref ?? '',
+        kind: 'spinoff_approval',
+        run_id: proposal.parent_run_id,
+        state: 'resolved',
+        question: {
+          text: `Start this work: ${proposal.title}?`,
+          context: proposal.rationale,
+          options: [
+            { id: 'approve', label: 'Start this work', implication: null },
+            { id: 'reject', label: 'Do not start', implication: null },
+          ],
+          action: null,
+        },
+        bound_digest: `sha256:${proposal.bound_digest}`,
+        principal_set: ['principal'],
+        answerable_by_note: 'May be answered by the people allowed to direct this bot.',
+        channels: [],
+        replies: [
+          {
+            id: `${proposal.gate_ref}-reply`,
+            at: resolvedAt,
+            channel: 'ui',
+            author: { type: 'user', id: 'owner' },
+            from: 'principal',
+            text: '',
+            option_id: answered.decision,
+            match: 'exact',
+            acted_on: true,
+          },
+        ],
+        resolution: {
+          reply_id: `${proposal.gate_ref}-reply`,
+          outcome: approved ? 'continue' : 'decline',
+          run_id: approved ? answered.child_run_id : null,
+        },
+        expires_at: proposal.expires ?? resolvedAt,
+        created_at: proposal.created,
+        pipeline_run_id: null, // the real API gives the parent's pipeline run, which the proposal record does not carry
+        stage: null,
+        edge_id: proposal.edge_id,
+      }
+      return HttpResponse.json(view)
+    }
     const gate = Object.values(mock.vectorGates)
       .flat()
       .find(g => g.gate_ref === params.id)

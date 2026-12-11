@@ -396,6 +396,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/spinoffs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run Spinoffs */
+        get: operations["get_run_spinoffs_api_runs__run_id__spinoffs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{run_id}/step": {
         parameters: {
             query?: never;
@@ -729,6 +746,50 @@ export interface components {
             run: components["schemas"]["RunSummary"];
         };
         /**
+         * ApprovalGate
+         * @description An edge that waits on a person (a `spinoff_approval` gate).
+         */
+        "ApprovalGate-Input": {
+            /**
+             * Bind
+             * @default report_hash
+             * @constant
+             */
+            bind: "report_hash";
+            channel?: components["schemas"]["GateChannel-Input"] | null;
+            /** Expires After S */
+            expires_after_s?: number | null;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "approval";
+            /** Principal Set */
+            principal_set?: (("principal" | "requested_by" | "issue_assignee" | "issue_reporter" | "pr_author" | "trigger_owner") | components["schemas"]["NamedRule-Input"] | components["schemas"]["TeamRule"])[] | null;
+        };
+        /**
+         * ApprovalGate
+         * @description An edge that waits on a person (a `spinoff_approval` gate).
+         */
+        "ApprovalGate-Output": {
+            /**
+             * Bind
+             * @default report_hash
+             * @constant
+             */
+            bind: "report_hash";
+            channel: components["schemas"]["strataagent__continuations__GateChannel-Output"] | null;
+            /** Expires After S */
+            expires_after_s: number | null;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "approval";
+            /** Principal Set */
+            principal_set: (("principal" | "requested_by" | "issue_assignee" | "issue_reporter" | "pr_author" | "trigger_owner") | components["schemas"]["NamedRule-Output"] | components["schemas"]["TeamRule"])[] | null;
+        };
+        /**
          * ArmAggregate
          * @description Quality/complexity summary for one backend:preset across the corpus.
          */
@@ -774,6 +835,14 @@ export interface components {
             sha256: string;
             /** Size Bytes */
             size_bytes: number;
+        };
+        /** AutoGate */
+        AutoGate: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "auto";
         };
         /**
          * BackendInfo
@@ -1054,6 +1123,94 @@ export interface components {
             text: string;
         };
         /**
+         * Continuation
+         * @description An edge from this run's outcome back into the same template (`run-spec.schema.json` `Continuation`).
+         */
+        "Continuation-Input": {
+            /** Carry */
+            carry?: ("plan" | "prior_attempt" | "resumed_answer" | "other_replies" | "approved_action" | "findings" | "spinoff_report" | "artifacts")[];
+            /** Gate */
+            gate: components["schemas"]["AutoGate"] | components["schemas"]["ApprovalGate-Input"];
+            /** Id */
+            id: string;
+            on: components["schemas"]["ContinuationOn-Input"];
+            /** Params */
+            params?: {
+                [key: string]: string | number | boolean;
+            };
+            /**
+             * Run As
+             * @default same
+             * @enum {string}
+             */
+            run_as: "same" | "service";
+            target?: components["schemas"]["ContinuationTarget"];
+        };
+        /**
+         * Continuation
+         * @description An edge from this run's outcome back into the same template (`run-spec.schema.json` `Continuation`).
+         */
+        "Continuation-Output": {
+            /** Carry */
+            carry: ("plan" | "prior_attempt" | "resumed_answer" | "other_replies" | "approved_action" | "findings" | "spinoff_report" | "artifacts")[];
+            /** Gate */
+            gate: components["schemas"]["AutoGate"] | components["schemas"]["ApprovalGate-Output"];
+            /** Id */
+            id: string;
+            on: components["schemas"]["ContinuationOn-Output"];
+            /** Params */
+            params: {
+                [key: string]: string | number | boolean;
+            };
+            /**
+             * Run As
+             * @default same
+             * @enum {string}
+             */
+            run_as: "same" | "service";
+            target: components["schemas"]["ContinuationTarget"];
+        };
+        /** ContinuationOn */
+        "ContinuationOn-Input": {
+            /** Answer */
+            answer?: ("approve" | "decline" | "other") | null;
+            /** Expr */
+            expr?: string | null;
+            /** Spinoff */
+            spinoff?: ("blocks_this" | "follows_this") | null;
+            /** Status */
+            status?: ("done" | "failed" | "blocked" | "budget_exhausted")[] | null;
+            /**
+             * Terminal
+             * @enum {string}
+             */
+            terminal: "complete" | "suspend";
+        };
+        /** ContinuationOn */
+        "ContinuationOn-Output": {
+            /** Answer */
+            answer: ("approve" | "decline" | "other") | null;
+            /** Expr */
+            expr: string | null;
+            /** Spinoff */
+            spinoff: ("blocks_this" | "follows_this") | null;
+            /** Status */
+            status: ("done" | "failed" | "blocked" | "budget_exhausted")[] | null;
+            /**
+             * Terminal
+             * @enum {string}
+             */
+            terminal: "complete" | "suspend";
+        };
+        /** ContinuationTarget */
+        ContinuationTarget: {
+            /**
+             * Template
+             * @constant
+             */
+            template: "self";
+        };
+        /**
          * EventRecord
          * @description One recorded `RunEvent`.
          */
@@ -1103,16 +1260,20 @@ export interface components {
             /** Target */
             target: string;
         };
-        /** GateChannel */
-        GateChannel: {
-            channel: components["schemas"]["ChannelRef"];
-            /** External Ref */
-            external_ref: string | null;
+        /**
+         * GateChannel
+         * @description Where a run's gate questions are also posted (agent-design `ChannelRef`). One type so far: a GitHub pull request
+         *     or issue conversation, `target` being `owner/repo#N`. The model never sees it.
+         */
+        "GateChannel-Input": {
+            /** Target */
+            target: string;
             /**
-             * Purpose
-             * @enum {string}
+             * Type
+             * @default github_pr
+             * @constant
              */
-            purpose: "conversation" | "mirror";
+            type: "github_pr";
         };
         /** GateOption */
         GateOption: {
@@ -1218,7 +1379,7 @@ export interface components {
             /** Bound Digest */
             bound_digest: string;
             /** Channels */
-            channels: components["schemas"]["GateChannel"][];
+            channels: components["schemas"]["strataagent__gate_api__GateChannel"][];
             /**
              * Created At
              * Format: date-time
@@ -1493,6 +1654,8 @@ export interface components {
             ask_user?: boolean | null;
             /** Channel */
             channel?: string | null;
+            /** Continuations */
+            continuations?: components["schemas"]["Continuation-Input"][] | null;
             /** Criteria */
             criteria?: string[] | null;
             /** Initial User Message */
@@ -1507,6 +1670,9 @@ export interface components {
             priority?: ("high" | "normal" | "low") | null;
             /** Requested By */
             requested_by?: string | null;
+            spinoffs?: components["schemas"]["SpinoffPolicy-Input"] | null;
+            /** Subject */
+            subject?: string | null;
             /** System Prompt */
             system_prompt?: string | null;
             /** Template Name */
@@ -1666,6 +1832,111 @@ export interface components {
             /** Version */
             version: string | null;
         };
+        /**
+         * SpinoffPolicy
+         * @description `completion.spinoffs`: enables `report.spun_off` on `Complete`. Each entry becomes a child pipeline run.
+         */
+        "SpinoffPolicy-Input": {
+            /**
+             * Max Depth
+             * @default 0
+             */
+            max_depth: number;
+            /**
+             * Max Per Run
+             * @default 2
+             */
+            max_per_run: number;
+            /**
+             * Max Per Subject
+             * @default 8
+             */
+            max_per_subject: number;
+            /** Relations */
+            relations: ("blocks_this" | "follows_this")[];
+        };
+        /**
+         * SpinoffPolicy
+         * @description `completion.spinoffs`: enables `report.spun_off` on `Complete`. Each entry becomes a child pipeline run.
+         */
+        "SpinoffPolicy-Output": {
+            /**
+             * Max Depth
+             * @default 0
+             */
+            max_depth: number;
+            /**
+             * Max Per Run
+             * @default 2
+             */
+            max_per_run: number;
+            /**
+             * Max Per Subject
+             * @default 8
+             */
+            max_per_subject: number;
+            /** Relations */
+            relations: ("blocks_this" | "follows_this")[];
+        };
+        /**
+         * SpinoffRecord
+         * @description One proposal and what became of it, as the run page and the gate API show it.
+         */
+        SpinoffRecord: {
+            /** Answerable By */
+            answerable_by: unknown[];
+            /** Bound Digest */
+            bound_digest: string | null;
+            /** Child Pipeline Run Id */
+            child_pipeline_run_id: number | null;
+            /** Child Run Id */
+            child_run_id: number | null;
+            /** Child Status */
+            child_status: string | null;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Decision */
+            decision: ("approve" | "reject") | null;
+            /** Edge Id */
+            edge_id: string;
+            /** Expires */
+            expires: string | null;
+            /** Gate Ref */
+            gate_ref: string | null;
+            /** Gate State */
+            gate_state: ("open" | "resolved" | "expired" | "cancelled") | null;
+            /** Id */
+            id: number;
+            /** Kinds */
+            kinds: string[];
+            /** Parent Run Id */
+            parent_run_id: number;
+            /** Paths */
+            paths: string[];
+            /** Rationale */
+            rationale: string;
+            /** Reason */
+            reason: string | null;
+            /**
+             * Relation
+             * @enum {string}
+             */
+            relation: "blocks_this" | "follows_this" | "unknown";
+            /** Replied By */
+            replied_by: string | null;
+            /** Resolved */
+            resolved: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "filed" | "declined";
+            /** Title */
+            title: string;
+        };
         /** StrataAgentSettings */
         StrataAgentSettings: {
             /** Default Model */
@@ -1781,6 +2052,8 @@ export interface components {
          * @description Request body for saving a new template version.
          */
         TemplateIn: {
+            /** Continuations */
+            continuations?: components["schemas"]["Continuation-Input"][];
             /** Criteria */
             criteria?: string[];
             /**
@@ -1804,6 +2077,7 @@ export interface components {
             name: string;
             /** Priority */
             priority?: ("high" | "normal" | "low") | null;
+            spinoffs?: components["schemas"]["SpinoffPolicy-Input"] | null;
             /**
              * System Prompt
              * @default
@@ -1838,6 +2112,8 @@ export interface components {
          */
         TemplateSpec: {
             budgets: components["schemas"]["RunBudgets"];
+            /** Continuations */
+            continuations: components["schemas"]["Continuation-Output"][];
             /** Criteria */
             criteria: string[];
             /**
@@ -1851,6 +2127,7 @@ export interface components {
              * @enum {string}
              */
             priority: "high" | "normal" | "low";
+            spinoffs: components["schemas"]["SpinoffPolicy-Output"] | null;
             /**
              * System Prompt
              * @default
@@ -1982,6 +2259,32 @@ export interface components {
             psnr: number;
             /** Ssim */
             ssim: number;
+        };
+        /**
+         * GateChannel
+         * @description Where a run's gate questions are also posted (agent-design `ChannelRef`). One type so far: a GitHub pull request
+         *     or issue conversation, `target` being `owner/repo#N`. The model never sees it.
+         */
+        "strataagent__continuations__GateChannel-Output": {
+            /** Target */
+            target: string;
+            /**
+             * Type
+             * @default github_pr
+             * @constant
+             */
+            type: "github_pr";
+        };
+        /** GateChannel */
+        strataagent__gate_api__GateChannel: {
+            channel: components["schemas"]["ChannelRef"];
+            /** External Ref */
+            external_ref: string | null;
+            /**
+             * Purpose
+             * @enum {string}
+             */
+            purpose: "conversation" | "mirror";
         };
     };
     responses: never;
@@ -2761,6 +3064,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClarifyRecord"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_spinoffs_api_runs__run_id__spinoffs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpinoffRecord"][];
                 };
             };
             /** @description Validation Error */

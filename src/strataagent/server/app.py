@@ -16,9 +16,10 @@ error answers ({detail, payload}), and the web app's pages. Keel Core routes:
     GET    /api/runs/{id}/events          ordered RunEvent ledger for a run
     GET    /api/runs/{id}/trace           traces.jsonl export
     GET    /api/runs/{id}/questions       the run's clarify gates (what `AskUser` asked), newest first
+    GET    /api/runs/{id}/spinoffs        the work the run proposed, and what became of each (answer an approval at /api/gates)
     POST   /api/questions/{id}/replies    answer one (bound to its `bound_digest`); the run resumes
-    GET    /api/gates                     everything waiting on a person, both kinds (`state`, `answerable_by=me`, `cursor`)
-    GET    /api/gates/{id}                one gate (`gate_c...` a question, `gate_e...` a vectorisation approval)
+    GET    /api/gates                     everything waiting on a person, all three kinds (`state`, `answerable_by=me`, `cursor`)
+    GET    /api/gates/{id}                one gate (`gate_c...` a question, `gate_e...` a vectorisation approval, `gate_s...` a spin-off approval)
     POST   /api/gates/{id}/replies        answer one (an approval names the digest it approves)
     POST   /api/gates/{id}:cancel         close one; the run it parked ends failed
     GET    /api/runs/{id}/transcript      every turn in one text: requests, answers, tokens, cache, tool calls and results
@@ -38,7 +39,20 @@ from strata_python import web
 from strata_python.contracts import Page
 from strata_python.db.web import DbSession, add_database
 
-from strataagent import __version__, artifacts, clarify, db, engine, gate_api, gates, settings, store, system, worker
+from strataagent import (
+    __version__,
+    artifacts,
+    clarify,
+    db,
+    engine,
+    gate_api,
+    gates,
+    settings,
+    spinoffs,
+    store,
+    system,
+    worker,
+)
 from strataagent.review import bench_results
 from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
@@ -124,6 +138,10 @@ def create_app() -> FastAPI:
     @app.get("/api/runs/{run_id}/questions")
     def get_run_questions(run_id: int, s: DbSession) -> list[clarify.ClarifyRecord]:
         return clarify.list_for_run(s, run_id)
+
+    @app.get("/api/runs/{run_id}/spinoffs")
+    def get_run_spinoffs(run_id: int, s: DbSession) -> list[spinoffs.SpinoffRecord]:
+        return spinoffs.list_for_run(s, run_id)
 
     @app.post("/api/questions/{gate_id}/replies")
     def post_question_reply(gate_id: int, s: DbSession, body: clarify.ClarifyReply) -> clarify.ClarifyRecord:

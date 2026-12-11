@@ -8,12 +8,14 @@ import hashlib
 import json
 from typing import Any, Literal, cast
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel, Page
 
-from strataagent import engine, llm, settings
+from strataagent import engine, llm, settings, spinoffs
+from strataagent.continuations import Continuation, SpinoffPolicy
+from strataagent.continuations import check as check_continuations
 from strataagent.models import (
     AgentRun,
     AgentTemplate,
@@ -21,8 +23,10 @@ from strataagent.models import (
     ClarifyGate,
     ClarifyReply,
     LearningCandidate,
+    PipelineRun,
     ProblemReport,
     RunEvent,
+    Spinoff,
 )
 from strataagent.principals import PrincipalRule
 
@@ -46,6 +50,14 @@ class TemplateSpec(ApiModel):
     priority: llm.Priority = "normal"
     budgets: engine.RunBudgets = Field(default_factory=engine.RunBudgets)
     criteria: list[str] = Field(default_factory=_empty_strs)
+    # What the template may hand on (`continuations.py`): `Complete` gains `spun_off`, and each relation has an edge.
+    spinoffs: SpinoffPolicy | None = None
+    continuations: list[Continuation] = Field(default_factory=list[Continuation])
+
+    @model_validator(mode="after")
+    def _declared_edges_are_honourable(self) -> "TemplateSpec":
+        check_continuations(self.spinoffs, self.continuations)
+        return self
 
 
 class TemplateRecord(ApiModel):
@@ -71,6 +83,8 @@ class TemplateIn(ApiModel):
     max_turns: int = 20
     max_cost_usd: float = 5.0
     criteria: list[str] = Field(default_factory=_empty_strs)
+    spinoffs: SpinoffPolicy | None = None
+    continuations: list[Continuation] = Field(default_factory=list[Continuation])
 
 
 class RunCreateIn(ApiModel):
@@ -85,6 +99,10 @@ class RunCreateIn(ApiModel):
     max_turns: int | None = None
     max_cost_usd: float | None = None
     criteria: list[str] | None = None
+    # What this run may hand on, when it differs from its template's (`continuations.py`); the subject the caps count over.
+    spinoffs: SpinoffPolicy | None = None
+    continuations: list[Continuation] | None = None
+    subject: str | None = Field(default=None, max_length=200)
     # Let the run ask a person a question with `AskUser` and wait for the answer.
     ask_user: bool | None = None
     # Also post the run's gate questions on a GitHub PR or issue (`owner/repo#N`) and take replies from there.
@@ -134,6 +152,8 @@ def create_template(s: Session, body: TemplateIn) -> TemplateRecord:
         priority=body.priority or settings.default_priority(),
         budgets=engine.RunBudgets(max_turns=body.max_turns, max_cost_usd=body.max_cost_usd),
         criteria=[c.strip() for c in body.criteria if c.strip()],
+        spinoffs=body.spinoffs,
+        continuations=body.continuations,
     )
     canonical = json.dumps(spec.model_dump(mode="json"), sort_keys=True)
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -310,11 +330,21 @@ def create_run_from_input(s: Session, body: RunCreateIn) -> engine.RunSummary:
         criteria=body.criteria if body.criteria is not None else (tpl_spec.criteria if tpl_spec else []),
         ask_user=bool(body.ask_user),
         channel=engine.GateChannel(target=body.channel) if body.channel else None,
+        spinoffs=body.spinoffs if body.spinoffs is not None else (tpl_spec.spinoffs if tpl_spec else None),
+        continuations=body.continuations
+        if body.continuations is not None
+        else (tpl_spec.continuations if tpl_spec else []),
+        subject=body.subject,
     )
     if body.answerable_by:
         spec.answerable_by = body.answerable_by
     if body.requested_by:
         spec.requested_by = body.requested_by
+    if spec.spinoffs is not None:
+        # A run that may spin off work belongs to a pipeline run, so there is a stage to wait on a `blocks_this` child.
+        pipeline_run = spinoffs.start_template_run(s, spec)
+        s.commit()
+        return engine.summarize_run(s.get_one(AgentRun, json.loads(pipeline_run.state_json)["active_run_id"]))
     run = engine.create_run(s, spec)
     return engine.summarize_run(run)
 
@@ -335,6 +365,22 @@ def delete_run(s: Session, run_id: int) -> engine.RunSummary:
         delete(ClarifyReply).where(ClarifyReply.gate_id.in_(select(ClarifyGate.id).where(ClarifyGate.run_id == run_id)))
     )
     s.execute(delete(ClarifyGate).where(ClarifyGate.run_id == run_id))
+    spinoffs.close_open_gates(s, run_id)
+    s.flush()
+    s.execute(delete(Spinoff).where(Spinoff.parent_run_id == run_id))
+    pipeline_run = s.get(PipelineRun, row.pipeline_run_id) if row.pipeline_run_id is not None else None
+    if (
+        pipeline_run is not None
+        and spinoffs.is_template(pipeline_run)
+        and pipeline_run.status in spinoffs.OPEN_STATUSES
+    ):
+        # Its stage points at the run being deleted (and at the spin-offs just removed), so the worker could never resume
+        # it: end it here rather than leave it open.
+        pipeline_run.status = "abandoned"
+        pipeline_run.abandon_reason = "run_deleted"
+        pipeline_run.state_json = json.dumps(
+            {**json.loads(pipeline_run.state_json), "waiting_on": None, "active_run_id": None}
+        )
     s.delete(row)
     s.commit()
     return summary
