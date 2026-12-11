@@ -147,6 +147,7 @@ def test_recent_summarises_rows(
 
 
 def test_a_large_pr_is_skipped_and_a_small_one_is_not(remote: Remote) -> None:
+    assert dispatcher.skip_reason(pr(remote, additions=1200, deletions=400), large=True) is None
     assert dispatcher.skip_reason(pr(remote, additions=1000, deletions=400)) is None
     big = dispatcher.skip_reason(pr(remote, additions=1200, deletions=400))
     assert big is not None
@@ -236,7 +237,11 @@ def test_size_limits_apply_to_the_diff_of_the_chosen_head_not_the_listed_totals(
     monkeypatch.setattr(pipeline, "MAX_REVIEW_LINES", 5)
     script_pr(http_server, remote, 7)
     row = dispatcher.review_pr(
-        db_session, runtime(http_server, remote, tmp_path), REPO, 7, llm_client=FakeLlm(read_then_complete([]))
+        db_session,
+        runtime(http_server, remote, tmp_path, large_prs=False),
+        REPO,
+        7,
+        llm_client=FakeLlm(read_then_complete([])),
     )
     assert row is not None
     assert row.status == "skipped"
@@ -541,7 +546,7 @@ def test_every_skip_reason_says_why_on_the_pr(
     big = pr_json(remote, 7, additions=5000, deletions=10, changed_files=3)
     http_server.route("GET", f"/repos/{REPO}/pulls/7", big)
     script_pr(http_server, remote, 7)
-    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True, large_prs=False)
     row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm())
     assert row is not None
     assert row.detail.startswith("too large to review")

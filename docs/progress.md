@@ -1,5 +1,9 @@
 # Progress log
 
+## 2026-12-11: Large pull requests are reviewed, split between reviewers
+
+Asked for (owner, 2026-12-11): put the best approach for large pull requests live, as they were being skipped and so got no review. Pull requests over 1,500 changed lines or 40 files are now split into groups of about 60,000 characters of diff (position order, at most 8), a reviewer reads each group in pages, the findings are pooled and up to `review_large_max_comments` (40) are posted. `review_large` turns it off. The measurements and the reasons for the position split and the limit are in `docs/review-prompt-changes.md`, "Large pull requests"; how it works is in `docs/review.md`. Decisions made without being asked, to be changed if wrong: a limit of 40 comments rather than none (an unlimited review of a pull request with 60 findings is a wall of comments; the benchmark's `extended` profile has none), the extra passes do not apply to a large pull request (not measured there), a follow-up over the limits is a whole review (its earlier threads are not reconciled). Not done: the roles (a whole-pull-request reviewer, the lens grid) and the split below the gate, still being measured.
+
 ## 2026-12-11: Comment limit 15, and a normal and an extended profile
 
 Decision (owner, 2026-12-11): normal is one pass and at most 15 comments; extended is two pooled passes and no limit, used for the benchmark only for now. The measurements behind the limit are in `docs/review-prompt-changes.md`, "Comment limit". Not measured yet for small pull requests: the recall of two passes with the limit removed (replays are being judged).

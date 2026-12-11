@@ -28,6 +28,8 @@ export const defaultSettings: Settings = {
   review_since: '',
   review_passes: '1',
   review_max_comments: '15',
+  review_large: 'true',
+  review_large_max_comments: '40',
   review_workers: '12',
 }
 

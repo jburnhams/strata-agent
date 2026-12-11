@@ -27,7 +27,7 @@ from strataagent.review import dispatcher, post
 from strataagent.review.config import ReviewConfig
 from strataagent.review.findings import Finding, parse_findings
 from strataagent.review.github import ReviewGitHub
-from strataagent.review.pipeline import ReviewRuntime
+from strataagent.review.pipeline import DEFAULT_LARGE_MAX_COMMENTS, ReviewRuntime
 from strataagent.review.runtime import workroot
 
 
@@ -107,10 +107,21 @@ def model_usage(s: Session, pipeline_run_id: int) -> dict[str, Any]:
 
 
 def bench_extras(run: PipelineRun) -> dict[str, Any]:
-    """What a multi-pass review recorded beyond the contract (readers ignore it): every candidate with its pass, and what pooling did, so a
-    result can be re-pooled or cut to the first k passes without a new review."""
+    """What a multi-pass or split review recorded beyond the contract (readers ignore it): every candidate with its pass (or group reviewer),
+    what pooling did, and the split of a large pull request, so a result can be re-pooled or cut without a new review."""
     state = cast(dict[str, Any], json.loads(run.state_json or "{}").get("data", {}))
-    return {k: state[k] for k in ("candidates", "pool") if k in state}
+    out: dict[str, Any] = {k: state[k] for k in ("candidates", "pool") if k in state}
+    lg = state.get("large")
+    if isinstance(lg, dict):  # a large pull request: how it was split
+        plan = cast(dict[str, Any], cast(dict[str, Any], lg).get("plan") or {})
+        out["large"] = {
+            "total_chars": plan.get("total_chars"),
+            "groups": [
+                {"index": g["index"], "files": len(g["paths"]), "chars": g["chars"], "pages": g["pages"]}
+                for g in cast(list[dict[str, Any]], plan.get("groups") or [])
+            ],
+        }
+    return out
 
 
 INFRA_RETRY_WAIT_S = 60.0
@@ -126,6 +137,8 @@ def run_bench_task(
     enforce_size: bool = True,
     passes: int = 1,
     max_comments: int | None = post.DEFAULT_MAX_COMMENTS,
+    large_prs: bool = True,
+    large_max_comments: int | None = DEFAULT_LARGE_MAX_COMMENTS,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
@@ -141,6 +154,8 @@ def run_bench_task(
         enforce_size=enforce_size,
         passes=passes,
         max_comments=max_comments,
+        large_prs=large_prs,
+        large_max_comments=large_max_comments,
     )
     # The checkout is fetched by SHA from a local path: git refuses a SHA that is not an advertised ref unless told otherwise.
     os.environ.setdefault("GIT_CONFIG_COUNT", "1")
@@ -186,5 +201,7 @@ def run_bench_task(
         "usage": usage,
         "passes": passes,
         "max_comments": max_comments,
+        "large_prs": large_prs,
+        "large_max_comments": large_max_comments,
         **extras,
     }

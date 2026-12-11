@@ -183,6 +183,10 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
             max_comments=chosen.max_comments
             if a.max_comments is None
             else (None if a.max_comments == 0 else a.max_comments),
+            large_prs=not a.no_large,
+            large_max_comments=chosen.large_max_comments
+            if a.large_max_comments is None
+            else (None if a.large_max_comments == 0 else a.large_max_comments),
         )
     Path(env["RB_OUT"]).write_text(json.dumps(out, indent=1))
     print(f"  {len(out['findings'])} finding(s) -> {env['RB_OUT']}")
@@ -626,7 +630,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--profile",
         choices=["normal", "extended"],
         default="normal",
-        help="normal: one pass, 15 comments at most; extended: two pooled passes, no limit (review/profiles.py)",
+        help="normal: one pass, 15 comments at most (40 on a large PR); extended: two pooled passes, no limit (review/profiles.py)",
     )
     rb.add_argument("--passes", type=int, choices=[1, 2, 3], help="override the profile's passes")
     rb.add_argument(
@@ -635,6 +639,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         choices=range(0, 101),
         metavar="0-100",
         help="override the profile's comment limit (0: no limit)",
+    )
+    rb.add_argument(
+        "--large-max-comments",
+        type=int,
+        choices=range(0, 101),
+        metavar="0-100",
+        help="override the profile's comment limit for a large pull request (0: no limit)",
+    )
+    rb.add_argument(
+        "--no-large",
+        action="store_true",
+        help="review a pull request over the size limits as one piece (with --no-size-limit) instead of splitting it between reviewers",
     )
     rb.add_argument(
         "--no-size-limit",

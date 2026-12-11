@@ -1959,6 +1959,10 @@ export interface components {
              * @enum {string}
              */
             review_diff_format: "unified" | "numbered";
+            /** Review Large */
+            review_large: string;
+            /** Review Large Max Comments */
+            review_large_max_comments: string;
             /** Review Llm Timeout */
             review_llm_timeout: string;
             /** Review Max Comments */
