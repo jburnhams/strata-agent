@@ -13,7 +13,7 @@ import datetime
 import json
 import re
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -236,7 +236,10 @@ def judge(
     judged = failed = 0
     now = datetime.datetime.now(datetime.UTC)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        for _id, got, used in pool.map(ask, jobs):
+        for fut in as_completed(
+            [pool.submit(ask, j) for j in jobs]
+        ):  # as each finishes, not in input order behind a slow one
+            _id, got, used = fut.result()
             if got is None:
                 continue
             it = by_id[_id]
