@@ -103,6 +103,7 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "review_large_max_comments": "none",
         "review_workers": "12",
         "review_diff_format": "numbered",
+        "review_details_url": "",
         "review_since": "",
     }
     assert client.put("/api/settings", json={"default_priority": "urgent"}).status_code == 400
@@ -124,6 +125,7 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "review_large_max_comments": "none",
         "review_workers": "12",
         "review_diff_format": "numbered",
+        "review_details_url": "",
         "review_since": "",
     }
 

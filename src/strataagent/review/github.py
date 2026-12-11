@@ -123,24 +123,43 @@ class ReviewGitHub(GitHub):
                 ).raise_for_status()
 
     def create_check_run(
-        self, repo: str, head_sha: str, name: str, *, status: str, output: dict[str, Any], conclusion: str = ""
+        self,
+        repo: str,
+        head_sha: str,
+        name: str,
+        *,
+        status: str,
+        output: dict[str, Any],
+        conclusion: str = "",
+        details_url: str = "",
     ) -> int:
         """A check run on the commit (`POST /repos/{repo}/check-runs`; needs a GitHub App with Checks: write). A completed one carries its
         conclusion; an in-progress one is updated with `update_check_run`."""
         body: dict[str, Any] = {"name": name, "head_sha": head_sha, "status": status, "output": output}
         if status == "completed":
             body["conclusion"] = conclusion
+        if details_url:
+            body["details_url"] = details_url
         reply = self.http.post(
             f"{self.api_url}/repos/{repo}/check-runs", json_body=body, headers=self._headers()
         ).raise_for_status()
         return int(cast(dict[str, Any], reply.json())["id"])
 
     def update_check_run(
-        self, repo: str, run_id: int, *, status: str, output: dict[str, Any], conclusion: str = ""
+        self,
+        repo: str,
+        run_id: int,
+        *,
+        status: str,
+        output: dict[str, Any],
+        conclusion: str = "",
+        details_url: str = "",
     ) -> None:
         body: dict[str, Any] = {"status": status, "output": output}
         if status == "completed":
             body["conclusion"] = conclusion
+        if details_url:
+            body["details_url"] = details_url
         self.http.request(
             "PATCH", f"{self.api_url}/repos/{repo}/check-runs/{run_id}", json_body=body, headers=self._headers()
         ).raise_for_status()
