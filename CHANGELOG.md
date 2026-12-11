@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-11
 
+**Review data: replay our reviewer on stored pull requests and score it against the gold findings (`review-data replay`, `replay-score`)**
+Jonathan: start the rest of the work while the small model group is free. The paired outcomes the selector experiment needs (agent-design Suite 3, step 1) come from reviewing the same pull request under each configuration: `replay` checks each stored pull request out at its head, runs the production pipeline the way ReviewBench does (nothing posted, no earlier comments, a scratch database, never the live one) under each named arm (the `normal` and `extended` profiles, on `small`), and writes one result file per arm, pull request and repeat, so a run can stop and resume. `replay-score` compares what was posted with the pull request's gold findings with the Suite 3 match rule (one model call per pull request) and reports recall (all and high/medium), the share of posted findings that match a gold one (a lower bound on precision, since gold is only what others raised), posted findings on clean pull requests, cost and turns.
+- `src/strataagent/reviewdata/replay.py` (**new**), `cli.py` (`replay`, `replay-one`, `replay-score`), `golden.py` (naive/aware times).
+- `tests/unit/test_review_replay.py` (**new**), `test_review_data_cli.py`; `docs/review-data.md`.
+
 **Review data: golden labels from the judged third-party reviews (`review-data golden`)**
 Jonathan: use the reviews from many providers as evals. Each pull request is labelled from what its reviewers said and what became of it, in three sets for the selector experiment (Suite 3): `findings` (a third-party finding the judge did not reject and the thread shows was dealt with, or the judge called valid), `clean` (read by reviewers that raised nothing real) and `needed_a_fix` (a later fix changed the same lines of hand-written code within 14 days, or a revert names it). Each signal stays in the output beside the combined grade, and the rule is versioned (`g1`). Our own reviewer's findings are labelled but never gold. On the live store: 1,074 `findings`, 903 `needed_a_fix`, 51 `clean`; 2,467 confirmed and 436 plausible gold findings.
 - `src/strataagent/reviewdata/golden.py` (**new**), `features.py` (`is_code`), `cli.py` (`review-data golden`).

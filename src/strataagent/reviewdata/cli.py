@@ -2,7 +2,12 @@
 
 import argparse
 import json
+import os
+import subprocess
 import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import case, func, select
@@ -10,7 +15,7 @@ from sqlalchemy import case, func, select
 from strataagent import db, llm, settings
 from strataagent.models import RdItem, RdPr, RdReviewRun
 from strataagent.review.github import ReviewGitHub
-from strataagent.reviewdata import collect, enrich, golden, triage
+from strataagent.reviewdata import collect, enrich, golden, replay, triage
 from strataagent.reviewdata.features import as_dict
 
 # Left out of the default repository list: a repository whose pull requests are not ours to learn from.
@@ -230,6 +235,148 @@ def cmd_golden(a: argparse.Namespace) -> int:
     return 0
 
 
+REPLAY_DIR = "~/work/review-replays"
+
+
+def _replay_dirs(a: argparse.Namespace) -> tuple[Path, Path]:
+    out = Path(os.path.expanduser(a.out_dir))
+    return out, Path(os.path.expanduser(a.repos_dir)) if a.repos_dir else out / "repos"
+
+
+def cmd_replay(a: argparse.Namespace) -> int:
+    """Review stored pull requests under each named arm, one subprocess per review (its own scratch database, nothing
+    posted), writing one result file each; a result that exists is not redone. `replay-score` then scores them."""
+    out, repos = _replay_dirs(a)
+    table = replay.arms(a.model or settings.review_data_model())
+    unknown = [n for n in a.arm if n not in table]
+    if unknown:
+        sys.exit(f"unknown arm {unknown}: use one of {', '.join(table)}")
+    if os.environ.get("GITHUB_TOKEN") is None and os.environ.get("GH_TOKEN") is None:
+        sys.exit("Replaying needs a GitHub token: set GITHUB_TOKEN (or GH_TOKEN).")
+    with db.session() as s:
+        labels = golden.build(s, repo=None)
+        chosen = replay.targets(
+            labels,
+            sets=tuple(a.set or ["findings", "clean"]),
+            repos=set(a.repo) if a.repo else None,
+            limit=a.limit,
+            seed=a.seed,
+        )
+        ids = {f.item_id for lab in chosen for f in lab.findings if not f.own}
+        texts = {r[0]: r[1] for r in s.execute(select(RdItem.id, RdItem.body).where(RdItem.id.in_(ids)))} if ids else {}
+    out.mkdir(parents=True, exist_ok=True)
+    known = replay.load_targets(out)
+    for lab in chosen:
+        known[(lab.repo, lab.number)] = replay.target_row(lab, texts)
+    (out / "targets.jsonl").write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in known.values()))
+    jobs = [
+        (n, lab.repo, lab.number, r)
+        for r in range(a.repeats)
+        for lab in chosen
+        for n in a.arm
+        if not replay.result_path(out, n, lab.repo, lab.number, r).exists()
+    ]
+    print(
+        f"{len(chosen)} pull requests, {len(jobs)} replays to run ({len(a.arm) * len(chosen) * a.repeats - len(jobs)} already done)"
+    )
+    if a.dry_run:
+        return 0
+
+    def one(job: tuple[str, str, int, int]) -> tuple[tuple[str, str, int, int], int]:
+        arm, repo, number, repeat = job
+        with tempfile.TemporaryDirectory(prefix="replay-home-") as home:
+            env = {
+                **os.environ,
+                "STRATA_AGENT_HOME": home,
+                "STRATA_AGENT_DATA": home,
+                "STRATA_MODELS_URL": settings.models_url(),
+            }
+            env.pop("STRATA_DB_LIVE", None)  # a replay never touches the live database
+            env.pop("STRATA_DB_DATABASE", None)
+            cmd = [
+                sys.executable,
+                "-c",
+                "import sys; from strataagent.cli import main; sys.exit(main(sys.argv[1:]))",
+                "review-data",
+                "replay-one",
+                "--arm",
+                arm,
+                "--repo",
+                repo,
+                "--number",
+                str(number),
+                "--repeat",
+                str(repeat),
+                "--out-dir",
+                str(out),
+                "--repos-dir",
+                str(repos),
+                "--model",
+                a.model or settings.review_data_model(),
+            ]
+            done = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)  # noqa: S603
+            if done.returncode:
+                print(f"  {repo}#{number} [{arm}] failed: {done.stderr.strip()[-200:]}", file=sys.stderr)
+            return job, done.returncode
+
+    finished = 0
+    with ThreadPoolExecutor(max_workers=max(1, a.workers)) as pool:
+        for _job, rc in pool.map(one, jobs):
+            finished += 1
+            if finished % 10 == 0 or rc:
+                print(f"  {finished}/{len(jobs)} replays done", flush=True)
+    return 0
+
+
+def cmd_replay_one(a: argparse.Namespace) -> int:
+    """One replay, in its own process and scratch database (called by `replay`)."""
+    if os.environ.get("STRATA_DB_LIVE"):
+        sys.exit("replay-one refuses to run against the live database")
+    out, repos = _replay_dirs(a)
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+    gh = ReviewGitHub(token, user_agent="strata-agent-review-replay")
+    client = llm.StrataModelsClient(settings.models_url(), timeout=settings.review_llm_timeout())
+    arm = replay.arms(a.model)[a.arm]
+    with db.session() as s:
+        row = replay.run_one(
+            arm=arm,
+            repo=a.repo,
+            number=a.number,
+            repeat=a.repeat,
+            out_dir=out,
+            repos_dir=repos,
+            gh=gh,
+            client=client,
+            session=s,
+            token=token,
+        )
+    print(f"{a.repo}#{a.number} [{a.arm}] {row['status']}: {len(row['findings'])} finding(s) {row['detail']}")
+    return 0
+
+
+def cmd_replay_score(a: argparse.Namespace) -> int:
+    """Score the result files in the folder against their gold findings (one model call each) and print the report."""
+    out, _ = _replay_dirs(a)
+    client = llm.StrataModelsClient(settings.models_url(), timeout=300)
+    scores = replay.score_dir(client, a.model or settings.review_data_model(), out, arm=a.arm, redo=a.redo)
+    rep = replay.report(scores)
+    if a.json:
+        print(json.dumps(rep, indent=1))
+        return 0
+    for arm, r in rep.items():
+        print(f"{arm}: {r['scored']}/{r['runs']} scored ({r['failed']} failed, {r['skipped']} skipped)")
+        print(
+            f"  recall of gold findings {r['recall']} (high/medium {r['recall_high']}) over {r['findings_prs']} pull requests"
+        )
+        print(
+            f"  share of posted findings that match a gold one {r['match_share_of_posted']} (a lower bound on precision)"
+        )
+        print(
+            f"  posted per clean pull request {r['clean_posted_per_pr']} over {r['clean_prs']}; cost/PR {r['cost_usd_per_pr']}, turns/PR {r['turns_per_pr']}"
+        )
+    return 0
+
+
 def add_parser(sub: Any) -> None:
     """Add the `review-data` command to the top-level parser's subcommands (`sub`, from `add_subparsers`)."""
     rd = sub.add_parser(
@@ -277,6 +424,45 @@ def add_parser(sub: Any) -> None:
     g.add_argument("--top", type=int, default=25)
     g.add_argument("--json", action="store_true")
     g.set_defaults(fn=cmd_golden)
+
+    def replay_dirs(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument("--out-dir", default=REPLAY_DIR, help="where results, targets and scores live")
+        sp.add_argument("--repos-dir", help="the shared clones (default: <out-dir>/repos)")
+        sp.add_argument(
+            "--model", help="the model for the reviewer and the matcher (default: review_data_model, `small`)"
+        )
+
+    rp = rsub.add_parser(
+        "replay", help="review stored pull requests under each arm, nothing posted, one result file each"
+    )
+    replay_dirs(rp)
+    rp.add_argument("--arm", action="append", required=True, help="an arm (a review profile name); repeatable")
+    rp.add_argument(
+        "--set",
+        action="append",
+        default=None,
+        help="findings, clean or needed_a_fix (repeatable; default findings and clean)",
+    )
+    rp.add_argument("--repo", action="append", help="only this repository (repeatable)")
+    rp.add_argument("--limit", type=int, default=0, help="the first N pull requests in the seeded order (0: all)")
+    rp.add_argument("--seed", type=int, default=7)
+    rp.add_argument("--repeats", type=int, default=1)
+    rp.add_argument("--workers", type=int, default=6)
+    rp.add_argument("--dry-run", action="store_true")
+    rp.set_defaults(fn=cmd_replay)
+    r1 = rsub.add_parser("replay-one", help="one replay in a scratch database (used by `replay`)")
+    replay_dirs(r1)
+    r1.add_argument("--arm", required=True)
+    r1.add_argument("--repo", required=True)
+    r1.add_argument("--number", type=int, required=True)
+    r1.add_argument("--repeat", type=int, default=0)
+    r1.set_defaults(fn=cmd_replay_one)
+    rs = rsub.add_parser("replay-score", help="score replay results against the gold findings and print the report")
+    replay_dirs(rs)
+    rs.add_argument("--arm")
+    rs.add_argument("--redo", action="store_true", help="score again what already has a score")
+    rs.add_argument("--json", action="store_true")
+    rs.set_defaults(fn=cmd_replay_score)
     st = rsub.add_parser("stats", help="what the store holds")
     st.add_argument("--top", type=int, default=25)
     st.add_argument("--json", action="store_true")

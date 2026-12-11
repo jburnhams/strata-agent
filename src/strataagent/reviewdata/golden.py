@@ -114,6 +114,11 @@ def grade(it: RdItem) -> str:
     return "plausible" if it.valid == "yes" else "rejected"
 
 
+def _utc(t: datetime.datetime) -> datetime.datetime:
+    """A time as UTC-aware: SQLite hands back naive times, Postgres aware ones."""
+    return t if t.tzinfo else t.replace(tzinfo=datetime.UTC)
+
+
 Ranges = dict[str, tuple[list[tuple[int, int]], list[tuple[int, int]]]]  # path -> (old-side ranges, new-side ranges)
 
 
@@ -144,7 +149,9 @@ def _later_fix(prs: list[RdPr], files: dict[int, Ranges]) -> dict[int, dict[str,
     weak: dict[int, dict[str, Any]] = {}
     window = datetime.timedelta(days=FIX_WINDOW_DAYS)
     for repo_prs in by_repo.values():
-        repo_prs.sort(key=lambda p: p.merged_at or datetime.datetime.min.replace(tzinfo=datetime.UTC))
+        repo_prs.sort(
+            key=lambda p: _utc(p.merged_at) if p.merged_at else datetime.datetime.min.replace(tzinfo=datetime.UTC)
+        )
         number_of = {p.number: p for p in repo_prs}
         for i, later in enumerate(repo_prs):
             if later.merged_at is None:
@@ -164,7 +171,7 @@ def _later_fix(prs: list[RdPr], files: dict[int, Ranges]) -> dict[int, dict[str,
             for earlier in repo_prs[:i]:
                 if earlier.id in out or earlier.id == later.id or earlier.merged_at is None:
                     continue
-                if later.merged_at - earlier.merged_at > window:
+                if _utc(later.merged_at) - _utc(earlier.merged_at) > window:
                     continue
                 ef = files.get(earlier.id, {})
                 shared = sorted(set(lf) & set(ef))
