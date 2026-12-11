@@ -13,7 +13,7 @@ import datetime
 import json
 import re
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -212,6 +212,7 @@ def judge(
     items = list(s.scalars(q))
     prs = {p.id: p for p in s.scalars(select(RdPr).where(RdPr.id.in_({i.pr_id for i in items})))}
     jobs = [(it.id, item_prompt(it, prs[it.pr_id])) for it in items]
+    s.commit()  # the reads are done: no transaction stays open while the calls run (the server ends an idle one)
 
     def ask(job: tuple[int, str]) -> tuple[int, Verdict | str | None, str]:
         _id, prompt = job
@@ -235,7 +236,10 @@ def judge(
     judged = failed = 0
     now = datetime.datetime.now(datetime.UTC)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        for _id, got, used in pool.map(ask, jobs):
+        for fut in as_completed(
+            [pool.submit(ask, j) for j in jobs]
+        ):  # as each finishes, not in input order behind a slow one
+            _id, got, used = fut.result()
             if got is None:
                 continue
             it = by_id[_id]
@@ -248,9 +252,8 @@ def judge(
             else:
                 it.cls, it.cls_by, it.judge_json = "error", used, json.dumps({"error": got})
                 failed += 1
-            if (judged + failed) % 50 == 0:
-                s.commit()
-                if progress:
-                    progress(judged, failed)
+            s.commit()  # a call takes a minute: a transaction left open between results is killed as idle
+            if progress and (judged + failed) % 50 == 0:
+                progress(judged, failed)
     s.commit()
     return judged, failed

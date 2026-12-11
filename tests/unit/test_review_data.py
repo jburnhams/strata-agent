@@ -1,11 +1,12 @@
 """The review data store: features, collection from a GitHub GraphQL answer, rules and the model's judging, and the
 live review log. GitHub and the model are the externals, so they are answered by small fakes here; the database is real."""
 
+import datetime
 import json
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from strataagent import llm
@@ -362,6 +363,38 @@ class FakeModel:
 
     def poll_async(self, job_id: int) -> llm.LlmResponse | None:
         raise NotImplementedError
+
+
+def test_judge_commits_before_the_model_calls_and_after_each_result(db_session: Session) -> None:
+    """The server ends an idle transaction and a model call takes a minute: the reads are committed before the first call
+    and every result is committed as it arrives, so none stays open while a call runs."""
+    collect.collect_repo(db_session, FakeGraphQL([node(1)]), "ada/app")
+    pr = db_session.scalars(select(RdPr)).one()
+    db_session.add(
+        RdItem(
+            pr_id=pr.id,
+            kind="comment",
+            github_id=77,
+            reviewer="bob",
+            reviewer_is_bot=False,
+            created=datetime.datetime.now(datetime.UTC),
+            body="a second unsettled item",
+        )
+    )
+    db_session.commit()
+    log: list[str] = []
+
+    class Watching(FakeModel):
+        def complete(self, req: Any) -> Any:
+            log.append("call")
+            return super().complete(req)
+
+    triage.apply_rules(db_session)
+    event.listen(db_session, "after_commit", lambda _s: log.append("commit"))
+    judged, failed = triage.judge(db_session, Watching(), model="m", workers=1)
+    assert log[0] == "commit"
+    assert log.count("call") >= 2
+    assert log.count("commit") >= judged + failed + 1
 
 
 def test_judge_records_verdicts_errors_and_leaves_infrastructure_failures(db_session: Session) -> None:
