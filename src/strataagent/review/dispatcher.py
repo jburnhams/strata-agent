@@ -235,6 +235,23 @@ def review_pr(
         replace_row = (
             existing.id
         )  # `review run`, a mention and the poll all take a head again once its draft is marked ready
+    if existing is not None and replace_row == existing.id and not force and resumable(s, existing):
+        # The attempt was cut off with its pipeline run unfinished (a restart, a crash): the agent run is kept in the ledger, so
+        # carry on from where it stopped instead of reviewing the head again from the start. Claimed like a takeover is: if
+        # another poll got there first the row has moved on and is theirs.
+        taken = s.scalars(
+            update(PrReview)
+            .where(PrReview.id == existing.id, PrReview.status == "running", PrReview.updated == existing.updated)
+            .values(updated=_now())
+            .returning(PrReview.id)
+        ).first()
+        s.commit()
+        if taken is None:
+            return find(s, repo, number, head)
+        s.refresh(existing)
+        return _run_review(
+            s, rt, existing, llm_client=llm_client, pinned=pinned, allow_closed=allow_closed, resume=True
+        )
     if existing is not None and replace_row is not None:
         # A poll chose to take over this one attempt (an interrupted pass, or a retry after an infrastructure failure). If another poll got
         # there first the head now holds a different, fresher row, which must not be replaced on the strength of a stale choice.
@@ -284,6 +301,42 @@ def review_pr(
     row = _claim(s, pr, "running", "", at_sha)
     if row is None:
         return find(s, repo, number, head)
+    return _run_review(s, rt, row, llm_client=llm_client, pinned=pinned, allow_closed=allow_closed)
+
+
+def resumable(s: Session, row: PrReview) -> bool:
+    """An attempt that stopped before its pipeline run finished: the row is still `running` and the run it started is open."""
+    if row.status != "running" or row.pipeline_run_id is None:
+        return False
+    run = s.get(PipelineRun, row.pipeline_run_id)
+    return run is not None and run.status in ("running", "waiting")
+
+
+def release_leases(s: Session, row: PrReview) -> None:
+    """Let a resumed review take over its agent run at once. An agent run that was waiting on a model when its process died holds a
+    lease that lapses only after an hour; a caller that knows no other driver exists (a replay's own scratch database) clears it."""
+    if row.pipeline_run_id is None:
+        return
+    s.execute(
+        update(AgentRun)
+        .where(AgentRun.pipeline_run_id == row.pipeline_run_id, AgentRun.status == "running")
+        .values(lease_token=None, lease_until=None)
+    )
+    s.commit()
+
+
+def _run_review(
+    s: Session,
+    rt: ReviewRuntime,
+    row: PrReview,
+    *,
+    llm_client: llm.LlmClient,
+    pinned: bool,
+    allow_closed: bool,
+    resume: bool = False,
+) -> PrReview:
+    """Run the review pipeline for the claimed row (or, with `resume`, carry on its unfinished pipeline run) and record the outcome."""
+    repo, number, head = row.repo, row.number, row.head_sha
     workdir = workdir_for(rt, repo, number, head, row.id)
     status: ReviewStatus | None = None
     if (
@@ -292,14 +345,21 @@ def review_pr(
         status = ReviewStatus(rt.gh, repo, number, head, rt.model)
         rt.statuses[(repo, number, head)] = status
         status.start()
+    held = False
     try:
-        run = pipelines.start_pipeline(
-            s,
-            build_pipeline(rt),
-            {"repo": repo, "number": number, "head_sha": head, "attempt": row.id, "pinned": pinned},
-            llm_client=llm_client,
-        )
-        _record(s, row, run)
+        if resume and row.pipeline_run_id is not None:
+            run = pipelines.advance_pipeline(s, row.pipeline_run_id, build_pipeline(rt), llm_client=llm_client)
+            held = run.status in ("running", "waiting")  # another driver still has its agent run: leave the row to it
+        else:
+            run = pipelines.start_pipeline(
+                s,
+                build_pipeline(rt),
+                {"repo": repo, "number": number, "head_sha": head, "attempt": row.id, "pinned": pinned},
+                llm_client=llm_client,
+                on_created=lambda r: _link_run(s, row, r),  # so a crash leaves a row that says which run to carry on
+            )
+        if not held:
+            _record(s, row, run)
     except (
         HeadMoved
     ) as e:  # pragma: no cover - the head moved between listing and context; the next poll gets the new one
@@ -313,10 +373,12 @@ def review_pr(
         try:
             row.updated = _now()
             s.commit()
-            remove_tree(workdir)
+            if not held:
+                remove_tree(workdir)
         finally:  # the PR's comment and 👀 are ended even if the commit above failed
             if status is not None:
                 rt.statuses.pop((repo, number, head), None)
+            if status is not None and not held:
                 resolved, replied = _thread_counts(s, row)
                 noted = status.finish(
                     row.status,
@@ -336,10 +398,16 @@ def review_pr(
                         s.commit()
                     except Exception:  # the mark only spares a later poll one write
                         s.rollback()
-            _log_review_data(
-                s, rt, row
-            )  # last: the PR's comment is final and the checkout is gone before any extra call is made
+            if not held:
+                _log_review_data(
+                    s, rt, row
+                )  # last: the PR's comment is final and the checkout is gone before any extra call is made
     return row
+
+
+def _link_run(s: Session, row: PrReview, run: PipelineRun) -> None:
+    row.pipeline_run_id = run.id
+    s.commit()
 
 
 def _log_review_data(s: Session, rt: ReviewRuntime, row: PrReview) -> None:

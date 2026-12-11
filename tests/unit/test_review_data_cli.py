@@ -302,6 +302,8 @@ def test_replay_writes_targets_and_runs_one_subprocess_per_missing_result(
     from strataagent.reviewdata import replay as _replay
 
     assert [r["status"] for r in _replay.stored_results(db_session)] == ["done"]  # kept in the database
+    assert not _replay.job_dir(tmp_path / "out", "normal", "ada/app", 1, 0).exists()  # finished: its working folder is gone
+    assert _replay.job_dir(tmp_path / "out", "normal", "ada/app", 2, 0).exists()  # failed: kept, a rerun carries on from it
     assert all("STRATA_DB_LIVE" not in e for e in homes)  # a replay never sees the live database
     assert all(e["STRATA_AGENT_HOME"] for e in homes)
     captured = capsys.readouterr()

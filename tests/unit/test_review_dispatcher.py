@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 from strata_python.github import PullRequest
 from strata_python.http_server import ScriptedServer
 
-from strataagent.models import Base, PrReview, RdReviewRun
+from strataagent import llm
+from strataagent.models import AgentRun, Base, PipelineRun, PrReview, RdReviewRun
 from strataagent.review import dispatcher, pipeline
 from strataagent.review.pipeline import size_reason
 from tests.unit.test_engine import FakeLlm
@@ -707,3 +708,77 @@ def test_a_failing_data_log_never_fails_the_review(
     assert row.status == "done"
     logged = db_session.scalars(select(RdReviewRun)).one()
     assert "head moved" in json.loads(logged.features_json)["error"]  # the files are not the ones reviewed
+
+
+class Killed(BaseException):
+    """The process dying in the middle of a model call: nothing in the review's own error handling sees it."""
+
+
+class DiesOnSecondCall(FakeLlm):
+    def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+        if self.requests:
+            self.requests.append(req)
+            raise Killed
+        return super().complete(req)
+
+
+def _killed_mid_review(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> tuple[pipeline.ReviewRuntime, PrReview]:
+    http_server.route("GET", f"/repos/{REPO}/pulls", [pr_json(remote, 7)])
+    script_pr(http_server, remote, 7)
+    rt = runtime(http_server, remote, tmp_path)
+    responses = read_then_complete([FINDING])
+    with pytest.raises(Killed):
+        dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=DiesOnSecondCall([responses[0]]))
+    db_session.rollback()
+    row = dispatcher.find(db_session, REPO, 7, rt.gh.pull(REPO, 7).head_sha)
+    assert row is not None
+    assert row.status == "running"
+    assert row.pipeline_run_id is not None  # the row says which pipeline run to carry on
+    return rt, row
+
+
+def test_a_review_cut_off_mid_run_is_carried_on_not_started_again(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    rt, row = _killed_mid_review(http_server, remote, tmp_path, db_session)
+    run_id = row.pipeline_run_id
+    agent = db_session.scalars(select(AgentRun).where(AgentRun.pipeline_run_id == run_id)).one()
+    agent.lease_until = dispatcher._now() - dispatcher.datetime.timedelta(
+        minutes=1
+    )  # the dead driver's lease has lapsed
+    row.updated = row.updated - dispatcher.INTERRUPTED_AFTER - dispatcher.datetime.timedelta(minutes=1)
+    db_session.commit()
+    llm_client = FakeLlm(
+        read_then_complete([FINDING])[1:]
+    )  # only the answer the kill cut off: the first read is not repeated
+    rows = dispatcher.poll(db_session, rt, [REPO], llm_client=llm_client)
+    assert [(r.id, r.status, r.findings_total) for r in rows] == [(row.id, "done", 1)]
+    assert len(llm_client.requests) == 1
+    assert db_session.get(PrReview, row.id).pipeline_run_id == run_id  # type: ignore[union-attr]
+    assert db_session.scalars(select(PrReview).where(PrReview.status == "replaced")).first() is None
+    assert len(db_session.scalars(select(PipelineRun)).all()) == 1
+
+
+def test_a_review_whose_driver_is_still_alive_is_left_running_when_taken_over(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    rt, row = _killed_mid_review(http_server, remote, tmp_path, db_session)  # its lease has not lapsed
+    llm_client = FakeLlm()
+    again = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=llm_client, replace_row=row.id)
+    assert again is not None
+    assert (again.id, again.status) == (row.id, "running")  # not failed, not replaced: the other driver owns it
+    assert llm_client.requests == []
+
+
+def test_a_forced_review_still_starts_again(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    rt, row = _killed_mid_review(http_server, remote, tmp_path, db_session)
+    fresh = dispatcher.review_pr(
+        db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])), replace_row=row.id, force=True
+    )
+    assert fresh is not None
+    assert fresh.id != row.id
+    assert fresh.status == "done"

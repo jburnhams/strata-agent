@@ -17,6 +17,7 @@ request reads the gold list and the posted list and answers which gold findings 
 is what *other reviewers* raised, a posted finding that matches none may still be real, so precision against gold is a
 lower bound and is reported as such; the clean set is where a posted finding is a likely false positive."""
 
+import contextlib
 import datetime
 import json
 import os
@@ -233,6 +234,12 @@ def finished(path: Path) -> bool:
         return False
 
 
+def job_dir(out_dir: Path, arm: str, repo: str, number: int, repeat: int) -> Path:
+    """Where one replay keeps its working state (its scratch database and checkout) while it runs, so a replay whose process was
+    killed finds it again and carries on from the agent run's ledger. Removed when the replay ends."""
+    return out_dir / "work" / arm / f"{repo.replace('/', '_')}__{number}__r{repeat}"
+
+
 def result_path(out_dir: Path, arm: str, repo: str, number: int, repeat: int) -> Path:
     return out_dir / arm / f"{repo.replace('/', '_')}__{number}__r{repeat}.json"
 
@@ -250,6 +257,7 @@ def run_one(
     session: Any,
     token: str,
     remote: str | None = None,
+    scratch: Path | None = None,
 ) -> dict[str, Any]:
     """Review one pull request under `arm` and write the result file. A failure is recorded in the file (`status`) and not
     raised, so a batch goes on; `status` is `done`, `skipped` (the pipeline's own size policy) or `failed`."""
@@ -271,8 +279,9 @@ def run_one(
     path = result_path(out_dir, arm.name, repo, number, repeat)
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with tempfile.TemporaryDirectory(prefix="replay-") as tmp:
+        with contextlib.nullcontext(str(scratch)) if scratch else tempfile.TemporaryDirectory(prefix="replay-") as tmp:
             scratch = Path(tmp)
+            scratch.mkdir(parents=True, exist_ok=True)
             pr = gh.pull(repo, number)
             env = git_env(token, scratch)
             tree = checkout(repos_dir, repo, number, pr.base_sha, pr.head_sha, env, remote=remote)
