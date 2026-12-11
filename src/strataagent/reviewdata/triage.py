@@ -60,10 +60,15 @@ _CLEAN = re.compile(
     re.I,
 )
 _SUMMARY = re.compile(
-    r"(auto-generated comment: (summarize|release notes)|<!-- (This is an auto-generated|walkthrough)|"
-    r"^#+\s*(walkthrough|summary|pr summary|overview)\b|strata-agent-review-status)",
+    r"(auto-generated comment: (summarize|release notes)|auto-generated reply by CodeRabbit|<!-- (This is an auto-generated|walkthrough)|"
+    r"^#+\s*(walkthrough|summary|pr summary|overview|summary of changes)\b|strata-agent-review-status|"
+    r"codex-pull-request-review-summary|codex-review-receipt|Here are some automated review suggestions|"
+    r"cubic:review-summary|greptile_summary|Jules, reporting for duty)",
     re.I | re.M,
 )
+# A bot's wrapper around findings that are posted as their own inline threads (Codex, cubic): the wrapper is a summary, the
+# inline comments are the findings. Checked after the clean-text rule, so "Didn't find any major issues" stays `no_issues`.
+_CODEX_CLEAN = re.compile(r"Codex Review: Didn'?t find any major issues", re.I)
 _EMPTY = re.compile(r"^\W*$")
 
 
@@ -74,12 +79,15 @@ def rule_class(it: RdItem) -> tuple[str, str] | None:
         return "chatter", "rule:empty"
     if it.reviewer_is_bot and _NOISE_BOTS.match(it.reviewer):
         return "chatter", "rule:noise_bot"
-    if it.kind != "inline" and _SUMMARY.search(body[:3000]):
-        return "summary", "rule:summary_marker"
     if it.kind != "inline" and len(body) < 1500 and _SKIPPED.search(body):
         return "skipped", "rule:skipped_text"
     if len(body) < 200 and _CLEAN.match(body):
         return "no_issues", "rule:clean_text"
+    # Only a short receipt: a verdict followed by real findings, or a quote of the boilerplate, goes to the judge.
+    if it.kind != "inline" and len(body) < 400 and _CODEX_CLEAN.search(body[:250]):
+        return "no_issues", "rule:codex_clean"
+    if it.kind != "inline" and _SUMMARY.search(body[:3000]):
+        return "summary", "rule:summary_marker"
     return None
 
 

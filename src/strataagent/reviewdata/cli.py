@@ -11,9 +11,38 @@ from strataagent import db, llm, settings
 from strataagent.models import RdItem, RdPr, RdReviewRun
 from strataagent.review.github import ReviewGitHub
 from strataagent.reviewdata import collect, enrich, triage
+from strataagent.reviewdata.features import as_dict
 
 # Left out of the default repository list: a repository whose pull requests are not ours to learn from.
 DEFAULT_REPOS = ["jburnhams/*", "-jburnhams/teleport-contest"]
+
+
+# GitHub's hourly GraphQL allowance is shared with the review pipeline and the poller. A run leaves `RESERVE` points untouched
+# and spends at most `SPEND` points a stage (collect, patch fetch); what it did not finish waits for the next run: a repository
+# stopped early has no watermark, so it is walked again, and a pull request without patches is fetched next time.
+RESERVE = 1500
+SPEND = 2000
+_SEEN: dict[int, int] = {}  # client -> allowance at its first look, to measure what a stage spent
+
+
+def budget_left(gh: ReviewGitHub, spend: int = SPEND) -> bool:
+    """True while the token has more than `RESERVE` GraphQL points and this stage has spent less than `spend` (0: no cap);
+    `GET /rate_limit` costs none. An unreadable allowance counts as yes."""
+    try:
+        data = as_dict(gh._get_json("/rate_limit"))  # pyright: ignore[reportPrivateUsage]
+        left = as_dict(as_dict(data.get("resources")).get("graphql")).get("remaining")
+    except Exception:
+        return True
+    if not isinstance(left, int):
+        return True
+    top = _SEEN[id(gh)] = max(
+        _SEEN.get(id(gh), left), left
+    )  # the allowance when this client first looked (a reset raises it)
+    return left > RESERVE and (spend <= 0 or top - left < spend)
+
+
+def rate_limited(e: Exception) -> bool:
+    return "RATE_LIMIT" in str(e).upper()
 
 
 def repos_for(gh: ReviewGitHub, given: list[str] | None) -> list[str]:
@@ -46,11 +75,19 @@ def cmd_collect(a: argparse.Namespace) -> int:
     total = collect.Counts()
     with db.session() as s:
         for repo in repos:
+            if not budget_left(gh, a.spend):
+                print(
+                    f"  stopping at {repo}: GitHub's GraphQL allowance is nearly spent; the next run resumes",
+                    file=sys.stderr,
+                )
+                break
             try:
-                c = collect.collect_repo(s, gh._graphql, repo, full=a.full)  # pyright: ignore[reportPrivateUsage]
+                c = collect.collect_repo(s, gh._graphql, repo, full=a.full, ok=lambda: budget_left(gh, a.spend))  # pyright: ignore[reportPrivateUsage]
             except Exception as e:  # one unreadable repository does not stop the others
                 s.rollback()
                 print(f"  {repo}: failed: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
+                if rate_limited(e):
+                    break
                 continue
             total.prs, total.items, total.repos = total.prs + c.prs, total.items + c.items, total.repos + 1
             if c.prs:
@@ -72,7 +109,13 @@ def cmd_features(a: argparse.Namespace) -> int:
             if not gh.token:
                 sys.exit("Fetching patches needs a GitHub token: set GITHUB_TOKEN (or GH_TOKEN), or use --offline.")
             q = select(RdPr).where(RdPr.files_fetched.is_(False)).order_by(RdPr.created.desc())
-            for pr in s.scalars(q.limit(a.limit) if a.limit else q).all():
+            for i, pr in enumerate(s.scalars(q.limit(a.limit) if a.limit else q).all()):
+                if i % 25 == 24 and not budget_left(gh, a.spend):
+                    print(
+                        "  stopping the patch fetch: GitHub's allowance is nearly spent; the next run resumes",
+                        file=sys.stderr,
+                    )
+                    break
                 try:
                     enrich.ensure_repo(s, gh._graphql, pr.repo)  # pyright: ignore[reportPrivateUsage]
                     enrich.store_files(s, pr, enrich.fetch_files(gh._pages, pr.repo, pr.number))  # pyright: ignore[reportPrivateUsage]
@@ -82,6 +125,8 @@ def cmd_features(a: argparse.Namespace) -> int:
                 except Exception as e:  # one unreadable pull request does not stop the rest
                     s.rollback()
                     print(f"  {pr.repo}#{pr.number}: {type(e).__name__}: {str(e)[:160]}", file=sys.stderr)
+                    if rate_limited(e):
+                        break
         todo = select(RdPr)
         if not a.recompute:
             todo = todo.where((RdPr.features_version != enrich.VERSION) | RdPr.id.in_(touched))
@@ -117,7 +162,9 @@ def cmd_judge(a: argparse.Namespace) -> int:
 def cmd_update(a: argparse.Namespace) -> int:
     """Collect, fetch what is missing, judge what is new, then recompute features (their history counts use the judging):
     the command the timer runs."""
-    rc = cmd_collect(a) or cmd_features(argparse.Namespace(offline=False, limit=a.fetch_limit, recompute=False))
+    rc = cmd_collect(a) or cmd_features(
+        argparse.Namespace(offline=False, limit=a.fetch_limit, recompute=False, spend=a.spend)
+    )
     rc = rc or cmd_judge(a)
     return rc or cmd_features(argparse.Namespace(offline=True, limit=0, recompute=True))
 
@@ -171,6 +218,9 @@ def add_parser(sub: Any) -> None:
 
     def common(sp: argparse.ArgumentParser) -> None:
         sp.add_argument("--repo", action="append", help="owner/name (repeatable; default: review_repos, else all ours)")
+        sp.add_argument(
+            "--spend", type=int, default=SPEND, help="GraphQL points one stage may spend before it stops (0: no cap)"
+        )
         sp.add_argument("--full", action="store_true", help="read every pull request again, not only the recent ones")
 
     def judging(sp: argparse.ArgumentParser) -> None:
@@ -195,6 +245,7 @@ def add_parser(sub: Any) -> None:
     f = rsub.add_parser(
         "features", help="fetch missing patches and repository facts, then compute every feature record"
     )
+    f.add_argument("--spend", type=int, default=SPEND, help="GraphQL points the fetch may spend (0: no cap)")
     f.add_argument("--offline", action="store_true", help="no GitHub: compute from what is stored")
     f.add_argument("--recompute", action="store_true", help="every pull request, not only those on an older version")
     f.add_argument("--limit", type=int, default=0, help="fetch patches for at most this many pull requests (0: all)")

@@ -88,3 +88,7 @@ a review's outcome is `rd_items` joined on repo, number and commit.
 
 Graph and test-coverage features (they need a checkout and an index); labels from fix commits after a comment; the selector, the
 repository guides and the corpus split by repository. Those are the next steps in agent-design Suite 3.
+
+## GitHub allowance
+
+GitHub's hourly GraphQL allowance is shared with the review pipeline and the poller, so a run is limited: each stage (collect, patch fetch) leaves 1,500 points untouched and spends at most `--spend` points (default 2,000; 0 removes the cap). A repository stopped early keeps what it read but has no watermark, and a pull request without patches stays queued, so the next run continues. A full backfill therefore spreads over several hourly runs.
