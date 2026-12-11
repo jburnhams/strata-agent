@@ -21,6 +21,7 @@ import datetime
 import json
 import os
 import re
+import sqlite3
 import stat
 import subprocess
 import tempfile
@@ -35,6 +36,7 @@ from sqlalchemy.orm import Session
 from strataagent import llm
 from strataagent.models import RdReplay
 from strataagent.review.profiles import PROFILES
+from strataagent.reviewdata import archive
 from strataagent.reviewdata.golden import GoldFinding, PrLabels
 
 ARM_VERSION = "r1"
@@ -510,6 +512,19 @@ def _when(text: Any) -> datetime.datetime | None:
     return datetime.datetime.fromisoformat(text) if isinstance(text, str) and text else None
 
 
+def keep_database(src: Path, dest: Path) -> None:
+    """Copy a replay's scratch database next to its result (a consistent copy even if the source is still open), so the run's
+    prompts, conversation and findings outlive the scratch folder; `store_results` archives it into `rd_runs`."""
+    if not src.exists():
+        return
+    a, b = sqlite3.connect(src), sqlite3.connect(dest)
+    try:
+        a.backup(b)
+    finally:
+        a.close()
+        b.close()
+
+
 def _iso(t: datetime.datetime | None) -> str | None:
     return t.replace(tzinfo=t.tzinfo or datetime.UTC).isoformat() if t else None
 
@@ -548,6 +563,15 @@ def store_results(session: Session, out_dir: Path, *, scorer: str = "") -> int:
         }
         if score:
             new.update({"score_json": score, "scored": bool(json.loads(score).get("scored")), "scorer": scorer})
+        dbf = result_path(out_dir, key[2], key[0], key[1], key[3]).with_suffix(".db")
+        if dbf.exists():
+            archive.archive(
+                session,
+                archive.sqlite_source(dbf),
+                kind="replay",
+                name=key[2],
+                prefix=f"replay:{key[2]}:{key[0]}:{key[1]}:{key[3]}",
+            )
         if row is None:
             session.add(
                 RdReplay(repo=key[0], number=key[1], arm=key[2], repeat=key[3], **cast(Any, {"score_json": "", **new}))

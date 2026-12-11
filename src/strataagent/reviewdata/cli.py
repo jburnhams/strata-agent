@@ -15,7 +15,7 @@ from sqlalchemy import case, func, select
 from strataagent import db, llm, settings
 from strataagent.models import RdItem, RdPr, RdReviewRun
 from strataagent.review.github import ReviewGitHub
-from strataagent.reviewdata import collect, enrich, golden, replay, router, triage
+from strataagent.reviewdata import archive, collect, enrich, golden, replay, router, triage
 from strataagent.reviewdata.features import as_dict
 
 # Left out of the default repository list: a repository whose pull requests are not ours to learn from.
@@ -171,7 +171,38 @@ def cmd_update(a: argparse.Namespace) -> int:
         argparse.Namespace(offline=False, limit=a.fetch_limit, recompute=False, spend=a.spend)
     )
     rc = rc or cmd_judge(a)
+    rc = rc or cmd_archive(argparse.Namespace(live=True, scratch=[], code_ref="", note=""))
     return rc or cmd_features(argparse.Namespace(offline=True, limit=0, recompute=True))
+
+
+def cmd_archive(a: argparse.Namespace) -> int:
+    """Keep every review run in `rd_runs` (`archive.py`): `--live` the service's own, `--scratch ROOT` the benchmark run folders
+    under ROOT (`ROOT/<run>/.home/<n>/strata-agent.db`, the run's name being the folder's)."""
+    added = 0
+    with db.session() as s:
+        if a.live:
+            n = archive.archive(
+                s, archive.session_source(s), kind="live", name="live", code_ref=a.code_ref, note=a.note
+            )
+            print(f"live: {n} run(s) added")
+            added += n
+        for root in a.scratch:
+            for run in sorted(p for p in Path(root).expanduser().iterdir() if (p / ".home").is_dir()):
+                n = 0
+                for dbf in sorted((run / ".home").glob("*/strata-agent.db")):
+                    n += archive.archive(
+                        s,
+                        archive.sqlite_source(dbf),
+                        kind="bench",
+                        name=run.name,
+                        prefix=f"bench:{run.name}:{dbf.parent.name}",
+                        code_ref=a.code_ref,
+                        note=a.note,
+                    )
+                print(f"{run.name}: {n} run(s) added", flush=True)
+                added += n
+    print(f"{added} run(s) added in all")
+    return 0
 
 
 def cmd_stats(a: argparse.Namespace) -> int:
@@ -365,6 +396,10 @@ def cmd_replay_one(a: argparse.Namespace) -> int:
             session=s,
             token=token,
         )
+    keep = replay.result_path(out, a.arm, a.repo, a.number, a.repeat).with_suffix(".db")
+    replay.keep_database(
+        Path(db.default_url().removeprefix("sqlite:///")), keep
+    )  # the run's own record, imported later
     print(f"{a.repo}#{a.number} [{a.arm}] {row['status']}: {len(row['findings'])} finding(s) {row['detail']}")
     return 0
 
@@ -529,6 +564,12 @@ def add_parser(sub: Any) -> None:
     rs.add_argument("--redo", action="store_true", help="score again what already has a score")
     rs.add_argument("--json", action="store_true")
     rs.set_defaults(fn=cmd_replay_score)
+    ar = rsub.add_parser("archive", help="keep every review run (prompts, settings, findings, cost) in rd_runs")
+    ar.add_argument("--live", action="store_true", help="the service's own reviews")
+    ar.add_argument("--scratch", action="append", default=[], help="a folder of benchmark runs (repeatable)")
+    ar.add_argument("--code-ref", default="", help="strata-agent commit that ran them, when known")
+    ar.add_argument("--note", default="")
+    ar.set_defaults(fn=cmd_archive)
     ri = rsub.add_parser("replay-import", help="copy replay result and score files into the database")
     replay_dirs(ri)
     ri.set_defaults(fn=cmd_replay_import)

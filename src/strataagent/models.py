@@ -684,3 +684,56 @@ class RdReplay(Base):
     score_json: Mapped[str] = mapped_column(Text, default="")  # the scorer's whole answer; empty until scored
     scored: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     scorer: Mapped[str] = mapped_column(String(60), default="")
+
+
+class RdBlob(Base):
+    """A large text kept once and referred to by its SHA-256 (`reviewdata/archive.py`): a system prompt, the first message of
+    a review (the pull request as the reviewer saw it) or a whole conversation. Runs that used the same prompt share a row."""
+
+    __tablename__ = "rd_blobs"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    sha: Mapped[str] = mapped_column(String(64), unique=True)
+    kind: Mapped[str] = mapped_column(String(24))  # system_prompt | user_message | transcript
+    text: Mapped[str] = mapped_column(Text)
+
+
+class RdRun(Base):
+    """The permanent record of one agent run that reviewed a pull request, wherever it ran: our service (`live`), a benchmark
+    task (`bench`, in a scratch database) or a replay (`replay`). What it was given (model, budgets, prompts, the pull request
+    at its head commit), what it said (outcome with every finding) and what it cost, so the run is never lost with its
+    scratch database. `source_key` makes an import repeatable."""
+
+    __tablename__ = "rd_runs"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    source_key: Mapped[str] = mapped_column(String(300), unique=True)
+    kind: Mapped[str] = mapped_column(String(12), index=True)
+    run_name: Mapped[str] = mapped_column(String(120), index=True)
+    repo: Mapped[str] = mapped_column(String(200), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    head_sha: Mapped[str] = mapped_column(String(40))
+    stage_name: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(16))
+    model: Mapped[str] = mapped_column(String(80))
+    resolved_model: Mapped[str] = mapped_column(String(80))
+    system_sha: Mapped[str] = mapped_column(String(64))
+    user_sha: Mapped[str] = mapped_column(String(64))
+    transcript_sha: Mapped[str] = mapped_column(String(64))
+    spec_json: Mapped[str] = mapped_column(Text)  # the run's spec without the two large texts
+    outcome_json: Mapped[str] = mapped_column(Text)  # status, summary, every finding, digest
+    pipeline_json: Mapped[str] = mapped_column(
+        Text
+    )  # the pull request row's own input, result and settings known to the pipeline
+    turns: Mapped[int] = mapped_column(Integer)
+    tokens_in: Mapped[int] = mapped_column(BigInteger)
+    tokens_out: Mapped[int] = mapped_column(BigInteger)
+    cache_read: Mapped[int] = mapped_column(BigInteger)
+    cache_write: Mapped[int] = mapped_column(BigInteger)
+    cost_usd: Mapped[float] = mapped_column(Float)
+    created: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    code_ref: Mapped[str] = mapped_column(String(40), default="")  # strata-agent commit that ran it, when known
+    note: Mapped[str] = mapped_column(Text, default="")
