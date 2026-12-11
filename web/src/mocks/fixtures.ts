@@ -25,6 +25,7 @@ export const defaultSettings: Settings = {
   review_post: 'false',
   review_settle: '120',
   review_diff_format: 'numbered',
+  review_details_url: '',
   review_since: '',
   review_passes: '1',
   review_max_comments: '15',

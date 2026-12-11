@@ -13,6 +13,8 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
                       takes one out again.
   review_since        ISO time (`2026-12-09T07:00:00Z`): `review poll` leaves heads committed before it alone, so turning the
                       poller on for many repositories does not review their backlog. Empty (default) means no limit.
+  review_details_url  base address of this app as a reader reaches it (`https://omarchy.example/strata-agent`): a finished review's check run and
+                      status comment link to `<base>/runs/<run id>`, the run's transcript, tokens and events. Empty (default): no link.
   review_model        model for the review run (default: the chat role's model).
   review_llm_timeout  seconds one model call may take in a review (default 1800).
   review_settle       seconds a pull request must stay unchanged before its head is reviewed (default 120).
@@ -33,6 +35,7 @@ Redraw (`strata-agent redraw`, see docs/still-redraw.md):
 
 import datetime
 import math
+import urllib.parse
 from typing import Literal, cast
 
 from strata_python.settings import ListSetting, Setting, Settings, boolean, non_empty
@@ -108,6 +111,18 @@ def _since(value: str) -> str:
     return text
 
 
+def _base_url(value: str) -> str:
+    """Normaliser for `review_details_url`: empty, or an http(s) address without a trailing slash."""
+    text = value.strip().rstrip("/")
+    if text:
+        parts = urllib.parse.urlsplit(text)
+        if parts.scheme not in ("http", "https") or not parts.netloc or parts.query or parts.fragment:
+            raise ValueError(
+                f"review_details_url is an http(s) address with a host and no query or fragment, such as https://host/strata-agent, not {text!r}"
+            )
+    return text
+
+
 SETTINGS = Settings(
     "strata-agent",
     [
@@ -116,6 +131,7 @@ SETTINGS = Settings(
         Setting("default_priority", default="normal", choices=list(PRIORITIES)),
         ListSetting("review_repos", sep=","),
         Setting("review_since", default="", normalise=_since),
+        Setting("review_details_url", default="", normalise=_base_url),
         Setting("review_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("review_llm_timeout", default="1800", normalise=_timeout_seconds),
         Setting("review_settle", default="120", normalise=_settle_seconds),
@@ -155,6 +171,11 @@ def review_since() -> datetime.datetime | None:
     """Heads committed before this time are not reviewed by `review poll` (None: no limit)."""
     text = SETTINGS.get("review_since")
     return datetime.datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
+
+
+def review_details_url() -> str:
+    """The base address the review's details link starts from ('' for none)."""
+    return SETTINGS.get("review_details_url")
 
 
 def review_llm_timeout() -> float:

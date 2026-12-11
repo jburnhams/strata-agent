@@ -411,3 +411,34 @@ def test_annotation_text_passes_the_same_outbound_check_as_the_review(
     assert "@outsider" not in note["title"]  # the mention is broken, as in the review comment
     assert "@outsider" not in note["message"]
     assert "Closes #99" not in note["message"]  # and the closing keyword
+
+
+def test_the_details_link_is_the_review_agents_run_page_in_the_check_and_the_comment(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    from strataagent.models import AgentRun
+
+    script_pr(http_server, remote)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 9})
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 31})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/31", {"id": 31})
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    rt.gh.checks_off = False
+    rt.details_url = (
+        "https://omarchy.example/strata-agent"  # as settings.review_details_url puts it in before the review
+    )
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert row is not None
+    url = dispatcher._details_url(db_session, rt, row)  # pyright: ignore[reportPrivateUsage]
+    assert url.startswith("https://omarchy.example/strata-agent/runs/")
+    assert db_session.get_one(AgentRun, int(url.rsplit("/", 1)[1])).pipeline_run_id == row.pipeline_run_id
+    checks = [json.loads(r.body) for r in http_server.requests if "/check-runs" in r.path and r.method == "PATCH"]
+    assert checks[-1]["details_url"] == url  # the started check run is completed with the link
+    comments = [
+        json.loads(r.body)["body"]
+        for r in http_server.requests
+        if r.method in ("POST", "PATCH") and "/issues/" in r.path and not r.path.endswith("/reactions")
+    ]
+    assert f"({url})" in comments[-1]
+    rt.details_url = ""
+    assert dispatcher._details_url(db_session, rt, row) == ""  # pyright: ignore[reportPrivateUsage]
