@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-11
 
+**Review data: judging no longer holds a database transaction open while the model answers**
+The first live judge run died after 3,100 items: the server ends a transaction left idle, and the judge kept one open across minutes of model calls. The reads are now committed before the first call and every result is committed as it arrives.
+- `src/strataagent/reviewdata/triage.py` (`judge`), `tests/unit/test_review_data.py`.
+
 **Large pull requests are reviewed: split between reviewers, read in pages (branch `claude/review-large-prs`)**
 A pull request over 1,500 changed lines or 40 files was skipped; it is now reviewed (ReviewBench's 55 such pull requests: recall 46.7 % with no comment limit against 27.3 % for one reviewer paging through the diff)
 - `src/strataagent/review/large.py` (**new**): the plan (files in patch order cut into groups of about 60,000 characters, at most 8), pages, the manifest of every file with its group, the `DiffPage` tool, the group prompt and turn budgets
