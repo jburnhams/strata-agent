@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-11
 
+**Every status write says when it was made**
+Jonathan: it is hard to tell when the last action was, and so whether a review has died. Every write to the status comment and the check run now ends with `Updated <date> <time> UTC` (the comment as a small-print last line, the check run in its summary), refreshed on each progress edit (at most every 20 s while the review calls tools) and on the outcome. A status that stops changing is visibly stale. Branch `claude/status-timestamp`.
+- `src/strataagent/review/status.py`: `ReviewStatus.wall` (injectable) and `_stamp`.
+- `tests/unit/test_review_status.py`: the stamp on the comment and check across start, progress and finish; the other assertions read around it.
+
+
 **Review data: replays are kept in the database (`rd_replays`, `review-data replay-import`)**
 Jonathan: store every PR we run in the real database so the data is not lost. Replay results were only JSON files; each result, with its score, is now a row of `rd_replays` (arm configuration, head commit, findings, usage, status, the scorer's answer) written as results arrive, by `replay-score` and `router`, and by `replay-import` for what already exists on disk; `router` reads the table. Benchmark runs were already kept only when imported (`review bench-import`): all 104 judged run folders were imported into `bench_runs` / `bench_prs`.
 - `src/strataagent/models.py` (`RdReplay`), migration `a41c7e2b9d05`, `reviewdata/replay.py` (`store_results`, `stored_results`, `stored_scores`), `reviewdata/cli.py`.
