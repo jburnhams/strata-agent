@@ -181,11 +181,11 @@ def make_remote(tmp: Path) -> tuple[Path, str, str]:
     r = tmp / "remote"
     r.mkdir()
     env = {
+        **os.environ,
         "GIT_AUTHOR_NAME": "a",
         "GIT_AUTHOR_EMAIL": "a@x",
         "GIT_COMMITTER_NAME": "a",
         "GIT_COMMITTER_EMAIL": "a@x",
-        "PATH": "/usr/bin:/bin",
     }
 
     def g(*args: str) -> str:
