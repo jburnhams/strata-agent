@@ -434,11 +434,11 @@ def test_the_details_link_is_the_review_agents_run_page_in_the_check_and_the_com
     assert db_session.get_one(AgentRun, int(url.rsplit("/", 1)[1])).pipeline_run_id == row.pipeline_run_id
     checks = [json.loads(r.body) for r in http_server.requests if "/check-runs" in r.path and r.method == "PATCH"]
     assert checks[-1]["details_url"] == url  # the started check run is completed with the link
-    comment = [
+    comments = [
         json.loads(r.body)["body"]
         for r in http_server.requests
-        if r.method in ("POST", "PATCH") and "/issues/" in r.path
-    ][-1]
-    assert f"({url})" in comment
+        if r.method in ("POST", "PATCH") and "/issues/" in r.path and not r.path.endswith("/reactions")
+    ]
+    assert f"({url})" in comments[-1]
     rt.details_url = ""
     assert dispatcher._details_url(db_session, rt, row) == ""  # pyright: ignore[reportPrivateUsage]
