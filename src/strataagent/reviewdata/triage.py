@@ -214,7 +214,7 @@ def judge(
     jobs = [(it.id, item_prompt(it, prs[it.pr_id])) for it in items]
     s.commit()  # the reads are done: no transaction stays open while the calls run (the server ends an idle one)
 
-    def ask(job: tuple[int, str]) -> tuple[int, Verdict | str | None, str]:
+    def ask(job: tuple[int, str]) -> tuple[int, Verdict | str | None, str, datetime.datetime]:
         _id, prompt = job
         try:
             r = client.complete(
@@ -226,24 +226,28 @@ def judge(
                     app="strata-agent-review-data",
                 )
             )
-            return _id, parse_verdict(r.text), r.resolved_model or model
+            return _id, parse_verdict(r.text), r.resolved_model or model, datetime.datetime.now(datetime.UTC)
         except llm.LlmInfrastructureError:
-            return _id, None, model  # the service is down or busy: the item stays unjudged for the next run
+            return (
+                _id,
+                None,
+                model,
+                datetime.datetime.now(datetime.UTC),
+            )  # the service is down or busy: the item stays unjudged for the next run
         except (ValueError, llm.LlmError) as e:
-            return _id, str(e)[:300], model
+            return _id, str(e)[:300], model, datetime.datetime.now(datetime.UTC)
 
     by_id = {it.id: it for it in items}
     judged = failed = 0
-    now = datetime.datetime.now(datetime.UTC)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         for fut in as_completed(
             [pool.submit(ask, j) for j in jobs]
         ):  # as each finishes, not in input order behind a slow one
-            _id, got, used = fut.result()
+            _id, got, used, when = fut.result()
             if got is None:
                 continue
             it = by_id[_id]
-            it.judged_by, it.judged = used, now
+            it.judged_by, it.judged = used, when  # the moment the model answered, not when this thread got to it
             if isinstance(got, Verdict):
                 it.cls, it.cls_by = got.cls, used
                 it.severity, it.category, it.valid = got.severity, got.category, got.valid
