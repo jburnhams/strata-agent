@@ -234,7 +234,6 @@ def judge(
 
     by_id = {it.id: it for it in items}
     judged = failed = 0
-    now = datetime.datetime.now(datetime.UTC)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         for fut in as_completed(
             [pool.submit(ask, j) for j in jobs]
@@ -243,7 +242,7 @@ def judge(
             if got is None:
                 continue
             it = by_id[_id]
-            it.judged_by, it.judged = used, now
+            it.judged_by, it.judged = used, datetime.datetime.now(datetime.UTC)
             if isinstance(got, Verdict):
                 it.cls, it.cls_by = got.cls, used
                 it.severity, it.category, it.valid = got.severity, got.category, got.valid

@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-11
 
+**Review data: each verdict carries its own judged-at time**
+`judge` stamped every item in a run with the time the run started; each is now stamped as its verdict arrives, so the time says when the model answered.
+- `src/strataagent/reviewdata/triage.py`, `tests/unit/test_review_data.py`.
+
 **Review data: judging no longer holds a database transaction open while the model answers**
 The first live judge run died after 3,100 items: the server ends a transaction left idle, and the judge kept one open across minutes of model calls. The reads are now committed before the first call and every result is committed as it arrives.
 - `src/strataagent/reviewdata/triage.py` (`judge`), `tests/unit/test_review_data.py`.

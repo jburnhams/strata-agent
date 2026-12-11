@@ -394,6 +394,9 @@ def test_judge_commits_before_the_model_calls_and_after_each_result(db_session: 
     judged, failed = triage.judge(db_session, Watching(), model="m", workers=1)
     assert log[0] == "commit"
     assert log.count("call") >= 2
+    stamps = [i.judged for i in db_session.scalars(select(RdItem)) if i.judged]
+    assert len(stamps) >= 2
+    assert len(set(stamps)) == len(stamps)  # each verdict is stamped when it arrives, not once for the run
     assert log.count("commit") >= judged + failed + 1
 
 
