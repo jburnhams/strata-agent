@@ -2,6 +2,7 @@
 with the outcome. Everything here is best effort: whatever goes wrong is logged and never fails the review. The calls are made on the
 review's own thread (a progress edit is one request after the first write, at most every 20 s)."""
 
+import datetime
 import logging
 import time
 from collections.abc import Callable
@@ -78,6 +79,9 @@ class ReviewStatus:
     head_sha: str
     model: str
     clock: Callable[[], float] = time.monotonic
+    wall: Callable[[], datetime.datetime] = lambda: datetime.datetime.now(
+        datetime.UTC
+    )  # the time printed on each update
     calls: int = 0
     _last_edit: float = field(default=0.0, init=False)
 
@@ -88,7 +92,7 @@ class ReviewStatus:
 
     def _write(self, text: str) -> bool:
         """Write the comment; True when it was written (False: logged, and the review goes on)."""
-        body = f"{MARKER}\n{text}"
+        body = f"{MARKER}\n{text}\n\n{self._stamp()}"
         try:
             if self._comment_id:  # after the first write an edit is one request
                 self.gh.edit_comment(self.repo, self._comment_id, body)
@@ -114,7 +118,7 @@ class ReviewStatus:
         switched off for the rest of the process after a 403: the app has no Checks permission (yet), and every call would fail the same."""
         if self.gh.checks_off or (self._check_dead and status == "in_progress"):
             return
-        output: dict[str, Any] = {"title": title[:255], "summary": summary[:65000]}
+        output: dict[str, Any] = {"title": title[:255], "summary": f"{summary[:64900]}\n\n{self._stamp()}"}
         if text:
             output["text"] = text[:65000]
         if annotations:
@@ -153,6 +157,10 @@ class ReviewStatus:
                 log.warning("could not write the check run on %s@%s: %s", self.repo, self.head_sha[:8], e)
                 if not self._check_id and status == "in_progress":
                     self._check_dead = True  # a failed create may still have made the run: no more creates until the one that completes it
+
+    def _stamp(self) -> str:
+        """The line that ends every update: when the poller last wrote this status, so a status that has stopped changing is visibly stale."""
+        return f"<sub>Updated {self.wall().astimezone(datetime.UTC):%Y-%m-%d %H:%M:%S} UTC</sub>"
 
     @property
     def _head(self) -> str:
