@@ -83,7 +83,8 @@ def rule_class(it: RdItem) -> tuple[str, str] | None:
         return "skipped", "rule:skipped_text"
     if len(body) < 200 and _CLEAN.match(body):
         return "no_issues", "rule:clean_text"
-    if it.kind != "inline" and _CODEX_CLEAN.search(body[:600]):
+    # Only a short receipt: a verdict followed by real findings, or a quote of the boilerplate, goes to the judge.
+    if it.kind != "inline" and len(body) < 400 and _CODEX_CLEAN.search(body[:250]):
         return "no_issues", "rule:codex_clean"
     if it.kind != "inline" and _SUMMARY.search(body[:3000]):
         return "summary", "rule:summary_marker"

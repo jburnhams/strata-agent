@@ -254,6 +254,13 @@ def test_collect_marks_a_cut_connection_truncated(db_session: Session) -> None:
             "no_issues",
         ),
         (
+            "Codex Review: Didn't find any major issues.\n\n" + "A real finding follows here. " * 20,
+            "chatgpt-codex-connector",
+            True,
+            "comment",
+            None,
+        ),
+        (
             "<!-- codex-review-receipt:v1 -->\n\n### 💡 Codex Review\n\nHere are some automated review suggestions",
             "chatgpt-codex-connector",
             True,
