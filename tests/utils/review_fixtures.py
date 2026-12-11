@@ -82,7 +82,7 @@ def runtime(server: ScriptedServer, remote: Remote, tmp_path: Path, **over: Any)
         cfg=over.pop("cfg", ReviewConfig()),
         workroot=tmp_path / "review-work",
         model="test-model",
-        **over,
+        **{"log_review_data": False, **over},  # the data log has its own test; other tests need not script its calls
     )
 
 
