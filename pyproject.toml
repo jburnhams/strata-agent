@@ -28,6 +28,11 @@ dev = [
     "strata-python[dev]",   # ruff, pyright, ty, httpx and the pytest plugins at the versions strata-check expects
     "hypothesis>=6",
     "diff-cover>=9",
+    "xgboost-cpu>=3; sys_platform != 'darwin'",   # tests the XGBoost policy of `review-data router` (not on macOS: no CPU wheel, and the plain one needs libomp, absent on the CI runner)
+]
+
+learn = [
+    "xgboost-cpu>=3; sys_platform != 'darwin'",   # the XGBoost policy of `review-data router` (reviewdata/router.py); optional, the other policies run without it
 ]
 
 [tool.hatch.build.targets.wheel]
