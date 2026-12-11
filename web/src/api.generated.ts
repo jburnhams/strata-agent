@@ -1954,6 +1954,8 @@ export interface components {
             redraw_model: string;
             /** Retrospective Model */
             retrospective_model: string;
+            /** Review Data Model */
+            review_data_model: string;
             /** Review Details Url */
             review_details_url: string;
             /**

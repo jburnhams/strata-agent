@@ -499,3 +499,161 @@ class Spinoff(Base):
     decision: Mapped[str | None] = mapped_column(String(16), default=None)
     replied_by: Mapped[str | None] = mapped_column(String(32), default=None)
     resolved: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+class RdPr(Base):
+    """One pull request in the review data store (`reviewdata/`): what it was, and its preflight features.
+
+    The store is the permanent record the review-configuration work learns from (agent-design Suite 3): every pull
+    request our repositories have had, with every review comment any reviewer left on it. It is collected from GitHub
+    by `strata-agent review-data collect` and kept current by the same command run on a timer. Nothing here is a
+    review of ours: our own runs are in `rd_review_runs`, and our comments come in through `rd_items` like anyone's."""
+
+    __tablename__ = "rd_prs"
+    __table_args__ = (UniqueConstraint("repo", "number"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    repo: Mapped[str] = mapped_column(String(200), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(Text)
+    author: Mapped[str] = mapped_column(String(120))
+    author_is_bot: Mapped[bool] = mapped_column(Boolean)
+    state: Mapped[str] = mapped_column(String(12))  # OPEN | CLOSED | MERGED
+    draft: Mapped[bool] = mapped_column(Boolean)
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    head_sha: Mapped[str] = mapped_column(String(40))
+    base_ref: Mapped[str] = mapped_column(String(200))
+    additions: Mapped[int] = mapped_column(Integer)
+    deletions: Mapped[int] = mapped_column(Integer)
+    changed_files: Mapped[int] = mapped_column(Integer)
+    commits: Mapped[int] = mapped_column(Integer)
+    body_chars: Mapped[int] = mapped_column(Integer)
+    labels_json: Mapped[str] = mapped_column(Text)
+    features_json: Mapped[str] = mapped_column(Text)
+    features_version: Mapped[str] = mapped_column(String(12))
+    github_updated: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    collected: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    merged_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    closed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    truncated: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )  # a connection had over 100 nodes
+    # Commits, checks, timeline and branch facts as read (`reviewdata/collect.py`), for the process features.
+    process_json: Mapped[str] = mapped_column(Text, default="", server_default="")
+    files_fetched: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )  # `rd_files` holds the patches
+
+
+class RdItem(Base):
+    """One thing a reviewer left on a pull request: an inline comment thread (its first comment), a review's own text,
+    or a conversation comment. The reviewer is any login but the PR's author.
+
+    `cls` says what the item is (`finding`, `no_issues`, `skipped`, `summary`, `praise`, `question`, `chatter`) and is
+    set first by cheap rules and then by a model (`reviewdata/triage.py`); `severity`, `category` and `valid` come from
+    the judge and only for findings. The outcome columns (`resolved`, `outdated`, `replies`, `author_replied`) are what
+    happened to an inline thread afterwards, read from GitHub on every collection."""
+
+    __tablename__ = "rd_items"
+    __table_args__ = (UniqueConstraint("pr_id", "kind", "github_id"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    pr_id: Mapped[int] = mapped_column(Integer, ForeignKey("rd_prs.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(8))  # inline | review | comment
+    github_id: Mapped[int] = mapped_column(BigInteger)
+    reviewer: Mapped[str] = mapped_column(String(120), index=True)
+    reviewer_is_bot: Mapped[bool] = mapped_column(Boolean)
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    body: Mapped[str] = mapped_column(Text)
+    commit_sha: Mapped[str] = mapped_column(String(40), default="")
+    path: Mapped[str] = mapped_column(String(500), default="")
+    line: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    diff_hunk: Mapped[str] = mapped_column(Text, default="")
+    review_state: Mapped[str] = mapped_column(String(24), default="")
+    resolved: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    outdated: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    replies: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    author_replied: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    cls: Mapped[str] = mapped_column(String(16), default="", server_default="", index=True)
+    cls_by: Mapped[str] = mapped_column(String(60), default="")  # `rule:<name>` or the model that decided
+    severity: Mapped[str] = mapped_column(String(12), default="")
+    category: Mapped[str] = mapped_column(String(40), default="")
+    valid: Mapped[str] = mapped_column(String(10), default="")  # yes | no | unclear
+    judge_json: Mapped[str] = mapped_column(Text, default="")
+    judged_by: Mapped[str] = mapped_column(String(60), default="")
+    judged: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+
+
+class RdReviewRun(Base):
+    """What one of our own reviews was configured as, what the pull request looked like beforehand and what it cost:
+    one row per `pr_reviews` row that reached the model. The table the configuration selector learns from, together
+    with `rd_items` for the outcome (which of the review's comments were resolved, answered or judged real)."""
+
+    __tablename__ = "rd_review_runs"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    pr_review_id: Mapped[int] = mapped_column(Integer, ForeignKey("pr_reviews.id", ondelete="CASCADE"), unique=True)
+    repo: Mapped[str] = mapped_column(String(200), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    head_sha: Mapped[str] = mapped_column(String(40))
+    config_id: Mapped[str] = mapped_column(String(200), index=True)
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    config_json: Mapped[str] = mapped_column(Text)
+    features_json: Mapped[str] = mapped_column(Text)
+    features_version: Mapped[str] = mapped_column(String(12))
+    status: Mapped[str] = mapped_column(String(16))
+    findings_total: Mapped[int] = mapped_column(Integer)
+    findings_posted: Mapped[int] = mapped_column(Integer)
+    tokens_in: Mapped[int] = mapped_column(BigInteger)
+    tokens_out: Mapped[int] = mapped_column(BigInteger)
+    cache_read: Mapped[int] = mapped_column(BigInteger)
+    turns: Mapped[int] = mapped_column(Integer)
+    cost_usd: Mapped[float] = mapped_column(Float)
+    list_cost_usd: Mapped[float] = mapped_column(Float)
+    seconds: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
+
+
+class RdSync(Base):
+    """How far the collector has read each repository: pull requests updated at or before `through` are in the store."""
+
+    __tablename__ = "rd_syncs"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    repo: Mapped[str] = mapped_column(String(200), unique=True)
+    through: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    updated: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+
+
+class RdFile(Base):
+    """One changed file of a stored pull request, with its patch, so any later feature definition can be computed again
+    without asking GitHub (`reviewdata/enrich.py`). GitHub leaves the patch out for a binary or very large file
+    (`patch` empty, `patch_missing` true); a patch is cut at 200,000 characters."""
+
+    __tablename__ = "rd_files"
+    __table_args__ = (UniqueConstraint("pr_id", "path"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    pr_id: Mapped[int] = mapped_column(Integer, ForeignKey("rd_prs.id", ondelete="CASCADE"), index=True)
+    path: Mapped[str] = mapped_column(String(1000))
+    status: Mapped[str] = mapped_column(String(16))
+    additions: Mapped[int] = mapped_column(Integer)
+    deletions: Mapped[int] = mapped_column(Integer)
+    patch: Mapped[str] = mapped_column(Text, default="")
+    patch_missing: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    previous_path: Mapped[str] = mapped_column(String(1000), default="")
+
+
+class RdRepo(Base):
+    """What a repository looked like when last read: size, languages, age, activity and which conventions it has (root
+    files, instruction files, workflows). One row per repository, replaced on each read; `facts_json` keeps the whole
+    answer so a later feature can come from it."""
+
+    __tablename__ = "rd_repos"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    repo: Mapped[str] = mapped_column(String(200), unique=True)
+    facts_json: Mapped[str] = mapped_column(Text)
+    collected: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))

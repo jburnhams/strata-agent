@@ -99,6 +99,8 @@ class ReviewRuntime:
     large_prs: bool = True
     # Comments a large pull request posts at most; None is no limit.
     large_max_comments: int | None = DEFAULT_LARGE_MAX_COMMENTS
+    # Whether each review is logged to the review data store with its configuration and the pull request's features (reviewdata/live.py).
+    log_review_data: bool = True
     # False only for a benchmark that must review every task to measure the reviewer itself (review/bench.py).
     enforce_size: bool = True
     # Where a finished review's check run links to ('' for no link): this app's address as a reader reaches it; see settings.review_details_url.
