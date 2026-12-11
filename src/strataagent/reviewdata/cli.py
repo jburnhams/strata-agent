@@ -15,7 +15,7 @@ from sqlalchemy import case, func, select
 from strataagent import db, llm, settings
 from strataagent.models import RdItem, RdPr, RdReviewRun
 from strataagent.review.github import ReviewGitHub
-from strataagent.reviewdata import collect, enrich, golden, replay, triage
+from strataagent.reviewdata import collect, enrich, golden, replay, router, triage
 from strataagent.reviewdata.features import as_dict
 
 # Left out of the default repository list: a repository whose pull requests are not ours to learn from.
@@ -377,6 +377,54 @@ def cmd_replay_score(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_router(a: argparse.Namespace) -> int:
+    """The selector experiment on scored replays: fixed arm, rules, ridge and (if installed) XGBoost against the oracle,
+    on unseen repositories and on later pull requests (`router.py`)."""
+    out, _ = _replay_dirs(a)
+    scores = router.load_scores(out)
+    if not scores:
+        sys.exit(f"no scored replays under {out}: run `review-data replay` then `replay-score`")
+    with db.session() as s:
+        rows = {(r.repo, r.number): r for r in s.scalars(select(RdPr))}
+    cheap: list[str] | None = None
+    if a.features == "cheap":
+        cheap = sorted(
+            router.numeric_features(
+                as_dict(
+                    enrich.features.pr_features(files=[], title="", body_chars=0, draft=False, commits=1, labels=[])
+                )
+            )
+        )
+
+    def feats(repo: str, number: int) -> dict[str, Any] | None:
+        r = rows.get((repo, number))
+        return as_dict(json.loads(r.features_json)) if r and r.features_json else None
+
+    def created(repo: str, number: int) -> str:
+        r = rows.get((repo, number))
+        return r.created.isoformat() if r else ""
+
+    data = router.build_data(scores, feats, created, names=cheap)
+    res = router.run_experiment(data, folds=a.folds, boot=a.boot)
+    if a.json:
+        print(json.dumps(res, indent=1))
+        return 0
+    for split, rep in res.items():
+        meta = rep["_meta"]
+        print(
+            f"{split}: {meta['pull_requests']} pull requests, {meta['repositories']} repositories, arms {meta['arms']}"
+        )
+        for name, r in rep.items():
+            if name == "_meta":
+                continue
+            ci = r.get("f1_vs_fixed_ci95")
+            diff = f"  vs fixed {r['f1_vs_fixed']:+.4f} {ci}" if "f1_vs_fixed" in r else ""
+            print(
+                f"  {name:<8} F1 {r['f1']:.4f}  recall {r['recall']:.3f}  cost/PR {r['cost_per_pr']:.4f}  arms {r['arm_counts']}{diff}"
+            )
+    return 0
+
+
 def add_parser(sub: Any) -> None:
     """Add the `review-data` command to the top-level parser's subcommands (`sub`, from `add_subparsers`)."""
     rd = sub.add_parser(
@@ -463,6 +511,18 @@ def add_parser(sub: Any) -> None:
     rs.add_argument("--redo", action="store_true", help="score again what already has a score")
     rs.add_argument("--json", action="store_true")
     rs.set_defaults(fn=cmd_replay_score)
+    ro = rsub.add_parser(
+        "router", help="the selector experiment on scored replays: fixed, rules, ridge, xgboost, oracle"
+    )
+    ro.add_argument("--out-dir", default=REPLAY_DIR)
+    ro.add_argument("--repos-dir", help=argparse.SUPPRESS)
+    ro.add_argument(
+        "--features", choices=("all", "cheap"), default="all", help="cheap: only the features of the file list"
+    )
+    ro.add_argument("--folds", type=int, default=5)
+    ro.add_argument("--boot", type=int, default=1000)
+    ro.add_argument("--json", action="store_true")
+    ro.set_defaults(fn=cmd_router)
     st = rsub.add_parser("stats", help="what the store holds")
     st.add_argument("--top", type=int, default=25)
     st.add_argument("--json", action="store_true")

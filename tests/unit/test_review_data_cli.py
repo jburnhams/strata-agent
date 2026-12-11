@@ -389,3 +389,36 @@ def test_replay_score_prints_the_report(
     ns_.redo = True
     assert cli.cmd_replay_score(ns_) == 0
     assert json.loads(capsys.readouterr().out)["normal"]["recall"] == 1.0
+
+
+def test_router_prints_the_experiment_and_refuses_an_empty_folder(
+    gh: FakeGh, db_session: Session, tmp_path: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from tests.unit.test_review_golden import pr
+    from tests.unit.test_review_router import synthetic
+
+    args = argparse.Namespace(
+        out_dir=str(tmp_path / "none"), features="all", folds=3, boot=20, json=False, repos_dir=None
+    )
+    with pytest.raises(SystemExit, match="no scored replays"):
+        cli.cmd_router(args)
+    scores, feats = synthetic(4, 10)
+    for (repo, number), rec in feats.items():
+        p = pr(db_session, number, repo=repo)
+        p.features_json = json.dumps(rec)
+    db_session.commit()
+    out = tmp_path / "out"
+    for s in scores:
+        d = out / s["arm"]
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{s['repo'].replace('/', '_')}__{s['number']}__r0.score.json").write_text(json.dumps(s))
+    args = argparse.Namespace(out_dir=str(out), features="all", folds=3, boot=20, json=False, repos_dir=None)
+    assert cli.cmd_router(args) == 0
+    text = capsys.readouterr().out
+    assert "unseen_repos:" in text
+    assert "forward_in_time:" in text
+    assert "ridge" in text
+    assert "oracle" in text
+    args.features, args.json = "cheap", True
+    assert cli.cmd_router(args) == 0
+    assert "unseen_repos" in json.loads(capsys.readouterr().out)
