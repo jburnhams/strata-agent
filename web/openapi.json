@@ -2709,6 +2709,10 @@
       "title": "Review Llm Timeout",
       "type": "string"
      },
+     "review_max_comments": {
+      "title": "Review Max Comments",
+      "type": "string"
+     },
      "review_model": {
       "title": "Review Model",
       "type": "string"
@@ -2752,6 +2756,7 @@
      "review_settle",
      "review_workers",
      "review_passes",
+     "review_max_comments",
      "review_post",
      "review_diff_format",
      "redraw_model",

@@ -87,6 +87,8 @@ class ReviewRuntime:
     # Independent review passes whose findings are pooled (review/passes.py): 1 is the single pass; 2 costs about 1.8 times as much for
     # about six points more recall (ReviewBench, docs/review-prompt-changes.md); a third pass added none. A follow-up review is always one pass.
     passes: int = 1
+    # Comments one review posts at most; None is no limit (review/post.py, `DEFAULT_MAX_COMMENTS`).
+    max_comments: int | None = post.DEFAULT_MAX_COMMENTS
     # False only for a benchmark that must review every task to measure the reviewer itself (review/bench.py).
     enforce_size: bool = True
     # The status shown on a PR while its head is reviewed (review/status.py), keyed (repo, number, head_sha); filled by the dispatcher.
@@ -413,6 +415,7 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             model=rt.model,
             mention_allow=rt.cfg.mention_allow,
             min_confidence=rt.min_confidence,
+            max_comments=rt.max_comments,
             prior_fingerprints=prior_fps,
         )
         thread_res = followup.ThreadExecutionResult(rewrites=[], details=[])
