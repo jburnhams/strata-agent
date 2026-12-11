@@ -95,7 +95,7 @@ function Proposal({ proposal, runId }: { proposal: SpinoffRecord; runId: number 
     <li className="grid gap-2 rounded-surface border border-border p-4">
       <div className="flex flex-wrap items-center gap-2">
         <span className="type-body font-medium">{proposal.title}</span>
-        <Status tone={standing === 'Not started' ? 'neutral' : statusTone(status)}>
+        <Status tone={standing === 'Not started' ? 'neutral' : status === 'waiting' ? 'warning' : statusTone(status)}>
           {proposal.gate_state === 'open' ? 'Waiting for you' : standing}
         </Status>
       </div>

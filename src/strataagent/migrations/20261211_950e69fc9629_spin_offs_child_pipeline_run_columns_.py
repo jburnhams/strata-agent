@@ -65,6 +65,8 @@ def upgrade() -> None:
         batch_op.create_index(batch_op.f("ix_spinoffs_parent_run_id"), ["parent_run_id"], unique=False)
 
     with op.batch_alter_table("pipeline_runs", schema=None) as batch_op:
+        # `template:` plus a template name of up to 120 characters.
+        batch_op.alter_column("pipeline_name", existing_type=sa.String(length=120), type_=sa.String(length=140))
         batch_op.add_column(sa.Column("parent_pipeline_run_id", sa.Integer(), nullable=True))
         batch_op.add_column(sa.Column("spun_off_relation", sa.String(length=16), nullable=True))
         batch_op.add_column(sa.Column("spinoff_depth", sa.Integer(), server_default=sa.text("0"), nullable=False))
@@ -93,6 +95,8 @@ def downgrade() -> None:
 
     op.drop_table("spinoffs")
 
+    # Only template wrappers can be longer than the old limit, and they are the rows this migration added.
+    op.execute("UPDATE pipeline_runs SET pipeline_name = substr(pipeline_name, 1, 120)")
     with op.batch_alter_table("pipeline_runs", schema=None) as batch_op:
         batch_op.drop_constraint(
             batch_op.f("fk_pipeline_runs_parent_pipeline_run_id_pipeline_runs"), type_="foreignkey"
@@ -104,5 +108,6 @@ def downgrade() -> None:
         batch_op.drop_column("spinoff_depth")
         batch_op.drop_column("spun_off_relation")
         batch_op.drop_column("parent_pipeline_run_id")
+        batch_op.alter_column("pipeline_name", existing_type=sa.String(length=140), type_=sa.String(length=120))
 
     # ### end Alembic commands ###

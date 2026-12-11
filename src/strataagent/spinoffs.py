@@ -28,7 +28,7 @@ import logging
 from typing import Any, Literal, cast
 
 from pydantic import Field
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
@@ -40,6 +40,9 @@ from strataagent.models import AgentRun, PipelineRun, Spinoff
 logger = logging.getLogger(__name__)
 
 TEMPLATE_PREFIX = "template:"
+PIPELINE_NAME_CHARS = (
+    140  # `PipelineRun.pipeline_name`: the prefix plus the longest template name the API accepts (120)
+)
 # Pipeline run statuses that count as open work for the per-subject cap and for the worker's pass.
 OPEN_STATUSES = ("running", "waiting")
 GATE_EXPIRY = dt.timedelta(days=7)
@@ -121,7 +124,7 @@ def start_template_run(
     waiting on its approval) is created by `launch` when the approval comes. The caller commits."""
     now = dt.datetime.now(dt.UTC)
     pr = PipelineRun(
-        pipeline_name=f"{TEMPLATE_PREFIX}{spec.template_name}",
+        pipeline_name=f"{TEMPLATE_PREFIX}{spec.template_name}"[:PIPELINE_NAME_CHARS],
         status="waiting" if hold else "running",
         current_stage=0,
         input_json=json.dumps({"spec": spec.model_dump(mode="json")}, sort_keys=True),
@@ -163,6 +166,30 @@ def _enter(pr: PipelineRun, state: dict[str, Any], run: AgentRun) -> None:
 # ---------------------------------------------------------------------------------------------------------------------
 # Filing proposals
 # ---------------------------------------------------------------------------------------------------------------------
+
+
+def _lock_subject(s: Session, subject: str) -> None:
+    """Serialise admission for one subject, so two parents cannot both count the same open work and both go over the cap.
+    Postgres takes a transaction-level advisory lock; SQLite has one writer at a time, so the count and the insert already
+    cannot interleave."""
+    if s.get_bind().dialect.name == "postgresql":  # pragma: no cover - the Postgres CI leg runs it
+        s.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": f"spinoff-subject:{subject}"}
+        )
+
+
+def _clean(entry: object) -> dict[str, Any]:
+    """A stored proposal read back for filing. `Complete` normalises these, but a report is data from a run (or from before
+    a template changed), so whatever is malformed is recorded as a declined proposal rather than failing the pipeline."""
+    raw = cast(dict[str, Any], entry) if isinstance(entry, dict) else {}
+    paths, kinds = raw.get("paths"), raw.get("kinds")
+    return {
+        "relation": str(raw.get("relation") or "unknown")[:16],
+        "title": str(raw.get("title") or "(untitled)")[:200],
+        "rationale": str(raw.get("rationale") or "(none given)")[:2000],
+        "paths": [str(p) for p in cast(list[Any], paths)] if isinstance(paths, list) else [],
+        "kinds": [str(k) for k in cast(list[Any], kinds)] if isinstance(kinds, list) else [],
+    }
 
 
 def _open_in_subject(s: Session, subject: str) -> int:
@@ -242,8 +269,10 @@ def _file_one(
         reason = "depth"
     elif relation == "blocks_this" and pr is None:
         reason = "needs_pipeline_run"  # no stage exists to wait and resume
-    elif pr is not None and pr.subject is not None and _open_in_subject(s, pr.subject) >= policy.max_per_subject:
-        reason = "subject_cap"
+    elif pr is not None and pr.subject is not None:
+        _lock_subject(s, pr.subject)
+        if _open_in_subject(s, pr.subject) >= policy.max_per_subject:
+            reason = "subject_cap"
     if reason is not None or policy is None or edge is None:
         return _decline(
             s, run, pr, position, entry, edge.id if edge is not None else "-", reason or "relation_not_offered"
@@ -303,7 +332,7 @@ def file_for_run(s: Session, run: AgentRun) -> list[Spinoff]:
     try:
         for position, entry in enumerate(cast(list[dict[str, Any]], proposals)):
             if position not in done:
-                made.append(_file_one(s, run, pr, position, entry, outcome))
+                made.append(_file_one(s, run, pr, position, _clean(entry), outcome))
     except IntegrityError:
         s.rollback()  # another filer got there first; what it filed stands
         return []
@@ -369,6 +398,16 @@ def _resume_message(s: Session, spec: engine.RunSpec, previous: AgentRun, rows: 
     return "\n\n".join(part for part in parts if part)
 
 
+def _resume_opening(s: Session, spec: engine.RunSpec, previous: AgentRun, rows: list[Spinoff]) -> dict[str, Any]:
+    """The next attempt's one opening message: the text above, with the task's own pinned pictures as `create_run` gives a
+    first attempt (an explicit opening message bypasses that), and no transcript."""
+    message: dict[str, Any] = {"role": "user", "content": _resume_message(s, spec, previous, rows)}
+    if spec.initial_image_refs:
+        message["image_refs"] = list(spec.initial_image_refs)
+        message["pinned_images"] = True
+    return message
+
+
 def resume_run(s: Session, pr: PipelineRun, state: dict[str, Any]) -> AgentRun | None:
     """Look at the children a parked stage waits on. Still waiting: nothing happens and this returns `None`. Abandoned
     (declined, expired, failed...): the stage is blocked (`dependency_abandoned`). Done: a fresh run, the stage's next
@@ -391,7 +430,7 @@ def resume_run(s: Session, pr: PipelineRun, state: dict[str, Any]) -> AgentRun |
         spec,
         pipeline_run_id=pr.id,
         stage_name=previous.stage_name,
-        initial_messages=[{"role": "user", "content": _resume_message(s, spec, previous, rows)}],
+        initial_messages=[_resume_opening(s, spec, previous, rows)],
         effective_system_prompt=json.loads(previous.state_json).get("effective_system_prompt"),
         commit=False,
     )
@@ -405,6 +444,22 @@ def resume_run(s: Session, pr: PipelineRun, state: dict[str, Any]) -> AgentRun |
 # ---------------------------------------------------------------------------------------------------------------------
 
 
+def _claim(s: Session, pr: PipelineRun) -> bool:
+    """Take the pipeline run's checkpoint as this pass read it (a no-op update that matches only if no other pass has
+    moved it). Two workers that both see a finished child or run would otherwise each queue the next attempt, or a stale
+    filer would park a parent that another pass already resumed."""
+    claimed = s.scalars(
+        update(PipelineRun)
+        .where(PipelineRun.id == pr.id, PipelineRun.state_json == pr.state_json, PipelineRun.status == pr.status)
+        .values(updated=PipelineRun.updated)
+        .returning(PipelineRun.id)
+        .execution_options(synchronize_session=False)
+    ).first()
+    if claimed is None:
+        s.rollback()
+    return claimed is not None
+
+
 def advance_template(s: Session, pr: PipelineRun) -> PipelineRun:
     """Follow a template pipeline run one step: file its finished run's proposals, park or resume the stage, or record the
     run's end as the pipeline run's. Safe to call any number of times; commits."""
@@ -412,6 +467,8 @@ def advance_template(s: Session, pr: PipelineRun) -> PipelineRun:
         return pr
     state = cast(dict[str, Any], json.loads(pr.state_json))
     if state.get("waiting_on"):
+        if not _claim(s, pr):
+            return pr
         run = resume_run(s, pr, state)
         if run is not None:
             _enter(pr, state, run)
@@ -422,8 +479,16 @@ def advance_template(s: Session, pr: PipelineRun) -> PipelineRun:
     active = state.get("active_run_id")
     if active is None:
         return pr  # held on its approval
-    run = s.get_one(AgentRun, active)
+    run = s.get(AgentRun, active)
+    if run is None:  # deleted before this pass saw it end: there is nothing left to follow
+        pr.status = "abandoned"
+        pr.abandon_reason = "run_deleted"
+        _write(pr, {**state, "active_run_id": None})
+        s.commit()
+        return pr
     if run.status not in engine.TERMINAL_STATUSES:
+        return pr
+    if not _claim(s, pr):
         return pr
     if after_run(s, pr, state, run):
         s.commit()
@@ -497,6 +562,8 @@ def record_of(s: Session, row: Spinoff) -> SpinoffRecord:
     if child is not None and child_run_id is None:
         attempts = cast(list[int], json.loads(child.state_json).get("attempts") or [])
         child_run_id = attempts[-1] if attempts else None
+    if child_run_id is not None and s.get(AgentRun, child_run_id) is None:
+        child_run_id = None  # deleted: the proposal still shows what became of it, without a link that would 404
     spec = _spec_of(s.get_one(AgentRun, row.parent_run_id))
     edge = edge_for(spec.continuations, row.relation)
     rules = (
@@ -539,20 +606,36 @@ def list_for_run(s: Session, run_id: int) -> list[SpinoffRecord]:
     return [record_of(s, row) for row in rows]
 
 
-def _abandon(s: Session, child_id: int, reason: str) -> None:
-    """The child never started (its approval was declined, lapsed or cancelled): abandon it, and let a parent that was
-    waiting on it find out now rather than at the next pass."""
+def _abandon(s: Session, child_id: int, reason: str) -> PipelineRun | None:
+    """The child never started (its approval was declined, lapsed or cancelled): abandon it. Returns the template
+    parent that may be waiting on it, for the caller to wake (`_wake`) once its own changes are committed."""
     child = s.get_one(PipelineRun, child_id)
     child.status = "abandoned"
     child.abandon_reason = reason
     child.output_json = json.dumps({"reason": reason})
     child.updated = dt.datetime.now(dt.UTC)
     if child.parent_pipeline_run_id is None:  # a follows_this proposal from a run with no pipeline run: nothing waits
-        return
+        return None
     parent = s.get_one(PipelineRun, child.parent_pipeline_run_id)
-    if is_template(parent):
-        s.flush()
-        advance_template(s, parent)
+    return parent if is_template(parent) else None
+
+
+def _wake(s: Session, parents: list[PipelineRun | None]) -> None:
+    """Let parents that waited on an abandoned child find out now rather than at the next pass. Each commits."""
+    for parent in parents:
+        if parent is not None:
+            advance_template(s, parent)
+
+
+def close_open_gates(s: Session, run_id: int) -> None:
+    """A run is being deleted: its approvals still open are cancelled and their held children abandoned (`run_deleted`),
+    so nothing waits on a gate that can no longer be found. The caller commits."""
+    now = dt.datetime.now(dt.UTC)
+    for row in s.scalars(select(Spinoff).where(Spinoff.parent_run_id == run_id, Spinoff.gate_state == "open")):
+        row.gate_state = "cancelled"
+        row.replied_by = "system"
+        row.resolved = now
+        _abandon(s, cast(int, row.child_pipeline_run_id), "run_deleted")  # a gate always has its held child
 
 
 def expire(s: Session) -> None:
@@ -567,10 +650,12 @@ def expire(s: Session) -> None:
             .execution_options(synchronize_session=False)
         )
     )
-    for child_id in lapsed:
-        _abandon(s, cast(int, child_id), "approval_expired")  # a row with a gate always has its child
+    # Every claimed gate is abandoned and committed together, and only then are parents woken (each wake commits), so an
+    # interrupted sweep cannot leave a gate expired with its child still waiting.
+    parents = [_abandon(s, cast(int, child_id), "approval_expired") for child_id in lapsed]  # a gate always has a child
     if lapsed:
         s.commit()
+    _wake(s, parents)
 
 
 def reply(s: Session, spinoff_id: int, decision: Decision, bound_digest: str, *, replied_by: str = "owner") -> Spinoff:
@@ -600,11 +685,19 @@ def reply(s: Session, spinoff_id: int, decision: Decision, bound_digest: str, *,
             return row  # the same answer again: nothing more to do
         expire(s)
         raise ValueError("This approval is no longer open for that proposal.")
+    row = s.get_one(Spinoff, spinoff_id, populate_existing=True)
+    if row.expires is not None and _utc(row.expires) <= dt.datetime.now(dt.UTC):
+        # The claim waited on a row lock past the deadline: a late answer is a lapse, not a yes.
+        s.rollback()
+        expire(s)
+        raise ValueError("This approval is no longer open for that proposal.")
+    parent = None
     if decision == "approve":
         launch(s, s.get_one(PipelineRun, child_id))
     else:
-        _abandon(s, child_id, "spinoff_declined")
+        parent = _abandon(s, child_id, "spinoff_declined")
     s.commit()
+    _wake(s, [parent])
     return s.get_one(Spinoff, spinoff_id, populate_existing=True)
 
 
@@ -629,6 +722,7 @@ def cancel(s: Session, spinoff_id: int, *, replied_by: str = "owner") -> Spinoff
         if row.gate_state == "cancelled":
             return row
         raise ValueError(f"This approval is already {row.gate_state or 'not an approval'}, so it cannot be cancelled.")
-    _abandon(s, child_id, "approval_cancelled")
+    parent = _abandon(s, child_id, "approval_cancelled")
     s.commit()
+    _wake(s, [parent])
     return s.get_one(Spinoff, spinoff_id, populate_existing=True)

@@ -57,7 +57,7 @@ class PipelineRun(Base):
     __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - SQLAlchemy reads it from the class
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
-    pipeline_name: Mapped[str] = mapped_column(String(120))
+    pipeline_name: Mapped[str] = mapped_column(String(140))
     status: Mapped[str] = mapped_column(String(32))
     current_stage: Mapped[int] = mapped_column(Integer)
     input_json: Mapped[str] = mapped_column(Text)

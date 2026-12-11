@@ -365,6 +365,8 @@ def delete_run(s: Session, run_id: int) -> engine.RunSummary:
         delete(ClarifyReply).where(ClarifyReply.gate_id.in_(select(ClarifyGate.id).where(ClarifyGate.run_id == run_id)))
     )
     s.execute(delete(ClarifyGate).where(ClarifyGate.run_id == run_id))
+    spinoffs.close_open_gates(s, run_id)
+    s.flush()
     s.execute(delete(Spinoff).where(Spinoff.parent_run_id == run_id))
     pipeline_run = s.get(PipelineRun, row.pipeline_run_id) if row.pipeline_run_id is not None else None
     if (

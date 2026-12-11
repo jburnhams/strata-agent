@@ -7,8 +7,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from strataagent import engine, gate_api, spinoffs, store, worker
 from strataagent.continuations import (
@@ -21,7 +22,8 @@ from strataagent.continuations import (
 )
 from strataagent.models import AgentRun, PipelineRun, Spinoff
 from strataagent.tools import ToolGroup, make_complete_tool
-from tests.unit.test_clarify import ScriptedLlm, call
+from tests.unit.test_clarify import ScriptedLlm, call, parked
+from tests.unit.test_gate_api import edge_gate
 
 
 def edge(relation: str, *, approval: bool = False, **extra: Any) -> Continuation:
@@ -601,7 +603,7 @@ def test_gate_ids_of_spinoffs_with_no_gate_are_unknown(db_session: Session, tmp_
     assert gate_api.list_gates(db_session).items == []
 
 
-def test_the_gate_list_pages_across_all_three_kinds(db_session: Session, tmp_path: Path):
+def test_the_gate_list_pages_across_spin_off_approvals(db_session: Session, tmp_path: Path):
     start(db_session, spec(approval=True, max_per_subject=50))
     worker.tick(
         db_session,
@@ -613,10 +615,29 @@ def test_the_gate_list_pages_across_all_three_kinds(db_session: Session, tmp_pat
     assert len(first.items) == 1
     assert first.next is not None
     second = gate_api.list_gates(db_session, limit=1, cursor=first.next)
-    assert [g.id for g in first.items + second.items] != []
     assert first.items[0].id != second.items[0].id
     assert second.next is None
     assert all(g.kind == "spinoff_approval" for g in first.items + second.items)
+
+
+def test_the_gate_list_pages_across_all_three_kinds(db_session: Session, tmp_path: Path):
+    start(db_session, spec(approval=True))
+    worker.tick(db_session, llm_client=ScriptedLlm([finish("done", proposal())]), artifact_root=tmp_path)
+    parked(db_session, tmp_path)  # after the tick, which would otherwise drive their queued runs
+    edge_gate(db_session, tmp_path)
+    db_session.expire_all()
+    everything = gate_api.list_gates(db_session)
+    assert {g.kind for g in everything.items} == {"clarify", "edge_approval", "spinoff_approval"}
+    ids = [g.id for g in everything.items]
+    seen: list[str] = []
+    cursor = None
+    while True:  # one at a time, so the cursor has to step across every table's rows
+        page = gate_api.list_gates(db_session, limit=1, cursor=cursor)
+        seen += [g.id for g in page.items]
+        cursor = page.next
+        if cursor is None:
+            break
+    assert seen == ids
 
 
 # --- the run page's list ----------------------------------------------------------------------------------------------
@@ -959,3 +980,124 @@ def test_abandoning_a_child_with_no_parent_pipeline_run_wakes_nobody(db_session:
     db_session.commit()
     spinoffs._abandon(db_session, child.id, "approval_declined")  # pyright: ignore[reportPrivateUsage]
     assert db_session.get_one(PipelineRun, child.id).status == "abandoned"
+
+
+def test_a_malformed_stored_proposal_is_declined_not_fatal(db_session: Session, tmp_path: Path):
+    start(db_session, spec())
+    drain(
+        db_session,
+        ScriptedLlm([call("Complete", "c1", status="done", summary="ok")]),
+        tmp_path,
+    )
+    [pr] = [p for p in db_session.scalars(select(PipelineRun)) if p.parent_pipeline_run_id is None]
+    run = run_of(db_session, pr)
+    outcome = json.loads(run.outcome_json or "{}")
+    outcome["spun_off"] = ["junk", {"relation": 5, "paths": "abc"}]
+    run.outcome_json = json.dumps(outcome)
+    db_session.commit()
+    spinoffs.file_for_run(db_session, run)
+    db_session.commit()
+    rows = db_session.scalars(select(Spinoff).order_by(Spinoff.position)).all()
+    assert [(r.state, r.reason) for r in rows] == [("declined", "relation_not_offered")] * 2
+    assert json.loads(rows[1].paths_json) == []
+
+
+def test_an_approval_answered_after_its_deadline_is_a_lapse_not_a_yes(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _, row, _ = waiting_gate(db_session, tmp_path)
+    digest = row.bound_digest
+    assert digest is not None
+    monkeypatch.setattr(
+        spinoffs, "_utc", lambda value: value.replace(tzinfo=spinoffs.dt.UTC) - spinoffs.dt.timedelta(days=30)
+    )
+    with pytest.raises(ValueError, match="no longer open"):
+        spinoffs.reply(db_session, row.id, "approve", digest)
+    after = db_session.get_one(Spinoff, row.id, populate_existing=True)
+    assert (after.gate_state, after.decision) == ("open", None)  # the claim was rolled back; the sweep decides its fate
+
+
+def test_deleting_a_run_with_an_open_approval_cancels_it_and_drops_the_held_child(db_session: Session, tmp_path: Path):
+    parent, _row, _ = waiting_gate(db_session, tmp_path)
+    store.delete_run(db_session, run_of(db_session, parent).id)
+    assert db_session.scalars(select(Spinoff)).all() == []
+    [child] = children(db_session)
+    assert (child.status, child.abandon_reason) == ("abandoned", "run_deleted")
+
+
+def test_a_template_pipeline_whose_active_run_vanished_is_ended(db_session: Session, tmp_path: Path):
+    parent = start(db_session, spec())
+    run_id = json.loads(parent.state_json)["active_run_id"]
+    store.delete_run(
+        db_session, run_id
+    )  # ends the pipeline run too; put it back as another process's delete would leave it
+    parent.status = "running"
+    parent.abandon_reason = None
+    parent.state_json = json.dumps({**json.loads(parent.state_json), "active_run_id": run_id})
+    db_session.commit()
+    spinoffs.advance_template(db_session, parent)
+    assert (parent.status, parent.abandon_reason) == ("abandoned", "run_deleted")
+
+
+def move_checkpoint(db: Session, pr: PipelineRun) -> None:
+    """Another pass writes the pipeline run's checkpoint under this one: the row changes, the loaded object does not."""
+    loaded = pr.state_json
+    db.execute(
+        update(PipelineRun)
+        .where(PipelineRun.id == pr.id)
+        .values(state_json=json.dumps({**json.loads(loaded), "moved_by": "another pass"}))
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()  # the other pass's write is durable; this pass still holds the old object
+    set_committed_value(pr, "state_json", loaded)
+
+
+def test_a_pass_that_lost_the_checkpoint_while_waiting_does_nothing(db_session: Session, tmp_path: Path):
+    parent = start(db_session, spec())
+    drain(db_session, ScriptedLlm([finish("blocked", proposal("blocks_this"), summary="stuck")]), tmp_path, ticks=1)
+    db_session.refresh(parent)
+    assert parent.status == "waiting"
+    move_checkpoint(db_session, parent)
+    assert spinoffs.advance_template(db_session, parent) is parent
+    stored = json.loads(db_session.get_one(PipelineRun, parent.id, populate_existing=True).state_json)
+    assert stored["moved_by"] == "another pass"  # the other pass's checkpoint stands
+    assert "waiting_on" in stored  # this one neither resumed nor parked it again
+
+
+def test_a_pass_that_lost_the_checkpoint_after_a_run_ended_files_nothing(db_session: Session, tmp_path: Path):
+    parent = start(db_session, spec())
+    run = db_session.get_one(AgentRun, json.loads(parent.state_json)["active_run_id"])
+    run.status = "done"
+    run.outcome_json = json.dumps({"status": "done", "summary": "ok", "spun_off": [proposal()]})
+    db_session.commit()
+    move_checkpoint(db_session, parent)
+    spinoffs.advance_template(db_session, parent)
+    assert db_session.scalars(select(Spinoff)).all() == []
+
+
+def test_a_proposal_whose_child_run_was_deleted_shows_no_link(db_session: Session, tmp_path: Path):
+    start(db_session, spec())
+    drain(
+        db_session,
+        ScriptedLlm([finish("done", proposal()), call("Complete", "c2", status="done", summary="s")]),
+        tmp_path,
+    )
+    [row] = db_session.scalars(select(Spinoff)).all()
+    child = db_session.get_one(PipelineRun, row.child_pipeline_run_id)
+    assert spinoffs.record_of(db_session, row).child_run_id is not None
+    store.delete_run(db_session, run_of(db_session, child).id)
+    record = spinoffs.record_of(db_session, row)
+    assert record.child_run_id is None
+    assert record.child_status is not None
+
+
+def test_a_resumed_attempt_keeps_the_pinned_pictures_of_the_task(db_session: Session, tmp_path: Path):
+    start(db_session, spec())
+    drain(db_session, ScriptedLlm([call("Complete", "c1", status="done", summary="ok")]), tmp_path, ticks=2)
+    run = db_session.scalars(select(AgentRun)).first()
+    assert run is not None
+    with_images = spec().model_copy(update={"initial_image_refs": ["a" * 64]})
+    opening = spinoffs._resume_opening(db_session, with_images, run, [])  # pyright: ignore[reportPrivateUsage]
+    assert opening["image_refs"] == ["a" * 64]
+    assert opening["pinned_images"] is True
+    assert "image_refs" not in spinoffs._resume_opening(db_session, spec(), run, [])  # pyright: ignore[reportPrivateUsage]

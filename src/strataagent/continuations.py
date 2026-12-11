@@ -87,7 +87,9 @@ class ApprovalGate(ApiModel):
     channel: GateChannel | None = None
     bind: Literal["report_hash"] = "report_hash"
     # On expiry the proposal is abandoned. Default: the gate's 7 days.
-    expires_after_s: int | None = Field(default=None, ge=60)
+    expires_after_s: int | None = Field(
+        default=None, ge=60, le=366 * 24 * 3600
+    )  # a year: past it no deadline can be made
 
 
 class ContinuationOn(ApiModel):

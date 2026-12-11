@@ -122,6 +122,7 @@
      "expires_after_s": {
       "anyOf": [
        {
+        "maximum": 31622400.0,
         "minimum": 60.0,
         "type": "integer"
        },
@@ -198,6 +199,7 @@
      "expires_after_s": {
       "anyOf": [
        {
+        "maximum": 31622400.0,
         "minimum": 60.0,
         "type": "integer"
        },

@@ -440,7 +440,7 @@ def advance_pipeline(
         if run.status != "done":
             outcome = {**outcome, "status": run.status, "tolerated": True}
         pstate.setdefault("stage_attempts", {})[str(pr.current_stage)] = _attempts(pstate, run.id)
-        for key in ("retry", "attempts"):
+        for key in ("retry", "attempts", "dependency_attempts"):
             pstate.pop(key, None)
         data[stage.name] = outcome
         pstate["data"] = data

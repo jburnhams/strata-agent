@@ -369,7 +369,15 @@ export const handlers = [
   http.get(at(paths.runSpinoffs), ({ params }) => {
     const id = Number(params.id)
     if (!mock.runs.some(r => r.id === id)) return refused(`There is no run ${String(params.id)}.`, 404)
-    return HttpResponse.json(mock.spinoffs[id] ?? [])
+    const proposals = mock.spinoffs[id] ?? []
+    // A started proposal links to its child's run page, so that run exists once the proposal says it does.
+    for (const p of proposals) {
+      const childId = p.child_run_id
+      if (childId != null && !mock.runs.some(r => r.id === childId)) {
+        mock.runs = [...mock.runs, { ...(mock.runs[0] as RunSummary), id: childId, status: 'running', outcome: null }]
+      }
+    }
+    return HttpResponse.json(proposals)
   }),
   http.post(at(paths.questionReply), async ({ params, request }) => {
     const body = (await request.json()) as { bound_digest: string; option_id: string | null; text: string | null }
@@ -497,10 +505,6 @@ export const handlers = [
         child_status: approved ? 'running' : 'abandoned',
       }
       mock.spinoffs[proposal.parent_run_id] = (mock.spinoffs[proposal.parent_run_id] ?? []).map(p => (p.id === proposal.id ? answered : p))
-      // The child the approval started is a run of its own, so its link on the page opens something.
-      if (approved && !mock.runs.some(r => r.id === 11)) {
-        mock.runs = [...mock.runs, { ...(mock.runs[0] as RunSummary), id: 11, status: 'running', outcome: null }]
-      }
       const resolvedAt = answered.resolved ?? '2026-12-11T10:00:00Z'
       const view: components['schemas']['GateView'] = {
         id: proposal.gate_ref ?? '',
