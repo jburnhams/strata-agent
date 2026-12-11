@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from strataagent import llm
-from strataagent.models import RdItem, RdPr
+from strataagent.models import RdItem, RdPr, RdSync
 from strataagent.reviewdata import cli, collect
 from tests.unit.test_review_data import FakeGraphQL, node
 
@@ -170,3 +170,48 @@ def test_parser_registers_the_commands() -> None:
     assert a.offline
     assert a.recompute
     assert p.parse_args(["review-data", "update", "--repo", "a/b", "--fetch-limit", "3"]).fetch_limit == 3
+
+
+def test_budget_left_reads_the_graphql_allowance_and_trusts_when_unknown() -> None:
+    class G:
+        def __init__(self, left: Any) -> None:
+            self.left = left
+
+        def _get_json(self, path: str) -> Any:
+            if self.left == "boom":
+                raise RuntimeError("down")
+            return {"resources": {"graphql": {"remaining": self.left}}}
+
+    assert cli.budget_left(G(5000)) is True  # type: ignore[arg-type]
+    assert cli.budget_left(G(cli.RESERVE)) is False  # type: ignore[arg-type]
+    assert cli.budget_left(G(None)) is True  # type: ignore[arg-type]
+    assert cli.budget_left(G("boom")) is True  # type: ignore[arg-type]
+
+
+def test_collect_stops_without_a_watermark_when_the_allowance_runs_out(
+    gh: FakeGh, db_session: Session, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def spent(_gh: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(cli, "budget_left", spent)
+    assert cli.cmd_collect(ns()) == 0
+    assert "allowance is nearly spent" in capsys.readouterr().err
+    assert db_session.scalars(select(RdPr)).all() == []
+    s = collect.collect_repo(db_session, gh._graphql, "ada/app", full=True, ok=lambda: False)  # type: ignore[arg-type]
+    assert s.prs == 0
+    assert db_session.scalars(select(RdSync)).all() == []  # no watermark: the next run walks it again
+
+
+def test_a_rate_limit_error_ends_the_run_instead_of_hammering(
+    gh: FakeGh, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[str] = []
+
+    def limited(_s: Any, _g: Any, repo: str, **_k: Any) -> Any:
+        calls.append(repo)
+        raise RuntimeError("GitHub GraphQL error: [{'type': 'RATE_LIMIT'}]")
+
+    monkeypatch.setattr(cli.collect, "collect_repo", limited)
+    assert cli.cmd_collect(ns(repo=["ada/app", "ada/other"])) == 0
+    assert calls == ["ada/app"]

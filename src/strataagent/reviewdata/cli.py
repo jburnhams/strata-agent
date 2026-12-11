@@ -11,9 +11,29 @@ from strataagent import db, llm, settings
 from strataagent.models import RdItem, RdPr, RdReviewRun
 from strataagent.review.github import ReviewGitHub
 from strataagent.reviewdata import collect, enrich, triage
+from strataagent.reviewdata.features import as_dict
 
 # Left out of the default repository list: a repository whose pull requests are not ours to learn from.
 DEFAULT_REPOS = ["jburnhams/*", "-jburnhams/teleport-contest"]
+
+
+# GraphQL points left for the review pipeline and the poller, which share the token: a backfill stops before spending them,
+# and the repositories it did not finish have no watermark, so the next run walks them again.
+RESERVE = 1000
+
+
+def budget_left(gh: ReviewGitHub) -> bool:
+    """True while the token has more than `RESERVE` GraphQL points (`GET /rate_limit` costs none); unknown counts as yes."""
+    try:
+        data = as_dict(gh._get_json("/rate_limit"))  # pyright: ignore[reportPrivateUsage]
+        left = as_dict(as_dict(data.get("resources")).get("graphql")).get("remaining")
+        return not isinstance(left, int) or left > RESERVE
+    except Exception:
+        return True
+
+
+def rate_limited(e: Exception) -> bool:
+    return "RATE_LIMIT" in str(e).upper()
 
 
 def repos_for(gh: ReviewGitHub, given: list[str] | None) -> list[str]:
@@ -46,11 +66,19 @@ def cmd_collect(a: argparse.Namespace) -> int:
     total = collect.Counts()
     with db.session() as s:
         for repo in repos:
+            if not budget_left(gh):
+                print(
+                    f"  stopping at {repo}: GitHub's GraphQL allowance is nearly spent; the next run resumes",
+                    file=sys.stderr,
+                )
+                break
             try:
-                c = collect.collect_repo(s, gh._graphql, repo, full=a.full)  # pyright: ignore[reportPrivateUsage]
+                c = collect.collect_repo(s, gh._graphql, repo, full=a.full, ok=lambda: budget_left(gh))  # pyright: ignore[reportPrivateUsage]
             except Exception as e:  # one unreadable repository does not stop the others
                 s.rollback()
                 print(f"  {repo}: failed: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
+                if rate_limited(e):
+                    break
                 continue
             total.prs, total.items, total.repos = total.prs + c.prs, total.items + c.items, total.repos + 1
             if c.prs:
@@ -72,7 +100,13 @@ def cmd_features(a: argparse.Namespace) -> int:
             if not gh.token:
                 sys.exit("Fetching patches needs a GitHub token: set GITHUB_TOKEN (or GH_TOKEN), or use --offline.")
             q = select(RdPr).where(RdPr.files_fetched.is_(False)).order_by(RdPr.created.desc())
-            for pr in s.scalars(q.limit(a.limit) if a.limit else q).all():
+            for i, pr in enumerate(s.scalars(q.limit(a.limit) if a.limit else q).all()):
+                if i % 25 == 24 and not budget_left(gh):
+                    print(
+                        "  stopping the patch fetch: GitHub's allowance is nearly spent; the next run resumes",
+                        file=sys.stderr,
+                    )
+                    break
                 try:
                     enrich.ensure_repo(s, gh._graphql, pr.repo)  # pyright: ignore[reportPrivateUsage]
                     enrich.store_files(s, pr, enrich.fetch_files(gh._pages, pr.repo, pr.number))  # pyright: ignore[reportPrivateUsage]
@@ -82,6 +116,8 @@ def cmd_features(a: argparse.Namespace) -> int:
                 except Exception as e:  # one unreadable pull request does not stop the rest
                     s.rollback()
                     print(f"  {pr.repo}#{pr.number}: {type(e).__name__}: {str(e)[:160]}", file=sys.stderr)
+                    if rate_limited(e):
+                        break
         todo = select(RdPr)
         if not a.recompute:
             todo = todo.where((RdPr.features_version != enrich.VERSION) | RdPr.id.in_(touched))

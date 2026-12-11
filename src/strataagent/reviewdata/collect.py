@@ -326,6 +326,7 @@ def collect_repo(
     *,
     full: bool = False,
     max_pages: int = 400,
+    ok: Callable[[], bool] | None = None,
 ) -> Counts:
     """Read `repo`'s pull requests, newest-updated first, until one already read (or all of them with `full`)."""
     owner, _, name = repo.partition("/")
@@ -337,6 +338,8 @@ def collect_repo(
     done = False
     touched: list[RdPr] = []
     for _ in range(max_pages):
+        if ok is not None and not ok():  # out of allowance: keep what was read, no watermark, the next run walks again
+            break
         data = graphql(_QUERY, {"owner": owner, "name": name, "cursor": cursor})
         if not data.get(
             "repository"
