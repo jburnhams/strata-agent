@@ -18,7 +18,6 @@ is what *other reviewers* raised, a posted finding that matches none may still b
 lower bound and is reported as such; the clean set is where a posted finding is a likely false positive."""
 
 import datetime
-import fcntl
 import json
 import os
 import re
@@ -151,7 +150,7 @@ def git_env(token: str, scratch: Path) -> dict[str, str]:
     """An environment in which git authenticates to GitHub without the token ever being written to a URL or a config file:
     `GIT_ASKPASS` points at a throwaway script that prints it from the environment."""
     script = scratch / "askpass.sh"
-    script.write_text('#!/bin/sh\necho "$REPLAY_GIT_TOKEN"\n')
+    script.write_text('#!/bin/sh\ncase "$1" in Username*) echo x-access-token ;; *) echo "$REPLAY_GIT_TOKEN" ;; esac\n')
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
     env = dict(os.environ)
     env.update(
@@ -168,6 +167,22 @@ def git_env(token: str, scratch: Path) -> dict[str, str]:
     return env
 
 
+def _lock(fh: Any) -> None:
+    """An exclusive lock on an open file, held until it closes: `fcntl` where there is one, else `msvcrt` (Windows)."""
+    try:
+        import fcntl
+
+        fcntl.flock(fh, fcntl.LOCK_EX)
+    except ImportError:  # pragma: no cover - Windows
+        import msvcrt
+
+        m: Any = msvcrt
+        fh.write(" ")
+        fh.flush()
+        fh.seek(0)
+        m.locking(fh.fileno(), m.LK_LOCK, 1)
+
+
 def checkout(
     repos_dir: Path, repo: str, number: int, base: str, head: str, env: dict[str, str], *, remote: str | None = None
 ) -> Path:
@@ -176,11 +191,11 @@ def checkout(
     from it), shared by every replay of that repository and guarded by a file lock, since replays run side by side. Each
     commit is fetched by SHA, else through the pull request's head ref. `remote` overrides the GitHub URL (tests point it at a
     local repository)."""
-    url = remote or f"https://x-access-token@github.com/{repo}.git"
+    url = remote or f"https://github.com/{repo}.git"
     dest = repos_dir / f"{repo.replace('/', '_')}.git"
     repos_dir.mkdir(parents=True, exist_ok=True)
     with open(dest.with_suffix(".lock"), "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        _lock(lock)
         if not (dest / "HEAD").is_file():
             _git(["init", "-q", "--bare", str(dest)], None, env)
             _git(["remote", "add", "origin", url], dest, env)
