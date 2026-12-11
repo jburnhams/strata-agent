@@ -1,6 +1,7 @@
 """The selector experiment on synthetic paired outcomes, where the right answer is known."""
 
 import random
+import sys
 from typing import Any
 
 import numpy as np
@@ -225,6 +226,9 @@ def test_load_scores_reads_score_files(tmp_path: Any) -> None:
     assert router.load_scores(tmp_path) == [{"arm": "normal"}]
 
 
+@pytest.mark.skipif(
+    sys.platform == "darwin", reason="XGBoost is not installed on macOS (no CPU wheel; the plain one needs libomp)"
+)
 def test_boosted_policy_learns_the_interaction() -> None:
     d = data_of(*synthetic(8, 30))
     p = router.Boosted()
