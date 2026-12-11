@@ -631,7 +631,7 @@ def test_the_gate_list_pages_across_all_three_kinds(db_session: Session, tmp_pat
     ids = [g.id for g in everything.items]
     seen: list[str] = []
     cursor = None
-    while True:  # one at a time, so the cursor has to step across every table's rows
+    for _ in range(10):  # one at a time, so the cursor has to step across every table's rows
         page = gate_api.list_gates(db_session, limit=1, cursor=cursor)
         seen += [g.id for g in page.items]
         cursor = page.next
@@ -1101,3 +1101,12 @@ def test_a_resumed_attempt_keeps_the_pinned_pictures_of_the_task(db_session: Ses
     assert opening["image_refs"] == ["a" * 64]
     assert opening["pinned_images"] is True
     assert "image_refs" not in spinoffs._resume_opening(db_session, spec(), run, [])  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_relation_that_is_not_a_word_is_refused_with_the_other_problems():
+    policy = SpinoffPolicy(relations=["follows_this"])
+    _, problems = normalise_spinoffs(
+        [{**proposal(title=""), "relation": ["x"]}], policy, "done", {"follows_this": ["done"]}
+    )
+    assert any("relation must be one of" in p for p in problems)
+    assert any("title must be" in p for p in problems)

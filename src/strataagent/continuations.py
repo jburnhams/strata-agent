@@ -225,7 +225,12 @@ def normalise_spinoffs(
             problems.append(
                 f"Proposal {position}: a follows_this proposal goes with a run that ended 'done' or 'blocked'."
             )
-        elif starts_on is not None and relation in starts_on and status not in starts_on[relation]:
+        elif (
+            starts_on is not None
+            and isinstance(relation, str)
+            and relation in starts_on
+            and status not in starts_on[relation]
+        ):
             problems.append(
                 f"Proposal {position}: this template starts a {relation} proposal only when the run ends {starts_on[relation]}."
             )

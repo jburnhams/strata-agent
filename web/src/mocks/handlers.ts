@@ -374,7 +374,18 @@ export const handlers = [
     for (const p of proposals) {
       const childId = p.child_run_id
       if (childId != null && !mock.runs.some(r => r.id === childId)) {
-        mock.runs = [...mock.runs, { ...(mock.runs[0] as RunSummary), id: childId, status: 'running', outcome: null }]
+        const child: RunSummary = {
+          ...(mock.runs[0] as RunSummary),
+          id: childId,
+          parent_run_id: p.parent_run_id,
+          pipeline_run_id: p.child_pipeline_run_id,
+          template_name: 'adhoc',
+          status: 'running',
+          turns: 0,
+          cost_usd: 0,
+          outcome: null,
+        }
+        mock.runs = [...mock.runs, child]
       }
     }
     return HttpResponse.json(proposals)
@@ -537,10 +548,14 @@ export const handlers = [
             acted_on: true,
           },
         ],
-        resolution: { reply_id: `${proposal.gate_ref}-reply`, outcome: approved ? 'continue' : 'decline', run_id: null },
+        resolution: {
+          reply_id: `${proposal.gate_ref}-reply`,
+          outcome: approved ? 'continue' : 'decline',
+          run_id: approved ? answered.child_run_id : null,
+        },
         expires_at: proposal.expires ?? resolvedAt,
         created_at: proposal.created,
-        pipeline_run_id: proposal.child_pipeline_run_id,
+        pipeline_run_id: null, // the real API gives the parent's pipeline run, which the proposal record does not carry
         stage: null,
         edge_id: proposal.edge_id,
       }

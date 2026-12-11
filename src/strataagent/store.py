@@ -378,7 +378,9 @@ def delete_run(s: Session, run_id: int) -> engine.RunSummary:
         # it: end it here rather than leave it open.
         pipeline_run.status = "abandoned"
         pipeline_run.abandon_reason = "run_deleted"
-        pipeline_run.state_json = json.dumps({**json.loads(pipeline_run.state_json), "waiting_on": None})
+        pipeline_run.state_json = json.dumps(
+            {**json.loads(pipeline_run.state_json), "waiting_on": None, "active_run_id": None}
+        )
     s.delete(row)
     s.commit()
     return summary

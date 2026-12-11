@@ -88,15 +88,19 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Downgrade schema."""
-    # `spinoffs` references `pipeline_runs`, and SQLite rebuilds `pipeline_runs` for the batch below (dropping it), so
-    # the table goes first or the rebuild fails once it has rows.
+    # `spinoffs` references `pipeline_runs`, and SQLite rebuilds `pipeline_runs` for the batch below by dropping and
+    # recreating it (other tables reference it too, but the existing migrations rebuild it the same way), so this table
+    # goes first or the rebuild fails once it has rows.
     with op.batch_alter_table("spinoffs", schema=None) as batch_op:
         batch_op.drop_index(batch_op.f("ix_spinoffs_parent_run_id"))
 
     op.drop_table("spinoffs")
 
     # Only template wrappers can be longer than the old limit, and they are the rows this migration added.
-    op.execute("UPDATE pipeline_runs SET pipeline_name = substr(pipeline_name, 1, 120)")
+    op.execute(
+        "UPDATE pipeline_runs SET pipeline_name = substr(pipeline_name, 1, 120) "
+        "WHERE pipeline_name LIKE 'template:%' AND length(pipeline_name) > 120"
+    )
     with op.batch_alter_table("pipeline_runs", schema=None) as batch_op:
         batch_op.drop_constraint(
             batch_op.f("fk_pipeline_runs_parent_pipeline_run_id_pipeline_runs"), type_="foreignkey"

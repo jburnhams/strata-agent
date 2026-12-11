@@ -6,6 +6,7 @@ import { api, keys, statusTone, type SpinoffRecord } from '../api'
 const RELATION_WORDS = {
   blocks_this: 'It could not finish without this',
   follows_this: 'It finished its own part, and this also needs doing',
+  unknown: 'It proposed work that could not be read',
 } as const
 
 // Why a proposal was not started, in words. The run proposed it; a rule of the template stopped it.

@@ -535,7 +535,7 @@ class SpinoffRecord(ApiModel):
     id: int
     gate_ref: str | None
     parent_run_id: int
-    relation: Literal["blocks_this", "follows_this"]
+    relation: Literal["blocks_this", "follows_this", "unknown"]  # "unknown": a stored proposal that was malformed
     edge_id: str
     title: str
     rationale: str
@@ -575,7 +575,7 @@ def record_of(s: Session, row: Spinoff) -> SpinoffRecord:
         id=row.id,
         gate_ref=gate_ref(row) if row.gate_state is not None else None,
         parent_run_id=row.parent_run_id,
-        relation=cast(Literal["blocks_this", "follows_this"], row.relation),
+        relation=cast(Literal["blocks_this", "follows_this", "unknown"], row.relation),
         edge_id=row.edge_id,
         title=row.title,
         rationale=row.rationale,

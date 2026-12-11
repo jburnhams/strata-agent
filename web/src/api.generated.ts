@@ -1924,7 +1924,7 @@ export interface components {
              * Relation
              * @enum {string}
              */
-            relation: "blocks_this" | "follows_this";
+            relation: "blocks_this" | "follows_this" | "unknown";
             /** Replied By */
             replied_by: string | null;
             /** Resolved */
