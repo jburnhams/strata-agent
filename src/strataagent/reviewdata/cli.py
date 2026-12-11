@@ -274,7 +274,7 @@ def cmd_replay(a: argparse.Namespace) -> int:
         for r in range(a.repeats)
         for lab in chosen
         for n in a.arm
-        if not replay.result_path(out, n, lab.repo, lab.number, r).exists()
+        if not replay.finished(replay.result_path(out, n, lab.repo, lab.number, r))
     ]
     print(
         f"{len(chosen)} pull requests, {len(jobs)} replays to run ({len(a.arm) * len(chosen) * a.repeats - len(jobs)} already done)"

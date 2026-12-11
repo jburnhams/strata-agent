@@ -200,19 +200,31 @@ def make_remote(tmp: Path) -> tuple[Path, str, str]:
     return r, base, g("rev-parse", "HEAD")
 
 
-def test_checkout_reuses_one_clone_and_lands_on_head(tmp_path: Path) -> None:
+def test_checkout_reuses_one_bare_clone_and_holds_both_commits(tmp_path: Path) -> None:
     remote, base, head = make_remote(tmp_path)
     env = replay.git_env("tok", tmp_path)
     assert (tmp_path / "askpass.sh").stat().st_mode & 0o100
     repos = tmp_path / "repos"
-    tree = replay.checkout(repos, "ada/app", 1, base, head, env, remote=str(remote))
-    assert (tree / "a.py").read_text() == "x = 2\n"
-    (tree / "junk.txt").write_text("left over")
-    again = replay.checkout(repos, "ada/app", 1, base, head, env, remote=str(remote))  # nothing to fetch, junk cleaned
-    assert again == tree
-    assert not (tree / "junk.txt").exists()
+    repo = replay.checkout(repos, "ada/app", 1, base, head, env, remote=str(remote))
+    assert repo.name == "ada_app.git"
+    for sha in (base, head):
+        assert subprocess.run(["git", "cat-file", "-e", sha], cwd=repo, check=False).returncode == 0
+    assert replay.checkout(repos, "ada/app", 1, base, head, env, remote=str(remote)) == repo  # nothing more to fetch
     with pytest.raises(RuntimeError, match="git"):
         replay.checkout(repos, "ada/app", 2, "0" * 40, "1" * 40, env, remote=str(remote))
+
+
+def test_finished_counts_done_and_skipped_but_not_failed(tmp_path: Path) -> None:
+    for name, status in (("a", "done"), ("b", "skipped"), ("c", "failed")):
+        (tmp_path / f"{name}.json").write_text(json.dumps({"status": status}))
+    (tmp_path / "bad.json").write_text("{")
+    assert [replay.finished(tmp_path / f"{n}.json") for n in ("a", "b", "c", "bad", "none")] == [
+        True,
+        True,
+        False,
+        False,
+        False,
+    ]
 
 
 def test_run_one_writes_a_result_and_records_failures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -226,7 +238,7 @@ def test_run_one_writes_a_result_and_records_failures(tmp_path: Path, monkeypatc
 
     def fake_task(_s: Any, **kw: Any) -> dict[str, Any]:
         calls.append(kw)
-        assert Path(kw["env"]["RB_REPO"], "a.py").read_text() == "x = 2\n"
+        assert subprocess.run(["git", "cat-file", "-e", head], cwd=kw["env"]["RB_REPO"], check=False).returncode == 0
         assert json.loads(Path(kw["env"]["RB_PR_JSON"]).read_text())["head"] == head
         return {"findings": [{"file": "a.py", "start_line": 1, "message": "m"}], "usage": {"cost_usd": 0.5, "turns": 7}}
 

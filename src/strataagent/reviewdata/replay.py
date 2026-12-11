@@ -18,6 +18,7 @@ is what *other reviewers* raised, a posted finding that matches none may still b
 lower bound and is reported as such; the clean set is where a posted finding is a likely false positive."""
 
 import datetime
+import fcntl
 import json
 import os
 import re
@@ -170,35 +171,45 @@ def git_env(token: str, scratch: Path) -> dict[str, str]:
 def checkout(
     repos_dir: Path, repo: str, number: int, base: str, head: str, env: dict[str, str], *, remote: str | None = None
 ) -> Path:
-    """A working tree of `repo` at `head`, with `base` present so the diff can be read: one clone per repository (a full one: the pipeline fetches from it by path, and a partial clone would try to reach GitHub without credentials),
-    shared by every replay of it, then the pull request's head and the base fetched by SHA and checked out detached.
-    `remote` overrides the GitHub URL (tests point it at a local repository)."""
+    """A repository holding `base` and `head` of the pull request, for the pipeline to fetch from by path: one bare, full clone per
+    repository (full, because a partial clone would try to reach GitHub without credentials when the pipeline fetches
+    from it), shared by every replay of that repository and guarded by a file lock, since replays run side by side. Each
+    commit is fetched by SHA, else through the pull request's head ref. `remote` overrides the GitHub URL (tests point it at a
+    local repository)."""
     url = remote or f"https://x-access-token@github.com/{repo}.git"
-    dest = repos_dir / repo.replace("/", "_")
+    dest = repos_dir / f"{repo.replace('/', '_')}.git"
     repos_dir.mkdir(parents=True, exist_ok=True)
-    if not (dest / ".git").is_dir():
-        _git(["init", "-q", str(dest)], None, env)
-        _git(["remote", "add", "origin", url], dest, env)
-    for sha, ref in ((base, base), (head, f"pull/{number}/head")):
-        have = subprocess.run(  # noqa: S603
-            ["git", "cat-file", "-e", f"{sha}^{{commit}}"],  # noqa: S607
-            cwd=dest,
-            env=env,
-            capture_output=True,
-            check=False,
-        )
-        if have.returncode == 0:
-            continue
-        try:
-            _git(["fetch", "-q", "--no-tags", "origin", sha], dest, env)
-        except RuntimeError:
-            _git(["fetch", "-q", "--no-tags", "origin", ref], dest, env)
-    _git(["checkout", "-q", "--force", "--detach", head], dest, env)
-    _git(["clean", "-qfdx"], dest, env)
+    with open(dest.with_suffix(".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not (dest / "HEAD").is_file():
+            _git(["init", "-q", "--bare", str(dest)], None, env)
+            _git(["remote", "add", "origin", url], dest, env)
+        for sha, ref in ((base, base), (head, f"pull/{number}/head")):
+            have = subprocess.run(  # noqa: S603
+                ["git", "cat-file", "-e", f"{sha}^{{commit}}"],  # noqa: S607
+                cwd=dest,
+                env=env,
+                capture_output=True,
+                check=False,
+            )
+            if have.returncode == 0:
+                continue
+            try:
+                _git(["fetch", "-q", "--no-tags", "origin", sha], dest, env)
+            except RuntimeError:
+                _git(["fetch", "-q", "--no-tags", "origin", ref], dest, env)
     return dest
 
 
 # ---- one replay ----------------------------------------------------------------------------------------------------
+
+
+def finished(path: Path) -> bool:
+    """Whether a result file holds a review that ran (done or skipped): a failed one is tried again."""
+    try:
+        return json.loads(path.read_text()).get("status") in ("done", "skipped")
+    except (OSError, ValueError):
+        return False
 
 
 def result_path(out_dir: Path, arm: str, repo: str, number: int, repeat: int) -> Path:

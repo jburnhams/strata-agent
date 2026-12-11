@@ -290,7 +290,7 @@ def test_replay_writes_targets_and_runs_one_subprocess_per_missing_result(
 
         path = replay.result_path(tmp_path / "out", "normal", "ada/app", 1, 0)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("{}")
+        path.write_text(json.dumps({"status": "done"}))
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
