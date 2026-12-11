@@ -357,3 +357,24 @@ def test_a_finished_check_and_comment_link_to_the_run_page(http_server: Scripted
     st2.gh.checks_off = False
     st2.finish("done", "clean", 0, 0)
     assert "details_url" not in _checks(http_server)[0][2]
+
+
+def test_a_started_check_is_completed_with_the_link_and_a_multi_pass_review_says_so(
+    http_server: ScriptedServer,
+) -> None:
+    _script_comment_calls(http_server)
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 8})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/8", {"id": 8})
+    st = make(http_server, [0.0])
+    st.gh.checks_off = False
+    st.start()
+    url = "https://omarchy.example/strata-agent/runs/3"
+    st.finish("done", "posted", 1, 1, Usage(turns=2), details_url=url, detail_passes=3)
+    runs = _checks(http_server)
+    assert [m for m, _, _ in runs] == ["POST", "PATCH"]
+    assert "details_url" not in runs[0][2]  # nothing to link to while it runs
+    assert runs[1][2]["details_url"] == url
+    comment = json.loads(
+        [r for r in http_server.requests if r.method in ("POST", "PATCH") and "/issues/" in r.path][-1].body
+    )["body"]
+    assert "(the first of 3 passes)" in comment

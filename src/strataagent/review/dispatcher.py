@@ -322,6 +322,7 @@ def review_pr(
                     threads_replied=replied,
                     result=_result(s, row),
                     details_url=_details_url(s, rt, row),
+                    detail_passes=_passes(s, row),
                 )
                 if noted:
                     try:
@@ -345,6 +346,20 @@ def _details_url(s: Session, rt: ReviewRuntime, row: PrReview) -> str:
         s.rollback()
         return ""
     return f"{rt.details_url}/runs/{run_id}" if run_id is not None else ""
+
+
+def _passes(s: Session, row: PrReview) -> int:
+    """How many agent runs (review passes) the review's pipeline had."""
+    if row.pipeline_run_id is None:
+        return 0
+    try:
+        return int(
+            s.scalar(select(func.count()).select_from(AgentRun).where(AgentRun.pipeline_run_id == row.pipeline_run_id))
+            or 0
+        )
+    except Exception:
+        s.rollback()
+        return 0
 
 
 def _result(s: Session, row: PrReview) -> dict[str, Any]:

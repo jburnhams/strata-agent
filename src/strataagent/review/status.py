@@ -217,6 +217,7 @@ class ReviewStatus:
         threads_replied: int = 0,
         result: dict[str, Any] | None = None,
         details_url: str = "",
+        detail_passes: int = 0,
     ) -> bool:
         """Rewrite the comment with the outcome (and what the review took, when it ran) and take the 👀 off."""
         head = self._head
@@ -244,7 +245,8 @@ class ReviewStatus:
             took = None if self._started is None else self.clock() - self._started  # no duration when start() never ran
             text += f"\n\n{usage.line(took)}"
         if details_url:
-            text += f"\n\n[Run details: transcript, tokens and events]({details_url})"
+            first = f" (the first of {detail_passes} passes)" if detail_passes > 1 else ""
+            text += f"\n\n[Run details{first}: transcript, tokens and events]({details_url})"
         written = self._write(text)
         self._finish_check(status, detail, findings, posted, text, result or {}, details_url)
         self._clear_eyes()

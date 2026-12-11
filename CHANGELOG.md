@@ -5,10 +5,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 ## 2026-12-11
 
 **The check run and the status comment link to the review's run page**
-Jonathan: add the details page behind the check's "Details" link. New setting `review_details_url` (this app's address as a reader reaches it, for example `https://omarchy.jonathanburnhams.com/strata-agent`); a finished review's check run `details_url` and its status comment link to `<base>/runs/<agent run id>`, the existing run page with the transcript, tokens and events. Empty (default): no link. Branch `claude/check-details`.
+Jonathan: add the details page behind the check's "Details" link. New setting `review_details_url` (this app's address as a reader reaches it, for example `https://host.example/strata-agent`); a finished review's check run `details_url` and its status comment link to `<base>/runs/<agent run id>`, the existing run page with the transcript, tokens and events. Empty (default): no link. Branch `claude/check-details`.
 - `src/strataagent/settings.py`, `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`, `web/tests/integration/SettingsScreen.test.tsx`, `tests/unit/test_server.py`: the setting and its surfaces.
 - `src/strataagent/review/runtime.py`, `pipeline.py`, `dispatcher.py` (`_details_url`), `status.py`, `github.py`: the base address into the runtime, the link into `ReviewStatus.finish` and the check run create/update.
-- `docs/review.md`, `tests/unit/test_review_status.py`, `test_review_pipeline.py`.
+- `docs/review.md`, `tests/unit/test_review_status.py`, `test_review_pipeline.py`, `test_review_runtime.py`: the link in the check (create and update) and the comment, a multi-pass review says it links to the first pass, the setting reaching `make_runtime`, and the address validated (http(s), a host, no query or fragment).
 
 **The review also shows on the PR's Checks tab**
 Jonathan: wire the review app into the checks part of a PR, as the third-party review agents do (progress, outcome, findings), keeping the comment. Needs the GitHub App to have **Checks: Read & write**; until it has, one 403 switches the check runs off for that process and everything else carries on. Branch `claude/check-runs`.

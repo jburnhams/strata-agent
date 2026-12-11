@@ -35,6 +35,7 @@ Redraw (`strata-agent redraw`, see docs/still-redraw.md):
 
 import datetime
 import math
+import urllib.parse
 from typing import Literal, cast
 
 from strata_python.settings import ListSetting, Setting, Settings, boolean, non_empty
@@ -113,8 +114,12 @@ def _since(value: str) -> str:
 def _base_url(value: str) -> str:
     """Normaliser for `review_details_url`: empty, or an http(s) address without a trailing slash."""
     text = value.strip().rstrip("/")
-    if text and not text.startswith(("http://", "https://")):
-        raise ValueError(f"review_details_url is an http(s) address such as https://host/strata-agent, not {text!r}")
+    if text:
+        parts = urllib.parse.urlsplit(text)
+        if parts.scheme not in ("http", "https") or not parts.netloc or parts.query or parts.fragment:
+            raise ValueError(
+                f"review_details_url is an http(s) address with a host and no query or fragment, such as https://host/strata-agent, not {text!r}"
+            )
     return text
 
 
