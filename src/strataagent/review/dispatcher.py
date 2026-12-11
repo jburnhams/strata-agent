@@ -289,7 +289,7 @@ def review_pr(
     if (
         rt.post_reviews and not pinned and not allow_closed
     ):  # the PR shows a 👀 and a status comment while this head is reviewed
-        status = ReviewStatus(rt.gh, repo, number, head, rt.model)
+        status = ReviewStatus(rt.gh, repo, number, head, rt.model, details_base=rt.details_url)
         rt.statuses[(repo, number, head)] = status
         status.start()
     try:

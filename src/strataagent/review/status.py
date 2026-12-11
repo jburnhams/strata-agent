@@ -83,11 +83,13 @@ class ReviewStatus:
         datetime.UTC
     )  # the time printed on each update
     calls: int = 0
+    details_base: str = ""  # this app's address as a reader reaches it (settings.review_details_url): '' for no links
     _last_edit: float = field(default=0.0, init=False)
 
     _comment_id: int = field(default=0, init=False)
     _check_id: int = field(default=0, init=False)
     _check_dead: bool = field(default=False, init=False)
+    _run_id: int = field(default=0, init=False)
     _started: float | None = field(default=None, init=False)
 
     def _write(self, text: str) -> bool:
@@ -179,15 +181,29 @@ class ReviewStatus:
             f"Automated review by strata-agent ({self.model}) is reading the diff.",
         )
 
-    def tool_used(self, name: str, args: dict[str, Any]) -> None:
+    def _live_url(self) -> str:
+        """The review agent's run page, once the agent run exists (its first tool call tells us which run it is): a reader can follow the
+        review there while it runs, and read the transcript afterwards."""
+        return f"{self.details_base}/runs/{self._run_id}" if self.details_base and self._run_id else ""
+
+    def tool_used(self, name: str, args: dict[str, Any], run_id: int = 0) -> None:
         self.calls += 1
-        if self.clock() - self._last_edit < MIN_GAP_S:
-            return
+        first_link = bool(run_id) and not self._run_id and bool(self.details_base)
+        if run_id:
+            self._run_id = run_id
+        if not first_link and self.clock() - self._last_edit < MIN_GAP_S:
+            return  # the first time the run is known the link goes up at once, whatever the gap
         self._last_edit = self.clock()
         target = str(args.get("path") or args.get("pattern") or "")[:80]
         latest = f" Latest: {name} {target}".rstrip()
-        self._write(f"👀 Reviewing {self._head} (automated, {self.model}). {self.calls} tool calls so far.{latest}")
-        self._check("in_progress", f"Reviewing {self.head_sha[:8]}", f"{self.calls} tool calls so far.{latest}")
+        url = self._live_url()
+        link = f"\n\n[Follow the review: transcript, tokens and events]({url})" if url else ""
+        self._write(
+            f"👀 Reviewing {self._head} (automated, {self.model}). {self.calls} tool calls so far.{latest}{link}"
+        )
+        self._check(
+            "in_progress", f"Reviewing {self.head_sha[:8]}", f"{self.calls} tool calls so far.{latest}", details_url=url
+        )
 
     def not_reviewing(self, reason: str) -> bool:
         """The PR was seen and will not be reviewed (yet): say so in the status comment, so a PR the poller has looked at is never silent."""
@@ -252,6 +268,7 @@ class ReviewStatus:
         if usage is not None and usage.turns:
             took = None if self._started is None else self.clock() - self._started  # no duration when start() never ran
             text += f"\n\n{usage.line(took)}"
+        details_url = details_url or self._live_url()  # the run the first tool call named, when the caller has none
         if details_url:
             first = f" (the first of {detail_passes} passes)" if detail_passes > 1 else ""
             text += f"\n\n[Run details{first}: transcript, tokens and events]({details_url})"
@@ -306,7 +323,7 @@ def watch_tools(tools: list[ToolSpec], status: ReviewStatus) -> list[ToolSpec]:
 
         def handler(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
             result = inner(ctx, args)
-            status.tool_used(spec.name, args)
+            status.tool_used(spec.name, args, int(getattr(ctx, "run_id", 0) or 0))
             return result
 
         return ToolSpec(

@@ -66,7 +66,7 @@ def test_watched_tools_report_after_they_run() -> None:
     seen: list[tuple[str, Any]] = []
 
     class Spy:
-        def tool_used(self, name: str, args: dict[str, Any]) -> None:
+        def tool_used(self, name: str, args: dict[str, Any], run_id: int = 0) -> None:
             seen.append((name, args))
 
     spec = ToolSpec(name="ReadFile", description="d", parameters={}, handler=lambda _c, _a: ToolResult(text="ok"))
@@ -408,3 +408,55 @@ def test_every_status_write_ends_with_the_time_it_was_made(http_server: Scripted
     assert [x.rsplit("\n", 1)[1] for x in summaries] == [
         c.rsplit("\n", 1)[1] for c in comments
     ]  # the check says the same time
+
+
+def test_the_live_link_goes_up_with_the_first_tool_call_and_is_on_every_progress_update(
+    http_server: ScriptedServer,
+) -> None:
+    _script_comment_calls(http_server)
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 8})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/8", {"id": 8})
+    clock = [0.0]
+    st = ReviewStatus(
+        LocalGitHub(http_server.url, ""),
+        REPO,
+        7,
+        "a" * 40,
+        "m",
+        clock=lambda: clock[0],
+        details_base="https://host.example/strata-agent",
+    )
+    st.gh.checks_off = False
+    st.start()
+    clock[0] += 1  # well inside the 20 s gap: the first tool call still updates, because it names the run
+    st.tool_used("ReadFile", {"path": "x"}, run_id=41)
+    clock[0] += 1
+    st.tool_used("Grep", {"pattern": "y"}, run_id=41)  # inside the gap and nothing new: no write
+    clock[0] += 30
+    st.tool_used("Grep", {"pattern": "z"}, run_id=41)
+    runs = _checks(http_server)
+    assert [(m, b.get("details_url")) for m, _, b in runs] == [
+        ("POST", None),  # started: the run does not exist yet
+        ("PATCH", "https://host.example/strata-agent/runs/41"),
+        ("PATCH", "https://host.example/strata-agent/runs/41"),
+    ]
+    comments = [
+        json.loads(r.body)["body"]
+        for r in http_server.requests
+        if r.method in ("POST", "PATCH") and "/issues/" in r.path and not r.path.endswith("/reactions")
+    ]
+    assert "(https://host.example/strata-agent/runs/41)" in comments[1]
+    assert "Follow the review" not in comments[0]
+    st.finish("done", "posted", 1, 1)  # no link given by the caller: the live one is kept
+    assert _checks(http_server)[-1][2]["details_url"] == "https://host.example/strata-agent/runs/41"
+
+
+def test_without_a_base_address_there_is_no_link(http_server: ScriptedServer) -> None:
+    _script_comment_calls(http_server)
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 8})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/8", {"id": 8})
+    st = make(http_server, [0.0])
+    st.gh.checks_off = False
+    st.start()
+    st.tool_used("ReadFile", {"path": "x"}, run_id=41)
+    assert all("details_url" not in b for _, _, b in _checks(http_server))

@@ -8,6 +8,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 Jonathan: it is hard to tell when the last action was, and so whether a review has died. Every write to the status comment and the check run now ends with `Updated <date> <time> UTC` (the comment as a small-print last line, the check run in its summary), refreshed on each progress edit (at most every 20 s while the review calls tools) and on the outcome. A status that stops changing is visibly stale. Branch `claude/status-timestamp`.
 - `src/strataagent/review/status.py`: `ReviewStatus.wall` (injectable) and `_stamp`.
 - `tests/unit/test_review_status.py`: the stamp on the comment and check across start, progress and finish; the other assertions read around it.
+- Jonathan: the check's "View more details" went to the app's GitHub repository, because a running review had no `details_url` (it was set only at the end). The first tool call now names the review agent's run, so from then on every progress update puts `details_url` (the run page at `review_details_url`) on the check and a "Follow the review" line in the comment (`ReviewStatus.details_base`, `tool_used(run_id=)`, `watch_tools` passes `ctx.run_id`); the first call bypasses the 20 s gap so the link is up at once. A PR that is not reviewed has no run page, so its check keeps GitHub's default link.
 
 
 **Review data: replays are kept in the database (`rd_replays`, `review-data replay-import`)**
