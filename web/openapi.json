@@ -3543,6 +3543,10 @@
       "title": "Retrospective Model",
       "type": "string"
      },
+     "review_details_url": {
+      "title": "Review Details Url",
+      "type": "string"
+     },
      "review_diff_format": {
       "enum": [
        "unified",
@@ -3597,6 +3601,7 @@
      "default_priority",
      "review_repos",
      "review_since",
+     "review_details_url",
      "review_model",
      "review_llm_timeout",
      "review_settle",

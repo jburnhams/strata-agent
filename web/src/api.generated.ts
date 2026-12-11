@@ -1954,6 +1954,8 @@ export interface components {
             redraw_model: string;
             /** Retrospective Model */
             retrospective_model: string;
+            /** Review Details Url */
+            review_details_url: string;
             /**
              * Review Diff Format
              * @enum {string}

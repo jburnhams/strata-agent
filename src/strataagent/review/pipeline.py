@@ -92,6 +92,8 @@ class ReviewRuntime:
     max_comments: int | None = post.DEFAULT_MAX_COMMENTS
     # False only for a benchmark that must review every task to measure the reviewer itself (review/bench.py).
     enforce_size: bool = True
+    # Where a finished review's check run links to ('' for no link): this app's address as a reader reaches it; see settings.review_details_url.
+    details_url: str = ""
     # The status shown on a PR while its head is reviewed (review/status.py), keyed (repo, number, head_sha); filled by the dispatcher.
     statuses: dict[tuple[str, int, str], ReviewStatus] = field(
         default_factory=lambda: dict[tuple[str, int, str], ReviewStatus]()

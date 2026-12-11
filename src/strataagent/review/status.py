@@ -108,6 +108,7 @@ class ReviewStatus:
         conclusion: str = "",
         text: str = "",
         annotations: list[dict[str, Any]] | None = None,
+        details_url: str = "",
     ) -> None:
         """Show the same on the PR's Checks tab: create the check run, or update it once there is one. Best effort like the comment, and
         switched off for the rest of the process after a 403: the app has no Checks permission (yet), and every call would fail the same."""
@@ -124,10 +125,23 @@ class ReviewStatus:
                 )
         try:
             if self._check_id:
-                self.gh.update_check_run(self.repo, self._check_id, status=status, output=output, conclusion=conclusion)
+                self.gh.update_check_run(
+                    self.repo,
+                    self._check_id,
+                    status=status,
+                    output=output,
+                    conclusion=conclusion,
+                    details_url=details_url,
+                )
             else:
                 self._check_id = self.gh.create_check_run(
-                    self.repo, self.head_sha, CHECK_NAME, status=status, output=output, conclusion=conclusion
+                    self.repo,
+                    self.head_sha,
+                    CHECK_NAME,
+                    status=status,
+                    output=output,
+                    conclusion=conclusion,
+                    details_url=details_url,
                 )
         except Exception as e:
             if "Resource not accessible by integration" in str(
@@ -202,6 +216,7 @@ class ReviewStatus:
         threads_resolved: int = 0,
         threads_replied: int = 0,
         result: dict[str, Any] | None = None,
+        details_url: str = "",
     ) -> bool:
         """Rewrite the comment with the outcome (and what the review took, when it ran) and take the 👀 off."""
         head = self._head
@@ -228,43 +243,49 @@ class ReviewStatus:
         if usage is not None and usage.turns:
             took = None if self._started is None else self.clock() - self._started  # no duration when start() never ran
             text += f"\n\n{usage.line(took)}"
+        if details_url:
+            text += f"\n\n[Run details: transcript, tokens and events]({details_url})"
         written = self._write(text)
-        self._finish_check(status, detail, findings, posted, text, result or {})
+        self._finish_check(status, detail, findings, posted, text, result or {}, details_url)
         self._clear_eyes()
         return written
 
     def _finish_check(
-        self, status: str, detail: str, findings: int, posted: int, text: str, result: dict[str, Any]
+        self,
+        status: str,
+        detail: str,
+        findings: int,
+        posted: int,
+        text: str,
+        result: dict[str, Any],
+        details_url: str = "",
     ) -> None:
         """Complete the check run. Never `failure`: a review is advice, and a red check would hold up a merge; findings are `neutral` with
-        annotations on their lines, a clean review is `success`, and a head that was not reviewed is `skipped`."""
+        annotations on their lines, a clean review is `success`, and a head that was not reviewed is `skipped`. `details_url` is the
+        check's "Details" link."""
         head = self.head_sha[:8]
         raw: list[Any] = cast(list[Any], result.get("annotations") or [])
         annotations: list[dict[str, Any]] = [cast(dict[str, Any], a) for a in raw if isinstance(a, dict)]
         body = str(result.get("body") or "")
         if status == "done" and posted:
-            self._check(
-                "completed",
-                f"{posted} comment{'s' if posted != 1 else ''} on {head}",
-                text,
-                conclusion="neutral",
-                text=body,
-                annotations=annotations,
-            )
+            title, conclusion = f"{posted} comment{'s' if posted != 1 else ''} on {head}", "neutral"
         elif status == "done" and not findings:
-            self._check("completed", f"Nothing to flag on {head}", text, conclusion="success", text=body)
+            title, conclusion = f"Nothing to flag on {head}", "success"
         elif status == "done":
-            self._check(
-                "completed",
-                f"{findings} finding{'s' if findings != 1 else ''} held back on {head}",
-                text,
-                conclusion="neutral",
-                text=body,
-            )
+            title, conclusion = f"{findings} finding{'s' if findings != 1 else ''} held back on {head}", "neutral"
         elif status in ("skipped", "stale"):
-            self._check("completed", "Not reviewed", text, conclusion="skipped")
+            title, conclusion = "Not reviewed", "skipped"
         else:
-            self._check("completed", f"Review of {head} did not finish", text, conclusion="neutral")
+            title, conclusion = f"Review of {head} did not finish", "neutral"
+        self._check(
+            "completed",
+            title,
+            text,
+            conclusion=conclusion,
+            text=body if status == "done" else "",
+            annotations=annotations if status == "done" and posted else None,
+            details_url=details_url,
+        )
 
 
 def watch_tools(tools: list[ToolSpec], status: ReviewStatus) -> list[ToolSpec]:

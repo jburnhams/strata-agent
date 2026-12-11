@@ -321,6 +321,7 @@ def review_pr(
                     threads_resolved=resolved,
                     threads_replied=replied,
                     result=_result(s, row),
+                    details_url=_details_url(s, rt, row),
                 )
                 if noted:
                     try:
@@ -329,6 +330,21 @@ def review_pr(
                     except Exception:  # the mark only spares a later poll one write
                         s.rollback()
     return row
+
+
+def _details_url(s: Session, rt: ReviewRuntime, row: PrReview) -> str:
+    """Where the review's check run and comment link to: the review agent's run page in this app (empty when no base address is set, or the
+    review never ran an agent)."""
+    if not rt.details_url or row.pipeline_run_id is None:
+        return ""
+    try:
+        run_id = s.scalar(
+            select(AgentRun.id).where(AgentRun.pipeline_run_id == row.pipeline_run_id).order_by(AgentRun.id).limit(1)
+        )
+    except Exception:
+        s.rollback()
+        return ""
+    return f"{rt.details_url}/runs/{run_id}" if run_id is not None else ""
 
 
 def _result(s: Session, row: PrReview) -> dict[str, Any]:

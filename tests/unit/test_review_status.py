@@ -336,3 +336,24 @@ def test_more_than_fifty_annotations_say_so(http_server: ScriptedServer) -> None
     [(_, _, body)] = _checks(http_server)
     assert len(body["output"]["annotations"]) == 50
     assert "10 more comments are in the review" in body["output"]["summary"]
+
+
+def test_a_finished_check_and_comment_link_to_the_run_page(http_server: ScriptedServer) -> None:
+    _script_comment_calls(http_server)
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 6})
+    st = make(http_server, [0.0])
+    st.gh.checks_off = False
+    url = "https://omarchy.example/strata-agent/runs/12"
+    st.finish("done", "posted", 1, 1, Usage(turns=2), details_url=url)
+    [(_, _, body)] = _checks(http_server)
+    assert body["details_url"] == url  # the check's "Details" link
+    comment = json.loads(
+        [r for r in http_server.requests if r.method in ("POST", "PATCH") and "/issues/" in r.path][-1].body
+    )["body"]
+    assert f"({url})" in comment
+    # No base address, no link: a check run without one is as before.
+    http_server.requests.clear()
+    st2 = make(http_server, [0.0])
+    st2.gh.checks_off = False
+    st2.finish("done", "clean", 0, 0)
+    assert "details_url" not in _checks(http_server)[0][2]
