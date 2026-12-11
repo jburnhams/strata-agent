@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from strataagent.models import RdFile, RdPr, RdRepo
+from strataagent.models import RdFile, RdItem, RdPr, RdRepo, RdSync
 from strataagent.reviewdata import collect, enrich, patchfeatures
 from tests.unit.test_review_data import FakeGraphQL, node
 
@@ -175,6 +175,7 @@ def test_a_registered_method_and_feature_group_join_the_log(db_session: Session)
     class Rt:
         model, passes, max_comments, diff_format, min_confidence = "m", 1, 15, "numbered", "medium"
         numbered_tools, max_turns, enforce_size = True, 40, True
+        max_cost_usd, post_reviews, post_clean = 3.0, False, False
 
     methods.register_method("repo_guide", lambda rt: True)
     methods.register_method("never", lambda rt: False)
@@ -184,7 +185,11 @@ def test_a_registered_method_and_feature_group_join_the_log(db_session: Session)
     try:
         cfg = live.config_of(Rt())
         assert cfg["methods"] == ["repo_guide"]
-        assert live.config_id(cfg).endswith("/p1/c15+repo_guide")
+        assert live.config_id(cfg).startswith("m/v3r/p1/c15+repo_guide#")
+        assert live.config_id({**cfg, "diff_format": "unified"}) != live.config_id(
+            cfg
+        )  # every setting is part of the arm
+        assert live.config_id({**cfg, "resolved_models": "x"}) == live.config_id(cfg)
         collect.collect_repo(db_session, FakeGraphQL([node(1)]), "ada/app")
         feat = json.loads(db_session.scalars(select(RdPr)).one().features_json)
         assert feat["guide_covers_changed_paths"] is True
@@ -194,3 +199,63 @@ def test_a_registered_method_and_feature_group_join_the_log(db_session: Session)
     finally:
         methods.METHODS.clear()
         methods.FEATURE_GROUPS.clear()
+
+
+def test_patch_edge_cases_that_review_found() -> None:
+    sql = patchfeatures.PatchFile("db/q.sql", "modified", 1, 1, "@@ -1 +1 @@\n--- old comment\n+-- new comment\n")
+    out = patchfeatures.patch_features([sql])
+    assert out["patch_lines_removed"] == 1  # `--- old comment` is a removed line, not a file header
+    assert out["n_comment_line_removed"] == 1
+    rename = patchfeatures.PatchFile("b.py", "renamed", 0, 0, "", previous_path="a.py")
+    assert not patchfeatures.patch_features([rename])["unreliable"]  # a rename has no patch because nothing was edited
+    assert (
+        patchfeatures.patch_features([rename], expected_files=3)["patch_files_missing"] == 2
+    )  # fewer files fetched than changed
+    assert patchfeatures.patch_features([rename], expected_files=3)["unreliable"]
+    prod = patchfeatures.PatchFile("src/a.py", "modified", 1, 1, "@@ -1 +1 @@\n-    assert x\n+    assert y\n")
+    test = patchfeatures.PatchFile("tests/test_a.py", "modified", 0, 1, "@@ -1 +0,0 @@\n-    assert z\n")
+    out = patchfeatures.patch_features([prod, test])
+    assert (out["n_prod_assert_added"], out["n_prod_assert_removed"], out["n_assert_removed"]) == (1, 1, 1)
+
+
+def test_source_and_doc_shares_follow_the_review_findings() -> None:
+    from strataagent.reviewdata import features
+
+    elixir = [features.FileChange("lib/app.ex", 40, 0)]
+    assert features.pr_features(elixir, title="", body_chars=0, draft=False, commits=1, labels=[])[
+        "source_without_test"
+    ]
+    reqs = [features.FileChange("requirements.txt", 5, 0), features.FileChange("a.py", 5, 0)]
+    assert features.pr_features(reqs, title="", body_chars=0, draft=False, commits=1, labels=[])["doc_share"] == 0.0
+
+
+def test_a_truncated_patch_is_flagged_and_a_missing_repository_leaves_no_watermark(db_session: Session) -> None:
+    import pytest
+
+    big = "@@ -1 +1 @@\n+" + "x" * (enrich.MAX_PATCH + 10)
+    files = enrich.fetch_files(
+        lambda *_a, **_k: [{"filename": "a.py", "status": "modified", "additions": 1, "changes": 1, "patch": big}],
+        "ada/app",
+        1,
+    )
+    assert files[0].patch_missing
+    assert len(files[0].patch) == enrich.MAX_PATCH
+
+    def gone(_q: str, _v: dict[str, Any]) -> dict[str, Any]:
+        return {"repository": None}
+
+    with pytest.raises(RuntimeError, match="not readable"):
+        collect.collect_repo(db_session, gone, "ada/gone")
+    assert not db_session.scalars(select(RdSync)).all()
+
+
+def test_a_later_author_reply_beyond_the_first_page_still_counts(db_session: Session) -> None:
+    n = node(1)
+    thread = n["reviewThreads"]["nodes"][0]
+    thread["comments"]["nodes"] = thread["comments"]["nodes"][:1]  # the page held only the reviewer's comment
+    thread["comments"]["totalCount"] = 45
+    thread["lastComments"] = {"nodes": [{"author": {"login": "ada"}}]}
+    collect.collect_repo(db_session, FakeGraphQL([n]), "ada/app")
+    item = db_session.scalars(select(RdItem).where(RdItem.kind == "inline")).one()
+    assert item.author_replied
+    assert item.replies == 44

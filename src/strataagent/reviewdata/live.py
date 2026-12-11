@@ -8,6 +8,7 @@ are computed from the files GitHub lists for the head, the same extractor the co
 collected row of the same pull request agree."""
 
 import datetime
+import hashlib
 import json
 from typing import Any, cast
 
@@ -34,24 +35,36 @@ def config_of(rt: Any) -> dict[str, Any]:
         "numbered_tools": rt.numbered_tools,
         "max_turns": rt.max_turns,
         "enforce_size": rt.enforce_size,
+        "max_cost_usd": rt.max_cost_usd,
+        "post_reviews": rt.post_reviews,
+        "post_clean": rt.post_clean,
         "methods": methods.active_methods(rt),
     }
 
 
 def config_id(cfg: dict[str, Any]) -> str:
-    """Readable key: `<model>/<prompt>/p<passes>/c<limit>` plus `+<method>` for each optional method in use (`methods.py`); the other settings are in `config_json`."""
+    """Key two reviews share exactly when they were set up the same way: a readable part (`<model>/<prompt>/p<passes>/c<limit>`
+    plus `+<method>` for each optional method in use, `methods.py`) and a short hash of the whole configuration, so a change
+    to any other setting (diff format, confidence floor, turn or cost limits, posting) is a different arm too."""
     limit = "all" if cfg.get("max_comments") is None else cfg["max_comments"]
     names: list[str] = [str(m) for m in cast(list[Any], cfg.get("methods") or [])]
     extra = "".join(f"+{m}" for m in names)
-    return f"{cfg['model']}/{cfg['prompt']}/p{cfg['passes']}/c{limit}{extra}"
+    # The resolved models are an outcome of the group name (`small` may answer with another model next month), not a setting.
+    stable = {k: v for k, v in cfg.items() if k != "resolved_models"}
+    digest = hashlib.sha1(json.dumps(stable, sort_keys=True).encode()).hexdigest()[:6]  # noqa: S324 - a label, not security
+    return f"{cfg['model']}/{cfg['prompt']}/p{cfg['passes']}/c{limit}{extra}#{digest}"
 
 
-def features_for(s: Session, gh: Any, repo: str, number: int) -> dict[str, Any]:
+def features_for(s: Session, gh: Any, repo: str, number: int, head_sha: str) -> dict[str, Any]:
     """The `f2` feature record of the pull request as it is now: read it into the store (one GraphQL call), fetch its patches
     and the repository's facts if the store lacks them, and compute. The store row is the same one the collector fills."""
     pr = collect.collect_one(s, gh._graphql, repo, number)  # pyright: ignore[reportPrivateUsage]
     if pr is None:
         raise LookupError(f"{repo}#{number} is not readable")
+    if (
+        pr.head_sha != head_sha
+    ):  # a push during the review, or a back-test of an earlier head: the files are not the ones reviewed
+        raise LookupError(f"head moved: reviewed {head_sha[:8]}, the pull request is at {pr.head_sha[:8]}")
     enrich.ensure_repo(s, gh._graphql, repo)  # pyright: ignore[reportPrivateUsage]
     if not pr.files_fetched:
         enrich.store_files(s, pr, enrich.fetch_files(gh._pages, repo, number))  # pyright: ignore[reportPrivateUsage]
@@ -76,7 +89,7 @@ def record_review(
     cfg = config_of(rt)
     cfg["resolved_models"] = getattr(usage, "models", "") if usage is not None else ""
     try:
-        feat = features_for(s, rt.gh, row.repo, row.number)
+        feat = features_for(s, rt.gh, row.repo, row.number, row.head_sha)
     except Exception as e:  # features are the optional half: the configuration and cost are worth keeping without them
         s.rollback()
         feat = {"version": enrich.VERSION, "error": f"{type(e).__name__}: {e}"[:200]}
@@ -98,7 +111,7 @@ def record_review(
         cache_read=int(getattr(usage, "cache_read", 0) or 0),
         turns=int(getattr(usage, "turns", 0) or 0),
         cost_usd=float(getattr(usage, "cost_usd", 0) or 0),
-        list_cost_usd=float(getattr(usage, "listed_usd", 0.0) or 0.0),
+        list_cost_usd=float(getattr(usage, "list_cost_usd", None) or getattr(usage, "cost_usd", 0.0) or 0.0),
         seconds=seconds,
     )
     s.add(run)

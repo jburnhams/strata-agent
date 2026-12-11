@@ -118,7 +118,8 @@ def fetch_files(pages: Callable[..., Any], repo: str, number: int) -> list[patch
                 additions=int(f.get("additions") or 0),
                 deletions=int(f.get("deletions") or 0),
                 patch=patch[:MAX_PATCH],
-                patch_missing=not patch and int(f.get("changes") or 0) > 0,
+                # No patch for a changed file (binary, or too large for GitHub), or one cut here: the counters are partial.
+                patch_missing=(not patch and int(f.get("changes") or 0) > 0) or len(patch) > MAX_PATCH,
                 previous_path=str(f.get("previous_filename") or ""),
             )
         )
@@ -178,7 +179,7 @@ def full_features(s: Session, pr: RdPr, *, with_history: bool = True) -> dict[st
     out: dict[str, Any] = {k: v for k, v in base.items() if k != "version"}
     groups.append("size" if files else "size_summary_only")
     if files:
-        out.update(patchfeatures.patch_features(files))
+        out.update(patchfeatures.patch_features(files, expected_files=pr.changed_files))
         groups.append("patch")
     if pr.process_json:
         out.update(contextfeatures.process_features(pr, process))

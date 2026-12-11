@@ -3543,6 +3543,10 @@
       "title": "Retrospective Model",
       "type": "string"
      },
+     "review_data_model": {
+      "title": "Review Data Model",
+      "type": "string"
+     },
      "review_details_url": {
       "title": "Review Details Url",
       "type": "string"
@@ -3610,6 +3614,7 @@
      "review_max_comments",
      "review_post",
      "review_diff_format",
+     "review_data_model",
      "redraw_model",
      "redraw_judge_model",
      "retrospective_model"

@@ -241,6 +241,9 @@ def test_collect_marks_a_cut_connection_truncated(db_session: Session) -> None:
         ("bump", "dependabot[bot]", True, "comment", "chatter"),
         ("  ", "bob", False, "comment", "chatter"),
         ("This drops the lock before the write.", "codex[bot]", True, "inline", None),
+        ("LGTM, except the retry loop never sleeps.", "bob", False, "comment", None),
+        ("This exceeds the limit of the buffer and misses a rate limit check.", "bob", False, "comment", None),
+        ("Possible SQL injection here", "snyk-bot", True, "comment", None),
         ("Skipped because rate limit: this function should check for None.", "bob", False, "inline", None),
     ],
 )
@@ -266,9 +269,19 @@ def test_parse_verdict_accepts_the_shape_and_refuses_the_rest() -> None:
     )
     assert (v.cls, v.severity, v.valid, v.findings) == ("finding", "high", "yes", 2)
     assert triage.parse_verdict('{"cls": "skipped", "reason": "limit"}').severity == ""
-    odd = triage.parse_verdict('{"cls": "finding", "severity": "urgent", "valid": "maybe", "findings": "x"}')
-    assert (odd.severity, odd.valid, odd.findings, odd.category) == ("low", "unclear", 1, "other")
-    for bad, why in (("no json", "no JSON"), ('{"cls": "poem"}', "unknown class"), ("{broken}", "not valid JSON")):
+    good = '"category": "style", "valid": "unclear", "findings": 1'
+    for bad, why in (
+        ("no json", "no JSON"),
+        ('{"cls": "poem"}', "unknown class"),
+        ("{broken}", "not valid JSON"),
+        ("[1, 2]", "no JSON object"),
+        ('{"x": 1} {"cls": "finding"}', "not valid JSON"),
+        ('{"cls": "finding", "severity": "urgent", ' + good + "}", "severity"),
+        ('{"cls": "finding", "severity": "low", "category": "style", "valid": "maybe", "findings": 1}', "valid"),
+        ('{"cls": "finding", "severity": "low", "category": "vibes", "valid": "yes", "findings": 1}', "category"),
+        ('{"cls": "finding", "severity": "low", "category": "style", "valid": "yes", "findings": "x"}', "findings"),
+        ('{"cls": "finding", "severity": "low", "category": "style", "valid": "yes", "findings": 0}', "findings"),
+    ):
         with pytest.raises(ValueError, match=why):
             triage.parse_verdict(bad)
 
@@ -337,12 +350,12 @@ def test_judge_records_verdicts_errors_and_leaves_infrastructure_failures(db_ses
     assert retried == 0  # "garbled" still garbled; nothing newly judged
 
 
-def test_item_prompt_shows_the_thread_outcome_and_trims(db_session: Session) -> None:
+def test_item_prompt_hides_the_thread_outcome(db_session: Session) -> None:
     collect.collect_repo(db_session, FakeGraphQL([node(1)]), "ada/app")
     pr = db_session.scalars(select(RdPr)).one()
     it = db_session.scalars(select(RdItem).where(RdItem.kind == "inline")).one()
     text = triage.item_prompt(it, pr)
-    assert "resolved=yes" in text
-    assert "author_replied=yes" in text
     assert "src/app.py:12" in text
     assert "lock.release()" in text
+    assert "resolved" not in text.lower().replace("thread", "")  # validity is judged without what became of the thread
+    assert "author_replied" not in text

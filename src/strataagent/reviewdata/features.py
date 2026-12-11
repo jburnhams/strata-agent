@@ -28,8 +28,8 @@ _LOCK = re.compile(
 _GENERATED = re.compile(
     r"(\.min\.(js|css)|\.map|\.snap|\.generated\.[a-z]+|_pb2\.py|\.pb\.go|(^|/)dist/|(^|/)vendor/|(^|/)node_modules/)$|(^|/)(dist|vendor|node_modules)/"
 )
-_TEST = re.compile(r"(^|/)(tests?|__tests__|spec|e2e)/|(^|/)test_[^/]*$|[._-](test|spec)\.[a-z]+$|_test\.(go|py)$")
-_DOC = re.compile(r"(^|/)(docs?|documentation)/|\.(md|rst|txt|adoc)$", re.I)
+TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec|e2e)/|(^|/)test_[^/]*$|[._-](test|spec)\.[a-z]+$|_test\.(go|py)$")
+_DOC = re.compile(r"(^|/)(docs?|documentation)/|\.(md|rst|adoc)$", re.I)
 _MIGRATION = re.compile(r"(^|/)(migrations?|alembic)/")
 _CI = re.compile(r"(^|/)(\.github/|\.gitlab-ci|Dockerfile|docker-compose|Jenkinsfile|\.circleci/)")
 _DEPS = re.compile(
@@ -61,8 +61,15 @@ def language(path: str) -> str:
     return _LANGUAGES.get(base.rsplit(".", 1)[-1].lower(), "other") if "." in base else "other"
 
 
+_ASSET = re.compile(
+    r"\.(png|jpe?g|gif|svg|ico|webp|pdf|csv|tsv|txt|lock|log|zip|gz|woff2?|ttf|mp[34]|wav|bin|dat)$|(^|/)(LICENSE|NOTICE|CODEOWNERS)$",
+    re.I,
+)
+
+
 def _is_source(path: str) -> bool:
-    return not _TEST.search(path) and language(path) not in ("docs", "config", "other")
+    """Code in a language we know, or in one we do not (an unknown extension that is not an asset or data file)."""
+    return not TEST_PATH.search(path) and language(path) not in ("docs", "config") and not _ASSET.search(path)
 
 
 def _entropy(counts: Counter[str]) -> float:
@@ -115,7 +122,7 @@ def pr_features(
         "language_entropy": _entropy(code_lang),
         "dominant_language": code_lang.most_common(1)[0][0] if code_lang else "",
         "lock_or_generated_files": len(files) - len(eligible),
-        "test_share": share(_TEST.search),
+        "test_share": share(TEST_PATH.search),
         "doc_share": share(_DOC.search),
         "migration_files": count(_MIGRATION.search),
         "ci_files": count(_CI.search),
@@ -123,7 +130,7 @@ def pr_features(
         "added_files": sum(1 for f in files if f.change == "ADDED"),
         "deleted_files": sum(1 for f in files if f.change == "DELETED"),
         "renamed_files": sum(1 for f in files if f.change in ("RENAMED", "COPIED")),
-        "source_without_test": bool(count(_is_source)) and not count(_TEST.search),
+        "source_without_test": bool(count(_is_source)) and not count(TEST_PATH.search),
         "title_chars": len(title),
         "body_chars": body_chars,
         "draft": draft,

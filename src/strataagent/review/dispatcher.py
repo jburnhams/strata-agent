@@ -308,11 +308,6 @@ def review_pr(
         try:
             row.updated = _now()
             s.commit()
-            try:  # the configuration, features and cost of this review for the review data store; never fails a review
-                if rt.log_review_data:
-                    record_review(s, row, rt, usage=_usage(s, row), seconds=(row.updated - row.created).total_seconds())
-            except Exception:
-                s.rollback()
             remove_tree(workdir)
         finally:  # the PR's comment and 👀 are ended even if the commit above failed
             if status is not None:
@@ -336,7 +331,22 @@ def review_pr(
                         s.commit()
                     except Exception:  # the mark only spares a later poll one write
                         s.rollback()
+            _log_review_data(
+                s, rt, row
+            )  # last: the PR's comment is final and the checkout is gone before any extra call is made
     return row
+
+
+def _log_review_data(s: Session, rt: ReviewRuntime, row: PrReview) -> None:
+    """The configuration, features and cost of this review for the review data store (`reviewdata/live.py`). Never fails a
+    review, but says so in the log when it cannot, so a broken store is noticed."""
+    if not rt.log_review_data:
+        return
+    try:
+        record_review(s, row, rt, usage=_usage(s, row), seconds=(row.updated - row.created).total_seconds())
+    except Exception:
+        s.rollback()
+        log.warning("review data log failed for %s#%s %s", row.repo, row.number, row.head_sha[:8], exc_info=True)
 
 
 def _details_url(s: Session, rt: ReviewRuntime, row: PrReview) -> str:

@@ -16,6 +16,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from strataagent.reviewdata.features import TEST_PATH
+
 # (name, regex, which side): "+" added lines, "-" removed lines, "+-" counted in both under the same name.
 COUNTERS: list[tuple[str, str, str]] = [
     ("todo_added", r"\b(TODO|FIXME|HACK|XXX)\b", "+"),
@@ -170,6 +172,8 @@ COUNTERS: list[tuple[str, str, str]] = [
     ("recursion_hint_added", r"(?i)\brecurs\w+", "+"),
     ("return_none_added", r"\breturn\s+(None|null|nil|undefined|false|\[\]|\{\})\s*;?\s*$", "+"),
 ]
+# Counted only in test files: elsewhere an `assert` is a runtime check, not a test (`prod_assert_*` keeps those apart).
+_TEST_ONLY = {"test_def_added", "test_def_removed", "assert_added", "assert_removed", "test_skip_added"}
 _COMPILED = [(n, re.compile(r, re.M if r.startswith("(?") else 0), side) for n, r, side in COUNTERS]
 
 _CONFIG = re.compile(
@@ -202,18 +206,19 @@ class PatchFile:
 
 
 def _lines(patch: str) -> tuple[list[str], list[str], list[int]]:
-    """Added lines, removed lines (without their marker) and the size of each hunk."""
+    """Added lines, removed lines (without their marker) and the size of each hunk. GitHub's `patch` has no `---`/`+++` file
+    header (it starts at the first `@@`), so a removed line that begins `--` (an SQL comment) is a line, not a header."""
     added: list[str] = []
     removed: list[str] = []
     hunks: list[int] = []
     for ln in patch.split("\n"):
         if ln.startswith("@@"):
             hunks.append(0)
-        elif ln.startswith("+") and not ln.startswith("+++"):
+        elif ln.startswith("+"):
             added.append(ln[1:])
             if hunks:
                 hunks[-1] += 1
-        elif ln.startswith("-") and not ln.startswith("---"):
+        elif ln.startswith("-"):
             removed.append(ln[1:])
             if hunks:
                 hunks[-1] += 1
@@ -227,9 +232,11 @@ def _signature_changes(added: Iterable[str], removed: Iterable[str]) -> int:
     return sum(1 for ln in added if (m := name.match(ln)) and m.group(1) in old and old[m.group(1)] != ln.strip())
 
 
-def patch_features(files: list[PatchFile]) -> dict[str, Any]:
-    """The `patch` feature group of a pull request."""
+def patch_features(files: list[PatchFile], expected_files: int | None = None) -> dict[str, Any]:
+    """The `patch` feature group of a pull request. `expected_files` is the pull request's own file count: when more files
+    changed than were fetched (GitHub lists at most 3000, we read 300) the row is `unreliable` and says how many are missing."""
     counts = dict.fromkeys((n for n, _, _ in COUNTERS), 0)
+    counts["prod_assert_added"] = counts["prod_assert_removed"] = 0
     all_added: list[str] = []
     all_removed: list[str] = []
     hunks: list[int] = []
@@ -237,8 +244,10 @@ def patch_features(files: list[PatchFile]) -> dict[str, Any]:
     kinds = {"config": 0, "schema": 0, "entry": 0, "sql": 0, "template": 0, "build": 0, "docker": 0, "dep": 0}
     missing = 0
     for f in files:
-        if f.patch_missing or not f.patch:
+        if f.patch_missing:
             missing += 1
+            continue
+        if not f.patch:  # a pure rename or a mode change: nothing was edited
             continue
         a, r, h = _lines(f.patch)
         all_added += a
@@ -257,7 +266,12 @@ def patch_features(files: list[PatchFile]) -> dict[str, Any]:
         ):
             if rx.search(f.path):
                 kinds[key] += 1
+        in_test = bool(TEST_PATH.search(f.path))
         for n, rx, side in _COMPILED:
+            if n in _TEST_ONLY and not in_test:
+                n = f"prod_{n}" if n.startswith("assert_") else None  # type: ignore[assignment]
+                if n is None:
+                    continue
             lines = a if side == "+" else r
             counts[n] += sum(1 for ln in lines if rx.search(ln))
     changed = len(all_added) + len(all_removed)
@@ -265,8 +279,8 @@ def patch_features(files: list[PatchFile]) -> dict[str, Any]:
     out.update(
         {
             "patch_files": len(files) - missing,
-            "patch_files_missing": missing,
-            "unreliable": missing > 0,
+            "patch_files_missing": missing + max(0, (expected_files or 0) - len(files)),
+            "unreliable": missing > 0 or (expected_files or 0) > len(files),
             "patch_lines_added": len(all_added),
             "patch_lines_removed": len(all_removed),
             "hunks": len(hunks),

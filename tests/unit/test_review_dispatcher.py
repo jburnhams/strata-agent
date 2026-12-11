@@ -662,7 +662,7 @@ def test_a_review_that_ran_is_logged_with_its_configuration_and_features(
         ],
     )
     script_pr(http_server, remote, 7)
-    graphql_pr = {"data": {"repository": {"pullRequest": node(7)}}}
+    graphql_pr = {"data": {"repository": {"pullRequest": node(7, headRefOid=remote.head)}}}
     graphql_repo = {
         "data": {
             "repository": {
@@ -682,7 +682,7 @@ def test_a_review_that_ran_is_logged_with_its_configuration_and_features(
     assert row is not None
     logged = db_session.scalars(select(RdReviewRun)).one()
     assert logged.pr_review_id == row.id
-    assert logged.config_id.endswith("/p1/c15")
+    assert "/p1/c15#" in logged.config_id
     assert logged.findings_total == 1
     feat = json.loads(logged.features_json)
     assert feat["version"] == "f2"
@@ -695,10 +695,10 @@ def test_a_failing_data_log_never_fails_the_review(
     http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
 ) -> None:
     script_pr(http_server, remote, 7)
-    http_server.route("POST", "/graphql", {"errors": [{"message": "nope"}]})
+    http_server.route("POST", "/graphql", {"data": {"repository": {"pullRequest": node(7, headRefOid="d" * 40)}}})
     rt = runtime(http_server, remote, tmp_path, log_review_data=True)
     row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
     assert row is not None
     assert row.status == "done"
     logged = db_session.scalars(select(RdReviewRun)).one()
-    assert "error" in json.loads(logged.features_json)
+    assert "head moved" in json.loads(logged.features_json)["error"]  # the files are not the ones reviewed

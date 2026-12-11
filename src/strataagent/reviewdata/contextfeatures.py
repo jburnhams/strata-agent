@@ -1,7 +1,9 @@
 """Features of the pull request's process, the repository it is in and the history before it.
 
-Three groups, each from what was knowable when the pull request was opened or reviewed (never from what happened after
-the review: later comments, merges and fixes are outcomes, not inputs):
+Three groups, each meant to be what was knowable when the pull request was opened or reviewed (never what happened after
+the review: comments, merges, time to merge and who took part are outcomes, not inputs). Where GitHub only gives the final
+state (force pushes, review requests, assignees, the checks at the head), a record of an old pull request is as of when it
+was read, which may be after the review; a record made at review time (`live.py`) is as of then:
 
 - `process`: title, body, branch, commits, checks, requests and timing, read from GitHub (`collect.py` stores the raw
   facts in `RdPr.process_json`; this turns them into numbers).
@@ -56,8 +58,6 @@ def process_features(pr: RdPr, raw: dict[str, Any]) -> dict[str, Any]:
     commits = cast(list[dict[str, Any]], raw.get("commit_list") or [])
     msgs = [str(c.get("message") or "") for c in commits]
     dates = [d for c in commits if (d := _utc(c.get("date")))]
-    merged = _utc(pr.merged_at)
-    closed = _utc(pr.closed_at)
     checks = cast(dict[str, Any], raw.get("checks") or {})
     branch = str(raw.get("branch") or "")
     out: dict[str, Any] = {
@@ -97,13 +97,9 @@ def process_features(pr: RdPr, raw: dict[str, Any]) -> dict[str, Any]:
         "created_hour_utc": created.hour,
         "created_weekday": created.weekday(),
         "created_weekend": created.weekday() >= 5,
-        "open_hours": round((cast(datetime.datetime, merged or closed) - created).total_seconds() / 3600, 2)
-        if (merged or closed)
-        else None,
         "force_pushes": int(raw.get("force_pushes") or 0),
         "review_requests": int(raw.get("review_requests") or 0),
         "assignees": int(raw.get("assignees") or 0),
-        "participants": int(raw.get("participants") or 0),
         "has_milestone": bool(raw.get("milestone")),
         "closing_issues": int(raw.get("closing_issues") or 0),
         "is_cross_repository": bool(raw.get("cross_repository")),
@@ -179,7 +175,14 @@ def history_features(s: Session, pr: RdPr) -> dict[str, Any]:
     by_author = in_repo & (RdPr.author == pr.author)
     n_repo = s.scalar(select(func.count()).select_from(RdPr).where(in_repo)) or 0
     n_author = s.scalar(select(func.count()).select_from(RdPr).where(by_author)) or 0
-    merged_author = s.scalar(select(func.count()).select_from(RdPr).where(by_author, RdPr.state == "MERGED")) or 0
+    merged_author = (
+        s.scalar(
+            select(func.count())
+            .select_from(RdPr)
+            .where(by_author, RdPr.merged_at.is_not(None), RdPr.merged_at < pr.created)
+        )
+        or 0
+    )
     recent = (
         s.scalar(
             select(func.count())

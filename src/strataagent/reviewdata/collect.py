@@ -32,7 +32,6 @@ additions deletions changedFiles bodyText body headRefName isCrossRepository aut
 author { login __typename }
 milestone { title }
 assignees { totalCount }
-participants { totalCount }
 reviewRequests { totalCount }
 closingIssuesReferences { totalCount }
 forcePushes: timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) { totalCount }
@@ -65,6 +64,7 @@ reviewThreads(first: 100) {
         originalCommit { oid }
       }
     }
+    lastComments: comments(last: 10) { nodes { author { login } } }
   }
 }
 comments(first: 100) {
@@ -167,7 +167,6 @@ def _process(node: dict[str, Any]) -> dict[str, Any]:
         "locked": bool(node.get("locked")),
         "milestone": str(as_dict(node.get("milestone")).get("title") or ""),
         "assignees": _total(node.get("assignees")),
-        "participants": _total(node.get("participants")),
         "review_requests": _total(node.get("reviewRequests")),
         "closing_issues": _total(node.get("closingIssuesReferences")),
         "force_pushes": _total(node.get("forcePushes")),
@@ -301,7 +300,7 @@ def store_pr(s: Session, repo: str, node: dict[str, Any], *, compute: bool = Tru
             resolved=bool(t.get("isResolved")),
             outdated=bool(t.get("isOutdated")),
             replies=max(len(later), _total(t.get("comments")) - 1),
-            author_replied=any(_actor(c.get("author"))[0] == author for c in later),
+            author_replied=any(_actor(c.get("author"))[0] == author for c in [*later, *_nodes(t.get("lastComments"))]),
         )
     for c in _nodes(node.get("comments")):
         who, bot = _actor(c.get("author"))
@@ -339,7 +338,11 @@ def collect_repo(
     touched: list[RdPr] = []
     for _ in range(max_pages):
         data = graphql(_QUERY, {"owner": owner, "name": name, "cursor": cursor})
-        conn = cast(dict[str, Any], ((data.get("repository") or {}).get("pullRequests")) or {})
+        if not data.get(
+            "repository"
+        ):  # not readable (renamed, deleted, no access): no watermark, the caller reports it
+            raise RuntimeError(f"{repo} is not readable with this token")
+        conn = as_dict(as_dict(data.get("repository")).get("pullRequests"))
         for node in _nodes(conn):
             updated = cast(datetime.datetime, _ts(node["updatedAt"]))
             if through is not None and updated < through:
