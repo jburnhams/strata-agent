@@ -1,6 +1,6 @@
 import { HttpResponse, http } from 'msw'
 import { describe, expect, it } from 'vite-plus/test'
-import { approvalFixture, channelFixture, questionFixture, runsEmpty, runsError } from '../../src/mocks/handlers'
+import { approvalFixture, channelFixture, questionFixture, spinoffFixture, runsEmpty, runsError } from '../../src/mocks/handlers'
 import { openApp, screen, waitFor, within } from '../utils/render'
 import { mock, server } from '../utils/server'
 
@@ -265,5 +265,74 @@ describe('A run waiting for a person', () => {
     await user.click(screen.getByRole('button', { name: 'Send answer' }))
     expect(await screen.findByText('Answered')).toBeInTheDocument()
     expect(screen.getByText('Blue')).toBeInTheDocument()
+  })
+})
+
+describe('Work a run proposed', () => {
+  it('has no section for a run that proposed nothing', async () => {
+    openApp('/runs/2')
+    await screen.findByRole('heading', { level: 1, name: 'Run #2' })
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Proposed work' })).not.toBeInTheDocument())
+  })
+
+  it('names a proposal waiting on you, and approving starts it', async () => {
+    mock.spinoffs[2] = [spinoffFixture(2)]
+    const { user } = openApp('/runs/2')
+    const list = await screen.findByRole('list', { name: 'Proposed work' })
+    expect(within(list).getByText('Update the parser docs')).toBeInTheDocument()
+    expect(within(list).getByText('Waiting for you')).toBeInTheDocument()
+    expect(within(list).getByText('It finished its own part, and this also needs doing.')).toBeInTheDocument()
+    expect(within(list).getByText('Where: docs/')).toBeInTheDocument()
+    expect(within(list).getByText(/Starts only if you approve/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Start this work' }))
+    const started = await within(list).findByRole('link', { name: 'Run #11' })
+    expect(started).toHaveAttribute('href', '/runs/11')
+    expect(within(list).queryByRole('button', { name: 'Start this work' })).not.toBeInTheDocument()
+    expect(mock.spinoffs[2]?.[0]?.decision).toBe('approve')
+  })
+
+  it('drops a proposal you do not want started', async () => {
+    mock.spinoffs[2] = [{ ...spinoffFixture(2), relation: 'blocks_this' }]
+    const { user } = openApp('/runs/2')
+    expect(await screen.findByText('It could not finish without this.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Do not start' }))
+    expect(await screen.findByText('You chose not to start it.')).toBeInTheDocument()
+    expect(mock.spinoffs[2]?.[0]?.decision).toBe('reject')
+  })
+
+  it('says why a proposal was refused, and shows the work that started by itself', async () => {
+    mock.spinoffs[2] = [spinoffFixture(2, 'declined'), { ...spinoffFixture(2, 'started'), id: 2, title: 'Fix the lexer' }]
+    openApp('/runs/2')
+    expect(await screen.findByText('Not started: work that was itself spun off may not spin off more.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Start this work' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Run #11' })).toBeInTheDocument()
+  })
+
+  it('says so when nobody answered in time, or the approval was cancelled, or the reason is not one it knows', async () => {
+    mock.spinoffs[2] = [
+      spinoffFixture(2, 'dropped'),
+      { ...spinoffFixture(2, 'dropped'), id: 2, gate_state: 'cancelled', title: 'Cancelled one' },
+      { ...spinoffFixture(2, 'declined'), id: 3, reason: 'something_new', title: 'Odd one' },
+      { ...spinoffFixture(2, 'declined'), id: 4, reason: null, title: 'Reasonless one' },
+    ]
+    openApp('/runs/2')
+    expect(await screen.findByText('Nobody answered in time, so it was dropped.')).toBeInTheDocument()
+    expect(screen.getByText('The approval was cancelled, so it was dropped.')).toBeInTheDocument()
+    expect(screen.getAllByText('Not started.')).toHaveLength(2)
+  })
+
+  it('shows the sentence when the server refuses an answer', async () => {
+    mock.spinoffs[2] = [{ ...spinoffFixture(2), bound_digest: 'e'.repeat(64) }]
+    server.use(
+      http.post('*/api/gates/:id/replies', () =>
+        HttpResponse.json({ detail: 'This approval is no longer open for that proposal.' }, { status: 400 }),
+      ),
+    )
+    const { user } = openApp('/runs/2')
+    await user.click(await screen.findByRole('button', { name: 'Start this work' }))
+    expect((await screen.findAllByText(/This approval is no longer open for that proposal/)).length).toBeGreaterThan(0)
+    await user.click(screen.getByRole('button', { name: 'Do not start' }))
+    await waitFor(() => expect(screen.getAllByText(/This approval is no longer open for that proposal/).length).toBeGreaterThan(0))
   })
 })

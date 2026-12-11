@@ -65,6 +65,15 @@ class PipelineRun(Base):
     output_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
     updated: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    # A spin-off is a child pipeline run (agent-design `pipelines.md` §7f): who it came from, how, and how deep. 0 and
+    # None for work that was not spun off. `subject` is the issue or pull request key the caps count over.
+    parent_pipeline_run_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("pipeline_runs.id"), nullable=True, index=True, default=None
+    )
+    spun_off_relation: Mapped[str | None] = mapped_column(String(16), nullable=True, default=None)
+    spinoff_depth: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    subject: Mapped[str | None] = mapped_column(String(200), nullable=True, index=True, default=None)
+    abandon_reason: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
 
 
 class AgentRun(Base):
@@ -452,3 +461,41 @@ class BenchPr(Base):
     scores_json: Mapped[str] = mapped_column(Text)
     findings_json: Mapped[str] = mapped_column(Text)
     golden_json: Mapped[str] = mapped_column(Text)
+
+
+class Spinoff(Base):
+    """One proposal in a run's `Complete.report.spun_off`, and what the harness did with it (agent-design
+    `orchestration.md` §6, `pipelines.md` §7f, `outputs.md` §7c). The run only ever proposes; this row is the harness's
+    answer: `filed` (a child pipeline run exists, possibly waiting on a person) or `declined` with the cap or rule that
+    stopped it. The gate fields are the `spinoff_approval` gate when the edge is declared with an approval, and stay
+    empty for an `auto` edge. The proposal is frozen when filed, so the gate's digest covers it exactly."""
+
+    __tablename__ = "spinoffs"
+    __table_args__ = (
+        UniqueConstraint("parent_run_id", "position"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    parent_run_id: Mapped[int] = mapped_column(Integer, ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer)  # the entry's index in the report, so refiling is idempotent
+    parent_pipeline_run_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("pipeline_runs.id"), nullable=True)
+    relation: Mapped[str] = mapped_column(String(16))
+    edge_id: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(200))
+    rationale: Mapped[str] = mapped_column(Text)
+    paths_json: Mapped[str] = mapped_column(Text)
+    kinds_json: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(String(16))  # filed | declined
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str | None] = mapped_column(String(64), default=None)  # why it was declined
+    child_pipeline_run_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("pipeline_runs.id"), unique=True, nullable=True, default=None
+    )
+    # The `spinoff_approval` gate, when the edge asks a person.
+    bound_digest: Mapped[str | None] = mapped_column(String(64), default=None)
+    gate_state: Mapped[str | None] = mapped_column(String(16), default=None)  # open | resolved | expired | cancelled
+    expires: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    decision: Mapped[str | None] = mapped_column(String(16), default=None)
+    replied_by: Mapped[str | None] = mapped_column(String(32), default=None)
+    resolved: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), default=None)

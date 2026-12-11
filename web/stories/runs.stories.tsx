@@ -1,5 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { approvalFixture, channelFixture, mock, questionFixture, runsEmpty, runsError, runsSlow } from '../src/mocks/handlers'
+import {
+  approvalFixture,
+  channelFixture,
+  mock,
+  questionFixture,
+  runsEmpty,
+  runsError,
+  runsSlow,
+  spinoffFixture,
+} from '../src/mocks/handlers'
 import { AppAt } from './app-at'
 
 const meta = {
@@ -42,5 +51,19 @@ export const WaitingOnAChannel: Story = {
   beforeEach: () => {
     mock.runs = mock.runs.map(r => (r.id === 3 ? { ...r, status: 'waiting_human' } : r))
     mock.questions[3] = [channelFixture(3)]
+  },
+}
+
+// A run that finished and proposed work outside its scope: one waits on an approval, one a rule stopped.
+export const ProposedWork: Story = {
+  render: () => <AppAt route="/runs/2" />,
+  beforeEach: () => {
+    mock.spinoffs[2] = [spinoffFixture(2), { ...spinoffFixture(2, 'declined'), id: 2, title: 'Rewrite the changelog' }]
+  },
+}
+export const ProposedWorkStarted: Story = {
+  render: () => <AppAt route="/runs/2" />,
+  beforeEach: () => {
+    mock.spinoffs[2] = [spinoffFixture(2, 'started')]
   },
 }

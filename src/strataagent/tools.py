@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent.artifacts import ArtifactRef, format_stub, preview_text, store_text
+from strataagent.continuations import SpinoffPolicy, normalise_spinoffs
 
 ToolUse = Literal["during", "finish", "both"]
 Visibility = Literal["loaded", "deferred", "hidden"]
@@ -347,6 +348,7 @@ def make_complete_tool(
     *,
     criteria: list[str] | None = None,
     check: Callable[[dict[str, Any]], list[str]] | None = None,
+    spinoffs: SpinoffPolicy | None = None,
 ) -> ToolSpec:
     """Keel's structured `Complete` ending tool with frozen acceptance-criteria and deterministic post-checks."""
     frozen = list(criteria or [])
@@ -393,6 +395,12 @@ def make_complete_tool(
                     is_error=True,
                 )
 
+        if spinoffs is not None and "spun_off" in args:
+            proposals, problems = normalise_spinoffs(args["spun_off"], spinoffs, status)
+            if problems:
+                return ToolResult(text="Complete rejected:\n- " + "\n- ".join(problems), is_error=True)
+            args = {**args, "spun_off": proposals}
+
         if status == "done" and check is not None:
             check_errors = check(args)
             if check_errors:
@@ -427,6 +435,34 @@ def make_complete_tool(
             },
         }
         required.append("criteria")
+
+    if spinoffs is not None and spinoffs.max_per_run > 0:
+        props["spun_off"] = {
+            "type": "array",
+            "maxItems": spinoffs.max_per_run,
+            "description": (
+                "Work you found outside your scope that you did NOT do. Each entry is a proposal the harness turns into "
+                "its own run; you never start it. `blocks_this`: you cannot finish without it, so end with status "
+                "'blocked' and this run is picked up again with its report. `follows_this`: you finished your own scope "
+                "and something else also needs doing. A proposal is not a way to hand off your own task: do what is in "
+                "scope first."
+            ),
+            "items": {
+                "type": "object",
+                "properties": {
+                    "relation": {"type": "string", "enum": list(spinoffs.relations)},
+                    "title": {"type": "string", "description": "What needs doing, in one line."},
+                    "rationale": {"type": "string", "description": "Why this run did not do it."},
+                    "paths": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Where the work is, as best you know.",
+                    },
+                    "kinds": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["relation", "title", "rationale"],
+            },
+        }
 
     # The criteria are frozen at spawn and the gate matches them verbatim, so the model must see their exact text:
     # without it, a trial run on Haiku invented its own criteria and status='done' was refused by the gate.

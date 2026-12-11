@@ -14,7 +14,7 @@ from typing import Any, Literal
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from strataagent import channels, clarify, engine, gates, llm, mcp_client, settings
+from strataagent import channels, clarify, engine, gates, llm, mcp_client, settings, spinoffs
 from strataagent.builtins import keel_builtin_tools, make_ask_user_tool
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.redraw import harness as redraw_harness
@@ -91,8 +91,8 @@ def default_tools_for_run(
         group = agent_harness.tools_for_vectorise_run(run, root=artifact_root, llm_client=llm_client)
         _attach_mcp_tools(group, spec, run)
         return group
-    if spec.criteria or spec.mcp_servers or spec.ask_user or spec.keel_tools:
-        group = ToolGroup([*keel_builtin_tools(), make_complete_tool(criteria=spec.criteria)])
+    if spec.criteria or spec.mcp_servers or spec.ask_user or spec.keel_tools or spec.spinoffs is not None:
+        group = ToolGroup([*keel_builtin_tools(), make_complete_tool(criteria=spec.criteria, spinoffs=spec.spinoffs)])
         if spec.ask_user:
             group.add(make_ask_user_tool())
         _attach_mcp_tools(group, spec, run)
@@ -131,8 +131,8 @@ def _is_stage_handover(s: Session, run: AgentRun) -> bool:
     if run.status != "queued" or run.pipeline_run_id is None:
         return False
     pr = s.get(PipelineRun, run.pipeline_run_id)
-    if pr is None or pr.pipeline_name == gates.PIPELINE:
-        return False
+    if pr is None or pr.pipeline_name == gates.PIPELINE or spinoffs.is_template(pr):
+        return False  # the worker's generic tools are the stage's own tools for these
     state = json.loads(pr.state_json)
     return run.id in state.get("handovers", []) and state.get("active_run_id") == run.id
 
@@ -218,6 +218,7 @@ def tick(
 
     gates.expire(s)
     clarify.expire(s)
+    spinoffs.expire(s)
     try:
         channels.sync(s)
     except (
@@ -267,4 +268,10 @@ def tick(
         updated = engine.drive_or_yield(s, row.id, llm_client=client, tools=tools, artifact_root=artifact_root)
         if updated is not None:
             touched.append(_finish(s, updated, artifact_root, client))
+    # Last, so a run that ended in this pass has its proposals filed (and its parent resumed) in the same pass.
+    try:
+        spinoffs.advance_all(s)
+    except Exception:  # a bad spin-off row must not stop the worker; it is retried on the next pass
+        logger.exception("advancing spin-off pipeline runs failed; carrying on")
+        s.rollback()
     return touched
