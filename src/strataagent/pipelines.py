@@ -323,6 +323,9 @@ def advance_pipeline(
         stage = pipeline.stages[pr.current_stage]
         if pstate.get("waiting_on"):
             # The stage's run ended `blocked` on work it spun off (`spinoffs.py`): wait for it, or start the next attempt.
+            if not _lock_checkpoint(s, pr) or json.loads(pr.state_json) != pstate:
+                s.rollback()  # another driver is resuming this stage; two attempts must not be created
+                return s.get_one(PipelineRun, pipeline_run_id)
             resumed = spinoffs.resume_run(s, pr, pstate)
             if resumed is None:
                 pr.state_json = json.dumps(pstate, sort_keys=True)

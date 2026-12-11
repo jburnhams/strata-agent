@@ -24,6 +24,7 @@ to wait and resume. The worker advances those (`advance_all`); a pipeline owned 
 import datetime as dt
 import hashlib
 import json
+import logging
 from typing import Any, Literal, cast
 
 from pydantic import Field
@@ -35,6 +36,8 @@ from strata_python.contracts import ApiModel
 from strataagent import engine
 from strataagent.continuations import ApprovalGate, edge_for, statuses_for
 from strataagent.models import AgentRun, PipelineRun, Spinoff
+
+logger = logging.getLogger(__name__)
 
 TEMPLATE_PREFIX = "template:"
 # Pipeline run statuses that count as open work for the per-subject cap and for the worker's pass.
@@ -452,7 +455,7 @@ def advance_all(s: Session) -> int:
             advance_template(s, pr)
         except Exception:
             s.rollback()
-            raise
+            logger.exception("advancing template pipeline run %s failed; carrying on with the rest", pipeline_id)
     return len(ids)
 
 
@@ -544,7 +547,9 @@ def _abandon(s: Session, child_id: int, reason: str) -> None:
     child.abandon_reason = reason
     child.output_json = json.dumps({"reason": reason})
     child.updated = dt.datetime.now(dt.UTC)
-    parent = s.get_one(PipelineRun, cast(int, child.parent_pipeline_run_id))  # only a spin-off waits on an approval
+    if child.parent_pipeline_run_id is None:  # a follows_this proposal from a run with no pipeline run: nothing waits
+        return
+    parent = s.get_one(PipelineRun, child.parent_pipeline_run_id)
     if is_template(parent):
         s.flush()
         advance_template(s, parent)

@@ -324,15 +324,19 @@ describe('Work a run proposed', () => {
 
   it('shows the sentence when the server refuses an answer', async () => {
     mock.spinoffs[2] = [{ ...spinoffFixture(2), bound_digest: 'e'.repeat(64) }]
+    const answered: (string | undefined)[] = []
     server.use(
-      http.post('*/api/gates/:id/replies', () =>
-        HttpResponse.json({ detail: 'This approval is no longer open for that proposal.' }, { status: 400 }),
-      ),
+      http.post('*/api/gates/:id/replies', async ({ request }) => {
+        answered.push(((await request.json()) as { option_id?: string }).option_id)
+        return HttpResponse.json({ detail: 'This approval is no longer open for that proposal.' }, { status: 400 })
+      }),
     )
     const { user } = openApp('/runs/2')
     await user.click(await screen.findByRole('button', { name: 'Start this work' }))
     expect((await screen.findAllByText(/This approval is no longer open for that proposal/)).length).toBeGreaterThan(0)
     await user.click(screen.getByRole('button', { name: 'Do not start' }))
-    await waitFor(() => expect(screen.getAllByText(/This approval is no longer open for that proposal/).length).toBeGreaterThan(0))
+    // The second press is its own request, refused the same way (the message alone would still be there from the first).
+    await waitFor(() => expect(answered).toEqual(['approve', 'reject']))
+    await waitFor(() => expect(screen.getAllByText(/This approval is no longer open for that proposal/)).toHaveLength(2)) // one under each button's error
   })
 })

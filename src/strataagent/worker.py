@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from strataagent import channels, clarify, engine, gates, llm, mcp_client, settings, spinoffs
 from strataagent.builtins import keel_builtin_tools, make_ask_user_tool
+from strataagent.continuations import statuses_for
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.redraw import harness as redraw_harness
 from strataagent.tools import ToolGroup, ToolOverride, make_complete_tool
@@ -92,7 +93,15 @@ def default_tools_for_run(
         _attach_mcp_tools(group, spec, run)
         return group
     if spec.criteria or spec.mcp_servers or spec.ask_user or spec.keel_tools or spec.spinoffs is not None:
-        group = ToolGroup([*keel_builtin_tools(), make_complete_tool(criteria=spec.criteria, spinoffs=spec.spinoffs)])
+        starts_on: dict[str, list[str]] = {
+            e.on.spinoff: statuses_for(e) for e in spec.continuations if e.on.spinoff is not None
+        }
+        group = ToolGroup(
+            [
+                *keel_builtin_tools(),
+                make_complete_tool(criteria=spec.criteria, spinoffs=spec.spinoffs, starts_on=starts_on),
+            ]
+        )
         if spec.ask_user:
             group.add(make_ask_user_tool())
         _attach_mcp_tools(group, spec, run)
@@ -268,7 +277,7 @@ def tick(
         updated = engine.drive_or_yield(s, row.id, llm_client=client, tools=tools, artifact_root=artifact_root)
         if updated is not None:
             touched.append(_finish(s, updated, artifact_root, client))
-    # Last, so a run that ended in this pass has its proposals filed (and its parent resumed) in the same pass.
+    # Last, so a run that ended in this pass has its proposals filed now; its parent resumes on a later pass.
     try:
         spinoffs.advance_all(s)
     except Exception:  # a bad spin-off row must not stop the worker; it is retried on the next pass

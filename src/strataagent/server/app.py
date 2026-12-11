@@ -19,7 +19,7 @@ error answers ({detail, payload}), and the web app's pages. Keel Core routes:
     GET    /api/runs/{id}/spinoffs        the work the run proposed, and what became of each (answer an approval at /api/gates)
     POST   /api/questions/{id}/replies    answer one (bound to its `bound_digest`); the run resumes
     GET    /api/gates                     everything waiting on a person, all three kinds (`state`, `answerable_by=me`, `cursor`)
-    GET    /api/gates/{id}                one gate (`gate_c...` a question, `gate_e...` a vectorisation approval)
+    GET    /api/gates/{id}                one gate (`gate_c...` a question, `gate_e...` a vectorisation approval, `gate_s...` a spin-off approval)
     POST   /api/gates/{id}/replies        answer one (an approval names the digest it approves)
     POST   /api/gates/{id}:cancel         close one; the run it parked ends failed
     GET    /api/runs/{id}/transcript      every turn in one text: requests, answers, tokens, cache, tool calls and results

@@ -23,6 +23,7 @@ from strataagent.models import (
     ClarifyGate,
     ClarifyReply,
     LearningCandidate,
+    PipelineRun,
     ProblemReport,
     RunEvent,
     Spinoff,
@@ -365,6 +366,17 @@ def delete_run(s: Session, run_id: int) -> engine.RunSummary:
     )
     s.execute(delete(ClarifyGate).where(ClarifyGate.run_id == run_id))
     s.execute(delete(Spinoff).where(Spinoff.parent_run_id == run_id))
+    pipeline_run = s.get(PipelineRun, row.pipeline_run_id) if row.pipeline_run_id is not None else None
+    if (
+        pipeline_run is not None
+        and spinoffs.is_template(pipeline_run)
+        and pipeline_run.status in spinoffs.OPEN_STATUSES
+    ):
+        # Its stage points at the run being deleted (and at the spin-offs just removed), so the worker could never resume
+        # it: end it here rather than leave it open.
+        pipeline_run.status = "abandoned"
+        pipeline_run.abandon_reason = "run_deleted"
+        pipeline_run.state_json = json.dumps({**json.loads(pipeline_run.state_json), "waiting_on": None})
     s.delete(row)
     s.commit()
     return summary

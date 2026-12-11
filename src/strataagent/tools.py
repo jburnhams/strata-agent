@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent.artifacts import ArtifactRef, format_stub, preview_text, store_text
-from strataagent.continuations import SpinoffPolicy, normalise_spinoffs
+from strataagent.continuations import MAX_PATHS, SpinoffPolicy, normalise_spinoffs
 
 ToolUse = Literal["during", "finish", "both"]
 Visibility = Literal["loaded", "deferred", "hidden"]
@@ -349,6 +349,7 @@ def make_complete_tool(
     criteria: list[str] | None = None,
     check: Callable[[dict[str, Any]], list[str]] | None = None,
     spinoffs: SpinoffPolicy | None = None,
+    starts_on: dict[str, list[str]] | None = None,
 ) -> ToolSpec:
     """Keel's structured `Complete` ending tool with frozen acceptance-criteria and deterministic post-checks."""
     frozen = list(criteria or [])
@@ -395,8 +396,11 @@ def make_complete_tool(
                     is_error=True,
                 )
 
-        if spinoffs is not None and "spun_off" in args:
-            proposals, problems = normalise_spinoffs(args["spun_off"], spinoffs, status)
+        if spinoffs is None:
+            # Not offered, so never stored: a raw entry would reach the filing code unchecked.
+            args = {k: v for k, v in args.items() if k != "spun_off"}
+        elif "spun_off" in args:
+            proposals, problems = normalise_spinoffs(args["spun_off"], spinoffs, status, starts_on)
             if problems:
                 return ToolResult(text="Complete rejected:\n- " + "\n- ".join(problems), is_error=True)
             args = {**args, "spun_off": proposals}
@@ -456,9 +460,10 @@ def make_complete_tool(
                     "paths": {
                         "type": "array",
                         "items": {"type": "string"},
+                        "maxItems": MAX_PATHS,
                         "description": "Where the work is, as best you know.",
                     },
-                    "kinds": {"type": "array", "items": {"type": "string"}},
+                    "kinds": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_PATHS},
                 },
                 "required": ["relation", "title", "rationale"],
             },

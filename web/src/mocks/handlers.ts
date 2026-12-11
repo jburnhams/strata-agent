@@ -408,6 +408,8 @@ export const handlers = [
       system_prompt?: string
       model?: string | null
       priority?: Settings['default_priority'] | null
+      spinoffs?: TemplateRecord['spec']['spinoffs']
+      continuations?: TemplateRecord['spec']['continuations']
     }
     const name = (b.name ?? '').trim()
     if (!name) return refused('Enter a template name.')
@@ -422,8 +424,8 @@ export const handlers = [
         system_prompt: b.system_prompt ?? '',
         model: b.model?.trim() || mock.settings.default_model,
         priority: b.priority ?? mock.settings.default_priority,
-        spinoffs: null,
-        continuations: [],
+        spinoffs: b.spinoffs ?? null,
+        continuations: b.continuations ?? [],
         budgets: {
           max_turns: 20,
           max_tokens_in: 500_000,
@@ -495,7 +497,50 @@ export const handlers = [
         child_status: approved ? 'running' : 'abandoned',
       }
       mock.spinoffs[proposal.parent_run_id] = (mock.spinoffs[proposal.parent_run_id] ?? []).map(p => (p.id === proposal.id ? answered : p))
-      return HttpResponse.json({ id: proposal.gate_ref, kind: 'spinoff_approval', state: 'resolved' })
+      // The child the approval started is a run of its own, so its link on the page opens something.
+      if (approved && !mock.runs.some(r => r.id === 11)) {
+        mock.runs = [...mock.runs, { ...(mock.runs[0] as RunSummary), id: 11, status: 'running', outcome: null }]
+      }
+      const resolvedAt = answered.resolved ?? '2026-12-11T10:00:00Z'
+      const view: components['schemas']['GateView'] = {
+        id: proposal.gate_ref ?? '',
+        kind: 'spinoff_approval',
+        run_id: proposal.parent_run_id,
+        state: 'resolved',
+        question: {
+          text: `Start this work: ${proposal.title}?`,
+          context: proposal.rationale,
+          options: [
+            { id: 'approve', label: 'Start this work', implication: null },
+            { id: 'reject', label: 'Do not start', implication: null },
+          ],
+          action: null,
+        },
+        bound_digest: `sha256:${proposal.bound_digest}`,
+        principal_set: ['principal'],
+        answerable_by_note: 'May be answered by the people allowed to direct this bot.',
+        channels: [],
+        replies: [
+          {
+            id: `${proposal.gate_ref}-reply`,
+            at: resolvedAt,
+            channel: 'ui',
+            author: { type: 'user', id: 'owner' },
+            from: 'principal',
+            text: '',
+            option_id: answered.decision,
+            match: 'exact',
+            acted_on: true,
+          },
+        ],
+        resolution: { reply_id: `${proposal.gate_ref}-reply`, outcome: approved ? 'continue' : 'decline', run_id: null },
+        expires_at: proposal.expires ?? resolvedAt,
+        created_at: proposal.created,
+        pipeline_run_id: proposal.child_pipeline_run_id,
+        stage: null,
+        edge_id: proposal.edge_id,
+      }
+      return HttpResponse.json(view)
     }
     const gate = Object.values(mock.vectorGates)
       .flat()

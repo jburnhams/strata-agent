@@ -422,7 +422,8 @@ def reply(s: Session, gate_id: str, body: ReplyRequest) -> GateView:
     """Answer one gate, whichever kind. The reply is the owner's (the app's one authenticated person)."""
     kind, n = parse_id(gate_id)
     if kind == "s":
-        if s.get(Spinoff, n) is None:
+        found = s.get(Spinoff, n)
+        if found is None or found.gate_state is None:
             raise KeyError(f"There is no gate {gate_id}.")
         if body.option_id not in ("approve", "reject") or (body.text or "").strip():
             raise ValueError("A spin-off approval is answered with the option `approve` or `reject` and nothing else.")
@@ -462,7 +463,8 @@ def cancel(s: Session, gate_id: str) -> GateView:
     if kind == "c":
         clarify.cancel(s, n)
     elif kind == "s":
-        if s.get(Spinoff, n) is None:
+        found = s.get(Spinoff, n)
+        if found is None or found.gate_state is None:
             raise KeyError(f"There is no gate {gate_id}.")
         spinoffs.cancel(s, n)
     else:

@@ -164,6 +164,15 @@ def check(spinoffs: SpinoffPolicy | None, edges: list[Continuation]) -> None:
             raise ValueError(
                 f"Continuation {edge.id!r} starts on {edge.on.spinoff}, which `spinoffs.relations` does not offer."
             )
+        # A relation fixes how the proposing run can end (`Complete` refuses the rest), so an edge that starts on any
+        # other status could never fire.
+        reachable = {"blocked"} if edge.on.spinoff == "blocks_this" else {"done", "blocked"}
+        unreachable = sorted(set(statuses_for(edge)) - reachable)
+        if unreachable:
+            raise ValueError(
+                f"Continuation {edge.id!r} starts on {unreachable}, but a {edge.on.spinoff} proposal only goes with a "
+                f"run that ends {sorted(reachable)}, so this edge could never start."
+            )
     if spinoffs is None:
         return
     for relation in spinoffs.relations:
@@ -174,12 +183,15 @@ def check(spinoffs: SpinoffPolicy | None, edges: list[Continuation]) -> None:
             raise ValueError(f"{relation} has {len(matching)} continuations; a proposal starts exactly one edge.")
 
 
-def normalise_spinoffs(raw: object, policy: SpinoffPolicy, status: str) -> tuple[list[dict[str, Any]], list[str]]:
+def normalise_spinoffs(
+    raw: object, policy: SpinoffPolicy, status: str, starts_on: dict[str, list[str]] | None = None
+) -> tuple[list[dict[str, Any]], list[str]]:
     """The proposals a `Complete` call made, cleaned, and the sentences for whatever is wrong with them.
 
     The run is told at once (the tool answers with an error) so it can trim its report; the harness never silently
     drops a proposal that the run believes it filed. Checked here, not in the driver, because a proposal that reaches
-    the driver has already ended the run."""
+    the driver has already ended the run. `starts_on` maps a relation to the statuses its edge starts on (the edge's own
+    `on.status`); without it the relation's default applies."""
     if not isinstance(raw, list):
         return [], ["`spun_off` must be a list of proposals."]
     items = cast(list[Any], raw)
@@ -207,13 +219,24 @@ def normalise_spinoffs(raw: object, policy: SpinoffPolicy, status: str) -> tuple
             problems.append(
                 f"Proposal {position}: work you cannot finish without is a blocks_this proposal, and the run then ends with status 'blocked'."
             )
-        if relation == "follows_this" and status not in ("done", "blocked"):
+        elif relation == "follows_this" and status not in ("done", "blocked"):
             problems.append(
                 f"Proposal {position}: a follows_this proposal goes with a run that ended 'done' or 'blocked'."
             )
-        paths = [str(p).strip() for p in cast(list[Any], entry.get("paths") or []) if str(p).strip()]
-        kinds = [str(k).strip() for k in cast(list[Any], entry.get("kinds") or []) if str(k).strip()]
+        elif starts_on is not None and relation in starts_on and status not in starts_on[relation]:
+            problems.append(
+                f"Proposal {position}: this template starts a {relation} proposal only when the run ends {starts_on[relation]}."
+            )
+        paths_raw: object = entry.get("paths") or []
+        kinds_raw: object = entry.get("kinds") or []
+        if not isinstance(paths_raw, list) or not isinstance(kinds_raw, list):
+            problems.append(f"Proposal {position}: paths and kinds must be lists of strings.")
+            continue
+        paths = [str(p).strip() for p in cast(list[Any], paths_raw) if str(p).strip()]
+        kinds = [str(k).strip() for k in cast(list[Any], kinds_raw) if str(k).strip()]
         if len(paths) > MAX_PATHS:
             problems.append(f"Proposal {position}: name at most {MAX_PATHS} paths.")
+        if len(kinds) > MAX_PATHS:
+            problems.append(f"Proposal {position}: name at most {MAX_PATHS} kinds.")
         proposals.append({"relation": relation, "title": title, "rationale": rationale, "paths": paths, "kinds": kinds})
     return proposals, problems

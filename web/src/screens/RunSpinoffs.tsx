@@ -89,12 +89,14 @@ function Standing({ proposal }: { proposal: SpinoffRecord }) {
 function Proposal({ proposal, runId }: { proposal: SpinoffRecord; runId: number }) {
   // A proposal that started has its child's status; one a rule stopped has no child.
   const status = proposal.child_status ?? 'declined'
+  // An abandoned child never started (declined, lapsed or cancelled), which the line beneath says in words.
+  const standing = proposal.state === 'declined' || status === 'abandoned' ? 'Not started' : status
   return (
     <li className="grid gap-2 rounded-surface border border-border p-4">
       <div className="flex flex-wrap items-center gap-2">
         <span className="type-body font-medium">{proposal.title}</span>
-        <Status tone={proposal.state === 'declined' ? 'neutral' : statusTone(status)}>
-          {proposal.state === 'declined' ? 'Not started' : proposal.gate_state === 'open' ? 'Waiting for you' : status}
+        <Status tone={standing === 'Not started' ? 'neutral' : statusTone(status)}>
+          {proposal.gate_state === 'open' ? 'Waiting for you' : standing}
         </Status>
       </div>
       <p className="type-body-sm text-muted-foreground">{RELATION_WORDS[proposal.relation]}.</p>

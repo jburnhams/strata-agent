@@ -781,8 +781,7 @@ def test_a_pipeline_run_whose_run_has_not_ended_is_left_alone_and_a_bad_one_does
     state["waiting_on"] = {"kind": "dependency"}  # a malformed wait: no spinoffs listed
     pr.state_json = json.dumps(state)
     db_session.commit()
-    with pytest.raises(KeyError):
-        spinoffs.advance_all(db_session)
+    assert spinoffs.advance_all(db_session) == 1  # logged and skipped, not raised: the rest of the pass still runs
     other = pipeline_without_template(db_session)
     assert spinoffs.advance_template(db_session, other) is other
 
@@ -876,3 +875,87 @@ def test_an_edge_can_name_the_statuses_it_starts_on(db_session: Session, tmp_pat
     )
     [row] = db_session.scalars(select(Spinoff)).all()
     assert row.state == "filed"
+
+
+# --- review follow-ups -------------------------------------------------------------------------------------------------
+
+
+def test_paths_and_kinds_must_be_lists_and_are_capped():
+    policy = SpinoffPolicy(relations=["follows_this"])
+    _, problems = normalise_spinoffs([proposal(paths="src/app.py")], policy, "done")
+    assert any("must be lists of strings" in p for p in problems)
+    _, problems = normalise_spinoffs([proposal(kinds=[f"k{n}" for n in range(30)])], policy, "done")
+    assert any("at most 20 kinds" in p for p in problems)
+
+
+def test_complete_follows_the_statuses_the_edge_declares():
+    policy = SpinoffPolicy(relations=["follows_this"])
+    _, problems = normalise_spinoffs([proposal()], policy, "blocked", {"follows_this": ["done"]})
+    assert any("only when the run ends ['done']" in p for p in problems)
+    cleaned, problems = normalise_spinoffs([proposal()], policy, "blocked", {"follows_this": ["blocked"]})
+    assert problems == []
+    assert len(cleaned) == 1
+
+
+def test_an_edge_that_starts_on_a_status_its_relation_never_reaches_is_refused():
+    with pytest.raises(ValidationError, match="could never start"):
+        engine.RunSpec(
+            spinoffs=SpinoffPolicy(relations=["blocks_this"]),
+            continuations=[
+                Continuation(
+                    id="b",
+                    on=ContinuationOn(terminal="complete", spinoff="blocks_this", status=["done"]),
+                    gate=AutoGate(kind="auto"),
+                )
+            ],
+        )
+
+
+def test_a_proposal_is_dropped_from_complete_when_the_template_offers_none():
+    tool = make_complete_tool()
+    result = tool.handler(None, {"status": "done", "summary": "ok", "spun_off": [{"junk": 1}]})  # pyright: ignore[reportArgumentType]
+    assert result.ending_payload is not None
+    assert "spun_off" not in result.ending_payload
+
+
+def test_a_spinoff_with_no_gate_cannot_be_answered_or_cancelled_either(db_session: Session, tmp_path: Path):
+    start(db_session, spec())
+    drain(
+        db_session,
+        ScriptedLlm([finish("done", proposal()), call("Complete", "c2", status="done", summary="s")]),
+        tmp_path,
+    )
+    row = db_session.scalars(select(Spinoff)).one()
+    ref = spinoffs.gate_ref(row)
+    body = gate_api.ReplyRequest(option_id="approve", bound_digest="sha256:" + "a" * 64)  # pyright: ignore[reportCallIssue]
+    with pytest.raises(KeyError):
+        gate_api.reply(db_session, ref, body)
+    with pytest.raises(KeyError):
+        gate_api.cancel(db_session, ref)
+
+
+def test_deleting_a_run_that_waits_on_a_child_ends_its_pipeline_run(db_session: Session, tmp_path: Path):
+    parent = start(db_session, spec())
+    fake = ScriptedLlm([finish("blocked", proposal("blocks_this", "Fix the lexer first"), summary="stuck")])
+    worker.tick(db_session, llm_client=fake, artifact_root=tmp_path)
+    db_session.refresh(parent)
+    assert parent.status == "waiting"
+    store.delete_run(db_session, json.loads(parent.state_json)["attempts"][-1])
+    db_session.refresh(parent)
+    assert parent.status == "abandoned"
+    assert parent.abandon_reason == "run_deleted"
+    assert spinoffs.advance_all(db_session) == 1  # only the child is open; the abandoned parent is not looked at
+
+
+def test_abandoning_a_child_with_no_parent_pipeline_run_wakes_nobody(db_session: Session, tmp_path: Path):
+    start(db_session, spec())
+    drain(
+        db_session,
+        ScriptedLlm([finish("done", proposal()), call("Complete", "c2", status="done", summary="s")]),
+        tmp_path,
+    )
+    [child] = children(db_session)
+    child.parent_pipeline_run_id = None
+    db_session.commit()
+    spinoffs._abandon(db_session, child.id, "approval_declined")  # pyright: ignore[reportPrivateUsage]
+    assert db_session.get_one(PipelineRun, child.id).status == "abandoned"
