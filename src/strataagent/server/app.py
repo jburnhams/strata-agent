@@ -10,6 +10,8 @@ error answers ({detail, payload}), and the web app's pages. Keel Core routes:
     DELETE /api/templates/{id}            remove a saved template
     GET    /api/runs                      every run, newest first
     GET    /api/runs/page?after=&limit=   cursor-paged runs (Page[RunSummary])
+    GET    /api/reviews?repo=&status=&q=&sort=&order=&after=&limit=   the poller's reviews, filtered, sorted and cursor-paged (Page[ReviewItem])
+    GET    /api/reviews/summary           counts by status and the repositories, under the same filters
     POST   /api/runs                      queue a new run (from a template or ad-hoc)
     GET    /api/runs/{id}                 one run summary
     DELETE /api/runs/{id}                 remove a run and its events
@@ -32,7 +34,7 @@ import os
 from collections.abc import Sequence
 from typing import Annotated
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import PlainTextResponse, Response
 from sqlalchemy.orm import Session
 from strata_python import web
@@ -54,6 +56,7 @@ from strataagent import (
     worker,
 )
 from strataagent.review import bench_results
+from strataagent.review import listing as review_listing
 from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
 from strataagent.vectorise import sweep as vec_sweep
@@ -211,6 +214,31 @@ def create_app() -> FastAPI:
     @app.get("/api/vectorise/items/{item_id}/gates")
     def get_vectorise_gates(item_id: int, s: DbSession) -> list[gates.GateRecord]:
         return gates.list_for_item(s, item_id)
+
+    @app.get("/api/reviews")
+    def get_reviews(
+        s: DbSession,
+        repo: str | None = None,
+        status: str | None = None,
+        number: int | None = None,
+        q: str | None = None,
+        sort: review_listing.SortKey = "updated",
+        order: review_listing.Order = "desc",
+        after: str | None = None,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ) -> Page[review_listing.ReviewItem]:
+        try:
+            return review_listing.list_reviews(
+                s, repo=repo, status=status, number=number, q=q, sort=sort, order=order, after=after, limit=limit
+            )
+        except ValueError as e:  # a cursor this list did not give out
+            raise HTTPException(status_code=400, detail=str(e)) from e
+
+    @app.get("/api/reviews/summary")
+    def get_reviews_summary(
+        s: DbSession, repo: str | None = None, number: int | None = None, q: str | None = None
+    ) -> review_listing.ReviewSummary:
+        return review_listing.summarise(s, repo=repo, number=number, q=q)
 
     @app.get("/api/gates")
     def get_gates(

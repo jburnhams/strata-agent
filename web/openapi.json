@@ -2385,6 +2385,46 @@
     "title": "Page[ProblemReportOut]",
     "type": "object"
    },
+   "Page_ReviewItem_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ReviewItem"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next"
+     },
+     "total": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Total"
+     }
+    },
+    "required": [
+     "items",
+     "next",
+     "total"
+    ],
+    "title": "Page[ReviewItem]",
+    "type": "object"
+   },
    "Page_RunSummary_": {
     "properties": {
      "items": {
@@ -2630,6 +2670,187 @@
      }
     },
     "title": "ReplyRequest",
+    "type": "object"
+   },
+   "RepoCount": {
+    "properties": {
+     "count": {
+      "title": "Count",
+      "type": "integer"
+     },
+     "repo": {
+      "title": "Repo",
+      "type": "string"
+     }
+    },
+    "required": [
+     "repo",
+     "count"
+    ],
+    "title": "RepoCount",
+    "type": "object"
+   },
+   "ReviewItem": {
+    "description": "One reviewed (or skipped) PR head.",
+    "properties": {
+     "cost_usd": {
+      "default": 0.0,
+      "title": "Cost Usd",
+      "type": "number"
+     },
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "detail": {
+      "title": "Detail",
+      "type": "string"
+     },
+     "findings_posted": {
+      "title": "Findings Posted",
+      "type": "integer"
+     },
+     "findings_total": {
+      "title": "Findings Total",
+      "type": "integer"
+     },
+     "head_sha": {
+      "title": "Head Sha",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "list_cost_usd": {
+      "default": 0.0,
+      "title": "List Cost Usd",
+      "type": "number"
+     },
+     "noted_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Noted At"
+     },
+     "number": {
+      "title": "Number",
+      "type": "integer"
+     },
+     "pipeline_run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pipeline Run Id"
+     },
+     "pull_url": {
+      "title": "Pull Url",
+      "type": "string"
+     },
+     "repo": {
+      "title": "Repo",
+      "type": "string"
+     },
+     "review_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Review Url"
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Id"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "turns": {
+      "default": 0,
+      "title": "Turns",
+      "type": "integer"
+     },
+     "updated": {
+      "format": "date-time",
+      "title": "Updated",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "repo",
+     "number",
+     "head_sha",
+     "status",
+     "detail",
+     "findings_total",
+     "findings_posted",
+     "pull_url",
+     "review_url",
+     "pipeline_run_id",
+     "run_id",
+     "turns",
+     "cost_usd",
+     "list_cost_usd",
+     "created",
+     "updated",
+     "noted_at"
+    ],
+    "title": "ReviewItem",
+    "type": "object"
+   },
+   "ReviewSummary": {
+    "description": "What the filters leave: how many, by status, and the repositories to choose from.",
+    "properties": {
+     "by_status": {
+      "items": {
+       "$ref": "#/components/schemas/StatusCount"
+      },
+      "title": "By Status",
+      "type": "array"
+     },
+     "repos": {
+      "items": {
+       "$ref": "#/components/schemas/RepoCount"
+      },
+      "title": "Repos",
+      "type": "array"
+     },
+     "total": {
+      "title": "Total",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "total",
+     "by_status",
+     "repos"
+    ],
+    "title": "ReviewSummary",
     "type": "object"
    },
    "RunBudgets": {
@@ -3510,6 +3731,24 @@
      "answerable_by"
     ],
     "title": "SpinoffRecord",
+    "type": "object"
+   },
+   "StatusCount": {
+    "properties": {
+     "count": {
+      "title": "Count",
+      "type": "integer"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "status",
+     "count"
+    ],
+    "title": "StatusCount",
     "type": "object"
    },
    "StrataAgentSettings": {
@@ -5320,6 +5559,240 @@
      }
     },
     "summary": "Post Question Reply"
+   }
+  },
+  "/api/reviews": {
+   "get": {
+    "operationId": "get_reviews_api_reviews_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "repo",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Repo"
+      }
+     },
+     {
+      "in": "query",
+      "name": "status",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
+      }
+     },
+     {
+      "in": "query",
+      "name": "number",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Number"
+      }
+     },
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Q"
+      }
+     },
+     {
+      "in": "query",
+      "name": "sort",
+      "required": false,
+      "schema": {
+       "default": "updated",
+       "enum": [
+        "updated",
+        "created",
+        "repo",
+        "number",
+        "status",
+        "findings",
+        "posted",
+        "cost"
+       ],
+       "title": "Sort",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "order",
+      "required": false,
+      "schema": {
+       "default": "desc",
+       "enum": [
+        "asc",
+        "desc"
+       ],
+       "title": "Order",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "After"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_ReviewItem_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Reviews"
+   }
+  },
+  "/api/reviews/summary": {
+   "get": {
+    "operationId": "get_reviews_summary_api_reviews_summary_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "repo",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Repo"
+      }
+     },
+     {
+      "in": "query",
+      "name": "number",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Number"
+      }
+     },
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Q"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReviewSummary"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Reviews Summary"
    }
   },
   "/api/runs": {

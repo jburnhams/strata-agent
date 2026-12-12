@@ -4,6 +4,7 @@ import type {
   EventRecord,
   LearningCandidateOut,
   ProblemReportOut,
+  ReviewItem,
   RunSummary,
   Settings,
   SystemStatus,
@@ -536,4 +537,49 @@ export const benchRun: BenchRunDetail = {
     benchPr('example_shop_7-abcdef01', 'The total ignores quantity.'),
     benchPr('example_shop_9-12345678', 'The discount is applied twice.'),
   ],
+}
+
+/** Reviews the poller made: reviewed with comments, a clean one, a draft it skipped, a failure, and a free-for-now model's. */
+export const initialReviews: ReviewItem[] = [
+  review(1, 'me/app', 4, 'done', {
+    detail: 'posted',
+    findings_total: 3,
+    findings_posted: 2,
+    run_id: 11,
+    turns: 21,
+    cost_usd: 0,
+    list_cost_usd: 0.0498,
+    minutes: 5,
+  }),
+  review(2, 'me/app', 5, 'skipped', { detail: 'a draft', minutes: 4 }),
+  review(3, 'me/lib', 9, 'done', { detail: 'clean', run_id: 12, turns: 9, cost_usd: 0.01, list_cost_usd: 0.01, minutes: 3 }),
+  review(4, 'me/lib', 10, 'failed', { detail: 'infra_failure: strata-models is not reachable', minutes: 2 }),
+  review(5, 'me/tools', 2, 'skipped', { detail: 'authored by a bot', minutes: 1 }),
+  review(6, 'me/tools', 3, 'done', { findings_total: 2, run_id: 13, turns: 5, minutes: 0 }), // two findings, all held back: nothing posted, no reason given
+]
+
+function review(id: number, repo: string, number: number, status: string, o: Partial<ReviewItem> & { minutes: number }): ReviewItem {
+  const when = new Date(Date.UTC(2026, 11, 12, 12, o.minutes)).toISOString()
+  const { minutes: _minutes, ...rest } = o
+  return {
+    id,
+    repo,
+    number,
+    head_sha: `${String(number).padStart(40, '0')}`,
+    status,
+    detail: '',
+    findings_total: 0,
+    findings_posted: 0,
+    pull_url: `https://github.com/${repo}/pull/${number}`,
+    review_url: rest.findings_posted ? `https://github.com/${repo}/pull/${number}#pullrequestreview-${900 + number}` : null,
+    pipeline_run_id: null,
+    run_id: null,
+    turns: 0,
+    cost_usd: 0,
+    list_cost_usd: 0,
+    created: when,
+    updated: when,
+    noted_at: null,
+    ...rest,
+  }
 }
