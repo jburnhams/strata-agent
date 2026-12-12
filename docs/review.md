@@ -73,7 +73,7 @@ A PR the poller sees and does not review gets the same comment, saying why ("Not
 
 ## When a review fails
 
-A review that fails on something outside it (strata-models or a provider down, an expired token, GitHub refusing the post, a pass killed) is marked `infra_failure` and taken again by the poller five minutes later, up to three times, **from where it failed**: a failed post is run again with the findings already made (no model call); a failed agent run is continued by a new run that takes over its conversation (one more turn, not the whole review). After three such carry-ons a full retry from the start takes over. Reviews that fail some other way are reviewed again from the start. An attempt that stopped without finishing leaves its check "in progress"; the next attempt completes it ("Stopped before it finished").
+A review that fails on something outside it (strata-models or a provider down, an expired token, GitHub refusing the post, a pass killed) is marked `infra_failure` and taken again by the poller five minutes later, up to three times, **from where it failed**: a failed post is run again with the findings already made (no model call); a failed agent run is continued by a new run that takes over its conversation (one more turn, not the whole review). After three such carry-ons a full retry from the start takes over. Reviews that fail some other way are not taken again by the poller; run `strata-agent review run <repo> <number> --force` to take the head again. An attempt that stopped without finishing leaves its check "in progress"; the next attempt completes it ("Stopped before it finished").
 
 ## Findings and the completion gate
 
