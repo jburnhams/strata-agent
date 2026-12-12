@@ -54,6 +54,10 @@ def test_runtime_reads_settings_and_overrides() -> None:
     over = runtime.make_runtime(post=False, model="m2", diff_format="numbered")
     assert (over.model, over.post_reviews, over.diff_format) == ("m2", False, "numbered")
     assert rt.workroot == Path(settings.SETTINGS.home()) / "review-work"
+    assert rt.max_comments == 15
+    settings.SETTINGS.save({"review_max_comments": "none", "review_passes": "2"})
+    unlimited = runtime.make_runtime()
+    assert (unlimited.max_comments, unlimited.passes) == (None, 2)
 
 
 def test_posting_needs_a_token(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -123,3 +127,17 @@ def test_post_without_a_token_exits_with_the_reason(db_env: str, monkeypatch: py
     monkeypatch.delenv("GH_TOKEN", raising=False)
     with pytest.raises(SystemExit, match="GITHUB_TOKEN"):
         cli.main(["review", "run", "o/r#1", "--post"])
+
+
+def test_make_runtime_takes_the_details_address_from_the_setting() -> None:
+    assert runtime.make_runtime().details_url == ""
+    settings.SETTINGS.save({"review_details_url": "https://host.example/strata-agent/"})
+    assert runtime.make_runtime().details_url == "https://host.example/strata-agent"  # the trailing slash is dropped
+
+
+@pytest.mark.parametrize(
+    "bad", ["host/strata-agent", "ftp://host/x", "https://", "https://host/x?y=1", "https://host/x#frag"]
+)
+def test_the_details_address_must_be_a_plain_http_address(bad: str) -> None:
+    with pytest.raises(ValueError, match="review_details_url"):
+        settings.SETTINGS.save({"review_details_url": bad})

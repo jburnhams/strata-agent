@@ -10,6 +10,10 @@ strata-agent review poll --post --max 5       # review every new head across rev
 strata-agent review list                      # what was reviewed, how it ended
 ```
 
+`review_passes` (default `1`; 2 or 3) is how many independent review passes are pooled into the one review (`review/passes.py`, `docs/review-prompt-changes.md`, "Review passes"): two passes found about six points more of the known defects on ReviewBench for about twice the cost, and a third found no more. A follow-up review is always one pass.
+
+`review_max_comments` (default `15`, from 10; a whole number to 100, or `none`) is the most comments one review posts; what is over it is held back and counted. **Profiles** (`review/profiles.py`): `normal` is one pass and 15 comments; `extended` is two pooled passes and no limit, each part raised recall on ReviewBench (the two together are not yet measured as one run), for about twice the cost. Each pass is held to 15 findings by the completion gate, so the limit only binds above 15 with several passes or reviewers. Only `review bench --profile extended` uses it for now (`--passes` and `--max-comments` override); the poller and `review run` follow the two settings.
+
 `review_post` (default `false`) decides whether reviews are posted when neither `--post` nor `--dry-run` is given. The owner's decision of 2026-12-06 is to post from the first version; the setting stays `false` until the token and `review.json` are in place on the machine that runs it.
 
 ## What a review does
@@ -55,7 +59,11 @@ Everything a stranger wrote (title, description, other people's comments) is wra
 
 ## What the PR shows while it is reviewed
 
-When reviews are posted (not a dry run, not a history run), the poller reacts 👀 to the PR and writes one conversation comment (marked `<!-- strata-agent-review-status -->`, edited in place, one per PR) that says which head is being reviewed and by which model, then is edited at most every 20 seconds with the tool-call count and the latest tool. When the review ends the comment becomes the outcome ("N comments posted in the review above", "nothing to post", "not reviewed: ...", or "did not finish ... it will be tried again"), followed by a line of what the review took (tokens by type, the cache read and write shown inside the input; cost, as `$X charged, $Y at list price` while a model is free or discounted; turns; wall time) when it reached the model, and the 👀 is removed. The findings themselves stay in the review, because GitHub only anchors line comments to a review. Every call here is best effort: a failure is logged and never fails the review. The status comment is left out of the reviewer's own context (`status.MARKER`). Code: `review/status.py`.
+When reviews are posted (not a dry run, not a history run), the poller reacts 👀 to the PR and writes one conversation comment (marked `<!-- strata-agent-review-status -->`, edited in place; a follow-up review of a later push writes its own comment, marked with the head's full SHA, so it appears at the bottom of the timeline and the earlier review's comment stays as it was) that says which head is being reviewed and by which model, then is edited at most every 20 seconds with the tool-call count and the latest tool. When the review ends the comment becomes the outcome ("N comments posted in the review above", "nothing to post", "not reviewed: ...", or "did not finish ... it will be tried again"), followed by a line of what the review took (tokens by type, the cache read and write shown inside the input; cost, as `$X charged, $Y at list price` while a model is free or discounted; turns; wall time) when it reached the model, and the 👀 is removed. The findings themselves stay in the review, because GitHub only anchors line comments to a review. Every call here is best effort: a failure is logged and never fails the review. The status comment is left out of the reviewer's own context (`status.MARKER`). Code: `review/status.py`.
+
+## The Checks tab
+
+With the GitHub App's **Checks: Read & write** permission the review also shows as a check run, `strata-agent review`, on the PR's head commit: in progress with the tool-call count while it runs, then completed. A review with comments is `neutral` with an annotation on each posted finding's line (blocker, major, minor as failure, warning, notice level), a clean review is `success`, a PR it does not review is `skipped`, and one that did not finish is `neutral`. It is never `failure`: a review is advice and must not hold up a merge. With `review_details_url` set (`strata-agent set review_details_url https://host.example/strata-agent`) a running review's check has a **Details** link from its first tool call on (so the review can be followed live), and a finished review's keeps it, and the status comment a matching line, to the review agent's run page in this app (`/runs/<id>`: the transcript of every turn, tokens, cost and the event ledger). Check runs need an App token (a personal token cannot create them). Without the permission the first call is refused (403) and check runs are skipped for that process; comments and reviews carry on.
 
 ## Posting as a GitHub App
 
@@ -63,13 +71,21 @@ When reviews are posted (not a dry run, not a history run), the poller reacts �
 
 A PR the poller sees and does not review gets the same comment, saying why ("Not reviewing `abc1234` (automated): it is a draft; it will be reviewed once it is marked ready for review", a bot author, a fork, too large, only dependency or documentation files, or a head from before polling began), so no PR it has looked at is silent. A head skipped as a draft is reviewed when the PR is marked ready, without a new push. Heads skipped before this existed (or in a dry run) get the comment on the next posting poll (`pr_reviews.noted_at` records it, 30 PRs a pass); only open PRs touched since `review_since` are covered.
 
+## When a review fails
+
+A review that fails on something outside it (strata-models or a provider down, an expired token, GitHub refusing the post, a pass killed) is marked `infra_failure` and taken again by the poller five minutes later, up to three times, **from where it failed**: a failed post is run again with the findings already made (no model call); a failed agent run is continued by a new run that takes over its conversation (one more turn, not the whole review). After three such carry-ons a full retry from the start takes over. Reviews that fail some other way are not taken again by the poller; run `strata-agent review run <repo> <number> --force` to take the head again. An attempt that stopped without finishing leaves its check "in progress"; the next attempt completes it ("Stopped before it finished").
+
 ## Findings and the completion gate
 
 A finding is `path`, `line`, optional `end_line`, `severity` (blocker, major, minor), `category`, `title`, `body`, `evidence`, `confidence`, optional `suggestion`. `Complete(done)` is refused (and the model told why) unless `findings` is present, at most 15, each well formed, in a changed file with hunks shown, on a line the diff shows, and not a duplicate. This is the design's completion check; this repository says completion gate (see the open conflict in `AGENTS.md`).
 
 ## Posting
 
-One review per head, event `COMMENT` (never approves or blocks), bound to the head SHA that was read. Held back: findings that repeat an existing comment (same file, within three lines, mostly the same words, whoever wrote it, including CodeRabbit), `low`-confidence findings that are not blockers, and anything over 10 comments. A review with no postable finding posts nothing (`post_clean` in the runtime). If GitHub refuses a line comment (422) the same findings go in the review body. Every string passes the **outbound text check** (`outbound.py`): mentions broken unless allowed, closing keywords broken, CI directives removed, slash-command lines put in code, and a disclosure line first.
+One review per head, event `COMMENT` (never approves or blocks), bound to the head SHA that was read. Held back: findings that repeat an existing comment (same file, within three lines, mostly the same words, whoever wrote it, including CodeRabbit), `low`-confidence findings that are not blockers, and anything over the comment limit (`review_max_comments`, default 15; `none` for no limit). A review with no postable finding posts nothing (`post_clean` in the runtime). If GitHub refuses a line comment (422) the same findings go in the review body. Every string passes the **outbound text check** (`outbound.py`): mentions broken unless allowed, closing keywords broken, CI directives removed, slash-command lines put in code, and a disclosure line first.
+
+## A review that was cut off carries on
+
+A review's row (`pr_reviews`) is linked to its pipeline run as soon as the run exists, not when it ends. If the process dies (a restart, a crash), the row stays `running` with the run it started. A poll that finds such a row two hours stale (`INTERRUPTED_AFTER`) does not review the head again from the start: it carries the pipeline run on (`pipelines.advance_pipeline`), and the agent run resumes from its ledger at the turn it had reached. If the agent run still holds a live lease (another process is waiting on the model for it) the row is left `running` and nothing is recorded. `--force`, a new head and a retry after an infrastructure failure still start a fresh review; the settings of a resumed review are those of its agent run, not the current ones. The benchmark entry point does the same in its own database (`review bench` after a kill resumes the task and clears the dead process's lease), which is how `review-data replay` survives a restart: each replay keeps its working folder under `<out-dir>/work/` until it ends.
 
 ## Follow-up reviews (new commits on an already-reviewed PR)
 
@@ -94,6 +110,19 @@ When a PR receives new commits after a completed review (`PrReview.status == "do
 - **Webhook** triggers (polling only); the **fix** stage and `review-fix` pipeline; **delegation** (it posts as whoever owns the token); a sandbox for `RunCheck`; a web screen (the CLI and the run records are the interface).
 - The post result records what the outbound text check changed under `rewrites`; it is not yet a run event.
 
+## Large pull requests
+
+A pull request over 1,500 changed lines or 40 files used to be skipped (a diff that size ended one reviewer's token budget). Since 2026-12-11 it is reviewed, unless the `review_large` setting is `false` (then it is skipped as before, with the same reason on the PR). `review/large.py` and `pipeline.worker_stage` do it:
+
+- the context stage plans the read: the files in patch order are cut into as many runs as the diff has pages of about 60,000 characters (at most 8 groups); each file is in exactly one group; the plan, and the opening message minus the diff, are kept in the pipeline state;
+- the single review stage and the extra passes do not run (`review_passes` does not apply). One `w<N>` stage per group does: the same prompt as a single review plus a paragraph saying it is reviewer N of M, its diff in pages (the first in the opening message, `DiffPage(page)` for the others), the list of every changed file with the group that reads it (a very large pull request lists the other groups' files by folder), and the same tools. The completion gate takes a finding only in the group's own files; the reviewer may read the other files and report where its own changed code breaks them. Its turn budget is 40, and 15 more for each page after the first (100 at most), and each reviewer has its own cost limit;
+- a reviewer that does not finish is recorded and does not lose the others' findings (what it had found before stopping is kept, and the summary says that part of the pull request was not read); if none finish the run fails, to be asked again, rather than posting an empty review;
+- the merge stage pools the groups' findings like passes (`review/passes.py`: two findings in one file within three lines are one point), and the post stage applies `review_large_max_comments` (default none: every finding is posted) instead of `review_max_comments`;
+- a follow-up push whose diff is over the limits is reviewed whole in the same way (the threads of the earlier round are not reconciled; the post stage still holds back what was already said). With `review_large` off it is skipped, as before;
+- a diff over about 3.8 million characters (eight groups at their turn limit could not read it) is skipped with its size as the reason.
+
+Cost: about 2.5 times one reviewer paging through the diff ($0.14 against $0.055 a pull request, list price; ReviewBench's 55 large pull requests: recall 46.7 % uncapped against 27.3 % for one paged reviewer; `docs/review-prompt-changes.md`, "Large pull requests"). `review bench` splits large tasks too (`--no-large` with `--no-size-limit` reviews them as one piece; `--large-max-comments`; the `extended` profile has no limit).
+
 ## Benchmark: ReviewBench
 
 `strata-agent review bench` reviews one task of [ReviewBench](https://github.com/review-bench/ReviewBench) with this same pipeline (`review/bench.py`). It reads ReviewBench's agent contract (`RB_PR_JSON`, `RB_REPO` a checkout at the head, `RB_OUT`; `RB_AGENT` names the producer) and writes the findings file. A `BenchGitHub` answers the pipeline's five GitHub questions from those files, and the review is a pinned dry run of a closed PR, so nothing is posted and no earlier comment is shown. Exported: the findings the post stage would post (its own holds apply); `usage.held` counts the rest. The product's size limit applies and a skipped task is an empty findings list with `usage.skipped`; `--no-size-limit` reviews every task, to measure the reviewer alone. Running and judging it, with every model call through strata-models and no Docker, is in the `runners/` folder of the public `jburnhams/reviewbench` fork (upstream's judge and scoring code unmodified; results are kept in the private `reviewbench-results`).
@@ -113,7 +142,7 @@ The reviewer's instructions now also ask for missing declarations (a dependency,
 | test, 19 reviewed of 25 | before | 91.2 % / 24.5 % | 18.1 | $0.026 | 0.332 |
 | test, 19 reviewed of 25 | v3 | 90.6 % / 30.9 % | 11.2 | $0.018 | 0.403 |
 
-Trade-off to know: the benchmark's known issues are mostly `low` severity (about three quarters of the golden findings), so a prompt that finds small real defects scores higher; posted reviews get more `minor` comments. The post stage's holds (low confidence, ten comments) still apply.
+Trade-off to know: the benchmark's known issues are mostly `low` severity (about three quarters of the golden findings), so a prompt that finds small real defects scores higher; posted reviews get more `minor` comments. The post stage's holds (low confidence, the comment limit) still apply.
 
 ## Back-test
 

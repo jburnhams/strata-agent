@@ -16,7 +16,7 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import engine, llm
+from strataagent import engine, llm, spinoffs
 from strataagent.mcp_client import McpError
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.tools import PendingMcpTask, ToolGroup
@@ -48,6 +48,12 @@ class AgentStage:
     build_spec: Callable[[dict[str, Any]], engine.RunSpec]
     build_tools: Callable[[dict[str, Any]], ToolGroup]
     retry: RetryPolicy | None = None
+    # Decides from the state, before any run exists, that this stage has nothing to do: a dict is stored as the stage's outcome exactly as a
+    # run's would be, and None means run it. For stages that exist only in some runs (a second look, the groups of a large pull request).
+    skip: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None
+    # A run that ends in anything but `done` (after any retries) is recorded as the stage's outcome and the pipeline goes on, instead of stopping
+    # with that status: for one of several stages whose siblings' results are still worth having.
+    tolerate: bool = False
 
 
 PipelineStage = DeterministicStage | AgentStage
@@ -68,8 +74,10 @@ def start_pipeline(
     *,
     llm_client: llm.LlmClient,
     artifact_root: Path | None = None,
+    on_created: Callable[[PipelineRun], None] | None = None,
 ) -> PipelineRun:
-    """Create a `PipelineRun` and advance it until it finishes, fails, or parks on a batched agent stage."""
+    """Create a `PipelineRun` and advance it until it finishes, fails, or parks on a batched agent stage. `on_created` is called
+    once the run exists and is committed, before any stage starts: a caller that must find the run again after a crash records it there."""
     now = datetime.datetime.now(datetime.UTC)
     pr = PipelineRun(
         pipeline_name=pipeline.name,
@@ -83,6 +91,8 @@ def start_pipeline(
     )
     s.add(pr)
     s.commit()
+    if on_created is not None:
+        on_created(pr)
     return advance_pipeline(s, pr.id, pipeline, llm_client=llm_client, artifact_root=artifact_root)
 
 
@@ -118,6 +128,28 @@ def _checkpoint_attempt(pr: PipelineRun, state: dict[str, Any], run: AgentRun) -
     pr.output_json = None
     pr.state_json = json.dumps(state, sort_keys=True)
     pr.updated = datetime.datetime.now(datetime.UTC)
+
+
+def replace_attempt(s: Session, pr: PipelineRun, previous: AgentRun, replacement: AgentRun) -> None:
+    """Make `replacement` the stage's active attempt in place of `previous` (an approved action takes over from the
+    run that asked for it). `previous` is then superseded, so the worker does not finalise it as the stage's result and
+    the stage's outcome is the replacement's. The hand-over is recorded in `handovers` so it does not use up a retry
+    attempt (`_tries`). Locked like every other attempt change, and refused unless `previous` is still the stage's
+    active attempt, so a pipeline that retried or moved on is not pulled back. The caller commits; it must have loaded
+    `pr` fresh (`populate_existing`)."""
+    state: dict[str, Any] = json.loads(pr.state_json)
+    if state.get("active_run_id") != previous.id or previous.stage_name is None:
+        raise ValueError("The stage has moved on from the run that asked, so there is nothing to hand over.")
+    if not _lock_checkpoint(s, pr):
+        raise ValueError("The pipeline changed while this was handed over; ask again.")
+    _attempts(state, previous.id)
+    state.setdefault("handovers", []).append(replacement.id)
+    _checkpoint_attempt(pr, state, replacement)
+
+
+def _tries(state: dict[str, Any], attempts: list[int]) -> int:
+    """Attempts that count against a retry policy: an approval's hand-over continues the attempt that asked."""
+    return len([a for a in attempts if a not in state.get("handovers", [])])
 
 
 def _interrupted_task(run: AgentRun) -> PendingMcpTask | None:
@@ -213,13 +245,70 @@ def retry_interrupted_stage(
         raise ValueError("The interrupted attempt has no acknowledged MCP task to follow.")
     attempts = _attempts(state, previous.id)
     policy = _retry_policy(state, stage)
-    if policy is not None and len(attempts) >= policy.max_attempts:
+    if policy is not None and _tries(state, attempts) >= policy.max_attempts:
         s.rollback()
         raise ValueError("The stage has reached its attempt limit.")
     state["retry"] = policy.model_dump(mode="json") if policy else None
 
     engine.fail_run(s, previous.id, "Pipeline attempt interrupted", commit=False)
     _retry_task(s, pr, state, previous, task)
+    s.commit()
+    return advance_pipeline(s, pr.id, pipeline, llm_client=llm_client, artifact_root=artifact_root)
+
+
+MAX_RESUMES = (
+    3  # how many times a failed pipeline is carried on from where it stopped before it is left to a full retry
+)
+
+
+def resumable_failure(s: Session, pr: PipelineRun, pipeline: Pipeline) -> bool:
+    """A pipeline that stopped on a failure, at a stage it can carry on from: a deterministic stage that raised (a post that GitHub refused),
+    or an agent stage whose run failed. Not one that is done, blocked or waiting, nor one already carried on `MAX_RESUMES` times."""
+    if pr.status != "failed" or pr.pipeline_name != pipeline.name or pr.current_stage >= len(pipeline.stages):
+        return False
+    state: dict[str, Any] = json.loads(pr.state_json)
+    if int(state.get("resumes", 0)) >= MAX_RESUMES:
+        return False
+    output: dict[str, Any] = json.loads(pr.output_json or "{}")
+    stage = pipeline.stages[pr.current_stage]
+    if isinstance(stage, DeterministicStage):
+        return output.get("stage") == stage.name and "run_id" not in output
+    previous = s.get(AgentRun, int(output["run_id"])) if output.get("run_id") else None
+    return previous is not None and previous.pipeline_run_id == pr.id and previous.status == "failed"
+
+
+def reopen_failed(
+    s: Session,
+    pipeline_run_id: int,
+    pipeline: Pipeline,
+    *,
+    llm_client: llm.LlmClient,
+    artifact_root: Path | None = None,
+) -> PipelineRun:
+    """Carry a pipeline that failed on from the stage it failed at, not from the start.
+
+    A deterministic stage (a review's post) is simply run again with the data the stages before it left. An agent stage (the review) is
+    continued: a new run takes over the failed one's conversation (`engine.continue_run`), as a hand-over that uses no retry of the
+    stage's policy. Locked like every other attempt change; refused (the pipeline is returned as it was) when it is not resumable or another
+    driver got there first."""
+    pr = s.get_one(PipelineRun, pipeline_run_id, populate_existing=True)
+    if not resumable_failure(s, pr, pipeline) or not _lock_checkpoint(s, pr):
+        s.rollback()
+        return s.get_one(PipelineRun, pipeline_run_id)
+    state: dict[str, Any] = json.loads(pr.state_json)
+    output: dict[str, Any] = json.loads(pr.output_json or "{}")
+    state["resumes"] = int(state.get("resumes", 0)) + 1
+    if output.get("run_id"):
+        previous = s.get_one(AgentRun, int(output["run_id"]), populate_existing=True)
+        _attempts(state, previous.id)
+        replacement = engine.continue_run(s, previous, commit=False)
+        state.setdefault("handovers", []).append(replacement.id)
+        _checkpoint_attempt(pr, state, replacement)
+    else:
+        pr.state_json = json.dumps(state, sort_keys=True)
+        pr.status = "running"
+        pr.output_json = None
+        pr.updated = datetime.datetime.now(datetime.UTC)
     s.commit()
     return advance_pipeline(s, pr.id, pipeline, llm_client=llm_client, artifact_root=artifact_root)
 
@@ -233,7 +322,7 @@ def _schedule_retry(
         return False
     state["retry"] = policy.model_dump(mode="json")
     attempts = _attempts(state, run.id)
-    if len(attempts) >= policy.max_attempts:
+    if _tries(state, attempts) >= policy.max_attempts:
         return False
 
     task = _interrupted_task(run)
@@ -242,6 +331,8 @@ def _schedule_retry(
         for item in outcome.get("unknown_tasks", [])
     ):
         return False
+    if task is not None and stage.tolerate:
+        return False  # a tolerated stage never blocks the pipeline, and a task retry can (expired handle): it is recorded instead
     if task is not None:
         # Only an explicitly classified interruption can pass the policy check above.
         _retry_task(s, pr, state, run, task)
@@ -291,6 +382,24 @@ def advance_pipeline(
 
     while pr.current_stage < len(pipeline.stages):
         stage = pipeline.stages[pr.current_stage]
+        if pstate.get("waiting_on"):
+            # The stage's run ended `blocked` on work it spun off (`spinoffs.py`): wait for it, or start the next attempt.
+            if not _lock_checkpoint(s, pr) or json.loads(pr.state_json) != pstate:
+                s.rollback()  # another driver is resuming this stage; two attempts must not be created
+                return s.get_one(PipelineRun, pipeline_run_id)
+            resumed = spinoffs.resume_run(s, pr, pstate)
+            if resumed is None:
+                pr.state_json = json.dumps(pstate, sort_keys=True)
+                pr.updated = datetime.datetime.now(datetime.UTC)
+                s.commit()
+                return pr
+            _attempts(pstate, resumed.id)
+            # A hand-over, like an approval's: the stage did not fail, so this attempt uses none of its retries.
+            pstate.setdefault("handovers", []).append(resumed.id)
+            _checkpoint_attempt(pr, pstate, resumed)
+            s.commit()
+            pstate = json.loads(pr.state_json)
+            data = dict(pstate.get("data") or {})
         if isinstance(stage, DeterministicStage):
             try:
                 updates = stage.fn(s, dict(data), artifact_root)
@@ -310,6 +419,16 @@ def advance_pipeline(
 
         # AgentStage: start a new run or resume the active parked run for this stage.
         active_id: int | None = pstate.get("active_run_id")
+        if active_id is None and stage.skip is not None:
+            skipped = stage.skip(data)
+            if skipped is not None:
+                data[stage.name] = skipped
+                pstate["data"] = data
+                pr.current_stage += 1
+                pr.state_json = json.dumps(pstate, sort_keys=True)
+                pr.updated = datetime.datetime.now(datetime.UTC)
+                s.commit()
+                continue
         if active_id is None:
             tools = stage.build_tools(data)
             if not _lock_checkpoint(s, pr) or pr.state_json != json.dumps(pstate, sort_keys=True):
@@ -359,13 +478,16 @@ def advance_pipeline(
             return pr
 
         pstate["active_run_id"] = None
+        if run.status in engine.TERMINAL_STATUSES and spinoffs.after_run(s, pr, pstate, run):
+            s.commit()
+            return pr
         outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
-        if run.status != "done":
-            if _schedule_retry(s, pr, pstate, stage, run, outcome):
-                s.commit()
-                if pr.status == "blocked":
-                    return pr
-                continue
+        if run.status != "done" and _schedule_retry(s, pr, pstate, stage, run, outcome):
+            s.commit()
+            if pr.status == "blocked":
+                return pr
+            continue
+        if run.status != "done" and not stage.tolerate:
             pr.status = run.status
             output = {"stage": stage.name, "run_id": run.id, "outcome": outcome}
             if outcome.get("error") == "expired_task_handle":
@@ -376,8 +498,10 @@ def advance_pipeline(
             s.commit()
             return pr
 
+        if run.status != "done":
+            outcome = {**outcome, "status": run.status, "tolerated": True}
         pstate.setdefault("stage_attempts", {})[str(pr.current_stage)] = _attempts(pstate, run.id)
-        for key in ("retry", "attempts"):
+        for key in ("retry", "attempts", "dependency_attempts"):
             pstate.pop(key, None)
         data[stage.name] = outcome
         pstate["data"] = data

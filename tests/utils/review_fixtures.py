@@ -20,6 +20,9 @@ class LocalGitHub(ReviewGitHub):
 
     def __init__(self, api_url: str, clone: str) -> None:
         super().__init__("test-token", api_url=api_url, http=Http("test", min_interval=0))
+        self.checks_off = (
+            True  # the check-run calls are tested on their own; the rest of the suite does not script them
+        )
         self._clone = clone
 
     def clone_url(self, repo: str) -> str:
@@ -79,7 +82,7 @@ def runtime(server: ScriptedServer, remote: Remote, tmp_path: Path, **over: Any)
         cfg=over.pop("cfg", ReviewConfig()),
         workroot=tmp_path / "review-work",
         model="test-model",
-        **over,
+        **{"log_review_data": False, **over},  # the data log has its own test; other tests need not script its calls
     )
 
 

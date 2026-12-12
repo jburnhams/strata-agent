@@ -640,6 +640,7 @@ def test_followup_status_comment_shows_incremental_plan_zero_token_skip_and_larg
     from tests.utils.review_fixtures import pr_json
 
     http_server.routes.clear()
+    # ScriptedServer answers with the first route registered for a request, so this oversized pull is what round 3 reads, not script_pr's small one
     http_server.route(
         "GET", f"/repos/{REPO}/pulls/7", pr_json(remote3, 7, additions=2000, deletions=500, changed_files=50)
     )

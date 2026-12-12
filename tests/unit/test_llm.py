@@ -336,3 +336,145 @@ def test_the_list_cost_survives_the_real_http_path_sync_and_batch(http_server: S
     polled = client.poll_async(job)
     assert polled is not None
     assert (polled.usage.cost_usd, polled.usage.list_cost_usd) == (0.0, 0.034)
+
+
+def _still_going(job: int) -> sm.Unavailable:
+    return sm.Unavailable(f"strata-models answered 504: job {job} is still running; poll GET /api/jobs/{job}")
+
+
+def test_a_followed_call_survives_a_restart_by_waiting_and_sending_it_again(monkeypatch: pytest.MonkeyPatch):
+    """Run 526 (2026-12-12): a call longer than the service's own wait is followed by polling its job; strata-models was restarted, the first
+    refused poll failed the review. Now the poll waits for the service as a call does, finds the job gone (a restart ends a running job as
+    failed) and sends the call again, once, paying for it only the once it ran."""
+    chats: list[int] = []
+
+    def chat(*_a: object, **_k: object) -> dict[str, object]:
+        chats.append(1)
+        if len(chats) == 1:
+            raise _still_going(7)
+        return {
+            "model": "m",
+            "choices": [{"message": {"role": "assistant", "content": "second"}, "finish_reason": "stop"}],
+        }
+
+    polls: list[object] = [
+        None,  # still going
+        sm.Unavailable("strata-models is not reachable at http://x: <urlopen error [Errno 111] Connection refused>"),
+        sm.Unavailable("strata-models is not reachable at http://x: <urlopen error [Errno 111] Connection refused>"),
+        sm.JobFailed("the service restarted while this ran"),
+    ]
+
+    def poll(job_id: int, **_k: object) -> dict[str, object] | None:
+        item = polls.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item  # type: ignore[return-value]
+
+    monkeypatch.setattr(sm, "chat", chat)
+    monkeypatch.setattr(sm, "poll", poll)
+    waits: list[float] = []
+    client = llm.StrataModelsClient(sleep=waits.append)
+    assert client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}])).text == "second"
+    assert len(chats) == 2  # sent once, then again after the restart
+    assert (
+        waits.count(2.0) == 1
+    )  # a refused poll waited the first step of the restart allowance (two polls were refused)
+
+
+def test_a_followed_call_lost_to_restart_after_restart_stops_after_the_resubmits(monkeypatch: pytest.MonkeyPatch):
+    sent: list[int] = []
+
+    def chat(*_a: object, **_k: object) -> None:
+        sent.append(1)
+        raise _still_going(len(sent))
+
+    def poll(job_id: int, **_k: object) -> None:
+        raise sm.JobFailed("the service restarted while this ran")
+
+    monkeypatch.setattr(sm, "chat", chat)
+    monkeypatch.setattr(sm, "poll", poll)
+    client = llm.StrataModelsClient(sleep=lambda _s: None)
+    with pytest.raises(llm.LlmInfrastructureError, match=r"restarted under the call \(3 times"):
+        client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
+    assert len(sent) == llm.StrataModelsClient.RESUBMITS + 1
+
+
+def test_a_followed_call_whose_service_does_not_come_back_fails_as_infrastructure(monkeypatch: pytest.MonkeyPatch):
+    def chat(*_a: object, **_k: object) -> None:
+        raise _still_going(7)
+
+    def poll(job_id: int, **_k: object) -> None:
+        raise sm.Unavailable(
+            "strata-models is not reachable at http://x: <urlopen error [Errno 111] Connection refused>"
+        )
+
+    monkeypatch.setattr(sm, "chat", chat)
+    monkeypatch.setattr(sm, "poll", poll)
+    waits: list[float] = []
+    client = llm.StrataModelsClient(sleep=waits.append)
+    with pytest.raises(llm.LlmInfrastructureError, match="not reachable"):
+        client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
+    assert sum(waits) == llm.StrataModelsClient.JOB_POLL_S + sum(
+        llm.StrataModelsClient.RETRY_WAITS_S
+    )  # a poll interval, then the whole allowance
+
+
+def test_a_followed_call_that_failed_for_another_reason_is_not_sent_again(monkeypatch: pytest.MonkeyPatch):
+    sent: list[int] = []
+
+    def chat(*_a: object, **_k: object) -> None:
+        sent.append(1)
+        raise _still_going(7)
+
+    def poll(job_id: int, **_k: object) -> None:
+        raise sm.JobFailed("the provider refused the request")
+
+    monkeypatch.setattr(sm, "chat", chat)
+    monkeypatch.setattr(sm, "poll", poll)
+    client = llm.StrataModelsClient(sleep=lambda _s: None)
+    with pytest.raises(llm.LlmError, match="refused"):
+        client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
+    assert sent == [1]
+
+
+def test_a_followed_call_is_not_sent_again_when_another_attempt_would_not_fit_in_the_lease(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    clock = [0.0]
+    monkeypatch.setattr(llm.time, "monotonic", lambda: clock[0])
+    sent: list[int] = []
+
+    def chat(*_a: object, **_k: object) -> None:
+        sent.append(1)
+        clock[0] += 2000.0  # a long call, followed for a long time
+        raise _still_going(7)
+
+    def poll(job_id: int, **_k: object) -> None:
+        raise sm.JobFailed("the service restarted while this ran")
+
+    monkeypatch.setattr(sm, "chat", chat)
+    monkeypatch.setattr(sm, "poll", poll)
+    client = llm.StrataModelsClient(timeout=1800.0, sleep=lambda _s: None)  # a review's call timeout
+    with pytest.raises(llm.LlmInfrastructureError, match="restarted under the call"):
+        client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
+    assert sent == [
+        1
+    ]  # 2000 s in, a second whole attempt would run past the lease: the poller carries the review on instead
+
+
+def test_only_a_restart_makes_a_followed_job_lost(monkeypatch: pytest.MonkeyPatch):
+    sent: list[int] = []
+
+    def chat(*_a: object, **_k: object) -> None:
+        sent.append(1)
+        raise _still_going(7)
+
+    def poll(job_id: int, **_k: object) -> None:
+        raise sm.JobFailed("no such job 7")  # lost some other way: it may have been billed
+
+    monkeypatch.setattr(sm, "chat", chat)
+    monkeypatch.setattr(sm, "poll", poll)
+    client = llm.StrataModelsClient(sleep=lambda _s: None)
+    with pytest.raises(llm.LlmError, match="no such job"):
+        client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
+    assert sent == [1]

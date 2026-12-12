@@ -12,9 +12,11 @@ pipeline run's state, which is also the record of what the review saw."""
 import contextlib
 import logging
 import os
+import secrets
 import shutil
 import stat
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -24,7 +26,7 @@ from strata_python.gitrepo import Checkout, checkout
 from strata_python.http import HttpError
 
 from strataagent import engine, pipelines
-from strataagent.review import followup, post
+from strataagent.review import followup, large, passes, post
 from strataagent.review.config import ReviewConfig
 from strataagent.review.diff import (
     DiffFormat,
@@ -33,10 +35,11 @@ from strataagent.review.diff import (
     build_diff_between,
     ensure_commit_and_is_ancestor,
 )
-from strataagent.review.envelope import SYSTEM_PROMPT, build_envelope
+from strataagent.review.envelope import SYSTEM_PROMPT, build_envelope, envelope_head, render_existing
 from strataagent.review.findings import Confidence, ReviewReport, parse_findings
 from strataagent.review.github import ReviewGitHub
-from strataagent.review.status import MARKER, ReviewStatus, watch_tools
+from strataagent.review.outbound import rewrite_outbound
+from strataagent.review.status import MARKER, ReviewStatus, annotation_level, watch_tools
 from strataagent.review.tools import ReviewWorkspace, review_tools
 from strataagent.tools import ToolGroup
 
@@ -47,16 +50,20 @@ TEMPLATE_NAME = "github.pr-review"
 MAX_DIFF_CHARS = 150_000
 
 
-# Larger PRs are skipped for now (Jonathan, 2026-12-07): a large diff ends the review's token budget (see docs/review.md).
+# A diff over these is a large pull request: one reviewer's message cannot hold it, so it is split between reviewers (review/large.py). Before
+# 2026-12-11 it was skipped (a large diff ended the single reviewer's token budget); with `review_large` off it still is.
 MAX_REVIEW_LINES = 1500
 MAX_REVIEW_FILES = 40
+# The most comments a large pull request posts by default: none, the owner's choice (2026-12-11). The median large PR gets 22 findings and the
+# 90th percentile 61 (ReviewBench), and at a limit of 10 a split review lost half its recall. Set with `review_large_max_comments`.
+DEFAULT_LARGE_MAX_COMMENTS: int | None = None
 
 
 def size_reason(lines: int, files: int) -> str | None:
-    """Why a diff of this size is not reviewed, or None. Counted on the diff actually reviewed (merge-base..the chosen head), so a
+    """Why a diff of this size is a large pull request, or None. Counted on the diff actually reviewed (merge-base..the chosen head), so a
     review pinned to an earlier head is judged by that commit's size, not the current head's."""
     if lines > MAX_REVIEW_LINES or files > MAX_REVIEW_FILES:
-        return f"too large to review: {lines} changed lines in {files} files (limits {MAX_REVIEW_LINES} and {MAX_REVIEW_FILES})"
+        return f"too large to review in one piece: {lines} changed lines in {files} files (limits {MAX_REVIEW_LINES} and {MAX_REVIEW_FILES})"
     return None
 
 
@@ -83,8 +90,21 @@ class ReviewRuntime:
     post_clean: bool = False
     max_turns: int = 40
     max_cost_usd: float = 3.0
+    # Independent review passes whose findings are pooled (review/passes.py): 1 is the single pass; 2 costs about 1.8 times as much for
+    # about six points more recall (ReviewBench, docs/review-prompt-changes.md); a third pass added none. A follow-up review is always one pass.
+    passes: int = 1
+    # Comments one review posts at most; None is no limit (review/post.py, `DEFAULT_MAX_COMMENTS`).
+    max_comments: int | None = post.DEFAULT_MAX_COMMENTS
+    # A pull request over the size limits is split between reviewers and read in pages (review/large.py); False skips it, as before 2026-12-11.
+    large_prs: bool = True
+    # Comments a large pull request posts at most; None is no limit.
+    large_max_comments: int | None = DEFAULT_LARGE_MAX_COMMENTS
+    # Whether each review is logged to the review data store with its configuration and the pull request's features (reviewdata/live.py).
+    log_review_data: bool = True
     # False only for a benchmark that must review every task to measure the reviewer itself (review/bench.py).
     enforce_size: bool = True
+    # Where a finished review's check run links to ('' for no link): this app's address as a reader reaches it; see settings.review_details_url.
+    details_url: str = ""
     # The status shown on a PR while its head is reviewed (review/status.py), keyed (repo, number, head_sha); filled by the dispatcher.
     statuses: dict[tuple[str, int, str], ReviewStatus] = field(
         default_factory=lambda: dict[tuple[str, int, str], ReviewStatus]()
@@ -113,17 +133,26 @@ def _open_checkout(rt: ReviewRuntime, data: dict[str, Any]) -> Checkout:
     head, base = str(data["head_sha"]), str(data["pr_base_sha"])
     url = rt.gh.clone_url(str(data["repo"]))
     if path.exists():
-        co = Checkout(path=path, url=url, head_sha=head, base_sha=str(data["merge_base"]), token=rt.gh.token or None)
+        co = Checkout(
+            path=path, url=url, head_sha=head, base_sha=str(data["merge_base"]), token=rt.gh.fresh_token() or None
+        )
         if co.git("rev-parse", "HEAD", check=False).strip() == head:
             return co
         remove_tree(path)
-    return checkout(url, head, base, path, token=rt.gh.token or None)
+    return checkout(url, head, base, path, token=rt.gh.fresh_token() or None)
 
 
-def _workspace(rt: ReviewRuntime, data: dict[str, Any]) -> ReviewWorkspace:
+def _workspace(
+    rt: ReviewRuntime, data: dict[str, Any], *, paths: list[str] | None = None, fit: bool = True
+) -> ReviewWorkspace:
+    """The checkout, the diff and the tools' settings. A large PR's diff is not fitted to one message (it is paged), and a group's reviewer
+    gets the diff restricted to its files, so the completion gate refuses a finding anywhere else."""
     co = _open_checkout(rt, data)
     diff: ReviewDiff = build_diff(co, fmt=rt.diff_format)
-    diff.fit(MAX_DIFF_CHARS)
+    if fit:
+        diff.fit(MAX_DIFF_CHARS)
+    if paths is not None:
+        diff = large.subdiff(diff, paths)
     repo_cfg = rt.cfg.for_repo(str(data["repo"]))
     return ReviewWorkspace(
         co=co,
@@ -147,22 +176,28 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         remove_tree(workdir)
         workdir.parent.mkdir(parents=True, exist_ok=True)
         base = {**data, "workdir": str(workdir), "pr_base_sha": pr.base_sha, "merge_base": ""}
-        co = checkout(rt.gh.clone_url(repo), expected, pr.base_sha, workdir, token=rt.gh.token or None)
+        co = checkout(rt.gh.clone_url(repo), expected, pr.base_sha, workdir, token=rt.gh.fresh_token() or None)
         base["merge_base"] = co.base_sha
         ws = _workspace(rt, base)
         checks_desc = [f"{n}: {c.description or ' '.join(c.argv)}" for n, c in sorted(ws.checks.items())]
         conventions = rt.cfg.for_repo(repo).conventions
         prior = None if pinned else followup.find_prior_session(s, repo, number, expected)
+        rebased = False
+        interdiff: ReviewDiff | None = None
         if prior is not None:
             rebased = not ensure_commit_and_is_ancestor(co, prior.last_head_sha, expected)
-            interdiff: ReviewDiff | None = None
             if not rebased:
                 interdiff = build_diff_between(co, prior.last_head_sha, expected, fmt=rt.diff_format)
                 interdiff.fit(MAX_DIFF_CHARS)
             size_diff = interdiff if interdiff is not None else ws.diff
             why = size_reason(sum(f.added + f.removed for f in size_diff.files), len(size_diff.files))
             if why is not None and rt.enforce_size:
-                raise TooLarge(why)
+                if not rt.large_prs:
+                    raise TooLarge(why)
+                # A follow-up over the limits (a rebase, or a big push) is reviewed whole, as a first review is, split between reviewers: the
+                # threads of the earlier round are not reconciled, and the post stage still holds back what was already said.
+                prior = None
+        if prior is not None:
             try:
                 threads = rt.gh.review_threads(repo, number)
             except Exception as e:
@@ -221,16 +256,52 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             }
 
         why = size_reason(sum(f.added + f.removed for f in ws.diff.files), len(ws.diff.files))
-        if why is not None and rt.enforce_size:
+        if why is not None and rt.enforce_size and not rt.large_prs:
             raise TooLarge(why)
         elided = [f.path for f in ws.diff.files if f.elided is not None]
+        # A back-test reviews the code as it stood: the comments written since (the reviewers' own findings and the fixes) are not shown.
+        prior_comments = [] if pinned else rt.gh.review_comments(repo, number)
+        prior_issue = [] if pinned else [c for c in rt.gh.issue_comments(repo, number) if MARKER not in c.body]
+        prior_reviews = [] if pinned else rt.gh.reviews(repo, number)
+        if why is not None and rt.large_prs:
+            # Over the limits: each reviewer's opening message is built from `head` (everything but the diff) when its stage starts.
+            big = _workspace(rt, {**base, "large": {}}, fit=False)
+            plan = large.make_plan(big.diff)
+            if plan.total_chars > large.MAX_LARGE_CHARS:
+                raise TooLarge(
+                    f"too large to review: its diff is {plan.total_chars:,} characters (the most read is {large.MAX_LARGE_CHARS:,})"
+                )
+            nonce = secrets.token_hex(6)
+            head = envelope_head(
+                pr,
+                len(big.diff.files),
+                big.diff.base_sha,
+                big.diff.head_sha,
+                conventions=conventions,
+                checks=checks_desc,
+                nonce=nonce,
+            )
+            return {
+                "workdir": str(workdir),
+                "pr_base_sha": pr.base_sha,
+                "merge_base": co.base_sha,
+                "title": pr.title,
+                "files": len(big.diff.files),
+                "elided": [f.path for f in big.diff.files if f.elided is not None],
+                "diff_chars": plan.total_chars,
+                "large": {
+                    "plan": plan.to_json(),
+                    "head": "\n".join(head),
+                    "existing": render_existing(nonce, prior_comments, prior_issue, prior_reviews),
+                    "why": why,
+                },
+            }
         envelope = build_envelope(
             pr,
             ws.diff,
-            # A back-test reviews the code as it stood: the comments written since (the reviewers' own findings and the fixes) are not shown.
-            [] if pinned else rt.gh.review_comments(repo, number),
-            [] if pinned else [c for c in rt.gh.issue_comments(repo, number) if MARKER not in c.body],
-            [] if pinned else rt.gh.reviews(repo, number),
+            prior_comments,
+            prior_issue,
+            prior_reviews,
             conventions=conventions,
             checks=checks_desc,
         )
@@ -248,30 +319,72 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
     return pipelines.DeterministicStage(name="context", fn=run)
 
 
+MAX_PASSES = 3  # a third pass added no recall (docs/review-prompt-changes.md), so more are not offered
 REVIEW_MAX_OUTPUT_TOKENS = 16_384
 REVIEW_MAX_INPUT_TOKENS = 3_000_000
 
 
-def review_stage(rt: ReviewRuntime) -> pipelines.AgentStage:
+@dataclass
+class Scope:
+    """What one stage of a large review reads: the files it owns (its completion gate accepts findings only there) and the pages of their
+    diff, of which it is given the first and fetches the rest with `DiffPage`."""
+
+    paths: list[str] | None = None
+    pages: list[str] | None = None
+
+
+_PAGES: dict[tuple[str, tuple[str, ...]], list[str]] = {}
+_PAGES_KEPT = 32
+
+
+def _pages(rt: ReviewRuntime, data: dict[str, Any], paths: list[str]) -> list[str]:
+    """The pages of a file list's diff, cached per checkout: the stage builds its message, its tools and its turn budget from the same pages."""
+    key = (str(data["workdir"]), tuple(paths))
+    if key not in _PAGES:
+        ws = _workspace(rt, data, fit=False)
+        while len(_PAGES) >= _PAGES_KEPT:
+            _PAGES.pop(next(iter(_PAGES)))
+        _PAGES[key] = large.render_pages(large.files_in(ws.diff, paths), ws.diff.fmt)
+    return _PAGES[key]
+
+
+def review_stage(
+    rt: ReviewRuntime,
+    name: str = "review",
+    *,
+    skip: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None,
+    tolerate: bool = False,
+    system: Callable[[dict[str, Any]], str] | None = None,
+    message: Callable[[dict[str, Any]], str] | None = None,
+    scope: Callable[[dict[str, Any]], Scope] | None = None,
+    turns: Callable[[dict[str, Any]], int] | None = None,
+) -> pipelines.AgentStage:
+    """One review agent. The extra passes are copies of the first (same message, prompt, model and tools) under another stage name; a copy is
+    `tolerate`d, so one that fails does not lose what the first pass and the others found. The reviewers of a large pull request differ in
+    what they are told and what they may read (`system`, `message`, `scope`, `turns`)."""
+
     def build_spec(data: dict[str, Any]) -> engine.RunSpec:
         is_followup = bool(data.get("followup"))
+        max_turns = turns(data) if turns else rt.max_turns
+        prompt = followup.FOLLOWUP_SYSTEM_PROMPT if is_followup else system(data) if system else SYSTEM_PROMPT
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
             model=rt.model,
             priority="high",
-            system_prompt=followup.FOLLOWUP_SYSTEM_PROMPT if is_followup else SYSTEM_PROMPT,
-            initial_user_message=str(data["envelope"]),
+            system_prompt=prompt,
+            initial_user_message=message(data) if message else str(data["envelope"]),
             # The back-test (2026-12-06) found the 2048-token default ended a first turn with no tool call, and the
             # 500k input budget stopped a large PR at 20 calls (each turn re-reads the growing history). Spend is
             # bounded by `max_cost_usd` and `max_turns`, so the token limits only need to be out of their way.
             max_tokens=REVIEW_MAX_OUTPUT_TOKENS,
             budgets=engine.RunBudgets(
-                max_turns=min(rt.max_turns, followup.FOLLOWUP_MAX_TURNS) if is_followup else rt.max_turns,
+                max_turns=min(max_turns, followup.FOLLOWUP_MAX_TURNS) if is_followup else max_turns,
                 max_cost_usd=rt.max_cost_usd,
                 max_tokens_in=REVIEW_MAX_INPUT_TOKENS,
             ),
             context={
                 "workload": "github-review",
+                "stage": name,
                 "repo": data["repo"],
                 "number": data["number"],
                 "head_sha": data["head_sha"],
@@ -280,7 +393,9 @@ def review_stage(rt: ReviewRuntime) -> pipelines.AgentStage:
         )
 
     def build_tools(data: dict[str, Any]) -> ToolGroup:
-        ws = _workspace(rt, data)
+        sc = scope(data) if scope else None
+        # A group's reviewer is shown, and held to, the whole diff of its files: the single review's size fit would elide hunks its pages show.
+        ws = _workspace(rt, data, paths=sc.paths if sc else None, fit=sc is None)
         fu = cast(dict[str, Any] | None, data.get("followup"))
         interdiff: ReviewDiff | None = None
         reconcile_ids: tuple[str, ...] = ()
@@ -294,10 +409,164 @@ def review_stage(rt: ReviewRuntime) -> pipelines.AgentStage:
                 )
                 interdiff.fit(MAX_DIFF_CHARS)
         tools = review_tools(ws, interdiff=interdiff, reconcile_ids=reconcile_ids)
+        if sc is not None and sc.pages and len(sc.pages) > 1:
+            tools.insert(-1, large.make_diff_page(sc.pages))  # before `Complete`, which stays last
         status = rt.statuses.get((str(data["repo"]), int(data["number"]), str(data["head_sha"])))
         return ToolGroup(watch_tools(tools, status) if status is not None else tools)
 
-    return pipelines.AgentStage(name="review", build_spec=build_spec, build_tools=build_tools)
+    return pipelines.AgentStage(
+        name=name,
+        build_spec=build_spec,
+        build_tools=build_tools,
+        skip=skip,
+        tolerate=tolerate,
+    )
+
+
+def _outcome(data: dict[str, Any], name: str) -> dict[str, Any] | None:
+    out = data.get(name)
+    return cast(dict[str, Any], out) if isinstance(out, dict) else None
+
+
+def _first_pass_done(data: dict[str, Any]) -> dict[str, Any] | None:
+    """A pass beyond the first runs only for a full review whose first pass finished; a follow-up review (one push since the last) is one pass."""
+    first = _outcome(data, "review")
+    ok = first is not None and first.get("status") == "done" and not data.get("followup") and not data.get("large")
+    return None if ok else {"status": "skipped"}
+
+
+def _not_large(data: dict[str, Any]) -> dict[str, Any] | None:
+    """The single reviewer does not run for a large pull request: its group reviewers do."""
+    return {"status": "skipped"} if data.get("large") else None
+
+
+def _plan(data: dict[str, Any]) -> large.Plan:
+    return large.Plan.from_json(cast(dict[str, Any], cast(dict[str, Any], data["large"])["plan"]))
+
+
+def _group_of(data: dict[str, Any], gi: int) -> large.Group | None:
+    if not data.get("large"):
+        return None
+    groups = _plan(data).groups
+    return groups[gi - 1] if gi <= len(groups) else None
+
+
+def worker_stage(rt: ReviewRuntime, gi: int) -> pipelines.AgentStage:
+    """The reviewer of group `gi` of a large pull request: the group's diff in pages and the list of every changed file. A group the plan
+    does not have is skipped; a reviewer that fails is `tolerate`d, so the other groups' findings are still posted."""
+
+    def group(data: dict[str, Any]) -> large.Group:
+        g = _group_of(data, gi)
+        if g is None:  # the stage's skip keeps it from running without a group
+            raise LookupError(f"the plan has no group {gi}")
+        return g
+
+    def pages_of(data: dict[str, Any]) -> list[str]:
+        return _pages(rt, data, group(data).paths)
+
+    def system(data: dict[str, Any]) -> str:
+        pages = pages_of(data)
+        paged = (
+            f" (its diff is {len(pages)} pages; the first is below and `DiffPage` returns the others)"
+            if len(pages) > 1
+            else ""
+        )
+        return SYSTEM_PROMPT + large.GROUP_PROMPT.format(
+            index=gi, count=len(_plan(data).groups), paged=paged, turns=large.turn_target(len(pages))
+        )
+
+    def message(data: dict[str, Any]) -> str:
+        lg = cast(dict[str, Any], data["large"])
+        ws = _workspace(rt, data, fit=False)
+        return "\n".join(
+            [
+                str(lg["head"]),
+                "<changed_files>",
+                large.manifest(ws.diff, _plan(data), group(data)),
+                "</changed_files>",
+                large.group_opening(ws.diff, group(data), pages_of(data)),
+                str(lg["existing"]),
+                "Review your part of this pull request and finish with Complete.",
+            ]
+        )
+
+    return review_stage(
+        rt,
+        f"w{gi}",
+        system=system,
+        message=message,
+        scope=lambda data: Scope(paths=group(data).paths, pages=pages_of(data)),
+        turns=lambda data: large.worker_turns(len(pages_of(data))),
+        skip=lambda data: None if _group_of(data, gi) is not None else {"status": "skipped"},
+        tolerate=True,
+    )
+
+
+def worker_names() -> list[str]:
+    return [f"w{i}" for i in range(1, large.MAX_GROUPS + 1)]
+
+
+def large_merge(rt: ReviewRuntime, data: dict[str, Any]) -> dict[str, Any]:
+    """The findings of the group reviewers, pooled like the passes' (the groups' files are disjoint, so this only drops repeats at the seams)."""
+    outcomes = [(n, o) for n in worker_names() if (o := _outcome(data, n)) is not None]
+    done = [(n, o) for n, o in outcomes if o.get("status") == "done"]
+    planned = len(_plan(data).groups)
+    if not done:
+        # Nothing was read to the end: the run fails (and is asked again), rather than posting an empty review as if the pull request were clean.
+        raise RuntimeError(f"none of the {planned} reviewers of this large pull request finished")
+    # What a reviewer that stopped early (blocked, out of turns) had already found is kept with the finished ones'.
+    usable = [(n, o) for n, o in outcomes if o.get("status") == "done" or o.get("findings")]
+    cands = passes.candidates_of(usable)
+    kept, info = passes.pool(cands, rt.min_confidence)
+    info["stages"] = {n: sum(1 for c in cands if c["stage"] == n) for n, _ in usable}
+    summaries = [str(o.get("summary") or "") for _, o in done]
+    note = (
+        ""
+        if len(done) == planned
+        else f" ({planned - len(done)} of {planned} reviewers did not finish, so part of this pull request was not read)"
+    )
+    return {
+        "candidates": cands,
+        "pool": info,
+        "review": {
+            "status": "done",
+            "findings": kept,
+            "summary": (" ".join(x for x in summaries if x) + note)[:2000],
+        },
+    }
+
+
+def pass_stage(rt: ReviewRuntime, n: int) -> pipelines.AgentStage:
+    return review_stage(rt, f"pass{n}", skip=_first_pass_done, tolerate=True)
+
+
+def merge_stage(rt: ReviewRuntime, names: list[str]) -> pipelines.DeterministicStage:
+    """Pool the findings of the passes that finished into the one review outcome the post stage reads. Every finding stays in `candidates`."""
+
+    def run(_s: Session, data: dict[str, Any], _root: Path | None) -> dict[str, Any]:
+        if data.get("large"):
+            return large_merge(rt, data)
+        if len(names) < 2:
+            return {}
+        first = _outcome(data, "review")
+        done = [(n, o) for n in names if (o := _outcome(data, n)) is not None and o.get("status") == "done"]
+        if first is None or first.get("status") != "done" or data.get("followup"):
+            return {}
+        cands = passes.candidates_of(done)
+        kept, info = passes.pool(cands, rt.min_confidence)
+        info["stages"] = {n: sum(1 for c in cands if c["stage"] == n) for n, _ in done}
+        if len(done) < 2:
+            # Only the first pass finished: its review stands exactly as it was, but its candidates (the held ones too) are still recorded.
+            return {"candidates": cands, "pool": info}
+        summaries = [str(o.get("summary") or "") for _, o in done]
+        return {
+            "pass1": first,
+            "candidates": cands,
+            "pool": info,
+            "review": {**first, "findings": kept, "summary": " ".join(x for x in summaries if x)[:2000]},
+        }
+
+    return pipelines.DeterministicStage(name="merge", fn=run)
 
 
 # GitHub answers a review POST with a 500, or a rate-limit 403, now and then; the review is already paid for, so the post waits and asks again
@@ -362,6 +631,7 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             model=rt.model,
             mention_allow=rt.cfg.mention_allow,
             min_confidence=rt.min_confidence,
+            max_comments=rt.large_max_comments if data.get("large") else rt.max_comments,
             prior_fingerprints=prior_fps,
         )
         thread_res = followup.ThreadExecutionResult(rewrites=[], details=[])
@@ -389,6 +659,18 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             "rewrites": all_rewrites,
             "malformed": problems,
             "body": plan.body,
+            # What was posted, as check-run annotations on its lines (review/status.py); the text passes the same outbound check as the review.
+            "annotations": [
+                {
+                    "path": f.path,
+                    "start_line": f.line,
+                    "end_line": max(f.line, f.end_line or f.line),
+                    "annotation_level": annotation_level(f.severity),
+                    "title": rewrite_outbound(f.title, mention_allow=rt.cfg.mention_allow)[0][:255],
+                    "message": rewrite_outbound(f.body, mention_allow=rt.cfg.mention_allow)[0][:60000],
+                }
+                for f in plan.posted
+            ],
         }
         has_thread_action = bool(thread_res.resolved or thread_res.replied)
         if not plan.worth_posting and not rt.post_clean:
@@ -412,4 +694,14 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
 
 
 def build_pipeline(rt: ReviewRuntime) -> pipelines.Pipeline:
-    return pipelines.Pipeline(name=PIPELINE_NAME, stages=[context_stage(rt), review_stage(rt), post_stage(rt)])
+    """context, review, then (when `rt.passes` is above 1) the other passes, then the merge that pools them, then post. A large pull request
+    skips the review and the passes: its group reviewers run instead (`worker_stage`), and the merge pools those."""
+    if not 1 <= rt.passes <= MAX_PASSES:
+        raise ValueError(f"passes is 1 to {MAX_PASSES}, not {rt.passes!r}")
+    extra = [pass_stage(rt, n) for n in range(2, rt.passes + 1)]
+    stages: list[pipelines.PipelineStage] = [context_stage(rt), review_stage(rt, skip=_not_large), *extra]
+    if rt.large_prs:
+        stages += [worker_stage(rt, i) for i in range(1, large.MAX_GROUPS + 1)]
+    if extra or rt.large_prs:
+        stages.append(merge_stage(rt, ["review", *(st.name for st in extra)]))
+    return pipelines.Pipeline(name=PIPELINE_NAME, stages=[*stages, post_stage(rt)])

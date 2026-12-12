@@ -97,8 +97,14 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "review_llm_timeout": "1800",
         "review_post": "false",
         "review_settle": "120",
+        "review_passes": "1",
+        "review_max_comments": "15",
+        "review_large": "true",
+        "review_large_max_comments": "none",
+        "review_data_model": "small",
         "review_workers": "12",
         "review_diff_format": "numbered",
+        "review_details_url": "",
         "review_since": "",
     }
     assert client.put("/api/settings", json={"default_priority": "urgent"}).status_code == 400
@@ -114,8 +120,14 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "review_llm_timeout": "1800",
         "review_post": "false",
         "review_settle": "120",
+        "review_passes": "1",
+        "review_max_comments": "15",
+        "review_large": "true",
+        "review_large_max_comments": "none",
+        "review_data_model": "small",
         "review_workers": "12",
         "review_diff_format": "numbered",
+        "review_details_url": "",
         "review_since": "",
     }
 

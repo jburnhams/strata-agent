@@ -13,12 +13,25 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
                       takes one out again.
   review_since        ISO time (`2026-12-09T07:00:00Z`): `review poll` leaves heads committed before it alone, so turning the
                       poller on for many repositories does not review their backlog. Empty (default) means no limit.
+  review_details_url  base address of this app as a reader reaches it (`https://omarchy.example/strata-agent`): a finished review's check run and
+                      status comment link to `<base>/runs/<run id>`, the run's transcript, tokens and events. Empty (default): no link.
   review_model        model for the review run (default: the chat role's model).
   review_llm_timeout  seconds one model call may take in a review (default 1800).
   review_settle       seconds a pull request must stay unchanged before its head is reviewed (default 120).
   review_workers      how many heads `review poll` reviews at once (default 12, the 12 calls Ember allows at once; a review mostly waits for the model).
+  review_passes       independent review passes pooled into one review: 1 (default), 2 or 3. Two raised recall about six points on ReviewBench
+                      for about 1.8 times the cost, a third added none (docs/review-prompt-changes.md).
+  review_max_comments the most comments one review posts: a whole number from 1 to 100, or `none` for no limit (default 15).
+  review_large        `true` (default) reviews a pull request over 1,500 changed lines or 40 files by splitting it between reviewers, each reading
+                      its share in pages; `false` skips it, as before 2026-12-11 (docs/review.md, "Large pull requests").
+  review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default: no limit).
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text).
+
+Review data store (`strata-agent review-data`, see docs/review-data.md):
+
+  review_data_model   model that screens and judges reviewer comments (default: the `small` group, so it follows whichever small model
+                      strata-models currently puts first, Muse Ember at the time of writing; a model that reads a comment and its diff hunk and answers in a fixed JSON shape is enough).
 
 Redraw (`strata-agent redraw`, see docs/still-redraw.md):
 
@@ -30,6 +43,7 @@ Redraw (`strata-agent redraw`, see docs/still-redraw.md):
 
 import datetime
 import math
+import urllib.parse
 from typing import Literal, cast
 
 from strata_python.settings import ListSetting, Setting, Settings, boolean, non_empty
@@ -59,6 +73,36 @@ def _timeout_seconds(value: str) -> str:
     return _seconds(value, allow_zero=False)
 
 
+def _passes(value: str) -> str:
+    try:
+        n = int(value.strip())
+    except ValueError:
+        raise ValueError(f"review_passes is 1, 2 or 3, not {value!r}") from None
+    if not 1 <= n <= 3:
+        raise ValueError(f"review_passes is 1, 2 or 3, not {value!r}")
+    return str(n)
+
+
+def _max_comments(value: str) -> str:
+    text = value.strip().lower()
+    if text == "none":
+        return "none"  # no limit
+    try:
+        n = int(text)
+    except ValueError:
+        raise ValueError(f"review_max_comments is a whole number from 1 to 100, or none, not {value!r}") from None
+    if not 1 <= n <= 100:
+        raise ValueError(f"review_max_comments is a whole number from 1 to 100, or none, not {value!r}")
+    return str(n)
+
+
+def _large_max_comments(value: str) -> str:
+    try:
+        return _max_comments(value)
+    except ValueError:
+        raise ValueError(f"review_large_max_comments is a whole number from 1 to 100, or none, not {value!r}") from None
+
+
 def _workers(value: str) -> str:
     try:
         n = int(value.strip())
@@ -82,6 +126,18 @@ def _since(value: str) -> str:
     return text
 
 
+def _base_url(value: str) -> str:
+    """Normaliser for `review_details_url`: empty, or an http(s) address without a trailing slash."""
+    text = value.strip().rstrip("/")
+    if text:
+        parts = urllib.parse.urlsplit(text)
+        if parts.scheme not in ("http", "https") or not parts.netloc or parts.query or parts.fragment:
+            raise ValueError(
+                f"review_details_url is an http(s) address with a host and no query or fragment, such as https://host/strata-agent, not {text!r}"
+            )
+    return text
+
+
 SETTINGS = Settings(
     "strata-agent",
     [
@@ -90,12 +146,18 @@ SETTINGS = Settings(
         Setting("default_priority", default="normal", choices=list(PRIORITIES)),
         ListSetting("review_repos", sep=","),
         Setting("review_since", default="", normalise=_since),
+        Setting("review_details_url", default="", normalise=_base_url),
         Setting("review_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("review_llm_timeout", default="1800", normalise=_timeout_seconds),
         Setting("review_settle", default="120", normalise=_settle_seconds),
         Setting("review_workers", default="12", normalise=_workers),
+        Setting("review_passes", default="1", normalise=_passes),
+        Setting("review_max_comments", default="15", normalise=_max_comments),
+        Setting("review_large", default="true", normalise=boolean),
+        Setting("review_large_max_comments", default="none", normalise=_large_max_comments),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
+        Setting("review_data_model", default="small", normalise=non_empty),
         Setting("redraw_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("redraw_judge_model", default="gemini-3.8-flash-api", normalise=non_empty),
         Setting("retrospective_model", default="gemini-3.8-flash-api", normalise=non_empty),
@@ -129,6 +191,11 @@ def review_since() -> datetime.datetime | None:
     return datetime.datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
 
 
+def review_details_url() -> str:
+    """The base address the review's details link starts from ('' for none)."""
+    return SETTINGS.get("review_details_url")
+
+
 def review_llm_timeout() -> float:
     """Seconds one model call may take during a review. A slow hosted model with a long diff in context took over the 300 s default
     (the strata-models endpoint answered 504), which failed a whole review after 38 good tool calls."""
@@ -140,9 +207,35 @@ def review_settle() -> float:
     return float(SETTINGS.get("review_settle"))
 
 
+def review_max_comments() -> int | None:
+    """Comments one review posts at most; None is no limit."""
+    value = SETTINGS.get("review_max_comments")
+    return None if value == "none" else int(value)
+
+
+def review_large() -> bool:
+    """Whether a pull request over the size limits is reviewed (split between reviewers) rather than skipped."""
+    return SETTINGS.get("review_large") == "true"
+
+
+def review_large_max_comments() -> int | None:
+    """Comments a large pull request posts at most; None is no limit."""
+    value = SETTINGS.get("review_large_max_comments")
+    return None if value == "none" else int(value)
+
+
+def review_passes() -> int:
+    """How many independent review passes are pooled (1 is the single pass)."""
+    return int(SETTINGS.get("review_passes"))
+
+
 def review_workers() -> int:
     """How many heads `review poll` reviews at once."""
     return int(SETTINGS.get("review_workers"))
+
+
+def review_data_model() -> str:
+    return SETTINGS.get("review_data_model")
 
 
 def review_model() -> str:

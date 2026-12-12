@@ -886,7 +886,9 @@ def make_ask_user_tool() -> ToolSpec:
                 is_error=True,
             )
         try:
-            gate = clarify.open_gate(ctx.session, ctx.run_id, question, context, options, action=action)
+            gate = clarify.open_gate(
+                ctx.session, ctx.run_id, question, context, options, action=action, artifact_root=ctx.artifact_root
+            )
         except ValueError as e:
             return ToolResult(text=f"Error: {e}", is_error=True)
         return ToolResult(

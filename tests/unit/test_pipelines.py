@@ -389,3 +389,151 @@ def test_synchronous_service_unavailability_can_retry(db_session: Session):
     first, second = fake.requests
     assert first.run_id != second.run_id
     assert json.loads(row.state_json)["stage_attempts"]["0"] == [first.run_id, second.run_id]
+
+
+def _agent(name: str, **kw: Any) -> pipelines.AgentStage:
+    return pipelines.AgentStage(
+        name=name,
+        build_spec=lambda _d: engine.RunSpec(model="m", priority="high", initial_user_message="go"),
+        build_tools=lambda _d: ToolGroup([make_complete_tool()]),
+        **kw,
+    )
+
+
+def _complete(status: str, summary: str = "s") -> llm.LlmResponse:
+    return llm.LlmResponse(
+        tool_calls=[llm.LlmToolCall(id="c1", name="Complete", arguments={"status": status, "summary": summary})]
+    )
+
+
+def test_a_stage_that_skips_itself_stores_its_outcome_and_starts_no_run(db_session: Session):
+    pipe = pipelines.Pipeline(
+        name="skips",
+        stages=[
+            _agent("maybe", skip=lambda d: {"status": "skipped"} if d["go"] is False else None),
+            pipelines.DeterministicStage(name="after", fn=lambda _s, d, _r: {"saw": d["maybe"]["status"]}),
+        ],
+    )
+    fake = FakeLlm([])
+    pr = pipelines.start_pipeline(db_session, pipe, {"go": False}, llm_client=fake)
+    assert pr.status == "done"
+    assert json.loads(pr.output_json or "{}")["saw"] == "skipped"
+    assert fake.requests == []  # no run was started for the skipped stage
+
+    fake = FakeLlm([_complete("done", "ran")])
+    pr = pipelines.start_pipeline(db_session, pipe, {"go": True}, llm_client=fake)
+    assert json.loads(pr.output_json or "{}")["saw"] == "done"
+    assert len(fake.requests) == 1
+
+
+def test_a_tolerated_stage_that_ends_blocked_is_recorded_and_the_pipeline_goes_on(db_session: Session):
+    pipe = pipelines.Pipeline(
+        name="tolerates",
+        stages=[
+            _agent("extra", tolerate=True),
+            pipelines.DeterministicStage(name="after", fn=lambda _s, d, _r: {"saw": d["extra"]}),
+        ],
+    )
+    pr = pipelines.start_pipeline(db_session, pipe, {}, llm_client=FakeLlm([_complete("blocked", "unclear")]))
+    assert pr.status == "done"
+    saw = json.loads(pr.output_json or "{}")["saw"]
+    assert (saw["status"], saw["tolerated"], saw["summary"]) == ("blocked", True, "unclear")
+
+    # The same stage without `tolerate` stops the pipeline, as before.
+    strict = pipelines.Pipeline(name="strict", stages=[_agent("extra")])
+    assert (
+        pipelines.start_pipeline(db_session, strict, {}, llm_client=FakeLlm([_complete("blocked")])).status == "blocked"
+    )
+
+
+def _two_stage_pipeline(calls: dict[str, int], fail_export: list[bool]) -> pipelines.Pipeline:
+    def export_stage(_s: Session, data: dict[str, Any], _root: Path | None) -> dict[str, Any]:
+        calls["export"] += 1
+        if fail_export and fail_export.pop(0):
+            raise RuntimeError("GitHub answered 401")
+        return {"posted": data["choose"]["summary"]}
+
+    return pipelines.Pipeline(
+        name="resume-test",
+        stages=[
+            pipelines.AgentStage(
+                name="choose",
+                build_spec=lambda d: engine.RunSpec(model="m", priority="high", initial_user_message="pick"),
+                build_tools=lambda _d: ToolGroup([make_complete_tool()]),
+            ),
+            pipelines.DeterministicStage(name="export", fn=export_stage),
+        ],
+    )
+
+
+def _done(summary: str) -> llm.LlmResponse:
+    return llm.LlmResponse(
+        tool_calls=[llm.LlmToolCall(id="c1", name="Complete", arguments={"status": "done", "summary": summary})]
+    )
+
+
+def test_a_failed_deterministic_stage_is_run_again_without_redoing_the_agent_stage(
+    db_session: Session, tmp_path: Path
+) -> None:
+    calls = {"export": 0}
+    pipe = _two_stage_pipeline(calls, [True])
+    fake = FakeLlm([_done("cubic")])
+    failed = pipelines.start_pipeline(db_session, pipe, {}, llm_client=fake, artifact_root=tmp_path)
+    assert failed.status == "failed"
+    assert json.loads(failed.output_json or "{}") == {"stage": "export", "error": "GitHub answered 401"}
+    assert pipelines.resumable_failure(db_session, failed, pipe)
+
+    done = pipelines.reopen_failed(
+        db_session, failed.id, pipe, llm_client=FakeLlm(), artifact_root=tmp_path
+    )  # no model answer is needed
+    assert done.status == "done"
+    assert json.loads(done.output_json or "{}")["posted"] == "cubic"
+    assert calls["export"] == 2
+    assert len(db_session.scalars(select(AgentRun)).all()) == 1  # the agent stage was not run again
+
+
+def test_a_failed_agent_stage_continues_from_the_conversation_so_far(db_session: Session, tmp_path: Path) -> None:
+    calls = {"export": 0}
+    pipe = _two_stage_pipeline(calls, [])
+    unreachable = llm.LlmInfrastructureError("strata-models is not reachable")
+    first = FakeLlm([unreachable])
+    failed = pipelines.start_pipeline(db_session, pipe, {}, llm_client=first, artifact_root=tmp_path)
+    assert failed.status == "failed"
+    assert calls["export"] == 0
+    previous = db_session.scalars(select(AgentRun)).one()
+    assert previous.status == "failed"
+
+    second = FakeLlm([_done("after the outage")])
+    done = pipelines.reopen_failed(db_session, failed.id, pipe, llm_client=second, artifact_root=tmp_path)
+    assert done.status == "done"
+    assert json.loads(done.output_json or "{}")["posted"] == "after the outage"
+    runs = db_session.scalars(select(AgentRun).order_by(AgentRun.id)).all()
+    assert [r.status for r in runs] == ["failed", "done"]
+    assert (
+        second.requests[0].messages == first.requests[0].messages
+    )  # the new run asked with the first run's conversation
+    assert json.loads(runs[1].state_json)["continued_from"] == previous.id
+    events = engine.list_events(db_session, runs[1].id)
+    assert "run_continued" in [e.kind for e in events]
+    assert json.loads(done.state_json)["resumes"] == 1
+
+
+def test_a_pipeline_is_carried_on_only_so_many_times_and_only_when_it_failed(
+    db_session: Session, tmp_path: Path
+) -> None:
+    calls = {"export": 0}
+    pipe = _two_stage_pipeline(calls, [True, True, True, True, True])
+    pr = pipelines.start_pipeline(db_session, pipe, {}, llm_client=FakeLlm([_done("x")]), artifact_root=tmp_path)
+    for _ in range(pipelines.MAX_RESUMES):
+        assert pr.status == "failed"
+        pr = pipelines.reopen_failed(db_session, pr.id, pipe, llm_client=FakeLlm(), artifact_root=tmp_path)
+    assert pr.status == "failed"
+    assert not pipelines.resumable_failure(db_session, pr, pipe)  # carried on three times: the rest is a full retry's
+    again = pipelines.reopen_failed(db_session, pr.id, pipe, llm_client=FakeLlm(), artifact_root=tmp_path)
+    assert calls["export"] == 1 + pipelines.MAX_RESUMES  # refused: nothing ran
+    assert again.status == "failed"
+    ok = pipelines.start_pipeline(
+        db_session, _two_stage_pipeline({"export": 0}, []), {}, llm_client=FakeLlm([_done("y")]), artifact_root=tmp_path
+    )
+    assert ok.status == "done"
+    assert not pipelines.resumable_failure(db_session, ok, pipe)

@@ -16,7 +16,11 @@ def workroot() -> Path:
 
 
 def make_runtime(
-    *, post: bool | None = None, model: str | None = None, diff_format: DiffFormat | None = None
+    *,
+    post: bool | None = None,
+    model: str | None = None,
+    diff_format: DiffFormat | None = None,
+    passes: int | None = None,
 ) -> ReviewRuntime:
     """The runtime for this machine. `GITHUB_TOKEN` (or `GH_TOKEN`) is read by the client; without it only public
     repositories can be read and nothing can be posted."""
@@ -28,6 +32,11 @@ def make_runtime(
         model=model or settings.review_model(),
         post_reviews=settings.review_post() if post is None else post,
         diff_format=diff_format or settings.review_diff_format(),
+        details_url=settings.review_details_url(),
+        passes=settings.review_passes() if passes is None else passes,
+        max_comments=settings.review_max_comments(),
+        large_prs=settings.review_large(),
+        large_max_comments=settings.review_large_max_comments(),
     )
 
 

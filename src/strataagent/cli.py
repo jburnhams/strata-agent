@@ -16,6 +16,7 @@ from strataagent import __version__, db, engine, llm, settings, store, worker
 from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, TeamRule
 from strataagent.review import dispatcher as review_dispatcher
 from strataagent.review import runtime as review_runtime
+from strataagent.reviewdata import cli as review_data_cli
 from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
 from strataagent.vectorise import eval_export as vec_eval_export
@@ -168,10 +169,25 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
     missing = [k for k in ("RB_PR_JSON", "RB_REPO", "RB_OUT") if not env.get(k)]
     if missing:
         sys.exit(f"review bench needs {', '.join(missing)} (see ReviewBench's AGENT_CONTRACT.md)")
+    from strataagent.review.profiles import profile
+
+    chosen = profile(a.profile)
     client: llm.LlmClient = llm.StrataModelsClient(settings.models_url(), timeout=settings.review_llm_timeout())
     with db.session() as s:
         out = bench.run_bench_task(
-            s, env=env, model=a.model or settings.review_model(), llm_client=client, enforce_size=not a.no_size_limit
+            s,
+            env=env,
+            model=a.model or settings.review_model(),
+            llm_client=client,
+            enforce_size=not a.no_size_limit,
+            passes=a.passes or chosen.passes,
+            max_comments=chosen.max_comments
+            if a.max_comments is None
+            else (None if a.max_comments == 0 else a.max_comments),
+            large_prs=not a.no_large,
+            large_max_comments=chosen.large_max_comments
+            if a.large_max_comments is None
+            else (None if a.large_max_comments == 0 else a.large_max_comments),
         )
     Path(env["RB_OUT"]).write_text(json.dumps(out, indent=1))
     print(f"  {len(out['findings'])} finding(s) -> {env['RB_OUT']}")
@@ -578,6 +594,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     lr.add_argument("--json", action="store_true")
     lr.set_defaults(fn=cmd_learnings)
 
+    review_data_cli.add_parser(sub)
     rv = sub.add_parser("review", help="review GitHub pull requests (run one, poll the configured repositories, list)")
     rsub = rv.add_subparsers(dest="review_cmd", required=True)
     for name, text in (("run", "review one pull request at its current head"), ("poll", "review every new head")):
@@ -611,6 +628,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         "bench", help="review one ReviewBench task (RB_* variables, AGENT_CONTRACT.md) and write its findings file"
     )
     rb.add_argument("--model", help="override the review_model setting")
+    rb.add_argument(
+        "--profile",
+        choices=["normal", "extended"],
+        default="normal",
+        help="normal: one pass, 15 comments at most (none on a large PR); extended: two pooled passes, no limit (review/profiles.py)",
+    )
+    rb.add_argument("--passes", type=int, choices=[1, 2, 3], help="override the profile's passes")
+    rb.add_argument(
+        "--max-comments",
+        type=int,
+        choices=range(0, 101),
+        metavar="0-100",
+        help="override the profile's comment limit (0: no limit)",
+    )
+    rb.add_argument(
+        "--large-max-comments",
+        type=int,
+        choices=range(0, 101),
+        metavar="0-100",
+        help="override the profile's comment limit for a large pull request (0: no limit)",
+    )
+    rb.add_argument(
+        "--no-large",
+        action="store_true",
+        help="review a pull request over the size limits as one piece (with --no-size-limit) instead of splitting it between reviewers",
+    )
     rb.add_argument(
         "--no-size-limit",
         action="store_true",

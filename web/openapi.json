@@ -100,6 +100,164 @@
     "title": "AgentArmResult",
     "type": "object"
    },
+   "ApprovalGate-Input": {
+    "description": "An edge that waits on a person (a `spinoff_approval` gate).",
+    "properties": {
+     "bind": {
+      "const": "report_hash",
+      "default": "report_hash",
+      "title": "Bind",
+      "type": "string"
+     },
+     "channel": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/GateChannel-Input"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "expires_after_s": {
+      "anyOf": [
+       {
+        "maximum": 31622400.0,
+        "minimum": 60.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expires After S"
+     },
+     "kind": {
+      "const": "approval",
+      "title": "Kind",
+      "type": "string"
+     },
+     "principal_set": {
+      "anyOf": [
+       {
+        "items": {
+         "anyOf": [
+          {
+           "enum": [
+            "principal",
+            "requested_by",
+            "issue_assignee",
+            "issue_reporter",
+            "pr_author",
+            "trigger_owner"
+           ],
+           "type": "string"
+          },
+          {
+           "$ref": "#/components/schemas/NamedRule-Input"
+          },
+          {
+           "$ref": "#/components/schemas/TeamRule"
+          }
+         ]
+        },
+        "minItems": 1,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Principal Set"
+     }
+    },
+    "required": [
+     "kind"
+    ],
+    "title": "ApprovalGate",
+    "type": "object"
+   },
+   "ApprovalGate-Output": {
+    "description": "An edge that waits on a person (a `spinoff_approval` gate).",
+    "properties": {
+     "bind": {
+      "const": "report_hash",
+      "default": "report_hash",
+      "title": "Bind",
+      "type": "string"
+     },
+     "channel": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/strataagent__continuations__GateChannel-Output"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "expires_after_s": {
+      "anyOf": [
+       {
+        "maximum": 31622400.0,
+        "minimum": 60.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expires After S"
+     },
+     "kind": {
+      "const": "approval",
+      "title": "Kind",
+      "type": "string"
+     },
+     "principal_set": {
+      "anyOf": [
+       {
+        "items": {
+         "anyOf": [
+          {
+           "enum": [
+            "principal",
+            "requested_by",
+            "issue_assignee",
+            "issue_reporter",
+            "pr_author",
+            "trigger_owner"
+           ],
+           "type": "string"
+          },
+          {
+           "$ref": "#/components/schemas/NamedRule-Output"
+          },
+          {
+           "$ref": "#/components/schemas/TeamRule"
+          }
+         ]
+        },
+        "minItems": 1,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Principal Set"
+     }
+    },
+    "required": [
+     "kind",
+     "principal_set",
+     "channel",
+     "bind",
+     "expires_after_s"
+    ],
+    "title": "ApprovalGate",
+    "type": "object"
+   },
    "ArmAggregate": {
     "description": "Quality/complexity summary for one backend:preset across the corpus.",
     "properties": {
@@ -200,6 +358,20 @@
      "created"
     ],
     "title": "ArtifactRef",
+    "type": "object"
+   },
+   "AutoGate": {
+    "properties": {
+     "kind": {
+      "const": "auto",
+      "title": "Kind",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind"
+    ],
+    "title": "AutoGate",
     "type": "object"
    },
    "BackendInfo": {
@@ -600,6 +772,25 @@
     "title": "BenchScores",
     "type": "object"
    },
+   "ChannelRef": {
+    "properties": {
+     "target": {
+      "title": "Target",
+      "type": "string"
+     },
+     "type": {
+      "const": "github_pr",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "target"
+    ],
+    "title": "ChannelRef",
+    "type": "object"
+   },
    "ClarifyAction": {
     "description": "The one action an `approve_action` gate asks about: what, on which target, by which steps.",
     "properties": {
@@ -822,7 +1013,8 @@
       "enum": [
        "open",
        "resolved",
-       "expired"
+       "expired",
+       "cancelled"
       ],
       "title": "State",
       "type": "string"
@@ -962,6 +1154,348 @@
     "title": "ClarifyReplyRecord",
     "type": "object"
    },
+   "Continuation-Input": {
+    "description": "An edge from this run's outcome back into the same template (`run-spec.schema.json` `Continuation`).",
+    "properties": {
+     "carry": {
+      "items": {
+       "enum": [
+        "plan",
+        "prior_attempt",
+        "resumed_answer",
+        "other_replies",
+        "approved_action",
+        "findings",
+        "spinoff_report",
+        "artifacts"
+       ],
+       "type": "string"
+      },
+      "title": "Carry",
+      "type": "array"
+     },
+     "gate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/AutoGate"
+       },
+       {
+        "$ref": "#/components/schemas/ApprovalGate-Input"
+       }
+      ],
+      "title": "Gate"
+     },
+     "id": {
+      "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+      "title": "Id",
+      "type": "string"
+     },
+     "on": {
+      "$ref": "#/components/schemas/ContinuationOn-Input"
+     },
+     "params": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "boolean"
+        }
+       ]
+      },
+      "title": "Params",
+      "type": "object"
+     },
+     "run_as": {
+      "default": "same",
+      "enum": [
+       "same",
+       "service"
+      ],
+      "title": "Run As",
+      "type": "string"
+     },
+     "target": {
+      "$ref": "#/components/schemas/ContinuationTarget"
+     }
+    },
+    "required": [
+     "id",
+     "on",
+     "gate"
+    ],
+    "title": "Continuation",
+    "type": "object"
+   },
+   "Continuation-Output": {
+    "description": "An edge from this run's outcome back into the same template (`run-spec.schema.json` `Continuation`).",
+    "properties": {
+     "carry": {
+      "items": {
+       "enum": [
+        "plan",
+        "prior_attempt",
+        "resumed_answer",
+        "other_replies",
+        "approved_action",
+        "findings",
+        "spinoff_report",
+        "artifacts"
+       ],
+       "type": "string"
+      },
+      "title": "Carry",
+      "type": "array"
+     },
+     "gate": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/AutoGate"
+       },
+       {
+        "$ref": "#/components/schemas/ApprovalGate-Output"
+       }
+      ],
+      "title": "Gate"
+     },
+     "id": {
+      "pattern": "^[a-z][a-z0-9_.-]{0,63}$",
+      "title": "Id",
+      "type": "string"
+     },
+     "on": {
+      "$ref": "#/components/schemas/ContinuationOn-Output"
+     },
+     "params": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "type": "boolean"
+        }
+       ]
+      },
+      "title": "Params",
+      "type": "object"
+     },
+     "run_as": {
+      "default": "same",
+      "enum": [
+       "same",
+       "service"
+      ],
+      "title": "Run As",
+      "type": "string"
+     },
+     "target": {
+      "$ref": "#/components/schemas/ContinuationTarget"
+     }
+    },
+    "required": [
+     "id",
+     "on",
+     "target",
+     "params",
+     "carry",
+     "gate",
+     "run_as"
+    ],
+    "title": "Continuation",
+    "type": "object"
+   },
+   "ContinuationOn-Input": {
+    "properties": {
+     "answer": {
+      "anyOf": [
+       {
+        "enum": [
+         "approve",
+         "decline",
+         "other"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Answer"
+     },
+     "expr": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expr"
+     },
+     "spinoff": {
+      "anyOf": [
+       {
+        "enum": [
+         "blocks_this",
+         "follows_this"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Spinoff"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "items": {
+         "enum": [
+          "done",
+          "failed",
+          "blocked",
+          "budget_exhausted"
+         ],
+         "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status"
+     },
+     "terminal": {
+      "enum": [
+       "complete",
+       "suspend"
+      ],
+      "title": "Terminal",
+      "type": "string"
+     }
+    },
+    "required": [
+     "terminal"
+    ],
+    "title": "ContinuationOn",
+    "type": "object"
+   },
+   "ContinuationOn-Output": {
+    "properties": {
+     "answer": {
+      "anyOf": [
+       {
+        "enum": [
+         "approve",
+         "decline",
+         "other"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Answer"
+     },
+     "expr": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expr"
+     },
+     "spinoff": {
+      "anyOf": [
+       {
+        "enum": [
+         "blocks_this",
+         "follows_this"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Spinoff"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "items": {
+         "enum": [
+          "done",
+          "failed",
+          "blocked",
+          "budget_exhausted"
+         ],
+         "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status"
+     },
+     "terminal": {
+      "enum": [
+       "complete",
+       "suspend"
+      ],
+      "title": "Terminal",
+      "type": "string"
+     }
+    },
+    "required": [
+     "terminal",
+     "status",
+     "answer",
+     "spinoff",
+     "expr"
+    ],
+    "title": "ContinuationOn",
+    "type": "object"
+   },
+   "ContinuationTarget": {
+    "properties": {
+     "template": {
+      "const": "self",
+      "title": "Template",
+      "type": "string"
+     }
+    },
+    "required": [
+     "template"
+    ],
+    "title": "ContinuationTarget",
+    "type": "object"
+   },
    "EventRecord": {
     "description": "One recorded `RunEvent`.",
     "properties": {
@@ -1051,6 +1585,125 @@
     "title": "Folder",
     "type": "object"
    },
+   "GateAction": {
+    "properties": {
+     "operation": {
+      "title": "Operation",
+      "type": "string"
+     },
+     "staged_paths": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Staged Paths",
+      "type": "array"
+     },
+     "steps": {
+      "title": "Steps",
+      "type": "string"
+     },
+     "target": {
+      "title": "Target",
+      "type": "string"
+     }
+    },
+    "required": [
+     "operation",
+     "target",
+     "steps",
+     "staged_paths"
+    ],
+    "title": "GateAction",
+    "type": "object"
+   },
+   "GateChannel-Input": {
+    "description": "Where a run's gate questions are also posted (agent-design `ChannelRef`). One type so far: a GitHub pull request\nor issue conversation, `target` being `owner/repo#N`. The model never sees it.",
+    "properties": {
+     "target": {
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$",
+      "title": "Target",
+      "type": "string"
+     },
+     "type": {
+      "const": "github_pr",
+      "default": "github_pr",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "target"
+    ],
+    "title": "GateChannel",
+    "type": "object"
+   },
+   "GateOption": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "implication": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Implication"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "label",
+     "implication"
+    ],
+    "title": "GateOption",
+    "type": "object"
+   },
+   "GateQuestion": {
+    "properties": {
+     "action": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/GateAction"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "context": {
+      "title": "Context",
+      "type": "string"
+     },
+     "options": {
+      "items": {
+       "$ref": "#/components/schemas/GateOption"
+      },
+      "title": "Options",
+      "type": "array"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text",
+     "context",
+     "options",
+     "action"
+    ],
+    "title": "GateQuestion",
+    "type": "object"
+   },
    "GateRecord": {
     "properties": {
      "bound_digest": {
@@ -1079,6 +1732,10 @@
      "expires": {
       "format": "date-time",
       "title": "Expires",
+      "type": "string"
+     },
+     "gate_ref": {
+      "title": "Gate Ref",
       "type": "string"
      },
      "id": {
@@ -1134,7 +1791,8 @@
        "open",
        "resolved",
        "expired",
-       "superseded"
+       "superseded",
+       "cancelled"
       ],
       "title": "State",
       "type": "string"
@@ -1142,6 +1800,7 @@
     },
     "required": [
      "id",
+     "gate_ref",
      "kind",
      "pipeline_run_id",
      "run_id",
@@ -1156,27 +1815,274 @@
     "title": "GateRecord",
     "type": "object"
    },
-   "GateReply": {
+   "GateReplyView": {
     "properties": {
-     "bound_digest": {
-      "pattern": "^[0-9a-f]{64}$",
-      "title": "Bound Digest",
+     "acted_on": {
+      "title": "Acted On",
+      "type": "boolean"
+     },
+     "at": {
+      "format": "date-time",
+      "title": "At",
       "type": "string"
      },
-     "decision": {
+     "author": {
+      "$ref": "#/components/schemas/PrincipalRef"
+     },
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "from": {
       "enum": [
-       "approve",
-       "reject"
+       "principal",
+       "participant",
+       "automation"
       ],
-      "title": "Decision",
+      "title": "From",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "match": {
+      "enum": [
+       "exact",
+       "inferred",
+       "none"
+      ],
+      "title": "Match",
+      "type": "string"
+     },
+     "option_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Option Id"
+     },
+     "text": {
+      "title": "Text",
       "type": "string"
      }
     },
     "required": [
-     "decision",
-     "bound_digest"
+     "id",
+     "at",
+     "channel",
+     "author",
+     "from",
+     "text",
+     "option_id",
+     "match",
+     "acted_on"
     ],
-    "title": "GateReply",
+    "title": "GateReplyView",
+    "type": "object"
+   },
+   "GateResolution": {
+    "properties": {
+     "outcome": {
+      "enum": [
+       "resume",
+       "execute",
+       "continue",
+       "amend",
+       "decline"
+      ],
+      "title": "Outcome",
+      "type": "string"
+     },
+     "reply_id": {
+      "title": "Reply Id",
+      "type": "string"
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Id"
+     }
+    },
+    "required": [
+     "reply_id",
+     "outcome",
+     "run_id"
+    ],
+    "title": "GateResolution",
+    "type": "object"
+   },
+   "GateView": {
+    "properties": {
+     "answerable_by_note": {
+      "title": "Answerable By Note",
+      "type": "string"
+     },
+     "bound_digest": {
+      "title": "Bound Digest",
+      "type": "string"
+     },
+     "channels": {
+      "items": {
+       "$ref": "#/components/schemas/strataagent__gate_api__GateChannel"
+      },
+      "title": "Channels",
+      "type": "array"
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "edge_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Edge Id"
+     },
+     "expires_at": {
+      "format": "date-time",
+      "title": "Expires At",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "clarify",
+       "approve_action",
+       "edge_approval",
+       "spinoff_approval"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "pipeline_run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pipeline Run Id"
+     },
+     "principal_set": {
+      "items": {
+       "anyOf": [
+        {
+         "enum": [
+          "principal",
+          "requested_by",
+          "issue_assignee",
+          "issue_reporter",
+          "pr_author",
+          "trigger_owner"
+         ],
+         "type": "string"
+        },
+        {
+         "$ref": "#/components/schemas/NamedRule-Output"
+        },
+        {
+         "$ref": "#/components/schemas/TeamRule"
+        }
+       ]
+      },
+      "title": "Principal Set",
+      "type": "array"
+     },
+     "question": {
+      "$ref": "#/components/schemas/GateQuestion"
+     },
+     "replies": {
+      "items": {
+       "$ref": "#/components/schemas/GateReplyView"
+      },
+      "title": "Replies",
+      "type": "array"
+     },
+     "resolution": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/GateResolution"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Id"
+     },
+     "stage": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stage"
+     },
+     "state": {
+      "enum": [
+       "open",
+       "resolved",
+       "expired",
+       "superseded",
+       "cancelled"
+      ],
+      "title": "State",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "kind",
+     "run_id",
+     "state",
+     "question",
+     "bound_digest",
+     "principal_set",
+     "answerable_by_note",
+     "channels",
+     "replies",
+     "resolution",
+     "expires_at",
+     "created_at",
+     "pipeline_run_id",
+     "stage",
+     "edge_id"
+    ],
+    "title": "GateView",
     "type": "object"
    },
    "HTTPValidationError": {
@@ -1359,6 +2265,46 @@
     "title": "NamedRule",
     "type": "object"
    },
+   "Page_GateView_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/GateView"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next"
+     },
+     "total": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Total"
+     }
+    },
+    "required": [
+     "items",
+     "next",
+     "total"
+    ],
+    "title": "Page[GateView]",
+    "type": "object"
+   },
    "Page_LearningCandidateOut_": {
     "properties": {
      "items": {
@@ -1506,6 +2452,29 @@
     "title": "PilotReport",
     "type": "object"
    },
+   "PrincipalRef": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "type": {
+      "enum": [
+       "user",
+       "service",
+       "team"
+      ],
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "id"
+    ],
+    "title": "PrincipalRef",
+    "type": "object"
+   },
    "ProblemReportOut": {
     "description": "One structured agent problem report queued for human triage (`ReportProblem`, memory.md §6).",
     "properties": {
@@ -1610,6 +2579,59 @@
     "title": "ProblemReportUpdateIn",
     "type": "object"
    },
+   "ReplyRequest": {
+    "description": "The schema's `ReplyRequest`, plus `bound_digest` (required on every gate, see the module's opening).",
+    "properties": {
+     "bound_digest": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bound Digest"
+     },
+     "channel_message_ref": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Channel Message Ref"
+     },
+     "option_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Option Id"
+     },
+     "text": {
+      "anyOf": [
+       {
+        "maxLength": 4000,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Text"
+     }
+    },
+    "title": "ReplyRequest",
+    "type": "object"
+   },
    "RunBudgets": {
     "description": "Hard bounds for a single run.",
     "properties": {
@@ -1707,6 +2729,20 @@
       ],
       "title": "Channel"
      },
+     "continuations": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/Continuation-Input"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Continuations"
+     },
      "criteria": {
       "anyOf": [
        {
@@ -1786,6 +2822,28 @@
        }
       ],
       "title": "Requested By"
+     },
+     "spinoffs": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SpinoffPolicy-Input"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "subject": {
+      "anyOf": [
+       {
+        "maxLength": 200,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Subject"
      },
      "system_prompt": {
       "anyOf": [
@@ -2146,6 +3204,314 @@
     "title": "ServiceStatus",
     "type": "object"
    },
+   "SpinoffPolicy-Input": {
+    "description": "`completion.spinoffs`: enables `report.spun_off` on `Complete`. Each entry becomes a child pipeline run.",
+    "properties": {
+     "max_depth": {
+      "default": 0,
+      "minimum": 0.0,
+      "title": "Max Depth",
+      "type": "integer"
+     },
+     "max_per_run": {
+      "default": 2,
+      "minimum": 0.0,
+      "title": "Max Per Run",
+      "type": "integer"
+     },
+     "max_per_subject": {
+      "default": 8,
+      "minimum": 1.0,
+      "title": "Max Per Subject",
+      "type": "integer"
+     },
+     "relations": {
+      "items": {
+       "enum": [
+        "blocks_this",
+        "follows_this"
+       ],
+       "type": "string"
+      },
+      "minItems": 1,
+      "title": "Relations",
+      "type": "array"
+     }
+    },
+    "required": [
+     "relations"
+    ],
+    "title": "SpinoffPolicy",
+    "type": "object"
+   },
+   "SpinoffPolicy-Output": {
+    "description": "`completion.spinoffs`: enables `report.spun_off` on `Complete`. Each entry becomes a child pipeline run.",
+    "properties": {
+     "max_depth": {
+      "default": 0,
+      "minimum": 0.0,
+      "title": "Max Depth",
+      "type": "integer"
+     },
+     "max_per_run": {
+      "default": 2,
+      "minimum": 0.0,
+      "title": "Max Per Run",
+      "type": "integer"
+     },
+     "max_per_subject": {
+      "default": 8,
+      "minimum": 1.0,
+      "title": "Max Per Subject",
+      "type": "integer"
+     },
+     "relations": {
+      "items": {
+       "enum": [
+        "blocks_this",
+        "follows_this"
+       ],
+       "type": "string"
+      },
+      "minItems": 1,
+      "title": "Relations",
+      "type": "array"
+     }
+    },
+    "required": [
+     "max_per_run",
+     "max_depth",
+     "relations",
+     "max_per_subject"
+    ],
+    "title": "SpinoffPolicy",
+    "type": "object"
+   },
+   "SpinoffRecord": {
+    "description": "One proposal and what became of it, as the run page and the gate API show it.",
+    "properties": {
+     "answerable_by": {
+      "items": {},
+      "title": "Answerable By",
+      "type": "array"
+     },
+     "bound_digest": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Bound Digest"
+     },
+     "child_pipeline_run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Child Pipeline Run Id"
+     },
+     "child_run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Child Run Id"
+     },
+     "child_status": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Child Status"
+     },
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "decision": {
+      "anyOf": [
+       {
+        "enum": [
+         "approve",
+         "reject"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Decision"
+     },
+     "edge_id": {
+      "title": "Edge Id",
+      "type": "string"
+     },
+     "expires": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expires"
+     },
+     "gate_ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Gate Ref"
+     },
+     "gate_state": {
+      "anyOf": [
+       {
+        "enum": [
+         "open",
+         "resolved",
+         "expired",
+         "cancelled"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Gate State"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "kinds": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Kinds",
+      "type": "array"
+     },
+     "parent_run_id": {
+      "title": "Parent Run Id",
+      "type": "integer"
+     },
+     "paths": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Paths",
+      "type": "array"
+     },
+     "rationale": {
+      "title": "Rationale",
+      "type": "string"
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason"
+     },
+     "relation": {
+      "enum": [
+       "blocks_this",
+       "follows_this",
+       "unknown"
+      ],
+      "title": "Relation",
+      "type": "string"
+     },
+     "replied_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Replied By"
+     },
+     "resolved": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resolved"
+     },
+     "state": {
+      "enum": [
+       "filed",
+       "declined"
+      ],
+      "title": "State",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "gate_ref",
+     "parent_run_id",
+     "relation",
+     "edge_id",
+     "title",
+     "rationale",
+     "paths",
+     "kinds",
+     "state",
+     "reason",
+     "created",
+     "child_pipeline_run_id",
+     "child_run_id",
+     "child_status",
+     "gate_state",
+     "bound_digest",
+     "expires",
+     "decision",
+     "replied_by",
+     "resolved",
+     "answerable_by"
+    ],
+    "title": "SpinoffRecord",
+    "type": "object"
+   },
    "StrataAgentSettings": {
     "properties": {
      "default_model": {
@@ -2177,6 +3543,14 @@
       "title": "Retrospective Model",
       "type": "string"
      },
+     "review_data_model": {
+      "title": "Review Data Model",
+      "type": "string"
+     },
+     "review_details_url": {
+      "title": "Review Details Url",
+      "type": "string"
+     },
      "review_diff_format": {
       "enum": [
        "unified",
@@ -2185,12 +3559,28 @@
       "title": "Review Diff Format",
       "type": "string"
      },
+     "review_large": {
+      "title": "Review Large",
+      "type": "string"
+     },
+     "review_large_max_comments": {
+      "title": "Review Large Max Comments",
+      "type": "string"
+     },
      "review_llm_timeout": {
       "title": "Review Llm Timeout",
       "type": "string"
      },
+     "review_max_comments": {
+      "title": "Review Max Comments",
+      "type": "string"
+     },
      "review_model": {
       "title": "Review Model",
+      "type": "string"
+     },
+     "review_passes": {
+      "title": "Review Passes",
       "type": "string"
      },
      "review_post": {
@@ -2223,12 +3613,18 @@
      "default_priority",
      "review_repos",
      "review_since",
+     "review_details_url",
      "review_model",
      "review_llm_timeout",
      "review_settle",
      "review_workers",
+     "review_passes",
+     "review_max_comments",
+     "review_large",
+     "review_large_max_comments",
      "review_post",
      "review_diff_format",
+     "review_data_model",
      "redraw_model",
      "redraw_judge_model",
      "retrospective_model"
@@ -2410,6 +3806,13 @@
    "TemplateIn": {
     "description": "Request body for saving a new template version.",
     "properties": {
+     "continuations": {
+      "items": {
+       "$ref": "#/components/schemas/Continuation-Input"
+      },
+      "title": "Continuations",
+      "type": "array"
+     },
      "criteria": {
       "items": {
        "type": "string"
@@ -2462,6 +3865,16 @@
        }
       ],
       "title": "Priority"
+     },
+     "spinoffs": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SpinoffPolicy-Input"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "system_prompt": {
       "default": "",
@@ -2525,6 +3938,13 @@
      "budgets": {
       "$ref": "#/components/schemas/RunBudgets"
      },
+     "continuations": {
+      "items": {
+       "$ref": "#/components/schemas/Continuation-Output"
+      },
+      "title": "Continuations",
+      "type": "array"
+     },
      "criteria": {
       "items": {
        "type": "string"
@@ -2547,6 +3967,16 @@
       "title": "Priority",
       "type": "string"
      },
+     "spinoffs": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SpinoffPolicy-Output"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "system_prompt": {
       "default": "",
       "title": "System Prompt",
@@ -2558,7 +3988,9 @@
      "model",
      "priority",
      "budgets",
-     "criteria"
+     "criteria",
+     "spinoffs",
+     "continuations"
     ],
     "title": "TemplateSpec",
     "type": "object"
@@ -2869,6 +4301,61 @@
     ],
     "title": "VectorMetrics",
     "type": "object"
+   },
+   "strataagent__continuations__GateChannel-Output": {
+    "description": "Where a run's gate questions are also posted (agent-design `ChannelRef`). One type so far: a GitHub pull request\nor issue conversation, `target` being `owner/repo#N`. The model never sees it.",
+    "properties": {
+     "target": {
+      "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$",
+      "title": "Target",
+      "type": "string"
+     },
+     "type": {
+      "const": "github_pr",
+      "default": "github_pr",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "target"
+    ],
+    "title": "GateChannel",
+    "type": "object"
+   },
+   "strataagent__gate_api__GateChannel": {
+    "properties": {
+     "channel": {
+      "$ref": "#/components/schemas/ChannelRef"
+     },
+     "external_ref": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "External Ref"
+     },
+     "purpose": {
+      "enum": [
+       "conversation",
+       "mirror"
+      ],
+      "title": "Purpose",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "external_ref",
+     "purpose"
+    ],
+    "title": "GateChannel",
+    "type": "object"
    }
   }
  },
@@ -3015,6 +4502,135 @@
     "summary": "Get Bench Run"
    }
   },
+  "/api/gates": {
+   "get": {
+    "operationId": "get_gates_api_gates_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "state",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "State"
+      }
+     },
+     {
+      "in": "query",
+      "name": "answerable_by",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Answerable By"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "cursor",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Cursor"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_GateView_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Gates"
+   }
+  },
+  "/api/gates/{gate_id}": {
+   "get": {
+    "operationId": "get_gate_api_gates__gate_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "gate_id",
+      "required": true,
+      "schema": {
+       "title": "Gate Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GateView"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Gate"
+   }
+  },
   "/api/gates/{gate_id}/replies": {
    "post": {
     "operationId": "post_gate_reply_api_gates__gate_id__replies_post",
@@ -3025,7 +4641,7 @@
       "required": true,
       "schema": {
        "title": "Gate Id",
-       "type": "integer"
+       "type": "string"
       }
      }
     ],
@@ -3033,7 +4649,7 @@
      "content": {
       "application/json": {
        "schema": {
-        "$ref": "#/components/schemas/GateReply"
+        "$ref": "#/components/schemas/ReplyRequest"
        }
       }
      },
@@ -3044,7 +4660,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/GateRecord"
+         "$ref": "#/components/schemas/GateView"
         }
        }
       },
@@ -3062,6 +4678,45 @@
      }
     },
     "summary": "Post Gate Reply"
+   }
+  },
+  "/api/gates/{gate_id}:cancel": {
+   "post": {
+    "operationId": "post_gate_cancel_api_gates__gate_id__cancel_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "gate_id",
+      "required": true,
+      "schema": {
+       "title": "Gate Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GateView"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Gate Cancel"
    }
   },
   "/api/health": {
@@ -4029,6 +5684,49 @@
      }
     },
     "summary": "Get Run Questions"
+   }
+  },
+  "/api/runs/{run_id}/spinoffs": {
+   "get": {
+    "operationId": "get_run_spinoffs_api_runs__run_id__spinoffs_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "title": "Run Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/SpinoffRecord"
+         },
+         "title": "Response Get Run Spinoffs Api Runs  Run Id  Spinoffs Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Run Spinoffs"
    }
   },
   "/api/runs/{run_id}/step": {

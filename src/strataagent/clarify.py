@@ -19,7 +19,9 @@ stays its own table: it is tied to a pipeline and an SVG candidate."""
 import datetime as dt
 import hashlib
 import json
+import re
 import secrets
+from pathlib import Path
 from typing import Literal, cast
 
 from pydantic import Field, TypeAdapter, field_validator, model_validator
@@ -27,7 +29,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import engine, gates
+from strataagent import artifacts, engine, gates, pipelines
 from strataagent.models import AgentRun, ClarifyGate, PipelineRun
 from strataagent.models import ClarifyReply as ClarifyReplyRow
 from strataagent.principals import DEFAULT_RULES, PrincipalRule
@@ -41,7 +43,7 @@ MAX_ANSWER = 4000
 MAX_OTHER_REPLIES = 10
 MAX_OTHER_REPLIES_CHARS = 6000
 
-ClarifyState = Literal["open", "resolved", "expired"]
+ClarifyState = Literal["open", "resolved", "expired", "cancelled"]
 ClarifyKind = Literal["clarify", "approve_action"]
 APPROVE = "approve"
 DECLINE = "decline"
@@ -129,13 +131,47 @@ def _utc(value: dt.datetime) -> dt.datetime:
     return value.replace(tzinfo=dt.UTC) if value.tzinfo is None else value.astimezone(dt.UTC)
 
 
-def digest(question: str, context: str, options: list[ClarifyOption], action: ClarifyAction | None = None) -> str:
+def digest(
+    question: str,
+    context: str,
+    options: list[ClarifyOption],
+    action: ClarifyAction | None = None,
+    inputs: str | None = None,
+) -> str:
     """What the reply is bound to: the question, its context, the options (ids and labels) and, for an approval, the
     action, canonically encoded. A clarify digest has no `action` key, so it is the same as before approvals existed."""
     body: dict[str, object] = {"question": question, "context": context, "options": [o.model_dump() for o in options]}
     if action is not None:
         body["action"] = action.model_dump()
+    if inputs is not None:
+        body["inputs"] = inputs  # the bytes of the staged files, so a changed file is a different question
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+ARTIFACT_PATH = re.compile(r"^artifact://([0-9a-f]{64})$")
+INPUTS_CHANGED = "approval_inputs_changed"
+
+
+def inputs_digest(s: Session, action: ClarifyAction, root: Path | None = None) -> str | None:
+    """What the action's staged files are right now, as one hash (`formats.md` §5a: approval is bound to the action
+    and the bytes of the staged files). A run's files are content-addressed artifacts, so a staged path written
+    `artifact://<sha256>` is hashed from the stored bytes (not trusted from its name), read under `root` as the run
+    reads them. A blob that is gone cannot be approved: it raises, so a missing file is never a digest value that a
+    later yes could match. A path that is not an artifact ref names no stored bytes and is not hashed. None when
+    nothing staged is an artifact, so such an action's digest is unchanged."""
+    parts: list[tuple[str, str]] = []
+    for path in sorted(action.staged_paths):
+        found = ARTIFACT_PATH.match(path)
+        if found is None:
+            continue
+        try:
+            _, data = artifacts.read_bytes(s, found.group(1), root=root)
+        except KeyError as e:
+            raise ValueError(f"The staged file {path} does not exist, so there is nothing to approve.") from e
+        parts.append((path, hashlib.sha256(data).hexdigest()))
+    if not parts:
+        return None
+    return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()
 
 
 def _options(gate: ClarifyGate) -> list[ClarifyOption]:
@@ -216,6 +252,7 @@ def open_gate(
     option_labels: list[str],
     *,
     action: ClarifyAction | None = None,
+    artifact_root: Path | None = None,
 ) -> ClarifyGate:
     """Open the run's one gate: a clarify question, or (with `action`) an approval of that action. Flushes; the engine
     commits it together with the run's `waiting_human`."""
@@ -223,24 +260,27 @@ def open_gate(
         raise ValueError("This run already has an open question; wait for its answer.")
     run = s.get(AgentRun, run_id)
     run_spec = engine.RunSpec.model_validate_json(run.spec_json) if run is not None else None
+    if run_spec is not None and not run_spec.ask_user:
+        # Granted per run. The stage or tool group that a driver builds may still offer the tool (a pipeline stage's own
+        # tools), so the grant is checked here too: an approved action's run is made with it off and must stay so.
+        raise ValueError("This run was not granted AskUser.")
     channel = run_spec.channel if run_spec is not None else None
     rules = run_spec.answerable_by if run_spec is not None else list(DEFAULT_RULES)
-    if action is not None and run is not None and run.pipeline_run_id is not None:
-        raise ValueError(
-            "A pipeline stage cannot ask for approval yet; ask a clarify question or finish with a report."
-        )
     if action is not None:
         # The options of an approval are fixed, so a person never has to guess what a "yes" covers.
         options = [ClarifyOption(id=APPROVE, label="Approve"), ClarifyOption(id=DECLINE, label="Decline")]
     else:
         options = [ClarifyOption(id=f"o{i}", label=label) for i, label in enumerate(option_labels, 1)]
+    inputs = inputs_digest(s, action, artifact_root) if action is not None else None
     now = dt.datetime.now(dt.UTC)
     gate = ClarifyGate(
         run_id=run_id,
         question=question,
         context=context,
         options_json=json.dumps([o.model_dump() for o in options]),
-        bound_digest=digest(question, context, options, action),
+        bound_digest=digest(question, context, options, action, inputs),
+        inputs_digest=inputs,
+        artifact_root=str(artifact_root) if artifact_root is not None else None,
         expires=now + dt.timedelta(days=EXPIRY_DAYS),
         created=now,
         kind="approve_action" if action is not None else "clarify",
@@ -289,6 +329,42 @@ def expire(s: Session, run_id: int | None = None) -> None:
     s.commit()
 
 
+def cancel(s: Session, gate_id: int) -> ClarifyRecord:
+    """Close an open gate on a principal's say-so: the run it parked ends `failed` (`gate_cancelled`), and a pipeline
+    stage that asked is ended with it. Repeating it returns the same record; a gate that was answered is not undone."""
+    gate = s.get(ClarifyGate, gate_id)
+    if gate is None:
+        raise KeyError(f"There is no question {gate_id}.")
+    now = dt.datetime.now(dt.UTC)
+    claimed = s.scalars(
+        update(ClarifyGate)
+        .where(ClarifyGate.id == gate_id, ClarifyGate.state == "open", ClarifyGate.expires > now)
+        .values(state="cancelled", resolved=now, replied_by="owner")
+        .returning(ClarifyGate.run_id)
+        .execution_options(synchronize_session=False)
+    ).first()
+    if claimed is None:
+        s.rollback()
+        expire(s, s.get_one(ClarifyGate, gate_id).run_id)  # past its time and not yet swept: it expired
+        gate = s.get_one(ClarifyGate, gate_id, populate_existing=True)
+        if gate.state == "cancelled":
+            return record(s, gate)
+        raise ValueError(f"This question is already {gate.state}, so it cannot be cancelled.")
+    run = s.get_one(AgentRun, claimed, populate_existing=True)
+    if run.status == "waiting_human":
+        engine.fail_run(s, run.id, "gate_cancelled", commit=False)
+        # Locked, so a driver that is just then parking the pipeline commits first and this sees `waiting`.
+        pipeline = (
+            s.get(PipelineRun, run.pipeline_run_id, with_for_update=True, populate_existing=True)
+            if run.pipeline_run_id is not None
+            else None
+        )
+        if pipeline is not None and pipeline.status == "waiting":
+            gates.mark_blocked(pipeline, "gate_cancelled")
+    s.commit()
+    return record(s, s.get_one(ClarifyGate, gate_id, populate_existing=True))
+
+
 def _answer_text(gate: ClarifyGate, body: ClarifyReply) -> str:
     label = None
     if body.option_id is not None:
@@ -331,6 +407,7 @@ def reply(
     replied_by: str = "owner",
     others: list[ClarifyReplyRecord] | None = None,
     source: ClarifyReplyRow | None = None,
+    ref: str | None = None,
 ) -> ClarifyRecord:
     """Answer the gate and resume its run, in one transaction. A repeat of the same answer returns the same record.
 
@@ -342,6 +419,7 @@ def reply(
     if gate is None:
         raise KeyError(f"There is no question {gate_id}.")
     answer = _answer_text(gate, body)  # refuses an option the question does not have, before the claim
+    _refuse_if_inputs_changed(s, gate, body)
     now = dt.datetime.now(dt.UTC)
     # The conditional update is the claim; the run resumes in the same transaction, so a crash leaves both or neither.
     claimed = s.scalars(
@@ -382,6 +460,7 @@ def reply(
             ClarifyReplyRow(
                 gate_id=gate_id,
                 ref=f"ui-{gate_id}",
+                in_reply_to=ref,
                 author=replied_by,
                 sender="principal",
                 text=(body.text or "").strip(),
@@ -394,7 +473,11 @@ def reply(
         )
     action = _action(gate)
     if action is not None and body.option_id == APPROVE and not (body.text or "").strip():
-        execute = _start_execute_run(s, run, gate, action)
+        try:
+            execute = _start_execute_run(s, run, gate, action)
+        except ValueError:  # the stage moved on: nothing was claimed or started, so the gate stays as it was
+            s.rollback()
+            raise
         engine.end_approved_run(s, run, gate_id=gate_id, execute_run_id=execute.id)
         s.execute(update(ClarifyGate).where(ClarifyGate.id == gate_id).values(execute_run_id=execute.id))
     else:
@@ -405,13 +488,56 @@ def reply(
     return record(s, s.get_one(ClarifyGate, gate_id, populate_existing=True))
 
 
+def _refuse_if_inputs_changed(s: Session, gate: ClarifyGate, body: ClarifyReply) -> None:
+    """A yes that would start the action is refused when the staged files are not what the person saw. The question is
+    asked again: it is re-bound to the files as they are now (so the old reply cannot be replayed) and, on a channel,
+    posted again. Every principal reply so far is spent (`acted_on`), so polling does not apply one to the new question."""
+    action = _action(gate)
+    if action is None or gate.state != "open" or body.option_id != APPROVE or (body.text or "").strip():
+        return
+    if gate.bound_digest != body.bound_digest:
+        return  # a stale reply is refused by the claim below, with its own sentence
+    root = Path(gate.artifact_root) if gate.artifact_root else None
+    try:
+        now_inputs = inputs_digest(s, action, root)
+    except ValueError as e:  # a file is gone: not asked again, since there is nothing to show; the yes is refused
+        raise ValueError(f"{INPUTS_CHANGED}: {e}") from e
+    if now_inputs == gate.inputs_digest:
+        return
+    rebound = digest(gate.question, gate.context, _options(gate), action, now_inputs)
+    # Conditional like the claim in `reply`, so a reply that just resolved the gate is not overwritten.
+    changed = s.scalars(
+        update(ClarifyGate)
+        .where(ClarifyGate.id == gate.id, ClarifyGate.state == "open", ClarifyGate.bound_digest == gate.bound_digest)
+        .values(
+            inputs_digest=now_inputs,
+            bound_digest=rebound,
+            **({"external_ref": None} if gate.channel_json is not None else {}),  # `channels.deliver` asks again
+        )
+        .returning(ClarifyGate.id)
+        .execution_options(synchronize_session=False)
+    ).first()
+    if changed is None:
+        s.rollback()
+        raise ValueError("This question is no longer open for that answer.")
+    # Every principal reply recorded so far answered the old question: none may be applied to the new one.
+    s.execute(
+        update(ClarifyReplyRow)
+        .where(ClarifyReplyRow.gate_id == gate.id, ClarifyReplyRow.sender == "principal")
+        .values(acted_on=True)
+    )
+    s.commit()
+    raise ValueError(f"{INPUTS_CHANGED}: the staged files changed since this was asked, so it is asked again.")
+
+
 def _start_execute_run(s: Session, asking: AgentRun, gate: ClarifyGate, action: ClarifyAction) -> AgentRun:
     """Queue the run that takes the approved action. It gets the original task and the action, not the transcript.
 
     It is a child of the asking run, so what it spends counts against the same tree budget. It cannot ask for another
     approval (`ask_user` off, `keel_tools` on so it keeps the built-ins it needs to act and finish): an approved action that wants a second yes is a new plan, and the asking run is the one
-    that decides that. It is not a pipeline stage: a stage that asks for approval is refused when it asks (see
-    `open_gate`), because the pipeline would wait on a run it does not know about."""
+    that decides that. When the asking run is a pipeline stage, the execute run takes its place as the stage's attempt
+    (same stage name, `pipelines.replace_attempt`), so the stage's outcome is what the approved action did and the
+    pipeline does not wait on a run it no longer follows."""
     spec = engine.RunSpec.model_validate_json(asking.spec_json)
     nonce = secrets.token_hex(8)  # on both tags, so text inside the action cannot close the block early
     staged = "".join(f"\n  <path>{p}</path>" for p in action.staged_paths)
@@ -422,9 +548,15 @@ def _start_execute_run(s: Session, asking: AgentRun, gate: ClarifyGate, action: 
         f'<approved_action nonce="{nonce}">\n  <operation>{action.operation}</operation>\n'
         f'  <target>{action.target}</target>\n  <steps>{action.steps}</steps>{staged}\n</approved_action nonce="{nonce}">'
     )
-    return engine.create_run(
+    execute = engine.create_run(
         s,
         spec.model_copy(update={"initial_user_message": message, "ask_user": False, "keel_tools": True}),
         parent_run_id=asking.id,
+        pipeline_run_id=asking.pipeline_run_id,
+        stage_name=asking.stage_name,
         commit=False,
     )
+    if asking.pipeline_run_id is not None:
+        pipeline = s.get_one(PipelineRun, asking.pipeline_run_id, populate_existing=True)
+        pipelines.replace_attempt(s, pipeline, asking, execute)
+    return execute

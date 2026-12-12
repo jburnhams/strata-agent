@@ -32,8 +32,8 @@ function CandidateReview({ gate, refresh }: { gate: GateRecord; refresh: () => P
   const submit = (decision: 'approve' | 'reject') => async () => {
     try {
       await api.post('/api/gates/{gate_id}/replies', {
-        path: { gate_id: gate.id },
-        json: { decision, bound_digest: gate.bound_digest },
+        path: { gate_id: gate.gate_ref },
+        json: { option_id: decision, bound_digest: `sha256:${gate.bound_digest}` },
       })
     } finally {
       await refresh()

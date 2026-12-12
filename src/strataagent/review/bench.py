@@ -23,11 +23,11 @@ from strata_python.github import PullRequest, Review, ReviewComment
 
 from strataagent import llm
 from strataagent.models import AgentRun, PipelineRun
-from strataagent.review import dispatcher
+from strataagent.review import dispatcher, post
 from strataagent.review.config import ReviewConfig
 from strataagent.review.findings import Finding, parse_findings
 from strataagent.review.github import ReviewGitHub
-from strataagent.review.pipeline import ReviewRuntime
+from strataagent.review.pipeline import DEFAULT_LARGE_MAX_COMMENTS, ReviewRuntime
 from strataagent.review.runtime import workroot
 
 
@@ -106,6 +106,24 @@ def model_usage(s: Session, pipeline_run_id: int) -> dict[str, Any]:
     }
 
 
+def bench_extras(run: PipelineRun) -> dict[str, Any]:
+    """What a multi-pass or split review recorded beyond the contract (readers ignore it): every candidate with its pass (or group reviewer),
+    what pooling did, and the split of a large pull request, so a result can be re-pooled or cut without a new review."""
+    state = cast(dict[str, Any], json.loads(run.state_json or "{}").get("data", {}))
+    out: dict[str, Any] = {k: state[k] for k in ("candidates", "pool") if k in state}
+    lg = state.get("large")
+    if isinstance(lg, dict):  # a large pull request: how it was split
+        plan = cast(dict[str, Any], cast(dict[str, Any], lg).get("plan") or {})
+        out["large"] = {
+            "total_chars": plan.get("total_chars"),
+            "groups": [
+                {"index": g["index"], "files": len(g["paths"]), "chars": g["chars"], "pages": g["pages"]}
+                for g in cast(list[dict[str, Any]], plan.get("groups") or [])
+            ],
+        }
+    return out
+
+
 INFRA_RETRY_WAIT_S = 60.0
 
 
@@ -117,6 +135,10 @@ def run_bench_task(
     llm_client: llm.LlmClient,
     workdir: Path | None = None,
     enforce_size: bool = True,
+    passes: int = 1,
+    max_comments: int | None = post.DEFAULT_MAX_COMMENTS,
+    large_prs: bool = True,
+    large_max_comments: int | None = DEFAULT_LARGE_MAX_COMMENTS,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
@@ -130,12 +152,27 @@ def run_bench_task(
         model=model,
         post_reviews=False,
         enforce_size=enforce_size,
+        passes=passes,
+        max_comments=max_comments,
+        large_prs=large_prs,
+        large_max_comments=large_max_comments,
     )
     # The checkout is fetched by SHA from a local path: git refuses a SHA that is not an advertised ref unless told otherwise.
     os.environ.setdefault("GIT_CONFIG_COUNT", "1")
     os.environ.setdefault("GIT_CONFIG_KEY_0", "uploadpack.allowAnySHA1InWant")
     os.environ.setdefault("GIT_CONFIG_VALUE_0", "true")
-    row = dispatcher.review_pr(s, rt, nwo, number, llm_client=llm_client, force=True, allow_closed=True, at_sha=head)
+    # A task cut off earlier in this database (its process was killed) is carried on from the agent run's ledger, not started again;
+    # nothing else drives a task's own database, so a lease its dead process held is cleared.
+    earlier = dispatcher.find(s, nwo, number, head)
+    if earlier is not None and dispatcher.resumable(s, earlier):
+        dispatcher.release_leases(s, earlier)
+        row = dispatcher.review_pr(
+            s, rt, nwo, number, llm_client=llm_client, replace_row=earlier.id, allow_closed=True, at_sha=head
+        )
+    else:
+        row = dispatcher.review_pr(
+            s, rt, nwo, number, llm_client=llm_client, force=True, allow_closed=True, at_sha=head
+        )
     # The same policy as the poller (dispatcher.INFRA_RETRIES): a review that ended because strata-models went away is asked again once
     # it is back, not scored as a miss. Only that kind: any other failure is the reviewer's own and the task fails.
     for _ in range(dispatcher.INFRA_RETRIES):
@@ -146,7 +183,7 @@ def run_bench_task(
             s, rt, nwo, number, llm_client=llm_client, force=True, allow_closed=True, at_sha=head
         )
     if row is not None and row.status == "skipped":  # the product's own policy (too large): an honest empty review
-        posted, held, usage = [], [], {"skipped": row.detail}
+        posted, held, usage, extras = [], [], {"skipped": row.detail}, {}
     elif row is None or row.status != "done" or row.pipeline_run_id is None:
         detail = f"{row.status} {row.detail}" if row else "no row"
         raise RuntimeError(f"review of {nwo}#{number} did not finish: {detail}")  # the task fails, as in the benchmark
@@ -156,6 +193,7 @@ def run_bench_task(
             raise RuntimeError(f"pipeline run {row.pipeline_run_id} of {nwo}#{number} is missing")
         posted, held = bench_findings(run)
         usage = {"held": len(held), **model_usage(s, run.id)}
+        extras = bench_extras(run)
     agent = env.get("RB_AGENT", "strata-agent")
     return {
         "pr": {"repo": str(pr_json["repo"]), "pr_number": number, "base": str(pr_json["base"]), "head": head},
@@ -172,4 +210,9 @@ def run_bench_task(
             for f in posted
         ],
         "usage": usage,
+        "passes": passes,
+        "max_comments": max_comments,
+        "large_prs": large_prs,
+        "large_max_comments": large_max_comments,
+        **extras,
     }

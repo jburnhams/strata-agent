@@ -34,6 +34,12 @@ describe('Settings', () => {
       review_settle: '120',
       review_diff_format: 'numbered',
       review_since: '',
+      review_details_url: '',
+      review_passes: '1',
+      review_max_comments: '15',
+      review_large: 'true',
+      review_large_max_comments: 'none',
+      review_data_model: 'small',
       review_workers: '12',
     })
   })

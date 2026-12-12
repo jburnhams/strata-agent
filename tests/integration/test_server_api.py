@@ -87,14 +87,18 @@ def test_vectorisation_approval_over_http(server: str, decision: str):
     assert status == 200
     (gate,) = rows
     assert gate["state"] == "open"
-    path = f"/api/gates/{gate['id']}/replies"
-    assert call(server, "POST", path, {"decision": decision, "bound_digest": "0" * 64})[0] == 400
-    reply = {"decision": decision, "bound_digest": gate["bound_digest"]}
+    path = f"/api/gates/{gate['gate_ref']}/replies"
+    assert call(server, "POST", path, {"option_id": decision, "bound_digest": "sha256:" + "0" * 64})[0] == 400
+    assert call(server, "POST", path, {"option_id": decision})[0] == 400  # an approval names the digest it approves
+    status, waiting = call(server, "GET", "/api/gates?answerable_by=me")
+    assert [g["id"] for g in waiting["items"]] == [gate["gate_ref"]]
+    reply = {"option_id": decision, "bound_digest": f"sha256:{gate['bound_digest']}"}
     status, resolved = call(server, "POST", path, reply)
     assert status == 200
     assert resolved["state"] == "resolved"
-    assert resolved["decision"] == decision
+    assert resolved["resolution"]["outcome"] == ("continue" if decision == "approve" else "decline")
     assert call(server, "POST", path, reply) == (200, resolved)
+    assert call(server, "GET", "/api/gates?answerable_by=me")[1]["items"] == []
     with db.session() as s:
         pipeline = s.get_one(PipelineRun, pipeline_id)
         assert pipeline.status == ("done" if decision == "approve" else "blocked")
@@ -136,3 +140,59 @@ def test_a_question_is_read_and_answered_over_http_and_the_run_resumes(server: s
     )
     assert (status, answered["state"], answered["option_id"], answered["answer"]) == (200, "resolved", "o2", "darker")
     assert call(server, "GET", f"/api/runs/{run_id}")[1]["status"] == "queued"
+
+
+def test_a_spinoff_is_listed_and_approved_over_http_and_its_child_starts(server: str):
+    from strataagent import db, spinoffs
+    from strataagent.models import AgentRun, PipelineRun
+
+    template = {
+        "name": "docs",
+        "spinoffs": {"relations": ["follows_this"]},
+        "continuations": [
+            {
+                "id": "follow",
+                "on": {"terminal": "complete", "spinoff": "follows_this"},
+                "gate": {"kind": "approval"},
+                "carry": ["prior_attempt"],
+            }
+        ],
+    }
+    assert call(server, "POST", "/api/templates", template)[0] == 200
+    status, run = call(server, "POST", "/api/runs", {"initial_user_message": "Fix the parser", "template_name": "docs"})
+    assert status == 200
+    # The model's own call is not scripted here, so end the run as `Complete` would, with one proposal.
+    with db.session() as s:
+        row = s.get_one(AgentRun, run["id"])
+        row.status = "done"
+        row.outcome_json = json.dumps(
+            {
+                "status": "done",
+                "summary": "ok",
+                "spun_off": [
+                    {"relation": "follows_this", "title": "Update the docs", "rationale": "Out of scope", "paths": []}
+                ],
+            }
+        )
+        s.commit()
+        spinoffs.advance_template(s, s.get_one(PipelineRun, row.pipeline_run_id))
+
+    status, listed = call(server, "GET", f"/api/runs/{run['id']}/spinoffs")
+    assert status == 200
+    [proposal] = listed
+    assert (proposal["title"], proposal["gate_state"], proposal["child_status"]) == (
+        "Update the docs",
+        "open",
+        "waiting",
+    )
+    [gate] = call(server, "GET", "/api/gates?answerable_by=me")[1]["items"]
+    assert (gate["id"], gate["kind"]) == (proposal["gate_ref"], "spinoff_approval")
+
+    path = f"/api/gates/{gate['id']}/replies"
+    stale = call(server, "POST", path, {"option_id": "approve", "bound_digest": "sha256:" + "0" * 64})
+    assert stale[0] == 400
+    status, resolved = call(server, "POST", path, {"option_id": "approve", "bound_digest": gate["bound_digest"]})
+    assert (status, resolved["state"]) == (200, "resolved")
+    [started] = call(server, "GET", f"/api/runs/{run['id']}/spinoffs")[1]
+    assert started["child_status"] == "running"
+    assert call(server, "GET", f"/api/runs/{started['child_run_id']}")[0] == 200
