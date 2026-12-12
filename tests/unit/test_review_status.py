@@ -66,7 +66,7 @@ def test_watched_tools_report_after_they_run() -> None:
     seen: list[tuple[str, Any]] = []
 
     class Spy:
-        def tool_used(self, name: str, args: dict[str, Any]) -> None:
+        def tool_used(self, name: str, args: dict[str, Any], run_id: int = 0) -> None:
             seen.append((name, args))
 
     spec = ToolSpec(name="ReadFile", description="d", parameters={}, handler=lambda _c, _a: ToolResult(text="ok"))
@@ -160,16 +160,15 @@ def test_finish_adds_the_usage_line_with_the_time_since_start_only_when_the_mode
     clock[0] += 75
     st.finish("done", "posted", 1, 1, Usage(tokens_in=10, turns=3))
     last = json.loads([r for r in http_server.requests if r.method in ("POST", "PATCH")][-1].body)["body"]
-    assert last.endswith("3 turns — 1 min 15 s")  # the duration is from start(), not from the clock's own zero
+    assert "3 turns — 1 min 15 s" in last  # the duration is from start(), not from the clock's own zero
     st.finish("done", "posted", 1, 1, Usage())  # the model never ran: no line
     assert (
         "Tokens" not in json.loads([r for r in http_server.requests if r.method in ("POST", "PATCH")][-1].body)["body"]
     )
     fresh = make(http_server, clock)  # finish() without start(): a line, but no invented duration
     fresh.finish("done", "posted", 1, 1, Usage(turns=1))
-    assert json.loads([r for r in http_server.requests if r.method in ("POST", "PATCH")][-1].body)["body"].endswith(
-        "1 turn"
-    )
+    last = json.loads([r for r in http_server.requests if r.method in ("POST", "PATCH")][-1].body)["body"]
+    assert last.split("\n\n<sub>Updated")[0].endswith("1 turn")  # no duration: start() never ran
 
 
 def test_the_cost_shows_what_was_charged_and_what_it_is_at_the_list_price_when_they_differ() -> None:
@@ -271,10 +270,8 @@ def test_a_pr_that_is_not_reviewed_gets_a_skipped_check_run(http_server: Scripte
     st.gh.checks_off = False
     assert st.not_reviewing("authored by a bot")
     [(_, _, body)] = _checks(http_server)
-    assert (body["conclusion"], body["output"]["summary"]) == (
-        "skipped",
-        "Not reviewing aaaaaaaa: it is authored by a bot.",
-    )
+    assert body["conclusion"] == "skipped"
+    assert body["output"]["summary"].startswith("Not reviewing aaaaaaaa: it is authored by a bot.")
 
 
 def test_a_refused_check_run_is_tried_once_then_left_alone_without_failing_anything(
@@ -341,6 +338,7 @@ def test_more_than_fifty_annotations_say_so(http_server: ScriptedServer) -> None
     [(_, _, body)] = _checks(http_server)
     assert len(body["output"]["annotations"]) == 50
     assert "10 more comments are in the review" in body["output"]["summary"]
+    assert body["output"]["summary"].rstrip().endswith("UTC</sub>")  # the stamp stays last when annotations are trimmed
 
 
 def test_a_finished_check_and_comment_link_to_the_run_page(http_server: ScriptedServer) -> None:
@@ -383,6 +381,91 @@ def test_a_started_check_is_completed_with_the_link_and_a_multi_pass_review_says
         [r for r in http_server.requests if r.method in ("POST", "PATCH") and "/issues/" in r.path][-1].body
     )["body"]
     assert "(the first of 3 passes)" in comment
+
+
+def test_every_status_write_ends_with_the_time_it_was_made(http_server: ScriptedServer) -> None:
+    import datetime
+
+    _script_comment_calls(http_server)
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 4})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/4", {"id": 4})
+    now = [datetime.datetime(2026, 12, 11, 23, 50, 0, tzinfo=datetime.UTC)]
+    clock = [0.0]
+    st = make(http_server, clock)
+    st.gh.checks_off = False
+    st.wall = lambda: now[0]
+    st.start()
+    clock[0] += 25
+    now[0] += datetime.timedelta(seconds=25, hours=1)  # a different zone offset is printed as UTC
+    st.tool_used("Grep", {"pattern": "x"})
+    now[0] += datetime.timedelta(minutes=3)
+    st.finish("done", "posted", 1, 1)
+    comments = [
+        json.loads(r.body)["body"]
+        for r in http_server.requests
+        if r.method in ("POST", "PATCH") and "/issues/" in r.path and not r.path.endswith("/reactions")
+    ]
+    assert [c.rsplit("\n", 1)[1] for c in comments] == [
+        "<sub>Updated 2026-12-11 23:50:00 UTC</sub>",
+        "<sub>Updated 2026-12-12 00:50:25 UTC</sub>",
+        "<sub>Updated 2026-12-12 00:53:25 UTC</sub>",
+    ]
+    summaries = [b["output"]["summary"] for _, _, b in _checks(http_server)]
+    assert [x.rsplit("\n", 1)[1] for x in summaries] == [
+        c.rsplit("\n", 1)[1] for c in comments
+    ]  # the check says the same time
+
+
+def test_the_live_link_goes_up_with_the_first_tool_call_and_is_on_every_progress_update(
+    http_server: ScriptedServer,
+) -> None:
+    _script_comment_calls(http_server)
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 8})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/8", {"id": 8})
+    clock = [0.0]
+    st = ReviewStatus(
+        LocalGitHub(http_server.url, ""),
+        REPO,
+        7,
+        "a" * 40,
+        "m",
+        clock=lambda: clock[0],
+        details_base="https://host.example/strata-agent",
+    )
+    st.gh.checks_off = False
+    st.start()
+    clock[0] += 1  # well inside the 20 s gap: the first tool call still updates, because it names the run
+    st.tool_used("ReadFile", {"path": "x"}, run_id=41)
+    clock[0] += 1
+    st.tool_used("Grep", {"pattern": "y"}, run_id=41)  # inside the gap and nothing new: no write
+    clock[0] += 30
+    st.tool_used("Grep", {"pattern": "z"}, run_id=41)
+    runs = _checks(http_server)
+    assert [(m, b.get("details_url")) for m, _, b in runs] == [
+        ("POST", None),  # started: the run does not exist yet
+        ("PATCH", "https://host.example/strata-agent/runs/41"),
+        ("PATCH", "https://host.example/strata-agent/runs/41"),
+    ]
+    comments = [
+        json.loads(r.body)["body"]
+        for r in http_server.requests
+        if r.method in ("POST", "PATCH") and "/issues/" in r.path and not r.path.endswith("/reactions")
+    ]
+    assert "(https://host.example/strata-agent/runs/41)" in comments[1]
+    assert "Follow the review" not in comments[0]
+    st.finish("done", "posted", 1, 1)  # no link given by the caller: the live one is kept
+    assert _checks(http_server)[-1][2]["details_url"] == "https://host.example/strata-agent/runs/41"
+
+
+def test_without_a_base_address_there_is_no_link(http_server: ScriptedServer) -> None:
+    _script_comment_calls(http_server)
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 8})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/8", {"id": 8})
+    st = make(http_server, [0.0])
+    st.gh.checks_off = False
+    st.start()
+    st.tool_used("ReadFile", {"path": "x"}, run_id=41)
+    assert all("details_url" not in b for _, _, b in _checks(http_server))
 
 
 def test_an_earlier_attempt_left_in_progress_is_completed_when_a_new_check_run_is_made(
