@@ -58,6 +58,7 @@ class Arm:
     large_max_comments: int | None = None
     large_prs: bool = True
     report_findings: bool = False
+    compaction: tuple[int, int] | None = None
 
     def config(self) -> dict[str, Any]:
         return {
@@ -68,6 +69,7 @@ class Arm:
             "max_comments": self.max_comments,
             "large_max_comments": self.large_max_comments,
             "large_prs": self.large_prs,
+            **({"compaction": list(self.compaction)} if self.compaction else {}),
             **(
                 {"report_findings": True} if self.report_findings else {}
             ),  # absent when off, so earlier arms keep their configuration
@@ -76,7 +78,22 @@ class Arm:
 
 def arms(model: str) -> dict[str, Arm]:
     """The named arms: one per review profile (`review/profiles.py`), on `model` (the free `small` group while it is free)."""
-    return {n: Arm(n, model, p.passes, p.max_comments, p.large_max_comments) for n, p in PROFILES.items()}
+    table = {n: Arm(n, model, p.passes, p.max_comments, p.large_max_comments) for n, p in PROFILES.items()}
+    # `normal` with the large pull request's reviewers reporting findings as they go (review/reported.py): measured against `normal` on `--large`.
+    table["normal-report"] = Arm(
+        "normal-report",
+        model,
+        1,
+        table["normal"].max_comments,
+        table["normal"].large_max_comments,
+        report_findings=True,
+    )
+    # Compaction at three strengths (characters in the history before it starts, turns kept whole), on the normal profile: measured on `--large` against `normal`.
+    for name, chars, turns in (("compact-light", 160_000, 8), ("compact-mid", 80_000, 4), ("compact-full", 30_000, 2)):
+        table[name] = Arm(
+            name, model, 1, table["normal"].max_comments, table["normal"].large_max_comments, compaction=(chars, turns)
+        )
+    return table
 
 
 def clean_text(body: str) -> str:
@@ -315,6 +332,7 @@ def run_one(
                 large_prs=arm.large_prs,
                 large_max_comments=arm.large_max_comments,
                 report_findings=arm.report_findings,
+                compaction=arm.compaction,
             )
         row["findings"] = out.get("findings", [])
         row["usage"] = out.get("usage", {})

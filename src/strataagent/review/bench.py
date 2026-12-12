@@ -140,6 +140,7 @@ def run_bench_task(
     large_prs: bool = True,
     large_max_comments: int | None = DEFAULT_LARGE_MAX_COMMENTS,
     report_findings: bool = False,
+    compaction: tuple[int, int] | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
@@ -158,6 +159,7 @@ def run_bench_task(
         large_prs=large_prs,
         large_max_comments=large_max_comments,
         report_findings=report_findings,
+        compaction=compaction,
     )
     # The checkout is fetched by SHA from a local path: git refuses a SHA that is not an advertised ref unless told otherwise.
     os.environ.setdefault("GIT_CONFIG_COUNT", "1")
@@ -217,5 +219,6 @@ def run_bench_task(
         "large_prs": large_prs,
         "large_max_comments": large_max_comments,
         "report_findings": report_findings,
+        "compaction": list(compaction) if compaction else None,
         **extras,
     }

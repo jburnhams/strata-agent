@@ -61,6 +61,16 @@ class RunBudgets(ApiModel):
     consecutive_error_note_threshold: int = 3
 
 
+class Compaction(ApiModel):
+    """When and how hard a run's history is compacted: once the messages hold `trigger_chars` characters (about a quarter as many tokens), every tool
+    result older than the last `keep_turns` assistant turns and longer than `min_chars` becomes a stub that names the call, shows a short preview
+    and says how to read it in full (`Read` on its `artifact://` ref). The model can always expand one; nothing is lost, only moved out of the prompt."""
+
+    trigger_chars: int = Field(ge=1_000)
+    keep_turns: int = Field(default=4, ge=1)
+    min_chars: int = Field(default=1_200, ge=200)
+
+
 class RunSpec(ApiModel):
     """Pinned configuration for one agent run."""
 
@@ -74,6 +84,8 @@ class RunSpec(ApiModel):
     budgets: RunBudgets = Field(default_factory=RunBudgets)
     criteria: list[str] = Field(default_factory=list)
     max_tokens: int | None = None
+    # Compacts the history as it grows (`Compaction`); None keeps it whole, as before.
+    compaction: Compaction | None = None
     # Keel memory.md §3c: when True, create_run appends human-promoted LearningCandidates for this template to the
     # frozen system_prompt snapshot so prompt caching stays stable across turns.
     inject_promoted_learnings: bool = False
@@ -391,6 +403,47 @@ def _stub_trailing_tool_batch(
             msg["content"] = artifacts.format_stub(ref, artifacts.preview_text(content))
             stubbed += 1
     return stubbed
+
+
+def compact_history(
+    s: Session, run_id: int, messages: list[dict[str, Any]], policy: Compaction, *, artifact_root: Path | None
+) -> int:
+    """Stub the old, long tool results once the history is over the policy's size; returns how many were stubbed (0 when under the trigger)."""
+    if sum(len(str(m.get("content") or "")) for m in messages) < policy.trigger_chars:
+        return 0
+    assistants = [i for i, m in enumerate(messages) if m.get("role") == "assistant"]
+    if len(assistants) <= policy.keep_turns:
+        return 0
+    cutoff = assistants[-policy.keep_turns]
+    calls: dict[str, str] = {}
+    for m in messages[:cutoff]:
+        for tc in cast(list[dict[str, Any]], m.get("tool_calls") or []):
+            fn = cast(dict[str, Any], tc.get("function") or {})
+            calls[str(tc.get("id"))] = f"{fn.get('name')}({str(fn.get('arguments') or '')[:200]})"
+    done = 0
+    for m in messages[:cutoff]:
+        content = m.get("content")
+        if (
+            m.get("role") != "tool"
+            or not isinstance(content, str)
+            or len(content) < policy.min_chars
+            or content.startswith(("<artifact ", "[Compacted result of"))
+        ):
+            continue
+        ref = artifacts.store_text(
+            s,
+            content,
+            kind="tool_output",
+            produced_by_run_id=run_id,
+            meta={"reason": "compaction", "tool_call_id": m.get("tool_call_id")},
+            root=artifact_root,
+        )
+        head = calls.get(str(m.get("tool_call_id")), "an earlier call")
+        m["content"] = f"[Compacted result of {head}, {len(content):,} chars]\n" + artifacts.format_stub(
+            ref, artifacts.preview_text(content, head_lines=3, tail_lines=2)
+        )
+        done += 1
+    return done
 
 
 def _materialise_messages(
@@ -1138,6 +1191,10 @@ def step_run(
 
     run.status = "running"
     _patch_dangling_tool_calls(state["messages"])
+    if spec.compaction is not None:
+        stubbed = compact_history(s, run.id, state["messages"], spec.compaction, artifact_root=artifact_root)
+        if stubbed:
+            _emit(s, run, state, "compaction", {"stubbed_results": stubbed, "turns": run.turns})
 
     exhausted = _admit(s, run, state, spec, "model_request")
     if exhausted is not None:

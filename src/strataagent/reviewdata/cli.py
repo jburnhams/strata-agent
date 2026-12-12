@@ -290,9 +290,23 @@ def cmd_replay(a: argparse.Namespace) -> int:
             labels,
             sets=tuple(a.set or ["findings", "clean"]),
             repos=set(a.repo) if a.repo else None,
-            limit=a.limit,
+            limit=0 if a.large else a.limit,
             seed=a.seed,
         )
+        if a.large:  # only pull requests over the size limits, the ones a split review reads in pages
+            from strataagent.review.pipeline import MAX_REVIEW_FILES, MAX_REVIEW_LINES
+
+            size = {
+                r[0]: (r[1] + r[2], r[3])
+                for r in s.execute(select(RdPr.id, RdPr.additions, RdPr.deletions, RdPr.changed_files))
+            }
+            chosen = [
+                lab
+                for lab in chosen
+                if size.get(lab.pr_id, (0, 0))[0] > MAX_REVIEW_LINES
+                or size.get(lab.pr_id, (0, 0))[1] > MAX_REVIEW_FILES
+            ]
+            chosen = chosen[: a.limit] if a.limit else chosen
         ids = {f.item_id for lab in chosen for f in lab.findings if not f.own}
         texts = {r[0]: r[1] for r in s.execute(select(RdItem.id, RdItem.body).where(RdItem.id.in_(ids)))} if ids else {}
     out.mkdir(parents=True, exist_ok=True)
@@ -553,6 +567,11 @@ def add_parser(sub: Any) -> None:
     )
     rp.add_argument("--repo", action="append", help="only this repository (repeatable)")
     rp.add_argument("--limit", type=int, default=0, help="the first N pull requests in the seeded order (0: all)")
+    rp.add_argument(
+        "--large",
+        action="store_true",
+        help="only pull requests over the size limits (the ones reviewed in pages); --limit then counts these",
+    )
     rp.add_argument("--seed", type=int, default=7)
     rp.add_argument("--repeats", type=int, default=1)
     rp.add_argument("--workers", type=int, default=6)

@@ -26,6 +26,7 @@ from strata_python.gitrepo import Checkout, checkout
 from strata_python.http import HttpError
 
 from strataagent import engine, pipelines
+from strataagent.builtins import make_read_tool
 from strataagent.review import followup, large, passes, post, reported
 from strataagent.review.config import ReviewConfig
 from strataagent.review.diff import (
@@ -101,6 +102,8 @@ class ReviewRuntime:
     large_max_comments: int | None = DEFAULT_LARGE_MAX_COMMENTS
     # The reviewers of a large pull request get `ReportFindings` (review/tools.py): findings are recorded as they are made, a few per call.
     report_findings: bool = False
+    # (characters, turns kept): compact a review's history as it grows (engine.Compaction); None keeps it whole.
+    compaction: tuple[int, int] | None = None
     # Whether each review is logged to the review data store with its configuration and the pull request's features (reviewdata/live.py).
     log_review_data: bool = True
     # False only for a benchmark that must review every task to measure the reviewer itself (review/bench.py).
@@ -368,6 +371,9 @@ def review_stage(
             # 500k input budget stopped a large PR at 20 calls (each turn re-reads the growing history). Spend is
             # bounded by `max_cost_usd` and `max_turns`, so the token limits only need to be out of their way.
             max_tokens=REVIEW_MAX_OUTPUT_TOKENS,
+            compaction=engine.Compaction(trigger_chars=rt.compaction[0], keep_turns=rt.compaction[1])
+            if rt.compaction
+            else None,
             budgets=engine.RunBudgets(
                 max_turns=min(max_turns, followup.FOLLOWUP_MAX_TURNS) if is_followup else max_turns,
                 max_cost_usd=rt.max_cost_usd,
@@ -402,6 +408,8 @@ def review_stage(
         tools = review_tools(ws, interdiff=interdiff, reconcile_ids=reconcile_ids)
         if sc is not None and sc.pages and len(sc.pages) > 1:
             tools.insert(-1, large.make_diff_page(sc.pages))  # before `Complete`, which stays last
+        if rt.compaction:
+            tools.insert(-1, make_read_tool())  # reads back a compacted result by its artifact ref
         if sc is not None and rt.report_findings:
             tools.insert(-1, make_report_findings(ws.diff))
         status = rt.statuses.get((str(data["repo"]), int(data["number"]), str(data["head_sha"])))

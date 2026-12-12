@@ -27,6 +27,8 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default: no limit).
   review_report_findings  `true` gives the reviewers of a large pull request a `ReportFindings` tool (a few findings per call, each with a ref) so a finding is
                       kept as soon as it is made; `false` (default) ends with all findings in `Complete`. Off until measured (docs/review.md).
+  review_compaction   `off` (default), or `<characters>:<turns>` such as `120000:4`: once the review's messages hold that many characters, tool results older
+                      than that many turns become stubs the model can `Read` back (engine.Compaction). Off until measured.
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text).
 
@@ -98,6 +100,22 @@ def _max_comments(value: str) -> str:
     return str(n)
 
 
+def _compaction(value: str) -> str:
+    """`off`, or `<characters>:<turns>` (for example `120000:4`): see `engine.Compaction`."""
+    text = value.strip().lower()
+    if text == "off":
+        return text
+    try:
+        chars, turns = (int(x) for x in text.split(":"))
+    except ValueError:
+        raise ValueError(
+            f"review_compaction is `off` or <characters>:<turns kept>, such as 120000:4, not {value!r}"
+        ) from None
+    if chars < 1000 or turns < 1:
+        raise ValueError("review_compaction needs at least 1000 characters and 1 turn kept")
+    return f"{chars}:{turns}"
+
+
 def _large_max_comments(value: str) -> str:
     try:
         return _max_comments(value)
@@ -158,6 +176,7 @@ SETTINGS = Settings(
         Setting("review_large", default="true", normalise=boolean),
         Setting("review_large_max_comments", default="none", normalise=_large_max_comments),
         Setting("review_report_findings", default="false", normalise=boolean),
+        Setting("review_compaction", default="off", normalise=_compaction),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
         Setting("review_data_model", default="small", normalise=non_empty),
@@ -219,6 +238,15 @@ def review_max_comments() -> int | None:
 def review_large() -> bool:
     """Whether a pull request over the size limits is reviewed (split between reviewers) rather than skipped."""
     return SETTINGS.get("review_large") == "true"
+
+
+def review_compaction() -> tuple[int, int] | None:
+    """The review's compaction as (characters, turns kept), or None when off."""
+    value = SETTINGS.get("review_compaction")
+    if value == "off":
+        return None
+    chars, turns = value.split(":")
+    return int(chars), int(turns)
 
 
 def review_report_findings() -> bool:
