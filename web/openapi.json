@@ -3587,6 +3587,10 @@
       "title": "Review Post",
       "type": "string"
      },
+     "review_report_findings": {
+      "title": "Review Report Findings",
+      "type": "string"
+     },
      "review_repos": {
       "items": {
        "type": "string"
@@ -3622,6 +3626,7 @@
      "review_max_comments",
      "review_large",
      "review_large_max_comments",
+     "review_report_findings",
      "review_post",
      "review_diff_format",
      "review_data_model",

@@ -26,7 +26,7 @@ from strata_python.gitrepo import Checkout, checkout
 from strata_python.http import HttpError
 
 from strataagent import engine, pipelines
-from strataagent.review import followup, large, passes, post
+from strataagent.review import followup, large, passes, post, reported
 from strataagent.review.config import ReviewConfig
 from strataagent.review.diff import (
     DiffFormat,
@@ -40,7 +40,7 @@ from strataagent.review.findings import Confidence, ReviewReport, parse_findings
 from strataagent.review.github import ReviewGitHub
 from strataagent.review.outbound import rewrite_outbound
 from strataagent.review.status import MARKER, ReviewStatus, annotation_level, watch_tools
-from strataagent.review.tools import ReviewWorkspace, review_tools
+from strataagent.review.tools import ReviewWorkspace, make_report_findings, review_tools
 from strataagent.tools import ToolGroup
 
 log = logging.getLogger(__name__)
@@ -99,6 +99,8 @@ class ReviewRuntime:
     large_prs: bool = True
     # Comments a large pull request posts at most; None is no limit.
     large_max_comments: int | None = DEFAULT_LARGE_MAX_COMMENTS
+    # The reviewers of a large pull request get `ReportFindings` (review/tools.py): findings are recorded as they are made, a few per call.
+    report_findings: bool = False
     # Whether each review is logged to the review data store with its configuration and the pull request's features (reviewdata/live.py).
     log_review_data: bool = True
     # False only for a benchmark that must review every task to measure the reviewer itself (review/bench.py).
@@ -400,6 +402,8 @@ def review_stage(
         tools = review_tools(ws, interdiff=interdiff, reconcile_ids=reconcile_ids)
         if sc is not None and sc.pages and len(sc.pages) > 1:
             tools.insert(-1, large.make_diff_page(sc.pages))  # before `Complete`, which stays last
+        if sc is not None and rt.report_findings:
+            tools.insert(-1, make_report_findings(ws.diff))
         status = rt.statuses.get((str(data["repo"]), int(data["number"]), str(data["head_sha"])))
         return ToolGroup(watch_tools(tools, status) if status is not None else tools)
 
@@ -409,6 +413,7 @@ def review_stage(
         build_tools=build_tools,
         skip=skip,
         tolerate=tolerate,
+        collect=reported.collect,
     )
 
 

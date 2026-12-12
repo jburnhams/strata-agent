@@ -2,6 +2,12 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-12
+
+**`ReportFindings`: a large review's reviewers can report findings as they go (off by default, `review_report_findings`)**
+Jonathan: a large PR's reviewer held every finding for one big `Complete`, so hitting the output cap (`finish length`), the budget or a crash lost them all. With the setting on, each group reviewer also has `ReportFindings`: up to 5 findings per call, each checked on its own and given a ref (F1, F2, ...); the answer lists the refs held so far, `withdraw` drops one, `Complete` still takes findings and they are added. They are `run_events` rows (no schema change), survive a resume, and a run that does not finish keeps them. Replay arms take `report_findings` so it can be measured against the single `Complete` before it is turned on.
+- `src/strataagent/review/reported.py`, `review/tools.py` (`make_report_findings`), `pipelines.py` (`AgentStage.collect`), `settings.py`, `review/bench.py`, `reviewdata/replay.py`; `tests/unit/test_review_reported.py`.
+
 ## 2026-12-11
 
 **A review that was cut off carries on from its agent run instead of starting again; replays survive a restart**

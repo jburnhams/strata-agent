@@ -232,6 +232,40 @@ def make_review_complete(
     return spec
 
 
+def make_report_findings(diff: ReviewDiff) -> ToolSpec:
+    """`ReportFindings`: record a few findings now, each with a ref, so a long review is not one giant `Complete` (review/reported.py)."""
+    from strataagent.review import reported
+
+    def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        text, refused = reported.report(ctx.session, ctx.run_id, diff, args)
+        return ToolResult(text=text, is_error=refused)
+
+    return ToolSpec(
+        name="ReportFindings",
+        description=(
+            f"Record findings as soon as you are sure of them: up to {reported.BATCH_MAX} in one call, so a large review takes a few calls, not one "
+            "for each finding. Each is checked on its own (anchored to a line of the diff, not a repeat) and given a ref (F1, F2, ...); the answer lists "
+            "the refs held so far, so you know what is already reported and need not repeat it. `withdraw` takes refs to drop. Findings recorded are "
+            "kept even if the review is cut short. End with Complete(status='done', summary, findings=[]): findings you pass there are added."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "findings": {
+                    **findings.FINDINGS_SCHEMA,
+                    "description": f"Up to {reported.BATCH_MAX} findings to record now.",
+                },
+                "withdraw": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Refs of recorded findings to drop.",
+                },
+            },
+        },
+        handler=handle,
+    )
+
+
 def review_tools(
     ws: ReviewWorkspace,
     *,

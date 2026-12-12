@@ -25,6 +25,8 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_large        `true` (default) reviews a pull request over 1,500 changed lines or 40 files by splitting it between reviewers, each reading
                       its share in pages; `false` skips it, as before 2026-12-11 (docs/review.md, "Large pull requests").
   review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default: no limit).
+  review_report_findings  `true` gives the reviewers of a large pull request a `ReportFindings` tool (a few findings per call, each with a ref) so a finding is
+                      kept as soon as it is made; `false` (default) ends with all findings in `Complete`. Off until measured (docs/review.md).
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text).
 
@@ -155,6 +157,7 @@ SETTINGS = Settings(
         Setting("review_max_comments", default="15", normalise=_max_comments),
         Setting("review_large", default="true", normalise=boolean),
         Setting("review_large_max_comments", default="none", normalise=_large_max_comments),
+        Setting("review_report_findings", default="false", normalise=boolean),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
         Setting("review_data_model", default="small", normalise=non_empty),
@@ -216,6 +219,11 @@ def review_max_comments() -> int | None:
 def review_large() -> bool:
     """Whether a pull request over the size limits is reviewed (split between reviewers) rather than skipped."""
     return SETTINGS.get("review_large") == "true"
+
+
+def review_report_findings() -> bool:
+    """Whether a large pull request's reviewers report findings as they go (`ReportFindings`) instead of all in `Complete`."""
+    return SETTINGS.get("review_report_findings") == "true"
 
 
 def review_large_max_comments() -> int | None:

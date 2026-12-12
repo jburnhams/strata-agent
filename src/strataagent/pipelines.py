@@ -54,6 +54,8 @@ class AgentStage:
     # A run that ends in anything but `done` (after any retries) is recorded as the stage's outcome and the pipeline goes on, instead of stopping
     # with that status: for one of several stages whose siblings' results are still worth having.
     tolerate: bool = False
+    # Adds to a run's outcome what its tools recorded along the way (the findings `ReportFindings` kept), even when the run did not finish.
+    collect: Callable[[Session, AgentRun, dict[str, Any]], dict[str, Any]] | None = None
 
 
 PipelineStage = DeterministicStage | AgentStage
@@ -425,6 +427,8 @@ def advance_pipeline(
             s.commit()
             return pr
         outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
+        if stage.collect is not None:
+            outcome = stage.collect(s, run, outcome)
         if run.status != "done" and _schedule_retry(s, pr, pstate, stage, run, outcome):
             s.commit()
             if pr.status == "blocked":

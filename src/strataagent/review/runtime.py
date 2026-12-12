@@ -37,6 +37,7 @@ def make_runtime(
         max_comments=settings.review_max_comments(),
         large_prs=settings.review_large(),
         large_max_comments=settings.review_large_max_comments(),
+        report_findings=settings.review_report_findings(),
     )
 
 

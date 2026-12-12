@@ -57,6 +57,7 @@ class Arm:
     max_comments: int | None
     large_max_comments: int | None = None
     large_prs: bool = True
+    report_findings: bool = False
 
     def config(self) -> dict[str, Any]:
         return {
@@ -67,6 +68,9 @@ class Arm:
             "max_comments": self.max_comments,
             "large_max_comments": self.large_max_comments,
             "large_prs": self.large_prs,
+            **(
+                {"report_findings": True} if self.report_findings else {}
+            ),  # absent when off, so earlier arms keep their configuration
         }
 
 
@@ -310,6 +314,7 @@ def run_one(
                 max_comments=arm.max_comments,
                 large_prs=arm.large_prs,
                 large_max_comments=arm.large_max_comments,
+                report_findings=arm.report_findings,
             )
         row["findings"] = out.get("findings", [])
         row["usage"] = out.get("usage", {})
