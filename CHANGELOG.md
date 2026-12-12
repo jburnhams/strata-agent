@@ -12,6 +12,10 @@ Jonathan: a page on strata-agent showing all reviews, paginated with filters and
 - `web/src/screens/ReviewsScreen.tsx` (**new**), `routes.tsx`, `Layout.tsx`, `api.ts`: the screen on `useInfiniteLoad` and `InfiniteList`, with `NativeSelect` and `useSearchParam` holding the filters and sort in the URL; a nav link. `web/src/mocks/*`, `web/tests/integration/ReviewsScreen.test.tsx`.
 - `tests/unit/test_paging.py`, `test_review_listing.py`: the cursor, each filter and sort, paging through the whole list in the same order whatever the sort (on SQLite and Postgres), a row added while paging, the links and costs, the endpoints.
 
+**A failed review is carried on from where it failed, not reviewed again** (corrects the 2026-12-11 entry below, which said infrastructure retries start fresh: a failed stage is now continued)
+Jonathan: a review that died (a followed call lost, a post refused) is retaken by the poller and continues its pipeline run: a failed post is run again with the findings already made, a failed agent run is continued by a new run carrying its conversation (`engine.continue_run`, up to 3 resumes). Check runs left in progress by the dead attempt are completed as "Stopped before it finished".
+- `src/strataagent/engine.py`, `pipelines.py` (`resumable_failure`, `reopen_failed`), `review/dispatcher.py`, `review/status.py`; `docs/review.md` ("When a review fails").
+
 ## 2026-12-11
 
 **A review that was cut off carries on from its agent run instead of starting again; replays survive a restart**

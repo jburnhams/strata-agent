@@ -464,7 +464,7 @@ def cmd_router(a: argparse.Namespace) -> int:
         r = rows.get((repo, number))
         return r.created.isoformat() if r else ""
 
-    data = router.build_data(scores, feats, created, names=cheap)
+    data = router.build_data(scores, feats, created, names=cheap, gold=a.gold)
     res = router.run_experiment(data, folds=a.folds, boot=a.boot)
     if a.json:
         print(json.dumps(res, indent=1))
@@ -472,7 +472,7 @@ def cmd_router(a: argparse.Namespace) -> int:
     for split, rep in res.items():
         meta = rep["_meta"]
         print(
-            f"{split}: {meta['pull_requests']} pull requests, {meta['repositories']} repositories, arms {meta['arms']}"
+            f"{split}: {meta['pull_requests']} pull requests, {meta['repositories']} repositories, arms {meta['arms']}, gold {meta['gold']}"
         )
         for name, r in rep.items():
             if name == "_meta":
@@ -587,6 +587,12 @@ def add_parser(sub: Any) -> None:
     ro.add_argument("--repos-dir", help=argparse.SUPPRESS)
     ro.add_argument(
         "--features", choices=("all", "cheap"), default="all", help="cheap: only the features of the file list"
+    )
+    ro.add_argument(
+        "--gold",
+        choices=("high", "all"),
+        default="high",
+        help="which gold findings count: the judge's high and medium ones (default), or every one including nits",
     )
     ro.add_argument("--folds", type=int, default=5)
     ro.add_argument("--boot", type=int, default=1000)

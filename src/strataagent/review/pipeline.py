@@ -133,11 +133,13 @@ def _open_checkout(rt: ReviewRuntime, data: dict[str, Any]) -> Checkout:
     head, base = str(data["head_sha"]), str(data["pr_base_sha"])
     url = rt.gh.clone_url(str(data["repo"]))
     if path.exists():
-        co = Checkout(path=path, url=url, head_sha=head, base_sha=str(data["merge_base"]), token=rt.gh.token or None)
+        co = Checkout(
+            path=path, url=url, head_sha=head, base_sha=str(data["merge_base"]), token=rt.gh.fresh_token() or None
+        )
         if co.git("rev-parse", "HEAD", check=False).strip() == head:
             return co
         remove_tree(path)
-    return checkout(url, head, base, path, token=rt.gh.token or None)
+    return checkout(url, head, base, path, token=rt.gh.fresh_token() or None)
 
 
 def _workspace(
@@ -174,7 +176,7 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         remove_tree(workdir)
         workdir.parent.mkdir(parents=True, exist_ok=True)
         base = {**data, "workdir": str(workdir), "pr_base_sha": pr.base_sha, "merge_base": ""}
-        co = checkout(rt.gh.clone_url(repo), expected, pr.base_sha, workdir, token=rt.gh.token or None)
+        co = checkout(rt.gh.clone_url(repo), expected, pr.base_sha, workdir, token=rt.gh.fresh_token() or None)
         base["merge_base"] = co.base_sha
         ws = _workspace(rt, base)
         checks_desc = [f"{n}: {c.description or ' '.join(c.argv)}" for n, c in sorted(ws.checks.items())]

@@ -188,7 +188,9 @@ def test_costs_that_differ_by_less_than_a_cent_are_not_shown_as_equal() -> None:
 
 
 def _checks(server: ScriptedServer) -> list[tuple[str, str, dict[str, Any]]]:
-    return [(r.method, r.path, json.loads(r.body)) for r in server.requests if "/check-runs" in r.path]
+    return [
+        (r.method, r.path, json.loads(r.body)) for r in server.requests if "/check-runs" in r.path and r.method != "GET"
+    ]
 
 
 def _script_comment_calls(server: ScriptedServer) -> None:
@@ -198,6 +200,9 @@ def _script_comment_calls(server: ScriptedServer) -> None:
     server.route("PATCH", f"/repos/{REPO}/issues/comments/1", {"id": 1})
     server.route("POST", f"/repos/{REPO}/issues/7/reactions", {"id": 1})
     server.route("GET", f"/repos/{REPO}/issues/7/reactions", [])
+    server.route(
+        "GET", f"/repos/{REPO}/commits/{'a' * 40}/check-runs", {"check_runs": []}
+    )  # no stopped attempt to close
 
 
 def test_a_review_shows_on_the_checks_tab_from_start_to_outcome(http_server: ScriptedServer) -> None:
@@ -378,3 +383,39 @@ def test_a_started_check_is_completed_with_the_link_and_a_multi_pass_review_says
         [r for r in http_server.requests if r.method in ("POST", "PATCH") and "/issues/" in r.path][-1].body
     )["body"]
     assert "(the first of 3 passes)" in comment
+
+
+def test_an_earlier_attempt_left_in_progress_is_completed_when_a_new_check_run_is_made(
+    http_server: ScriptedServer,
+) -> None:
+    http_server.route(
+        "GET",
+        f"/repos/{REPO}/commits/{'a' * 40}/check-runs",
+        {
+            "check_runs": [
+                {"id": 31, "status": "in_progress"},
+                {"id": 32, "status": "completed"},
+                {"id": 33, "status": "queued"},
+            ]
+        },
+    )
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/31", {"id": 31})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/33", {"id": 33})
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 40})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/40", {"id": 40})
+    _script_comment_calls(http_server)  # after the routes above: the first route for a path wins
+    st = make(http_server, [0.0])
+    st.gh.checks_off = False
+    st.start()
+    st.finish("done", "clean", 0, 0)
+    runs = _checks(http_server)
+    closed = [
+        (p.rsplit("/", 1)[-1], b["conclusion"])
+        for m, p, b in runs
+        if m == "PATCH" and "conclusion" in b and not p.endswith("/40")
+    ]
+    assert closed == [("31", "neutral"), ("33", "neutral")]  # the stopped ones, not the completed one
+    assert [m for m, p, _ in runs if p.endswith("/check-runs")] == ["POST"]  # then one new run
+    assert (
+        len([r for r in http_server.requests if r.method == "GET" and "check-runs" in r.path]) == 1
+    )  # looked only before the first create

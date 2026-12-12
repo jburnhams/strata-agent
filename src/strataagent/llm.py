@@ -178,6 +178,15 @@ def _from_chat_answer(ans: sm.ChatAnswer, raw: object = None) -> LlmResponse:
 
 _T = TypeVar("_T")
 # strata-models stops waiting on a slow call before the call stops: it answers with the job to ask about.
+_RESTARTED = re.compile(
+    r"restarted while this ran", re.IGNORECASE
+)  # only the restart: a job lost any other way may have been billed
+
+
+class _JobLost(Exception):
+    """The job being followed went with a strata-models restart: the caller sends the call again."""
+
+
 _STILL_GOING = re.compile(r"job (\d+) is still (?:queued|running)")
 
 
@@ -234,7 +243,27 @@ class StrataModelsClient:
                 self.sleep(wait)
         return call()
 
+    # A call followed to its end (below) that strata-models loses to a restart is sent again, at most this many times: the restart killed
+    # the job (it ends "the service restarted while this ran"), so nothing is paid twice by asking again.
+    RESUBMITS = 2
+
     def complete(self, req: LlmRequest) -> LlmResponse:
+        first = time.monotonic()
+        for attempt in range(self.RESUBMITS + 1):
+            try:
+                return self._complete_once(req)
+            except _JobLost:
+                # strata-models came back, but the call it was running did not: ask again, if another whole attempt (a call as long as the
+                # longest allowed and the restart allowance) still fits in the engine's lease; else fail as infrastructure and let the
+                # poller carry the review on from its last turn.
+                spent = time.monotonic() - first
+                if attempt == self.RESUBMITS or spent + self.timeout + sum(self.RETRY_WAITS_S) >= self.LEASE_BUDGET_S:
+                    raise LlmInfrastructureError(
+                        f"strata-models restarted under the call ({attempt + 1} time{'s' if attempt else ''}, {int(spent)} s in)"
+                    ) from None
+        raise LlmInfrastructureError("unreachable")  # pragma: no cover
+
+    def _complete_once(self, req: LlmRequest) -> LlmResponse:
         try:
             raw = self._while_unreachable(
                 lambda: sm.chat(
@@ -263,7 +292,8 @@ class StrataModelsClient:
         return _from_chat_answer(sm.ChatAnswer.from_json(raw), raw)
 
     def _follow(self, job_id: int) -> LlmResponse:
-        """The answer of a call that is still going: asked about until it ends, never sent (and paid for) twice."""
+        """The answer of a call that is still going: asked about until it ends, not sent (and paid for) again while it is. Only a restart
+        that kills the job ends that: `_poll_followed` says so with `_JobLost` and `complete` decides whether to send it again."""
         deadline = time.monotonic() + self.JOB_WAIT_S
         # The count bounds a test whose sleep does not move the clock; the clock bounds slow polls.
         for _ in range(int(self.JOB_WAIT_S / self.JOB_POLL_S)):
@@ -271,10 +301,26 @@ class StrataModelsClient:
             if left <= 0:
                 break
             self.sleep(min(self.JOB_POLL_S, left))
-            answer = self.poll_async(job_id, timeout=max(1.0, min(self.timeout, deadline - time.monotonic())))
+            answer = self._poll_followed(job_id, timeout=max(1.0, min(self.timeout, deadline - time.monotonic())))
             if answer is not None:
                 return answer
         raise LlmInfrastructureError(f"strata-models job {job_id} did not finish in {int(self.JOB_WAIT_S)} s")
+
+    def _poll_followed(self, job_id: int, *, timeout: float) -> LlmResponse | None:
+        """One look at a followed job. A strata-models that cannot be reached is waited for as for a call (run 526, 2026-12-12: it was
+        followed for five minutes, strata-models restarted, and the first refused poll failed the whole review). Back again, the job is gone:
+        a restart ends a running job as failed ("the service restarted while this ran"), which is `_JobLost`, so the call is sent again."""
+        try:
+            raw = self._while_unreachable(lambda: sm.poll(job_id, base_url=self.base_url, timeout=timeout))
+        except sm.JobFailed as e:
+            if _RESTARTED.search(str(e)):
+                raise _JobLost(str(e)) from e
+            if _is_overflow(str(e)):
+                raise ContextOverflowError(str(e)) from e
+            raise LlmError(str(e)) from e
+        except sm.Unavailable as e:
+            raise LlmInfrastructureError(str(e)) from e
+        return None if raw is None else _from_chat_answer(sm.ChatAnswer.from_json(raw), raw)
 
     def submit_async(self, req: LlmRequest) -> int:
         try:
