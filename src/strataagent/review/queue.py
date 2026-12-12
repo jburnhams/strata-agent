@@ -82,9 +82,7 @@ def claim(s: Session, worker: str) -> PrReviewQueue | None:
     taken = s.scalars(
         update(PrReviewQueue)
         .where(PrReviewQueue.id == _next().scalar_subquery())
-        .values(
-            status="claimed", claimed_by=worker, claimed_at=_now(), again=False, attempts=PrReviewQueue.attempts + 1
-        )
+        .values(status="claimed", claimed_by=worker, claimed_at=_now(), attempts=PrReviewQueue.attempts + 1)
         .returning(PrReviewQueue.id)
     ).first()
     s.commit()
@@ -120,7 +118,21 @@ def release(s: Session, item_id: int) -> None:
     if row.attempts >= MAX_ATTEMPTS and not row.again:
         s.execute(delete(PrReviewQueue).where(PrReviewQueue.id == item_id))
     else:
-        row.status, row.claimed_by, row.claimed_at, row.again = "queued", "", None, False
+        row.status, row.claimed_by, row.claimed_at = (
+            "queued",
+            "",
+            None,
+        )  # `again` stays: the push is still to be reviewed
+    s.commit()
+
+
+def requeue(s: Session, item_id: int) -> None:
+    """Put a taken PR back at the end without counting the take (it was not tried: the PR is still being pushed to)."""
+    row = s.get(PrReviewQueue, item_id)
+    if row is None:
+        return
+    row.status, row.claimed_by, row.claimed_at, row.enqueued = "queued", "", None, _now()
+    row.attempts = max(0, row.attempts - 1)
     s.commit()
 
 

@@ -198,3 +198,36 @@ def test_the_heartbeat_renews_the_claim_while_the_body_runs(tmp_path: Path) -> N
         at = item.claimed_at
         assert at is not None
         assert (at if at.tzinfo else at.replace(tzinfo=datetime.UTC)) > old + datetime.timedelta(minutes=4)
+
+
+def test_a_push_meant_for_a_dead_slot_or_a_released_take_is_not_lost(db_session: Session) -> None:
+    queue.enqueue(db_session, REPO, 7)
+    dead = queue.claim(db_session, "dead")
+    assert dead is not None
+    assert queue.enqueue(db_session, REPO, 7, "a push") == "again"
+    dead.claimed_at = datetime.datetime.now(datetime.UTC) - queue.LEASE - datetime.timedelta(minutes=1)
+    db_session.commit()
+    retake = queue.claim(db_session, "w2")
+    assert retake is not None
+    assert retake.again is True
+    assert queue.finish(db_session, retake.id) is True  # so the PR goes back instead of being deleted
+    again = queue.claim(db_session, "w3")
+    assert again is not None
+    queue.enqueue(db_session, REPO, 7, "another push")
+    queue.release(db_session, again.id)  # the take failed outside the review
+    row = db_session.scalars(select(PrReviewQueue)).one()
+    assert (row.status, row.again) == ("queued", True)
+
+
+def test_a_pr_still_being_pushed_to_goes_back_and_the_slot_ends(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    queue.enqueue(db_session, REPO, 7)
+    now = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    http_server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote, 7, updated_at=now))
+    rt = runtime(http_server, remote, tmp_path)
+    rows = dispatcher.work(db_session, rt, llm_client=FakeLlm(), worker="w1", settle=120)
+    assert rows == []
+    assert db_session.scalars(select(PrReview)).all() == []
+    row = db_session.scalars(select(PrReviewQueue)).one()
+    assert (row.status, row.attempts) == ("queued", 0)  # waiting for the next slot, the take not counted

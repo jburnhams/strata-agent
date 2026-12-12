@@ -246,26 +246,24 @@ def cmd_review(a: argparse.Namespace) -> int:
         return 0
     if a.review_cmd == "queue":
         with db.session() as s:
-            items = review_queue.listing(s)
+            items = [
+                {
+                    "repo": i.repo,
+                    "number": i.number,
+                    "status": i.status,
+                    "reason": i.reason,
+                    "worker": i.claimed_by,
+                    "enqueued": i.enqueued.isoformat(),
+                }
+                for i in review_queue.listing(s)
+            ]  # read inside the session: the rows are detached once it closes
         if a.json:
-            print(
-                json.dumps(
-                    [
-                        {
-                            "repo": i.repo,
-                            "number": i.number,
-                            "status": i.status,
-                            "reason": i.reason,
-                            "enqueued": i.enqueued.isoformat(),
-                        }
-                        for i in items
-                    ],
-                    indent=1,
-                )
-            )
+            print(json.dumps(items, indent=1))
             return 0
         for i in items:
-            print(f"  {i.repo}#{i.number:<5} {i.status:<8} {i.enqueued:%H:%M:%S} {i.claimed_by or '-':<14} {i.reason}")
+            print(
+                f"  {i['repo']}#{i['number']:<5} {i['status']:<8} {str(i['enqueued'])[11:19]} {i['worker'] or '-':<14} {i['reason']}"
+            )
         if not items:
             print("  the review queue is empty")
         return 0
@@ -303,6 +301,7 @@ def cmd_review(a: argparse.Namespace) -> int:
                     since=settings.review_since(),
                     check_mentions=not a.no_mentions,
                     session_factory=db.session,
+                    settle=settings.review_settle(),
                 )
             elif a.review_cmd == "enqueue":
                 repos = a.repo or settings.review_repos()

@@ -884,6 +884,10 @@ def enqueue_pass(
     return out
 
 
+class StillMoving(Exception):
+    """The PR was pushed to within the settle window: it goes back to the end of the queue, so a burst of pushes is reviewed once."""
+
+
 def _work_item(
     s: Session,
     rt: ReviewRuntime,
@@ -895,6 +899,7 @@ def _work_item(
     since: datetime.datetime | None,
     check_mentions: bool,
     recovered: bool = False,
+    settle: float = 0,
 ) -> PrReview | None:
     """Do one queue item against the PR as it is now: read it again, and review the head it has if that head is wanted. `recovered`: an
     earlier take of this PR did not finish (its slot died: a restart, a kill), so a review of this head still `running` is nobody's, and
@@ -902,6 +907,8 @@ def _work_item(
     pr = rt.gh.pull(repo, number)
     if pr.state != "open":
         return None  # closed or merged while it waited: nothing to review, nothing to say
+    if settle and _age(pr.updated_at) < settle:
+        raise StillMoving(f"{repo}#{number} was pushed to {_age(pr.updated_at):.0f} s ago")
     existing = find(s, repo, number, pr.head_sha)
     row: PrReview | None = None  # only a review made now is returned: a head already reviewed is left as it is
     retake = existing is not None and (
@@ -945,6 +952,7 @@ def work(
     since: datetime.datetime | None = None,
     check_mentions: bool = False,
     session_factory: Callable[[], AbstractContextManager[Session]] | None = None,
+    settle: float = 0,
 ) -> list[PrReview]:
     """One review slot: take PRs from the queue, oldest first, and review each at the head it has when taken, until the queue is empty
     (or `max_items`, a bound on spend; 0 is no bound). A PR that fails for a reason outside the review goes back for another take
@@ -969,7 +977,13 @@ def work(
                     since=since,
                     check_mentions=check_mentions,
                     recovered=recovered,
+                    settle=settle,
                 )
+        except StillMoving as e:
+            s.rollback()
+            log.info("%s: back in the queue to settle", e)
+            queue.requeue(s, item_id)
+            break  # taking it again now would only spin: the next slot (the check starts one each minute) finds it settled
         except Exception as e:
             s.rollback()
             log.warning("review of %s#%s failed outside the review, back in the queue: %s", repo, number, e)
