@@ -74,8 +74,10 @@ def start_pipeline(
     *,
     llm_client: llm.LlmClient,
     artifact_root: Path | None = None,
+    on_created: Callable[[PipelineRun], None] | None = None,
 ) -> PipelineRun:
-    """Create a `PipelineRun` and advance it until it finishes, fails, or parks on a batched agent stage."""
+    """Create a `PipelineRun` and advance it until it finishes, fails, or parks on a batched agent stage. `on_created` is called
+    once the run exists and is committed, before any stage starts: a caller that must find the run again after a crash records it there."""
     now = datetime.datetime.now(datetime.UTC)
     pr = PipelineRun(
         pipeline_name=pipeline.name,
@@ -89,6 +91,8 @@ def start_pipeline(
     )
     s.add(pr)
     s.commit()
+    if on_created is not None:
+        on_created(pr)
     return advance_pipeline(s, pr.id, pipeline, llm_client=llm_client, artifact_root=artifact_root)
 
 

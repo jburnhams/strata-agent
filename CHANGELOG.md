@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-11
 
+**A review that was cut off carries on from its agent run instead of starting again; replays survive a restart**
+Jonathan: agent runs are resumable, so the review only has to remember enough to find and continue its run. `pr_reviews.pipeline_run_id` is now set when the pipeline run is created (`start_pipeline(on_created=)`), not when it ends. A poll that takes over an interrupted `running` row resumes its pipeline run (`advance_pipeline`) and the agent run continues from its ledger; a run whose lease another driver still holds is left alone. `--force`, a new head and infrastructure retries still start fresh. `run_bench_task` resumes a task cut off in its own database (clearing the dead process's lease), and `review-data replay` keeps each replay's scratch database and checkout under `<out-dir>/work/<arm>/` until the replay ends, so killing the batch loses at most the turn in flight.
+- `src/strataagent/review/dispatcher.py` (`resumable`, `release_leases`, `_run_review`), `pipelines.py`, `review/bench.py`, `reviewdata/replay.py`, `reviewdata/cli.py`.
+- `tests/unit/test_review_dispatcher.py` (killed mid-run, live lease, forced), `test_review_bench.py`, `test_review_replay.py`, `test_review_data_cli.py`; `docs/review.md`.
+
 **Review data: replays are kept in the database (`rd_replays`, `review-data replay-import`)**
 Jonathan: store every PR we run in the real database so the data is not lost. Replay results were only JSON files; each result, with its score, is now a row of `rd_replays` (arm configuration, head commit, findings, usage, status, the scorer's answer) written as results arrive, by `replay-score` and `router`, and by `replay-import` for what already exists on disk; `router` reads the table. Benchmark runs were already kept only when imported (`review bench-import`): all 104 judged run folders were imported into `bench_runs` / `bench_prs`.
 - `src/strataagent/models.py` (`RdReplay`), migration `a41c7e2b9d05`, `reviewdata/replay.py` (`store_results`, `stored_results`, `stored_scores`), `reviewdata/cli.py`.

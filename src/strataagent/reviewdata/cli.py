@@ -3,9 +3,9 @@
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
-import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -315,40 +315,46 @@ def cmd_replay(a: argparse.Namespace) -> int:
 
     def one(job: tuple[str, str, int, int]) -> tuple[tuple[str, str, int, int], int]:
         arm, repo, number, repeat = job
-        with tempfile.TemporaryDirectory(prefix="replay-home-") as home:
-            env = {
-                **os.environ,
-                "STRATA_AGENT_HOME": home,
-                "STRATA_AGENT_DATA": home,
-                "STRATA_MODELS_URL": settings.models_url(),
-            }
-            env.pop("STRATA_DB_LIVE", None)  # a replay never touches the live database
-            env.pop("STRATA_DB_DATABASE", None)
-            cmd = [
-                sys.executable,
-                "-c",
-                "import sys; from strataagent.cli import main; sys.exit(main(sys.argv[1:]))",
-                "review-data",
-                "replay-one",
-                "--arm",
-                arm,
-                "--repo",
-                repo,
-                "--number",
-                str(number),
-                "--repeat",
-                str(repeat),
-                "--out-dir",
-                str(out),
-                "--repos-dir",
-                str(repos),
-                "--model",
-                a.model or settings.review_data_model(),
-            ]
-            done = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)  # noqa: S603
-            if done.returncode:
-                print(f"  {repo}#{number} [{arm}] failed: {done.stderr.strip()[-200:]}", file=sys.stderr)
-            return job, done.returncode
+        folder = replay.job_dir(
+            out, arm, repo, number, repeat
+        )  # kept if the process dies: the next run carries on from it
+        home = folder / "home"
+        home.mkdir(parents=True, exist_ok=True)
+        env = {
+            **os.environ,
+            "STRATA_AGENT_HOME": str(home),
+            "STRATA_AGENT_DATA": str(home),
+            "STRATA_MODELS_URL": settings.models_url(),
+        }
+        env.pop("STRATA_DB_LIVE", None)  # a replay never touches the live database
+        env.pop("STRATA_DB_DATABASE", None)
+        cmd = [
+            sys.executable,
+            "-c",
+            "import sys; from strataagent.cli import main; sys.exit(main(sys.argv[1:]))",
+            "review-data",
+            "replay-one",
+            "--arm",
+            arm,
+            "--repo",
+            repo,
+            "--number",
+            str(number),
+            "--repeat",
+            str(repeat),
+            "--out-dir",
+            str(out),
+            "--repos-dir",
+            str(repos),
+            "--model",
+            a.model or settings.review_data_model(),
+        ]
+        done = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)  # noqa: S603
+        if done.returncode:
+            print(f"  {repo}#{number} [{arm}] failed: {done.stderr.strip()[-200:]}", file=sys.stderr)
+        else:
+            shutil.rmtree(folder, ignore_errors=True)
+        return job, done.returncode
 
     finished = 0
     with ThreadPoolExecutor(max_workers=max(1, a.workers)) as pool:
@@ -395,6 +401,7 @@ def cmd_replay_one(a: argparse.Namespace) -> int:
             client=client,
             session=s,
             token=token,
+            scratch=replay.job_dir(out, a.arm, a.repo, a.number, a.repeat) / "scratch",
         )
     keep = replay.result_path(out, a.arm, a.repo, a.number, a.repeat).with_suffix(".db")
     replay.keep_database(

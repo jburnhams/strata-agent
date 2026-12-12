@@ -161,7 +161,18 @@ def run_bench_task(
     os.environ.setdefault("GIT_CONFIG_COUNT", "1")
     os.environ.setdefault("GIT_CONFIG_KEY_0", "uploadpack.allowAnySHA1InWant")
     os.environ.setdefault("GIT_CONFIG_VALUE_0", "true")
-    row = dispatcher.review_pr(s, rt, nwo, number, llm_client=llm_client, force=True, allow_closed=True, at_sha=head)
+    # A task cut off earlier in this database (its process was killed) is carried on from the agent run's ledger, not started again;
+    # nothing else drives a task's own database, so a lease its dead process held is cleared.
+    earlier = dispatcher.find(s, nwo, number, head)
+    if earlier is not None and dispatcher.resumable(s, earlier):
+        dispatcher.release_leases(s, earlier)
+        row = dispatcher.review_pr(
+            s, rt, nwo, number, llm_client=llm_client, replace_row=earlier.id, allow_closed=True, at_sha=head
+        )
+    else:
+        row = dispatcher.review_pr(
+            s, rt, nwo, number, llm_client=llm_client, force=True, allow_closed=True, at_sha=head
+        )
     # The same policy as the poller (dispatcher.INFRA_RETRIES): a review that ended because strata-models went away is asked again once
     # it is back, not scored as a miss. Only that kind: any other failure is the reviewer's own and the task fails.
     for _ in range(dispatcher.INFRA_RETRIES):

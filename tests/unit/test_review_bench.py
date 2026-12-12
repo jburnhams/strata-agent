@@ -3,8 +3,11 @@ import json
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from strataagent import llm
+from strataagent.models import PipelineRun
 from strataagent.review import bench
 from tests.unit.test_engine import FakeLlm
 from tests.utils.gitfixtures import Remote, make_remote
@@ -232,3 +235,37 @@ def test_a_benchmark_prices_the_reviewer_at_the_list_price_not_at_what_a_freebie
     usage = model_usage(db_session, pr.id)
     assert usage["cost_usd"] == 0.03  # the benchmark's figure: list price (an older run counts what it was charged)
     assert usage["charged_cost_usd"] == 0.01
+
+
+class _Killed(BaseException):
+    """The process dying in the middle of a model call."""
+
+
+class _DiesOnSecondCall(FakeLlm):
+    def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+        if self.requests:
+            self.requests.append(req)
+            raise _Killed
+        return super().complete(req)
+
+
+def test_a_task_cut_off_in_its_own_database_is_carried_on_not_reviewed_again(
+    remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    env = env_for(remote, tmp_path)
+    responses = read_then_complete([FINDING])
+    with pytest.raises(_Killed):
+        bench.run_bench_task(
+            db_session,
+            env=env,
+            model="test-model",
+            llm_client=_DiesOnSecondCall([responses[0]]),
+            workdir=tmp_path / "work",
+        )
+    db_session.rollback()
+    # The dead process still holds its lease on the model call (an hour); nothing else drives this database, so it is cleared.
+    again = FakeLlm(responses[1:])
+    out = bench.run_bench_task(db_session, env=env, model="test-model", llm_client=again, workdir=tmp_path / "work")
+    assert len(out["findings"]) == 1
+    assert len(again.requests) == 1  # only the answer the kill cut off: the first read was not asked for again
+    assert len(db_session.scalars(select(PipelineRun)).all()) == 1
