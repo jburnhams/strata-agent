@@ -91,8 +91,18 @@ class LlmResponse(ApiModel):
     tool_calls: list[LlmToolCall] = Field(default_factory=_empty_tool_calls)
     stop_reason: str = "end_turn"
     resolved_model: str = ""
+    # The strata-models registry key that served the call (`strata.model` of a chat answer): what a later call of the same run prefers.
+    served_by: str = ""
     usage: LlmUsage = Field(default_factory=LlmUsage)
     batch_id: str | None = None
+
+
+def preferring(model: str, served_by: str) -> str:
+    """`model` as a request that prefers the model which answered before: `free:muse-ember-1.1-api` for a group (the service tries that
+    model first while the group still has it, and falls back to the rest of the group when it does not). `served_by` is only ever set by an
+    answer to a group request (`strata.group` in the answer), so a named model is sent as it is. A conversation stays on one model where it
+    can: the provider's prompt cache is kept, and a model is not handed another model's tool calls."""
+    return f"{model}:{served_by}" if served_by else model
 
 
 class LlmClient(Protocol):
@@ -155,6 +165,16 @@ def _list_cost(raw: object) -> float | None:
     return float(value) if isinstance(value, (int, float)) else None
 
 
+def _served_by(raw: object) -> str:
+    """`strata.model` of a chat answer to a request for a group (`strata.group` names it): the registry model that really served it. Empty
+    for a request that named a model, which there is nothing to prefer for."""
+    meta: Any = cast(dict[str, Any], raw).get("strata") if isinstance(raw, dict) else None
+    if not isinstance(meta, dict) or not cast(dict[str, Any], meta).get("group"):
+        return ""
+    value = cast(dict[str, Any], meta).get("model")
+    return value if isinstance(value, str) else ""
+
+
 def _from_chat_answer(ans: sm.ChatAnswer, raw: object = None) -> LlmResponse:
     return LlmResponse(
         text=ans.text,
@@ -164,6 +184,7 @@ def _from_chat_answer(ans: sm.ChatAnswer, raw: object = None) -> LlmResponse:
         ],
         stop_reason=ans.stop_reason,
         resolved_model=ans.model or "",
+        served_by=_served_by(raw),
         usage=LlmUsage(
             tokens_in=ans.usage.tokens_in,
             tokens_out=ans.usage.tokens_out,

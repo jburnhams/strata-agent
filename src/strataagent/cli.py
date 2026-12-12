@@ -3,6 +3,7 @@ Keel Core commands: `run` (queue a run), `runs` (list runs), `trace` (export tra
 
 import argparse
 import json
+import os
 import sys
 import threading
 from collections.abc import Sequence
@@ -15,6 +16,7 @@ from strata_python.tasks import Ticker
 from strataagent import __version__, db, engine, llm, settings, store, worker
 from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, TeamRule
 from strataagent.review import dispatcher as review_dispatcher
+from strataagent.review import queue as review_queue
 from strataagent.review import runtime as review_runtime
 from strataagent.reviewdata import cli as review_data_cli
 from strataagent.vectorise import agent_harness as vec_agent
@@ -242,6 +244,29 @@ def cmd_review(a: argparse.Namespace) -> int:
                 f"findings={r.findings_total} posted={r.findings_posted} {r.detail[:60]}"
             )
         return 0
+    if a.review_cmd == "queue":
+        with db.session() as s:
+            items = [
+                {
+                    "repo": i.repo,
+                    "number": i.number,
+                    "status": i.status,
+                    "reason": i.reason,
+                    "worker": i.claimed_by,
+                    "enqueued": i.enqueued.isoformat(),
+                }
+                for i in review_queue.listing(s)
+            ]  # read inside the session: the rows are detached once it closes
+        if a.json:
+            print(json.dumps(items, indent=1))
+            return 0
+        for i in items:
+            print(
+                f"  {i['repo']}#{i['number']:<5} {i['status']:<8} {str(i['enqueued'])[11:19]} {i['worker'] or '-':<14} {i['reason']}"
+            )
+        if not items:
+            print("  the review queue is empty")
+        return 0
     if a.post and a.dry_run:
         sys.exit("--post and --dry-run contradict each other: choose one.")
     try:
@@ -265,6 +290,41 @@ def cmd_review(a: argparse.Namespace) -> int:
                     at_sha=a.at or "",
                 )
                 rows = [row] if row is not None else []
+            elif a.review_cmd == "work":
+                rows = review_dispatcher.work(
+                    s,
+                    rt,
+                    llm_client=client,
+                    worker=a.worker or f"worker-{os.getpid()}",
+                    max_items=a.max,
+                    review_bots=a.bots,
+                    since=settings.review_since(),
+                    check_mentions=not a.no_mentions,
+                    session_factory=db.session,
+                    settle=settings.review_settle(),
+                )
+            elif a.review_cmd == "enqueue":
+                repos = a.repo or settings.review_repos()
+                if not repos:
+                    sys.exit(
+                        "Name repositories: --repo owner/name, or `strata-agent set review_repos owner/a,owner/b`."
+                    )
+                added = review_dispatcher.enqueue_pass(
+                    s,
+                    rt,
+                    review_dispatcher.expand_repos(rt.gh, repos),
+                    settle=settings.review_settle(),
+                    since=settings.review_since(),
+                    check_mentions=not a.no_mentions,
+                )
+                waiting = review_queue.waiting(s)
+                if a.json:
+                    print(json.dumps({"added": [list(x) for x in added], "waiting": waiting}, indent=1))
+                else:
+                    for repo, number, outcome in added:
+                        print(f"  {repo}#{number} {outcome}")
+                    print(f"  {waiting} waiting in the review queue")
+                return 0
             else:
                 repos = a.repo or settings.review_repos()
                 if not repos:
@@ -597,8 +657,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     review_data_cli.add_parser(sub)
     rv = sub.add_parser("review", help="review GitHub pull requests (run one, poll the configured repositories, list)")
     rsub = rv.add_subparsers(dest="review_cmd", required=True)
-    for name, text in (("run", "review one pull request at its current head"), ("poll", "review every new head")):
+    for name, text in (
+        ("run", "review one pull request at its current head"),
+        ("poll", "review every new head (looks and reviews in one go; the timers use enqueue and work)"),
+        ("enqueue", "add the pull requests with a head to review to the review queue, and say so on each"),
+        ("work", "one review slot: take pull requests from the queue and review each at the head it has then"),
+        ("queue", "list the review queue"),
+    ):
         sp = rsub.add_parser(name, help=text)
+        if name == "queue":
+            sp.add_argument("--json", action="store_true")
+            sp.set_defaults(fn=cmd_review)
+            continue
         if name == "run":
             sp.add_argument("ref", help="owner/name#123 or the pull request URL")
             sp.add_argument("--force", action="store_true", help="review again even if this head was reviewed")
@@ -608,6 +678,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 help="review the PR as it stood at this commit (an earlier head: the back-test); needs --dry-run, "
                 "hides the comments written since",
             )
+        elif name == "work":
+            sp.add_argument(
+                "--max", type=int, default=12, help="most pull requests this slot takes (a bound on spend; 0: no bound)"
+            )
+            sp.add_argument(
+                "--worker", default="", help="the name the queue shows for this slot (default: worker-<pid>)"
+            )
+            sp.add_argument("--no-mentions", action="store_true", help="skip answering @<bot> mentions")
         else:
             sp.add_argument(
                 "--repo", action="append", help="owner/name (repeatable; default: the review_repos setting)"
