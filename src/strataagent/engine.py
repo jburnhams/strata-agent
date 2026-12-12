@@ -600,7 +600,7 @@ def continue_run(s: Session, previous: AgentRun, *, commit: bool = True) -> Agen
         commit=False,
     )
     state: dict[str, Any] = json.loads(run.state_json)
-    for key in ("final_turn_steered", "unread"):
+    for key in ("final_turn_steered", "unread", "served_by"):
         if key in old:
             state[key] = old[key]
     state["continued_from"] = previous.id
@@ -640,13 +640,21 @@ def spawn_subagent(
             }
         )
         parent_effective = str(parent_state.get("effective_system_prompt") or parent_spec.system_prompt)
-        return create_run(
+        child = create_run(
             s,
             child_spec,
             parent_run_id=parent.id,
             initial_messages=messages,
             effective_system_prompt=parent_effective,
         )
+        if parent_state.get(
+            "served_by"
+        ):  # the fork carries the parent's conversation, so it stays on the model that served it
+            child_state: dict[str, Any] = json.loads(child.state_json)
+            child_state["served_by"] = parent_state["served_by"]
+            child.state_json = json.dumps(child_state)
+            s.commit()
+        return child
 
     child_spec = (spec_override or parent_spec).model_copy(update={"initial_user_message": task})
     return create_run(s, child_spec, parent_run_id=parent.id)
@@ -666,6 +674,10 @@ def _apply_response(
     run.turns += 1
     if resp.resolved_model:
         run.resolved_model = resp.resolved_model
+    if resp.served_by and not state.get("served_by"):
+        state["served_by"] = (
+            resp.served_by
+        )  # the first answer's model: later calls prefer it while its group still has it (llm.preferring)
     run.tokens_in += resp.usage.tokens_in
     run.tokens_out += resp.usage.tokens_out
     run.cache_read += resp.usage.cache_read
@@ -1199,7 +1211,7 @@ def step_run(
 
     def build_request() -> llm.LlmRequest:
         return llm.LlmRequest(
-            model=spec.model,
+            model=llm.preferring(spec.model, str(state.get("served_by") or "")),
             priority=spec.priority,
             system=str(state.get("effective_system_prompt") or spec.system_prompt),
             messages=_materialise_messages(s, state["messages"], artifact_root=artifact_root),
