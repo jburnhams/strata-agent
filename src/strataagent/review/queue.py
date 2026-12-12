@@ -6,6 +6,10 @@ at the end when that review is over. A claim is a lease: a worker that dies leav
 worker takes it again."""
 
 import datetime
+import logging
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any
 
 from sqlalchemy import Select, delete, func, select, update
@@ -13,8 +17,12 @@ from sqlalchemy.orm import Session
 
 from strataagent.models import PrReviewQueue
 
-# A review of one PR may run for an hour or more (the unit allows four hours): only a claim older than this is taken to be dead.
-LEASE = datetime.timedelta(hours=5)
+log = logging.getLogger(__name__)
+
+# A claim is renewed every HEARTBEAT while its review runs; one not renewed for LEASE belongs to a slot that died (a restart, a reboot, a
+# kill), and any slot takes the PR again, carrying on its review from where it stopped.
+LEASE = datetime.timedelta(minutes=10)
+HEARTBEAT = 60.0
 # A PR whose review keeps failing outside the review itself is dropped after this many takes; the next poll adds it again if it still needs one.
 MAX_ATTEMPTS = 3
 
@@ -153,3 +161,45 @@ def ahead_of(s: Session, repo: str, number: int) -> int:
 
 def listing(s: Session) -> list[PrReviewQueue]:
     return list(s.scalars(select(PrReviewQueue).order_by(PrReviewQueue.enqueued, PrReviewQueue.id)))
+
+
+def renew(s: Session, item_id: int, worker: str) -> bool:
+    """Say the slot is alive: push the lease out. False when the row is no longer this worker's (taken over after a lapse, or gone)."""
+    taken = s.scalars(
+        update(PrReviewQueue)
+        .where(PrReviewQueue.id == item_id, PrReviewQueue.claimed_by == worker, PrReviewQueue.status == "claimed")
+        .values(claimed_at=_now())
+        .returning(PrReviewQueue.id)
+    ).first()
+    s.commit()
+    return taken is not None
+
+
+@contextmanager
+def heartbeat(
+    session_factory: Callable[[], AbstractContextManager[Session]] | None,
+    item_id: int,
+    worker: str,
+    every: float = HEARTBEAT,
+) -> Generator[None]:
+    """Keep the claim alive while the body runs, from a thread with a session of its own (none without a `session_factory`: the claim
+    then lapses after LEASE, which suits only a short body, as in tests)."""
+    stop = threading.Event()
+
+    def beat() -> None:
+        while not stop.wait(every):
+            try:
+                with session_factory() as own:  # type: ignore[misc]
+                    renew(own, item_id, worker)
+            except Exception as e:  # a missed beat is made up by the next; a lapse is recovered from
+                log.warning("could not renew the claim on queue item %s: %s", item_id, e)
+
+    thread = threading.Thread(target=beat, name=f"queue-heartbeat-{item_id}", daemon=True) if session_factory else None
+    if thread is not None:
+        thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        if thread is not None:
+            thread.join(timeout=5)

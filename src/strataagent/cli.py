@@ -302,6 +302,7 @@ def cmd_review(a: argparse.Namespace) -> int:
                     review_bots=a.bots,
                     since=settings.review_since(),
                     check_mentions=not a.no_mentions,
+                    session_factory=db.session,
                 )
             elif a.review_cmd == "enqueue":
                 repos = a.repo or settings.review_repos()

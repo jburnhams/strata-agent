@@ -890,15 +890,21 @@ def _work_item(
     review_bots: bool,
     since: datetime.datetime | None,
     check_mentions: bool,
+    recovered: bool = False,
 ) -> PrReview | None:
-    """Do one queue item against the PR as it is now: read it again, and review the head it has if that head is wanted."""
+    """Do one queue item against the PR as it is now: read it again, and review the head it has if that head is wanted. `recovered`: an
+    earlier take of this PR did not finish (its slot died: a restart, a kill), so a review of this head still `running` is nobody's, and
+    is carried on from where it stopped (review_pr resumes the pipeline run kept in the ledger)."""
     pr = rt.gh.pull(repo, number)
     if pr.state != "open":
         return None  # closed or merged while it waited: nothing to review, nothing to say
     existing = find(s, repo, number, pr.head_sha)
     row: PrReview | None = None  # only a review made now is returned: a head already reviewed is left as it is
     retake = existing is not None and (
-        _interrupted(existing) or _retry_infrastructure(s, existing) or _ready_after_draft(existing, pr)
+        _interrupted(existing)
+        or (recovered and existing.status == "running")
+        or _retry_infrastructure(s, existing)
+        or _ready_after_draft(existing, pr)
     )
     if existing is None or retake:
         row = review_pr(
@@ -934,6 +940,7 @@ def work(
     review_bots: bool = False,
     since: datetime.datetime | None = None,
     check_mentions: bool = False,
+    session_factory: Callable[[], AbstractContextManager[Session]] | None = None,
 ) -> list[PrReview]:
     """One review slot: take PRs from the queue, oldest first, and review each at the head it has when taken, until the queue is empty
     (or `max_items`, a bound on spend; 0 is no bound). A PR that fails for a reason outside the review goes back for another take
@@ -945,18 +952,20 @@ def work(
         if item is None:
             break
         taken += 1
-        repo, number, item_id = item.repo, item.number, item.id
+        repo, number, item_id, recovered = item.repo, item.number, item.id, item.attempts > 1
         try:
-            row = _work_item(
-                s,
-                rt,
-                repo,
-                number,
-                llm_client=llm_client,
-                review_bots=review_bots,
-                since=since,
-                check_mentions=check_mentions,
-            )
+            with queue.heartbeat(session_factory, item_id, worker):
+                row = _work_item(
+                    s,
+                    rt,
+                    repo,
+                    number,
+                    llm_client=llm_client,
+                    review_bots=review_bots,
+                    since=since,
+                    check_mentions=check_mentions,
+                    recovered=recovered,
+                )
         except Exception as e:
             s.rollback()
             log.warning("review of %s#%s failed outside the review, back in the queue: %s", repo, number, e)

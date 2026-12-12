@@ -139,3 +139,36 @@ def test_a_worker_drops_a_pr_that_was_closed_while_it_waited_and_returns_one_tha
     dispatcher.work(db_session, rt, llm_client=FakeLlm(), worker="w1", max_items=1)
     row = db_session.scalars(select(PrReviewQueue)).one()
     assert (row.number, row.status) == (8, "queued")  # back for another take
+
+
+def test_a_slot_that_keeps_renewing_keeps_its_claim_and_one_that_stops_loses_it(db_session: Session) -> None:
+    queue.enqueue(db_session, REPO, 7)
+    item = queue.claim(db_session, "w1")
+    assert item is not None
+    item.claimed_at = datetime.datetime.now(datetime.UTC) - queue.LEASE + datetime.timedelta(seconds=5)
+    db_session.commit()
+    assert queue.renew(db_session, item.id, "w1") is True  # alive: the lease starts again
+    assert queue.waiting(db_session) == 0
+    assert queue.renew(db_session, item.id, "someone-else") is False  # not its claim
+    item.claimed_at = datetime.datetime.now(datetime.UTC) - queue.LEASE - datetime.timedelta(minutes=1)
+    db_session.commit()
+    assert queue.waiting(db_session) == 1  # it stopped: after a restart the PR is waiting again
+
+
+def test_after_a_restart_the_review_the_dead_slot_left_running_is_taken_up_again(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    now = datetime.datetime.now(datetime.UTC)
+    db_session.add(PrReview(repo=REPO, number=7, head_sha=remote.head, status="running", created=now, updated=now))
+    queue.enqueue(db_session, REPO, 7)
+    dead = queue.claim(db_session, "dead")  # the slot that was reviewing it when the service stopped
+    assert dead is not None
+    dead.claimed_at = now - queue.LEASE - datetime.timedelta(minutes=1)
+    db_session.commit()
+    script_pr(http_server, remote, 7)
+    rt = runtime(http_server, remote, tmp_path)
+    rows = dispatcher.work(db_session, rt, llm_client=FakeLlm(read_then_complete([FINDING])), worker="w2")
+    assert [(r.number, r.status) for r in rows] == [
+        (7, "done")
+    ]  # not left `running` for the two hours before polls call it interrupted
+    assert db_session.scalars(select(PrReviewQueue)).all() == []
