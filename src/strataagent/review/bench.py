@@ -143,6 +143,7 @@ def run_bench_task(
     report_findings: bool = False,
     compaction: tuple[int, int] | None = None,
     max_findings: int | None = findings_mod.MAX_FINDINGS,
+    resume_failed: bool = False,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
@@ -171,7 +172,12 @@ def run_bench_task(
     # A task cut off earlier in this database (its process was killed) is carried on from the agent run's ledger, not started again;
     # nothing else drives a task's own database, so a lease its dead process held is cleared.
     earlier = dispatcher.find(s, nwo, number, head)
-    if earlier is not None and dispatcher.resumable(s, earlier):
+    if resume_failed and earlier is not None and dispatcher.resumable_failed(s, rt, earlier):
+        # A failed review put in this database on purpose (`reviewdata/resume.py`): carried on from the stage it failed at, not started again.
+        row = dispatcher.review_pr(
+            s, rt, nwo, number, llm_client=llm_client, replace_row=earlier.id, allow_closed=True, at_sha=head
+        )
+    elif earlier is not None and dispatcher.resumable(s, earlier):
         dispatcher.release_leases(s, earlier)
         row = dispatcher.review_pr(
             s, rt, nwo, number, llm_client=llm_client, replace_row=earlier.id, allow_closed=True, at_sha=head

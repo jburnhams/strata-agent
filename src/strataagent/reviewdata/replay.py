@@ -96,6 +96,12 @@ def arms(model: str) -> dict[str, Arm]:
         u("u-compact-light", compaction=(160_000, 8)),
         u("u-compact-mid", compaction=(80_000, 4)),
         u("u-compact-full", compaction=(30_000, 2)),
+        u(
+            "r-plain"
+        ),  # `r-*`: a failed review carried on (`resume.py`), the same compaction strengths as above, `r-plain` with none
+        u("r-light", compaction=(160_000, 8)),
+        u("r-mid", compaction=(80_000, 4)),
+        u("r-full", compaction=(30_000, 2)),
     ):
         table[arm.name] = arm
     return table
