@@ -254,6 +254,7 @@ export const paths = {
   runQuestions: '/api/runs/:id/questions',
   runSpinoffs: '/api/runs/:id/spinoffs',
   questionReply: '/api/questions/:id/replies',
+  reviewRetry: '/api/reviews/:id/retry',
   templates: '/api/templates',
   template: '/api/templates/:id',
   artifactRaw: '/api/artifacts/:sha/raw',
@@ -445,6 +446,15 @@ export const handlers = [
       }
     }
     return HttpResponse.json(proposals)
+  }),
+  http.post(at(paths.reviewRetry), ({ params }) => {
+    const i = mock.reviews.findIndex(r => r.id === Number(params.id))
+    const review = mock.reviews[i]
+    if (!review) return refused(`There is no review ${String(params.id)}.`, 404)
+    if (review.status !== 'failed') return refused(`Review ${review.id} is ${review.status}: only a failed review can be retried.`, 409)
+    const asked = { ...review, detail: `requested: retry asked for on the Reviews page; it failed with: ${review.detail}` }
+    mock.reviews[i] = asked
+    return HttpResponse.json(asked)
   }),
   http.post(at(paths.questionReply), async ({ params, request }) => {
     const body = (await request.json()) as { bound_digest: string; option_id: string | null; text: string | null }

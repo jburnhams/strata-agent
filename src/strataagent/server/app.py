@@ -11,6 +11,7 @@ error answers ({detail, payload}), and the web app's pages. Keel Core routes:
     GET    /api/runs                      every run, newest first
     GET    /api/runs/page?after=&limit=   cursor-paged runs (Page[RunSummary])
     GET    /api/reviews?repo=&status=&q=&sort=&order=&after=&limit=   the poller's reviews, filtered, sorted and cursor-paged (Page[ReviewItem])
+    POST   /api/reviews/{id}/retry        run a failed review again from where it failed (the next poll pass takes it)
     GET    /api/reviews/summary           counts by status and the repositories, under the same filters
     POST   /api/runs                      queue a new run (from a template or ad-hoc)
     GET    /api/runs/{id}                 one run summary
@@ -227,12 +228,19 @@ def create_app() -> FastAPI:
         after: str | None = None,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
     ) -> Page[review_listing.ReviewItem]:
+        return review_listing.list_reviews(  # a cursor this list did not give out is a ValueError: the app's handler answers 400
+            s, repo=repo, status=status, number=number, q=q, sort=sort, order=order, after=after, limit=limit
+        )
+
+    @app.post("/api/reviews/{review_id}/retry")
+    def post_review_retry(review_id: int, s: DbSession) -> review_listing.ReviewItem:
+        """Run a failed review again from where it failed: the next poll pass takes it (within half an hour)."""
         try:
-            return review_listing.list_reviews(
-                s, repo=repo, status=status, number=number, q=q, sort=sort, order=order, after=after, limit=limit
-            )
-        except ValueError as e:  # a cursor this list did not give out
-            raise HTTPException(status_code=400, detail=str(e)) from e
+            return review_listing.request_retry(s, review_id)
+        except LookupError as e:
+            raise HTTPException(status_code=404, detail=str(e)) from e
+        except review_listing.RetryRefused as e:
+            raise HTTPException(status_code=409, detail=str(e)) from e
 
     @app.get("/api/reviews/summary")
     def get_reviews_summary(

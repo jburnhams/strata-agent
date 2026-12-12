@@ -573,7 +573,14 @@ INFRA_RETRY_AFTER = datetime.timedelta(minutes=5)
 INFRA_RETRIES = 3
 
 
+# A person asked for a failed review to be run again (the Reviews page's Retry): the next pass takes it at once, whatever its age and how many
+# retries it has had, and it carries on from where it failed like any retried review.
+REQUESTED = "requested:"
+
+
 def _retry_infrastructure(s: Session, row: PrReview) -> bool:
+    if row.status == "failed" and row.detail.startswith(REQUESTED):
+        return True
     if row.status != "failed" or not row.detail.startswith("infra_failure:"):
         return False
     updated = row.updated if row.updated.tzinfo else row.updated.replace(tzinfo=datetime.UTC)

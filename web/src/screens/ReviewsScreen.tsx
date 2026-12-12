@@ -2,8 +2,10 @@
 // Every PR head the poller looked at is one row (reviewed, skipped with its reason, or failed). The list is read a page at a time over
 // the server's shared Page shape (useInfiniteLoad -> InfiniteList, the same as every long list in the Strata apps); the filters and the sort
 // are held in the URL (a review list can be linked, and survives a reload) and are the server's, so a long history is never fetched whole.
+import { useQueryClient } from '@tanstack/react-query'
 import {
   apiPage,
+  AsyncButton,
   FilterBar,
   EmptyState,
   format,
@@ -15,6 +17,7 @@ import {
   Skeleton,
   Status,
   TextLink,
+  useAsyncAction,
   useInfiniteLoad,
   useLoad,
   useSearchParam,
@@ -47,6 +50,25 @@ export function describeCost(r: Pick<ReviewItem, 'cost_usd' | 'list_cost_usd'>):
   return `${format.currency(r.cost_usd, { decimals: 4 })} charged, ${format.currency(r.list_cost_usd, { decimals: 4 })} at list price`
 }
 
+/** Run a failed review again from where it failed: the poller's next pass takes it, so the row says so and the list is read again. */
+function RetryButton({ review }: { review: ReviewItem }) {
+  const queryClient = useQueryClient()
+  const retry = useAsyncAction(async () => {
+    await api.post('/api/reviews/{review_id}/retry', { path: { review_id: review.id } })
+    await queryClient.invalidateQueries({ queryKey: keys.reviews })
+  })
+  return (
+    <AsyncButton
+      variant="outline"
+      size="sm"
+      phase={retry.phase}
+      error={retry.error}
+      labels={{ idle: 'Retry', pending: 'Asking…', done: 'Asked' }}
+      onClick={() => void retry.run()}
+    />
+  )
+}
+
 function ReviewRow({ r }: { r: ReviewItem }) {
   return (
     <div className="grid gap-1 py-3">
@@ -75,6 +97,7 @@ function ReviewRow({ r }: { r: ReviewItem }) {
           </span>
         )}
         {r.turns > 0 && <span>{format.count(r.turns, 'turn')}</span>}
+        {r.status === 'failed' && !r.detail.startsWith('requested:') && <RetryButton review={r} />}
         {r.run_id !== null && (
           <>
             <span>{describeCost(r)}</span>

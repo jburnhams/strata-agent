@@ -3,6 +3,7 @@ import datetime
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
+from strata_python.contracts import Page
 
 from strataagent.models import AgentRun, PipelineRun, PrReview
 from strataagent.review import listing
@@ -66,8 +67,8 @@ def reviews(db_session: Session) -> Session:
     return db_session
 
 
-def numbers(page: object) -> list[int]:
-    return [i.number for i in page.items]  # type: ignore[attr-defined]
+def numbers(page: Page[listing.ReviewItem]) -> list[int]:
+    return [i.number for i in page.items]
 
 
 def test_newest_first_by_default_and_attempts_taken_over_are_left_out(reviews: Session) -> None:
@@ -103,21 +104,23 @@ def test_filters_narrow_the_list(reviews: Session) -> None:
         ),  # the list cost: 0.04, 0.01 (an older run counts what it was charged), then none
     ],
 )
-def test_sorting_by_each_column(reviews: Session, sort: str, order: str, expected: list[int]) -> None:
-    assert numbers(listing.list_reviews(reviews, sort=sort, order=order)) == expected  # type: ignore[arg-type]
+def test_sorting_by_each_column(
+    reviews: Session, sort: listing.SortKey, order: listing.Order, expected: list[int]
+) -> None:
+    assert numbers(listing.list_reviews(reviews, sort=sort, order=order)) == expected
 
 
 @pytest.mark.parametrize(
     ("sort", "order"), [("updated", "desc"), ("repo", "asc"), ("findings", "desc"), ("cost", "desc"), ("status", "asc")]
 )
 def test_paging_walks_the_whole_list_once_in_the_same_order_whatever_the_sort(
-    reviews: Session, sort: str, order: str
+    reviews: Session, sort: listing.SortKey, order: listing.Order
 ) -> None:
-    whole = numbers(listing.list_reviews(reviews, sort=sort, order=order, limit=50))  # type: ignore[arg-type]
+    whole = numbers(listing.list_reviews(reviews, sort=sort, order=order, limit=50))
     walked: list[int] = []
     cursor = None
     for _ in range(10):
-        page = listing.list_reviews(reviews, sort=sort, order=order, limit=1, after=cursor)  # type: ignore[arg-type]
+        page = listing.list_reviews(reviews, sort=sort, order=order, limit=1, after=cursor)
         walked += numbers(page)
         cursor = page.next
         if cursor is None:
@@ -169,3 +172,52 @@ def test_the_api_serves_the_list_and_refuses_a_bad_cursor(client: TestClient) ->
     assert client.get("/api/reviews", params={"after": "nonsense"}).status_code == 400
     assert client.get("/api/reviews", params={"sort": "nope"}).status_code == 422
     assert client.get("/api/reviews/summary").json()["total"] == 1
+
+
+def test_wildcards_in_a_search_are_text_not_patterns(reviews: Session) -> None:
+    assert listing.list_reviews(reviews, q="%").items == []  # no reason, repository or commit contains a percent sign
+    assert listing.list_reviews(reviews, repo="_").items == []
+    assert numbers(listing.list_reviews(reviews, q="infra_failure")) == [
+        4
+    ]  # an underscore that is in the text still matches
+
+
+def test_times_without_a_zone_are_sent_as_utc() -> None:
+    naive = datetime.datetime(2026, 12, 12, 12, 0)
+    assert listing._utc(naive) == naive.replace(tzinfo=datetime.UTC)  # type: ignore[comparison-overlap]
+    assert listing._utc(NOW) is NOW
+    assert listing._utc(None) is None
+
+
+def test_a_failed_review_can_be_asked_for_again_and_the_poller_takes_it_at_once(reviews: Session) -> None:
+    from sqlalchemy import select
+
+    from strataagent.review import dispatcher
+
+    failed = next(i for i in listing.list_reviews(reviews).items if i.status == "failed")
+    item = listing.request_retry(reviews, failed.id)
+    assert item.id == failed.id
+    assert item.detail.startswith(dispatcher.REQUESTED)
+    row = reviews.scalars(select(PrReview).where(PrReview.id == failed.id)).one()
+    assert dispatcher._retry_infrastructure(reviews, row)  # no five-minute wait, no limit of three
+    listing.request_retry(reviews, failed.id)  # asking twice does not pile up the text
+    assert row.detail.count(dispatcher.REQUESTED) == 1
+    done = next(i for i in listing.list_reviews(reviews).items if i.status == "done")
+    with pytest.raises(listing.RetryRefused):
+        listing.request_retry(reviews, done.id)
+    with pytest.raises(LookupError):
+        listing.request_retry(reviews, 99999)
+
+
+def test_the_api_retries_a_failed_review_and_says_why_it_cannot(client: TestClient) -> None:
+    from strata_python.db.web import database
+
+    with Session(database(client.app).engine()) as own:
+        failed = add_review(own, "me/app", 1, "failed", detail="infra_failure: down")
+        done = add_review(own, "me/app", 2, "done")
+        failed_id, done_id = failed.id, done.id
+    ok = client.post(f"/api/reviews/{failed_id}/retry")
+    assert ok.status_code == 200
+    assert ok.json()["detail"].startswith("requested:")
+    assert client.post(f"/api/reviews/{done_id}/retry").status_code == 409
+    assert client.post("/api/reviews/99999/retry").status_code == 404

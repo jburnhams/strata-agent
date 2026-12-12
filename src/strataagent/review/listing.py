@@ -1,7 +1,7 @@
 """The list of reviews the poller has made or skipped: what the Reviews page and `GET /api/reviews` read.
 
 One row per PR head (`pr_reviews`), with what the review cost summed from its agent runs. Filters narrow it, `sort` and `order` arrange it, and
-`paging.keyset_page` pages it (the shared `Page` shape)."""
+`strata_python.db.keyset` pages it (the shared `Page` shape, an id-only cursor)."""
 
 import datetime
 from typing import Any, Literal
@@ -9,9 +9,9 @@ from typing import Any, Literal
 from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel, Page
+from strata_python.db import keyset
 
 from strataagent.models import AgentRun, PrReview
-from strataagent.paging import keyset_page
 
 SortKey = Literal["updated", "created", "repo", "number", "status", "findings", "posted", "cost"]
 Order = Literal["asc", "desc"]
@@ -77,12 +77,20 @@ def _costs() -> Any:
     )
 
 
-def _filters(
-    *, repo: str | None, status: str | None, number: int | None, q: str | None, noted: bool | None = None
-) -> list[ColumnElement[bool]]:
+def _like(text: str) -> str:
+    """`text` as the literal middle of a LIKE pattern: `%`, `_` and the escape itself in a person's search are not wildcards."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _utc(when: datetime.datetime | None) -> datetime.datetime | None:
+    """A time as UTC: SQLite hands back the zone-less value it stored, which the API would send as if it were local."""
+    return when if when is None or when.tzinfo else when.replace(tzinfo=datetime.UTC)
+
+
+def _filters(*, repo: str | None, status: str | None, number: int | None, q: str | None) -> list[ColumnElement[bool]]:
     where: list[ColumnElement[bool]] = []
     if repo:
-        where.append(PrReview.repo == repo if "/" in repo else PrReview.repo.ilike(f"%{repo}%"))
+        where.append(PrReview.repo == repo if "/" in repo else PrReview.repo.ilike(f"%{_like(repo)}%", escape="\\"))
     if status:
         where.append(PrReview.status == status)
     else:
@@ -90,10 +98,14 @@ def _filters(
     if number is not None:
         where.append(PrReview.number == number)
     if q:
-        like = f"%{q}%"
-        where.append(or_(PrReview.repo.ilike(like), PrReview.detail.ilike(like), PrReview.head_sha.ilike(f"{q}%")))
-    if noted is not None:
-        where.append(PrReview.noted_at.is_not(None) if noted else PrReview.noted_at.is_(None))
+        like = _like(q)
+        where.append(
+            or_(
+                PrReview.repo.ilike(f"%{like}%", escape="\\"),
+                PrReview.detail.ilike(f"%{like}%", escape="\\"),
+                PrReview.head_sha.ilike(f"{like}%", escape="\\"),
+            )
+        )
     return where
 
 
@@ -116,9 +128,9 @@ def _item(row: Any) -> ReviewItem:
         turns=int(row.turns or 0),
         cost_usd=round(float(row.cost or 0.0), 6),
         list_cost_usd=round(float(row.list_cost or 0.0), 6),
-        created=r.created,
-        updated=r.updated,
-        noted_at=r.noted_at,
+        created=_utc(r.created) or r.created,
+        updated=_utc(r.updated) or r.updated,
+        noted_at=_utc(r.noted_at),
     )
 
 
@@ -153,37 +165,47 @@ def list_reviews(
         .where(and_(*where))
     )
     total = s.scalar(select(func.count()).select_from(PrReview).where(and_(*where))) or 0
-    return keyset_page(
+    return keyset.page(
         s,
         base,
-        sort=columns[sort],
-        row_id=PrReview.id,
+        key=columns[sort],
+        id_col=PrReview.id.expression,
         descending=order == "desc",
-        after=after,
+        cursor=after,
         limit=limit,
         make=_item,
-        sort_value=lambda it: _sort_value(it, sort),
         id_of=lambda it: it.id,
+        source=PrReview.__table__.outerjoin(
+            costs, costs.c.pipeline_run_id == PrReview.pipeline_run_id
+        ),  # the cost key is read through the join
         total=int(total),
     )
 
 
-def _sort_value(item: ReviewItem, sort: str) -> Any:
-    return {
-        "updated": item.updated,
-        "created": item.created,
-        "repo": item.repo,
-        "number": item.number,
-        "status": item.status,
-        "findings": item.findings_total,
-        "posted": item.findings_posted,
-        "cost": item.list_cost_usd,
-    }[sort]
+class RetryRefused(ValueError):
+    """The review cannot be retried (`status` is why): only a failed review can."""
+
+
+def request_retry(s: Session, review_id: int) -> ReviewItem:
+    """Ask for a failed review to be run again: marks the row so the next poll pass takes it (from where it failed). Raises LookupError for no such
+    review and `RetryRefused` for one that did not fail."""
+    from strataagent.review.dispatcher import REQUESTED
+
+    row = s.get(PrReview, review_id)
+    if row is None:
+        raise LookupError(f"no review {review_id}")
+    if row.status != "failed":
+        raise RetryRefused(f"review {review_id} is {row.status}: only a failed review can be retried")
+    if not row.detail.startswith(REQUESTED):
+        row.detail = f"{REQUESTED} retry asked for on the Reviews page; it failed with: {row.detail}"[:480]
+        s.commit()
+    items = list_reviews(s, number=row.number, repo=row.repo, status="failed", limit=200).items
+    return next(i for i in items if i.id == review_id)
 
 
 def summarise(s: Session, *, repo: str | None = None, number: int | None = None, q: str | None = None) -> ReviewSummary:
-    """The counts the filter bar shows: by status under the repo, number and text filters, and the repositories (under the same ones, with
-    the status filter left out so a status can be switched without losing the list of repositories)."""
+    """The counts the filter bar shows: by status under the repo, number and text filters, and every repository with its count (none of the
+    filters applied, so a repository can be chosen whatever is typed in the search box)."""
     where = _filters(repo=repo, status=None, number=number, q=q)
     by_status = s.execute(
         select(PrReview.status, func.count())

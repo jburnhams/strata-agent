@@ -35,6 +35,7 @@ export default defineVisualConfig({
       { name: 'vectorise-detail', path: '/vectorise/1' },
       { name: 'bench', path: '/bench' },
       { name: 'bench-detail', path: '/bench/1' },
+      { name: 'reviews', path: '/reviews' },
       { name: 'problems', path: '/problems' },
       { name: 'learnings', path: '/learnings' },
       { name: 'templates', path: '/templates' },

@@ -1526,7 +1526,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.4.6" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "resvg-py", specifier = ">=0.5.0" },
-    { name = "strata-python", extras = ["db"], specifier = ">=0.5.5,<0.6" },
+    { name = "strata-python", extras = ["db"], specifier = ">=0.7.15,<0.8" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "vtracer", specifier = ">=0.6.15" },
 ]
@@ -1542,7 +1542,7 @@ learn = [{ name = "xgboost-cpu", marker = "sys_platform != 'darwin'", specifier 
 
 [[package]]
 name = "strata-python"
-version = "0.5.8"
+version = "0.7.15"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fastapi" },
@@ -1551,9 +1551,9 @@ dependencies = [
     { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "uvicorn" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8b/fe/895dedbce305cea43ca592d828726c13778a3724cd4c7270514dec32996c/strata_python-0.5.8.tar.gz", hash = "sha256:b23ea69206d6611b925cdfd53b305f1e7366f9af73832c0c97d5b89ec1605c2c", size = 492324, upload-time = "2026-12-07T22:54:55.272Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/25/40/77b13fdb77c90a81948236faddd45c6f1ddaa4380e2ff61b31be18d57adf/strata_python-0.7.15.tar.gz", hash = "sha256:197507853c01cfde05ade75b0a7702f857b884bfaa8fb788b27614329e5ca60b", size = 740128, upload-time = "2026-12-12T12:33:20.964Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c4/fd/8223c94ce148b5b7d92ed885c8c01e837663b7aa3271754a226591236132/strata_python-0.5.8-py3-none-any.whl", hash = "sha256:e7d9c05a366d25e79117e0a6ce391cf1093016f505fe05f6c34dbffd30cb4f35", size = 334984, upload-time = "2026-12-07T22:54:53.936Z" },
+    { url = "https://files.pythonhosted.org/packages/58/8e/68d8f4f27cfb6b5ecf656d054ea607b56c2f3b859cccd018ca5def9260d5/strata_python-0.7.15-py3-none-any.whl", hash = "sha256:436933aacd6b34d25d1aa11d4a1a9aef6ee716279abdf52cd81ad826f2a60d43", size = 505006, upload-time = "2026-12-12T12:33:19.129Z" },
 ]
 
 [package.optional-dependencies]

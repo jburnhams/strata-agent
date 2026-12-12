@@ -78,6 +78,15 @@ describe('Reviews', () => {
     expect(await screen.findByRole('button', { name: 'Try again' }, { timeout: 5000 })).toBeInTheDocument()
   })
 
+  it('asks for a failed review to be run again, once', async () => {
+    const { user } = openApp('/reviews')
+    await screen.findByRole('link', { name: 'me/lib#10' })
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(/requested: retry asked for on the Reviews page/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument() // asked once: the poller has it
+    expect(mock.reviews.find(r => r.number === 10)?.detail).toMatch(/^requested:/)
+  })
+
   it('reads a PR number that is not a number as no filter', async () => {
     openApp('/reviews?number=abc')
     expect(await screen.findByRole('link', { name: 'me/app#4' })).toBeInTheDocument()
