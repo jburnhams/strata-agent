@@ -120,15 +120,14 @@ class ReviewStatus:
         switched off for the rest of the process after a 403: the app has no Checks permission (yet), and every call would fail the same."""
         if self.gh.checks_off or (self._check_dead and status == "in_progress"):
             return
-        output: dict[str, Any] = {"title": title[:255], "summary": f"{summary[:64900]}\n\n{self._stamp()}"}
+        output: dict[str, Any] = {"title": title[:255]}
         if text:
             output["text"] = text[:65000]
         if annotations:
             output["annotations"] = annotations[:MAX_ANNOTATIONS]
             if len(annotations) > MAX_ANNOTATIONS:
-                output["summary"] += (
-                    f"\n\n{len(annotations) - MAX_ANNOTATIONS} more comments are in the review (a check shows 50 annotations)."
-                )
+                summary += f"\n\n{len(annotations) - MAX_ANNOTATIONS} more comments are in the review (a check shows 50 annotations)."
+        output["summary"] = f"{summary[:64800]}\n\n{self._stamp()}"  # the stamp is last, whatever was added above
         try:
             if self._check_id:
                 self.gh.update_check_run(
@@ -140,6 +139,7 @@ class ReviewStatus:
                     details_url=details_url,
                 )
             else:
+                self._close_orphans()  # an attempt that stopped without finishing leaves its check "in progress" for ever
                 self._check_id = self.gh.create_check_run(
                     self.repo,
                     self.head_sha,
@@ -163,6 +163,24 @@ class ReviewStatus:
     def _stamp(self) -> str:
         """The line that ends every update: when the poller last wrote this status, so a status that has stopped changing is visibly stale."""
         return f"<sub>Updated {self.wall().astimezone(datetime.UTC):%Y-%m-%d %H:%M:%S} UTC</sub>"
+
+    def _close_orphans(self) -> None:
+        """Complete the earlier, never-finished check runs of this review on the same commit: a stopped pass (a kill, an expired token) cannot, and
+        the Checks tab would show a review "in progress" long after a newer attempt took over. Best effort, and only before the first create."""
+        try:
+            for old in self.gh.open_check_runs(self.repo, self.head_sha, CHECK_NAME):
+                self.gh.update_check_run(
+                    self.repo,
+                    old,
+                    status="completed",
+                    conclusion="neutral",
+                    output={
+                        "title": "Stopped before it finished",
+                        "summary": "This attempt stopped without finishing; a newer attempt of the review took over.",
+                    },
+                )
+        except Exception as e:
+            log.warning("could not close earlier check runs on %s@%s: %s", self.repo, self.head_sha[:8], e)
 
     @property
     def _head(self) -> str:

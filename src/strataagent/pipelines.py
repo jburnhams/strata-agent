@@ -74,8 +74,10 @@ def start_pipeline(
     *,
     llm_client: llm.LlmClient,
     artifact_root: Path | None = None,
+    on_created: Callable[[PipelineRun], None] | None = None,
 ) -> PipelineRun:
-    """Create a `PipelineRun` and advance it until it finishes, fails, or parks on a batched agent stage."""
+    """Create a `PipelineRun` and advance it until it finishes, fails, or parks on a batched agent stage. `on_created` is called
+    once the run exists and is committed, before any stage starts: a caller that must find the run again after a crash records it there."""
     now = datetime.datetime.now(datetime.UTC)
     pr = PipelineRun(
         pipeline_name=pipeline.name,
@@ -89,6 +91,8 @@ def start_pipeline(
     )
     s.add(pr)
     s.commit()
+    if on_created is not None:
+        on_created(pr)
     return advance_pipeline(s, pr.id, pipeline, llm_client=llm_client, artifact_root=artifact_root)
 
 
@@ -248,6 +252,63 @@ def retry_interrupted_stage(
 
     engine.fail_run(s, previous.id, "Pipeline attempt interrupted", commit=False)
     _retry_task(s, pr, state, previous, task)
+    s.commit()
+    return advance_pipeline(s, pr.id, pipeline, llm_client=llm_client, artifact_root=artifact_root)
+
+
+MAX_RESUMES = (
+    3  # how many times a failed pipeline is carried on from where it stopped before it is left to a full retry
+)
+
+
+def resumable_failure(s: Session, pr: PipelineRun, pipeline: Pipeline) -> bool:
+    """A pipeline that stopped on a failure, at a stage it can carry on from: a deterministic stage that raised (a post that GitHub refused),
+    or an agent stage whose run failed. Not one that is done, blocked or waiting, nor one already carried on `MAX_RESUMES` times."""
+    if pr.status != "failed" or pr.pipeline_name != pipeline.name or pr.current_stage >= len(pipeline.stages):
+        return False
+    state: dict[str, Any] = json.loads(pr.state_json)
+    if int(state.get("resumes", 0)) >= MAX_RESUMES:
+        return False
+    output: dict[str, Any] = json.loads(pr.output_json or "{}")
+    stage = pipeline.stages[pr.current_stage]
+    if isinstance(stage, DeterministicStage):
+        return output.get("stage") == stage.name and "run_id" not in output
+    previous = s.get(AgentRun, int(output["run_id"])) if output.get("run_id") else None
+    return previous is not None and previous.pipeline_run_id == pr.id and previous.status == "failed"
+
+
+def reopen_failed(
+    s: Session,
+    pipeline_run_id: int,
+    pipeline: Pipeline,
+    *,
+    llm_client: llm.LlmClient,
+    artifact_root: Path | None = None,
+) -> PipelineRun:
+    """Carry a pipeline that failed on from the stage it failed at, not from the start.
+
+    A deterministic stage (a review's post) is simply run again with the data the stages before it left. An agent stage (the review) is
+    continued: a new run takes over the failed one's conversation (`engine.continue_run`), as a hand-over that uses no retry of the
+    stage's policy. Locked like every other attempt change; refused (the pipeline is returned as it was) when it is not resumable or another
+    driver got there first."""
+    pr = s.get_one(PipelineRun, pipeline_run_id, populate_existing=True)
+    if not resumable_failure(s, pr, pipeline) or not _lock_checkpoint(s, pr):
+        s.rollback()
+        return s.get_one(PipelineRun, pipeline_run_id)
+    state: dict[str, Any] = json.loads(pr.state_json)
+    output: dict[str, Any] = json.loads(pr.output_json or "{}")
+    state["resumes"] = int(state.get("resumes", 0)) + 1
+    if output.get("run_id"):
+        previous = s.get_one(AgentRun, int(output["run_id"]), populate_existing=True)
+        _attempts(state, previous.id)
+        replacement = engine.continue_run(s, previous, commit=False)
+        state.setdefault("handovers", []).append(replacement.id)
+        _checkpoint_attempt(pr, state, replacement)
+    else:
+        pr.state_json = json.dumps(state, sort_keys=True)
+        pr.status = "running"
+        pr.output_json = None
+        pr.updated = datetime.datetime.now(datetime.UTC)
     s.commit()
     return advance_pipeline(s, pr.id, pipeline, llm_client=llm_client, artifact_root=artifact_root)
 

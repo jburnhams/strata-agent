@@ -71,6 +71,10 @@ With the GitHub App's **Checks: Read & write** permission the review also shows 
 
 A PR the poller sees and does not review gets the same comment, saying why ("Not reviewing `abc1234` (automated): it is a draft; it will be reviewed once it is marked ready for review", a bot author, a fork, too large, only dependency or documentation files, or a head from before polling began), so no PR it has looked at is silent. A head skipped as a draft is reviewed when the PR is marked ready, without a new push. Heads skipped before this existed (or in a dry run) get the comment on the next posting poll (`pr_reviews.noted_at` records it, 30 PRs a pass); only open PRs touched since `review_since` are covered.
 
+## When a review fails
+
+A review that fails on something outside it (strata-models or a provider down, an expired token, GitHub refusing the post, a pass killed) is marked `infra_failure` and taken again by the poller five minutes later, up to three times, **from where it failed**: a failed post is run again with the findings already made (no model call); a failed agent run is continued by a new run that takes over its conversation (one more turn, not the whole review). After three such carry-ons a full retry from the start takes over. Reviews that fail some other way are not taken again by the poller; run `strata-agent review run <repo> <number> --force` to take the head again. An attempt that stopped without finishing leaves its check "in progress"; the next attempt completes it ("Stopped before it finished").
+
 ## Findings and the completion gate
 
 A finding is `path`, `line`, optional `end_line`, `severity` (blocker, major, minor), `category`, `title`, `body`, `evidence`, `confidence`, optional `suggestion`. `Complete(done)` is refused (and the model told why) unless `findings` is present, at most 15, each well formed, in a changed file with hunks shown, on a line the diff shows, and not a duplicate. This is the design's completion check; this repository says completion gate (see the open conflict in `AGENTS.md`).
@@ -78,6 +82,10 @@ A finding is `path`, `line`, optional `end_line`, `severity` (blocker, major, mi
 ## Posting
 
 One review per head, event `COMMENT` (never approves or blocks), bound to the head SHA that was read. Held back: findings that repeat an existing comment (same file, within three lines, mostly the same words, whoever wrote it, including CodeRabbit), `low`-confidence findings that are not blockers, and anything over the comment limit (`review_max_comments`, default 15; `none` for no limit). A review with no postable finding posts nothing (`post_clean` in the runtime). If GitHub refuses a line comment (422) the same findings go in the review body. Every string passes the **outbound text check** (`outbound.py`): mentions broken unless allowed, closing keywords broken, CI directives removed, slash-command lines put in code, and a disclosure line first.
+
+## A review that was cut off carries on
+
+A review's row (`pr_reviews`) is linked to its pipeline run as soon as the run exists, not when it ends. If the process dies (a restart, a crash), the row stays `running` with the run it started. A poll that finds such a row two hours stale (`INTERRUPTED_AFTER`) does not review the head again from the start: it carries the pipeline run on (`pipelines.advance_pipeline`), and the agent run resumes from its ledger at the turn it had reached. If the agent run still holds a live lease (another process is waiting on the model for it) the row is left `running` and nothing is recorded. `--force`, a new head and a retry after an infrastructure failure still start a fresh review; the settings of a resumed review are those of its agent run, not the current ones. The benchmark entry point does the same in its own database (`review bench` after a kill resumes the task and clears the dead process's lease), which is how `review-data replay` survives a restart: each replay keeps its working folder under `<out-dir>/work/` until it ends.
 
 ## Follow-up reviews (new commits on an already-reviewed PR)
 

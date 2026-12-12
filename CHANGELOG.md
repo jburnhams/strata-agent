@@ -2,6 +2,12 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-12
+
+**A failed review is carried on from where it failed, not reviewed again** (corrects the 2026-12-11 entry below, which said infrastructure retries start fresh: a failed stage is now continued)
+Jonathan: a review that died (a followed call lost, a post refused) is retaken by the poller and continues its pipeline run: a failed post is run again with the findings already made, a failed agent run is continued by a new run carrying its conversation (`engine.continue_run`, up to 3 resumes). Check runs left in progress by the dead attempt are completed as "Stopped before it finished".
+- `src/strataagent/engine.py`, `pipelines.py` (`resumable_failure`, `reopen_failed`), `review/dispatcher.py`, `review/status.py`; `docs/review.md` ("When a review fails").
+
 ## 2026-12-11
 
 **Every status write says when it was made**
@@ -10,6 +16,11 @@ Jonathan: it is hard to tell when the last action was, and so whether a review h
 - `tests/unit/test_review_status.py`: the stamp on the comment and check across start, progress and finish; the other assertions read around it.
 - Jonathan: the check's "View more details" went to the app's GitHub repository, because a running review had no `details_url` (it was set only at the end). The first tool call now names the review agent's run, so from then on every progress update puts `details_url` (the run page at `review_details_url`) on the check and a "Follow the review" line in the comment (`ReviewStatus.details_base`, `tool_used(run_id=)`, `watch_tools` passes `ctx.run_id`); the first call bypasses the 20 s gap so the link is up at once. A PR that is not reviewed has no run page, so its check keeps GitHub's default link.
 
+
+**A review that was cut off carries on from its agent run instead of starting again; replays survive a restart**
+Jonathan: agent runs are resumable, so the review only has to remember enough to find and continue its run. `pr_reviews.pipeline_run_id` is now set when the pipeline run is created (`start_pipeline(on_created=)`), not when it ends. A poll that takes over an interrupted `running` row resumes its pipeline run (`advance_pipeline`) and the agent run continues from its ledger; a run whose lease another driver still holds is left alone. `--force`, a new head and infrastructure retries still start fresh. `run_bench_task` resumes a task cut off in its own database (clearing the dead process's lease), and `review-data replay` keeps each replay's scratch database and checkout under `<out-dir>/work/<arm>/` until the replay ends, so killing the batch loses at most the turn in flight.
+- `src/strataagent/review/dispatcher.py` (`resumable`, `release_leases`, `_run_review`), `pipelines.py`, `review/bench.py`, `reviewdata/replay.py`, `reviewdata/cli.py`.
+- `tests/unit/test_review_dispatcher.py` (killed mid-run, live lease, forced), `test_review_bench.py`, `test_review_replay.py`, `test_review_data_cli.py`; `docs/review.md`.
 
 **Review data: replays are kept in the database (`rd_replays`, `review-data replay-import`)**
 Jonathan: store every PR we run in the real database so the data is not lost. Replay results were only JSON files; each result, with its score, is now a row of `rd_replays` (arm configuration, head commit, findings, usage, status, the scorer's answer) written as results arrive, by `replay-score` and `router`, and by `replay-import` for what already exists on disk; `router` reads the table. Benchmark runs were already kept only when imported (`review bench-import`): all 104 judged run folders were imported into `bench_runs` / `bench_prs`.

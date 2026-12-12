@@ -318,3 +318,9 @@ def test_store_results_keeps_replays_and_scores_in_the_database_once(tmp_path: P
     assert got["normal"]["finished"] == "2026-12-11T10:05:00+00:00"
     assert got["extended"]["detail"] == "boom"
     assert [r["arm"]["name"] for r in replay.stored_results(db_session, "extended")] == ["extended"]
+
+
+def test_job_dir_names_one_replay_and_a_given_scratch_folder_is_kept(tmp_path: Path) -> None:
+    d = replay.job_dir(tmp_path, "normal", "ada/app", 7, 1)
+    assert d == tmp_path / "work" / "normal" / "ada_app__7__r1"
+    assert replay.job_dir(tmp_path, "extended", "ada/app", 7, 1) != d
