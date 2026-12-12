@@ -28,7 +28,8 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_report_findings  `true` gives the reviewers of a large pull request a `ReportFindings` tool (a few findings per call, each with a ref) so a finding is
                       kept as soon as it is made; `false` (default) ends with all findings in `Complete`. Off until measured (docs/review.md).
   review_compaction   `off` (default), or `<characters>:<turns>` such as `120000:4`: once the review's messages hold that many characters, tool results older
-                      than that many turns become stubs the model can `Read` back (engine.Compaction). Off until measured.
+                      than that many turns become stubs the model can `Read` back (engine.Compaction). Off until measured. `context:<tokens>` is a safety net
+                      for a model of that context size: compaction starts at 60 % of it (about 4 characters a token), 4 turns kept.
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text).
 
@@ -100,11 +101,23 @@ def _max_comments(value: str) -> str:
     return str(n)
 
 
+CONTEXT_FRACTION = 0.6  # of a model's context at which `review_compaction = context:<tokens>` starts compacting
+CONTEXT_KEEP_TURNS = 4
+
+
 def _compaction(value: str) -> str:
     """`off`, or `<characters>:<turns>` (for example `120000:4`): see `engine.Compaction`."""
     text = value.strip().lower()
     if text == "off":
         return text
+    if text.startswith("context:"):
+        try:
+            tokens = int(text.removeprefix("context:"))
+        except ValueError:
+            raise ValueError(f"review_compaction context:<tokens> needs a whole number, not {value!r}") from None
+        if tokens < 1000:
+            raise ValueError("review_compaction context:<tokens> needs at least 1000 tokens")
+        return f"{int(tokens * 4 * CONTEXT_FRACTION)}:{CONTEXT_KEEP_TURNS}"
     try:
         chars, turns = (int(x) for x in text.split(":"))
     except ValueError:

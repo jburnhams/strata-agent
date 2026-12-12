@@ -185,6 +185,10 @@ def test_compaction_setting_parses(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert settings._compaction("OFF") == "off"
     assert settings._compaction("120000:4") == "120000:4"
+    assert settings._compaction("context:200000") == "480000:4"  # 60 % of 200k tokens, four characters a token
+    for bad_context in ("context:x", "context:500"):
+        with pytest.raises(ValueError, match="review_compaction"):
+            settings._compaction(bad_context)
     for bad in ("12", "a:b", "10:1", "5000:0"):
         with pytest.raises(ValueError, match="review_compaction"):
             settings._compaction(bad)

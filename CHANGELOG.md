@@ -4,6 +4,9 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-12
 
+**`review_compaction = context:<tokens>`, `review-data resume-failed`, uncapped eval arms**
+Jonathan: compaction stays as a safety net for a model with a small context, or to save input cost on long runs. `context:200000` starts compacting at 60 % of that context (four characters a token), four turns kept; off by default. `review-data resume-failed` exports the failed reviews (an empty response) from the live database and carries each on in a scratch database under the `r-plain`, `r-light`, `r-mid`, `r-full` and `r-big` (output cap 65,536) arms, nothing posted; `u-*` arms run with no cap on findings or comments. Measured on the 12 large pull requests with 25 or more gold findings (free group): recall 0.21 to 0.23 in every arm, and compaction cost 1.6 to 2.5 times the plain review, so it is not on by default.
+
 **Compaction of a review's history (off by default, `review_compaction`), and replay arms to measure it**
 Jonathan: large reviews ran out of budget because every turn re-reads the whole growing history. `engine.Compaction(trigger_chars, keep_turns, min_chars)` on a `RunSpec`: once the messages hold `trigger_chars` characters, tool results older than the last `keep_turns` turns and longer than `min_chars` become stubs (the call, a short preview, and the `Read artifact://...` that restores them in full), so the model can expand any of them on demand. `review_compaction` is `off` or `<characters>:<turns>`; with it on the review tools gain `Read`. Replay arms `compact-light` (160k chars, 8 turns), `compact-mid` (80k, 4), `compact-full` (30k, 2) and `normal-report` run against `normal` with `review-data replay --large`.
 - `src/strataagent/engine.py` (`Compaction`, `compact_history`), `settings.py`, `review/pipeline.py`, `review/bench.py`, `reviewdata/replay.py`, `reviewdata/cli.py` (`--large`); `tests/unit/test_review_reported.py`.
