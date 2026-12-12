@@ -97,15 +97,12 @@ class LlmResponse(ApiModel):
     batch_id: str | None = None
 
 
-# The model groups strata-models resolves (a request for one of these is placed on a member of the group).
-GROUPS = frozenset({"small", "medium", "large", "free", "free-small", "free-medium", "free-large"})
-
-
 def preferring(model: str, served_by: str) -> str:
-    """`model` as a request that prefers the model which answered before: `free` and `free:muse-ember-1.1-api` for a group (the
-    service tries that model first while the group still has it), unchanged for a named model. A conversation stays on one model
-    where it can: the provider's prompt cache is kept, and a model is not handed another model's tool calls."""
-    return f"{model}:{served_by}" if served_by and model in GROUPS else model
+    """`model` as a request that prefers the model which answered before: `free:muse-ember-1.1-api` for a group (the service tries that
+    model first while the group still has it, and falls back to the rest of the group when it does not). `served_by` is only ever set by an
+    answer to a group request (`strata.group` in the answer), so a named model is sent as it is. A conversation stays on one model where it
+    can: the provider's prompt cache is kept, and a model is not handed another model's tool calls."""
+    return f"{model}:{served_by}" if served_by else model
 
 
 class LlmClient(Protocol):
@@ -169,9 +166,12 @@ def _list_cost(raw: object) -> float | None:
 
 
 def _served_by(raw: object) -> str:
-    """`strata.model` of a chat answer: the registry model that really served it (a group in the request is not an answer)."""
+    """`strata.model` of a chat answer to a request for a group (`strata.group` names it): the registry model that really served it. Empty
+    for a request that named a model, which there is nothing to prefer for."""
     meta: Any = cast(dict[str, Any], raw).get("strata") if isinstance(raw, dict) else None
-    value = cast(dict[str, Any], meta).get("model") if isinstance(meta, dict) else None
+    if not isinstance(meta, dict) or not cast(dict[str, Any], meta).get("group"):
+        return ""
+    value = cast(dict[str, Any], meta).get("model")
     return value if isinstance(value, str) else ""
 
 
