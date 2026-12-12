@@ -231,6 +231,17 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
                 checks=checks_desc,
             )
             active = interdiff if interdiff is not None else ws.diff
+            status = rt.statuses.get((repo, number, expected))
+            if status is not None:
+                status.followup_plan(
+                    rebased=rebased,
+                    files=len(active.files),
+                    added=sum(f.added for f in active.files),
+                    removed=sum(f.removed for f in active.files),
+                    threads_replied=sum(1 for c in to_reconcile if c.kind == "replied"),
+                    threads_changed=sum(1 for c in to_reconcile if c.kind == "code_changed"),
+                    prior_head_sha=prior.last_head_sha,
+                )
             return {
                 "workdir": str(workdir),
                 "pr_base_sha": pr.base_sha,

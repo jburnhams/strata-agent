@@ -637,6 +637,33 @@ def create_run(
     return run
 
 
+def continue_run(s: Session, previous: AgentRun, *, commit: bool = True) -> AgentRun:
+    """A new run that carries on `previous`, a run that failed on something outside it (strata-models or a provider down, a token that
+    expired): the same spec and stage, the conversation so far, and what the next turn needs (the final-turn mark, the unread list). Its counters
+    start at zero, so a total over the runs of a pipeline counts each call once; the budgets restart with them."""
+    spec = RunSpec.model_validate_json(previous.spec_json)
+    old: dict[str, Any] = json.loads(previous.state_json)
+    run = create_run(
+        s,
+        spec,
+        pipeline_run_id=previous.pipeline_run_id,
+        stage_name=previous.stage_name,
+        initial_messages=list(old.get("messages") or []),
+        effective_system_prompt=str(old.get("effective_system_prompt") or spec.system_prompt),
+        commit=False,
+    )
+    state: dict[str, Any] = json.loads(run.state_json)
+    for key in ("final_turn_steered", "unread"):
+        if key in old:
+            state[key] = old[key]
+    state["continued_from"] = previous.id
+    _emit(s, run, state, "run_continued", {"from_run": previous.id, "turns_before": previous.turns})
+    run.state_json = json.dumps(state)
+    if commit:
+        s.commit()
+    return run
+
+
 def spawn_subagent(
     s: Session,
     parent_run_id: int,

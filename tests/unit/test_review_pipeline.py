@@ -420,6 +420,7 @@ def test_the_details_link_is_the_review_agents_run_page_in_the_check_and_the_com
 
     script_pr(http_server, remote)
     http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 9})
+    http_server.route("GET", f"/repos/{REPO}/commits/{remote.head}/check-runs", {"check_runs": []})
     http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 31})
     http_server.route("PATCH", f"/repos/{REPO}/check-runs/31", {"id": 31})
     rt = runtime(http_server, remote, tmp_path, post_reviews=True)

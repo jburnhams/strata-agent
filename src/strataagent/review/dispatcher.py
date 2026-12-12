@@ -27,6 +27,7 @@ from strata_python.github import PullRequest
 
 from strataagent import llm, pipelines
 from strataagent.models import AgentRun, PipelineRun, PrReview
+from strataagent.review import followup
 from strataagent.review.pipeline import (
     HeadMoved,
     ReviewRuntime,
@@ -79,6 +80,7 @@ def skip_reason(
     review_bots: bool = False,
     allow_closed: bool = False,
     pinned: bool = False,
+    check_size: bool = True,
     large: bool = False,
 ) -> str | None:
     """Why a PR head is not reviewed, or None. Drafts are work in progress; bot authors (dependency bumps) are noise unless
@@ -91,9 +93,10 @@ def skip_reason(
         return "authored by a bot"
     if pr.is_fork:
         return "from a fork"
-    # The PR's totals are the current head's: a cheap early skip for a live review. A review pinned to an earlier head is sized on its own diff
-    # (`pipeline.context_stage`), which is also the check a live review passes through. A large PR (`large`: the runtime reviews those) is not skipped here.
-    return None if pinned or large else size_reason(pr.additions + pr.deletions, pr.changed_files)
+    # The PR's totals are the current head's: a cheap early skip for a live initial review. A review pinned to an earlier head or a
+    # follow-up review is sized on its own diff (`pipeline.context_stage`: the interdiff, or full diff if rebased). A large PR (`large`: the runtime
+    # reviews those) is not skipped here.
+    return None if (pinned or large or not check_size) else size_reason(pr.additions + pr.deletions, pr.changed_files)
 
 
 # What a "dependency-only" or "documentation-only" change touches: the manifests and lockfiles package managers rewrite, and prose.
@@ -235,6 +238,22 @@ def review_pr(
         replace_row = (
             existing.id
         )  # `review run`, a mention and the poll all take a head again once its draft is marked ready
+    if existing is not None and replace_row == existing.id and not force and resumable_failed(s, rt, existing):
+        # The attempt failed on something outside the review (strata-models down, an expired token, GitHub refusing the post) with its pipeline run
+        # at a stage it can carry on from: do that, not the whole review again. Claimed like the takeover below.
+        taken = s.scalars(
+            update(PrReview)
+            .where(PrReview.id == existing.id, PrReview.status == "failed", PrReview.updated == existing.updated)
+            .values(status="running", updated=_now(), detail="resumed from where it failed")
+            .returning(PrReview.id)
+        ).first()
+        s.commit()
+        if taken is None:
+            return find(s, repo, number, head)
+        s.refresh(existing)
+        return _run_review(
+            s, rt, existing, llm_client=llm_client, pinned=pinned, allow_closed=allow_closed, resume=True
+        )
     if existing is not None and replace_row == existing.id and not force and resumable(s, existing):
         # The attempt was cut off with its pipeline run unfinished (a restart, a crash): the agent run is kept in the ledger, so
         # carry on from where it stopped instead of reviewing the head again from the start. Claimed like a takeover is: if
@@ -279,11 +298,18 @@ def review_pr(
         existing.head_sha = f"{existing.head_sha[:30]}~{existing.id:09d}"[:40]
         s.commit()
 
+    prior = None if pinned else followup.find_prior_session(s, repo, number, head)
+    prior_sha = prior.last_head_sha if prior is not None else ""
+
     def skip(reason: str) -> PrReview | None:
         """Record the head as skipped and, when reviews are posted, say so on the PR: a PR the poller has seen is never silent."""
         row = _claim(s, pr, "skipped", reason, at_sha)
         said = row is not None and rt.post_reviews and not pinned and not allow_closed
-        if row is not None and said and ReviewStatus(rt.gh, repo, number, head, rt.model).not_reviewing(reason):
+        if (
+            row is not None
+            and said
+            and ReviewStatus(rt.gh, repo, number, head, rt.model, prior_head_sha=prior_sha).not_reviewing(reason)
+        ):
             row.noted_at = _now()
             s.commit()
         return row or find(s, repo, number, head)
@@ -291,7 +317,14 @@ def review_pr(
     if since is not None and not pinned and _before(rt.gh.commit_date(repo, head), since):
         # Checked on the head fetched here, not the one the poll listed: a force-push in between must not slip an old head through.
         return skip(f"head committed before the review start ({since.isoformat()})")
-    why = skip_reason(pr, review_bots=review_bots, allow_closed=allow_closed, pinned=pinned, large=rt.large_prs)
+    why = skip_reason(
+        pr,
+        review_bots=review_bots,
+        allow_closed=allow_closed,
+        pinned=pinned,
+        check_size=prior is None,
+        large=rt.large_prs,
+    )
     if why is not None:
         return skip(why)
     if not pinned and not allow_closed:
@@ -310,6 +343,15 @@ def resumable(s: Session, row: PrReview) -> bool:
         return False
     run = s.get(PipelineRun, row.pipeline_run_id)
     return run is not None and run.status in ("running", "waiting")
+
+
+def resumable_failed(s: Session, rt: ReviewRuntime, row: PrReview) -> bool:
+    """A failed attempt whose pipeline run stopped at a stage that can be carried on (`pipelines.resumable_failure`): a post that GitHub refused,
+    or an agent run that failed on the model service. A review that failed some other way is reviewed again from the start, as before."""
+    if row.status != "failed" or row.pipeline_run_id is None:
+        return False
+    prun = s.get(PipelineRun, row.pipeline_run_id)
+    return prun is not None and pipelines.resumable_failure(s, prun, build_pipeline(rt))
 
 
 def release_leases(s: Session, row: PrReview) -> None:
@@ -342,13 +384,28 @@ def _run_review(
     if (
         rt.post_reviews and not pinned and not allow_closed
     ):  # the PR shows a 👀 and a status comment while this head is reviewed
-        status = ReviewStatus(rt.gh, repo, number, head, rt.model)
+        prior = followup.find_prior_session(s, repo, number, head)
+        status = ReviewStatus(
+            rt.gh,
+            repo,
+            number,
+            head,
+            rt.model,
+            prior_head_sha=prior.last_head_sha if prior is not None else "",
+            details_base=rt.details_url,
+        )
         rt.statuses[(repo, number, head)] = status
         status.start()
     held = False
     try:
         if resume and row.pipeline_run_id is not None:
-            run = pipelines.advance_pipeline(s, row.pipeline_run_id, build_pipeline(rt), llm_client=llm_client)
+            prun = s.get(PipelineRun, row.pipeline_run_id)
+            if (
+                prun is not None and prun.status == "failed"
+            ):  # a failure the pipeline carries on from at the stage it failed at
+                run = pipelines.reopen_failed(s, row.pipeline_run_id, build_pipeline(rt), llm_client=llm_client)
+            else:
+                run = pipelines.advance_pipeline(s, row.pipeline_run_id, build_pipeline(rt), llm_client=llm_client)
             held = run.status in ("running", "waiting")  # another driver still has its agent run: leave the row to it
         else:
             run = pipelines.start_pipeline(
@@ -589,7 +646,11 @@ def _backfill_notes(
         if row is None or row.status != "skipped" or row.noted_at is not None or _ready_after_draft(row, pr):
             continue
         said += 1
-        if ReviewStatus(rt.gh, repo, pr.number, pr.head_sha, rt.model).not_reviewing(row.detail):
+        prior = followup.find_prior_session(s, repo, pr.number, pr.head_sha)
+        prior_sha = prior.last_head_sha if prior is not None else ""
+        if ReviewStatus(rt.gh, repo, pr.number, pr.head_sha, rt.model, prior_head_sha=prior_sha).not_reviewing(
+            row.detail
+        ):
             row.noted_at = _now()
             s.commit()
 

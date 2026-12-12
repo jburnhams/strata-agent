@@ -202,6 +202,15 @@ class ReviewGitHub(GitHub):
         ).raise_for_status()
         return int(cast(dict[str, Any], reply.json())["id"])
 
+    def open_check_runs(self, repo: str, head_sha: str, name: str) -> list[int]:
+        """The ids of this app's check runs named `name` on the commit that were never completed (`GET /repos/{repo}/commits/{sha}/check-runs`)."""
+        data = cast(
+            dict[str, Any],
+            self._get_json(f"/repos/{repo}/commits/{head_sha}/check-runs", {"check_name": name, "per_page": 100}),
+        )
+        runs = cast(list[dict[str, Any]], data.get("check_runs") or [])
+        return [int(r["id"]) for r in runs if r.get("status") != "completed"]
+
     def update_check_run(
         self,
         repo: str,

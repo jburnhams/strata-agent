@@ -2,6 +2,7 @@
 with the outcome. Everything here is best effort: whatever goes wrong is logged and never fails the review. The calls are made on the
 review's own thread (a progress edit is one request after the first write, at most every 20 s)."""
 
+import datetime
 import logging
 import time
 from collections.abc import Callable
@@ -77,23 +78,39 @@ class ReviewStatus:
     number: int
     head_sha: str
     model: str
+    prior_head_sha: str = ""
     clock: Callable[[], float] = time.monotonic
+    wall: Callable[[], datetime.datetime] = lambda: datetime.datetime.now(
+        datetime.UTC
+    )  # the time printed on each update
     calls: int = 0
+    details_base: str = ""  # this app's address as a reader reaches it (settings.review_details_url): '' for no links
     _last_edit: float = field(default=0.0, init=False)
 
     _comment_id: int = field(default=0, init=False)
     _check_id: int = field(default=0, init=False)
     _check_dead: bool = field(default=False, init=False)
+    _run_id: int = field(default=0, init=False)
     _started: float | None = field(default=None, init=False)
+    _followup_mode: str = field(default="", init=False)
+
+    @property
+    def _upsert_marker(self) -> str:
+        """Follow-up reviews get a new comment per head SHA so they appear at the bottom of the PR timeline
+        without overwriting the earlier review's status comment, while retries/progress still edit in place."""
+        if self._is_followup:
+            return f"<!-- strata-agent-review-head:{self.head_sha} -->"  # the whole SHA: two heads sharing a short prefix must not share a comment
+        return MARKER
 
     def _write(self, text: str) -> bool:
         """Write the comment; True when it was written (False: logged, and the review goes on)."""
-        body = f"{MARKER}\n{text}"
+        prefix = f"{MARKER}\n{self._upsert_marker}" if self._is_followup else MARKER
+        body = f"{prefix}\n{text}\n\n{self._stamp()}"
         try:
             if self._comment_id:  # after the first write an edit is one request
                 self.gh.edit_comment(self.repo, self._comment_id, body)
             else:
-                self._comment_id = self.gh.upsert_comment(self.repo, self.number, MARKER, body)
+                self._comment_id = self.gh.upsert_comment(self.repo, self.number, self._upsert_marker, body)
         except Exception as e:  # the comment is a courtesy: nothing it hits may fail the review
             log.warning("could not write the review status on %s#%s: %s", self.repo, self.number, e)
             return False
@@ -114,15 +131,14 @@ class ReviewStatus:
         switched off for the rest of the process after a 403: the app has no Checks permission (yet), and every call would fail the same."""
         if self.gh.checks_off or (self._check_dead and status == "in_progress"):
             return
-        output: dict[str, Any] = {"title": title[:255], "summary": summary[:65000]}
+        output: dict[str, Any] = {"title": title[:255]}
         if text:
             output["text"] = text[:65000]
         if annotations:
             output["annotations"] = annotations[:MAX_ANNOTATIONS]
             if len(annotations) > MAX_ANNOTATIONS:
-                output["summary"] += (
-                    f"\n\n{len(annotations) - MAX_ANNOTATIONS} more comments are in the review (a check shows 50 annotations)."
-                )
+                summary += f"\n\n{len(annotations) - MAX_ANNOTATIONS} more comments are in the review (a check shows 50 annotations)."
+        output["summary"] = f"{summary[:64800]}\n\n{self._stamp()}"  # the stamp is last, whatever was added above
         try:
             if self._check_id:
                 self.gh.update_check_run(
@@ -134,6 +150,7 @@ class ReviewStatus:
                     details_url=details_url,
                 )
             else:
+                self._close_orphans()  # an attempt that stopped without finishing leaves its check "in progress" for ever
                 self._check_id = self.gh.create_check_run(
                     self.repo,
                     self.head_sha,
@@ -154,9 +171,39 @@ class ReviewStatus:
                 if not self._check_id and status == "in_progress":
                     self._check_dead = True  # a failed create may still have made the run: no more creates until the one that completes it
 
+    def _stamp(self) -> str:
+        """The line that ends every update: when the poller last wrote this status, so a status that has stopped changing is visibly stale."""
+        return f"<sub>Updated {self.wall().astimezone(datetime.UTC):%Y-%m-%d %H:%M:%S} UTC</sub>"
+
+    def _close_orphans(self) -> None:
+        """Complete the earlier, never-finished check runs of this review on the same commit: a stopped pass (a kill, an expired token) cannot, and
+        the Checks tab would show a review "in progress" long after a newer attempt took over. Best effort, and only before the first create."""
+        try:
+            for old in self.gh.open_check_runs(self.repo, self.head_sha, CHECK_NAME):
+                self.gh.update_check_run(
+                    self.repo,
+                    old,
+                    status="completed",
+                    conclusion="neutral",
+                    output={
+                        "title": "Stopped before it finished",
+                        "summary": "This attempt stopped without finishing; a newer attempt of the review took over.",
+                    },
+                )
+        except Exception as e:
+            log.warning("could not close earlier check runs on %s@%s: %s", self.repo, self.head_sha[:8], e)
+
     @property
     def _head(self) -> str:
         return f"`{self.head_sha[:8]}`"
+
+    @property
+    def _prior(self) -> str:
+        return f"`{self.prior_head_sha[:8]}`"
+
+    @property
+    def _is_followup(self) -> bool:
+        return bool(self.prior_head_sha)
 
     def start(self) -> None:
         try:
@@ -164,22 +211,99 @@ class ReviewStatus:
         except Exception as e:
             log.warning("could not react to %s#%s: %s", self.repo, self.number, e)
         self._last_edit = self._started = self.clock()
-        self._write(f"👀 Reviewing {self._head} (automated, {self.model}). Reading the diff.")
-        self._check(
-            "in_progress",
-            f"Reviewing {self.head_sha[:8]}",
-            f"Automated review by strata-agent ({self.model}) is reading the diff.",
-        )
+        if self._is_followup:
+            self._write(
+                f"👀 Follow-up review of {self._head} (since {self._prior}, automated, {self.model}). "
+                "Checking changes and open threads."
+            )
+            self._check(
+                "in_progress",
+                f"Follow-up review of {self.head_sha[:8]}",
+                f"Automated follow-up review by strata-agent ({self.model}) is checking the changes since {self._prior} and the open threads.",
+            )
+        else:
+            self._write(f"👀 Reviewing {self._head} (automated, {self.model}). Reading the diff.")
+            self._check(
+                "in_progress",
+                f"Reviewing {self.head_sha[:8]}",
+                f"Automated review by strata-agent ({self.model}) is reading the diff.",
+            )
 
-    def tool_used(self, name: str, args: dict[str, Any]) -> None:
+    def followup_plan(
+        self,
+        *,
+        rebased: bool,
+        files: int,
+        added: int,
+        removed: int,
+        threads_replied: int = 0,
+        threads_changed: int = 0,
+        prior_head_sha: str = "",
+    ) -> None:
+        """Record and publish how a follow-up review is running (incremental diff vs rebase fallback, plus thread count)."""
+        if prior_head_sha and not self.prior_head_sha:
+            self.prior_head_sha = prior_head_sha
+        if rebased:
+            self._followup_mode = f"full diff after rebase from {self._prior}"
+            scope = f"full diff after rebase/force-push since {self._prior} ({files} file{'s' if files != 1 else ''})"
+        elif files > 0:
+            self._followup_mode = f"incremental from {self._prior}"
+            scope = (
+                f"incremental diff `{self.prior_head_sha[:8]}..{self.head_sha[:8]}` "
+                f"({files} file{'s' if files != 1 else ''}, +{added}/-{removed})"
+            )
+        else:
+            self._followup_mode = f"thread replies since {self._prior}"
+            scope = f"no code changes since {self._prior}"
+        total_threads = threads_replied + threads_changed
+        if total_threads and rebased:
+            # After a force-push every open thread reads as "code changed" (the diff cannot say which lines moved): the count is, but not the split.
+            threads_part = f"reconciling {total_threads} open thread{'s' if total_threads != 1 else ''} against the rewritten history"
+        elif total_threads:
+            reasons: list[str] = []
+            if threads_replied:
+                reasons.append(f"{threads_replied} replied")
+            if threads_changed:
+                reasons.append(f"{threads_changed} code changed")
+            threads_part = (
+                f"reconciling {total_threads} open thread{'s' if total_threads != 1 else ''} ({', '.join(reasons)})"
+            )
+        else:
+            threads_part = "no open threads to reconcile"
+        self._last_edit = self.clock()
+        self._write(f"👀 Follow-up review of {self._head} (automated, {self.model}): {scope}; {threads_part}.")
+        self._check("in_progress", f"Follow-up review of {self.head_sha[:8]}", f"{scope}; {threads_part}.")
+
+    def _live_url(self) -> str:
+        """The review agent's run page, once the agent run exists (its first tool call tells us which run it is): a reader can follow the
+        review there while it runs, and read the transcript afterwards."""
+        return f"{self.details_base}/runs/{self._run_id}" if self.details_base and self._run_id else ""
+
+    def tool_used(self, name: str, args: dict[str, Any], run_id: int = 0) -> None:
         self.calls += 1
-        if self.clock() - self._last_edit < MIN_GAP_S:
-            return
+        first_link = bool(run_id) and not self._run_id and bool(self.details_base)
+        if run_id:
+            self._run_id = run_id
+        if not first_link and self.clock() - self._last_edit < MIN_GAP_S:
+            return  # the first time the run is known the link goes up at once, whatever the gap
         self._last_edit = self.clock()
         target = str(args.get("path") or args.get("pattern") or "")[:80]
         latest = f" Latest: {name} {target}".rstrip()
-        self._write(f"👀 Reviewing {self._head} (automated, {self.model}). {self.calls} tool calls so far.{latest}")
-        self._check("in_progress", f"Reviewing {self.head_sha[:8]}", f"{self.calls} tool calls so far.{latest}")
+        url = self._live_url()
+        link = f"\n\n[Follow the review: transcript, tokens and events]({url})" if url else ""
+        if self._is_followup:
+            mode = self._followup_mode or f"since {self._prior}"
+            self._write(
+                f"👀 Follow-up review of {self._head} ({mode}, automated, {self.model}). "
+                f"{self.calls} tool calls so far.{latest}{link}"
+            )
+            title = f"Follow-up review of {self.head_sha[:8]}"
+        else:
+            self._write(
+                f"👀 Reviewing {self._head} (automated, {self.model}). {self.calls} tool calls so far.{latest}{link}"
+            )
+            title = f"Reviewing {self.head_sha[:8]}"
+        self._check("in_progress", title, f"{self.calls} tool calls so far.{latest}", details_url=url)
 
     def not_reviewing(self, reason: str) -> bool:
         """The PR was seen and will not be reviewed (yet): say so in the status comment, so a PR the poller has looked at is never silent."""
@@ -194,8 +318,17 @@ class ReviewStatus:
             why = "its latest commit is from before automatic review started; a new push will be reviewed"
         elif reason.startswith("the PR is "):
             why = reason.replace("the PR is", "it is", 1)
-        written = self._write(f"Not reviewing {self._head} (automated): {why}.")
-        self._check("completed", "Not reviewing", f"Not reviewing {self.head_sha[:8]}: {why}.", conclusion="skipped")
+        if self._is_followup:
+            text = f"Not running follow-up review of {self._head} (since {self._prior}, automated): {why}."
+        else:
+            text = f"Not reviewing {self._head} (automated): {why}."
+        written = self._write(text)
+        summary = (
+            f"Not running a follow-up review of {self.head_sha[:8]}: {why}."
+            if self._is_followup
+            else f"Not reviewing {self.head_sha[:8]}: {why}."
+        )
+        self._check("completed", "Not reviewing", summary, conclusion="skipped")
         self._clear_eyes()  # a crashed earlier attempt at this PR may have left its 👀
         return written
 
@@ -227,23 +360,46 @@ class ReviewStatus:
         if threads_replied:
             thread_parts.append(f"{threads_replied} thread repl{'ies' if threads_replied != 1 else 'y'}")
         thread_tail = f" ({', '.join(thread_parts)})" if thread_parts else ""
-        if status == "done" and posted:
-            text = f"Reviewed {head} (automated, {self.model}): {posted} comment{'s' if posted != 1 else ''} posted in the review above{thread_tail}."
-        elif status == "done" and thread_parts:
-            text = f"Reviewed {head} (automated, {self.model}): {', '.join(thread_parts)}; no new comments."
-        elif status == "done":
-            text = f"Reviewed {head} (automated, {self.model}): nothing to post" + (
-                f" ({findings} finding(s) held back)." if findings else "."
-            )
-        elif status in ("skipped", "stale"):
-            text = f"Not reviewed {head}: {detail or status}."
+        if self._is_followup:
+            mode = self._followup_mode or f"since {self._prior}"
+            if status == "done" and posted:
+                text = (
+                    f"Follow-up review of {head} ({mode}, automated, {self.model}): "
+                    f"{posted} comment{'s' if posted != 1 else ''} posted in the review above{thread_tail}."
+                )
+            elif status == "done" and thread_parts:
+                text = f"Follow-up review of {head} ({mode}, automated, {self.model}): {', '.join(thread_parts)}; no new comments."
+            elif status == "done":
+                text = f"Follow-up review of {head} ({mode}, automated, {self.model}): nothing to post" + (
+                    f" ({findings} finding(s) held back)." if findings else "."
+                )
+            elif status in ("skipped", "stale"):
+                text = f"No follow-up review of {head} (since {self._prior}, automated): {detail or status}."
+            else:
+                text = (
+                    f"The follow-up review of {head} (since {self._prior}) did not finish ({detail[:200] or status})."
+                )
+                if "infra_failure" in detail:
+                    text += " It will be tried again."
         else:
-            text = f"The review of {head} did not finish ({detail[:200] or status})."
-            if "infra_failure" in detail:
-                text += " It will be tried again."
+            if status == "done" and posted:
+                text = f"Reviewed {head} (automated, {self.model}): {posted} comment{'s' if posted != 1 else ''} posted in the review above{thread_tail}."
+            elif status == "done" and thread_parts:
+                text = f"Reviewed {head} (automated, {self.model}): {', '.join(thread_parts)}; no new comments."
+            elif status == "done":
+                text = f"Reviewed {head} (automated, {self.model}): nothing to post" + (
+                    f" ({findings} finding(s) held back)." if findings else "."
+                )
+            elif status in ("skipped", "stale"):
+                text = f"Not reviewed {head}: {detail or status}."
+            else:
+                text = f"The review of {head} did not finish ({detail[:200] or status})."
+                if "infra_failure" in detail:
+                    text += " It will be tried again."
         if usage is not None and usage.turns:
             took = None if self._started is None else self.clock() - self._started  # no duration when start() never ran
             text += f"\n\n{usage.line(took)}"
+        details_url = details_url or self._live_url()  # the run the first tool call named, when the caller has none
         if details_url:
             first = f" (the first of {detail_passes} passes)" if detail_passes > 1 else ""
             text += f"\n\n[Run details{first}: transcript, tokens and events]({details_url})"
@@ -298,7 +454,7 @@ def watch_tools(tools: list[ToolSpec], status: ReviewStatus) -> list[ToolSpec]:
 
         def handler(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
             result = inner(ctx, args)
-            status.tool_used(spec.name, args)
+            status.tool_used(spec.name, args, int(getattr(ctx, "run_id", 0) or 0))
             return result
 
         return ToolSpec(

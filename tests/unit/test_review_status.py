@@ -66,7 +66,7 @@ def test_watched_tools_report_after_they_run() -> None:
     seen: list[tuple[str, Any]] = []
 
     class Spy:
-        def tool_used(self, name: str, args: dict[str, Any]) -> None:
+        def tool_used(self, name: str, args: dict[str, Any], run_id: int = 0) -> None:
             seen.append((name, args))
 
     spec = ToolSpec(name="ReadFile", description="d", parameters={}, handler=lambda _c, _a: ToolResult(text="ok"))
@@ -160,16 +160,15 @@ def test_finish_adds_the_usage_line_with_the_time_since_start_only_when_the_mode
     clock[0] += 75
     st.finish("done", "posted", 1, 1, Usage(tokens_in=10, turns=3))
     last = json.loads([r for r in http_server.requests if r.method in ("POST", "PATCH")][-1].body)["body"]
-    assert last.endswith("3 turns — 1 min 15 s")  # the duration is from start(), not from the clock's own zero
+    assert "3 turns — 1 min 15 s" in last  # the duration is from start(), not from the clock's own zero
     st.finish("done", "posted", 1, 1, Usage())  # the model never ran: no line
     assert (
         "Tokens" not in json.loads([r for r in http_server.requests if r.method in ("POST", "PATCH")][-1].body)["body"]
     )
     fresh = make(http_server, clock)  # finish() without start(): a line, but no invented duration
     fresh.finish("done", "posted", 1, 1, Usage(turns=1))
-    assert json.loads([r for r in http_server.requests if r.method in ("POST", "PATCH")][-1].body)["body"].endswith(
-        "1 turn"
-    )
+    last = json.loads([r for r in http_server.requests if r.method in ("POST", "PATCH")][-1].body)["body"]
+    assert last.split("\n\n<sub>Updated")[0].endswith("1 turn")  # no duration: start() never ran
 
 
 def test_the_cost_shows_what_was_charged_and_what_it_is_at_the_list_price_when_they_differ() -> None:
@@ -188,7 +187,9 @@ def test_costs_that_differ_by_less_than_a_cent_are_not_shown_as_equal() -> None:
 
 
 def _checks(server: ScriptedServer) -> list[tuple[str, str, dict[str, Any]]]:
-    return [(r.method, r.path, json.loads(r.body)) for r in server.requests if "/check-runs" in r.path]
+    return [
+        (r.method, r.path, json.loads(r.body)) for r in server.requests if "/check-runs" in r.path and r.method != "GET"
+    ]
 
 
 def _script_comment_calls(server: ScriptedServer) -> None:
@@ -198,6 +199,9 @@ def _script_comment_calls(server: ScriptedServer) -> None:
     server.route("PATCH", f"/repos/{REPO}/issues/comments/1", {"id": 1})
     server.route("POST", f"/repos/{REPO}/issues/7/reactions", {"id": 1})
     server.route("GET", f"/repos/{REPO}/issues/7/reactions", [])
+    server.route(
+        "GET", f"/repos/{REPO}/commits/{'a' * 40}/check-runs", {"check_runs": []}
+    )  # no stopped attempt to close
 
 
 def test_a_review_shows_on_the_checks_tab_from_start_to_outcome(http_server: ScriptedServer) -> None:
@@ -266,10 +270,8 @@ def test_a_pr_that_is_not_reviewed_gets_a_skipped_check_run(http_server: Scripte
     st.gh.checks_off = False
     assert st.not_reviewing("authored by a bot")
     [(_, _, body)] = _checks(http_server)
-    assert (body["conclusion"], body["output"]["summary"]) == (
-        "skipped",
-        "Not reviewing aaaaaaaa: it is authored by a bot.",
-    )
+    assert body["conclusion"] == "skipped"
+    assert body["output"]["summary"].startswith("Not reviewing aaaaaaaa: it is authored by a bot.")
 
 
 def test_a_refused_check_run_is_tried_once_then_left_alone_without_failing_anything(
@@ -336,6 +338,7 @@ def test_more_than_fifty_annotations_say_so(http_server: ScriptedServer) -> None
     [(_, _, body)] = _checks(http_server)
     assert len(body["output"]["annotations"]) == 50
     assert "10 more comments are in the review" in body["output"]["summary"]
+    assert body["output"]["summary"].rstrip().endswith("UTC</sub>")  # the stamp stays last when annotations are trimmed
 
 
 def test_a_finished_check_and_comment_link_to_the_run_page(http_server: ScriptedServer) -> None:
@@ -378,3 +381,302 @@ def test_a_started_check_is_completed_with_the_link_and_a_multi_pass_review_says
         [r for r in http_server.requests if r.method in ("POST", "PATCH") and "/issues/" in r.path][-1].body
     )["body"]
     assert "(the first of 3 passes)" in comment
+
+
+def test_every_status_write_ends_with_the_time_it_was_made(http_server: ScriptedServer) -> None:
+    import datetime
+
+    _script_comment_calls(http_server)
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 4})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/4", {"id": 4})
+    now = [datetime.datetime(2026, 12, 11, 23, 50, 0, tzinfo=datetime.UTC)]
+    clock = [0.0]
+    st = make(http_server, clock)
+    st.gh.checks_off = False
+    st.wall = lambda: now[0]
+    st.start()
+    clock[0] += 25
+    now[0] += datetime.timedelta(seconds=25, hours=1)  # a different zone offset is printed as UTC
+    st.tool_used("Grep", {"pattern": "x"})
+    now[0] += datetime.timedelta(minutes=3)
+    st.finish("done", "posted", 1, 1)
+    comments = [
+        json.loads(r.body)["body"]
+        for r in http_server.requests
+        if r.method in ("POST", "PATCH") and "/issues/" in r.path and not r.path.endswith("/reactions")
+    ]
+    assert [c.rsplit("\n", 1)[1] for c in comments] == [
+        "<sub>Updated 2026-12-11 23:50:00 UTC</sub>",
+        "<sub>Updated 2026-12-12 00:50:25 UTC</sub>",
+        "<sub>Updated 2026-12-12 00:53:25 UTC</sub>",
+    ]
+    summaries = [b["output"]["summary"] for _, _, b in _checks(http_server)]
+    assert [x.rsplit("\n", 1)[1] for x in summaries] == [
+        c.rsplit("\n", 1)[1] for c in comments
+    ]  # the check says the same time
+
+
+def test_the_live_link_goes_up_with_the_first_tool_call_and_is_on_every_progress_update(
+    http_server: ScriptedServer,
+) -> None:
+    _script_comment_calls(http_server)
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 8})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/8", {"id": 8})
+    clock = [0.0]
+    st = ReviewStatus(
+        LocalGitHub(http_server.url, ""),
+        REPO,
+        7,
+        "a" * 40,
+        "m",
+        clock=lambda: clock[0],
+        details_base="https://host.example/strata-agent",
+    )
+    st.gh.checks_off = False
+    st.start()
+    clock[0] += 1  # well inside the 20 s gap: the first tool call still updates, because it names the run
+    st.tool_used("ReadFile", {"path": "x"}, run_id=41)
+    clock[0] += 1
+    st.tool_used("Grep", {"pattern": "y"}, run_id=41)  # inside the gap and nothing new: no write
+    clock[0] += 30
+    st.tool_used("Grep", {"pattern": "z"}, run_id=41)
+    runs = _checks(http_server)
+    assert [(m, b.get("details_url")) for m, _, b in runs] == [
+        ("POST", None),  # started: the run does not exist yet
+        ("PATCH", "https://host.example/strata-agent/runs/41"),
+        ("PATCH", "https://host.example/strata-agent/runs/41"),
+    ]
+    comments = [
+        json.loads(r.body)["body"]
+        for r in http_server.requests
+        if r.method in ("POST", "PATCH") and "/issues/" in r.path and not r.path.endswith("/reactions")
+    ]
+    assert "(https://host.example/strata-agent/runs/41)" in comments[1]
+    assert "Follow the review" not in comments[0]
+    st.finish("done", "posted", 1, 1)  # no link given by the caller: the live one is kept
+    assert _checks(http_server)[-1][2]["details_url"] == "https://host.example/strata-agent/runs/41"
+
+
+def test_without_a_base_address_there_is_no_link(http_server: ScriptedServer) -> None:
+    _script_comment_calls(http_server)
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 8})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/8", {"id": 8})
+    st = make(http_server, [0.0])
+    st.gh.checks_off = False
+    st.start()
+    st.tool_used("ReadFile", {"path": "x"}, run_id=41)
+    assert all("details_url" not in b for _, _, b in _checks(http_server))
+
+
+def test_an_earlier_attempt_left_in_progress_is_completed_when_a_new_check_run_is_made(
+    http_server: ScriptedServer,
+) -> None:
+    http_server.route(
+        "GET",
+        f"/repos/{REPO}/commits/{'a' * 40}/check-runs",
+        {
+            "check_runs": [
+                {"id": 31, "status": "in_progress"},
+                {"id": 32, "status": "completed"},
+                {"id": 33, "status": "queued"},
+            ]
+        },
+    )
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/31", {"id": 31})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/33", {"id": 33})
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 40})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/40", {"id": 40})
+    _script_comment_calls(http_server)  # after the routes above: the first route for a path wins
+    st = make(http_server, [0.0])
+    st.gh.checks_off = False
+    st.start()
+    st.finish("done", "clean", 0, 0)
+    runs = _checks(http_server)
+    closed = [
+        (p.rsplit("/", 1)[-1], b["conclusion"])
+        for m, p, b in runs
+        if m == "PATCH" and "conclusion" in b and not p.endswith("/40")
+    ]
+    assert closed == [("31", "neutral"), ("33", "neutral")]  # the stopped ones, not the completed one
+    assert [m for m, p, _ in runs if p.endswith("/check-runs")] == ["POST"]  # then one new run
+    assert (
+        len([r for r in http_server.requests if r.method == "GET" and "check-runs" in r.path]) == 1
+    )  # looked only before the first create
+
+
+def test_followup_status_comment_reports_mode_progress_and_outcomes(http_server: ScriptedServer) -> None:
+    http_server.route("GET", "/user", {"login": "bot"})
+    http_server.route("GET", f"/repos/{REPO}/issues/7/comments", [])
+    http_server.route("POST", f"/repos/{REPO}/issues/7/comments", {"id": 1})
+    http_server.route("PATCH", f"/repos/{REPO}/issues/comments/1", {"id": 1})
+    http_server.route("POST", f"/repos/{REPO}/issues/7/reactions", {"id": 1})
+    http_server.route("GET", f"/repos/{REPO}/issues/7/reactions", [])
+    clock = [100.0]
+    st = ReviewStatus(
+        LocalGitHub(http_server.url, ""),
+        REPO,
+        7,
+        "b" * 40,
+        "m",
+        prior_head_sha="a" * 40,
+        clock=lambda: clock[0],
+    )
+
+    def last_body() -> str:
+        return json.loads([r for r in http_server.requests if r.method in ("POST", "PATCH")][-1].body)["body"]
+
+    st.start()
+    assert "Follow-up review of `bbbbbbbb` (since `aaaaaaaa`, automated, m)" in last_body()
+
+    st.followup_plan(rebased=False, files=2, added=15, removed=4, threads_replied=1, threads_changed=1)
+    plan_body = last_body()
+    assert "incremental diff `aaaaaaaa..bbbbbbbb` (2 files, +15/-4)" in plan_body
+    assert "reconciling 2 open threads (1 replied, 1 code changed)" in plan_body
+
+    clock[0] += 25
+    st.tool_used("ReadFile", {"path": "src/app.py"})
+    assert (
+        "Follow-up review of `bbbbbbbb` (incremental from `aaaaaaaa`, automated, m). 1 tool calls so far."
+        in last_body()
+    )
+
+    st.finish("done", "posted", 1, 1, threads_resolved=1)
+    assert (
+        "Follow-up review of `bbbbbbbb` (incremental from `aaaaaaaa`, automated, m): 1 comment posted in the review above (1 thread resolved)."
+        in last_body()
+    )
+
+    st.finish("done", "posted", 0, 0, threads_resolved=2)
+    assert "2 threads resolved; no new comments." in last_body()
+
+    st.finish("done", "clean", 0, 0)
+    assert "nothing to post." in last_body()
+
+    st.finish("skipped", "no code changes or new replies since last review", 0, 0)
+    assert (
+        "No follow-up review of `bbbbbbbb` (since `aaaaaaaa`, automated): no code changes or new replies since last review."
+        in last_body()
+    )
+
+    st.finish("failed", "infra_failure: timeout", 0, 0)
+    assert "The follow-up review of `bbbbbbbb` (since `aaaaaaaa`) did not finish" in last_body()
+    assert "It will be tried again." in last_body()
+
+    st.not_reviewing("a draft")
+    assert "Not running follow-up review of `bbbbbbbb` (since `aaaaaaaa`, automated): it is a draft" in last_body()
+
+
+def test_followup_plan_wording_for_rebase_and_thread_replies_only(http_server: ScriptedServer) -> None:
+    http_server.route("GET", "/user", {"login": "bot"})
+    http_server.route("GET", f"/repos/{REPO}/issues/7/comments", [])
+    http_server.route("POST", f"/repos/{REPO}/issues/7/comments", {"id": 1})
+    http_server.route("PATCH", f"/repos/{REPO}/issues/comments/1", {"id": 1})
+    http_server.route("GET", f"/repos/{REPO}/issues/7/reactions", [])
+    st = ReviewStatus(LocalGitHub(http_server.url, ""), REPO, 7, "b" * 40, "m")
+
+    def last_body() -> str:
+        return json.loads([r for r in http_server.requests if r.method in ("POST", "PATCH")][-1].body)["body"]
+
+    st.followup_plan(rebased=True, files=5, added=0, removed=0, prior_head_sha="a" * 40)
+    assert "full diff after rebase/force-push since `aaaaaaaa` (5 files); no open threads to reconcile." in last_body()
+
+    st.followup_plan(rebased=False, files=0, added=0, removed=0, threads_replied=1)
+    assert "no code changes since `aaaaaaaa`; reconciling 1 open thread (1 replied)." in last_body()
+    st.finish("done", "posted", 0, 0, threads_replied=1)
+    assert (
+        "Follow-up review of `bbbbbbbb` (thread replies since `aaaaaaaa`, automated, m): 1 thread reply; no new comments."
+        in last_body()
+    )
+
+
+def test_followup_posts_a_new_comment_leaving_the_prior_review_comment_intact(http_server: ScriptedServer) -> None:
+    http_server.route("GET", "/user", {"login": "bot"})
+    http_server.route(
+        "GET",
+        f"/repos/{REPO}/issues/7/comments",
+        [
+            {
+                "id": 41,
+                "user": {"login": "bot", "type": "User"},
+                "body": f"{MARKER}\nReviewed `aaaaaaaa` (automated, m): 2 comments posted.",
+                "created_at": "",
+            }
+        ],
+        once=True,
+    )
+    http_server.route("POST", f"/repos/{REPO}/issues/7/comments", {"id": 99})
+    http_server.route("PATCH", f"/repos/{REPO}/issues/comments/99", {"id": 99})
+    http_server.route("POST", f"/repos/{REPO}/issues/7/reactions", {"id": 1})
+    http_server.route("GET", f"/repos/{REPO}/issues/7/reactions", [])
+
+    st = ReviewStatus(LocalGitHub(http_server.url, ""), REPO, 7, "b" * 40, "m", prior_head_sha="a" * 40)
+    st.start()
+    st.finish("done", "clean", 0, 0)
+
+    # Initial comment #41 was never touched; a new comment #99 was POSTed and then PATCHed on finish.
+    assert [r.path for r in http_server.requests if r.method == "POST" and r.path.endswith("/comments")] == [
+        f"/repos/{REPO}/issues/7/comments"
+    ]
+    assert [r.path for r in http_server.requests if r.method == "PATCH"] == [f"/repos/{REPO}/issues/comments/99"]
+    posted_body = json.loads(
+        next(r for r in http_server.requests if r.method == "POST" and r.path.endswith("/comments")).body
+    )["body"]
+    assert posted_body.startswith(f"{MARKER}\n<!-- strata-agent-review-head:" + "b" * 40 + " -->\n")
+
+    # A retry of the same follow-up head updates comment #99 in place rather than posting another comment.
+    http_server.route(
+        "GET",
+        f"/repos/{REPO}/issues/7/comments",
+        [
+            {
+                "id": 41,
+                "user": {"login": "bot", "type": "User"},
+                "body": f"{MARKER}\nReviewed `aaaaaaaa`",
+                "created_at": "",
+            },
+            {"id": 99, "user": {"login": "bot", "type": "User"}, "body": posted_body, "created_at": ""},
+        ],
+    )
+    retry = ReviewStatus(LocalGitHub(http_server.url, ""), REPO, 7, "b" * 40, "m", prior_head_sha="a" * 40)
+    retry.start()
+    assert [r.path for r in http_server.requests if r.method == "POST" and r.path.endswith("/comments")] == [
+        f"/repos/{REPO}/issues/7/comments"
+    ]
+    assert [r.path for r in http_server.requests if r.method == "PATCH"] == [
+        f"/repos/{REPO}/issues/comments/99",
+        f"/repos/{REPO}/issues/comments/99",
+    ]
+
+
+def test_two_heads_that_share_a_short_prefix_do_not_share_a_follow_up_comment() -> None:
+    gh = LocalGitHub("http://127.0.0.1:1", "")
+    one = ReviewStatus(gh, REPO, 7, "abcdef01" + "1" * 32, "m", prior_head_sha="a" * 40)
+    two = ReviewStatus(gh, REPO, 7, "abcdef01" + "2" * 32, "m", prior_head_sha="a" * 40)
+    assert one._upsert_marker != two._upsert_marker
+    assert one.head_sha in one._upsert_marker
+
+
+def test_a_rebased_follow_up_does_not_split_its_threads_into_replied_and_code_changed(
+    http_server: ScriptedServer,
+) -> None:
+    http_server.route("GET", "/user", {"login": "bot"})
+    http_server.route("GET", f"/repos/{REPO}/issues/7/comments", [])
+    http_server.route("POST", f"/repos/{REPO}/issues/7/comments", {"id": 1})
+    http_server.route("PATCH", f"/repos/{REPO}/issues/comments/1", {"id": 1})
+    st = ReviewStatus(LocalGitHub(http_server.url, ""), REPO, 7, "b" * 40, "m", prior_head_sha="a" * 40)
+    st.followup_plan(rebased=True, files=3, added=10, removed=2, threads_replied=0, threads_changed=4)
+    body = json.loads([r for r in http_server.requests if r.method in ("POST", "PATCH")][-1].body)["body"]
+    assert "reconciling 4 open threads against the rewritten history" in body
+    assert "code changed" not in body
+
+
+def test_a_follow_up_that_ends_before_its_plan_names_the_earlier_head(http_server: ScriptedServer) -> None:
+    http_server.route("GET", "/user", {"login": "bot"})
+    http_server.route("GET", f"/repos/{REPO}/issues/7/comments", [])
+    http_server.route("POST", f"/repos/{REPO}/issues/7/comments", {"id": 1})
+    http_server.route("PATCH", f"/repos/{REPO}/issues/comments/1", {"id": 1})
+    st = ReviewStatus(LocalGitHub(http_server.url, ""), REPO, 7, "b" * 40, "m", prior_head_sha="a" * 40)
+    http_server.route("GET", f"/repos/{REPO}/issues/7/reactions", [])
+    st.finish("failed", "head moved", 0, 0)  # no plan was ever published
+    body = json.loads([r for r in http_server.requests if r.method in ("POST", "PATCH")][-1].body)["body"]
+    assert "since `aaaaaaaa`" in body

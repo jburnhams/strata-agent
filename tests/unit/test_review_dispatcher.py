@@ -783,3 +783,98 @@ def test_a_forced_review_still_starts_again(
     assert fresh is not None
     assert fresh.id != row.id
     assert fresh.status == "done"
+
+
+def test_a_review_whose_post_was_refused_posts_again_without_reviewing_again(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote, 7)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"message": "Bad credentials"}, status=401, once=True)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 9})
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    first = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert first is not None
+    assert first.status == "failed"
+    assert first.detail.startswith("infra_failure:")  # the token had expired: the poller takes it again
+    pipeline_run = first.pipeline_run_id
+
+    no_model = FakeLlm()  # nothing for the model to answer: only the post is run again
+    again = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=no_model, replace_row=first.id)
+    assert again is not None
+    assert (again.id, again.status, again.findings_posted) == (first.id, "done", 1)
+    assert again.pipeline_run_id == pipeline_run
+    assert no_model.requests == []
+    assert len([r for r in http_server.requests if r.method == "POST" and r.path.endswith("/reviews")]) == 2
+    assert len(db_session.scalars(select(PrReview)).all()) == 1  # one row: carried on, not replaced
+
+
+def test_a_review_that_lost_the_model_service_carries_on_from_its_conversation(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    from strataagent import llm
+
+    script_pr(http_server, remote, 7)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 9})
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    turns = read_then_complete([FINDING])
+    cut = FakeLlm([turns[0], llm.LlmInfrastructureError("strata-models is not reachable")])
+    first = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=cut)
+    assert first is not None
+    assert first.status == "failed"
+    assert len(cut.requests) == 2
+
+    rest = FakeLlm([turns[1]])
+    again = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=rest, replace_row=first.id)
+    assert again is not None
+    assert (again.id, again.status) == (first.id, "done")
+    assert len(rest.requests) == 1  # one more turn, not two: the first one (the read) was not paid for again
+    assert len(rest.requests[0].messages) == len(
+        cut.requests[1].messages
+    )  # it asked with the conversation the cut run had
+    assert len(db_session.scalars(select(PrReview)).all()) == 1
+
+
+def test_a_failure_that_cannot_be_carried_on_is_reviewed_again_from_the_start(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote, 7)
+    rt = runtime(http_server, remote, tmp_path)
+    first = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert first is not None
+    first.status, first.detail = (
+        "failed",
+        "infra_failure: something else",
+    )  # a row whose pipeline run is done: nothing to carry on
+    db_session.commit()
+    assert not dispatcher.resumable_failed(db_session, rt, first)
+
+
+def test_a_skipped_follow_up_head_says_so_as_a_follow_up_when_the_note_is_backfilled(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    """The note for a skipped head names the earlier review it follows (`_backfill_notes` looks the prior session up), instead of reading as a first review."""
+    http_server.route("GET", f"/repos/{REPO}/pulls", [pr_json(remote, 7, user={"login": "b", "type": "Bot"})])
+    http_server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote, 7, user={"login": "b", "type": "Bot"}))
+    script_pr(http_server, remote, 7)
+    db_session.add(
+        PrReview(
+            repo=REPO,
+            number=7,
+            head_sha="a" * 40,
+            status="done",
+            detail="",
+            findings_total=0,
+            findings_posted=0,
+            created=dispatcher._now(),
+            updated=dispatcher._now(),
+        )
+    )
+    db_session.commit()
+    dry = runtime(http_server, remote, tmp_path)
+    dispatcher.poll(db_session, dry, [REPO], llm_client=FakeLlm())
+    posting = runtime(http_server, remote, tmp_path, post_reviews=True)
+    dispatcher.poll(db_session, posting, [REPO], llm_client=FakeLlm())
+    bodies = _status_bodies(http_server)
+    assert len(bodies) == 1
+    assert "Not running follow-up review" in bodies[0]
+    assert "since `aaaaaaaa`" in bodies[0]
