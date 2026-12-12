@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-12
 
+**A run stays on the model that answered first, while its group still has it**
+Jonathan: with a group (`free`, `small`, ...) a run's turns landed on different models, which loses the provider's prompt cache and hands one model's tool calls to another (the Gemini "missing a thought_signature" failures). The first answer's `strata.model` is kept in the run state, and later calls ask for `<group>:<model key>` (strata-models #331); if the model is gone or fails, the service falls back to the rest of the group. Needs strata-models #331 deployed first: an older service does not know the syntax.
+- `src/strataagent/llm.py` (`LlmResponse.served_by`, `preferring`), `engine.py`; `docs/review.md`.
+
 **A failed review is carried on from where it failed, not reviewed again** (corrects the 2026-12-11 entry below, which said infrastructure retries start fresh: a failed stage is now continued)
 Jonathan: a review that died (a followed call lost, a post refused) is retaken by the poller and continues its pipeline run: a failed post is run again with the findings already made, a failed agent run is continued by a new run carrying its conversation (`engine.continue_run`, up to 3 resumes). Check runs left in progress by the dead attempt are completed as "Stopped before it finished".
 - `src/strataagent/engine.py`, `pipelines.py` (`resumable_failure`, `reopen_failed`), `review/dispatcher.py`, `review/status.py`; `docs/review.md` ("When a review fails").
