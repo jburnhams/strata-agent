@@ -520,7 +520,11 @@ def _record(s: Session, row: PrReview, run: PipelineRun) -> None:
         row.findings_posted = int(result.get("posted") or 0) if result.get("state") == "posted" else 0
         review_id = result.get("review_id")
         row.github_review_id = review_id if isinstance(review_id, int) else None
-        row.detail = str(result.get("state") or "")
+        row.detail = (
+            str(result.get("detail") or result.get("state") or "")
+            if row.status == "stale"
+            else str(result.get("state") or "")
+        )
     elif str(out.get("error", "")).startswith(("too large to review", "no code changes or new replies")):
         row.status, row.detail = "skipped", str(out.get("error"))[:2000]
     elif str(out.get("error", "")).startswith("head moved"):
