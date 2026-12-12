@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-12
 
+**Review findings on the follow-up status comment (PR 78): a follow-up comment is keyed by the whole head SHA, a rebase does not split its threads, a skipped follow-up head says so**
+Jonathan: the follow-up comment's marker used the first 8 characters of the head, so two heads sharing them shared a comment; it is the whole SHA now. After a force-push every open thread reads as "code changed", so the plan says "against the rewritten history" instead of a split it cannot know. `docs/review.md` no longer says the status is one comment per PR. Tests: the marker, the rebased wording, a follow-up that ends before its plan, a skipped follow-up head's backfilled note.
+- `src/strataagent/review/status.py`, `docs/review.md`; `tests/unit/test_review_status.py`, `test_review_dispatcher.py`.
+
 **A failed review is carried on from where it failed, not reviewed again** (corrects the 2026-12-11 entry below, which said infrastructure retries start fresh: a failed stage is now continued)
 Jonathan: a review that died (a followed call lost, a post refused) is retaken by the poller and continues its pipeline run: a failed post is run again with the findings already made, a failed agent run is continued by a new run carrying its conversation (`engine.continue_run`, up to 3 resumes). Check runs left in progress by the dead attempt are completed as "Stopped before it finished".
 - `src/strataagent/engine.py`, `pipelines.py` (`resumable_failure`, `reopen_failed`), `review/dispatcher.py`, `review/status.py`; `docs/review.md` ("When a review fails").
