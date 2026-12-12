@@ -112,6 +112,51 @@ def render_existing(
     return f"<existing_comments>\n{_external(nonce, text) if text else '(none)'}\n</existing_comments>"
 
 
+VERSION_EVIDENCE = """
+
+Versions. A finding that depends on a version (a standard-library module, syntax, API or flag that exists only from some release on) is checked
+first against what the project supports: its declared minimum (`requires-python`, `engines`, `go.mod`, the target framework, `rust-version`, the CI
+matrix), read with ReadFile or Grep in the package that holds the changed file (a package's declaration over the repository root's). Report it
+only when the code cannot run on a version the project supports, and name the declaration in `evidence`. When the supported versions are not
+declared, or two declarations conflict, say so and give the finding low confidence. When the code runs on every supported version, report nothing."""
+
+
+def system_prompt(version_evidence: bool = False) -> str:
+    """The reviewer's instructions; `version_evidence` adds the conditional version check an arm measures."""
+    return SYSTEM_PROMPT + (VERSION_EVIDENCE if version_evidence else "")
+
+
+def envelope_head(
+    pr: PullRequest,
+    n_files: int,
+    base_sha: str,
+    head_sha: str,
+    *,
+    conventions: str = "",
+    checks: Sequence[str] = (),
+    nonce: str,
+) -> list[str]:
+    """The parts of the opening message before the file list: the PR's facts, its description and the repository's own rules."""
+    parts = [
+        "<pull_request>",
+        f"Repository: {pr.repo}",
+        f"Number: {pr.number}",
+        f"Author: {pr.author}{' [bot]' if pr.author_type == 'Bot' else ''}",
+        f"Base: {pr.base_ref} (diff starts at merge-base {base_sha})",
+        f"Head SHA: {head_sha}",
+        f"Files: {n_files}",
+        "</pull_request>",
+        "<title_and_description>",
+        _external(nonce, f"{pr.title}\n\n{_clip(pr.body, 6000)}"),
+        "</title_and_description>",
+    ]
+    if conventions.strip():
+        parts += ["<conventions>", conventions.strip(), "</conventions>"]
+    if checks:
+        parts += ["<checks_available>", "\n".join(checks), "</checks_available>"]
+    return parts
+
+
 def build_envelope(
     pr: PullRequest,
     diff: ReviewDiff,
@@ -122,26 +167,13 @@ def build_envelope(
     conventions: str = "",
     checks: Sequence[str] = (),
     nonce: str | None = None,
+    extra: str = "",
 ) -> str:
-    """The opening message of a review run."""
+    """The opening message of a review run. `extra` is a block added after the diff (related files an arm seeds)."""
     n = nonce or secrets.token_hex(6)
-    parts = [
-        "<pull_request>",
-        f"Repository: {pr.repo}",
-        f"Number: {pr.number}",
-        f"Author: {pr.author}{' [bot]' if pr.author_type == 'Bot' else ''}",
-        f"Base: {pr.base_ref} (diff starts at merge-base {diff.base_sha})",
-        f"Head SHA: {diff.head_sha}",
-        f"Files: {len(diff.files)}",
-        "</pull_request>",
-        "<title_and_description>",
-        _external(n, f"{pr.title}\n\n{_clip(pr.body, 6000)}"),
-        "</title_and_description>",
-    ]
-    if conventions.strip():
-        parts += ["<conventions>", conventions.strip(), "</conventions>"]
-    if checks:
-        parts += ["<checks_available>", "\n".join(checks), "</checks_available>"]
+    parts = envelope_head(
+        pr, len(diff.files), diff.base_sha, diff.head_sha, conventions=conventions, checks=checks, nonce=n
+    )
     parts += [
         "<changed_files>",
         diff.changed_files_block(),
@@ -149,6 +181,7 @@ def build_envelope(
         f'<diff format="{diff.fmt}">',
         diff.render().rstrip("\n"),
         "</diff>",
+        *([extra] if extra else []),
         render_existing(n, comments, issue_comments, reviews),
         "Review this pull request and finish with Complete.",
     ]

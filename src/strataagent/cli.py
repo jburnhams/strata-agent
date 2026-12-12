@@ -163,6 +163,7 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
     import os
 
     from strataagent.review import bench
+    from strataagent.review.arms import named
 
     env = dict(os.environ)
     missing = [k for k in ("RB_PR_JSON", "RB_REPO", "RB_OUT") if not env.get(k)]
@@ -171,7 +172,12 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
     client: llm.LlmClient = llm.StrataModelsClient(settings.models_url(), timeout=settings.review_llm_timeout())
     with db.session() as s:
         out = bench.run_bench_task(
-            s, env=env, model=a.model or settings.review_model(), llm_client=client, enforce_size=not a.no_size_limit
+            s,
+            env=env,
+            model=a.model or settings.review_model(),
+            llm_client=client,
+            enforce_size=not a.no_size_limit,
+            options=named(a.arm),
         )
     Path(env["RB_OUT"]).write_text(json.dumps(out, indent=1))
     print(f"  {len(out['findings'])} finding(s) -> {env['RB_OUT']}")
@@ -615,6 +621,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--no-size-limit",
         action="store_true",
         help="review large diffs too (the product skips them): measures the reviewer alone",
+    )
+    rb.add_argument(
+        "--arm",
+        default="base",
+        help="a named set of review options (strataagent.review.arms.ARMS), for the review hypotheses' evals",
     )
     rb.set_defaults(fn=cmd_review_bench)
     ri = rsub.add_parser("bench-import", help="store a judged ReviewBench run folder in the records")

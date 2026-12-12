@@ -24,6 +24,7 @@ from strata_python.github import PullRequest, Review, ReviewComment
 from strataagent import llm
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.review import dispatcher
+from strataagent.review.arms import DEFAULT, ReviewOptions
 from strataagent.review.config import ReviewConfig
 from strataagent.review.findings import Finding, parse_findings
 from strataagent.review.github import ReviewGitHub
@@ -106,6 +107,45 @@ def model_usage(s: Session, pipeline_run_id: int) -> dict[str, Any]:
     }
 
 
+def bench_extras(run: PipelineRun, options: ReviewOptions) -> dict[str, Any]:
+    """What the arm's stages recorded, beyond the contract (readers ignore it): every candidate with its stage, what the regroup dropped, the
+    plan of a large PR and the seed, so a result can be re-cut (another cap, a subset of the passes) without a new review."""
+    state = cast(dict[str, Any], json.loads(run.state_json or "{}").get("data", {}))
+    keys = (
+        "candidates",
+        "regroup",
+        "regroup_appeal",
+        "restored",
+        "seed",
+        "elided",
+        "files",
+        "diff_chars",
+        "size_over_gate",
+    )
+    out: dict[str, Any] = {k: state[k] for k in keys if k in state}
+    lg = state.get("large")
+    if isinstance(lg, dict):
+        plan = cast(dict[str, Any], lg.get("plan") or {})
+        out["large"] = {
+            "why": lg.get("why"),
+            "mode": plan.get("mode"),
+            "partition": plan.get("partition"),
+            "total_chars": plan.get("total_chars"),
+            "groups": [
+                {"index": g["index"], "files": len(g["paths"]), "chars": g["chars"], "pages": g["pages"]}
+                for g in plan.get("groups") or []
+            ],
+        }
+    stages = {
+        k: {"status": v.get("status"), "findings": len(v.get("findings") or [])}
+        for k, v in state.items()
+        if isinstance(v, dict) and isinstance(v.get("findings"), list) and k not in ("review", "pass1")
+    }
+    out["stages"] = stages
+    out["arm"] = options.notes or ""
+    return out
+
+
 INFRA_RETRY_WAIT_S = 60.0
 
 
@@ -117,6 +157,7 @@ def run_bench_task(
     llm_client: llm.LlmClient,
     workdir: Path | None = None,
     enforce_size: bool = True,
+    options: ReviewOptions = DEFAULT,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
@@ -130,6 +171,7 @@ def run_bench_task(
         model=model,
         post_reviews=False,
         enforce_size=enforce_size,
+        options=options,
     )
     # The checkout is fetched by SHA from a local path: git refuses a SHA that is not an advertised ref unless told otherwise.
     os.environ.setdefault("GIT_CONFIG_COUNT", "1")
@@ -146,7 +188,7 @@ def run_bench_task(
             s, rt, nwo, number, llm_client=llm_client, force=True, allow_closed=True, at_sha=head
         )
     if row is not None and row.status == "skipped":  # the product's own policy (too large): an honest empty review
-        posted, held, usage = [], [], {"skipped": row.detail}
+        posted, held, usage, extras = [], [], {"skipped": row.detail}, {}
     elif row is None or row.status != "done" or row.pipeline_run_id is None:
         detail = f"{row.status} {row.detail}" if row else "no row"
         raise RuntimeError(f"review of {nwo}#{number} did not finish: {detail}")  # the task fails, as in the benchmark
@@ -156,6 +198,7 @@ def run_bench_task(
             raise RuntimeError(f"pipeline run {row.pipeline_run_id} of {nwo}#{number} is missing")
         posted, held = bench_findings(run)
         usage = {"held": len(held), **model_usage(s, run.id)}
+        extras = bench_extras(run, options)
     agent = env.get("RB_AGENT", "strata-agent")
     return {
         "pr": {"repo": str(pr_json["repo"]), "pr_number": number, "base": str(pr_json["base"]), "head": head},
@@ -172,4 +215,5 @@ def run_bench_task(
             for f in posted
         ],
         "usage": usage,
+        **extras,
     }

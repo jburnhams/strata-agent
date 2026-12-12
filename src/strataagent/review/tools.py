@@ -47,6 +47,7 @@ from strataagent.repotools import (
     safe_path as safe_path,
 )
 from strataagent.review import findings
+from strataagent.review.arms import DEFAULT, ReviewOptions
 from strataagent.review.config import CheckSpec
 from strataagent.review.diff import ReviewDiff, number_lines
 from strataagent.tools import ToolContext, ToolResult, ToolSpec, make_complete_tool
@@ -237,7 +238,10 @@ def review_tools(
     *,
     interdiff: ReviewDiff | None = None,
     reconcile_ids: tuple[str, ...] = (),
+    options: ReviewOptions = DEFAULT,
+    force: tuple[str, ...] = (),
 ) -> list[ToolSpec]:
+    """The review tools. `options` adds the evidence tools an arm measures (`BaseRead`, `References`); `force` names tools a stage always gets."""
     tools = [
         make_read_file(ws),
         make_grep(ws),
@@ -248,5 +252,17 @@ def review_tools(
     ]
     if ws.checks:
         tools.append(make_run_check(ws))
+    if options.base_read or "base_read" in force:
+        from strataagent.review.evidence import make_base_read
+
+        tools.append(make_base_read(ws))
+    if options.references or "references" in force:
+        from strataagent.review.evidence import make_references
+
+        tools.append(make_references(ws))
+    if options.run_test or "run_test" in force:
+        from strataagent.review.evidence import make_run_test
+
+        tools.append(make_run_test(ws))
     tools.append(make_review_complete(ws.diff, interdiff=interdiff, reconcile_ids=reconcile_ids))
     return tools
