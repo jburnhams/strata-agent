@@ -305,6 +305,16 @@ class ReviewStatus:
             title = f"Reviewing {self.head_sha[:8]}"
         self._check("in_progress", title, f"{self.calls} tool calls so far.{latest}", details_url=url)
 
+    def queued(self, ahead: int) -> bool:
+        """The PR is in the review queue: say so, so a PR the poller has seen is never silent while it waits for a free slot. The head is
+        the one seen now; the review is of whichever head the PR has when it is taken."""
+        where = "it is next" if ahead <= 0 else f"{ahead} PR{'s' if ahead != 1 else ''} ahead of it"
+        text = (
+            f"⏳ Queued for review ({self._head} now; {where}). "
+            "A free reviewer takes it and reviews the latest head at that point."
+        )
+        return self._write(text)
+
     def not_reviewing(self, reason: str) -> bool:
         """The PR was seen and will not be reviewed (yet): say so in the status comment, so a PR the poller has looked at is never silent."""
         why = reason.rstrip(".")

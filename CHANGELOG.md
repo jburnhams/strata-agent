@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-12
 
+**A review queue: the poll adds pull requests, slots take them (up to 8 at once, no longer 3)**
+Jonathan: the one-minute check was capped at three review polls at once, so while three long reviews ran a new push waited with no word. Now `review enqueue` only lists and adds PRs to a queue (one row per PR, saying so on the PR), and `review work` slots take the oldest PR and review the head it has when taken (validated again at pick-up). A push while a PR is being reviewed puts it back at the end; a dead slot's claim lapses after ten minutes and its review carries on. `strata-agent-review-slots` starts a slot per waiting PR up to `STRATA_AGENT_REVIEW_SLOTS` (8).
+- `src/strataagent/review/queue.py`, `dispatcher.py` (`_wanted`, `enqueue_pass`, `work`), `status.py` (`queued`), `cli.py` (`review enqueue|work|queue`), `models.py` (`PrReviewQueue`), migration `c7d4e9b2a1f3`; `docs/review.md` ("The review queue").
+- Scripts (outside the repo, in `dotfiles`): `strata-agent-review-work`, `strata-agent-review-slots`, and new `-check` and `-poll`.
+
 **A review that ends "stale" says which head took over and that the new one will be reviewed**
 Jonathan: the status comment read "Not reviewed b9c5766e: stale." with no sign that a new review would follow. The row now keeps the pipeline's detail ("PR is now open at 2283889") and the comment says the newer head is reviewed by the next poll.
 - `src/strataagent/review/dispatcher.py` (`_record`), `status.py`.

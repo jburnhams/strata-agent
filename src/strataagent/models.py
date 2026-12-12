@@ -362,6 +362,28 @@ class PrReview(Base):
     noted_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
 
 
+class PrReviewQueue(Base):
+    """A pull request waiting to be reviewed (docs/review.md, "The review queue").
+
+    One row per PR, never per head: the worker that takes it reviews whatever the head is then, so a push while it waits
+    (or while it is being reviewed: `again`) costs nothing. The poll only adds rows; workers take them, oldest first, under a
+    lease that lapses if the worker dies."""
+
+    __tablename__ = "pr_review_queue"
+    __table_args__ = (UniqueConstraint("repo", "number"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    repo: Mapped[str] = mapped_column(String(200), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    enqueued: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(12), default="queued")  # queued | claimed
+    reason: Mapped[str] = mapped_column(String(200), default="")  # why it was added (a new head, a retry, a mention)
+    claimed_by: Mapped[str] = mapped_column(String(80), default="")
+    claimed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    again: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # asked for again while claimed
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
 class PrReviewThread(Base):
     """One bot-authored inline review thread tracked across follow-up reviews of a pull request
     (agent-design `spec/review.md` §7 and §11d).
