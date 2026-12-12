@@ -27,7 +27,7 @@ from strata_python.github import PullRequest
 
 from strataagent import llm, pipelines
 from strataagent.models import AgentRun, PipelineRun, PrReview
-from strataagent.review import followup
+from strataagent.review import followup, queue
 from strataagent.review.pipeline import (
     HeadMoved,
     ReviewRuntime,
@@ -701,6 +701,26 @@ def expand_repos(gh: Any, repos: list[str]) -> list[str]:
     return list(kept.values())
 
 
+def _wanted(
+    s: Session, repo: str, pr: PullRequest, *, settle: float, since: datetime.datetime | None
+) -> tuple[bool, int | None]:
+    """Whether the PR's head needs a review now, and the row to take over when it is a retake (an interrupted pass, a failure to retry,
+    a draft marked ready). Reads the database and the listing only: nothing is fetched from GitHub."""
+    if settle and _age(pr.updated_at) < settle:
+        return False, None  # still moving: the next pass takes it (`review_pr` checks again on the head it fetches)
+    if since is not None and _before(pr.updated_at, since):
+        return False, None  # not touched since the start: nothing to look up
+    existing = find(s, repo, pr.number, pr.head_sha)
+    if (
+        existing is not None
+        and not _interrupted(existing)
+        and not _retry_infrastructure(s, existing)
+        and not _ready_after_draft(existing, pr)
+    ):
+        return False, None
+    return True, existing.id if existing is not None else None
+
+
 def poll(
     s: Session,
     rt: ReviewRuntime,
@@ -735,19 +755,9 @@ def poll(
                 if check_mentions:
                     continue
                 break
-            if settle and _age(pr.updated_at) < settle:
-                continue  # still moving: the next pass takes it (`review_pr` checks again on the head it fetches)
-            if since is not None and _before(pr.updated_at, since):
-                continue  # not touched since the start: nothing to look up
-            existing = find(s, repo, pr.number, pr.head_sha)
-            if (
-                existing is not None
-                and not _interrupted(existing)
-                and not _retry_infrastructure(s, existing)
-                and not _ready_after_draft(existing, pr)
-            ):
-                continue
-            todo.append((repo, pr, existing.id if existing is not None else None))
+            wanted, replace_row = _wanted(s, repo, pr, settle=settle, since=since)
+            if wanted:
+                todo.append((repo, pr, replace_row))
 
     def one(session: Session, item: tuple[str, PullRequest, int | None]) -> PrReview | None:
         repo, pr, replace_row = item
@@ -824,3 +834,135 @@ def summarise(r: PrReview) -> dict[str, Any]:
         "pipeline_run_id": r.pipeline_run_id,
         "detail": r.detail,
     }
+
+
+def enqueue_pass(
+    s: Session,
+    rt: ReviewRuntime,
+    repos: list[str],
+    *,
+    settle: float = 0,
+    since: datetime.datetime | None = None,
+    check_mentions: bool = False,
+) -> list[tuple[str, int, str]]:
+    """The poll that only looks: add every pull request with a head to review (or a mention to answer) to the review queue and say so on
+    the PR, then return. No review is started here, so it is as cheap as a listing and never waits for a slot; the workers (`work`) take
+    the queue. A PR is queued once however many pushes it gets: the worker reviews whatever head it finds. Returns (repo, number, outcome)
+    for each PR added (outcome: queued) or asked for again while a worker has it."""
+    out: list[tuple[str, int, str]] = []
+    open_prs: list[tuple[str, PullRequest]] = []
+    for repo in repos:
+        for pr in rt.gh.pulls(repo, state="open", max_items=FIRST_PAGE):
+            open_prs.append((repo, pr))
+            wanted, _ = _wanted(s, repo, pr, settle=settle, since=since)
+            reason = "a head to review" if wanted else ""
+            if not wanted and check_mentions and not (since is not None and _before(pr.updated_at, since)):
+                from strataagent.review import mentions
+
+                if mentions.pr_needs_mention_scan(s, repo, pr.number, pr.updated_at):
+                    reason = "a mention to answer"
+            if not reason:
+                continue
+            outcome = queue.enqueue(s, repo, pr.number, reason)
+            if outcome == "waiting":
+                continue
+            out.append((repo, pr.number, outcome))
+            if outcome == "queued" and rt.post_reviews and wanted:
+                try:
+                    ahead = queue.ahead_of(s, repo, pr.number)
+                    prior = followup.find_prior_session(s, repo, pr.number, pr.head_sha)
+                    prior_sha = prior.last_head_sha if prior is not None else ""
+                    ReviewStatus(rt.gh, repo, pr.number, pr.head_sha, rt.model, prior_head_sha=prior_sha).queued(ahead)
+                except Exception as e:  # the comment is a courtesy: the PR is queued whether or not it is said
+                    log.warning("could not say that %s#%s is queued: %s", repo, pr.number, e)
+    if rt.post_reviews:
+        _backfill_notes(s, rt, open_prs, since)
+    return out
+
+
+def _work_item(
+    s: Session,
+    rt: ReviewRuntime,
+    repo: str,
+    number: int,
+    *,
+    llm_client: llm.LlmClient,
+    review_bots: bool,
+    since: datetime.datetime | None,
+    check_mentions: bool,
+) -> PrReview | None:
+    """Do one queue item against the PR as it is now: read it again, and review the head it has if that head is wanted."""
+    pr = rt.gh.pull(repo, number)
+    if pr.state != "open":
+        return None  # closed or merged while it waited: nothing to review, nothing to say
+    existing = find(s, repo, number, pr.head_sha)
+    row: PrReview | None = None  # only a review made now is returned: a head already reviewed is left as it is
+    retake = existing is not None and (
+        _interrupted(existing) or _retry_infrastructure(s, existing) or _ready_after_draft(existing, pr)
+    )
+    if existing is None or retake:
+        row = review_pr(
+            s,
+            rt,
+            repo,
+            number,
+            llm_client=llm_client,
+            review_bots=review_bots,
+            replace_row=existing.id if existing is not None else None,
+            since=since,
+        )
+    if check_mentions:
+        from strataagent.review import mentions
+
+        if mentions.pr_needs_mention_scan(s, repo, number, pr.updated_at):
+            try:
+                mentions.handle_pr_mentions(
+                    s, rt, repo, number, llm_client=llm_client, review_bots=review_bots, max_actions=5
+                )
+            except Exception as e:
+                log.warning("mention check failed on %s#%s: %s", repo, number, e)
+    return row
+
+
+def work(
+    s: Session,
+    rt: ReviewRuntime,
+    *,
+    llm_client: llm.LlmClient,
+    worker: str,
+    max_items: int = 0,
+    review_bots: bool = False,
+    since: datetime.datetime | None = None,
+    check_mentions: bool = False,
+) -> list[PrReview]:
+    """One review slot: take PRs from the queue, oldest first, and review each at the head it has when taken, until the queue is empty
+    (or `max_items`, a bound on spend; 0 is no bound). A PR that fails for a reason outside the review goes back for another take
+    (queue.release); the review's own failures are recorded on its row as ever."""
+    done: list[PrReview] = []
+    taken = 0
+    while not max_items or taken < max_items:
+        item = queue.claim(s, worker)
+        if item is None:
+            break
+        taken += 1
+        repo, number, item_id = item.repo, item.number, item.id
+        try:
+            row = _work_item(
+                s,
+                rt,
+                repo,
+                number,
+                llm_client=llm_client,
+                review_bots=review_bots,
+                since=since,
+                check_mentions=check_mentions,
+            )
+        except Exception as e:
+            s.rollback()
+            log.warning("review of %s#%s failed outside the review, back in the queue: %s", repo, number, e)
+            queue.release(s, item_id)
+            continue
+        queue.finish(s, item_id)
+        if row is not None:
+            done.append(row)
+    return done

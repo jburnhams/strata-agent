@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-12
 
+**A review queue: the poll adds pull requests, slots take them (up to 8 at once, no longer 3)**
+Jonathan: the one-minute check was capped at three review polls at once, so while three long reviews ran a new push waited with no word. Now `review enqueue` only lists and adds PRs to a queue (one row per PR, saying so on the PR), and `review work` slots take the oldest PR and review the head it has when taken (validated again at pick-up). A push while a PR is being reviewed puts it back at the end; a dead slot's claim lapses after five hours. `strata-agent-review-slots` starts a slot per waiting PR up to `STRATA_AGENT_REVIEW_SLOTS` (8).
+- `src/strataagent/review/queue.py`, `dispatcher.py` (`_wanted`, `enqueue_pass`, `work`), `status.py` (`queued`), `cli.py` (`review enqueue|work|queue`), `models.py` (`PrReviewQueue`), migration `c7d4e9b2a1f3`; `docs/review.md` ("The review queue").
+- Scripts (outside the repo, in `dotfiles`): `strata-agent-review-work`, `strata-agent-review-slots`, and new `-check` and `-poll`.
+
 **A Reviews page: every review the poller made, filtered, sorted and paged, with a Retry for failed ones**
 Jonathan: a page on strata-agent showing all reviews, paginated with filters and sorting, on the common code, and a way to run a failed review again. Paging is `strata_python.db.keyset` (strata-python 0.7.15; the pin moves from `>=0.5.5,<0.6` to `>=0.7.15,<0.8`, whose breaking changes are in `effects`, which this app does not use), with an id-only cursor; the search box and filters are strata-react's `FilterBar` (2.4.9+). Retry (`POST /api/reviews/{id}/retry`) marks a failed row `requested:`, which the poller takes on its next pass at once, from where it failed, whatever its age and earlier retries.
 - `src/strataagent/review/listing.py` (**new**): `list_reviews`, `summarise`, `request_retry`; LIKE wildcards in a search are text; times without a zone are sent as UTC.
