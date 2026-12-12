@@ -1,7 +1,8 @@
+import { HttpResponse, http } from 'msw'
 import { describe, expect, it } from 'vite-plus/test'
-import { mock } from '../../src/mocks/handlers'
-import { describeCost } from '../../src/screens/ReviewsScreen'
+import { describeCost, numberParam } from '../../src/screens/ReviewsScreen'
 import { openApp, screen, waitFor, within } from '../utils/render'
+import { mock, server } from '../utils/server'
 
 const rows = () => screen.getAllByRole('link', { name: /^me\/\w+#\d+$/ }).map(a => a.textContent ?? '')
 
@@ -18,7 +19,7 @@ describe('Reviews', () => {
       'href',
       expect.stringContaining('#pullrequestreview-904'),
     )
-    expect(screen.getAllByRole('link', { name: 'Transcript' })[0]).toHaveAttribute('href', '/runs/11')
+    expect(screen.getAllByRole('link', { name: 'Transcript' })[0]).toHaveAttribute('href', '/runs/1')
     expect(screen.getByText(/\$0\.0000 charged, \$0\.0498 at list price/)).toBeInTheDocument()
     expect(rows()[0]).toContain('me/app#4') // newest first
     expect(rows().at(-1)).toContain('me/tools#3')
@@ -46,25 +47,50 @@ describe('Reviews', () => {
     const numbers = () => screen.getAllByRole('link', { name: /^me\/\w+#\d+$/ }).map(a => Number(/#(\d+)$/.exec(a.textContent ?? '')?.[1]))
     expect(numbers()).toEqual([2, 3, 4, 5, 9, 10])
 
-    await user.selectOptions(screen.getByLabelText('Order'), 'desc')
-    expect(await screen.findAllByRole('link', { name: /^me\/\w+#\d+$/ })).toHaveLength(6)
-    expect(numbers()).toEqual([10, 9, 5, 4, 3, 2])
+    await user.click(screen.getByRole('button', { name: /More filters/ }))
+    await user.selectOptions(screen.getByLabelText('Order'), '')
+    await user.keyboard('{Escape}') // the panel is modal: the list is hidden from the page while it is open
+    await waitFor(() => expect(numbers()).toEqual([10, 9, 5, 4, 3, 2]))
   })
 
   it('searches the repository, the reason or the commit', async () => {
     const { user } = openApp('/reviews')
     await screen.findByRole('link', { name: 'me/app#4' })
 
-    await user.type(screen.getByRole('searchbox', { name: /Search/ }), 'bot{Enter}') // Enter submits the form: nothing is sent, the filter follows the typing
-    await waitFor(() => expect(screen.queryByRole('link', { name: 'me/app#4' })).not.toBeInTheDocument()) // the URL follows the typing a moment later
+    await user.type(screen.getByRole('searchbox', { name: /Search/ }), 'bot{Enter}') // Enter commits at once
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'me/app#4' })).not.toBeInTheDocument())
     expect(await screen.findByText('authored by a bot')).toBeInTheDocument()
+
+    await user.clear(screen.getByRole('searchbox', { name: /Search/ }))
+    await user.type(screen.getByRole('searchbox', { name: /Search/ }), 'ME/LIB{Enter}') // a repository, whatever the case
+    expect(await screen.findByRole('link', { name: 'me/lib#9' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'me/app#4' })).not.toBeInTheDocument()
+
+    await user.clear(screen.getByRole('searchbox', { name: /Search/ }))
+    await user.type(screen.getByRole('searchbox', { name: /Search/ }), `${mock.reviews[0].head_sha.slice(0, 8)}{Enter}`) // or the start of a commit
+    expect(await screen.findAllByRole('link', { name: /^me\/\w+#\d+$/ })).not.toHaveLength(0)
+  })
+
+  it('says so when the summary does not load, and the list still does', async () => {
+    server.use(http.get('*/api/reviews/summary', () => HttpResponse.json({ detail: 'down' }, { status: 500 })))
+    openApp('/reviews')
+    expect(await screen.findByRole('link', { name: 'me/app#4' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Try again' }, { timeout: 5000 })).toBeInTheDocument()
+  })
+
+  it('reads a PR number that is not a number as no filter', async () => {
+    openApp('/reviews?number=abc')
+    expect(await screen.findByRole('link', { name: 'me/app#4' })).toBeInTheDocument()
+    expect(numberParam('abc')).toBeNull()
+    expect(numberParam('12')).toBe(12)
   })
 
   it('shows one PR when linked to by number, and ignores a sort it does not know', async () => {
-    openApp('/reviews?number=9&order=desc&sort=bogus')
+    const { user } = openApp('/reviews?number=9&order=desc&sort=bogus')
     expect(await screen.findByRole('link', { name: 'me/lib#9' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'me/app#4' })).not.toBeInTheDocument()
-    expect(screen.getByLabelText('Sort by')).toHaveValue('updated') // the unknown sort reads as the default
+    await user.click(screen.getByRole('button', { name: /More filters/ }))
+    expect(screen.getByLabelText('Sort by')).toHaveValue('') // the unknown sort reads as the default
   })
 
   it('goes back to the whole list when the search box is emptied', async () => {

@@ -2,17 +2,15 @@
 // Every PR head the poller looked at is one row (reviewed, skipped with its reason, or failed). The list is read a page at a time over
 // the server's shared Page shape (useInfiniteLoad -> InfiniteList, the same as every long list in the Strata apps); the filters and the sort
 // are held in the URL (a review list can be linked, and survives a reload) and are the server's, so a long history is never fetched whole.
-import { useEffect, useState } from 'react'
 import {
   apiPage,
+  FilterBar,
   EmptyState,
-  Field,
   format,
   InfiniteList,
-  Input,
+  LoadError,
   Metric,
   MetricStrip,
-  NativeSelect,
   PageHeader,
   Skeleton,
   Status,
@@ -37,7 +35,7 @@ export const sorts = [
   { value: 'cost', label: 'Cost at list price' },
 ] as const
 
-export const statuses = ['done', 'skipped', 'failed', 'running', 'stale', 'replaced', 'superseded'] as const
+export const statuses = ['done', 'skipped', 'failed', 'running', 'queued', 'stale', 'replaced', 'superseded'] as const
 
 type Sort = (typeof sorts)[number]['value']
 const isSort = (raw: string): raw is Sort => sorts.some(s => s.value === raw)
@@ -77,7 +75,7 @@ function ReviewRow({ r }: { r: ReviewItem }) {
           </span>
         )}
         {r.turns > 0 && <span>{format.count(r.turns, 'turn')}</span>}
-        {r.run_id !== null && r.run_id !== undefined && (
+        {r.run_id !== null && (
           <>
             <span>{describeCost(r)}</span>
             <TextLink to={`/runs/${r.run_id}`}>Transcript</TextLink>
@@ -101,97 +99,111 @@ function RowsSkeleton({ rows = 3 }: { rows?: number }) {
   )
 }
 
+/** The PR number in the URL as a number, or null when it is not one (a mistyped link is "no filter", never NaN). */
+export const numberParam = (raw: string): number | null => (/^\d+$/.test(raw) ? Number(raw) : null)
+
 export function ReviewsScreen() {
   const [repo] = useSearchParam<string>('repo', { default: '' })
   const [status] = useSearchParam<string>('status', { default: '' })
-  const [sort] = useSearchParam<Sort>('sort', { default: 'updated', parse: isSort })
-  const [order] = useSearchParam<'asc' | 'desc'>('order', { default: 'desc', parse: v => v === 'asc' || v === 'desc' })
-  const [q, setQ] = useSearchParam<string>('q', { default: '' })
+  const [sort] = useSearchParam<Sort>('sort', {
+    default: 'updated',
+    parse: isSort,
+  })
+  const [order] = useSearchParam<'asc' | 'desc'>('order', {
+    default: 'desc',
+    parse: v => v === 'asc' || v === 'desc',
+  })
+  const [q] = useSearchParam<string>('q', { default: '' })
   const [number] = useSearchParam<string>('number', { default: '' })
+  const pr = numberParam(number)
 
-  // The text box keeps what is typed; the URL (and so the query) follows a moment after the last keystroke.
-  const [typed, setTyped] = useState(q)
-  useEffect(() => setTyped(q), [q])
-  useEffect(() => {
-    if (typed === q) return
-    const t = setTimeout(() => setQ(typed.trim() || null), 300)
-    return () => clearTimeout(t)
-  }, [typed, q, setQ])
-
-  const filters = { repo: repo || null, status: status || null, q: q || null, number: number ? Number(number) : null, sort, order }
+  const filters = {
+    repo: repo || null,
+    status: status || null,
+    q: q || null,
+    number: pr,
+    sort,
+    order,
+  }
 
   const summary = useLoad({
     queryKey: keys.reviewsSummary(repo, q, number),
-    queryFn: () => api.get('/api/reviews/summary', { query: { repo: repo || null, q: q || null, number: number ? Number(number) : null } }),
+    queryFn: () =>
+      api.get('/api/reviews/summary', {
+        query: { repo: repo || null, q: q || null, number: pr },
+      }),
   })
   const reviews = useInfiniteLoad({
     queryKey: keys.reviewsList(filters),
-    queryFn: ({ cursor, signal }) => api.get('/api/reviews', { query: { ...filters, after: cursor ?? null, limit: PAGE_SIZE }, signal }),
+    queryFn: ({ cursor, signal }) =>
+      api.get('/api/reviews', {
+        query: { ...filters, after: cursor ?? null, limit: PAGE_SIZE },
+        signal,
+      }),
     itemKey: (r: ReviewItem) => String(r.id),
     ...apiPage<ReviewItem>(),
   })
 
   const counts = summary.status === 'ready' ? summary.data : null
   const byStatus = (name: string) => counts?.by_status.find(s => s.status === name)?.count ?? 0
-  const filtered = Boolean(repo || status || q || number)
+  const filtered = Boolean(repo || status || q || pr !== null)
+  const repos = (counts?.repos ?? []).map(r => ({
+    value: r.repo,
+    label: `${r.repo} (${r.count})`,
+  }))
+  if (repo && !repos.some(r => r.value === repo)) repos.push({ value: repo, label: repo })
 
   return (
     <>
       <PageHeader title="Reviews" scope="Every PR head the review poller looked at: reviewed, skipped with its reason, or failed" />
 
-      <MetricStrip label="Review summary">
-        <Metric label="Heads" value={counts ? format.integer(counts.total) : '…'} />
-        <Metric label="Reviewed" value={counts ? format.integer(byStatus('done')) : '…'} />
-        <Metric label="Skipped" value={counts ? format.integer(byStatus('skipped')) : '…'} />
-        <Metric label="Failed" value={counts ? format.integer(byStatus('failed')) : '…'} />
-      </MetricStrip>
+      {summary.status === 'error' ? (
+        <LoadError message={summary.message} retry={summary.retry} />
+      ) : (
+        <MetricStrip label="Review summary">
+          <Metric label="Heads" value={counts ? format.integer(counts.total) : '…'} />
+          <Metric label="Reviewed" value={counts ? format.integer(byStatus('done')) : '…'} />
+          <Metric label="Skipped" value={counts ? format.integer(byStatus('skipped')) : '…'} />
+          <Metric label="Failed" value={counts ? format.integer(byStatus('failed')) : '…'} />
+        </MetricStrip>
+      )}
 
-      <form
-        className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5"
-        role="search"
-        aria-label="Filter and sort reviews"
-        onSubmit={e => e.preventDefault()}
-      >
-        <Field label="Repository">
-          <NativeSelect param="repo" paramDefault="">
-            <option value="">All repositories</option>
-            {counts?.repos.map(r => (
-              <option key={r.repo} value={r.repo}>
-                {r.repo} ({r.count})
-              </option>
-            ))}
-            {repo && !counts?.repos.some(r => r.repo === repo) && <option value={repo}>{repo}</option>}
-          </NativeSelect>
-        </Field>
-        <Field label="Status">
-          <NativeSelect param="status" paramDefault="">
-            <option value="">All (attempts taken over hidden)</option>
-            {statuses.map(s => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
-        <Field label="Sort by">
-          <NativeSelect param="sort" paramDefault="updated">
-            {sorts.map(s => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
-        <Field label="Order">
-          <NativeSelect param="order" paramDefault="desc">
-            <option value="desc">Descending</option>
-            <option value="asc">Ascending</option>
-          </NativeSelect>
-        </Field>
-        <Field label="Search" hint="repository, reason or commit">
-          <Input type="search" value={typed} onChange={e => setTyped(e.target.value)} />
-        </Field>
-      </form>
+      <FilterBar
+        label="Filter and sort reviews"
+        search={{
+          param: 'q',
+          label: 'Search',
+          placeholder: 'repository, reason or commit',
+        }}
+        fields={[
+          {
+            param: 'repo',
+            label: 'Repository',
+            any: 'All repositories',
+            options: repos,
+          },
+          {
+            param: 'status',
+            label: 'Status',
+            any: 'All (attempts taken over hidden)',
+            options: statuses.map(s => ({ value: s, label: s })),
+          },
+          {
+            param: 'sort',
+            label: 'Sort by',
+            any: 'Last updated',
+            options: sorts.filter(s => s.value !== 'updated').map(s => ({ value: s.value, label: s.label })),
+            more: true,
+          },
+          {
+            param: 'order',
+            label: 'Order',
+            any: 'Descending',
+            options: [{ value: 'asc', label: 'Ascending' }],
+            more: true,
+          },
+        ]}
+      />
 
       <InfiniteList
         state={reviews}

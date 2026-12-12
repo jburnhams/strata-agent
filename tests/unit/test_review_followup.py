@@ -592,3 +592,78 @@ def test_neither_review_prompt_carries_the_changed_contract_line():
     for prompt in (envelope.SYSTEM_PROMPT, followup.FOLLOWUP_SYSTEM_PROMPT):
         assert "break an unchanged consumer" not in prompt
         assert "no evidence for a finding" not in prompt
+
+
+def _status_bodies(http_server: ScriptedServer) -> list[str]:
+    return [
+        json.loads(r.body)["body"]
+        for r in http_server.requests
+        if (r.method in ("POST", "PATCH") and "/issues/" in r.path and r.path.endswith("/comments"))
+        or (r.method == "PATCH" and "/issues/comments/" in r.path)
+    ]
+
+
+def test_followup_status_comment_shows_incremental_plan_zero_token_skip_and_large_pr_interdiff(
+    http_server: ScriptedServer, tmp_path: Path, db_session: Session
+) -> None:
+    remote = make_remote(tmp_path)
+    script_pr(http_server, remote, 7)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 9})
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+
+    # Round 1: initial review completes.
+    r1 = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert r1 is not None
+    assert r1.status == "done"
+
+    # Round 2: empty commit -> zero-token skip explains why in the follow-up status comment.
+    from dataclasses import replace
+
+    empty_sha = _push_empty_commit(remote)
+    remote2 = replace(remote, head=empty_sha)
+    http_server.routes.clear()
+    script_pr(http_server, remote2, 7)
+    http_server.route("POST", "/graphql", _graphql_threads_response([]))
+    r2 = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm())
+    assert r2 is not None
+    assert r2.status == "skipped"
+    assert (
+        f"No follow-up review of `{empty_sha[:8]}` (since `{remote.head[:8]}`, automated): no code changes or new replies"
+        in _status_bodies(http_server)[-1]
+    )
+
+    # Round 3: small incremental commit on a PR whose total file count exceeds MAX_REVIEW_FILES.
+    # It must NOT be prematurely skipped by whole-PR size_reason; instead it runs an incremental follow-up
+    # and publishes the incremental plan + outcome in the status comment.
+    head3 = _push_commit(remote, APP_ROUND2)
+    remote3 = replace(remote, head=head3)
+    from tests.utils.review_fixtures import pr_json
+
+    http_server.routes.clear()
+    # ScriptedServer answers with the first route registered for a request, so this oversized pull is what round 3 reads, not script_pr's small one
+    http_server.route(
+        "GET", f"/repos/{REPO}/pulls/7", pr_json(remote3, 7, additions=2000, deletions=500, changed_files=50)
+    )
+    script_pr(http_server, remote3, 7)
+    http_server.route("POST", "/graphql", _graphql_threads_response([]))
+    before = len(_status_bodies(http_server))
+    r3 = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])))
+    assert r3 is not None
+    assert r3.status == "done"
+    r3_bodies = _status_bodies(http_server)[before:]
+    assert any(f"incremental diff `{remote.head[:8]}..{head3[:8]}`" in b for b in r3_bodies)
+    assert f"Follow-up review of `{head3[:8]}` (incremental from `{remote.head[:8]}`" in r3_bodies[-1]
+
+    # Round 4: follow-up head skipped early (e.g. converted to draft) says why it is not running a follow-up.
+    head4 = _push_empty_commit(remote, message="wip")
+    remote4 = replace(remote, head=head4)
+    http_server.routes.clear()
+    http_server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote4, 7, draft=True))
+    script_pr(http_server, remote4, 7)
+    r4 = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm())
+    assert r4 is not None
+    assert r4.status == "skipped"
+    assert (
+        f"Not running follow-up review of `{head4[:8]}` (since `{head3[:8]}`, automated): it is a draft"
+        in _status_bodies(http_server)[-1]
+    )

@@ -545,17 +545,17 @@ export const initialReviews: ReviewItem[] = [
     detail: 'posted',
     findings_total: 3,
     findings_posted: 2,
-    run_id: 11,
+    run_id: 1,
     turns: 21,
     cost_usd: 0,
     list_cost_usd: 0.0498,
     minutes: 5,
   }),
   review(2, 'me/app', 5, 'skipped', { detail: 'a draft', minutes: 4 }),
-  review(3, 'me/lib', 9, 'done', { detail: 'clean', run_id: 12, turns: 9, cost_usd: 0.01, list_cost_usd: 0.01, minutes: 3 }),
+  review(3, 'me/lib', 9, 'done', { detail: 'clean', run_id: 2, turns: 9, cost_usd: 0.01, list_cost_usd: 0.01, minutes: 3 }),
   review(4, 'me/lib', 10, 'failed', { detail: 'infra_failure: strata-models is not reachable', minutes: 2 }),
   review(5, 'me/tools', 2, 'skipped', { detail: 'authored by a bot', minutes: 1 }),
-  review(6, 'me/tools', 3, 'done', { findings_total: 2, run_id: 13, turns: 5, minutes: 0 }), // two findings, all held back: nothing posted, no reason given
+  review(6, 'me/tools', 3, 'done', { findings_total: 2, run_id: 3, turns: 5, minutes: 0 }), // two findings, all held back: nothing posted, no reason given
 ]
 
 function review(id: number, repo: string, number: number, status: string, o: Partial<ReviewItem> & { minutes: number }): ReviewItem {

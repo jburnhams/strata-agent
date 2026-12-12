@@ -67,6 +67,7 @@ export function resetMock() {
   mock.vectorBackends = [...initialVectorBackends]
   mock.vectorItems = [...initialVectorItems]
   mock.vectorGates = {}
+  mock.reviews = [...initialReviews]
   mock.questions = {}
   mock.spinoffs = {}
   mock.vectorCandidates = { ...initialVectorCandidates }
@@ -298,23 +299,17 @@ function filteredReviews(url: URL): ReviewItem[] {
     })[sort] ?? r.updated
   return mock.reviews
     .filter(r => (status ? r.status === status : !['replaced', 'superseded'].includes(r.status)))
-    .filter(r => !repo || (repo.includes('/') ? r.repo === repo : r.repo.includes(repo)))
+    .filter(r => !repo || r.repo.toLowerCase().includes(repo.toLowerCase()))
     .filter(r => !number || r.number === Number(number))
-    .filter(r => !q || r.repo.toLowerCase().includes(q) || r.detail.toLowerCase().includes(q))
+    .filter(r => !q || r.repo.toLowerCase().includes(q) || r.detail.toLowerCase().includes(q) || r.head_sha.startsWith(q))
     .sort((a, b) => (key(a) < key(b) ? -sign : key(a) > key(b) ? sign : sign * (a.id - b.id)))
 }
 
 export const handlers = [
   http.get(at(paths.reviewsSummary), ({ request }) => {
-    const url = new URL(request.url)
-    const rows = filteredReviews(
-      new URL(
-        `${url.origin}${url.pathname}?${[...url.searchParams]
-          .filter(([k]) => k !== 'status')
-          .map(([k, v]) => `${k}=${v}`)
-          .join('&')}`,
-      ),
-    )
+    const withoutStatus = new URL(request.url)
+    withoutStatus.searchParams.delete('status') // the status counts are of every status: only the other filters narrow them
+    const rows = filteredReviews(withoutStatus)
     const count = <K extends string>(by: (r: ReviewItem) => K) =>
       [...new Set(rows.map(by))].map(k => ({ k, n: rows.filter(r => by(r) === k).length }))
     return HttpResponse.json({
