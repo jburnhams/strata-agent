@@ -5,8 +5,19 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 ## 2026-12-12
 
 **A review that ends "stale" says which head took over and that the new one will be reviewed**
-Jonathan: the status comment read "Not reviewed b9c5766e: stale." with no sign that a new review would follow. The row now keeps the pipeline's detail ("PR is now open at 2283889") and the comment says the newer head is reviewed by the next poll (the one-minute check starts one when a slot is free, at most three at once; the full pass runs every 30 minutes).
+Jonathan: the status comment read "Not reviewed b9c5766e: stale." with no sign that a new review would follow. The row now keeps the pipeline's detail ("PR is now open at 2283889") and the comment says the newer head is reviewed by the next poll.
 - `src/strataagent/review/dispatcher.py` (`_record`), `status.py`.
+
+**A Reviews page: every review the poller made, filtered, sorted and paged, with a Retry for failed ones**
+Jonathan: a page on strata-agent showing all reviews, paginated with filters and sorting, on the common code, and a way to run a failed review again. Paging is `strata_python.db.keyset` (strata-python 0.7.15; the pin moves from `>=0.5.5,<0.6` to `>=0.7.15,<0.8`, whose breaking changes are in `effects`, which this app does not use), with an id-only cursor; the search box and filters are strata-react's `FilterBar` (2.4.9+). Retry (`POST /api/reviews/{id}/retry`) marks a failed row `requested:`, which the poller takes on its next pass at once, from where it failed, whatever its age and earlier retries.
+- `src/strataagent/review/listing.py` (**new**): `list_reviews`, `summarise`, `request_retry`; LIKE wildcards in a search are text; times without a zone are sent as UTC.
+- `src/strataagent/server/app.py`: `GET /api/reviews`, `GET /api/reviews/summary`, `POST /api/reviews/{id}/retry`; `web/openapi.json`, `web/src/api.generated.ts`. `src/strataagent/review/dispatcher.py`: `REQUESTED`.
+- `web/src/screens/ReviewsScreen.tsx` (**new**), `routes.tsx`, `Layout.tsx`, `api.ts`, `stories/reviews.stories.tsx`, `strata-visual.config.ts`: the screen, with a story and a visual route.
+- `tests/unit/test_review_listing.py`, `web/tests/integration/ReviewsScreen.test.tsx`: each filter and sort, paging through the whole list in the same order, the search by repository, reason or commit, wildcards, retry, a summary that fails, a mistyped PR number.
+
+**Review findings on the follow-up status comment (PR 78): a follow-up comment is keyed by the whole head SHA, a rebase does not split its threads, a skipped follow-up head says so**
+Jonathan: the follow-up comment's marker used the first 8 characters of the head, so two heads sharing them shared a comment; it is the whole SHA now. After a force-push every open thread reads as "code changed", so the plan says "against the rewritten history" instead of a split it cannot know. `docs/review.md` no longer says the status is one comment per PR. Tests: the marker, the rebased wording, a follow-up that ends before its plan, a skipped follow-up head's backfilled note.
+- `src/strataagent/review/status.py`, `docs/review.md`; `tests/unit/test_review_status.py`, `test_review_dispatcher.py`.
 
 **A failed review is carried on from where it failed, not reviewed again** (corrects the 2026-12-11 entry below, which said infrastructure retries start fresh: a failed stage is now continued)
 Jonathan: a review that died (a followed call lost, a post refused) is retaken by the poller and continues its pipeline run: a failed post is run again with the findings already made, a failed agent run is continued by a new run carrying its conversation (`engine.continue_run`, up to 3 resumes). Check runs left in progress by the dead attempt are completed as "Stopped before it finished".

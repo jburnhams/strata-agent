@@ -29,6 +29,8 @@ export type BenchFinding = Schema<'BenchFinding'>
 export type BenchGolden = Schema<'BenchGolden'>
 export type BenchGroup = Schema<'BenchGroup'>
 export type Folder = Schema<'Folder'>
+export type ReviewItem = Schema<'ReviewItem'>
+export type ReviewSummary = Schema<'ReviewSummary'>
 export type SystemStatus = Schema<'StrataAgentSystemInfo'>
 
 export const api = createTypedApi<paths>()
@@ -47,6 +49,9 @@ export const keys = {
   problems: ['problems'] as const,
   learnings: ['learnings'] as const,
   templates: ['templates'],
+  reviews: ['reviews'] as const,
+  reviewsList: (filters: object) => ['reviews', 'list', filters] as const,
+  reviewsSummary: (repo: string, q: string, number: string) => ['reviews', 'summary', repo, q, number] as const,
   bench: ['bench'] as const,
   benchRun: (id: number) => ['bench', id] as const,
   vectoriseBackends: ['vectorise', 'backends'],
