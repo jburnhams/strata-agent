@@ -1,4 +1,4 @@
-import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -8,10 +8,10 @@ from strataagent.review.github import ReviewGitHub
 
 
 def script(tmp_path: Path, body: str) -> str:
-    path = tmp_path / "token.sh"
-    path.write_text(f"#!/bin/sh\n{body}\n")
-    path.chmod(path.stat().st_mode | stat.S_IEXEC)
-    return str(path)
+    """A command (a Python script, so it runs the same on every OS) that runs `body`; paths are written with forward slashes for shlex."""
+    path = tmp_path / "token.py"
+    path.write_text(f"import sys\n{body}\n")
+    return f'"{Path(sys.executable).as_posix()}" "{path.as_posix()}"'
 
 
 def header(gh: ReviewGitHub) -> str:
@@ -21,7 +21,7 @@ def header(gh: ReviewGitHub) -> str:
 def test_the_token_is_renewed_from_the_command_once_it_is_old(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     clock = [1000.0]
     monkeypatch.setattr(github.time, "monotonic", lambda: clock[0])
-    monkeypatch.setenv("STRATA_AGENT_GITHUB_TOKEN_COMMAND", script(tmp_path, "echo fresh-token review-app[bot]"))
+    monkeypatch.setenv("STRATA_AGENT_GITHUB_TOKEN_COMMAND", script(tmp_path, "print('fresh-token review-app[bot]')"))
     gh = ReviewGitHub("old-token")
     assert header(gh) == "Bearer old-token"
     clock[0] += github.TOKEN_MAX_AGE_S - 1
@@ -39,7 +39,10 @@ def test_a_command_that_fails_keeps_the_old_token_and_asks_again_in_a_minute(
     clock = [0.0]
     monkeypatch.setattr(github.time, "monotonic", lambda: clock[0])
     marker = tmp_path / "ran"
-    monkeypatch.setenv("STRATA_AGENT_GITHUB_TOKEN_COMMAND", script(tmp_path, f"echo x >> {marker}; exit 1"))
+    monkeypatch.setenv(
+        "STRATA_AGENT_GITHUB_TOKEN_COMMAND",
+        script(tmp_path, f"open({marker.as_posix()!r}, 'a').write('x')\nsys.exit(1)"),
+    )
     gh = ReviewGitHub("old-token")
     clock[0] = github.TOKEN_MAX_AGE_S + 1
     assert header(gh) == "Bearer old-token"
