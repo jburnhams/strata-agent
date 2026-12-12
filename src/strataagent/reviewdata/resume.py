@@ -70,7 +70,9 @@ def export_run(s: Session, run_id: int) -> dict[str, Any]:
     }
 
 
-def import_dump(s: Session, dump: dict[str, Any], *, compaction: tuple[int, int] | None) -> int:
+def import_dump(
+    s: Session, dump: dict[str, Any], *, compaction: tuple[int, int] | None, max_tokens: int | None = None
+) -> int:
     """Put an exported failed review into the scratch database, the failed run's spec carrying `compaction`; returns the review row's id."""
     from datetime import datetime
 
@@ -96,6 +98,8 @@ def import_dump(s: Session, dump: dict[str, Any], *, compaction: tuple[int, int]
                 spec["compaction"] = (
                     {"trigger_chars": compaction[0], "keep_turns": compaction[1]} if compaction else None
                 )
+                if max_tokens:
+                    spec["max_tokens"] = max_tokens
                 row["spec_json"] = json.dumps(spec)
             rows.append(row)
         if name == "runs":  # a parent must exist before its child
@@ -181,7 +185,7 @@ def resume_one(
                 }
             )
         )
-        import_dump(session, dump, compaction=arm.compaction)
+        import_dump(session, dump, compaction=arm.compaction, max_tokens=arm.max_tokens)
         out = bench.run_bench_task(
             session,
             env={"RB_PR_JSON": str(pr_json), "RB_REPO": str(tree), "RB_AGENT": f"resume-{arm.name}"},

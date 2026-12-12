@@ -60,6 +60,7 @@ class Arm:
     large_prs: bool = True
     report_findings: bool = False
     compaction: tuple[int, int] | None = None
+    max_tokens: int | None = None  # a carried-on review's output cap per turn, when the arm changes it (`resume.py`)
     uncapped: bool = False  # no cap on a reviewer's findings or on the comments posted: what an eval of how many findings a reviewer makes needs
 
     def config(self) -> dict[str, Any]:
@@ -73,6 +74,7 @@ class Arm:
             "large_prs": self.large_prs,
             **({"compaction": list(self.compaction)} if self.compaction else {}),
             **({"uncapped": True} if self.uncapped else {}),
+            **({"max_tokens": self.max_tokens} if self.max_tokens else {}),
             **(
                 {"report_findings": True} if self.report_findings else {}
             ),  # absent when off, so earlier arms keep their configuration
@@ -102,6 +104,7 @@ def arms(model: str) -> dict[str, Arm]:
         u("r-light", compaction=(160_000, 8)),
         u("r-mid", compaction=(80_000, 4)),
         u("r-full", compaction=(30_000, 2)),
+        u("r-big", max_tokens=65_536),  # no compaction, a four times higher output cap per turn
     ):
         table[arm.name] = arm
     return table
