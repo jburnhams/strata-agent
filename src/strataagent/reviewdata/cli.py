@@ -307,6 +307,8 @@ def cmd_replay(a: argparse.Namespace) -> int:
                 or size.get(lab.pr_id, (0, 0))[1] > MAX_REVIEW_FILES
             ]
             chosen = chosen[: a.limit] if a.limit else chosen
+        if a.min_gold:  # the pull requests the other reviewers raised many findings on: where one `Complete` holding all of them is the question
+            chosen = [lab for lab in chosen if len([f for f in lab.findings if not f.own]) >= a.min_gold]
         ids = {f.item_id for lab in chosen for f in lab.findings if not f.own}
         texts = {r[0]: r[1] for r in s.execute(select(RdItem.id, RdItem.body).where(RdItem.id.in_(ids)))} if ids else {}
     out.mkdir(parents=True, exist_ok=True)
@@ -572,6 +574,7 @@ def add_parser(sub: Any) -> None:
         action="store_true",
         help="only pull requests over the size limits (the ones reviewed in pages); --limit then counts these",
     )
+    rp.add_argument("--min-gold", type=int, default=0, help="only pull requests with at least this many gold findings")
     rp.add_argument("--seed", type=int, default=7)
     rp.add_argument("--repeats", type=int, default=1)
     rp.add_argument("--workers", type=int, default=6)

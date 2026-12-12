@@ -18,6 +18,7 @@ from strataagent.models import AgentRun, RunEvent
 from strataagent.review import findings
 from strataagent.review.diff import ReviewDiff
 
+REPORT_MAX = 60  # findings one reviewer may hold: above `findings.MAX_FINDINGS` (15, the cap of one `Complete`), since spreading them over calls is the point
 BATCH_MAX = 5  # findings in one call: a large pull request needs a handful of calls, not one for each
 FINDING = "finding"
 WITHDRAWN = "finding_withdrawn"
@@ -111,9 +112,9 @@ def report(s: Session, run_id: int, diff: ReviewDiff, args: dict[str, Any]) -> t
     taken = 0
     refused = 0
     for n, item in enumerate(items, start=1):
-        if len(have) >= findings.MAX_FINDINGS:
+        if len(have) >= REPORT_MAX:
             lines.append(
-                f"finding {n} not recorded: {findings.MAX_FINDINGS} findings are held already; withdraw a weaker one first"
+                f"finding {n} not recorded: {REPORT_MAX} findings are held already; withdraw a weaker one first"
             )
             refused += 1
             continue

@@ -96,7 +96,7 @@ def test_a_call_takes_a_few_findings_and_withdraw_drops_one(db_session: Session,
 
 
 def test_the_cap_holds(db_session: Session, diff: ReviewDiff, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("strataagent.review.findings.MAX_FINDINGS", 1)
+    monkeypatch.setattr("strataagent.review.reported.REPORT_MAX", 1)
     run = new_run(db_session)
     text, refused = reported.report(
         db_session, run.id, diff, {"findings": [finding(), finding(title="a second problem")]}
