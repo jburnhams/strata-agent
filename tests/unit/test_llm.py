@@ -478,3 +478,31 @@ def test_only_a_restart_makes_a_followed_job_lost(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(llm.LlmError, match="no such job"):
         client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
     assert sent == [1]
+
+
+def test_a_group_answer_names_the_model_that_served_it_over_the_real_http_path(http_server: ScriptedServer):
+    http_server.route(
+        "POST",
+        "/v1/chat/completions",
+        {
+            "model": "muse-ember-1.1",
+            "strata": {"model": "muse-ember-1.1-api", "group": "free", "tried": []},
+            "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 1},
+        },
+    )
+    client = llm.StrataModelsClient(http_server.url)
+    resp = client.complete(llm.LlmRequest(model="free", messages=[{"role": "user", "content": "hi"}]))
+    assert resp.served_by == "muse-ember-1.1-api"
+    assert llm.preferring("free", resp.served_by) == "free:muse-ember-1.1-api"
+    assert llm.preferring("free", "") == "free"
+
+
+def test_an_answer_to_a_named_model_has_nothing_to_prefer():
+    from strata_python.clients import models as sm
+
+    for raw in (
+        {"text": "ok", "strata": {"model": "claude-haiku-5-5-api", "group": None, "tried": []}},  # a model, not a group
+        {"text": "ok"},  # an older service
+    ):
+        assert llm._from_chat_answer(sm.ChatAnswer.from_json(raw), raw).served_by == ""  # pyright: ignore[reportPrivateUsage]

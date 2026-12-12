@@ -9,6 +9,14 @@ Jonathan: the one-minute check was capped at three review polls at once, so whil
 - `src/strataagent/review/queue.py`, `dispatcher.py` (`_wanted`, `enqueue_pass`, `work`), `status.py` (`queued`), `cli.py` (`review enqueue|work|queue`), `models.py` (`PrReviewQueue`), migration `c7d4e9b2a1f3`; `docs/review.md` ("The review queue").
 - Scripts (outside the repo, in `dotfiles`): `strata-agent-review-work`, `strata-agent-review-slots`, and new `-check` and `-poll`.
 
+**A review that ends "stale" says which head took over and that the new one will be reviewed**
+Jonathan: the status comment read "Not reviewed b9c5766e: stale." with no sign that a new review would follow. The row now keeps the pipeline's detail ("PR is now open at 2283889") and the comment says the newer head is reviewed by the next poll.
+- `src/strataagent/review/dispatcher.py` (`_record`), `status.py`.
+
+**A run stays on the model that answered first, while its group still has it**
+Jonathan: with a group (`free`, `small`, ...) a run's turns landed on different models, which loses the provider's prompt cache and hands one model's tool calls to another (the Gemini "missing a thought_signature" failures). The first answer's `strata.model` is kept in the run state, and later calls ask for `<group>:<model key>` (strata-models #331); if the model is gone or fails, the service falls back to the rest of the group. Needs strata-models #331 deployed first: an older service does not know the syntax.
+- `src/strataagent/llm.py` (`LlmResponse.served_by`, `preferring`), `engine.py`; `docs/review.md`.
+
 **A Reviews page: every review the poller made, filtered, sorted and paged, with a Retry for failed ones**
 Jonathan: a page on strata-agent showing all reviews, paginated with filters and sorting, on the common code, and a way to run a failed review again. Paging is `strata_python.db.keyset` (strata-python 0.7.15; the pin moves from `>=0.5.5,<0.6` to `>=0.7.15,<0.8`, whose breaking changes are in `effects`, which this app does not use), with an id-only cursor; the search box and filters are strata-react's `FilterBar` (2.4.9+). Retry (`POST /api/reviews/{id}/retry`) marks a failed row `requested:`, which the poller takes on its next pass at once, from where it failed, whatever its age and earlier retries.
 - `src/strataagent/review/listing.py` (**new**): `list_reviews`, `summarise`, `request_retry`; LIKE wildcards in a search are text; times without a zone are sent as UTC.

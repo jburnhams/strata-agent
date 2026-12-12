@@ -683,3 +683,35 @@ def test_a_run_adds_up_what_was_charged_and_the_list_cost_separately(db_session:
     charged = DONE.model_copy(update={"usage": llm.LlmUsage(tokens_in=1, cost_usd=0.1)})
     finished = engine.drive_run(db_session, old.id, llm_client=FakeLlm([charged]), tools=tools, artifact_root=tmp_path)
     assert (finished.cost_usd, finished.list_cost_usd) == (0.6, 0.6)
+
+
+def test_a_run_on_a_group_stays_on_the_model_that_answered_first_also_when_continued_or_forked(
+    db_session: Session, tmp_path: Path
+) -> None:
+    def answer(model: str, name: str) -> llm.LlmResponse:
+        return llm.LlmResponse(
+            served_by=model,
+            tool_calls=[llm.LlmToolCall(id=name, name="Complete", arguments={"status": "done", "summary": "ok"})],
+        )
+
+    tools = ToolGroup([make_complete_tool()])
+    spec = engine.RunSpec(model="free", initial_user_message="go", system_prompt="s")
+    run = engine.create_run(db_session, spec)
+    # a final turn that is not accepted keeps the run going: use a plain text turn first, then the ending call
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(text="thinking", served_by="muse-ember-1.1-api"),
+            answer("gemini-4-hydrogen-api", "c1"),
+        ]
+    )
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    assert [r.model for r in fake.requests] == [
+        "free",
+        "free:muse-ember-1.1-api",
+    ]  # the second call prefers the first answer's model
+    state = json.loads(db_session.get(AgentRun, run.id).state_json)  # type: ignore[union-attr]
+    assert state["served_by"] == "muse-ember-1.1-api"  # the first answer's, not the last
+    again = engine.continue_run(db_session, db_session.get(AgentRun, run.id))  # type: ignore[arg-type]
+    assert json.loads(again.state_json)["served_by"] == "muse-ember-1.1-api"
+    child = engine.spawn_subagent(db_session, run.id, "a side task", mode="fork")
+    assert json.loads(child.state_json)["served_by"] == "muse-ember-1.1-api"
