@@ -56,6 +56,11 @@ def test_the_outcome_wording_for_each_ending(http_server: ScriptedServer) -> Non
         (("done", "clean", 0, 0), "nothing to post."),
         (("done", "all_held", 2, 0), "2 finding(s) held back"),
         (("skipped", "a draft", 0, 0), "Not reviewed"),
+        (
+            ("stale", "PR is now open at 2283889", 0, 0),
+            "PR is now open at 2283889. The newer head is reviewed by the next poll",
+        ),
+        (("stale", "stale", 0, 0), "the PR moved on. The newer head is reviewed by the next poll"),
         (("failed", '{"failure_kind": "infra_failure"}', 0, 0), "will be tried again"),
     ):
         st.finish(*args)

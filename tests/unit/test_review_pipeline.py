@@ -124,6 +124,7 @@ def test_the_review_is_not_posted_if_the_head_moved_while_it_ran(
     row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
     assert row is not None
     assert row.status == "stale"
+    assert row.detail == f"PR is now open at {'f' * 8}"  # says which head took over, not just "stale"
     assert posts(http_server) == []
 
 
