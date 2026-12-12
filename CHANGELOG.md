@@ -2,6 +2,16 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-12
+
+**A Reviews page: every review the poller made, filtered, sorted and paged**
+Jonathan: a page on strata-agent showing all reviews, paginated with filters and sorting, on the common code. Branch `claude/reviews-page`.
+- `src/strataagent/paging.py` (**new**): `keyset_page` and the cursor, the shared `Page` shape paged by `(sort value, id)` for a list the reader sorts (the id-only cursors of runs and problems cover a list that is always newest first). A candidate to move into strata-python.
+- `src/strataagent/review/listing.py` (**new**): `list_reviews` (filters repository, status, PR number and free text; sort by updated, first seen, repository, number, status, findings, comments posted, cost at list price; each row carries its links, its turns and its cost charged and at list price, summed from its agent runs) and `summarise` (counts by status, the repositories).
+- `src/strataagent/server/app.py`: `GET /api/reviews`, `GET /api/reviews/summary`; `web/openapi.json`, `web/src/api.generated.ts`.
+- `web/src/screens/ReviewsScreen.tsx` (**new**), `routes.tsx`, `Layout.tsx`, `api.ts`: the screen on `useInfiniteLoad` and `InfiniteList`, with `NativeSelect` and `useSearchParam` holding the filters and sort in the URL; a nav link. `web/src/mocks/*`, `web/tests/integration/ReviewsScreen.test.tsx`.
+- `tests/unit/test_paging.py`, `test_review_listing.py`: the cursor, each filter and sort, paging through the whole list in the same order whatever the sort (on SQLite and Postgres), a row added while paging, the links and costs, the endpoints.
+
 ## 2026-12-11
 
 **A review that was cut off carries on from its agent run instead of starting again; replays survive a restart**

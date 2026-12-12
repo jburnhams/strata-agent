@@ -275,6 +275,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Reviews */
+        get: operations["get_reviews_api_reviews_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/reviews/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Reviews Summary */
+        get: operations["get_reviews_summary_api_reviews_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs": {
         parameters: {
             query?: never;
@@ -1523,6 +1557,15 @@ export interface components {
             /** Total */
             total: number | null;
         };
+        /** Page[ReviewItem] */
+        Page_ReviewItem_: {
+            /** Items */
+            items: components["schemas"]["ReviewItem"][];
+            /** Next */
+            next: string | null;
+            /** Total */
+            total: number | null;
+        };
         /** Page[RunSummary] */
         Page_RunSummary_: {
             /** Items */
@@ -1611,6 +1654,82 @@ export interface components {
             option_id?: string | null;
             /** Text */
             text?: string | null;
+        };
+        /** RepoCount */
+        RepoCount: {
+            /** Count */
+            count: number;
+            /** Repo */
+            repo: string;
+        };
+        /**
+         * ReviewItem
+         * @description One reviewed (or skipped) PR head.
+         */
+        ReviewItem: {
+            /**
+             * Cost Usd
+             * @default 0
+             */
+            cost_usd: number;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            /** Detail */
+            detail: string;
+            /** Findings Posted */
+            findings_posted: number;
+            /** Findings Total */
+            findings_total: number;
+            /** Head Sha */
+            head_sha: string;
+            /** Id */
+            id: number;
+            /**
+             * List Cost Usd
+             * @default 0
+             */
+            list_cost_usd: number;
+            /** Noted At */
+            noted_at: string | null;
+            /** Number */
+            number: number;
+            /** Pipeline Run Id */
+            pipeline_run_id: number | null;
+            /** Pull Url */
+            pull_url: string;
+            /** Repo */
+            repo: string;
+            /** Review Url */
+            review_url: string | null;
+            /** Run Id */
+            run_id: number | null;
+            /** Status */
+            status: string;
+            /**
+             * Turns
+             * @default 0
+             */
+            turns: number;
+            /**
+             * Updated
+             * Format: date-time
+             */
+            updated: string;
+        };
+        /**
+         * ReviewSummary
+         * @description What the filters leave: how many, by status, and the repositories to choose from.
+         */
+        ReviewSummary: {
+            /** By Status */
+            by_status: components["schemas"]["StatusCount"][];
+            /** Repos */
+            repos: components["schemas"]["RepoCount"][];
+            /** Total */
+            total: number;
         };
         /**
          * RunBudgets
@@ -1936,6 +2055,13 @@ export interface components {
             state: "filed" | "declined";
             /** Title */
             title: string;
+        };
+        /** StatusCount */
+        StatusCount: {
+            /** Count */
+            count: number;
+            /** Status */
+            status: string;
         };
         /** StrataAgentSettings */
         StrataAgentSettings: {
@@ -2801,6 +2927,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClarifyRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_reviews_api_reviews_get: {
+        parameters: {
+            query?: {
+                repo?: string | null;
+                status?: string | null;
+                number?: number | null;
+                q?: string | null;
+                sort?: "updated" | "created" | "repo" | "number" | "status" | "findings" | "posted" | "cost";
+                order?: "asc" | "desc";
+                after?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ReviewItem_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_reviews_summary_api_reviews_summary_get: {
+        parameters: {
+            query?: {
+                repo?: string | null;
+                number?: number | null;
+                q?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewSummary"];
                 };
             };
             /** @description Validation Error */
