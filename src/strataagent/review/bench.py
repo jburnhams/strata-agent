@@ -24,6 +24,7 @@ from strata_python.github import PullRequest, Review, ReviewComment
 from strataagent import llm
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.review import dispatcher, post
+from strataagent.review import findings as findings_mod
 from strataagent.review.config import ReviewConfig
 from strataagent.review.findings import Finding, parse_findings
 from strataagent.review.github import ReviewGitHub
@@ -141,6 +142,7 @@ def run_bench_task(
     large_max_comments: int | None = DEFAULT_LARGE_MAX_COMMENTS,
     report_findings: bool = False,
     compaction: tuple[int, int] | None = None,
+    max_findings: int | None = findings_mod.MAX_FINDINGS,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
@@ -160,6 +162,7 @@ def run_bench_task(
         large_max_comments=large_max_comments,
         report_findings=report_findings,
         compaction=compaction,
+        max_findings=max_findings,
     )
     # The checkout is fetched by SHA from a local path: git refuses a SHA that is not an advertised ref unless told otherwise.
     os.environ.setdefault("GIT_CONFIG_COUNT", "1")
@@ -220,5 +223,6 @@ def run_bench_task(
         "large_max_comments": large_max_comments,
         "report_findings": report_findings,
         "compaction": list(compaction) if compaction else None,
+        "max_findings": max_findings,
         **extras,
     }

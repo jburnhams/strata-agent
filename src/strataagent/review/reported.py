@@ -18,7 +18,6 @@ from strataagent.models import AgentRun, RunEvent
 from strataagent.review import findings
 from strataagent.review.diff import ReviewDiff
 
-REPORT_MAX = 60  # findings one reviewer may hold: above `findings.MAX_FINDINGS` (15, the cap of one `Complete`), since spreading them over calls is the point
 BATCH_MAX = 5  # findings in one call: a large pull request needs a handful of calls, not one for each
 FINDING = "finding"
 WITHDRAWN = "finding_withdrawn"
@@ -85,7 +84,9 @@ def _add(s: Session, run_id: int, kind: str, payload: dict[str, Any]) -> None:
     )
 
 
-def report(s: Session, run_id: int, diff: ReviewDiff, args: dict[str, Any]) -> tuple[str, bool]:
+def report(
+    s: Session, run_id: int, diff: ReviewDiff, args: dict[str, Any], *, max_findings: int | None = None
+) -> tuple[str, bool]:
     """Record the valid findings of one call and answer with what was recorded, what was refused and why, and the refs held so far.
     The text, and whether the call recorded nothing and refused something (an error to the model)."""
     have = recorded(s, run_id)
@@ -112,9 +113,9 @@ def report(s: Session, run_id: int, diff: ReviewDiff, args: dict[str, Any]) -> t
     taken = 0
     refused = 0
     for n, item in enumerate(items, start=1):
-        if len(have) >= REPORT_MAX:
+        if max_findings is not None and len(have) >= max_findings:
             lines.append(
-                f"finding {n} not recorded: {REPORT_MAX} findings are held already; withdraw a weaker one first"
+                f"finding {n} not recorded: {max_findings} findings are held already; withdraw a weaker one first"
             )
             refused += 1
             continue

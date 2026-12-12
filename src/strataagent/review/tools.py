@@ -203,6 +203,7 @@ def make_review_complete(
     *,
     interdiff: ReviewDiff | None = None,
     reconcile_ids: tuple[str, ...] = (),
+    max_findings: int | None = findings.MAX_FINDINGS,
 ) -> ToolSpec:
     """Keel's `Complete` ending with the review's findings and the completion gate (`findings.gate` / `followup.gate_followup`)."""
     from strataagent.review import followup
@@ -213,11 +214,11 @@ def make_review_complete(
         if "findings" not in args:
             return ["`findings` is required: pass [] when the PR has nothing to report."]
         if is_followup:
-            return followup.gate_followup(diff, interdiff, reconcile_ids, args)
-        return findings.gate(diff, args)
+            return followup.gate_followup(diff, interdiff, reconcile_ids, args, max_findings=max_findings)
+        return findings.gate(diff, args, max_findings=max_findings)
 
     spec = make_complete_tool(check=check)
-    spec.parameters["properties"]["findings"] = findings.FINDINGS_SCHEMA
+    spec.parameters["properties"]["findings"] = findings.findings_schema(max_findings)
     if reconcile_ids:
         spec.parameters["properties"]["thread_updates"] = followup.THREAD_UPDATES_SCHEMA
         spec.description = (
@@ -232,12 +233,12 @@ def make_review_complete(
     return spec
 
 
-def make_report_findings(diff: ReviewDiff) -> ToolSpec:
+def make_report_findings(diff: ReviewDiff, *, max_findings: int | None = None) -> ToolSpec:
     """`ReportFindings`: record a few findings now, each with a ref, so a long review is not one giant `Complete` (review/reported.py)."""
     from strataagent.review import reported
 
     def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-        text, refused = reported.report(ctx.session, ctx.run_id, diff, args)
+        text, refused = reported.report(ctx.session, ctx.run_id, diff, args, max_findings=max_findings)
         return ToolResult(text=text, is_error=refused)
 
     return ToolSpec(
@@ -252,7 +253,7 @@ def make_report_findings(diff: ReviewDiff) -> ToolSpec:
             "type": "object",
             "properties": {
                 "findings": {
-                    **findings.FINDINGS_SCHEMA,
+                    **findings.findings_schema(max_findings),
                     "description": f"Up to {reported.BATCH_MAX} findings to record now.",
                 },
                 "withdraw": {
@@ -271,6 +272,7 @@ def review_tools(
     *,
     interdiff: ReviewDiff | None = None,
     reconcile_ids: tuple[str, ...] = (),
+    max_findings: int | None = findings.MAX_FINDINGS,
 ) -> list[ToolSpec]:
     tools = [
         make_read_file(ws),
@@ -282,5 +284,7 @@ def review_tools(
     ]
     if ws.checks:
         tools.append(make_run_check(ws))
-    tools.append(make_review_complete(ws.diff, interdiff=interdiff, reconcile_ids=reconcile_ids))
+    tools.append(
+        make_review_complete(ws.diff, interdiff=interdiff, reconcile_ids=reconcile_ids, max_findings=max_findings)
+    )
     return tools

@@ -284,9 +284,11 @@ def gate_followup(
     interdiff: ReviewDiff | None,
     reconcile_ids: Sequence[str],
     args: dict[str, Any],
+    *,
+    max_findings: int | None = findings_mod.MAX_FINDINGS,
 ) -> list[str]:
     """Completion gate for a follow-up review: validates new findings and thread reconciliation."""
-    problems = findings_mod.gate(full_diff, args)
+    problems = findings_mod.gate(full_diff, args, max_findings=max_findings)
     found, _ = findings_mod.parse_findings(args.get("findings"))
     if interdiff is not None:
         for n, f in enumerate(found, start=1):

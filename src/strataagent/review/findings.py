@@ -6,6 +6,7 @@ end (`tools.make_complete_tool(check=...)`), so a model that anchors a finding t
 fixes it, rather than the post stage silently dropping the comment. Judgement (is this real? is it needed at all?) is
 the second model's job, not the gate's."""
 
+import copy
 from typing import Any, Literal, cast
 
 from pydantic import Field, ValidationError
@@ -39,6 +40,15 @@ class ReviewReport(ApiModel):
 
     summary: str
     findings: list[Finding] = Field(default_factory=lambda: cast(list[Finding], []))
+
+
+def findings_schema(max_findings: int | None = MAX_FINDINGS) -> dict[str, Any]:
+    """The `findings` argument of `Complete`: capped at `max_findings`, or with no cap (None: the benchmark measures how many a reviewer finds)."""
+    schema = copy.deepcopy(FINDINGS_SCHEMA)
+    schema["description"] = schema["description"].replace(
+        f"Up to {MAX_FINDINGS} findings", "Every finding" if max_findings is None else f"Up to {max_findings} findings"
+    )
+    return schema
 
 
 FINDINGS_SCHEMA: dict[str, Any] = {
@@ -87,11 +97,11 @@ def parse_findings(raw: object) -> tuple[list[Finding], list[str]]:
     return found, problems
 
 
-def gate(diff: ReviewDiff, args: dict[str, Any]) -> list[str]:
+def gate(diff: ReviewDiff, args: dict[str, Any], *, max_findings: int | None = MAX_FINDINGS) -> list[str]:
     """Problems that stop `Complete(done)`: empty means the review may end."""
     found, problems = parse_findings(args.get("findings"))
-    if len(found) > MAX_FINDINGS:
-        problems.append(f"{len(found)} findings: report the {MAX_FINDINGS} strongest, not all of them.")
+    if max_findings is not None and len(found) > max_findings:
+        problems.append(f"{len(found)} findings: report the {max_findings} strongest, not all of them.")
     seen: set[tuple[str, int, str]] = set()
     for n, f in enumerate(found, start=1):
         target = diff.file(f.path)

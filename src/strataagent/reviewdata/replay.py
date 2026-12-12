@@ -36,6 +36,7 @@ from sqlalchemy.orm import Session
 
 from strataagent import llm
 from strataagent.models import RdReplay
+from strataagent.review import findings
 from strataagent.review.profiles import PROFILES
 from strataagent.reviewdata import archive
 from strataagent.reviewdata.golden import GoldFinding, PrLabels
@@ -59,6 +60,7 @@ class Arm:
     large_prs: bool = True
     report_findings: bool = False
     compaction: tuple[int, int] | None = None
+    uncapped: bool = False  # no cap on a reviewer's findings or on the comments posted: what an eval of how many findings a reviewer makes needs
 
     def config(self) -> dict[str, Any]:
         return {
@@ -70,6 +72,7 @@ class Arm:
             "large_max_comments": self.large_max_comments,
             "large_prs": self.large_prs,
             **({"compaction": list(self.compaction)} if self.compaction else {}),
+            **({"uncapped": True} if self.uncapped else {}),
             **(
                 {"report_findings": True} if self.report_findings else {}
             ),  # absent when off, so earlier arms keep their configuration
@@ -77,22 +80,24 @@ class Arm:
 
 
 def arms(model: str) -> dict[str, Arm]:
-    """The named arms: one per review profile (`review/profiles.py`), on `model` (the free `small` group while it is free)."""
+    """The named arms: one per review profile (`review/profiles.py`), on `model` (the free `small` group while it is free).
+
+    `u-*` arms are for measuring how many findings a reviewer makes: the `normal` profile with no cap on a reviewer's findings or on the comments
+    posted (`u-normal` the plain `Complete`, `u-report` with `ReportFindings`, `u-compact-*` with history compaction at three strengths: characters
+    before it starts, turns kept whole)."""
     table = {n: Arm(n, model, p.passes, p.max_comments, p.large_max_comments) for n, p in PROFILES.items()}
-    # `normal` with the large pull request's reviewers reporting findings as they go (review/reported.py): measured against `normal` on `--large`.
-    table["normal-report"] = Arm(
-        "normal-report",
-        model,
-        1,
-        table["normal"].max_comments,
-        table["normal"].large_max_comments,
-        report_findings=True,
-    )
-    # Compaction at three strengths (characters in the history before it starts, turns kept whole), on the normal profile: measured on `--large` against `normal`.
-    for name, chars, turns in (("compact-light", 160_000, 8), ("compact-mid", 80_000, 4), ("compact-full", 30_000, 2)):
-        table[name] = Arm(
-            name, model, 1, table["normal"].max_comments, table["normal"].large_max_comments, compaction=(chars, turns)
-        )
+
+    def u(name: str, **over: Any) -> Arm:
+        return Arm(name, model, 1, None, None, uncapped=True, **over)
+
+    for arm in (
+        u("u-normal"),
+        u("u-report", report_findings=True),
+        u("u-compact-light", compaction=(160_000, 8)),
+        u("u-compact-mid", compaction=(80_000, 4)),
+        u("u-compact-full", compaction=(30_000, 2)),
+    ):
+        table[arm.name] = arm
     return table
 
 
@@ -333,6 +338,7 @@ def run_one(
                 large_max_comments=arm.large_max_comments,
                 report_findings=arm.report_findings,
                 compaction=arm.compaction,
+                max_findings=None if arm.uncapped else findings.MAX_FINDINGS,
             )
         row["findings"] = out.get("findings", [])
         row["usage"] = out.get("usage", {})

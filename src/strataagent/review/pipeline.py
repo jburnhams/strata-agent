@@ -27,6 +27,7 @@ from strata_python.http import HttpError
 
 from strataagent import engine, pipelines
 from strataagent.builtins import make_read_tool
+from strataagent.review import findings as findings_mod
 from strataagent.review import followup, large, passes, post, reported
 from strataagent.review.config import ReviewConfig
 from strataagent.review.diff import (
@@ -104,6 +105,8 @@ class ReviewRuntime:
     report_findings: bool = False
     # (characters, turns kept): compact a review's history as it grows (engine.Compaction); None keeps it whole.
     compaction: tuple[int, int] | None = None
+    # The most findings one reviewer may report (`findings.MAX_FINDINGS`); None is no cap, for a benchmark that measures how many it finds.
+    max_findings: int | None = findings_mod.MAX_FINDINGS
     # Whether each review is logged to the review data store with its configuration and the pull request's features (reviewdata/live.py).
     log_review_data: bool = True
     # False only for a benchmark that must review every task to measure the reviewer itself (review/bench.py).
@@ -416,13 +419,13 @@ def review_stage(
                     ws.co, str(fu["last_head_sha"]), str(data["head_sha"]), fmt=rt.diff_format
                 )
                 interdiff.fit(MAX_DIFF_CHARS)
-        tools = review_tools(ws, interdiff=interdiff, reconcile_ids=reconcile_ids)
+        tools = review_tools(ws, interdiff=interdiff, reconcile_ids=reconcile_ids, max_findings=rt.max_findings)
         if sc is not None and sc.pages and len(sc.pages) > 1:
             tools.insert(-1, large.make_diff_page(sc.pages))  # before `Complete`, which stays last
         if rt.compaction:
             tools.insert(-1, make_read_tool())  # reads back a compacted result by its artifact ref
         if sc is not None and rt.report_findings:
-            tools.insert(-1, make_report_findings(ws.diff))
+            tools.insert(-1, make_report_findings(ws.diff, max_findings=rt.max_findings))
         status = rt.statuses.get((str(data["repo"]), int(data["number"]), str(data["head_sha"])))
         return ToolGroup(watch_tools(tools, status) if status is not None else tools)
 
