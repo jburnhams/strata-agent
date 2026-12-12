@@ -472,7 +472,7 @@ def cmd_router(a: argparse.Namespace) -> int:
     for split, rep in res.items():
         meta = rep["_meta"]
         print(
-            f"{split}: {meta['pull_requests']} pull requests, {meta['repositories']} repositories, arms {meta['arms']}"
+            f"{split}: {meta['pull_requests']} pull requests, {meta['repositories']} repositories, arms {meta['arms']}, gold {meta['gold']}"
         )
         for name, r in rep.items():
             if name == "_meta":

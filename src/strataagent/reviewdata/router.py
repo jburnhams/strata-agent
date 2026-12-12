@@ -61,6 +61,9 @@ class Data:
     fn: np.ndarray
     cost: np.ndarray
     notes: list[str] = field(default_factory=lambda: [])
+    gold: str = (
+        "high"  # which gold findings the outcomes count (`build_data`), kept so a saved report says what it measured
+    )
 
     def subset(self, idx: list[int]) -> "Data":
         i = np.array(idx, dtype=int)
@@ -76,6 +79,7 @@ class Data:
             self.fn[i],
             self.cost[i],
             self.notes,
+            self.gold,
         )
 
     @property
@@ -133,7 +137,7 @@ def build_data(
         for c, name in enumerate(names):
             if name in recs[k]:
                 x[i, c] = recs[k][name]
-    return Data(prs, [k[0] for k in prs], [created(*k) for k in prs], arms, x, names, tp, fp, fn, cost)
+    return Data(prs, [k[0] for k in prs], [created(*k) for k in prs], arms, x, names, tp, fp, fn, cost, gold=gold)
 
 
 # ---- objective and policies ----------------------------------------------------------------------------------------
@@ -457,7 +461,7 @@ def summarise(d: Data, choices: dict[str, np.ndarray], *, boot: int = 1000, seed
         out[name]["f1_vs_fixed_ci95"] = (
             [round(diffs[int(0.025 * len(diffs))], 4), round(diffs[int(0.975 * len(diffs)) - 1], 4)] if diffs else None
         )
-    out["_meta"] = {"pull_requests": int(rows_ok.sum()), "repositories": len(repos), "arms": d.arms}
+    out["_meta"] = {"pull_requests": int(rows_ok.sum()), "repositories": len(repos), "arms": d.arms, "gold": d.gold}
     return out
 
 

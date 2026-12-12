@@ -256,5 +256,7 @@ def test_gold_high_counts_only_the_findings_a_reviewer_is_for() -> None:
     high = router.build_data([{**score, **both}], lambda r, n: {}, lambda r, n: "2026-12-01", names=[])
     every = router.build_data([{**score, **both}], lambda r, n: {}, lambda r, n: "2026-12-01", names=[], gold="all")
     assert (high.tp[0, 0], high.fn[0, 0]) == (2.0, 0.0)  # both high findings found
-    assert (every.tp[0, 0], every.fn[0, 0]) == (1.0, 3.0)  # one of four nits and all
+    assert (every.tp[0, 0], every.fn[0, 0]) == (1.0, 3.0)  # one of four gold findings matched, all four counted
     assert high.fp[0, 0] == every.fp[0, 0] == 2.0
+    assert (high.gold, every.gold) == ("high", "all")
+    assert high.subset([0]).gold == "high"  # a saved report says what it measured
