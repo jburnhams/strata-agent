@@ -186,5 +186,5 @@ def test_compaction_setting_parses(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings._compaction("OFF") == "off"
     assert settings._compaction("120000:4") == "120000:4"
     for bad in ("12", "a:b", "10:1", "5000:0"):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="review_compaction"):
             settings._compaction(bad)
