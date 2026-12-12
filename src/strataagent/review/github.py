@@ -1,11 +1,19 @@
 """The GitHub client the review uses."""
 
+import logging
 import os
+import re
+import shlex
+import subprocess
+import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, cast
 
 from strata_python.github import GitHub
 from strata_python.http import HttpError
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -70,8 +78,57 @@ mutation($threadId: ID!) {
 """
 
 
+# A GitHub App's installation token lasts an hour; a review waiting on a slow model (or a queue of them) can run longer, and its last step
+# (posting) then met "401 Bad credentials" after the whole review was paid for (strata-python #218, 2026-12-12). The token is asked for again
+# from a command (the script that minted it) once it is this old.
+TOKEN_MAX_AGE_S = 45 * 60
+_TOKEN = re.compile(
+    r"[A-Za-z0-9_\-]{20,}"
+)  # what a GitHub token looks like (ghs_..., github_pat_...): the first word the command printed
+
+
 class ReviewGitHub(GitHub):
-    """strata-python's GitHub client plus the two reads polling many repositories needs (candidates to move upstream)."""
+    """strata-python's GitHub client plus the two reads polling many repositories needs (candidates to move upstream).
+
+    With `STRATA_AGENT_GITHUB_TOKEN_COMMAND` set (a command that prints `<token> <login>`, the app-token script), the token is renewed
+    when it is older than `TOKEN_MAX_AGE_S`, before the request that would have used it, so a long review never posts with an expired one."""
+
+    def __init__(self, *args: Any, **kw: Any) -> None:
+        super().__init__(*args, **kw)
+        self._token_command = os.environ.get("STRATA_AGENT_GITHUB_TOKEN_COMMAND", "")
+        self._token_born = time.monotonic()
+        self._token_lock = threading.Lock()
+
+    def _headers(self) -> dict[str, str]:
+        self.fresh_token()
+        return super()._headers()
+
+    def fresh_token(self) -> str:
+        """The token to use now, renewed first if it is old: what a `git fetch` reads (a checkout starts long after the last API call can be)."""
+        if self._token_command and time.monotonic() - self._token_born > TOKEN_MAX_AGE_S:
+            self._renew_token()
+        return self.token
+
+    def _renew_token(self) -> None:
+        with self._token_lock:
+            if time.monotonic() - self._token_born <= TOKEN_MAX_AGE_S:
+                return  # another thread renewed it while this one waited
+            try:
+                out = subprocess.run(  # noqa: S603 - the owner's own command, from the environment
+                    shlex.split(self._token_command), capture_output=True, text=True, timeout=60, check=True
+                ).stdout.split()
+            except (OSError, ValueError, subprocess.SubprocessError) as e:  # ValueError: a command that does not parse
+                log.warning(
+                    "could not renew the GitHub token: %s", e
+                )  # the old one may still work: carry on, and try again in a minute
+                self._token_born = time.monotonic() - TOKEN_MAX_AGE_S + 60
+                return
+            if out and _TOKEN.fullmatch(out[0]):
+                self.token = out[0]
+                self._token_born = time.monotonic()
+            else:  # an exit 0 that printed something else is not a token: keep the old one and try again in a minute
+                log.warning("the GitHub token command printed no token")
+                self._token_born = time.monotonic() - TOKEN_MAX_AGE_S + 60
 
     def owned_repos(self) -> list[dict[str, Any]]:
         """The repositories the token's account owns, private ones included (`GET /user/repos?affiliation=owner`); for a GitHub App's

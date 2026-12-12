@@ -641,6 +641,7 @@ def test_a_post_stage_failure_from_github_is_marked_for_a_later_retry() -> None:
     for error, marked in (
         ("api.github.com answered 500", True),
         ("api.github.com answered 403: API rate limit exceeded", True),
+        ("api.github.com answered 401: Bad credentials", True),
         ("api.github.com answered 404", False),
     ):
         run = type(

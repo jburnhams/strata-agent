@@ -243,7 +243,7 @@ def answer_question(
     remove_tree(workdir)
     workdir.parent.mkdir(parents=True, exist_ok=True)
     try:
-        co = checkout(rt.gh.clone_url(pr.repo), pr.head_sha, pr.base_sha, workdir, token=rt.gh.token or None)
+        co = checkout(rt.gh.clone_url(pr.repo), pr.head_sha, pr.base_sha, workdir, token=rt.gh.fresh_token() or None)
         pr_diff = diff_mod.build_diff(co, fmt=rt.diff_format)
         pr_diff.fit(MAX_DIFF_CHARS)
         ws = ReviewWorkspace(co=co, diff=pr_diff, checks={}, numbered=rt.numbered_tools, require_isolation=True)

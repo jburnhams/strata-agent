@@ -503,7 +503,7 @@ def _record(s: Session, row: PrReview, run: PipelineRun) -> None:
         if (
             not kind
             and out.get("stage") == "post"
-            and re.search(r"answered (5\d\d|429)|rate limit", str(out.get("error", "")))
+            and re.search(r"answered (5\d\d|429|401)|rate limit|Bad credentials", str(out.get("error", "")))
         ):
             kind = "infra_failure"  # GitHub was down or limiting us at the post step: a later poll asks again
         # The kind leads the detail: a long error text must not push it past the stored length (a poll reads it to decide on a retry).
