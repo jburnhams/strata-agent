@@ -240,7 +240,8 @@ export function ReviewsScreen() {
           </EmptyState>
         }
         end={filtered ? 'That is every review that matches.' : 'That is every review.'}
-        estimateSize={64}
+        scroll="page"
+        listClassName="grid"
       >
         {r => <ReviewRow r={r} />}
       </InfiniteList>
