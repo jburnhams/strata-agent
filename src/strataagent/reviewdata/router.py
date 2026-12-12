@@ -102,10 +102,11 @@ def build_data(
     created: Callable[[str, int], str],
     *,
     names: list[str] | None = None,
+    gold: str = "high",
 ) -> Data:
     """One row per pull request with its features and, per arm, the mean outcome over the repeats scored. `feats` gives a
     stored feature record by (repo, number) (None: unknown), `names` limits the features used (default: every numeric one
-    seen)."""
+    seen). `gold` is which gold findings count: `high` (the judge's high and medium ones: what a reviewer is for) or `all` (nits too)."""
     arms = sorted({s["arm"] for s in scores if s.get("scored")})
     by_pr: dict[tuple[str, int], dict[str, list[dict[str, Any]]]] = {}
     for s in scores:
@@ -122,9 +123,9 @@ def build_data(
             rows = by_pr[k].get(arm)
             if not rows:
                 continue
-            m = [r["gold_matched"] for r in rows]
-            tp[i, j] = float(np.mean(m))
-            fn[i, j] = float(np.mean([r["gold"] - r["gold_matched"] for r in rows]))
+            total, hit = ("gold_high", "gold_high_matched") if gold == "high" else ("gold", "gold_matched")
+            tp[i, j] = float(np.mean([r[hit] for r in rows]))
+            fn[i, j] = float(np.mean([r[total] - r[hit] for r in rows]))
             fp[i, j] = float(np.mean([r["posted"] - r["posted_matching"] for r in rows]))
             cost[i, j] = float(np.mean([r.get("cost_usd", 0.0) for r in rows]))
     x = np.full((n, len(names)), np.nan)

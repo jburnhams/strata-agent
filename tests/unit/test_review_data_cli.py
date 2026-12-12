@@ -409,7 +409,7 @@ def test_router_prints_the_experiment_and_refuses_an_empty_folder(
     from tests.unit.test_review_router import synthetic
 
     args = argparse.Namespace(
-        out_dir=str(tmp_path / "none"), features="all", folds=3, boot=20, json=False, repos_dir=None
+        out_dir=str(tmp_path / "none"), features="all", gold="high", folds=3, boot=20, json=False, repos_dir=None
     )
     with pytest.raises(SystemExit, match="no scored replays"):
         cli.cmd_router(args)
@@ -429,7 +429,9 @@ def test_router_prints_the_experiment_and_refuses_an_empty_folder(
             )
         )
         (d / f"{stem}.score.json").write_text(json.dumps(s))
-    args = argparse.Namespace(out_dir=str(out), features="all", folds=3, boot=20, json=False, repos_dir=None)
+    args = argparse.Namespace(
+        out_dir=str(out), features="all", gold="high", folds=3, boot=20, json=False, repos_dir=None
+    )
     assert cli.cmd_router(args) == 0
     text = capsys.readouterr().out
     assert "unseen_repos:" in text

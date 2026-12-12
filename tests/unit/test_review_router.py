@@ -15,7 +15,7 @@ def score(
 ) -> dict[str, Any]:
     return {
         "repo": repo, "number": number, "arm": arm, "scored": True, "gold": gold, "gold_matched": matched,
-        "posted": posted, "posted_matching": posted_matching, "cost_usd": cost,
+        "gold_high": gold, "gold_high_matched": matched, "posted": posted, "posted_matching": posted_matching, "cost_usd": cost,
     }  # fmt: skip
 
 
@@ -237,3 +237,24 @@ def test_boosted_policy_learns_the_interaction() -> None:
     big = d.features[:, d.names.index("added")] >= router.RULES_LINES
     assert np.mean([d.arms[c] == "extended" for c in chosen[big]]) > 0.7
     assert "xgboost" in [q.name for q in router.available_policies()]
+
+
+def test_gold_high_counts_only_the_findings_a_reviewer_is_for() -> None:
+    score = {
+        "repo": "a/b",
+        "number": 1,
+        "arm": "normal",
+        "scored": True,
+        "gold": 4,
+        "gold_matched": 1,
+        "gold_high": 2,
+        "gold_high_matched": 2,
+        "posted": 3,
+        "posted_matching": 1,
+    }
+    both = {"cost_usd": 0.0}
+    high = router.build_data([{**score, **both}], lambda r, n: {}, lambda r, n: "2026-12-01", names=[])
+    every = router.build_data([{**score, **both}], lambda r, n: {}, lambda r, n: "2026-12-01", names=[], gold="all")
+    assert (high.tp[0, 0], high.fn[0, 0]) == (2.0, 0.0)  # both high findings found
+    assert (every.tp[0, 0], every.fn[0, 0]) == (1.0, 3.0)  # one of four nits and all
+    assert high.fp[0, 0] == every.fp[0, 0] == 2.0
