@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-12
 
+**A review that ends "stale" says which head took over and that the new one will be reviewed**
+Jonathan: the status comment read "Not reviewed b9c5766e: stale." with no sign that a new review would follow. The row now keeps the pipeline's detail ("PR is now open at 2283889") and the comment says the newer head is reviewed by the next poll.
+- `src/strataagent/review/dispatcher.py` (`_record`), `status.py`.
+
 **A run stays on the model that answered first, while its group still has it**
 Jonathan: with a group (`free`, `small`, ...) a run's turns landed on different models, which loses the provider's prompt cache and hands one model's tool calls to another (the Gemini "missing a thought_signature" failures). The first answer's `strata.model` is kept in the run state, and later calls ask for `<group>:<model key>` (strata-models #331); if the model is gone or fails, the service falls back to the rest of the group. Needs strata-models #331 deployed first: an older service does not know the syntax.
 - `src/strataagent/llm.py` (`LlmResponse.served_by`, `preferring`), `engine.py`; `docs/review.md`.

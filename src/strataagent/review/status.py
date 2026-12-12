@@ -390,8 +390,10 @@ class ReviewStatus:
                 text = f"Reviewed {head} (automated, {self.model}): nothing to post" + (
                     f" ({findings} finding(s) held back)." if findings else "."
                 )
+            elif status == "stale" and detail.startswith("PR is now open"):
+                text = f"Not reviewed {head}: {detail}. The newer head is reviewed by the next poll; this comment is updated then."
             elif status in ("skipped", "stale"):
-                text = f"Not reviewed {head}: {detail or status}."
+                text = f"Not reviewed {head}: {detail if detail not in ('', 'stale') else 'the PR moved on'}."
             else:
                 text = f"The review of {head} did not finish ({detail[:200] or status})."
                 if "infra_failure" in detail:
