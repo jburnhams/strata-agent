@@ -21,16 +21,18 @@ def header(gh: ReviewGitHub) -> str:
 def test_the_token_is_renewed_from_the_command_once_it_is_old(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     clock = [1000.0]
     monkeypatch.setattr(github.time, "monotonic", lambda: clock[0])
-    monkeypatch.setenv("STRATA_AGENT_GITHUB_TOKEN_COMMAND", script(tmp_path, "print('fresh-token review-app[bot]')"))
+    monkeypatch.setenv(
+        "STRATA_AGENT_GITHUB_TOKEN_COMMAND", script(tmp_path, "print('fresh-token-0123456789abcdef review-app[bot]')")
+    )
     gh = ReviewGitHub("old-token")
     assert header(gh) == "Bearer old-token"
     clock[0] += github.TOKEN_MAX_AGE_S - 1
     assert header(gh) == "Bearer old-token"  # not old enough yet
     clock[0] += 2
-    assert header(gh) == "Bearer fresh-token"
-    assert gh.token == "fresh-token"  # what a checkout reads too
+    assert header(gh) == "Bearer fresh-token-0123456789abcdef"
+    assert gh.token == "fresh-token-0123456789abcdef"  # what a checkout reads too
     clock[0] += 60
-    assert header(gh) == "Bearer fresh-token"  # and not asked for again at once
+    assert header(gh) == "Bearer fresh-token-0123456789abcdef"  # and not asked for again at once
 
 
 def test_a_command_that_fails_keeps_the_old_token_and_asks_again_in_a_minute(
@@ -61,3 +63,35 @@ def test_without_a_command_the_token_is_never_renewed(monkeypatch: pytest.Monkey
     gh = ReviewGitHub("pat")
     clock[0] = 10 * github.TOKEN_MAX_AGE_S
     assert header(gh) == "Bearer pat"
+
+
+def test_a_checkout_reads_a_renewed_token_through_fresh_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [0.0]
+    monkeypatch.setattr(github.time, "monotonic", lambda: clock[0])
+    monkeypatch.setenv(
+        "STRATA_AGENT_GITHUB_TOKEN_COMMAND", script(tmp_path, "print('fresh-token-0123456789abcdef bot')")
+    )
+    gh = ReviewGitHub("old-token")
+    clock[0] = github.TOKEN_MAX_AGE_S + 5  # no API call since: only the checkout asks
+    assert gh.fresh_token() == "fresh-token-0123456789abcdef"
+
+
+@pytest.mark.parametrize("body", ["print('warning: no network')", "print()", "print('x')"])
+def test_a_command_that_prints_no_token_leaves_the_old_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str
+) -> None:
+    clock = [0.0]
+    monkeypatch.setattr(github.time, "monotonic", lambda: clock[0])
+    monkeypatch.setenv("STRATA_AGENT_GITHUB_TOKEN_COMMAND", script(tmp_path, body))
+    gh = ReviewGitHub("old-token")
+    clock[0] = github.TOKEN_MAX_AGE_S + 5
+    assert gh.fresh_token() == "old-token"
+
+
+def test_a_command_that_does_not_parse_keeps_the_old_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [0.0]
+    monkeypatch.setattr(github.time, "monotonic", lambda: clock[0])
+    monkeypatch.setenv("STRATA_AGENT_GITHUB_TOKEN_COMMAND", "echo 'unbalanced")
+    gh = ReviewGitHub("old-token")
+    clock[0] = github.TOKEN_MAX_AGE_S + 5
+    assert gh.fresh_token() == "old-token"

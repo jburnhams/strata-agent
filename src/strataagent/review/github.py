@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import shlex
 import subprocess
 import threading
@@ -81,6 +82,9 @@ mutation($threadId: ID!) {
 # (posting) then met "401 Bad credentials" after the whole review was paid for (strata-python #218, 2026-12-12). The token is asked for again
 # from a command (the script that minted it) once it is this old.
 TOKEN_MAX_AGE_S = 45 * 60
+_TOKEN = re.compile(
+    r"[A-Za-z0-9_\-]{20,}"
+)  # what a GitHub token looks like (ghs_..., github_pat_...): the first word the command printed
 
 
 class ReviewGitHub(GitHub):
@@ -96,9 +100,14 @@ class ReviewGitHub(GitHub):
         self._token_lock = threading.Lock()
 
     def _headers(self) -> dict[str, str]:
+        self.fresh_token()
+        return super()._headers()
+
+    def fresh_token(self) -> str:
+        """The token to use now, renewed first if it is old: what a `git fetch` reads (a checkout starts long after the last API call can be)."""
         if self._token_command and time.monotonic() - self._token_born > TOKEN_MAX_AGE_S:
             self._renew_token()
-        return super()._headers()
+        return self.token
 
     def _renew_token(self) -> None:
         with self._token_lock:
@@ -108,15 +117,18 @@ class ReviewGitHub(GitHub):
                 out = subprocess.run(  # noqa: S603 - the owner's own command, from the environment
                     shlex.split(self._token_command), capture_output=True, text=True, timeout=60, check=True
                 ).stdout.split()
-            except (OSError, subprocess.SubprocessError) as e:
+            except (OSError, ValueError, subprocess.SubprocessError) as e:  # ValueError: a command that does not parse
                 log.warning(
                     "could not renew the GitHub token: %s", e
                 )  # the old one may still work: carry on, and try again in a minute
                 self._token_born = time.monotonic() - TOKEN_MAX_AGE_S + 60
                 return
-            if out:
+            if out and _TOKEN.fullmatch(out[0]):
                 self.token = out[0]
                 self._token_born = time.monotonic()
+            else:  # an exit 0 that printed something else is not a token: keep the old one and try again in a minute
+                log.warning("the GitHub token command printed no token")
+                self._token_born = time.monotonic() - TOKEN_MAX_AGE_S + 60
 
     def owned_repos(self) -> list[dict[str, Any]]:
         """The repositories the token's account owns, private ones included (`GET /user/repos?affiliation=owner`); for a GitHub App's
