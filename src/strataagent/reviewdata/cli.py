@@ -438,13 +438,21 @@ def cmd_resume_failed(a: argparse.Namespace) -> int:
     with db.session() as s:
         ids = a.run_id or [r.id for r in resume.failed_runs(s, since_days=a.days)]
         dumps: dict[int, Path] = {}
+        dumps_meta: dict[int, tuple[str, int]] = {}
         for i in ids:
             try:
-                dumps[i] = resume.keep(out, resume.export_run(s, i))
+                dump = resume.export_run(s, i)
+                dumps[i] = resume.keep(out, dump)
+                dumps_meta[i] = (str(dump["repo"]), int(dump["number"]))
             except ValueError as e:  # a run with no review row (a back-test, a follow-up): nothing to carry on
                 print(f"  run {i} skipped: {e}")
         ids = list(dumps)
-    jobs = [(n, i) for i in ids for n in a.arm]
+    jobs = [
+        (n, i)
+        for i in ids
+        for n in a.arm
+        if not replay.finished(replay.result_path(out, n, str(dumps_meta[i][0]), int(dumps_meta[i][1]), i))
+    ]  # a resume that finished is not done again
     print(f"{len(ids)} failed runs, {len(jobs)} resumes")
     if a.dry_run:
         return 0
