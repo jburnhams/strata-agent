@@ -185,17 +185,19 @@ def heartbeat(
     """Keep the claim alive while the body runs, from a thread with a session of its own (none without a `session_factory`: the claim
     then lapses after LEASE, which suits only a short body, as in tests)."""
     stop = threading.Event()
+    thread: threading.Thread | None = None
+    if session_factory is not None:
+        factory = session_factory
 
-    def beat() -> None:
-        while not stop.wait(every):
-            try:
-                with session_factory() as own:  # type: ignore[misc]
-                    renew(own, item_id, worker)
-            except Exception as e:  # a missed beat is made up by the next; a lapse is recovered from
-                log.warning("could not renew the claim on queue item %s: %s", item_id, e)
+        def beat() -> None:
+            while not stop.wait(every):
+                try:
+                    with factory() as own:
+                        renew(own, item_id, worker)
+                except Exception as e:  # a missed beat is made up by the next; a lapse is recovered from
+                    log.warning("could not renew the claim on queue item %s: %s", item_id, e)
 
-    thread = threading.Thread(target=beat, name=f"queue-heartbeat-{item_id}", daemon=True) if session_factory else None
-    if thread is not None:
+        thread = threading.Thread(target=beat, name=f"queue-heartbeat-{item_id}", daemon=True)
         thread.start()
     try:
         yield

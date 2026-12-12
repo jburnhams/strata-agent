@@ -172,3 +172,29 @@ def test_after_a_restart_the_review_the_dead_slot_left_running_is_taken_up_again
         (7, "done")
     ]  # not left `running` for the two hours before polls call it interrupted
     assert db_session.scalars(select(PrReviewQueue)).all() == []
+
+
+def test_the_heartbeat_renews_the_claim_while_the_body_runs(tmp_path: Path) -> None:
+    import time
+
+    from sqlalchemy import create_engine
+
+    from strataagent.models import Base
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'queue.db'}"
+    )  # a file database: the heartbeat's thread has a session of its own
+    Base.metadata.create_all(engine)
+    with Session(engine) as s:
+        queue.enqueue(s, REPO, 7)
+        item = queue.claim(s, "w1")
+        assert item is not None
+        old = datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=5)
+        item.claimed_at = old
+        s.commit()
+        with queue.heartbeat(lambda: Session(engine), item.id, "w1", every=0.05):
+            time.sleep(0.4)
+        s.refresh(item)
+        at = item.claimed_at
+        assert at is not None
+        assert (at if at.tzinfo else at.replace(tzinfo=datetime.UTC)) > old + datetime.timedelta(minutes=4)
