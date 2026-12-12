@@ -478,3 +478,16 @@ def test_only_a_restart_makes_a_followed_job_lost(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(llm.LlmError, match="no such job"):
         client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
     assert sent == [1]
+
+
+def test_a_chat_answer_names_the_model_that_served_it_and_a_group_prefers_it_next_time():
+    from strata_python.clients import models as sm
+
+    raw = {"text": "ok", "strata": {"model": "muse-ember-1.1-api", "group": "free"}}
+    resp = llm._from_chat_answer(sm.ChatAnswer.from_json(raw), raw)  # pyright: ignore[reportPrivateUsage]
+    assert resp.served_by == "muse-ember-1.1-api"
+    bare = {"text": "ok"}
+    assert llm._from_chat_answer(sm.ChatAnswer.from_json(bare), bare).served_by == ""  # pyright: ignore[reportPrivateUsage]
+    assert llm.preferring("free", "muse-ember-1.1-api") == "free:muse-ember-1.1-api"
+    assert llm.preferring("free", "") == "free"
+    assert llm.preferring("some-model-api", "muse-ember-1.1-api") == "some-model-api"

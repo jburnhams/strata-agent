@@ -666,6 +666,8 @@ def _apply_response(
     run.turns += 1
     if resp.resolved_model:
         run.resolved_model = resp.resolved_model
+    if resp.served_by:
+        state["served_by"] = resp.served_by  # the next call prefers it while its group still has it (llm.preferring)
     run.tokens_in += resp.usage.tokens_in
     run.tokens_out += resp.usage.tokens_out
     run.cache_read += resp.usage.cache_read
@@ -1199,7 +1201,7 @@ def step_run(
 
     def build_request() -> llm.LlmRequest:
         return llm.LlmRequest(
-            model=spec.model,
+            model=llm.preferring(spec.model, str(state.get("served_by") or "")),
             priority=spec.priority,
             system=str(state.get("effective_system_prompt") or spec.system_prompt),
             messages=_materialise_messages(s, state["messages"], artifact_root=artifact_root),
