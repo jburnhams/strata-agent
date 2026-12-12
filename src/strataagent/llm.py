@@ -178,7 +178,9 @@ def _from_chat_answer(ans: sm.ChatAnswer, raw: object = None) -> LlmResponse:
 
 _T = TypeVar("_T")
 # strata-models stops waiting on a slow call before the call stops: it answers with the job to ask about.
-_RESTARTED = re.compile(r"restarted while this ran|no such job|job \d+ not found|unknown job", re.IGNORECASE)
+_RESTARTED = re.compile(
+    r"restarted while this ran", re.IGNORECASE
+)  # only the restart: a job lost any other way may have been billed
 
 
 class _JobLost(Exception):
@@ -246,12 +248,20 @@ class StrataModelsClient:
     RESUBMITS = 2
 
     def complete(self, req: LlmRequest) -> LlmResponse:
-        for _ in range(self.RESUBMITS + 1):
+        first = time.monotonic()
+        for attempt in range(self.RESUBMITS + 1):
             try:
                 return self._complete_once(req)
             except _JobLost:
-                continue  # strata-models came back, but the call it was running did not: ask again
-        raise LlmInfrastructureError(f"strata-models restarted under the call {self.RESUBMITS + 1} times running")
+                # strata-models came back, but the call it was running did not: ask again, if another whole attempt (a call as long as the
+                # longest allowed and the restart allowance) still fits in the engine's lease; else fail as infrastructure and let the
+                # poller carry the review on from its last turn.
+                spent = time.monotonic() - first
+                if attempt == self.RESUBMITS or spent + self.timeout + sum(self.RETRY_WAITS_S) >= self.LEASE_BUDGET_S:
+                    raise LlmInfrastructureError(
+                        f"strata-models restarted under the call ({attempt + 1} time{'s' if attempt else ''}, {int(spent)} s in)"
+                    ) from None
+        raise LlmInfrastructureError("unreachable")  # pragma: no cover
 
     def _complete_once(self, req: LlmRequest) -> LlmResponse:
         try:
@@ -282,7 +292,8 @@ class StrataModelsClient:
         return _from_chat_answer(sm.ChatAnswer.from_json(raw), raw)
 
     def _follow(self, job_id: int) -> LlmResponse:
-        """The answer of a call that is still going: asked about until it ends, never sent (and paid for) twice."""
+        """The answer of a call that is still going: asked about until it ends, not sent (and paid for) again while it is. Only a restart
+        that kills the job ends that: `_poll_followed` says so with `_JobLost` and `complete` decides whether to send it again."""
         deadline = time.monotonic() + self.JOB_WAIT_S
         # The count bounds a test whose sleep does not move the clock; the clock bounds slow polls.
         for _ in range(int(self.JOB_WAIT_S / self.JOB_POLL_S)):

@@ -394,7 +394,7 @@ def test_a_followed_call_lost_to_restart_after_restart_stops_after_the_resubmits
     monkeypatch.setattr(sm, "chat", chat)
     monkeypatch.setattr(sm, "poll", poll)
     client = llm.StrataModelsClient(sleep=lambda _s: None)
-    with pytest.raises(llm.LlmInfrastructureError, match="restarted under the call 3 times"):
+    with pytest.raises(llm.LlmInfrastructureError, match=r"restarted under the call \(3 times"):
         client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
     assert len(sent) == llm.StrataModelsClient.RESUBMITS + 1
 
@@ -433,5 +433,48 @@ def test_a_followed_call_that_failed_for_another_reason_is_not_sent_again(monkey
     monkeypatch.setattr(sm, "poll", poll)
     client = llm.StrataModelsClient(sleep=lambda _s: None)
     with pytest.raises(llm.LlmError, match="refused"):
+        client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
+    assert sent == [1]
+
+
+def test_a_followed_call_is_not_sent_again_when_another_attempt_would_not_fit_in_the_lease(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    clock = [0.0]
+    monkeypatch.setattr(llm.time, "monotonic", lambda: clock[0])
+    sent: list[int] = []
+
+    def chat(*_a: object, **_k: object) -> None:
+        sent.append(1)
+        clock[0] += 2000.0  # a long call, followed for a long time
+        raise _still_going(7)
+
+    def poll(job_id: int, **_k: object) -> None:
+        raise sm.JobFailed("the service restarted while this ran")
+
+    monkeypatch.setattr(sm, "chat", chat)
+    monkeypatch.setattr(sm, "poll", poll)
+    client = llm.StrataModelsClient(timeout=1800.0, sleep=lambda _s: None)  # a review's call timeout
+    with pytest.raises(llm.LlmInfrastructureError, match="restarted under the call"):
+        client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
+    assert sent == [
+        1
+    ]  # 2000 s in, a second whole attempt would run past the lease: the poller carries the review on instead
+
+
+def test_only_a_restart_makes_a_followed_job_lost(monkeypatch: pytest.MonkeyPatch):
+    sent: list[int] = []
+
+    def chat(*_a: object, **_k: object) -> None:
+        sent.append(1)
+        raise _still_going(7)
+
+    def poll(job_id: int, **_k: object) -> None:
+        raise sm.JobFailed("no such job 7")  # lost some other way: it may have been billed
+
+    monkeypatch.setattr(sm, "chat", chat)
+    monkeypatch.setattr(sm, "poll", poll)
+    client = llm.StrataModelsClient(sleep=lambda _s: None)
+    with pytest.raises(llm.LlmError, match="no such job"):
         client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
     assert sent == [1]
