@@ -409,7 +409,7 @@ def test_router_prints_the_experiment_and_refuses_an_empty_folder(
     from tests.unit.test_review_router import synthetic
 
     args = argparse.Namespace(
-        out_dir=str(tmp_path / "none"), features="all", folds=3, boot=20, json=False, repos_dir=None
+        out_dir=str(tmp_path / "none"), features="all", gold="high", folds=3, boot=20, json=False, repos_dir=None
     )
     with pytest.raises(SystemExit, match="no scored replays"):
         cli.cmd_router(args)
@@ -429,7 +429,9 @@ def test_router_prints_the_experiment_and_refuses_an_empty_folder(
             )
         )
         (d / f"{stem}.score.json").write_text(json.dumps(s))
-    args = argparse.Namespace(out_dir=str(out), features="all", folds=3, boot=20, json=False, repos_dir=None)
+    args = argparse.Namespace(
+        out_dir=str(out), features="all", gold="high", folds=3, boot=20, json=False, repos_dir=None
+    )
     assert cli.cmd_router(args) == 0
     text = capsys.readouterr().out
     assert "unseen_repos:" in text
@@ -439,3 +441,37 @@ def test_router_prints_the_experiment_and_refuses_an_empty_folder(
     args.features, args.json = "cheap", True
     assert cli.cmd_router(args) == 0
     assert "unseen_repos" in json.loads(capsys.readouterr().out)
+
+
+def test_router_defaults_to_high_gold_and_the_flag_reaches_the_report(
+    gh: FakeGh, db_session: Session, tmp_path: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from tests.unit.test_review_golden import pr
+    from tests.unit.test_review_router import synthetic
+
+    top = argparse.ArgumentParser()
+    cli.add_parser(top.add_subparsers(dest="cmd"))
+    assert top.parse_args(["review-data", "router"]).gold == "high"
+    assert top.parse_args(["review-data", "router", "--gold", "all"]).gold == "all"
+    scores, feats = synthetic(4, 10)
+    for (repo, number), rec in feats.items():
+        p = pr(db_session, number, repo=repo)
+        p.features_json = json.dumps(rec)
+    db_session.commit()
+    out = tmp_path / "out"
+    for s in scores:
+        d = out / s["arm"]
+        d.mkdir(parents=True, exist_ok=True)
+        stem = f"{s['repo'].replace('/', '_')}__{s['number']}__r0"
+        (d / f"{stem}.json").write_text(
+            json.dumps(
+                {"arm": {"name": s["arm"]}, "repo": s["repo"], "number": s["number"], "repeat": 0, "status": "done"}
+            )
+        )
+        (d / f"{stem}.score.json").write_text(json.dumps(s))
+    for gold in ("high", "all"):
+        args = top.parse_args(
+            ["review-data", "router", "--out-dir", str(out), "--boot", "20", "--folds", "3", "--gold", gold]
+        )
+        assert cli.cmd_router(args) == 0
+        assert f"gold {gold}" in capsys.readouterr().out

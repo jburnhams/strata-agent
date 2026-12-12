@@ -5,6 +5,8 @@ import { defineVisualConfig } from 'strata-react/visual'
 import { handlers } from './src/mocks/handlers'
 
 export default defineVisualConfig({
+  // "4 minutes ago" on the Reviews page is read from the clock: fixed, a shot is the same on every run (just after the fixtures' last review).
+  time: '2026-12-12T12:10:00Z',
   storybook: 'storybook-static',
   app: {
     dir: 'dist-visual',
@@ -35,6 +37,7 @@ export default defineVisualConfig({
       { name: 'vectorise-detail', path: '/vectorise/1' },
       { name: 'bench', path: '/bench' },
       { name: 'bench-detail', path: '/bench/1' },
+      { name: 'reviews', path: '/reviews' },
       { name: 'problems', path: '/problems' },
       { name: 'learnings', path: '/learnings' },
       { name: 'templates', path: '/templates' },

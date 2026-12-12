@@ -847,3 +847,34 @@ def test_a_failure_that_cannot_be_carried_on_is_reviewed_again_from_the_start(
     )  # a row whose pipeline run is done: nothing to carry on
     db_session.commit()
     assert not dispatcher.resumable_failed(db_session, rt, first)
+
+
+def test_a_skipped_follow_up_head_says_so_as_a_follow_up_when_the_note_is_backfilled(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    """The note for a skipped head names the earlier review it follows (`_backfill_notes` looks the prior session up), instead of reading as a first review."""
+    http_server.route("GET", f"/repos/{REPO}/pulls", [pr_json(remote, 7, user={"login": "b", "type": "Bot"})])
+    http_server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote, 7, user={"login": "b", "type": "Bot"}))
+    script_pr(http_server, remote, 7)
+    db_session.add(
+        PrReview(
+            repo=REPO,
+            number=7,
+            head_sha="a" * 40,
+            status="done",
+            detail="",
+            findings_total=0,
+            findings_posted=0,
+            created=dispatcher._now(),
+            updated=dispatcher._now(),
+        )
+    )
+    db_session.commit()
+    dry = runtime(http_server, remote, tmp_path)
+    dispatcher.poll(db_session, dry, [REPO], llm_client=FakeLlm())
+    posting = runtime(http_server, remote, tmp_path, post_reviews=True)
+    dispatcher.poll(db_session, posting, [REPO], llm_client=FakeLlm())
+    bodies = _status_bodies(http_server)
+    assert len(bodies) == 1
+    assert "Not running follow-up review" in bodies[0]
+    assert "since `aaaaaaaa`" in bodies[0]

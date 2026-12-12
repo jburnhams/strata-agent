@@ -1,11 +1,12 @@
 // The frame every screen shares: product name, side nav and the main region, from Strata's AppShell.
-import { Activity, AlertTriangle, Gauge, Layers, Lightbulb, PenTool, Server, Settings } from 'lucide-react'
+import { Activity, AlertTriangle, Gauge, GitPullRequest, Layers, Lightbulb, PenTool, Server, Settings } from 'lucide-react'
 import { Outlet } from 'react-router'
 import { AppShell, type NavItem } from 'strata-react'
 
 export const nav: NavItem[] = [
   { to: '/', label: 'Runs', icon: Activity, end: true },
   { to: '/vectorise', label: 'Vectorise', icon: PenTool },
+  { to: '/reviews', label: 'Reviews', icon: GitPullRequest },
   { to: '/bench', label: 'Benchmark', icon: Gauge },
   { to: '/problems', label: 'Problems', icon: AlertTriangle },
   { to: '/learnings', label: 'Learnings', icon: Lightbulb },

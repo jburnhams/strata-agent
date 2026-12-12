@@ -61,6 +61,9 @@ class Data:
     fn: np.ndarray
     cost: np.ndarray
     notes: list[str] = field(default_factory=lambda: [])
+    gold: str = (
+        "high"  # which gold findings the outcomes count (`build_data`), kept so a saved report says what it measured
+    )
 
     def subset(self, idx: list[int]) -> "Data":
         i = np.array(idx, dtype=int)
@@ -76,6 +79,7 @@ class Data:
             self.fn[i],
             self.cost[i],
             self.notes,
+            self.gold,
         )
 
     @property
@@ -102,10 +106,11 @@ def build_data(
     created: Callable[[str, int], str],
     *,
     names: list[str] | None = None,
+    gold: str = "high",
 ) -> Data:
     """One row per pull request with its features and, per arm, the mean outcome over the repeats scored. `feats` gives a
     stored feature record by (repo, number) (None: unknown), `names` limits the features used (default: every numeric one
-    seen)."""
+    seen). `gold` is which gold findings count: `high` (the judge's high and medium ones: what a reviewer is for) or `all` (nits too)."""
     arms = sorted({s["arm"] for s in scores if s.get("scored")})
     by_pr: dict[tuple[str, int], dict[str, list[dict[str, Any]]]] = {}
     for s in scores:
@@ -122,9 +127,9 @@ def build_data(
             rows = by_pr[k].get(arm)
             if not rows:
                 continue
-            m = [r["gold_matched"] for r in rows]
-            tp[i, j] = float(np.mean(m))
-            fn[i, j] = float(np.mean([r["gold"] - r["gold_matched"] for r in rows]))
+            total, hit = ("gold_high", "gold_high_matched") if gold == "high" else ("gold", "gold_matched")
+            tp[i, j] = float(np.mean([r[hit] for r in rows]))
+            fn[i, j] = float(np.mean([r[total] - r[hit] for r in rows]))
             fp[i, j] = float(np.mean([r["posted"] - r["posted_matching"] for r in rows]))
             cost[i, j] = float(np.mean([r.get("cost_usd", 0.0) for r in rows]))
     x = np.full((n, len(names)), np.nan)
@@ -132,7 +137,7 @@ def build_data(
         for c, name in enumerate(names):
             if name in recs[k]:
                 x[i, c] = recs[k][name]
-    return Data(prs, [k[0] for k in prs], [created(*k) for k in prs], arms, x, names, tp, fp, fn, cost)
+    return Data(prs, [k[0] for k in prs], [created(*k) for k in prs], arms, x, names, tp, fp, fn, cost, gold=gold)
 
 
 # ---- objective and policies ----------------------------------------------------------------------------------------
@@ -456,7 +461,7 @@ def summarise(d: Data, choices: dict[str, np.ndarray], *, boot: int = 1000, seed
         out[name]["f1_vs_fixed_ci95"] = (
             [round(diffs[int(0.025 * len(diffs))], 4), round(diffs[int(0.975 * len(diffs)) - 1], 4)] if diffs else None
         )
-    out["_meta"] = {"pull_requests": int(rows_ok.sum()), "repositories": len(repos), "arms": d.arms}
+    out["_meta"] = {"pull_requests": int(rows_ok.sum()), "repositories": len(repos), "arms": d.arms, "gold": d.gold}
     return out
 
 
