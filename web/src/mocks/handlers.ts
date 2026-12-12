@@ -8,6 +8,7 @@ import type {
   LearningStatus,
   ProblemReportOut,
   ProblemStatus,
+  ReviewItem,
   RunSummary,
   Settings,
   SpinoffRecord,
@@ -22,6 +23,7 @@ import {
   initialEvents,
   initialLearnings,
   initialProblems,
+  initialReviews,
   initialRuns,
   initialTemplates,
   initialVectorBackends,
@@ -44,6 +46,7 @@ export const mock = {
   events: { ...initialEvents } as Record<number, EventRecord[]>,
   problems: [...initialProblems] as ProblemReportOut[],
   learnings: [...initialLearnings] as LearningCandidateOut[],
+  reviews: [...initialReviews] as ReviewItem[],
   vectorBackends: [...initialVectorBackends] as BackendInfo[],
   vectorItems: [...initialVectorItems] as VectorItemSummary[],
   vectorGates: {} as Record<number, components['schemas']['GateRecord'][]>,
@@ -64,6 +67,7 @@ export function resetMock() {
   mock.vectorBackends = [...initialVectorBackends]
   mock.vectorItems = [...initialVectorItems]
   mock.vectorGates = {}
+  mock.reviews = [...initialReviews]
   mock.questions = {}
   mock.spinoffs = {}
   mock.vectorCandidates = { ...initialVectorCandidates }
@@ -250,6 +254,7 @@ export const paths = {
   runQuestions: '/api/runs/:id/questions',
   runSpinoffs: '/api/runs/:id/spinoffs',
   questionReply: '/api/questions/:id/replies',
+  reviewRetry: '/api/reviews/:id/retry',
   templates: '/api/templates',
   template: '/api/templates/:id',
   artifactRaw: '/api/artifacts/:sha/raw',
@@ -265,13 +270,65 @@ export const paths = {
   problem: '/api/problems/:id',
   learnings: '/api/learnings',
   learning: '/api/learnings/:id',
+  reviews: '/api/reviews',
+  reviewsSummary: '/api/reviews/summary',
   benchRuns: '/api/bench/runs',
   benchRun: '/api/bench/runs/:id',
 } as const
 
 const refused = (detail: string, status = 400) => HttpResponse.json({ detail }, { status })
 
+/** The reviews a request's filters leave, in the order its sort asks (what the server's `GET /api/reviews` does, in memory). */
+function filteredReviews(url: URL): ReviewItem[] {
+  const get = (k: string) => url.searchParams.get(k)
+  const repo = get('repo')
+  const status = get('status')
+  const q = (get('q') ?? '').toLowerCase()
+  const number = get('number')
+  const sort = get('sort') ?? 'updated'
+  const sign = get('order') === 'asc' ? 1 : -1
+  const key = (r: ReviewItem): string | number =>
+    ({
+      updated: r.updated,
+      created: r.created,
+      repo: r.repo,
+      number: r.number,
+      status: r.status,
+      findings: r.findings_total,
+      posted: r.findings_posted,
+      cost: r.list_cost_usd,
+    })[sort] ?? r.updated
+  return mock.reviews
+    .filter(r => (status ? r.status === status : !['replaced', 'superseded'].includes(r.status)))
+    .filter(r => !repo || r.repo.toLowerCase().includes(repo.toLowerCase()))
+    .filter(r => !number || r.number === Number(number))
+    .filter(r => !q || r.repo.toLowerCase().includes(q) || r.detail.toLowerCase().includes(q) || r.head_sha.startsWith(q))
+    .sort((a, b) => (key(a) < key(b) ? -sign : key(a) > key(b) ? sign : sign * (a.id - b.id)))
+}
+
 export const handlers = [
+  http.get(at(paths.reviewsSummary), ({ request }) => {
+    const withoutStatus = new URL(request.url)
+    withoutStatus.searchParams.delete('status') // the status counts are of every status: only the other filters narrow them
+    const rows = filteredReviews(withoutStatus)
+    const count = <K extends string>(by: (r: ReviewItem) => K) =>
+      [...new Set(rows.map(by))].map(k => ({ k, n: rows.filter(r => by(r) === k).length }))
+    return HttpResponse.json({
+      total: rows.length,
+      by_status: count(r => r.status).map(({ k, n }) => ({ status: k, count: n })),
+      repos: [...new Set(mock.reviews.map(r => r.repo))]
+        .sort()
+        .map(r => ({ repo: r, count: mock.reviews.filter(x => x.repo === r).length })),
+    })
+  }),
+  http.get(at(paths.reviews), ({ request }) => {
+    const url = new URL(request.url)
+    const rows = filteredReviews(url)
+    const limit = Number(url.searchParams.get('limit') ?? 50)
+    const start = Number(url.searchParams.get('after') ?? 0)
+    const items = rows.slice(start, start + limit)
+    return HttpResponse.json({ items, next: start + limit < rows.length ? String(start + limit) : null, total: rows.length })
+  }),
   http.get(at(paths.benchRuns), () => HttpResponse.json([benchRun.run])),
   http.get(at(paths.benchRun), ({ params }) =>
     Number(params.id) === benchRun.run.id ? HttpResponse.json(benchRun) : refused(`no benchmark run ${String(params.id)}`, 404),
@@ -389,6 +446,15 @@ export const handlers = [
       }
     }
     return HttpResponse.json(proposals)
+  }),
+  http.post(at(paths.reviewRetry), ({ params }) => {
+    const i = mock.reviews.findIndex(r => r.id === Number(params.id))
+    const review = mock.reviews[i]
+    if (!review) return refused(`There is no review ${String(params.id)}.`, 404)
+    if (review.status !== 'failed') return refused(`Review ${review.id} is ${review.status}: only a failed review can be retried.`, 409)
+    const asked = { ...review, detail: `requested: retry asked for on the Reviews page; it failed with: ${review.detail}` }
+    mock.reviews[i] = asked
+    return HttpResponse.json(asked)
   }),
   http.post(at(paths.questionReply), async ({ params, request }) => {
     const body = (await request.json()) as { bound_digest: string; option_id: string | null; text: string | null }

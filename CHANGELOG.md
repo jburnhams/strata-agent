@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-12
 
+**A Reviews page: every review the poller made, filtered, sorted and paged, with a Retry for failed ones**
+Jonathan: a page on strata-agent showing all reviews, paginated with filters and sorting, on the common code, and a way to run a failed review again. Paging is `strata_python.db.keyset` (strata-python 0.7.15; the pin moves from `>=0.5.5,<0.6` to `>=0.7.15,<0.8`, whose breaking changes are in `effects`, which this app does not use), with an id-only cursor; the search box and filters are strata-react's `FilterBar` (2.4.9+). Retry (`POST /api/reviews/{id}/retry`) marks a failed row `requested:`, which the poller takes on its next pass at once, from where it failed, whatever its age and earlier retries.
+- `src/strataagent/review/listing.py` (**new**): `list_reviews`, `summarise`, `request_retry`; LIKE wildcards in a search are text; times without a zone are sent as UTC.
+- `src/strataagent/server/app.py`: `GET /api/reviews`, `GET /api/reviews/summary`, `POST /api/reviews/{id}/retry`; `web/openapi.json`, `web/src/api.generated.ts`. `src/strataagent/review/dispatcher.py`: `REQUESTED`.
+- `web/src/screens/ReviewsScreen.tsx` (**new**), `routes.tsx`, `Layout.tsx`, `api.ts`, `stories/reviews.stories.tsx`, `strata-visual.config.ts`: the screen, with a story and a visual route.
+- `tests/unit/test_review_listing.py`, `web/tests/integration/ReviewsScreen.test.tsx`: each filter and sort, paging through the whole list in the same order, the search by repository, reason or commit, wildcards, retry, a summary that fails, a mistyped PR number.
+
 **Review findings on the follow-up status comment (PR 78): a follow-up comment is keyed by the whole head SHA, a rebase does not split its threads, a skipped follow-up head says so**
 Jonathan: the follow-up comment's marker used the first 8 characters of the head, so two heads sharing them shared a comment; it is the whole SHA now. After a force-push every open thread reads as "code changed", so the plan says "against the rewritten history" instead of a split it cannot know. `docs/review.md` no longer says the status is one comment per PR. Tests: the marker, the rebased wording, a follow-up that ends before its plan, a skipped follow-up head's backfilled note.
 - `src/strataagent/review/status.py`, `docs/review.md`; `tests/unit/test_review_status.py`, `test_review_dispatcher.py`.
