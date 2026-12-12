@@ -235,6 +235,22 @@ def review_pr(
         replace_row = (
             existing.id
         )  # `review run`, a mention and the poll all take a head again once its draft is marked ready
+    if existing is not None and replace_row == existing.id and not force and resumable_failed(s, rt, existing):
+        # The attempt failed on something outside the review (strata-models down, an expired token, GitHub refusing the post) with its pipeline run
+        # at a stage it can carry on from: do that, not the whole review again. Claimed like the takeover below.
+        taken = s.scalars(
+            update(PrReview)
+            .where(PrReview.id == existing.id, PrReview.status == "failed", PrReview.updated == existing.updated)
+            .values(status="running", updated=_now(), detail="resumed from where it failed")
+            .returning(PrReview.id)
+        ).first()
+        s.commit()
+        if taken is None:
+            return find(s, repo, number, head)
+        s.refresh(existing)
+        return _run_review(
+            s, rt, existing, llm_client=llm_client, pinned=pinned, allow_closed=allow_closed, resume=True
+        )
     if existing is not None and replace_row == existing.id and not force and resumable(s, existing):
         # The attempt was cut off with its pipeline run unfinished (a restart, a crash): the agent run is kept in the ledger, so
         # carry on from where it stopped instead of reviewing the head again from the start. Claimed like a takeover is: if
@@ -312,6 +328,15 @@ def resumable(s: Session, row: PrReview) -> bool:
     return run is not None and run.status in ("running", "waiting")
 
 
+def resumable_failed(s: Session, rt: ReviewRuntime, row: PrReview) -> bool:
+    """A failed attempt whose pipeline run stopped at a stage that can be carried on (`pipelines.resumable_failure`): a post that GitHub refused,
+    or an agent run that failed on the model service. A review that failed some other way is reviewed again from the start, as before."""
+    if row.status != "failed" or row.pipeline_run_id is None:
+        return False
+    prun = s.get(PipelineRun, row.pipeline_run_id)
+    return prun is not None and pipelines.resumable_failure(s, prun, build_pipeline(rt))
+
+
 def release_leases(s: Session, row: PrReview) -> None:
     """Let a resumed review take over its agent run at once. An agent run that was waiting on a model when its process died holds a
     lease that lapses only after an hour; a caller that knows no other driver exists (a replay's own scratch database) clears it."""
@@ -348,7 +373,13 @@ def _run_review(
     held = False
     try:
         if resume and row.pipeline_run_id is not None:
-            run = pipelines.advance_pipeline(s, row.pipeline_run_id, build_pipeline(rt), llm_client=llm_client)
+            prun = s.get(PipelineRun, row.pipeline_run_id)
+            if (
+                prun is not None and prun.status == "failed"
+            ):  # a failure the pipeline carries on from at the stage it failed at
+                run = pipelines.reopen_failed(s, row.pipeline_run_id, build_pipeline(rt), llm_client=llm_client)
+            else:
+                run = pipelines.advance_pipeline(s, row.pipeline_run_id, build_pipeline(rt), llm_client=llm_client)
             held = run.status in ("running", "waiting")  # another driver still has its agent run: leave the row to it
         else:
             run = pipelines.start_pipeline(
