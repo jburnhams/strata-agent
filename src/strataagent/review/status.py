@@ -134,6 +134,7 @@ class ReviewStatus:
                     details_url=details_url,
                 )
             else:
+                self._close_orphans()  # an attempt that stopped without finishing leaves its check "in progress" for ever
                 self._check_id = self.gh.create_check_run(
                     self.repo,
                     self.head_sha,
@@ -153,6 +154,24 @@ class ReviewStatus:
                 log.warning("could not write the check run on %s@%s: %s", self.repo, self.head_sha[:8], e)
                 if not self._check_id and status == "in_progress":
                     self._check_dead = True  # a failed create may still have made the run: no more creates until the one that completes it
+
+    def _close_orphans(self) -> None:
+        """Complete the earlier, never-finished check runs of this review on the same commit: a stopped pass (a kill, an expired token) cannot, and
+        the Checks tab would show a review "in progress" long after a newer attempt took over. Best effort, and only before the first create."""
+        try:
+            for old in self.gh.open_check_runs(self.repo, self.head_sha, CHECK_NAME):
+                self.gh.update_check_run(
+                    self.repo,
+                    old,
+                    status="completed",
+                    conclusion="neutral",
+                    output={
+                        "title": "Stopped before it finished",
+                        "summary": "This attempt stopped without finishing; a newer attempt of the review took over.",
+                    },
+                )
+        except Exception as e:
+            log.warning("could not close earlier check runs on %s@%s: %s", self.repo, self.head_sha[:8], e)
 
     @property
     def _head(self) -> str:
