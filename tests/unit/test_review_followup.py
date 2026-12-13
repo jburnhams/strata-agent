@@ -217,7 +217,9 @@ def test_followup_resolves_fixed_thread_and_reviews_new_work_with_interdiff_only
     assert r2.findings_posted == 1
 
     # Envelope used interdiff only (not full <diff>) and included <threads_to_reconcile>.
-    prompt_sent = str(fake.requests[0].messages[0]["content"])
+    prompt_sent = str(
+        fake.requests[0].messages[-1]["content"]
+    )  # the update; a follow-up carries on the earlier conversation
     assert "<incremental_diff " in prompt_sent
     assert "<diff " not in prompt_sent
     assert 'id="PRRT_1"' in prompt_sent
@@ -387,7 +389,9 @@ def test_force_push_rebase_falls_back_to_full_scope(
     r2 = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
     assert r2 is not None
     assert r2.status == "done"
-    prompt_sent = str(fake.requests[0].messages[0]["content"])
+    prompt_sent = str(
+        fake.requests[0].messages[-1]["content"]
+    )  # the update; a follow-up carries on the earlier conversation
     assert 'rebased="true"' in prompt_sent
     assert "<diff " in prompt_sent
     assert "<incremental_diff " not in prompt_sent

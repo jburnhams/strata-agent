@@ -2,6 +2,19 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-13
+
+**A review that is asked for again carries on the earlier one: unposted findings are checked against the new head, the conversation is resumed, and a re-review is a second look**
+Jonathan, on strata-reels#112: a review ran for 30 minutes, the PR was pushed to, the finished review ended `stale` with 8 findings and was thrown away, and the new head was reviewed from nothing. A follow-up existed only after a *posted* review, and always started a fresh agent with a compact summary. Now:
+- `src/strataagent/review/followup.py`: `find_prior_session` takes the latest review that finished its agent work, posted or not (post result `posted`/`clean`/`all_held`, or `stale`/`dry_run`, whose findings are `carried`), the head its threads were last settled at (`thread_base_sha`) and its one reviewer run (`resume_run_id`, unless it was a large pull request's group reviewers or over `RESUME_MAX_CHARS`). New `carried_updates` on `Complete` (`still_valid` with its moved line / `fixed` / `wrong`, every finding answered, a kept one on a line the diff shows), `kept_carried`, `resume_start`, `followup_turns`; the follow-up rules are `FOLLOWUP_RULES`, repeated in the update message when a conversation is resumed.
+- `src/strataagent/pipelines.py`: `AgentStage.start` / `StageStart`, so a stage's run can begin from an earlier run's messages (and its `served_by` model).
+- `src/strataagent/review/pipeline.py`: the context stage builds the update (interdiff, `<unposted_findings>`, threads measured from the head they were settled at), skips the model when no code changed (`passthrough`: the findings stand and go to the post stage), and the new `followup_merge` joins the kept and the new findings; the merge stage now always exists.
+- `src/strataagent/review/dispatcher.py`, `cli.py`: `review run --force` (and `@bot re-review`) is a second look on the same head that carries on the earlier review; `--fresh` reviews from nothing.
+- `src/strataagent/review/status.py`: the status comment says how many findings it is checking and that it carries on the earlier conversation.
+- `src/strataagent/review/interrupt.py` (**new**), `pipeline.py`: a review whose PR was pushed to is told to complete now (`watch_head`), its ending is marked `cut`, unstarted group and pass stages are skipped, and the merge records `coverage` (unread files); the next review reads them whole. A follow-up over the limits is split by `large.make_plan` over its scope, with per-group threads and carried findings (`large_merge`). `NEW_FINDINGS_SCOPE` (`delta`/`anywhere`) is for the evaluation. `docs/review.md` has the variants table.
+- `src/strataagent/review/tools.py`: `Complete` takes `carried_updates` (with `path` for a renamed file and `end_line` on its own) when there are carried findings. `src/strataagent/review/status.py`: a same-head second look is named as such, not as an incremental range.
+- `tests/unit/test_review_resume.py`, `test_review_interrupt.py` (**new**): carry, resume, passthrough, retrigger, `--fresh`, a cut review, a split follow-up, the watcher. `test_review_pipeline.py`, `test_review_dispatcher.py`, `test_review_followup.py`, `test_review_large.py`: a forced review now reads threads (graphql route added), messages are read from the resumed conversation's end, and the large stage list and split follow-up expectations.
+
 ## 2026-12-12
 
 **A review queue: the poll adds pull requests, slots take them (up to 8 at once, no longer 3)**

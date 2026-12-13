@@ -306,7 +306,7 @@ def test_the_reviewers_are_one_pipeline_stage_each_and_a_small_pr_has_no_large_s
     assert [n for n in names if n.startswith("w")] == [f"w{i}" for i in range(1, large.MAX_GROUPS + 1)]
     assert names[-2:] == ["merge", "post"]
     off = pipeline.ReviewRuntime(gh=None, cfg=None, workroot=Path("."), large_prs=False)  # type: ignore[arg-type]
-    assert [st.name for st in pipeline.build_pipeline(off).stages] == ["context", "review", "post"]
+    assert [st.name for st in pipeline.build_pipeline(off).stages] == ["context", "review", "merge", "post"]
 
 
 def test_a_stage_for_a_group_the_plan_does_not_have_is_skipped() -> None:
@@ -363,10 +363,12 @@ def _round_two(http_server: ScriptedServer, remote: Remote, db: Session, tmp_pat
     http_server.routes.clear()
     script_pr(http_server, remote2)
     http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 1002})
+    empty = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}
+    http_server.route("POST", "/graphql", {"data": {"repository": {"pullRequest": {"reviewThreads": empty}}}})
     return rt
 
 
-def test_a_follow_up_over_the_limits_is_reviewed_whole_by_group_reviewers(
+def test_a_follow_up_over_the_limits_is_split_over_what_changed(
     http_server: ScriptedServer, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     remote = make_remote(tmp_path)
@@ -378,7 +380,11 @@ def test_a_follow_up_over_the_limits_is_reviewed_whole_by_group_reviewers(
     assert second is not None
     assert second.status == "done"
     assert "reviewer 1 of 1" in fake.requests[0].system
-    assert "<incremental_diff" not in text_of(fake.requests[0])
+    assert "Follow-up review rules" in fake.requests[0].system
+    sent = text_of(fake.requests[0])
+    assert "previously reviewed at" in sent  # the group reads the changes since, in its own pages
+    assert "<your_files>" in sent
+    assert "ratio" in sent  # the second round's new function, not the PR's first-round diff
 
 
 def test_a_follow_up_over_the_limits_is_skipped_when_large_review_is_off(
