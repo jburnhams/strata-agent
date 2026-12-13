@@ -1,5 +1,9 @@
 # Progress log
 
+## 2026-12-13: Mid-size pull requests can be split between reviewers (built, not used by any profile)
+
+Asked for (owner): switch from two passes to the split at about 18,000 characters of diff on small pull requests. `review_split_chars` (0 off) does it. Decision (owner, 2026-12-13, on the numbers below): `extended` stays two passes, so the setting is built and off in every profile. On 57 small and 54 held-out ReviewBench PRs the rule matched two passes on recall (+0.9 and +0.7 points, not significant) with a quarter to a third more turns (33 % on the 57, 28 % on the held-out set) and, on the held-out set only, +4.1 points of precision (`docs/review-prompt-changes.md`). Found on the way: a failed group reviewer or second pass was tolerated, so a review could post with part of the diff unread; fixed in #108.
+
 ## 2026-12-13: An outage no longer costs a review part of its diff silently
 
 Found while building the 18k split: during an Ember outage about half the first-round benchmark reviews (22 of 39, 19 of 39 and 8 of 33 in three runs) lost a group reviewer or the second pass and still finished, because a tolerated stage's failure was only recorded. Live large-PR reviews could do the same (the merge failed only when no group finished). A run that fails on the model service (`failure_kind` `infra_failure`) now stops the pipeline whatever `tolerate` says, so it is carried on from the failed reviewer's conversation (up to `MAX_RESUMES`) and then asked again by the poller. Blocked, out-of-turns and gave-up endings are unchanged: their findings are still kept. Earlier ReviewBench numbers: the two-pass 57-PR run had no missing second pass (checked); the large-PR split runs logged no per-stage record, so they could not be checked.

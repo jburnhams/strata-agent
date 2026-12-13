@@ -399,3 +399,93 @@ def test_a_follow_up_over_the_limits_is_skipped_when_large_review_is_off(
     assert second is not None
     assert second.status == "skipped"
     assert fake.requests == []
+
+
+# --- mid-size pull requests: under the size limits, over `split_chars` -----------------------------------------------------------
+
+
+def test_groups_are_cut_by_group_chars_and_paged_by_page_chars() -> None:
+    diff = diff_of(*[(f"f{i}.py", 10) for i in range(8)])
+    one = large.file_chars(diff.files[0], "unified")
+    plan = large.make_plan(diff, group_chars=2 * one + 10)
+    assert [len(g.paths) for g in plan.groups] == [2, 2, 2, 2]
+    assert all(g.pages == 1 for g in plan.groups)  # a group is far under a page
+
+
+def test_a_diff_over_split_chars_is_split_between_reviewers_without_extra_passes(
+    remote: Remote, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pipeline, "MAX_REVIEW_LINES", 1500)  # the diff is under the size limits
+    monkeypatch.setattr(large, "MID_GROUP_CHARS", 150)
+    fake = FakeLlm([done([], f"group {i}") for i in range(1, large.MAX_GROUPS + 1)])
+    out = run(remote, tmp_path, db_session, fake, passes=2, split_chars=100)
+    assert "large" in out
+    assert len(out["large"]["groups"]) > 1
+    assert "split between reviewers" in out["large"]["why"]
+    assert out["split_chars"] == 100
+    n = len(out["large"]["groups"])
+    assert len(fake.requests) == n  # one reviewer per group, no second pass
+    assert out["pool"]["stages"] == {f"w{i}": 0 for i in range(1, n + 1)}
+
+
+def test_a_diff_under_split_chars_is_read_by_one_reviewer_as_before(
+    remote: Remote, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pipeline, "MAX_REVIEW_LINES", 1500)
+    fake = FakeLlm([done([at(13)])])
+    out = run(remote, tmp_path, db_session, fake, split_chars=10_000_000)
+    assert "large" not in out
+    assert len(fake.requests) == 1
+
+
+def test_split_chars_is_off_without_large_review(
+    remote: Remote, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pipeline, "MAX_REVIEW_LINES", 1500)
+    fake = FakeLlm([done([at(13)])])
+    out = run(remote, tmp_path, db_session, fake, split_chars=100, large_prs=False)
+    assert "large" not in out
+    assert len(fake.requests) == 1
+
+
+def test_split_chars_setting_and_the_profiles() -> None:
+    assert settings._split_chars("0") == "0"  # pyright: ignore[reportPrivateUsage]
+    assert settings._split_chars(" 18000 ") == "18000"  # pyright: ignore[reportPrivateUsage]
+    for bad in ("100", "200000", "abc", "-5"):
+        with pytest.raises(ValueError, match="review_split_chars"):
+            settings._split_chars(bad)  # pyright: ignore[reportPrivateUsage]
+    from strataagent.review.profiles import PROFILES
+
+    assert (PROFILES["normal"].split_chars, PROFILES["extended"].split_chars) == (
+        0,
+        0,
+    )  # measured, not adopted: the same recall as two passes
+
+
+def test_a_mid_size_split_always_has_two_groups_when_there_are_two_files() -> None:
+    diff = diff_of(("a.py", 3), ("b.py", 3))
+    assert len(large.make_plan(diff, group_chars=10**6).groups) == 1
+    assert len(large.make_plan(diff, group_chars=10**6, min_groups=2).groups) == 2
+    assert (
+        len(large.make_plan(diff_of(("a.py", 3)), group_chars=10**6, min_groups=2).groups) == 1
+    )  # one file: nothing to split
+
+
+def test_a_mid_size_split_posts_under_the_ordinary_comment_limit_not_the_large_one(
+    remote: Remote, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pipeline, "MAX_REVIEW_LINES", 1500)
+    out = run(remote, tmp_path, db_session, FakeLlm([done([])] * 8), split_chars=100)
+    assert out["large"]["why"].startswith("split between reviewers")
+    state_large = {"plan": {}, "mid": True}
+    assert pipeline._is_large({"large": {"plan": {}}})  # pyright: ignore[reportPrivateUsage]
+    assert not pipeline._is_large({"large": state_large})  # pyright: ignore[reportPrivateUsage]
+    assert not pipeline._is_large({})  # pyright: ignore[reportPrivateUsage]
+
+
+def test_the_split_size_on_the_command_line_is_checked_like_the_setting() -> None:
+    assert settings.valid_split_chars("0") == 0
+    assert settings.valid_split_chars("18000") == 18_000
+    for bad in ("-1", "1", "x"):
+        with pytest.raises(ValueError, match="review_split_chars"):
+            settings.valid_split_chars(bad)

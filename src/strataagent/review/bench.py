@@ -115,6 +115,7 @@ def bench_extras(run: PipelineRun) -> dict[str, Any]:
     if isinstance(lg, dict):  # a large pull request: how it was split
         plan = cast(dict[str, Any], cast(dict[str, Any], lg).get("plan") or {})
         out["large"] = {
+            "why": cast(dict[str, Any], lg).get("why"),
             "total_chars": plan.get("total_chars"),
             "groups": [
                 {"index": g["index"], "files": len(g["paths"]), "chars": g["chars"], "pages": g["pages"]}
@@ -139,6 +140,7 @@ def run_bench_task(
     max_comments: int | None = post.DEFAULT_MAX_COMMENTS,
     large_prs: bool = True,
     large_max_comments: int | None = DEFAULT_LARGE_MAX_COMMENTS,
+    split_chars: int = 0,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
@@ -156,6 +158,7 @@ def run_bench_task(
         max_comments=max_comments,
         large_prs=large_prs,
         large_max_comments=large_max_comments,
+        split_chars=split_chars,
     )
     # The checkout is fetched by SHA from a local path: git refuses a SHA that is not an advertised ref unless told otherwise.
     os.environ.setdefault("GIT_CONFIG_COUNT", "1")
@@ -214,5 +217,6 @@ def run_bench_task(
         "max_comments": max_comments,
         "large_prs": large_prs,
         "large_max_comments": large_max_comments,
+        "split_chars": split_chars,
         **extras,
     }

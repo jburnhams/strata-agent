@@ -22,6 +22,9 @@ from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 PAGE_CHARS = 60_000  # a page fits one message with room for the opening and the tool results that follow
 MAX_GROUPS = 8
+# A mid-size diff (under the size limits, over `review_split_chars`) is cut into groups of about this many characters: the size at which a split
+# of small pull requests was measured (ReviewBench, agent-design EVAL-REVIEWBENCH-PASSES).
+MID_GROUP_CHARS = 15_000
 # A diff over this is not read at all (a generated or vendored bulk): eight reviewers at their turn limit could not read it anyway.
 MAX_LARGE_CHARS = MAX_GROUPS * PAGE_CHARS * 8
 MAX_MANIFEST_ROWS = 220
@@ -124,12 +127,20 @@ def _balanced(units: list[tuple[list[str], int]], n: int) -> list[list[str]]:
     return [g for g in groups if g]
 
 
-def make_plan(diff: ReviewDiff, *, page_chars: int | None = None, max_groups: int | None = None) -> Plan:
-    """The files in patch order, cut into as many runs as the diff has pages of `page_chars` (at most `max_groups`); a run over a page is paged."""
+def make_plan(
+    diff: ReviewDiff,
+    *,
+    page_chars: int | None = None,
+    max_groups: int | None = None,
+    group_chars: int | None = None,
+    min_groups: int = 1,
+) -> Plan:
+    """The files in patch order, cut into as many runs as the diff has groups of `group_chars` (default one page, `page_chars`; at most
+    `max_groups`, at least `min_groups` while there are files for them); a run over a page is paged."""
     page_chars, max_groups = page_chars or PAGE_CHARS, max_groups or MAX_GROUPS
     sizes = {f.path: file_chars(f, diff.fmt) for f in diff.files}
     total = sum(sizes.values())
-    n = max(1, min(max_groups, math.ceil(total / page_chars)))
+    n = max(min(min_groups, len(diff.files)), 1, min(max_groups, math.ceil(total / (group_chars or page_chars))))
     grouped = _balanced([([f.path], sizes[f.path]) for f in diff.files], n)
     plan = Plan(total_chars=total)
     for i, paths in enumerate(grouped, start=1):
