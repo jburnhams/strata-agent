@@ -475,7 +475,7 @@ class ReviewStatus:
 
 # The poller asks again for a review lost to a model-service outage only `dispatcher.INFRA_RETRIES` times; after that nobody does, so the comment says so.
 _OUTAGE_RETRY = " It will be tried again."
-_OUTAGE_GAVE_UP = " It was tried again and still could not finish for lack of a service it depends on; run it again from the Reviews page or with `@bot re-review`."
+_OUTAGE_GAVE_UP = " It was tried again and still could not finish for lack of a service it depends on; run it again from the Reviews page or mention this bot with `re-review` in a comment."
 
 
 def watch_tools(tools: list[ToolSpec], status: ReviewStatus) -> list[ToolSpec]:

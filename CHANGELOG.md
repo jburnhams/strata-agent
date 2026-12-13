@@ -7,7 +7,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 **The status comment no longer promises a retry the poller will not make (branch `claude/project-thread-5ds2x1`)**
 CodeRabbit on #108: a review lost to a model-service outage said "It will be tried again" even after `INFRA_RETRIES` attempts, when nobody asks again. The comment now says so and names how to run it by hand.
 - `src/strataagent/review/dispatcher.py`: `_infra_retries_left` (the budget half of `_retry_infrastructure`, split out); `review_pr` passes it to `finish` as `retry_pending`.
-- `src/strataagent/review/status.py`: `finish(retry_pending=True)`; with it false the failure line says a service it depends on was still failing (not only the model service: a GitHub post can fail the same way) and to run it again from the Reviews page or `@bot re-review`.
+- `src/strataagent/review/status.py`: `finish(retry_pending=True)`; with it false the failure line says a service it depends on was still failing (not only the model service: a GitHub post can fail the same way) and to run it again from the Reviews page or by mentioning the bot with `re-review`.
 - `tests/unit/test_review_status.py`, `tests/unit/test_review_dispatcher.py`: the wording for both cases; the budget flips after `INFRA_RETRIES` attempts.
 
 **A reviewer lost to a model-service outage no longer drops its part of the review silently (branch `claude/project-thread-5ds2x1`)**
