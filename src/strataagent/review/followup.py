@@ -17,7 +17,7 @@ import json
 import logging
 import re
 import secrets
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
@@ -79,9 +79,14 @@ class PriorSession:
     carried: tuple[dict[str, Any], ...] = ()
     # The agent run of that review's one reviewer (not a large pull request's group reviewers), when its conversation can be carried on.
     resume_run_id: int | None = None
-    same_head: bool = (
-        False  # a re-review of the head this review was of: there is no interdiff, only what was said since
-    )
+    # Files the latest review did not read (its group reviewers were stopped or skipped because the PR was pushed to): they are in scope for
+    # the next review whole, as in a first review, not only the changes since.
+    unreviewed: tuple[str, ...] = ()
+    # The one reviewer was stopped before it was done (the PR was pushed to): what it had read is in its conversation (`resume_run_id`), and
+    # without that conversation the next review reads the whole diff.
+    cut: bool = False
+    # A re-review of the head this review was of: there is no interdiff, only what was said since.
+    same_head: bool = False
 
 
 @dataclass(frozen=True)
@@ -179,6 +184,11 @@ Follow-up review rules (this PR was already reviewed at an earlier commit):
 
 FOLLOWUP_SYSTEM_PROMPT = SYSTEM_PROMPT + FOLLOWUP_RULES
 
+CUT_NOTE = (
+    "Your review above was stopped before you finished (the pull request was pushed to), so parts of it may not have been read: read what "
+    "you had not got to, as well as the new changes."
+)
+
 # Said to an agent whose own review of this pull request is in its conversation above (`build_followup_envelope(resume=True)`).
 RESUME_INTRO = """<update>
 This is the pull request you reviewed above, now at a newer state. What you read earlier may no longer be true: the files, the line
@@ -189,6 +199,18 @@ RETRIGGER_INTRO = """<update>
 The review above was asked for again on the same head, with nothing pushed since. Look again with fresh eyes: whatever was said
 on the pull request since, and anything the first look missed or got wrong. Report new defects anywhere in the diff, not only
 in new lines."""
+
+
+def scope_of(interdiff: ReviewDiff | None, full: ReviewDiff, unreviewed: Sequence[str]) -> ReviewDiff | None:
+    """What a follow-up review reads for new findings: the changes since the last review, and (whole, as the PR first stood) the files that
+    review did not get to. None when there is no interdiff (the whole diff is read)."""
+    if interdiff is None:
+        return None
+    if not unreviewed:
+        return interdiff
+    wanted = set(unreviewed)
+    files = [f for f in interdiff.files if f.path not in wanted] + [f for f in full.files if f.path in wanted]
+    return ReviewDiff(base_sha=interdiff.base_sha, head_sha=interdiff.head_sha, files=files, fmt=interdiff.fmt)
 
 
 def followup_turns(data: dict[str, Any]) -> int:
@@ -321,9 +343,12 @@ def find_prior_session(
     if str(result.get("state") or "") in _UNPOSTED:
         raw = cast(dict[str, Any], data.get("review") or {}).get("findings")
         carried = tuple(cast(list[dict[str, Any]], raw)) if isinstance(raw, list) else ()
+    coverage = cast(dict[str, Any], data.get("coverage") or {})
     return PriorSession(
         last_head_sha=head,
         prior_rounds=rounds,
+        unreviewed=tuple(str(p) for p in cast(list[Any], coverage.get("unreviewed") or [])),
+        cut=bool(coverage.get("cut")),
         thread_base_sha=thread_base,
         carried=carried,
         resume_run_id=_reviewer_run(s, row, data),
@@ -451,13 +476,19 @@ CARRIED_UPDATES_SCHEMA: dict[str, Any] = {
 CARRIED_VERDICTS = ("still_valid", "fixed", "wrong")
 
 
+def numbered(carried: Sequence[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """The carried findings by `ref` (1, 2, ...): the number the reviewer answers by. A group reviewer of a split follow-up is given only the
+    refs of its own files, so every function that takes findings by ref takes this mapping, not a list."""
+    return dict(enumerate(carried, start=1))
+
+
 def _carried_updates(raw: object) -> list[dict[str, Any]]:
     return (
         [cast(dict[str, Any], x) for x in cast(list[Any], raw) if isinstance(x, dict)] if isinstance(raw, list) else []
     )
 
 
-def carried_problems(full_diff: ReviewDiff, carried: Sequence[dict[str, Any]], raw: Any) -> list[str]:
+def carried_problems(full_diff: ReviewDiff, carried: Mapping[int, dict[str, Any]], raw: Any) -> list[str]:
     """What stops the carried findings' answers from being accepted: one answer per finding, and a kept finding on a line the diff shows."""
     if not carried:
         return []
@@ -468,8 +499,8 @@ def carried_problems(full_diff: ReviewDiff, carried: Sequence[dict[str, Any]], r
     seen: set[int] = set()
     for n, u in enumerate(updates, start=1):
         ref = u.get("ref")
-        if not isinstance(ref, int) or not 1 <= ref <= len(carried):
-            problems.append(f"carried_update {n}: ref {ref!r} is not one of 1..{len(carried)} in <unposted_findings>.")
+        if not isinstance(ref, int) or ref not in carried:
+            problems.append(f"carried_update {n}: ref {ref!r} is not one of {sorted(carried)} in <unposted_findings>.")
             continue
         if ref in seen:
             problems.append(f"carried_update {n}: duplicate entry for ref {ref}.")
@@ -481,7 +512,7 @@ def carried_problems(full_diff: ReviewDiff, carried: Sequence[dict[str, Any]], r
             problems.append(f"carried_update {n}: `note` says what you read that decided it.")
         if u["verdict"] != "still_valid":
             continue
-        kept = apply_carried(carried[ref - 1], u)
+        kept = apply_carried(carried[ref], u)
         target = full_diff.file(str(kept.get("path") or ""))
         if target is None or target.elided is not None or int(kept.get("line") or 0) not in target.anchors:
             problems.append(
@@ -497,7 +528,7 @@ def carried_problems(full_diff: ReviewDiff, carried: Sequence[dict[str, Any]], r
             problems.append(
                 f"carried_update {n}: end_line {end} is not a line the diff shows after line {kept.get('line')}."
             )
-    missing = sorted(set(range(1, len(carried) + 1)) - seen)
+    missing = sorted(set(carried) - seen)
     if missing:
         problems.append(f"carried_updates missing entries for refs: {', '.join(map(str, missing))}.")
     return problems
@@ -513,13 +544,13 @@ def apply_carried(finding: dict[str, Any], update: dict[str, Any]) -> dict[str, 
     return kept
 
 
-def kept_carried(carried: Sequence[dict[str, Any]], raw: object) -> list[dict[str, Any]]:
+def kept_carried(carried: Mapping[int, dict[str, Any]], raw: object) -> list[dict[str, Any]]:
     """The carried findings the review found still valid, in their original order, on their current lines."""
     kept: list[dict[str, Any]] = []
     for u in sorted(_carried_updates(raw), key=lambda u: int(u.get("ref") or 0)):
         ref = u.get("ref")
         if u.get("verdict") == "still_valid" and isinstance(ref, int) and 1 <= ref <= len(carried):
-            kept.append(apply_carried(carried[ref - 1], u))
+            kept.append(apply_carried(carried[ref], u))
     return kept
 
 
@@ -528,11 +559,11 @@ def gate_followup(
     interdiff: ReviewDiff | None,
     reconcile_ids: Sequence[str],
     args: dict[str, Any],
-    carried: Sequence[dict[str, Any]] = (),
+    carried: Mapping[int, dict[str, Any]] | None = None,
 ) -> list[str]:
     """Completion gate for a follow-up review: validates new findings, thread reconciliation and the answers about carried findings."""
     problems = findings_mod.gate(full_diff, args)
-    problems += carried_problems(full_diff, carried, args.get("carried_updates"))
+    problems += carried_problems(full_diff, carried or {}, args.get("carried_updates"))
     found, _ = findings_mod.parse_findings(args.get("findings"))
     if interdiff is not None and NEW_FINDINGS_SCOPE == "delta":
         for n, f in enumerate(found, start=1):
@@ -576,14 +607,19 @@ def build_followup_envelope(
     checks: Sequence[str] = (),
     nonce: str | None = None,
     resume: bool = False,
+    carried: Mapping[int, dict[str, Any]] | None = None,
+    scope_blocks: Sequence[str] | None = None,
 ) -> str:
-    """Compact token-efficient envelope for a follow-up review. With `resume` the agent's own review of the earlier state is in its
+    """Compact token-efficient envelope for a follow-up review. A group reviewer of a split follow-up is given its own share: `carried` (its
+    refs only), the `candidates` of its files, and `scope_blocks` (its files and the first page of their diff) in place of the whole diff. With `resume` the agent's own review of the earlier state is in its
     conversation, so what it is given is only what changed: the update, the earlier findings to check, the threads and the diff since."""
     n = nonce or secrets.token_hex(6)
+    carried = numbered(prior.carried) if carried is None else carried
     active_diff = interdiff if (interdiff is not None and not rebased) else full_diff
     if resume:
         parts = [
             RETRIGGER_INTRO if prior.same_head else RESUME_INTRO,
+            *([CUT_NOTE] if prior.cut else []),
             f"Head SHA: {full_diff.head_sha}",
             f"Earlier review: {prior.last_head_sha} (round {prior.prior_rounds + 1}, rebased={'true' if rebased else 'false'})",
             f"Files in scope: {len(active_diff.files)} (PR total: {len(full_diff.files)})",
@@ -612,7 +648,29 @@ def build_followup_envelope(
         if checks:
             parts += ["<checks_available>", "\n".join(checks), "</checks_available>"]
 
-    if prior.same_head:
+    scope_text = [
+        "<scope>",
+        *(
+            [
+                "These files were not read by the earlier review (it was stopped), so they are shown whole, as the pull request changes "
+                f"them, not as changes since: {', '.join(prior.unreviewed)}."
+            ]
+            if prior.unreviewed
+            else []
+        ),
+        f"This PR was previously reviewed at {prior.last_head_sha[:8]}. "
+        + (
+            "New findings may be on any line of the diff, with the new changes first."
+            if NEW_FINDINGS_SCOPE == "anywhere"
+            else "Only the new changes (the diff shown) are in scope for new findings (use FileDiff or ReadFile if you need broader PR context)."
+        ),
+        "</scope>",
+    ]
+    if scope_blocks is not None:
+        if interdiff is not None and not rebased and not prior.same_head:
+            parts += scope_text
+        parts += list(scope_blocks)
+    elif prior.same_head:
         # Nothing was pushed: the diff is the one already read, so it is not sent again; findings may be anywhere in it.
         parts += ["<scope>", "No new commits. New findings may be on any line of the diff you reviewed.", "</scope>"]
         if not resume:
@@ -626,14 +684,7 @@ def build_followup_envelope(
             ]
     elif interdiff is not None and not rebased:
         parts += [
-            "<scope>",
-            f"This PR was previously reviewed at {prior.last_head_sha[:8]}. "
-            + (
-                "New findings may be on any line of the diff, with the new changes in <incremental_diff> first."
-                if NEW_FINDINGS_SCOPE == "anywhere"
-                else "Only the new changes in <incremental_diff> are in scope for new findings (use FileDiff or ReadFile if you need broader PR context)."
-            ),
-            "</scope>",
+            *scope_text,
             "<changed_files>",
             interdiff.changed_files_block() or "(no code changes in interdiff)",
             "</changed_files>",
@@ -651,7 +702,7 @@ def build_followup_envelope(
             "</diff>",
         ]
 
-    if prior.carried:
+    if carried:
         rows = [
             "\n".join(
                 [
@@ -663,7 +714,7 @@ def build_followup_envelope(
                     "</finding>",
                 ]
             )
-            for i, c in enumerate(prior.carried, start=1)
+            for i, c in carried.items()
         ]
         parts += [
             f'<unposted_findings found_at="{prior.last_head_sha}">',
@@ -718,7 +769,7 @@ def build_followup_envelope(
         parts += ["<recent_conversation>", _external(n, recent_ic), "</recent_conversation>"]
 
     asks: list[str] = []
-    if prior.carried:
+    if carried:
         asks.append("answer every finding in <unposted_findings> in `carried_updates`")
     asks += [
         "reconcile every thread in <threads_to_reconcile> via `thread_updates`",

@@ -242,6 +242,7 @@ class ReviewStatus:
         carried: int = 0,
         resumed: bool = False,
         same_head: bool = False,
+        reviewers: int = 1,
     ) -> None:
         """Record and publish how a follow-up review is running (incremental diff vs rebase fallback, plus thread count, the earlier review's
         findings it is checking, and whether it carries on that review's conversation)."""
@@ -281,6 +282,8 @@ class ReviewStatus:
             threads_part += f"; checking {carried} finding{'s' if carried != 1 else ''} of the earlier review that {'was' if carried == 1 else 'were'} never posted"
         if resumed:
             threads_part += "; carrying on the earlier review's conversation"
+        if reviewers > 1:
+            threads_part += f"; split between {reviewers} reviewers"
         self._last_edit = self.clock()
         self._write(f"👀 Follow-up review of {self._head} (automated, {self.model}): {scope}; {threads_part}.")
         self._check("in_progress", f"Follow-up review of {self.head_sha[:8]}", f"{scope}; {threads_part}.")

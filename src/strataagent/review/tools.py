@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -203,7 +204,7 @@ def make_review_complete(
     *,
     interdiff: ReviewDiff | None = None,
     reconcile_ids: tuple[str, ...] = (),
-    carried: tuple[dict[str, Any], ...] = (),
+    carried: Mapping[int, dict[str, Any]] | None = None,
 ) -> ToolSpec:
     """Keel's `Complete` ending with the review's findings and the completion gate (`findings.gate` / `followup.gate_followup`)."""
     from strataagent.review import followup
@@ -244,7 +245,7 @@ def review_tools(
     *,
     interdiff: ReviewDiff | None = None,
     reconcile_ids: tuple[str, ...] = (),
-    carried: tuple[dict[str, Any], ...] = (),
+    carried: Mapping[int, dict[str, Any]] | None = None,
 ) -> list[ToolSpec]:
     tools = [
         make_read_file(ws),

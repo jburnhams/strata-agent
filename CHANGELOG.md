@@ -11,7 +11,8 @@ Jonathan, on strata-reels#112: a review ran for 30 minutes, the PR was pushed to
 - `src/strataagent/review/pipeline.py`: the context stage builds the update (interdiff, `<unposted_findings>`, threads measured from the head they were settled at), skips the model when no code changed (`passthrough`: the findings stand and go to the post stage), and the new `followup_merge` joins the kept and the new findings; the merge stage now always exists.
 - `src/strataagent/review/dispatcher.py`, `cli.py`: `review run --force` (and `@bot re-review`) is a second look on the same head that carries on the earlier review; `--fresh` reviews from nothing.
 - `src/strataagent/review/status.py`: the status comment says how many findings it is checking and that it carries on the earlier conversation.
-- `tests/unit/test_review_resume.py` (**new**); the forced-review tests now script the thread read a follow-up makes.
+- `src/strataagent/review/interrupt.py` (**new**), `pipeline.py`: a review whose PR was pushed to is told to complete now (`watch_head`), its ending is marked `cut`, unstarted group and pass stages are skipped, and the merge records `coverage` (unread files); the next review reads them whole. A follow-up over the limits is split by `large.make_plan` over its scope, with per-group threads and carried findings (`large_merge`). `NEW_FINDINGS_SCOPE` (`delta`/`anywhere`) is for the evaluation. `docs/review.md` has the variants table.
+- `tests/unit/test_review_resume.py`, `test_review_interrupt.py` (**new**); the forced-review tests now script the thread read a follow-up makes.
 
 ## 2026-12-12
 
