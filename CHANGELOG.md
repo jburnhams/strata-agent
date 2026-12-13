@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-13
 
+**The status comment no longer promises a retry the poller will not make (branch `claude/project-thread-5ds2x1`)**
+CodeRabbit on #108: a review lost to a model-service outage said "It will be tried again" even after `INFRA_RETRIES` attempts, when nobody asks again. The comment now says so and names how to run it by hand.
+- `src/strataagent/review/dispatcher.py`: `_infra_retries_left` (the budget half of `_retry_infrastructure`, split out); `review_pr` passes it to `finish` as `retry_pending`.
+- `src/strataagent/review/status.py`: `finish(retry_pending=True)`; with it false the failure line says a service it depends on was still failing (not only the model service: a GitHub post can fail the same way) and to run it again from the Reviews page or by mentioning the bot with `re-review`.
+- `tests/unit/test_review_status.py`, `tests/unit/test_review_dispatcher.py`: the wording for both cases; the budget flips after `INFRA_RETRIES` attempts.
+
 **A reviewer lost to a model-service outage no longer drops its part of the review silently (branch `claude/project-thread-5ds2x1`)**
 Jonathan: retry a failed group reviewer or extra pass, and fail the review if one is still missing. A night of Ember 500s and 503s showed it: about half the benchmark reviews lost a group reviewer or the second pass, and the review still finished (a tolerated stage's failure was recorded and the merge posted what was left). The live large-PR review had the same gap, since it failed only when no group finished.
 - `src/strataagent/pipelines.py`: `tolerate` keeps what it was for a reviewer that ends other than `done` for its own reasons (blocked, out of turns, gave up: its findings are kept). A run that failed on the model service (`failure_kind` `infra_failure`) now stops the pipeline like an untolerated stage, with that failure kind in the output. The pipeline is then carried on from that reviewer's conversation (`reopen_failed`, up to `MAX_RESUMES` times) and, past that, the dispatcher asks for the review again on a later poll (`infra_failure:` rows, `INFRA_RETRIES`). The finished siblings are kept and not run again.
