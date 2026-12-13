@@ -459,6 +459,10 @@ CARRIED_UPDATES_SCHEMA: dict[str, Any] = {
                 "enum": ["still_valid", "fixed", "wrong"],
                 "description": "still_valid: the defect is in the code now; fixed: the new commits removed it; wrong: it was never a defect.",
             },
+            "path": {
+                "type": "string",
+                "description": "For still_valid: the file's path at the new head, when the file was renamed.",
+            },
             "line": {
                 "type": "integer",
                 "description": "For still_valid: its line in the new file, when it moved (a line the diff shows).",
@@ -514,7 +518,10 @@ def carried_problems(full_diff: ReviewDiff, carried: Mapping[int, dict[str, Any]
             continue
         kept = apply_carried(carried[ref], u)
         target = full_diff.file(str(kept.get("path") or ""))
-        if target is None or target.elided is not None or int(kept.get("line") or 0) not in target.anchors:
+        # A file the message budget elided has no anchors to check against: its answer is taken as given (the post stage still checks the line).
+        if target is not None and target.elided is not None:
+            continue
+        if target is None or int(kept.get("line") or 0) not in target.anchors:
             problems.append(
                 f"carried_update {n}: finding {ref} is at {kept.get('path')}:{kept.get('line')}, which the diff does not show. Give its "
                 "current `line` (a line of the new file the diff shows), or answer `fixed` if the code that held it is gone."
@@ -537,10 +544,14 @@ def carried_problems(full_diff: ReviewDiff, carried: Mapping[int, dict[str, Any]
 def apply_carried(finding: dict[str, Any], update: dict[str, Any]) -> dict[str, Any]:
     """The carried finding as it stands now: as it was found, on the line the reviewer says it moved to."""
     kept = dict(finding)
+    if isinstance(update.get("path"), str) and update["path"]:  # a renamed file
+        kept["path"] = update["path"]
     if isinstance(update.get("line"), int):
         kept["line"] = update["line"]
         # A moved line takes its range with it; a range the reviewer did not restate no longer fits where it was.
-        kept["end_line"] = update["end_line"] if isinstance(update.get("end_line"), int) else None
+        kept["end_line"] = None
+    if isinstance(update.get("end_line"), int):
+        kept["end_line"] = update["end_line"]
     return kept
 
 

@@ -305,7 +305,7 @@ def follow_up_context(
                 prior,
                 mine_threads,
                 issue_comments,
-                rebased=whole,
+                rebased=rebased,
                 conventions=conventions,
                 checks=checks_desc,
                 carried=refs,
@@ -338,7 +338,7 @@ def follow_up_context(
             prior,
             candidates,
             issue_comments,
-            rebased=whole,
+            rebased=rebased,
             conventions=conventions,
             checks=checks_desc,
             resume=resume,
@@ -742,9 +742,16 @@ def large_merge(rt: ReviewRuntime, data: dict[str, Any]) -> dict[str, Any]:
         fu is not None
     ):  # a split follow-up: what each group answered about its files' threads and earlier findings, and what stands untouched
         carried = followup.numbered(cast(list[dict[str, Any]], fu.get("carried") or []))
+        # A group that was stopped before it answered did not check its files' findings: they stand as they were, for the next review.
+        groups = cast(dict[str, Any], fu.get("groups") or {})
+        answered = {n for n, o in usable if o.get("carried_updates") is not None}
+        unanswered = [
+            i for gi, g in groups.items() if f"w{gi}" not in answered for i in cast(list[int], g.get("carried") or [])
+        ]
         keep = [
             *(carried[i] for i in cast(list[int], fu.get("untouched") or [])),
             *(k for _, o in usable for k in followup.kept_carried(carried, o.get("carried_updates"))),
+            *(carried[i] for i in unanswered),
         ]
         review["findings"] = [*keep, *kept]
         review["thread_updates"] = [u for _, o in done for u in cast(list[Any], o.get("thread_updates") or [])]

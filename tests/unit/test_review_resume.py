@@ -81,6 +81,7 @@ def test_a_review_cut_short_by_a_push_is_continued_and_told_it_was_not_finished(
     )
     row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
     assert row is not None
+    assert (row.status, row.findings_posted) == ("done", 0)
     assert followup.CUT_NOTE in str(fake.requests[0].messages[-1]["content"])
 
 
@@ -283,3 +284,10 @@ def test_the_kept_findings_are_the_still_valid_ones_on_their_current_lines() -> 
     kept = followup.kept_carried(followup.numbered(CARRIED), updates)
     assert [(k["title"], k["line"]) for k in kept] == [("second problem", 12)]
     assert followup.kept_carried(followup.numbered(CARRIED), None) == []
+
+
+def test_a_carried_finding_can_move_file_and_range() -> None:
+    f = {"path": "a.py", "line": 5, "end_line": 9}
+    assert followup.apply_carried(f, {"path": "b.py"}) == {"path": "b.py", "line": 5, "end_line": 9}
+    assert followup.apply_carried(f, {"end_line": 12})["end_line"] == 12  # a range stated on its own is applied
+    assert followup.apply_carried(f, {"line": 7})["end_line"] is None  # a moved start drops the old end

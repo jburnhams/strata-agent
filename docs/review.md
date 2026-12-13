@@ -124,7 +124,7 @@ Waiting for a review of a head that is no longer the PR's head is wasted time (a
 
 A follow-up whose scope (the interdiff plus the unreviewed files) is over the limits uses the large-PR split (`large.make_plan`, one reviewer per group of files). Each group gets its own thread reconciliation and the carried findings on its files; carried findings on files nobody touched stand as they are. `large_merge` unions the answers.
 
-`NEW_FINDINGS_SCOPE` (`delta`, default; `anywhere`) says whether new findings must be on lines the new commits changed. It exists for the resume evaluation (`~/work/resume-eval`): Anthropic reports that about 59% of later-round findings were in code that had been there since the first pass, so `delta` may cost recall.
+`NEW_FINDINGS_SCOPE` (`delta`, default; `anywhere`) says whether new findings must be on lines the new commits changed. It exists for the resume evaluation (results are in the pull request that added it): Anthropic reports that about 59% of later-round findings were in code that had been there since the first pass, so `delta` may cost recall.
 
 ### One mechanism, a few variants
 

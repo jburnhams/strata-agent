@@ -251,7 +251,7 @@ class ReviewStatus:
         if rebased:
             self._followup_mode = f"full diff after rebase from {self._prior}"
             scope = f"full diff after rebase/force-push since {self._prior} ({files} file{'s' if files != 1 else ''})"
-        elif files > 0:
+        elif files > 0 and not same_head:
             self._followup_mode = f"incremental from {self._prior}"
             scope = (
                 f"incremental diff `{self.prior_head_sha[:8]}..{self.head_sha[:8]}` "
