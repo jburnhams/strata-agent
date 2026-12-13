@@ -375,6 +375,7 @@ class ReviewStatus:
         result: dict[str, Any] | None = None,
         details_url: str = "",
         detail_passes: int = 0,
+        retry_pending: bool = True,
     ) -> bool:
         """Rewrite the comment with the outcome (and what the review took, when it ran) and take the 👀 off."""
         head = self._head
@@ -404,7 +405,7 @@ class ReviewStatus:
                     f"The follow-up review of {head} (since {self._prior}) did not finish ({detail[:200] or status})."
                 )
                 if "infra_failure" in detail:
-                    text += " It will be tried again."
+                    text += _OUTAGE_RETRY if retry_pending else _OUTAGE_GAVE_UP
         else:
             if status == "done" and posted:
                 text = f"Reviewed {head} (automated, {self.model}): {posted} comment{'s' if posted != 1 else ''} posted in the review above{thread_tail}."
@@ -421,7 +422,7 @@ class ReviewStatus:
             else:
                 text = f"The review of {head} did not finish ({detail[:200] or status})."
                 if "infra_failure" in detail:
-                    text += " It will be tried again."
+                    text += _OUTAGE_RETRY if retry_pending else _OUTAGE_GAVE_UP
         if usage is not None and usage.turns:
             took = None if self._started is None else self.clock() - self._started  # no duration when start() never ran
             text += f"\n\n{usage.line(took)}"
@@ -470,6 +471,11 @@ class ReviewStatus:
             annotations=annotations if status == "done" and posted else None,
             details_url=details_url,
         )
+
+
+# The poller asks again for a review lost to a model-service outage only `dispatcher.INFRA_RETRIES` times; after that nobody does, so the comment says so.
+_OUTAGE_RETRY = " It will be tried again."
+_OUTAGE_GAVE_UP = " It was tried again and still could not finish for lack of a service it depends on; run it again from the Reviews page or mention this bot with `re-review` in a comment."
 
 
 def watch_tools(tools: list[ToolSpec], status: ReviewStatus) -> list[ToolSpec]:
