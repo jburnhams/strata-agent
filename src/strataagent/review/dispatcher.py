@@ -461,7 +461,7 @@ def _run_review(
                     result=_result(s, row),
                     details_url=_details_url(s, rt, row),
                     detail_passes=_passes(s, row),
-                    retry_pending=_infra_retries_left(s, row),
+                    retry_pending=_retry_promised(s, row),
                 )
                 if noted:
                     try:
@@ -605,6 +605,21 @@ def _retry_infrastructure(s: Session, row: PrReview) -> bool:
     if _now() - updated < INFRA_RETRY_AFTER:
         return False
     return _infra_retries_left(s, row)
+
+
+def _retry_promised(s: Session, row: PrReview) -> bool:
+    """What the PR's comment may promise: a lookup that fails must not stop the comment being finished, and when unsure it is the manual instruction that is never wrong, so False."""
+    try:
+        return _infra_retries_left(s, row)
+    except Exception:
+        s.rollback()
+        log.warning(
+            "could not count the retries of %s#%s; the comment will not promise one",
+            row.repo,
+            row.number,
+            exc_info=True,
+        )
+        return False
 
 
 def _infra_retries_left(s: Session, row: PrReview) -> bool:

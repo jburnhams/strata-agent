@@ -1,5 +1,7 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -429,6 +431,16 @@ def test_poll_asks_again_for_a_review_that_failed_on_infrastructure_a_few_times_
     assert spent is not None
     assert not dispatcher._infra_retries_left(db_session, spent)  # so the comment says to ask again by hand
     assert dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm()) == []
+
+
+def test_a_failed_retry_count_does_not_stop_the_comment_being_finished(
+    monkeypatch: pytest.MonkeyPatch, db_session: Session
+) -> None:
+    def broken(*_: object) -> bool:
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(dispatcher, "_infra_retries_left", broken)
+    assert dispatcher._retry_promised(db_session, cast(Any, SimpleNamespace(repo=REPO, number=7))) is False
 
 
 def test_a_retry_chosen_from_a_stale_view_does_not_replace_a_fresher_attempt(
