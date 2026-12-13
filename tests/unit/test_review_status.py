@@ -568,6 +568,10 @@ def test_followup_status_comment_reports_mode_progress_and_outcomes(http_server:
     assert "The follow-up review of `bbbbbbbb` (since `aaaaaaaa`) did not finish" in last_body()
     assert "It will be tried again." in last_body()
 
+    st.finish("failed", "infra_failure: timeout", 0, 0, retry_pending=False)  # the poller's retries are used up
+    assert "It will be tried again." not in last_body()
+    assert "still unavailable; run it again" in last_body()
+
     st.not_reviewing("a draft")
     assert "Not running follow-up review of `bbbbbbbb` (since `aaaaaaaa`, automated): it is a draft" in last_body()
 

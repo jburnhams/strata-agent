@@ -461,6 +461,7 @@ def _run_review(
                     result=_result(s, row),
                     details_url=_details_url(s, rt, row),
                     detail_passes=_passes(s, row),
+                    retry_pending=_infra_retries_left(s, row),
                 )
                 if noted:
                     try:
@@ -603,6 +604,11 @@ def _retry_infrastructure(s: Session, row: PrReview) -> bool:
     updated = row.updated if row.updated.tzinfo else row.updated.replace(tzinfo=datetime.UTC)
     if _now() - updated < INFRA_RETRY_AFTER:
         return False
+    return _infra_retries_left(s, row)
+
+
+def _infra_retries_left(s: Session, row: PrReview) -> bool:
+    """Whether the poller will still ask again for this outage-failed review (the age wait aside): the budget is `INFRA_RETRIES` earlier attempts at the head."""
     earlier = s.scalar(
         select(func.count())
         .select_from(PrReview)
