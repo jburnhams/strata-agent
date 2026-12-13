@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-13
+
+**Mid-size pull requests can be split between reviewers: `review_split_chars`, on in the `extended` profile at 18,000**
+Jonathan: switch from two passes to the split at about 18,000 characters of diff on small PRs. A diff under the size limits but over `review_split_chars` is cut into contiguous groups of about 15,000 characters (at least two), one reviewer each, pooled, no extra passes; a one-file diff is read as before.
+- `src/strataagent/review/large.py` (`make_plan(group_chars, min_groups)`, `MID_GROUP_CHARS`), `pipeline.py` (`ReviewRuntime.split_chars`, the context stage), `settings.py` (`review_split_chars`, 0 or 5000 to 150000), `runtime.py`, `profiles.py` (`Profile.split_chars`, `extended` 18000), `bench.py`, `cli.py` (`review bench --split-chars`).
+- Measured: the same recall as two passes (+0.9 on 57 PRs, +0.7 on 54 held-out PRs, neither significant), 25 to 30 % more turns, precision +4.1 on the held-out set. `docs/review.md` "Mid-size pull requests" says so and records the known gap (a failed group or second pass is tolerated).
+- Tests: `tests/unit/test_review_large.py` (mid-size), `test_review_profiles.py`. Web settings fixtures and `openapi.json` regenerated.
+
 ## 2026-12-12
 
 **A review queue: the poll adds pull requests, slots take them (up to 8 at once, no longer 3)**

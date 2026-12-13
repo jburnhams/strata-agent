@@ -99,6 +99,9 @@ class ReviewRuntime:
     large_prs: bool = True
     # Comments a large pull request posts at most; None is no limit.
     large_max_comments: int | None = DEFAULT_LARGE_MAX_COMMENTS
+    # A pull request under the size limits whose diff is longer than this many characters is split between reviewers instead of read by one
+    # (or two passes of one): the same groups and no extra passes as a large pull request, in groups of `large.MID_GROUP_CHARS`. 0: never.
+    split_chars: int = 0
     # Whether each review is logged to the review data store with its configuration and the pull request's features (reviewdata/live.py).
     log_review_data: bool = True
     # False only for a benchmark that must review every task to measure the reviewer itself (review/bench.py).
@@ -263,10 +266,22 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         prior_comments = [] if pinned else rt.gh.review_comments(repo, number)
         prior_issue = [] if pinned else [c for c in rt.gh.issue_comments(repo, number) if MARKER not in c.body]
         prior_reviews = [] if pinned else rt.gh.reviews(repo, number)
-        if why is not None and rt.large_prs:
+        mid = why is None and rt.large_prs and rt.split_chars > 0 and ws.diff.size_chars > rt.split_chars
+        plan: large.Plan | None = None
+        big = ws  # replaced by the unfitted workspace when the diff is split between reviewers
+        if (why is not None and rt.large_prs) or mid:
             # Over the limits: each reviewer's opening message is built from `head` (everything but the diff) when its stage starts.
             big = _workspace(rt, {**base, "large": {}}, fit=False)
-            plan = large.make_plan(big.diff)
+            plan = large.make_plan(
+                big.diff, group_chars=large.MID_GROUP_CHARS if mid else None, min_groups=2 if mid else 1
+            )
+            if mid and len(plan.groups) < 2:
+                plan = None  # one file cannot be split between reviewers: the pull request is read as before (and by every pass)
+            elif mid:
+                why = (
+                    f"split between reviewers: its diff is {ws.diff.size_chars:,} characters (over {rt.split_chars:,})"
+                )
+        if plan is not None and why is not None:
             if plan.total_chars > large.MAX_LARGE_CHARS:
                 raise TooLarge(
                     f"too large to review: its diff is {plan.total_chars:,} characters (the most read is {large.MAX_LARGE_CHARS:,})"

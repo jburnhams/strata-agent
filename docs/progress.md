@@ -1,5 +1,9 @@
 # Progress log
 
+## 2026-12-13: Mid-size pull requests can be split between reviewers
+
+Asked for (owner): switch from two passes to the split at about 18,000 characters of diff on small pull requests. `review_split_chars` (0 off) does it; `extended` uses 18,000. On 57 small and 54 held-out ReviewBench PRs the rule matched two passes on recall (+0.9 and +0.7 points, not significant) with 25 to 30 % more turns and, on the held-out set only, +4.1 points of precision (`docs/review-prompt-changes.md`). Found on the way: a failed group reviewer or second pass is tolerated, so a review can post with part of the diff unread (`docs/review.md`, "Known gap"); not changed.
+
 ## 2026-12-11: Large pull requests are reviewed, split between reviewers
 
 Asked for (owner, 2026-12-11): put the best approach for large pull requests live, as they were being skipped and so got no review. Pull requests over 1,500 changed lines or 40 files are now split into groups of about 60,000 characters of diff (position order, at most 8), a reviewer reads each group in pages, the findings are pooled and up to `review_large_max_comments` (default none: all of them) are posted. `review_large` turns it off. The measurements and the reasons for the position split and the limit are in `docs/review-prompt-changes.md`, "Large pull requests"; how it works is in `docs/review.md`. Decisions made without being asked, to be changed if wrong: no comment limit on a large pull request (the owner's choice; `review_large_max_comments` sets one), the extra passes do not apply to a large pull request (not measured there), a follow-up over the limits is a whole review (its earlier threads are not reconciled). Not done: the roles (a whole-pull-request reviewer, the lens grid) and the split below the gate, still being measured.

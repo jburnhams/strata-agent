@@ -190,6 +190,7 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
             large_max_comments=chosen.large_max_comments
             if a.large_max_comments is None
             else (None if a.large_max_comments == 0 else a.large_max_comments),
+            split_chars=chosen.split_chars if a.split_chars is None else a.split_chars,
         )
     Path(env["RB_OUT"]).write_text(json.dumps(out, indent=1))
     print(f"  {len(out['findings'])} finding(s) -> {env['RB_OUT']}")
@@ -726,6 +727,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         choices=range(0, 101),
         metavar="0-100",
         help="override the profile's comment limit for a large pull request (0: no limit)",
+    )
+    rb.add_argument(
+        "--split-chars",
+        type=int,
+        metavar="N",
+        help="override the profile's split size: a diff over N characters is split between reviewers (0: never; extended: 18000)",
     )
     rb.add_argument(
         "--no-large",

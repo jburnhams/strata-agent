@@ -2129,6 +2129,8 @@ export interface components {
             review_settle: string;
             /** Review Since */
             review_since: string;
+            /** Review Split Chars */
+            review_split_chars: string;
             /** Review Workers */
             review_workers: string;
         };
