@@ -181,12 +181,16 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         ws = _workspace(rt, base)
         checks_desc = [f"{n}: {c.description or ' '.join(c.argv)}" for n, c in sorted(ws.checks.items())]
         conventions = rt.cfg.for_repo(repo).conventions
-        prior = None if pinned else followup.find_prior_session(s, repo, number, expected)
+        prior = (
+            None
+            if pinned or data.get("fresh")
+            else followup.find_prior_session(s, repo, number, expected, same_head=bool(data.get("retrigger")))
+        )
         rebased = False
         interdiff: ReviewDiff | None = None
         if prior is not None:
             rebased = not ensure_commit_and_is_ancestor(co, prior.last_head_sha, expected)
-            if not rebased:
+            if not rebased and not prior.same_head:
                 interdiff = build_diff_between(co, prior.last_head_sha, expected, fmt=rt.diff_format)
                 interdiff.fit(MAX_DIFF_CHARS)
             size_diff = interdiff if interdiff is not None else ws.diff
@@ -209,10 +213,27 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             except Exception as e:
                 log.warning("could not read bot login for %s#%s: %s", repo, number, e)
             db_threads = followup.load_db_threads(s, repo, number)
-            candidates = followup.classify_threads(threads, interdiff, bot_logins, db_threads, rebased=rebased)
+            # The threads were last settled at the review that posted, which is further back than the latest review when that one never posted.
+            thread_diff, threads_rebased = interdiff, rebased
+            base = prior.thread_base_sha
+            if base and base != prior.last_head_sha:
+                if ensure_commit_and_is_ancestor(co, base, expected):
+                    thread_diff = build_diff_between(co, base, expected, fmt=rt.diff_format)
+                    thread_diff.fit(MAX_DIFF_CHARS)
+                    threads_rebased = False
+                else:
+                    thread_diff, threads_rebased = None, True
+            candidates = followup.classify_threads(
+                threads, thread_diff, bot_logins, db_threads, rebased=threads_rebased
+            )
             to_reconcile = [c for c in candidates if c.kind in ("code_changed", "replied")]
-            if not rebased and interdiff is not None and not interdiff.files and not to_reconcile:
+            unchanged = not rebased and interdiff is not None and not interdiff.files
+            if unchanged and not to_reconcile and not prior.carried:
                 raise followup.NothingNew("no code changes or new replies since last review")
+            # Nothing changed in the code and nobody replied: the earlier review's unposted findings are as true as they were, so they go
+            # on to the post stage as they stand and no model is asked.
+            passthrough = unchanged and not to_reconcile and bool(prior.carried)
+            resume = prior.resume_run_id is not None and not passthrough
             issue_comments = [c for c in rt.gh.issue_comments(repo, number) if MARKER not in c.body]
             envelope = followup.build_followup_envelope(
                 pr,
@@ -224,6 +245,7 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
                 rebased=rebased,
                 conventions=conventions,
                 checks=checks_desc,
+                resume=resume,
             )
             active = interdiff if interdiff is not None else ws.diff
             status = rt.statuses.get((repo, number, expected))
@@ -236,6 +258,9 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
                     threads_replied=sum(1 for c in to_reconcile if c.kind == "replied"),
                     threads_changed=sum(1 for c in to_reconcile if c.kind == "code_changed"),
                     prior_head_sha=prior.last_head_sha,
+                    carried=len(prior.carried),
+                    resumed=resume,
+                    same_head=prior.same_head,
                 )
             return {
                 "workdir": str(workdir),
@@ -249,9 +274,14 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
                 "followup": {
                     "last_head_sha": prior.last_head_sha,
                     "rebased": rebased,
+                    "same_head": prior.same_head,
                     "prior_rounds": prior.prior_rounds,
                     "reconcile_threads": {c.thread_id: c.to_state() for c in to_reconcile},
                     "open_fingerprints": [c.fingerprint for c in candidates if c.fingerprint],
+                    # The earlier review's unposted findings, to be checked against this head (review stage), and what it is built on.
+                    "carried": list(prior.carried),
+                    "passthrough": passthrough,
+                    "resume_run_id": prior.resume_run_id if resume else None,
                 },
             }
 
@@ -378,7 +408,7 @@ def review_stage(
             # bounded by `max_cost_usd` and `max_turns`, so the token limits only need to be out of their way.
             max_tokens=REVIEW_MAX_OUTPUT_TOKENS,
             budgets=engine.RunBudgets(
-                max_turns=min(max_turns, followup.FOLLOWUP_MAX_TURNS) if is_followup else max_turns,
+                max_turns=min(max_turns, followup.followup_turns(data)) if is_followup else max_turns,
                 max_cost_usd=rt.max_cost_usd,
                 max_tokens_in=REVIEW_MAX_INPUT_TOKENS,
             ),
@@ -401,18 +431,28 @@ def review_stage(
         reconcile_ids: tuple[str, ...] = ()
         if fu is not None:
             reconcile_ids = tuple(str(k) for k in cast(dict[str, Any], fu.get("reconcile_threads") or {}))
-            if not fu.get("rebased") and ensure_commit_and_is_ancestor(
-                ws.co, str(fu["last_head_sha"]), str(data["head_sha"])
+            if (
+                not fu.get("rebased")
+                and not fu.get("same_head")
+                and ensure_commit_and_is_ancestor(ws.co, str(fu["last_head_sha"]), str(data["head_sha"]))
             ):
                 interdiff = build_diff_between(
                     ws.co, str(fu["last_head_sha"]), str(data["head_sha"]), fmt=rt.diff_format
                 )
                 interdiff.fit(MAX_DIFF_CHARS)
-        tools = review_tools(ws, interdiff=interdiff, reconcile_ids=reconcile_ids)
+        carried = tuple(cast(list[dict[str, Any]], fu.get("carried") or [])) if fu is not None else ()
+        tools = review_tools(ws, interdiff=interdiff, reconcile_ids=reconcile_ids, carried=carried)
         if sc is not None and sc.pages and len(sc.pages) > 1:
             tools.insert(-1, large.make_diff_page(sc.pages))  # before `Complete`, which stays last
         status = rt.statuses.get((str(data["repo"]), int(data["number"]), str(data["head_sha"])))
         return ToolGroup(watch_tools(tools, status) if status is not None else tools)
+
+    def start(s: Session, data: dict[str, Any]) -> pipelines.StageStart | None:
+        fu = cast(dict[str, Any] | None, data.get("followup"))
+        run_id = fu.get("resume_run_id") if fu is not None else None
+        if not run_id:
+            return None
+        return followup.resume_start(s, int(run_id), str(data["envelope"]), model=rt.model)
 
     return pipelines.AgentStage(
         name=name,
@@ -420,6 +460,7 @@ def review_stage(
         build_tools=build_tools,
         skip=skip,
         tolerate=tolerate,
+        start=start if name == "review" else None,
     )
 
 
@@ -436,7 +477,16 @@ def _first_pass_done(data: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _not_large(data: dict[str, Any]) -> dict[str, Any] | None:
-    """The single reviewer does not run for a large pull request: its group reviewers do."""
+    """The single reviewer does not run for a large pull request: its group reviewers do. Nor does it when the code is the same as when the
+    earlier review (whose findings were never posted) was made: those findings stand as they are."""
+    fu = cast(dict[str, Any] | None, data.get("followup"))
+    if fu is not None and fu.get("passthrough"):
+        return {
+            "status": "done",
+            "passthrough": True,
+            "findings": list(cast(list[dict[str, Any]], fu.get("carried") or [])),
+            "summary": f"No code changed since {str(fu.get('last_head_sha'))[:8]} and nobody replied: the earlier review's findings stand.",
+        }
     return {"status": "skipped"} if data.get("large") else None
 
 
@@ -536,6 +586,29 @@ def large_merge(rt: ReviewRuntime, data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def followup_merge(data: dict[str, Any]) -> dict[str, Any]:
+    """A follow-up review's findings are the earlier review's unposted findings that still hold (the answers in `carried_updates`, on the
+    lines they are at now) and the new ones it found, so the next round, like the post stage, has the whole set in one place."""
+    fu = cast(dict[str, Any], data["followup"])
+    carried = cast(list[dict[str, Any]], fu.get("carried") or [])
+    first = _outcome(data, "review")
+    if not carried or first is None or first.get("status") != "done" or first.get("passthrough"):
+        return {}
+    kept = followup.kept_carried(carried, first.get("carried_updates"))
+    own = {followup.finding_fingerprint(str(k.get("path")), str(k.get("category")), str(k.get("title"))) for k in kept}
+    new = [
+        f
+        for f in cast(list[dict[str, Any]], first.get("findings") or [])
+        if followup.finding_fingerprint(str(f.get("path")), str(f.get("category")), str(f.get("title"))) not in own
+    ]
+    summary = (
+        f"{first.get('summary') or ''} {len(kept)} of {len(carried)} findings of the earlier review still hold.".strip()
+    )
+    return {
+        "review": {**first, "findings": [*kept, *new], "summary": summary[:2000], "carried_kept": len(kept)},
+    }
+
+
 def pass_stage(rt: ReviewRuntime, n: int) -> pipelines.AgentStage:
     return review_stage(rt, f"pass{n}", skip=_first_pass_done, tolerate=True)
 
@@ -544,6 +617,8 @@ def merge_stage(rt: ReviewRuntime, names: list[str]) -> pipelines.DeterministicS
     """Pool the findings of the passes that finished into the one review outcome the post stage reads. Every finding stays in `candidates`."""
 
     def run(_s: Session, data: dict[str, Any], _root: Path | None) -> dict[str, Any]:
+        if data.get("followup"):
+            return followup_merge(data)
         if data.get("large"):
             return large_merge(rt, data)
         if len(names) < 2:
@@ -702,6 +777,5 @@ def build_pipeline(rt: ReviewRuntime) -> pipelines.Pipeline:
     stages: list[pipelines.PipelineStage] = [context_stage(rt), review_stage(rt, skip=_not_large), *extra]
     if rt.large_prs:
         stages += [worker_stage(rt, i) for i in range(1, large.MAX_GROUPS + 1)]
-    if extra or rt.large_prs:
-        stages.append(merge_stage(rt, ["review", *(st.name for st in extra)]))
+    stages.append(merge_stage(rt, ["review", *(st.name for st in extra)]))
     return pipelines.Pipeline(name=PIPELINE_NAME, stages=[*stages, post_stage(rt)])

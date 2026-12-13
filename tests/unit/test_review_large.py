@@ -306,7 +306,7 @@ def test_the_reviewers_are_one_pipeline_stage_each_and_a_small_pr_has_no_large_s
     assert [n for n in names if n.startswith("w")] == [f"w{i}" for i in range(1, large.MAX_GROUPS + 1)]
     assert names[-2:] == ["merge", "post"]
     off = pipeline.ReviewRuntime(gh=None, cfg=None, workroot=Path("."), large_prs=False)  # type: ignore[arg-type]
-    assert [st.name for st in pipeline.build_pipeline(off).stages] == ["context", "review", "post"]
+    assert [st.name for st in pipeline.build_pipeline(off).stages] == ["context", "review", "merge", "post"]
 
 
 def test_a_stage_for_a_group_the_plan_does_not_have_is_skipped() -> None:

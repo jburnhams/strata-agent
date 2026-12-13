@@ -286,6 +286,7 @@ def cmd_review(a: argparse.Namespace) -> int:
                     llm_client=client,
                     review_bots=a.bots,
                     force=a.force,
+                    fresh=a.fresh,
                     allow_closed=a.dry_run,  # history is only ever reviewed without posting
                     at_sha=a.at or "",
                 )
@@ -671,7 +672,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             continue
         if name == "run":
             sp.add_argument("ref", help="owner/name#123 or the pull request URL")
-            sp.add_argument("--force", action="store_true", help="review again even if this head was reviewed")
+            sp.add_argument(
+                "--force",
+                action="store_true",
+                help="review again even if this head was reviewed: a second look that carries on the earlier review",
+            )
+            sp.add_argument(
+                "--fresh",
+                action="store_true",
+                help="with --force, review from nothing: do not use the earlier review of this pull request",
+            )
             sp.add_argument(
                 "--at",
                 metavar="SHA",

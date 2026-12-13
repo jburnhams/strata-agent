@@ -110,6 +110,14 @@ When a PR receives new commits after a completed review (`PrReview.status == "do
 - **Thread reconciliation:** open bot-authored threads (fetched via GitHub GraphQL `reviewThreads`, matching both REST `name[bot]` and GraphQL `name` logins) are classified into `code_changed`, `replied`, or `untouched`. Only `code_changed` and `replied` threads get `<code_then>` / `<changed_since>` reconciliation blocks; `Complete` requires `thread_updates` covering every one (`resolve_fixed`, `resolve_conceded`, `reply_standing_firm`, or `leave_open`). Replies pass the outbound text check, resolved threads call `resolveReviewThread`, and `pr_review_threads` enforces at most one `reply_standing_firm` per thread across all sessions.
 - **Anti-duplication & budgets:** `<review_state>` lists every open prior finding, `plan_post` also suppresses findings matching a prior finding's fingerprint (`finding_fingerprint`), non-blocker findings are gated to `<incremental_diff>` lines, and follow-up turns are capped at `FOLLOWUP_MAX_TURNS` (10).
 
+### Reviews that did not post, and reviews asked for again
+
+A review that finished its agent work but never posted (the PR was pushed to while it ran: `stale`; or a dry run) is the prior session too. Its findings are not thrown away: they go to the next review as `<unposted_findings>`, and the reviewer answers each one in `carried_updates` (`still_valid`, with its new line if it moved; `fixed`; `wrong`). What still holds is posted with the new findings (`followup_merge`). If no code changed since and nobody replied, no model is asked: the findings are posted as they stand.
+
+When the earlier review was one reviewer (not a large pull request's group reviewers, not over `RESUME_MAX_CHARS`), the follow-up **resumes its conversation**: the earlier run's messages, then one message with what changed, so the reviewer keeps what it read and why it said what it said. Otherwise it is the compact follow-up as before. Open threads are measured from the head they were last settled at, which is further back than the latest review when that one never posted.
+
+`review run --force` and `@<bot> re-review` take the head again as a second look at the same head: the earlier review is resumed with the threads and replies since, and new findings may be anywhere in the diff. `review run --force --fresh` reviews from nothing, as `--force` used to.
+
 ## Tagging the bot (`@mention`)
 
 `review/mentions.py` scans open PR conversation comments and inline review threads during `review poll` (opt out with `--no-mentions`) for unhandled `@<bot>` mentions (deduped in `pr_review_triggers` by `(repo, number, comment_kind, comment_id)`, bounded by `max_reviews` alongside new-head reviews, with failed or interrupted triggers retried on the next pass):

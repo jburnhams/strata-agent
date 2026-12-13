@@ -2,6 +2,17 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-13
+
+**A review that is asked for again carries on the earlier one: unposted findings are checked against the new head, the conversation is resumed, and a re-review is a second look**
+Jonathan, on strata-reels#112: a review ran for 30 minutes, the PR was pushed to, the finished review ended `stale` with 8 findings and was thrown away, and the new head was reviewed from nothing. A follow-up existed only after a *posted* review, and always started a fresh agent with a compact summary. Now:
+- `src/strataagent/review/followup.py`: `find_prior_session` takes the latest review that finished its agent work, posted or not (post result `posted`/`clean`/`all_held`, or `stale`/`dry_run`, whose findings are `carried`), the head its threads were last settled at (`thread_base_sha`) and its one reviewer run (`resume_run_id`, unless it was a large pull request's group reviewers or over `RESUME_MAX_CHARS`). New `carried_updates` on `Complete` (`still_valid` with its moved line / `fixed` / `wrong`, every finding answered, a kept one on a line the diff shows), `kept_carried`, `resume_start`, `followup_turns`; the follow-up rules are `FOLLOWUP_RULES`, repeated in the update message when a conversation is resumed.
+- `src/strataagent/pipelines.py`: `AgentStage.start` / `StageStart`, so a stage's run can begin from an earlier run's messages (and its `served_by` model).
+- `src/strataagent/review/pipeline.py`: the context stage builds the update (interdiff, `<unposted_findings>`, threads measured from the head they were settled at), skips the model when no code changed (`passthrough`: the findings stand and go to the post stage), and the new `followup_merge` joins the kept and the new findings; the merge stage now always exists.
+- `src/strataagent/review/dispatcher.py`, `cli.py`: `review run --force` (and `@bot re-review`) is a second look on the same head that carries on the earlier review; `--fresh` reviews from nothing.
+- `src/strataagent/review/status.py`: the status comment says how many findings it is checking and that it carries on the earlier conversation.
+- `tests/unit/test_review_resume.py` (**new**); the forced-review tests now script the thread read a follow-up makes.
+
 ## 2026-12-12
 
 **A review queue: the poll adds pull requests, slots take them (up to 8 at once, no longer 3)**
