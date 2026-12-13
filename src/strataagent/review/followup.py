@@ -48,6 +48,10 @@ def _external(nonce: str, text: str) -> str:
 log = logging.getLogger(__name__)
 
 FOLLOWUP_MAX_TURNS = 10
+# Where a follow-up review may report new defects: "delta" is the lines of the new commits (blockers anywhere), "anywhere" is any line of the
+# diff, with the new commits first. Anthropic found about 59 % of later-round findings were in code there since the first pass
+# (prompts `code-review-approaches.md`), which argues for "anywhere"; "delta" keeps a second round from re-litigating the first.
+NEW_FINDINGS_SCOPE: Literal["delta", "anywhere"] = "delta"
 MAX_STANDING_FIRM_REPLIES = 1
 _WORD = re.compile(r"[a-z][a-z0-9_]{2,}")
 
@@ -530,7 +534,7 @@ def gate_followup(
     problems = findings_mod.gate(full_diff, args)
     problems += carried_problems(full_diff, carried, args.get("carried_updates"))
     found, _ = findings_mod.parse_findings(args.get("findings"))
-    if interdiff is not None:
+    if interdiff is not None and NEW_FINDINGS_SCOPE == "delta":
         for n, f in enumerate(found, start=1):
             if f.severity == "blocker":
                 continue
@@ -623,8 +627,12 @@ def build_followup_envelope(
     elif interdiff is not None and not rebased:
         parts += [
             "<scope>",
-            f"This PR was previously reviewed at {prior.last_head_sha[:8]}. Only the new changes in "
-            "<incremental_diff> are in scope for new findings (use FileDiff or ReadFile if you need broader PR context).",
+            f"This PR was previously reviewed at {prior.last_head_sha[:8]}. "
+            + (
+                "New findings may be on any line of the diff, with the new changes in <incremental_diff> first."
+                if NEW_FINDINGS_SCOPE == "anywhere"
+                else "Only the new changes in <incremental_diff> are in scope for new findings (use FileDiff or ReadFile if you need broader PR context)."
+            ),
             "</scope>",
             "<changed_files>",
             interdiff.changed_files_block() or "(no code changes in interdiff)",
