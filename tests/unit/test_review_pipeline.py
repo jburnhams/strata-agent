@@ -84,6 +84,9 @@ def test_a_clean_review_posts_nothing_unless_asked(
     assert (row.status, row.detail, row.findings_total) == ("done", "clean", 0)
     assert posts(http_server) == []
     loud = runtime(http_server, remote, tmp_path, post_reviews=True, post_clean=True)
+    # Asked again on the same head, the review is a second look at it: it reads the PR's threads (there are none) like any follow-up.
+    empty = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}
+    http_server.route("POST", "/graphql", {"data": {"repository": {"pullRequest": {"reviewThreads": empty}}}})
     again = dispatcher.review_pr(db_session, loud, REPO, 7, llm_client=FakeLlm(read_then_complete([])), force=True)
     assert again is not None
     assert again.detail == "posted"

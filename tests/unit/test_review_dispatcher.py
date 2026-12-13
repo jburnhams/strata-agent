@@ -109,6 +109,11 @@ def test_force_takes_a_head_again_and_keeps_the_old_attempt(
     assert first is not None
     assert same is not None
     assert same.id == first.id
+    empty = {
+        "pageInfo": {"hasNextPage": False, "endCursor": None},
+        "nodes": [],
+    }  # the second look reads the (no) threads
+    http_server.route("POST", "/graphql", {"data": {"repository": {"pullRequest": {"reviewThreads": empty}}}})
     redo = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])), force=True)
     assert redo is not None
     assert redo.id != first.id

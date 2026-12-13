@@ -7,7 +7,7 @@ import datetime
 import json
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -41,6 +41,16 @@ class RetryPolicy(ApiModel):
 
 
 @dataclass
+class StageStart:
+    """How an agent stage's run begins when it is not from a blank conversation: the messages it starts with (an earlier run's conversation
+    and then the new request), the system prompt that conversation was had under, and the state to carry over with it (`served_by`)."""
+
+    messages: list[dict[str, Any]]
+    system_prompt: str | None = None
+    state: dict[str, Any] = field(default_factory=lambda: dict[str, Any]())
+
+
+@dataclass
 class AgentStage:
     """An LLM stage whose `RunSpec` and `ToolGroup` are built from the current pipeline state."""
 
@@ -52,8 +62,12 @@ class AgentStage:
     # run's would be, and None means run it. For stages that exist only in some runs (a second look, the groups of a large pull request).
     skip: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None
     # A run that ends in anything but `done` (after any retries) is recorded as the stage's outcome and the pipeline goes on, instead of stopping
-    # with that status: for one of several stages whose siblings' results are still worth having.
+    # with that status: for one of several stages whose siblings' results are still worth having. An infrastructure failure (the model service
+    # was down or erroring) is not such a result: it stops the pipeline like an untolerated stage, so it is carried on from there (`reopen_failed`)
+    # and, past that, asked again as a whole, instead of the review posting with a reviewer's part of the diff silently unread.
     tolerate: bool = False
+    # Starts the stage's run from an earlier conversation instead of the stage's `initial_user_message`: None (or a hook that returns None) is the usual start.
+    start: Callable[[Session, dict[str, Any]], StageStart | None] | None = None
 
 
 PipelineStage = DeterministicStage | AgentStage
@@ -435,7 +449,20 @@ def advance_pipeline(
                 s.rollback()
                 return s.get_one(PipelineRun, pipeline_run_id)
             spec = stage.build_spec(data)
-            run = engine.create_run(s, spec, pipeline_run_id=pr.id, stage_name=stage.name, commit=False)
+            begin = stage.start(s, data) if stage.start is not None else None
+            run = engine.create_run(
+                s,
+                spec,
+                pipeline_run_id=pr.id,
+                stage_name=stage.name,
+                initial_messages=begin.messages if begin is not None else None,
+                effective_system_prompt=begin.system_prompt if begin is not None else None,
+                commit=False,
+            )
+            if begin is not None and begin.state:
+                carried_state: dict[str, Any] = json.loads(run.state_json)
+                carried_state.update(begin.state)
+                run.state_json = json.dumps(carried_state)
             pstate["retry"] = stage.retry.model_dump(mode="json") if stage.retry else None
             pstate["attempts"] = []
             _checkpoint_attempt(pr, pstate, run)
@@ -487,7 +514,7 @@ def advance_pipeline(
             if pr.status == "blocked":
                 return pr
             continue
-        if run.status != "done" and not stage.tolerate:
+        if run.status != "done" and (not stage.tolerate or outcome.get("failure_kind") == "infra_failure"):
             pr.status = run.status
             output = {"stage": stage.name, "run_id": run.id, "outcome": outcome}
             if outcome.get("error") == "expired_task_handle":
