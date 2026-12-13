@@ -274,6 +274,11 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             found = build_seed(co, ws.diff, opts.seed)
             extra = found.text
             result["seed"] = found.info()
+        if opts.guide:
+            from strataagent.review.guide import render_guide
+
+            block, result["guide"] = render_guide(opts.guide, str(data["repo"]), pr.base_sha)
+            extra = (extra + "\n" + block).strip() if block else extra
         envelope = build_envelope(
             pr,
             ws.diff,

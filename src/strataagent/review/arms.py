@@ -51,10 +51,17 @@ class ReviewOptions:
     max_groups: int = 8
     # What the post stage posts per review; the pooled arms keep their whole candidate list for a replay at another cap.
     max_comments: int = 10
+    # A repository review guide built from the PR's base tree (HYP-REVIEW-REPO-GUIDE): the variant names a folder of guides under
+    # `STRATA_REVIEW_GUIDE_DIR`, one file per repository and base commit (`review/guide.py`). Empty: no guide.
+    guide: str = ""
     notes: str = field(default="", compare=False)
 
 
 DEFAULT = ReviewOptions()
+
+
+# The guide prompts compared (`scripts/review_guides.py` builds them): `none-index` and `excerpts` are the deterministic controls.
+GUIDE_VARIANTS = ("index", "excerpts", "conventions", "risks", "coupling")
 
 
 def _arms() -> dict[str, ReviewOptions]:
@@ -91,6 +98,10 @@ def _arms() -> dict[str, ReviewOptions]:
         arms[f"large-{part}-global"] = replace(d, large="partition", partition=part, roles="global")
         arms[f"large-{part}-global-generic"] = replace(d, large="partition", partition=part, roles="global-generic")
         arms[f"large-{part}-grid"] = replace(d, large="partition", partition=part, roles="grid")
+    # The guide arms are uncapped (an eval reviewer has no finding cap); `guide-none` is their control.
+    arms["guide-none"] = replace(d, max_comments=100)
+    for v in GUIDE_VARIANTS:
+        arms[f"guide-{v}"] = replace(d, guide=v, max_comments=100)
     return arms
 
 

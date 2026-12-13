@@ -11,6 +11,7 @@ low confidence, the 10-comment cap). Findings it held back are counted in `usage
 with a different policy without a new model call."""
 
 import json
+from collections import Counter
 import os
 import time
 from collections.abc import Callable
@@ -102,6 +103,8 @@ def model_usage(s: Session, pipeline_run_id: int) -> dict[str, Any]:
         "cache_write_tokens": sum(r.cache_write for r in runs),
         "turns": sum(r.turns for r in runs),
         # A benchmark compares reviewers by what they cost at the list price: a model that is free for now would otherwise score $0.
+        # Which models answered (the group `free` picks one per call): turns by resolved model.
+        "models": dict(Counter(r.resolved_model or r.model for r in runs for _ in range(max(r.turns, 1)))),
         "cost_usd": round(sum(r.cost_usd if r.list_cost_usd is None else r.list_cost_usd for r in runs), 6),
         "charged_cost_usd": round(sum(r.cost_usd for r in runs), 6),
     }
