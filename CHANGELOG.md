@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-13
 
+**`review-data replay-score` scores several replays at once (`--workers`, default 8)**
+Jonathan: scoring 1,900 replays took hours because each matcher call ran after the last. The calls are independent, so `score_dir` runs `workers` of them in a thread pool (the model service queues them) and returns the scores in the results' order; a failed one is still not written, so the next run asks again.
+- `reviewdata/replay.py` (`score_dir(..., workers=1)`), `reviewdata/cli.py` (`--workers`), `tests/unit/test_review_replay.py`.
+
 **Mid-size pull requests can be split between reviewers: `review_split_chars`, built and off in every profile (`extended` stays two passes)**
 Jonathan asked for the switch at about 18,000 characters of diff on small PRs; on the measurements (same recall as two passes, a quarter to a third more turns) he then chose two passes, so no profile sets it. A diff under the size limits but over `review_split_chars` is cut into contiguous groups of about 15,000 characters (at least two), one reviewer each, pooled, no extra passes; a one-file diff is read as before.
 - `src/strataagent/review/large.py` (`make_plan(group_chars, min_groups)`, `MID_GROUP_CHARS`), `pipeline.py` (`ReviewRuntime.split_chars`, the context stage), `settings.py` (`review_split_chars`, 0 or 5000 to 150000), `runtime.py`, `profiles.py` (`Profile.split_chars`, 0 in both), `bench.py`, `cli.py` (`review bench --split-chars`).

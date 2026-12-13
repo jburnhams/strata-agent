@@ -27,6 +27,7 @@ import stat
 import subprocess
 import tempfile
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -473,45 +474,58 @@ def score_dir(
     *,
     arm: str | None = None,
     redo: bool = False,
+    workers: int = 1,
     progress: Callable[[int, int], None] | None = None,
 ) -> list[dict[str, Any]]:
-    """Score every result under `out_dir` that has no `.score.json` yet (`redo`: all), writing each next to its result."""
+    """Score every result under `out_dir` that has no `.score.json` yet (`redo`: all), writing each next to its result.
+    The matcher calls are independent, so `workers` of them run at once; scores come back in the order of the results."""
     tgt = load_targets(out_dir)
-    scores: list[dict[str, Any]] = []
     results = load_results(out_dir, arm)
+    slots: list[dict[str, Any] | None] = [None] * len(results)
+    todo: list[tuple[int, dict[str, Any], dict[str, Any], Path]] = []
     for i, res in enumerate(results):
         sp = result_path(out_dir, res["arm"]["name"], res["repo"], res["number"], res["repeat"]).with_suffix(
             ".score.json"
         )
         if sp.exists() and not redo:
-            scores.append(json.loads(sp.read_text()))
+            slots[i] = json.loads(sp.read_text())
             continue
         target = tgt.get((res["repo"], int(res["number"])))
-        if target is None:
-            continue
+        if target is not None:
+            todo.append((i, res, target, sp))
+
+    def one(item: tuple[int, dict[str, Any], dict[str, Any], Path]) -> tuple[int, dict[str, Any]]:
+        i, res, target, sp = item
         try:
             sc: dict[str, Any] = score_one(client, model, target, res)
         except (ValueError, llm.LlmError) as e:
-            sc = {
-                "repo": res["repo"],
-                "number": res["number"],
-                "repeat": res["repeat"],
-                "arm": res["arm"]["name"],
-                "sets": target.get("sets") or [],
-                "status": res["status"],
-                "gold": len(target.get("gold") or []),
-                "gold_high": 0,
-                "posted": len(res.get("findings") or []),
-                "scored": False,
-                "error": str(e)[:200],
-            }
-            scores.append(sc)  # not written: the next run asks again
-            continue
+            return (
+                i,
+                {  # not written: the next run asks again
+                    "repo": res["repo"],
+                    "number": res["number"],
+                    "repeat": res["repeat"],
+                    "arm": res["arm"]["name"],
+                    "sets": target.get("sets") or [],
+                    "status": res["status"],
+                    "gold": len(target.get("gold") or []),
+                    "gold_high": 0,
+                    "posted": len(res.get("findings") or []),
+                    "scored": False,
+                    "error": str(e)[:200],
+                },
+            )
         sp.write_text(json.dumps(sc, indent=1))
-        scores.append(sc)
-        if progress:
-            progress(i + 1, len(results))
-    return scores
+        return i, sc
+
+    done = len(results) - len(todo)
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for i, sc in pool.map(one, todo):
+            slots[i] = sc
+            done += 1
+            if progress:
+                progress(done, len(results))
+    return [sc for sc in slots if sc is not None]
 
 
 # ---- the database ----------------------------------------------------------------------------------------------------

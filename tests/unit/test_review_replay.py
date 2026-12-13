@@ -294,6 +294,28 @@ def test_score_dir_scores_new_results_once_and_reports_errors(tmp_path: Path) ->
     )  # an error is not saved over a score
 
 
+def test_score_dir_scores_in_parallel_and_keeps_the_order(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    rows = []
+    for n in range(1, 7):
+        rows.append({"repo": "ada/app", "number": n, "sets": ["findings"], "gold": GOLD, "fix": None})
+        path = replay.result_path(out, "normal", "ada/app", n, 0)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({**result(FINDINGS), "number": n}))
+    (out / "targets.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    m = Matcher('{"matches": [{"gold": 1, "posted": [1]}]}')
+    seen: list[int] = []
+    scores = replay.score_dir(m, "small", out, workers=4, progress=lambda i, n: seen.append(i))
+    assert [s["number"] for s in scores] == [1, 2, 3, 4, 5, 6]
+    assert all(s["gold_matched"] == 1 for s in scores)
+    assert len(m.asked) == 6
+    assert seen == [1, 2, 3, 4, 5, 6]
+    assert all(
+        replay.result_path(out, "normal", "ada/app", n, 0).with_suffix(".score.json").exists() for n in range(1, 7)
+    )
+
+
 def test_store_results_keeps_replays_and_scores_in_the_database_once(tmp_path: Path, db_session: Session) -> None:
     out = tmp_path / "out"
     path = replay.result_path(out, "normal", "ada/app", 1, 0)
