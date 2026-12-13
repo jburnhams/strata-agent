@@ -156,19 +156,32 @@ def test_the_client_waits_out_an_unreachable_service_but_not_an_error_answer():
 
 
 @pytest.mark.parametrize(
-    ("message", "waited"),
-    [("HTTP 503: overloaded", len(llm.StrataModelsClient.RETRY_WAITS_S)), ("HTTP 400: bad request", 0)],
+    ("message", "waited", "outage"),
+    [
+        ("HTTP 503: overloaded", len(llm.StrataModelsClient.RETRY_WAITS_S), True),  # waited out, then an outage
+        (
+            "HTTP 500: internal error",
+            0,
+            True,
+        ),  # not waited for, but still the provider's trouble and not the reviewer's
+        ("HTTP 429: rate limited", 0, True),
+        ("HTTP 400: bad request", 0, False),  # the call's own fault: a plain failure
+    ],
 )
-def test_the_client_waits_out_an_overloaded_provider_only(message: str, waited: int, monkeypatch: pytest.MonkeyPatch):
+def test_the_client_waits_out_an_overloaded_provider_only(
+    message: str, waited: int, outage: bool, monkeypatch: pytest.MonkeyPatch
+):
     def refuse(*_a: object, **_k: object) -> None:
         raise sm.JobFailed(message)
 
     monkeypatch.setattr(sm, "chat", refuse)  # the provider is the external here
     waits: list[float] = []
     client = llm.StrataModelsClient(sleep=waits.append)
-    with pytest.raises(llm.LlmError, match="HTTP"):
+    with pytest.raises(llm.LlmError, match="HTTP") as raised:
         client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
     assert len(waits) == waited
+    # An exhausted outage is infrastructure (the engine records `infra_failure`, so a tolerated reviewer stops the review and is carried on).
+    assert isinstance(raised.value, llm.LlmInfrastructureError) is outage
 
 
 def test_a_call_that_outlasts_the_wait_is_followed_not_resent(monkeypatch: pytest.MonkeyPatch):
