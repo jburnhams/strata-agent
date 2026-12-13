@@ -92,4 +92,4 @@ Rule tested: `review_split_chars` 18000 on the `extended` profile (two passes up
 | 54 held-out PRs (none of the 57) | two passes | 47.6 % | 89.1 % | |
 | | the rule | 48.3 % | 91.4 % | +0.7, t 0.17 (precision +4.1, t 2.4) |
 
-The rule is within noise of two passes on recall in both sets (the split PRs alone: +4.0 on 57, -3.6 on 54, neither significant), takes 25 to 30 % more turns, and raised precision on the held-out set only. Against one pass the rule is +11.3 recall points on the 57 (t 3.8). Costs in dollars are not comparable across the runs (Ember's cache hit rate changed from 63 % to 92 % between them).
+The rule is within noise of two passes on recall in both sets (the split PRs alone: +4.0 on 57, -3.6 on 54, neither significant), takes a quarter to a third more turns (33 % on the 57, 28 % on the held-out set), and raised precision on the held-out set only. Against one pass the rule is +11.3 recall points on the 57 (t 3.8). Costs in dollars are not comparable across the runs (Ember's cache hit rate changed from 63 % to 92 % between them).
