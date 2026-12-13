@@ -241,6 +241,8 @@ def test_golden_prints_a_summary_and_writes_lines(
 def _replay_args(tmp_path: Any, **kw: Any) -> argparse.Namespace:
     base: dict[str, Any] = {
         "arm": ["normal"],
+        "large": False,
+        "min_gold": 0,
         "set": None,
         "repo": None,
         "limit": 0,

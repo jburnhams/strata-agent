@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from typing import Any, cast
 
-from sqlalchemy import insert, select
+from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session
 
 from strataagent import settings
@@ -85,6 +85,15 @@ def import_dump(
         "artifacts": Artifact,
         "pr_reviews": PrReview,
     }
+    # A resume killed earlier left its rows here (and the runs it started): clear the pipeline's rows and start from the export again.
+    pid = int(dump["rows"]["pipeline_runs"][0]["id"])
+    run_ids = select(AgentRun.id).where(AgentRun.pipeline_run_id == pid)
+    s.execute(delete(PrReview).where(PrReview.pipeline_run_id == pid))
+    s.execute(delete(Artifact).where(Artifact.produced_by_run_id.in_(run_ids)))
+    s.execute(delete(RunEvent).where(RunEvent.run_id.in_(run_ids)))
+    s.execute(delete(AgentRun).where(AgentRun.pipeline_run_id == pid))
+    s.execute(delete(PipelineRun).where(PipelineRun.id == pid))
+    s.commit()
     for name, model in tables.items():
         cols = {c.name: c for c in cast(Any, model).__table__.columns}
         rows: list[dict[str, Any]] = []

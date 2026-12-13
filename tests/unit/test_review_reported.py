@@ -192,3 +192,19 @@ def test_compaction_setting_parses(monkeypatch: pytest.MonkeyPatch) -> None:
     for bad in ("12", "a:b", "10:1", "5000:0"):
         with pytest.raises(ValueError, match="review_compaction"):
             settings._compaction(bad)
+
+
+def test_a_carried_on_run_sees_the_findings_reported_before_it(db_session: Session) -> None:
+    from strataagent import engine
+    from strataagent.review import reported
+
+    first = engine.create_run(db_session, engine.RunSpec(template_name="t"), commit=False)
+    reported._add(
+        db_session, first.id, reported.FINDING, {"ref": "F1", "finding": {"path": "a.py", "line": 1, "title": "x"}}
+    )
+    db_session.commit()
+    second = engine.continue_run(db_session, first)  # no parent_run_id: the link is `continued_from` in its state
+    assert second.parent_run_id is None
+    assert reported._chain(db_session, second.id) == [first.id, second.id]
+    assert list(reported.recorded(db_session, second.id)) == ["F1"]
+    assert reported._next_ref(db_session, second.id) == 2

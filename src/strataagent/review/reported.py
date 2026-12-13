@@ -24,13 +24,17 @@ WITHDRAWN = "finding_withdrawn"
 
 
 def _chain(s: Session, run_id: int) -> list[int]:
-    """The run and the runs it continues, oldest first."""
+    """The run and the runs it continues (its parent, or the run it was carried on from), oldest first."""
     ids: list[int] = []
     cur: int | None = run_id
     while cur is not None and cur not in ids:
         ids.insert(0, cur)
         row = s.get(AgentRun, cur)
-        cur = row.parent_run_id if row is not None else None
+        if row is None:
+            break
+        # A run carried on after a failure (`engine.continue_run`) names the run it took over in its state, not as its parent.
+        carried = json.loads(row.state_json).get("continued_from")
+        cur = row.parent_run_id if row.parent_run_id is not None else (int(carried) if carried else None)
     return ids
 
 

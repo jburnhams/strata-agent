@@ -308,7 +308,11 @@ def cmd_replay(a: argparse.Namespace) -> int:
             ]
             chosen = chosen[: a.limit] if a.limit else chosen
         if a.min_gold:  # the pull requests the other reviewers raised many findings on: where one `Complete` holding all of them is the question
-            chosen = [lab for lab in chosen if len([f for f in lab.findings if not f.own]) >= a.min_gold]
+            chosen = [
+                lab
+                for lab in chosen
+                if len([f for f in lab.findings if not f.own and f.grade != "rejected"]) >= a.min_gold
+            ]
         ids = {f.item_id for lab in chosen for f in lab.findings if not f.own}
         texts = {r[0]: r[1] for r in s.execute(select(RdItem.id, RdItem.body).where(RdItem.id.in_(ids)))} if ids else {}
     out.mkdir(parents=True, exist_ok=True)
