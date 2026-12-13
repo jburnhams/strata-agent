@@ -91,7 +91,7 @@ def test_the_bench_command_takes_a_profile(
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     assert cli.main(["review", "bench", "--profile", "extended"]) == 0
-    assert (seen["passes"], seen["max_comments"], seen["split_chars"]) == (2, None, 18_000)
+    assert (seen["passes"], seen["max_comments"], seen["split_chars"]) == (2, None, 0)
     assert cli.main(["review", "bench", "--profile", "extended", "--split-chars", "0"]) == 0
     assert seen["split_chars"] == 0
     assert cli.main(["review", "bench"]) == 0

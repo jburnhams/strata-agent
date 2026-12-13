@@ -456,7 +456,10 @@ def test_split_chars_setting_and_the_profiles() -> None:
             settings._split_chars(bad)  # pyright: ignore[reportPrivateUsage]
     from strataagent.review.profiles import PROFILES
 
-    assert (PROFILES["normal"].split_chars, PROFILES["extended"].split_chars) == (0, 18_000)
+    assert (PROFILES["normal"].split_chars, PROFILES["extended"].split_chars) == (
+        0,
+        0,
+    )  # measured, not adopted: the same recall as two passes
 
 
 def test_a_mid_size_split_always_has_two_groups_when_there_are_two_files() -> None:

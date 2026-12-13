@@ -742,7 +742,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--split-chars",
         type=int,
         metavar="N",
-        help="override the profile's split size: a diff over N characters is split between reviewers (0: never; extended: 18000)",
+        help="override the profile's split size: a diff over N characters is split between reviewers (0: never, the default of every profile; 18000 is the size measured)",
     )
     rb.add_argument(
         "--no-large",
