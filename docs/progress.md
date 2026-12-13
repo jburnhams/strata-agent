@@ -2,7 +2,7 @@
 
 ## 2026-12-13: Mid-size pull requests can be split between reviewers
 
-Asked for (owner): switch from two passes to the split at about 18,000 characters of diff on small pull requests. `review_split_chars` (0 off) does it; `extended` uses 18,000. On 57 small and 54 held-out ReviewBench PRs the rule matched two passes on recall (+0.9 and +0.7 points, not significant) with a quarter to a third more turns (33 % on the 57, 28 % on the held-out set) and, on the held-out set only, +4.1 points of precision (`docs/review-prompt-changes.md`). Found on the way: a failed group reviewer or second pass is tolerated, so a review can post with part of the diff unread (`docs/review.md`, "Known gap"); not changed.
+Asked for (owner): switch from two passes to the split at about 18,000 characters of diff on small pull requests. `review_split_chars` (0 off) does it; `extended` uses 18,000. On 57 small and 54 held-out ReviewBench PRs the rule matched two passes on recall (+0.9 and +0.7 points, not significant) with a quarter to a third more turns (33 % on the 57, 28 % on the held-out set) and, on the held-out set only, +4.1 points of precision (`docs/review-prompt-changes.md`). Found on the way: a failed group reviewer or second pass was tolerated, so a review could post with part of the diff unread; fixed in #108.
 
 ## 2026-12-13: An outage no longer costs a review part of its diff silently
 

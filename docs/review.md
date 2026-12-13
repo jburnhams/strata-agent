@@ -173,7 +173,7 @@ A pull request under the size limits is read by one reviewer, or by two independ
 
 Why 18,000: on ReviewBench's 57 small pull requests a second pass added about 15 recall points between 11,000 and 42,000 characters and almost none under 11,000, and a split matched two passes (`docs/review-prompt-changes.md`, "Mid-size pull requests"). The measured rule (two passes up to 18,000 characters, a split above) scored the same recall as two passes everywhere, a quarter to a third more turns, and a precision gain on the held-out set only; so it is a choice for precision and for diffs too long for one reviewer, not a recall gain.
 
-**Known gap:** a group reviewer, or a second pass, that fails (a model outage) is recorded and tolerated, so the review is posted with part of the diff unread; only a review in which no group finishes fails. During a Meta outage about half the first-round reviews of a benchmark run lost a group or the second pass. The summary says that part of the pull request was not read for a group; a lost second pass is silent.
+A group reviewer or second pass lost to a model-service outage no longer ends the review part-read: the run stops and is carried on (strata-agent #108, `docs/progress.md` 2026-12-13); blocked or out-of-turns endings still keep their findings.
 
 ## Benchmark: ReviewBench
 
