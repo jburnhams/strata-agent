@@ -316,6 +316,44 @@ def test_score_dir_scores_in_parallel_and_keeps_the_order(tmp_path: Path) -> Non
     )
 
 
+def test_score_dir_bulk_submits_everything_at_low_priority_then_collects(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    rows = []
+    for n in range(1, 5):
+        rows.append({"repo": "ada/app", "number": n, "sets": ["findings"], "gold": GOLD, "fix": None})
+        path = replay.result_path(out, "normal", "ada/app", n, 0)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({**result(FINDINGS), "number": n}))
+    (out / "targets.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+    class Bulk(Matcher):
+        def __init__(self) -> None:
+            super().__init__('{"matches": [{"gold": 1, "posted": [1]}]}')
+            self.sent: list[llm.LlmRequest] = []
+            self.polled: dict[int, int] = {}
+
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            raise AssertionError("bulk scoring submits, it does not call")
+
+        def submit_async(self, req: llm.LlmRequest) -> int:
+            self.sent.append(req)
+            return len(self.sent)
+
+        def poll_async(self, job_id: int) -> llm.LlmResponse | None:
+            self.polled[job_id] = self.polled.get(job_id, 0) + 1
+            if self.polled[job_id] == 1:
+                return None  # not yet
+            return llm.LlmResponse(text=self.text)
+
+    m = Bulk()
+    scores = replay.score_dir(m, "small", out, workers=2, bulk=True, poll_s=0)
+    assert len(m.sent) == 4
+    assert {r.priority for r in m.sent} == {"low"}
+    assert [s["number"] for s in scores] == [1, 2, 3, 4]
+    assert all(s["gold_matched"] == 1 for s in scores)
+
+
 def test_store_results_keeps_replays_and_scores_in_the_database_once(tmp_path: Path, db_session: Session) -> None:
     out = tmp_path / "out"
     path = replay.result_path(out, "normal", "ada/app", 1, 0)

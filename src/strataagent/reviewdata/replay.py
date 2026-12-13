@@ -26,6 +26,7 @@ import sqlite3
 import stat
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -371,11 +372,10 @@ def parse_matches(text: str, n_gold: int, n_posted: int) -> dict[int, list[int]]
     return out
 
 
-def score_one(client: llm.LlmClient, model: str, target: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
-    """The score of one result file against its target's gold. A run that did not finish has no score (`scored: false`)."""
+def _score_base(target: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     gold = cast(list[dict[str, Any]], target.get("gold") or [])
     posted = cast(list[dict[str, Any]], result.get("findings") or [])
-    base: dict[str, Any] = {
+    return {
         "repo": result["repo"],
         "number": result["number"],
         "repeat": result["repeat"],
@@ -387,20 +387,32 @@ def score_one(client: llm.LlmClient, model: str, target: dict[str, Any], result:
         "posted": len(posted),
         "scored": False,
     }
+
+
+def match_request(model: str, target: dict[str, Any], result: dict[str, Any]) -> llm.LlmRequest | None:
+    """The matcher's question for one result, or None when there is nothing to ask (a failed run, no gold or no posted findings)."""
+    gold = cast(list[dict[str, Any]], target.get("gold") or [])
+    posted = cast(list[dict[str, Any]], result.get("findings") or [])
+    if result["status"] == "failed" or not (gold and posted):
+        return None
+    return llm.LlmRequest(
+        model=model,
+        system=MATCH_PROMPT,
+        messages=[{"role": "user", "content": match_prompt(gold, posted)}],
+        max_tokens=600,
+        app="strata-agent-review-replay",
+    )
+
+
+def score_answer(target: dict[str, Any], result: dict[str, Any], answer: str | None) -> dict[str, Any]:
+    """The score of one result given the matcher's answer text (None when nothing was asked). A run that did not finish has
+    no score (`scored: false`)."""
+    gold = cast(list[dict[str, Any]], target.get("gold") or [])
+    posted = cast(list[dict[str, Any]], result.get("findings") or [])
+    base = _score_base(target, result)
     if result["status"] == "failed":
         return base
-    matched: dict[int, list[int]] = {}
-    if gold and posted:
-        r = client.complete(
-            llm.LlmRequest(
-                model=model,
-                system=MATCH_PROMPT,
-                messages=[{"role": "user", "content": match_prompt(gold, posted)}],
-                max_tokens=600,
-                app="strata-agent-review-replay",
-            )
-        )
-        matched = parse_matches(r.text, len(gold), len(posted))
+    matched = parse_matches(answer, len(gold), len(posted)) if answer is not None else {}
     base.update(
         {
             "scored": True,
@@ -413,6 +425,12 @@ def score_one(client: llm.LlmClient, model: str, target: dict[str, Any], result:
         }
     )
     return base
+
+
+def score_one(client: llm.LlmClient, model: str, target: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """The score of one result file against its target's gold. A run that did not finish has no score (`scored: false`)."""
+    req = match_request(model, target, result)
+    return score_answer(target, result, client.complete(req).text if req else None)
 
 
 def report(scores: list[dict[str, Any]]) -> dict[str, Any]:
@@ -467,6 +485,14 @@ def load_targets(out_dir: Path) -> dict[tuple[str, int], dict[str, Any]]:
     return {(r["repo"], int(r["number"])): r for r in rows}
 
 
+def _score_error(target: dict[str, Any], res: dict[str, Any], e: Exception) -> dict[str, Any]:
+    return {
+        **_score_base(target, res),
+        "gold_high": 0,
+        "error": str(e)[:200],
+    }
+
+
 def score_dir(
     client: llm.LlmClient,
     model: str,
@@ -475,10 +501,15 @@ def score_dir(
     arm: str | None = None,
     redo: bool = False,
     workers: int = 1,
+    bulk: bool = False,
+    poll_s: float = 5.0,
     progress: Callable[[int, int], None] | None = None,
 ) -> list[dict[str, Any]]:
     """Score every result under `out_dir` that has no `.score.json` yet (`redo`: all), writing each next to its result.
-    The matcher calls are independent, so `workers` of them run at once; scores come back in the order of the results."""
+    The matcher calls are independent, so `workers` of them run at once; scores come back in the order of the results.
+    With `bulk` every question is submitted first, as a job of low priority (`POST /api/jobs/bulk`'s kind), and answered
+    afterwards: strata-models then sees them together and sends them through a vendor's batch API when the model has one
+    (half price), or queues them for the free models, which have none."""
     tgt = load_targets(out_dir)
     results = load_results(out_dir, arm)
     slots: list[dict[str, Any] | None] = [None] * len(results)
@@ -494,33 +525,56 @@ def score_dir(
         if target is not None:
             todo.append((i, res, target, sp))
 
-    def one(item: tuple[int, dict[str, Any], dict[str, Any], Path]) -> tuple[int, dict[str, Any]]:
+    def finish(
+        item: tuple[int, dict[str, Any], dict[str, Any], Path], answer: str | None
+    ) -> tuple[int, dict[str, Any]]:
         i, res, target, sp = item
         try:
-            sc: dict[str, Any] = score_one(client, model, target, res)
-        except (ValueError, llm.LlmError) as e:
-            return (
-                i,
-                {  # not written: the next run asks again
-                    "repo": res["repo"],
-                    "number": res["number"],
-                    "repeat": res["repeat"],
-                    "arm": res["arm"]["name"],
-                    "sets": target.get("sets") or [],
-                    "status": res["status"],
-                    "gold": len(target.get("gold") or []),
-                    "gold_high": 0,
-                    "posted": len(res.get("findings") or []),
-                    "scored": False,
-                    "error": str(e)[:200],
-                },
-            )
+            sc = score_answer(target, res, answer)
+        except ValueError as e:
+            return i, _score_error(target, res, e)  # not written: the next run asks again
         sp.write_text(json.dumps(sc, indent=1))
         return i, sc
 
+    def one(item: tuple[int, dict[str, Any], dict[str, Any], Path]) -> tuple[int, dict[str, Any]]:
+        _, res, target, _ = item
+        try:
+            req = match_request(model, target, res)
+            return finish(item, client.complete(req).text if req else None)
+        except llm.LlmError as e:
+            return item[0], _score_error(target, res, e)
+
     done = len(results) - len(todo)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        for i, sc in pool.map(one, todo):
+        if not bulk:
+            outcomes: Any = pool.map(one, todo)
+        else:
+            jobs: dict[int, int] = {}
+            early: dict[int, tuple[int, dict[str, Any]]] = {}
+            for item in todo:
+                _, res, target, _ = item
+                try:
+                    req = match_request(model, target, res)
+                    if req is None:
+                        early[item[0]] = finish(item, None)
+                    else:
+                        jobs[item[0]] = client.submit_async(req.model_copy(update={"priority": "low"}))
+                except llm.LlmError as e:
+                    early[item[0]] = (item[0], _score_error(target, res, e))
+
+            def answered(item: tuple[int, dict[str, Any], dict[str, Any], Path]) -> tuple[int, dict[str, Any]]:
+                i, res, target, _ = item
+                if i in early:
+                    return early[i]
+                try:
+                    while (r := client.poll_async(jobs[i])) is None:
+                        time.sleep(poll_s)
+                    return finish(item, r.text)
+                except llm.LlmError as e:
+                    return i, _score_error(target, res, e)
+
+            outcomes = pool.map(answered, todo)
+        for i, sc in outcomes:
             slots[i] = sc
             done += 1
             if progress:

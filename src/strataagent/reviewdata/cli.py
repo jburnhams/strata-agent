@@ -416,7 +416,7 @@ def cmd_replay_score(a: argparse.Namespace) -> int:
     out, _ = _replay_dirs(a)
     client = llm.StrataModelsClient(settings.models_url(), timeout=300)
     scores = replay.score_dir(
-        client, a.model or settings.review_data_model(), out, arm=a.arm, redo=a.redo, workers=a.workers
+        client, a.model or settings.review_data_model(), out, arm=a.arm, redo=a.redo, workers=a.workers, bulk=a.bulk
     )
     _store_replays(out, scorer=a.model or settings.review_data_model())
     rep = replay.report(scores)
@@ -572,6 +572,11 @@ def add_parser(sub: Any) -> None:
     rs.add_argument("--arm")
     rs.add_argument("--redo", action="store_true", help="score again what already has a score")
     rs.add_argument("--workers", type=int, default=8, help="matcher calls at once (the model service queues them)")
+    rs.add_argument(
+        "--bulk",
+        action="store_true",
+        help="submit every matcher call first, at low priority, so strata-models can batch them (half price on a model with a batch API)",
+    )
     rs.add_argument("--json", action="store_true")
     rs.set_defaults(fn=cmd_replay_score)
     ar = rsub.add_parser("archive", help="keep every review run (prompts, settings, findings, cost) in rd_runs")
