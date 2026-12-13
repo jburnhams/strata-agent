@@ -161,6 +161,14 @@ def cmd_templates(args: argparse.Namespace) -> int:
     return 0
 
 
+def _split_chars_arg(value: str) -> int:
+    """The setting's own rule (0, or 5000 to 150000 characters), so a benchmark arm cannot record a value the product refuses."""
+    try:
+        return settings.valid_split_chars(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+
+
 def cmd_review_bench(a: argparse.Namespace) -> int:
     """`review bench`: one benchmark task from the RB_* variables, findings written to RB_OUT (docs/review.md, Benchmark)."""
     import os
@@ -740,7 +748,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     rb.add_argument(
         "--split-chars",
-        type=int,
+        type=_split_chars_arg,
         metavar="N",
         help="override the profile's split size: a diff over N characters is split between reviewers (0: never, the default of every profile; 18000 is the size measured)",
     )

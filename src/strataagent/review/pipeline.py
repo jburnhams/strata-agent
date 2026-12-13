@@ -449,6 +449,7 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
                     "head": "\n".join(head),
                     "existing": render_existing(nonce, prior_comments, prior_issue, prior_reviews),
                     "why": why,
+                    "mid": mid,  # split by `split_chars` under the size limits: it posts under `max_comments`, not the large limit
                 },
             }
         envelope = build_envelope(
@@ -619,6 +620,12 @@ def _first_pass_done(data: dict[str, Any]) -> dict[str, Any] | None:
     first = _outcome(data, "review")
     ok = first is not None and first.get("status") == "done" and not data.get("followup") and not data.get("large")
     return None if ok else {"status": "skipped"}
+
+
+def _is_large(data: dict[str, Any]) -> bool:
+    """A pull request over the size limits (not one only split by `split_chars`): it posts under `large_max_comments`."""
+    lg = data.get("large")
+    return bool(lg) and not (isinstance(lg, dict) and cast(dict[str, Any], lg).get("mid"))
 
 
 def _not_large(data: dict[str, Any]) -> dict[str, Any] | None:
@@ -906,7 +913,7 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             model=rt.model,
             mention_allow=rt.cfg.mention_allow,
             min_confidence=rt.min_confidence,
-            max_comments=rt.large_max_comments if data.get("large") else rt.max_comments,
+            max_comments=rt.large_max_comments if _is_large(data) else rt.max_comments,
             prior_fingerprints=prior_fps,
         )
         thread_res = followup.ThreadExecutionResult(rewrites=[], details=[])

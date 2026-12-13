@@ -469,3 +469,23 @@ def test_a_mid_size_split_always_has_two_groups_when_there_are_two_files() -> No
     assert (
         len(large.make_plan(diff_of(("a.py", 3)), group_chars=10**6, min_groups=2).groups) == 1
     )  # one file: nothing to split
+
+
+def test_a_mid_size_split_posts_under_the_ordinary_comment_limit_not_the_large_one(
+    remote: Remote, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pipeline, "MAX_REVIEW_LINES", 1500)
+    out = run(remote, tmp_path, db_session, FakeLlm([done([])] * 8), split_chars=100)
+    assert out["large"]["why"].startswith("split between reviewers")
+    state_large = {"plan": {}, "mid": True}
+    assert pipeline._is_large({"large": {"plan": {}}})  # pyright: ignore[reportPrivateUsage]
+    assert not pipeline._is_large({"large": state_large})  # pyright: ignore[reportPrivateUsage]
+    assert not pipeline._is_large({})  # pyright: ignore[reportPrivateUsage]
+
+
+def test_the_split_size_on_the_command_line_is_checked_like_the_setting() -> None:
+    assert settings.valid_split_chars("0") == 0
+    assert settings.valid_split_chars("18000") == 18_000
+    for bad in ("-1", "1", "x"):
+        with pytest.raises(ValueError, match="review_split_chars"):
+            settings.valid_split_chars(bad)

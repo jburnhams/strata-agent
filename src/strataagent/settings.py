@@ -117,6 +117,11 @@ def _split_chars(value: str) -> str:
     return str(n)
 
 
+def valid_split_chars(value: str) -> int:
+    """`review_split_chars` as a number, by the setting's own rule (0, or 5000 to 150000); for a command-line override."""
+    return int(_split_chars(value))
+
+
 def _workers(value: str) -> str:
     try:
         n = int(value.strip())
