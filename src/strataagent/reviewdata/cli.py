@@ -15,7 +15,7 @@ from sqlalchemy import case, func, select
 from strataagent import db, llm, settings
 from strataagent.models import RdItem, RdPr, RdReviewRun
 from strataagent.review.github import ReviewGitHub
-from strataagent.reviewdata import archive, collect, enrich, golden, replay, router, triage
+from strataagent.reviewdata import archive, collect, enrich, golden, hints, replay, router, triage
 from strataagent.reviewdata.features import as_dict
 
 # Left out of the default repository list: a repository whose pull requests are not ours to learn from.
@@ -380,6 +380,30 @@ def cmd_replay_import(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_replay_hints(a: argparse.Namespace) -> int:
+    """Write the hint files the `normal-similar` and `normal-themes` arms read, for every pull request in the targets file:
+    what reviewers said on the earlier pull requests of the same repository (`hints.py`)."""
+    out, _ = _replay_dirs(a)
+    kinds = a.kind or list(hints.KINDS)
+    targets = replay.load_targets(out)
+    if not targets:
+        sys.exit(f"no targets under {out}: run `review-data replay --dry-run` first")
+    model = a.model or settings.review_data_model()
+    client = llm.StrataModelsClient(settings.models_url(), timeout=300)
+    with db.session() as s:
+        created = {(r.repo, r.number): r.created for r in s.scalars(select(RdPr))}
+        print(f"embedding the diffs and findings of {len(targets)} pull requests with {a.embed_model}", flush=True)
+        emb = hints.build_embeddings(s, targets, hints.strata_embedder(a.embed_model))
+    cache_file = out / "hints" / "themes-rules.json"
+    cache = hints.load_cache(cache_file)
+    made = hints.write_hints(out, kinds, targets, created, emb, hints.asker(client, model), cache)
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    cache_file.write_text(json.dumps(cache, indent=1, sort_keys=True))
+    for kind, n in made.items():
+        print(f"{kind}: {n} of {len(targets)} pull requests have a hint")
+    return 0
+
+
 def cmd_replay_one(a: argparse.Namespace) -> int:
     """One replay, in its own process and scratch database (called by `replay`)."""
     if os.environ.get("STRATA_DB_LIVE"):
@@ -560,6 +584,14 @@ def add_parser(sub: Any) -> None:
     rp.add_argument("--workers", type=int, default=6)
     rp.add_argument("--dry-run", action="store_true")
     rp.set_defaults(fn=cmd_replay)
+    rh = rsub.add_parser(
+        "replay-hints",
+        help="write what reviewers said on earlier pull requests of the same repository, for the hint arms of `replay`",
+    )
+    replay_dirs(rh)
+    rh.add_argument("--kind", action="append", choices=hints.KINDS, help="similar and/or themes (default: both)")
+    rh.add_argument("--embed-model", default=hints.EMBED_MODEL)
+    rh.set_defaults(fn=cmd_replay_hints)
     r1 = rsub.add_parser("replay-one", help="one replay in a scratch database (used by `replay`)")
     replay_dirs(r1)
     r1.add_argument("--arm", required=True)

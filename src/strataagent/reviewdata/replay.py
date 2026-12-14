@@ -39,7 +39,7 @@ from sqlalchemy.orm import Session
 from strataagent import llm
 from strataagent.models import RdReplay
 from strataagent.review.profiles import PROFILES
-from strataagent.reviewdata import archive
+from strataagent.reviewdata import archive, hints
 from strataagent.reviewdata.golden import GoldFinding, PrLabels
 
 ARM_VERSION = "r1"
@@ -59,9 +59,10 @@ class Arm:
     max_comments: int | None
     large_max_comments: int | None = None
     large_prs: bool = True
+    hints: str = ""  # a kind of `hints.KINDS`: the pull request's hint file is shown to the reviewer as the repository's conventions
 
     def config(self) -> dict[str, Any]:
-        return {
+        cfg: dict[str, Any] = {
             "version": ARM_VERSION,
             "name": self.name,
             "model": self.model,
@@ -70,11 +71,23 @@ class Arm:
             "large_max_comments": self.large_max_comments,
             "large_prs": self.large_prs,
         }
+        if self.hints:
+            cfg["hints"] = self.hints  # left out when empty: the results of the arms without hints stay as they were
+        return cfg
 
 
 def arms(model: str) -> dict[str, Arm]:
     """The named arms: one per review profile (`review/profiles.py`), on `model` (the free `small` group while it is free)."""
-    return {n: Arm(n, model, p.passes, p.max_comments, p.large_max_comments) for n, p in PROFILES.items()}
+    table = {n: Arm(n, model, p.passes, p.max_comments, p.large_max_comments) for n, p in PROFILES.items()}
+    base = table["normal"]
+    for kind in (
+        "similar",
+        "themes",
+    ):  # the normal profile with what reviewers said on earlier pull requests (`hints.py`)
+        table[f"normal-{kind}"] = Arm(
+            f"normal-{kind}", model, base.passes, base.max_comments, base.large_max_comments, hints=kind
+        )
+    return table
 
 
 def clean_text(body: str) -> str:
@@ -312,6 +325,7 @@ def run_one(
                 max_comments=arm.max_comments,
                 large_prs=arm.large_prs,
                 large_max_comments=arm.large_max_comments,
+                conventions=hints.read_hint(out_dir, arm.hints, repo, number) if arm.hints else "",
             )
         row["findings"] = out.get("findings", [])
         row["usage"] = out.get("usage", {})
