@@ -168,6 +168,8 @@ def test_tree_cost_adds_the_runs_below_a_run(db_session: Session):
     assert got.list_usd == 0.03
     assert got.tokens == 165
     assert got.runs == 2
+    assert got.steps == 0
+    assert got.tool_calls == 0
 
 
 def test_running_more_than_one_at_once_needs_a_session_factory_for_each_run(db_session: Session):

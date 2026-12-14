@@ -635,20 +635,20 @@ def _tier_of(file: Path) -> int | None:
 
 def _print_arm_tables(rows: "list[ArmRow]") -> None:
     """Quality and cost side by side per arm, overall and per difficulty tier: met share, mean quality, list cost per run
-    and per success, tokens, turns, seconds, and `*` for the arms nothing else beats on quality and cost together."""
+    and per success, tokens, agent steps and tool calls over the run tree, and `*` for the arms nothing else beats on quality and cost together."""
     from strataagent.diagrams import arms
 
     def table(title: str, summary: "list[ArmSummary]") -> None:
         print(title)
         print(
-            f"  {'arm':20} {'met':>9} {'quality':>8} {'$/run':>9} {'$/met':>9} {'tokens':>8} {'turns':>6} {'secs':>6}"
+            f"  {'arm':20} {'met':>9} {'quality':>8} {'$/run':>9} {'$/met':>9} {'tokens':>8} {'steps':>6} {'tools':>6}"
         )
         for x in summary:
             per_met = f"{x.list_cost_per_met_usd:.4f}" if x.list_cost_per_met_usd is not None else "-"
             quality = f"{x.mean_quality:.2f}" if x.mean_quality is not None else "-"
             print(
                 f"{'*' if x.on_frontier else ' '} {x.arm:20} {x.met:>3}/{x.runs:<3}{x.met_share:>4.0%} {quality:>8} "
-                f"{x.mean_list_cost_usd:>9.4f} {per_met:>9} {x.mean_tokens:>8} {x.mean_turns:>6} {x.mean_seconds:>6.0f}"
+                f"{x.mean_list_cost_usd:>9.4f} {per_met:>9} {x.mean_tokens:>8} {x.mean_steps:>6} {x.mean_tool_calls:>6}"
                 + (f"  ({x.failed_to_run} did not run)" if x.failed_to_run else "")
                 + (f"  ({x.infra_failures} left out: model service down)" if x.infra_failures else "")
             )

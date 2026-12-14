@@ -16,14 +16,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent import llm
 from strataagent.diagrams import harness, profiles
 from strataagent.diagrams.brief import DiagramBrief
-from strataagent.models import AgentRun
+from strataagent.models import AgentRun, RunEvent
 
 # An arm is "shapes", "svg" (the full toolset), or "svg:<profile>" for one step of the ladder (`profiles.py`).
 Arm = str
@@ -63,6 +63,8 @@ class ArmRow(ApiModel):
     list_cost_usd: float = 0.0
     tokens: int = 0
     seconds: float = 0.0
+    steps: int = 0  # agent turns over the whole run tree (author, judge verdicts, section sub-agents)
+    tool_calls: int = 0  # tool calls the author made over the tree
     tier: int | None = None  # the brief's difficulty tier, when it comes from a corpus folder
     # The run failed on infrastructure (the model service timed out or was unreachable) after `INFRA_RETRIES` retries: it
     # says nothing about the arm, so it is left out of the arm's denominators instead of counting as a miss.
@@ -82,6 +84,8 @@ class ArmSummary(ApiModel):
     mean_list_cost_usd: float = 0.0  # per run, the whole tree at list price
     mean_tokens: int = 0
     mean_seconds: float = 0.0
+    mean_steps: float = 0.0
+    mean_tool_calls: float = 0.0
     list_cost_per_met_usd: float | None = None  # total list cost over the briefs met: what one success costs
     on_frontier: bool = False  # no other arm is at least as good on met share and quality and cheaper
     failed_to_run: int
@@ -103,6 +107,8 @@ class TreeCost(ApiModel):
     list_usd: float = 0.0
     tokens: int = 0
     seconds: float = 0.0
+    steps: int = 0
+    tool_calls: int = 0
     runs: int = 0
 
 
@@ -123,6 +129,15 @@ def tree_cost(s: Session, run_id: int) -> TreeCost:
         list_usd=round(sum(r.list_cost_usd if r.list_cost_usd is not None else r.cost_usd for r in seen), 6),
         tokens=sum(r.tokens_in + r.tokens_out for r in seen),
         seconds=round((end - start).total_seconds(), 1),
+        steps=sum(r.turns for r in seen),
+        tool_calls=int(
+            s.scalar(
+                select(func.count())
+                .select_from(RunEvent)
+                .where(RunEvent.run_id.in_([r.id for r in seen]), RunEvent.kind == "tool_result")
+            )
+            or 0
+        ),
         runs=len(seen),
     )
 
@@ -204,6 +219,7 @@ def compare(
         row.cost_usd = res.run.cost_usd
         spent = tree_cost(db_session, res.run.id)
         row.list_cost_usd, row.tokens, row.seconds = spent.list_usd, spent.tokens, spent.seconds
+        row.steps, row.tool_calls = spent.steps, spent.tool_calls
         row.met = res.run.status == "done" and res.approved and not res.problems
         return row
 
@@ -250,6 +266,8 @@ def summarise(rows: Sequence[ArmRow], *, tier: int | None = None) -> list[ArmSum
                 mean_list_cost_usd=round(total / len(ran), 5) if ran else 0.0,
                 mean_tokens=round(statistics.fmean(r.tokens for r in ran)) if ran else 0,
                 mean_seconds=round(statistics.fmean(r.seconds for r in ran), 1) if ran else 0.0,
+                mean_steps=round(statistics.fmean(r.steps for r in ran), 1) if ran else 0.0,
+                mean_tool_calls=round(statistics.fmean(r.tool_calls for r in ran), 1) if ran else 0.0,
                 list_cost_per_met_usd=round(total / met, 5) if met else None,
                 failed_to_run=len(mine) - len(ran),
                 infra_failures=sum(1 for r in chosen if r.arm == arm and r.infra),
@@ -314,5 +332,6 @@ def rows_from_db(s: Session, *, root: Path | None = None) -> list[ArmRow]:
             row.met = res.run.status == "done" and res.approved and not res.problems
         spent = tree_cost(s, run.id)
         row.list_cost_usd, row.tokens, row.seconds = spent.list_usd, spent.tokens, spent.seconds
+        row.steps, row.tool_calls = spent.steps, spent.tool_calls
         rows.append(row)
     return rows
