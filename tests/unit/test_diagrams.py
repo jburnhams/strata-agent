@@ -491,3 +491,38 @@ def test_the_apps_own_fonts_are_bundled_and_draw_ink():
     for family, path in fonts.BUNDLED.items():
         assert path.is_file()
         assert (path.parent / f"{path.stem}-OFL.txt").is_file(), f"{family} needs its licence beside it"
+
+
+@pytest.mark.parametrize(
+    ("name", "free"),
+    [
+        ("free", True),
+        ("free:muse-ember-1.1-api", True),
+        ("free-small", True),
+        ("free-medium:iceman-contributor-free-opencode-api", True),
+        ("claude-haiku-5-5-api", False),
+        ("gemini-3.8-flash-api", False),
+        ("small", False),
+        ("freebie", False),
+    ],
+)
+def test_which_models_are_in_a_free_group(name: str, free: bool):
+    assert harness.is_free_group(name) is free
+
+
+def test_diagrams_use_only_the_free_groups_unless_paid_is_asked_for(db_session: Session, tmp_path: Path):
+    for kw in ({"model": "claude-haiku-5-5-api"}, {"judge_model": "gemini-3.8-flash-api"}):
+        with pytest.raises(ValueError, match="not in a free group"):
+            harness.run_diagram(db_session, _brief(), font_files=[FONT], root=tmp_path, **kw)
+    # The defaults are free ones and different from each other.
+    assert harness.is_free_group(settings.diagram_model())
+    assert harness.is_free_group(settings.diagram_judge_model())
+    assert harness.is_free_group(settings.diagram_retrospective_model())
+    assert settings.diagram_model() != settings.diagram_judge_model()
+    # Asked for by name, a paid model is allowed.
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")],
+        [[_call(1, "add_shape", shapes=FIRST)], [_call(2, "judge")], [_complete()]],
+    )
+    res = _run(db_session, tmp_path, client, model="claude-haiku-5-5-api", allow_paid=True, retrospect=False)
+    assert res.run.status == "done"

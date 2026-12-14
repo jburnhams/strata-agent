@@ -48,8 +48,10 @@ Redraw (`strata-agent redraw`, see docs/still-redraw.md):
 
 Diagrams (`strata-agent diagram`, see docs/diagrams.md; a picture drawn to a written brief):
 
-  diagram_model       model that draws (default: the chat role's model).
-  diagram_judge_model model that judges each step; a different model from the one that draws.
+  diagram_model       model that draws: the free group (default `free:nemotron-3.5-super-vl-free-opencode`, a free model that takes pictures).
+  diagram_judge_model model that judges each step, a different one from the author (default `free:openrouter-gemma-4-31b-api`, free, takes pictures).
+  diagram_retrospective_model  model that reads a finished diagram run (default: the free group, Muse Ember preferred).
+                      A diagram run only uses the free groups (`free`, `free:<model>`, `free-small`...); a paid model is refused unless `--allow-paid`.
   diagram_font        path of a .ttf or .otf file the renderer draws labels in, instead of the bundled font for the brief's family (Instrument
                       Sans, flashtap's face, the default; or Geist, strata-react's). The renderer never uses system fonts. `--font` overrides it.
 
@@ -228,8 +230,9 @@ SETTINGS = Settings(
         Setting("review_data_model", default="small", normalise=non_empty),
         Setting("redraw_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("redraw_judge_model", default="gemini-3.8-flash-api", normalise=non_empty),
-        Setting("diagram_model", default="claude-haiku-5-5-api", normalise=non_empty),
-        Setting("diagram_judge_model", default="gemini-3.8-flash-api", normalise=non_empty),
+        Setting("diagram_model", default="free:nemotron-3.5-super-vl-free-opencode", normalise=non_empty),
+        Setting("diagram_judge_model", default="free:openrouter-gemma-4-31b-api", normalise=non_empty),
+        Setting("diagram_retrospective_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("diagram_font", default=""),
         Setting("story_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("story_judge_model", default="free:iceman-contributor-free-opencode-api", normalise=non_empty),
@@ -357,6 +360,11 @@ def diagram_model() -> str:
 def diagram_judge_model() -> str:
     """Model that judges each step of a diagram run (a different model from the drawer)."""
     return SETTINGS.get("diagram_judge_model")
+
+
+def diagram_retrospective_model() -> str:
+    """Model that reads a finished diagram run and files what got in its way."""
+    return SETTINGS.get("diagram_retrospective_model")
 
 
 def diagram_font() -> str:

@@ -2098,6 +2098,8 @@ export interface components {
             diagram_judge_model: string;
             /** Diagram Model */
             diagram_model: string;
+            /** Diagram Retrospective Model */
+            diagram_retrospective_model: string;
             /** Models Url */
             models_url: string;
             /** Redraw Judge Model */

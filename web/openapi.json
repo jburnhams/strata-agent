@@ -3778,6 +3778,10 @@
       "title": "Diagram Model",
       "type": "string"
      },
+     "diagram_retrospective_model": {
+      "title": "Diagram Retrospective Model",
+      "type": "string"
+     },
      "models_url": {
       "title": "Models Url",
       "type": "string"
@@ -3907,6 +3911,7 @@
      "redraw_judge_model",
      "diagram_model",
      "diagram_judge_model",
+     "diagram_retrospective_model",
      "diagram_font",
      "story_model",
      "story_judge_model",

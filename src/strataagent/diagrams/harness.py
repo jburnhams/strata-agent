@@ -154,6 +154,13 @@ def new_session(
     return s
 
 
+def is_free_group(model: str) -> bool:
+    """Whether a model id asks for one of strata-models' free groups: `free`, `free-small`..., or `free:<model key>` /
+    `free-medium:<model key>` (the named model first, any other free model after it)."""
+    group = model.split(":", 1)[0]
+    return group == "free" or group.startswith("free-")
+
+
 def resolve_fonts(brief: DiagramBrief, given: list[str] | None) -> list[str]:
     """The font files a run renders with (see `fonts.font_files_for`)."""
     return fonts.font_files_for(brief.font_family, given, settings.diagram_font())
@@ -646,7 +653,7 @@ def analyse_once(
         s,
         run.id,
         client=client,
-        model=settings.retrospective_model(),
+        model=settings.diagram_retrospective_model(),
         tools_offered=tools.advertised_schemas() if tools else None,
         artifact_root=root,
     )
@@ -722,6 +729,7 @@ def run_diagram(
     *,
     model: str | None = None,
     judge_model: str | None = None,
+    allow_paid: bool = False,
     font_files: list[str] | None = None,
     priority: llm.Priority = "high",
     max_turns: int = 30,
@@ -740,6 +748,18 @@ def run_diagram(
             f"The judge and the author are both {judge_name}: pick a different judge model (--judge-model or the "
             "diagram_judge_model setting)."
         )
+    author_name = model or settings.diagram_model()
+    # Diagrams are drawn on the free groups only (Jonathan, 2026-12-14): a paid model has to be asked for by name.
+    for role, name in (
+        ("author", author_name),
+        ("judge", judge_name),
+        ("after-run analysis", settings.diagram_retrospective_model()),
+    ):
+        if not allow_paid and not is_free_group(name) and (role != "after-run analysis" or retrospect):
+            raise ValueError(
+                f"The {role} model {name!r} is not in a free group: use a `free:<model>` id (or `free`, `free-small`...), "
+                "or pass allow_paid / --allow-paid to spend money on purpose."
+            )
     client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
     vs = new_session(brief, font_files=fonts, judge_model=judge_name, client=client)
     tools = build_tool_group(vs)

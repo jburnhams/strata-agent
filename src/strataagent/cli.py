@@ -591,6 +591,7 @@ def cmd_diagram(a: argparse.Namespace) -> int:
                 brief,
                 model=a.model,
                 judge_model=a.judge_model,
+                allow_paid=a.allow_paid,
                 font_files=a.font or None,
                 priority=a.priority,
                 max_turns=a.max_turns,
@@ -941,6 +942,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     dg.add_argument("--model", help="author model id (default: diagram_model setting)")
     dg.add_argument("--judge-model", help="judge model id (default: diagram_judge_model setting)")
+    dg.add_argument(
+        "--allow-paid",
+        action="store_true",
+        help="allow a model outside the free groups (diagrams use only free ones by default)",
+    )
     dg.add_argument("--priority", choices=list(settings.PRIORITIES), default="high")
     dg.add_argument("--max-turns", type=int, default=30)
     dg.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the run tree, judge included")

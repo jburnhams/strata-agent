@@ -34,7 +34,7 @@ A run resolves its font files as: `--font` files, else the `diagram_font` settin
 
 ## Settings
 
-`diagram_model` (author, default Haiku via strata-models), `diagram_judge_model` (default the cheaper hosted model with the judge role; must differ from the author), `diagram_font` (a font file used instead of the bundled one).
+**Free groups only** (Jonathan, 2026-12-14): the author, the judge and the after-run analysis are refused unless their id is a free group (`free`, `free-small`..., or `free:<model key>`, which prefers that model and falls back to the rest of the group); `--allow-paid` / `allow_paid` spends money on purpose. `diagram_model` (default `free:nemotron-3.5-super-vl-free-opencode`) and `diagram_judge_model` (default `free:openrouter-gemma-4-31b-api`) are free models that take pictures, since both look at renders, and must differ; `diagram_retrospective_model` (default `free:muse-ember-1.1-api`); `diagram_font` (a font file used instead of the bundled one). Whether those models draw well is what the diagram evals are for: nothing here has run on a real model yet.
 
 ## Not built (next)
 
