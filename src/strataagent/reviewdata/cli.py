@@ -290,7 +290,7 @@ def cmd_replay(a: argparse.Namespace) -> int:
             labels,
             sets=tuple(a.set or ["findings", "clean"]),
             repos=set(a.repo) if a.repo else None,
-            limit=0 if a.large else a.limit,
+            limit=0 if (a.large or a.prs) else a.limit,
             seed=a.seed,
         )
         if a.large:  # only pull requests over the size limits, the ones a split review reads in pages
@@ -313,9 +313,15 @@ def cmd_replay(a: argparse.Namespace) -> int:
                 for lab in chosen
                 if len([f for f in lab.findings if not f.own and f.grade != "rejected"]) >= a.min_gold
             ]
-        if a.prs:  # only these pull requests: a JSON list of [repo, number]
+        if a.prs:  # only these pull requests: a JSON list of [repo, number]; the limit then counts these
             wanted = {(r, int(n)) for r, n in json.loads(Path(a.prs).read_text())}
             chosen = [lab for lab in chosen if (lab.repo, lab.number) in wanted]
+            missing = wanted - {(lab.repo, lab.number) for lab in chosen}
+            if missing:
+                print(
+                    f"{len(missing)} of the {len(wanted)} pull requests in {a.prs} are not in the replay set (sets, merged, repository)"
+                )
+            chosen = chosen[: a.limit] if a.limit else chosen
         ids = {f.item_id for lab in chosen for f in lab.findings if not f.own}
         texts = {r[0]: r[1] for r in s.execute(select(RdItem.id, RdItem.body).where(RdItem.id.in_(ids)))} if ids else {}
     out.mkdir(parents=True, exist_ok=True)
@@ -328,7 +334,10 @@ def cmd_replay(a: argparse.Namespace) -> int:
         for r in range(a.repeats)
         for lab in chosen
         for n in a.arm
-        if not replay.finished(replay.result_path(out, n, lab.repo, lab.number, r))
+        if not replay.current(
+            replay.result_path(out, n, lab.repo, lab.number, r),
+            hints.read_hint(out, table[n].hints, lab.repo, lab.number) if table[n].hints else None,
+        )
         and not (a.only_hinted and table[n].hints and not hints.read_hint(out, table[n].hints, lab.repo, lab.number))
     ]
     print(
@@ -408,7 +417,7 @@ def cmd_replay_hints(a: argparse.Namespace) -> int:
     """Write the hint files the `normal-similar` and `normal-themes` arms read, for every pull request in the targets file:
     what reviewers said on the earlier pull requests of the same repository (`hints.py`)."""
     out, _ = _replay_dirs(a)
-    kinds = a.kind or list(hints.KINDS)
+    kinds: list[str] = list(a.kind or hints.KINDS)
     targets = replay.load_targets(out)
     if not targets:
         sys.exit(f"no targets under {out}: run `review-data replay --dry-run` first")
@@ -418,7 +427,7 @@ def cmd_replay_hints(a: argparse.Namespace) -> int:
         created = {(r.repo, r.number): r.created for r in s.scalars(select(RdPr))}
         inputs = hints.load_inputs(s, targets)
     print(f"embedding the diffs and findings of {len(targets)} pull requests with {a.embed_model}", flush=True)
-    emb = hints.build_embeddings(inputs, targets, hints.strata_embedder(a.embed_model))
+    emb = hints.build_embeddings(inputs, targets, hints.strata_embedder(a.embed_model, settings.models_url()))
     cache_file = (
         out / "hints" / "cache" / "themes-rules.json"
     )  # not `hints/*.json`: `load_results` reads `<folder>/*.json`

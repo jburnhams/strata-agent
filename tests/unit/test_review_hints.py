@@ -117,3 +117,21 @@ def test_hint_arms_exist_and_the_other_arms_keep_their_configuration() -> None:
     assert table["normal-themes"].passes == table["normal"].passes
     assert "hints" not in table["normal"].config()
     assert table["normal-themes"].config()["hints"] == "themes"
+
+
+def test_a_hint_arm_result_is_current_only_for_the_hint_it_was_made_with(tmp_path: Path) -> None:
+    import json
+
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"repo": "o/r", "number": 1, "status": "done", "hint_sha": replay.hint_sha("old")}))
+    assert replay.current(p, "old")
+    assert not replay.current(p, "new")
+    assert not replay.current(p, "")
+    assert replay.current(p, None)
+
+
+def test_review_config_carries_the_hint_as_the_repository_conventions() -> None:
+    from strataagent.review.bench import review_config
+
+    assert review_config("o/r", "be careful").for_repo("o/r").conventions == "be careful"
+    assert review_config("o/r").for_repo("o/r").conventions == ""

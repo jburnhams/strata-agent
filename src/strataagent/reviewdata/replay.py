@@ -19,6 +19,7 @@ lower bound and is reported as such; the clean set is where a posted finding is 
 
 import contextlib
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -275,6 +276,21 @@ def checkout(
 # ---- one replay ----------------------------------------------------------------------------------------------------
 
 
+def hint_sha(text: str) -> str:
+    """A short identity of a hint's text, kept in the result so a result made with other hints (or none) is not taken for this one."""
+    return hashlib.sha256(text.encode()).hexdigest()[:12] if text else ""
+
+
+def current(path: Path, hint: str | None) -> bool:
+    """Whether a finished result is the one to keep: for a hint arm (`hint` is its text, "" when there is none) it must
+    have been made with that same hint; for any other arm (`hint` None) a finished result is enough."""
+    if not finished(path):
+        return False
+    if hint is None:
+        return True
+    return json.loads(path.read_text()).get("hint_sha", "") == hint_sha(hint)
+
+
 def finished(path: Path) -> bool:
     """Whether a result file holds a review that ran (done or skipped): a failed one is tried again."""
     try:
@@ -349,6 +365,8 @@ def run_one(
                 )
             )
             row["head"] = pr.head_sha
+            hint = hints.read_hint(out_dir, arm.hints, repo, number) if arm.hints else ""
+            row["hint_sha"] = hint_sha(hint)
             out = bench.run_bench_task(
                 session,
                 env={"RB_PR_JSON": str(pr_json), "RB_REPO": str(tree), "RB_AGENT": f"replay-{arm.name}"},
@@ -362,7 +380,7 @@ def run_one(
                 report_findings=arm.report_findings,
                 compaction=arm.compaction,
                 max_findings=None if arm.uncapped else findings.MAX_FINDINGS,
-                conventions=hints.read_hint(out_dir, arm.hints, repo, number) if arm.hints else "",
+                conventions=hint,
             )
         row["findings"] = out.get("findings", [])
         row["usage"] = out.get("usage", {})
@@ -525,9 +543,9 @@ def load_results(out_dir: Path, arm: str | None = None) -> list[dict[str, Any]]:
     for p in sorted(out_dir.glob(f"{arm or '*'}/*.json")):
         if p.name.endswith(".score.json"):
             continue
-        row = json.loads(p.read_text())
+        row: Any = json.loads(p.read_text())
         if isinstance(row, dict) and "arm" in row and "repo" in row:  # a result file, not a cache kept beside them
-            out.append(row)
+            out.append(cast(dict[str, Any], row))
     return out
 
 

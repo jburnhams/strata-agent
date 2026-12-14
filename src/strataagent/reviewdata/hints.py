@@ -74,7 +74,8 @@ def read_hint(out_dir: Path, kind: str, repo: str, number: int) -> str:
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
-    return v / (np.linalg.norm(v) + 1e-12)
+    norm = float((v * v).sum() ** 0.5)
+    return v / (norm + 1e-12)
 
 
 def diff_chunks(files: list[tuple[str, str]]) -> list[str]:
@@ -99,11 +100,16 @@ def embed(texts: list[str], embedder: Callable[[list[str]], np.ndarray]) -> np.n
     return embedder(texts) if texts else np.zeros((0, 1), dtype=np.float32)
 
 
-def strata_embedder(model: str = EMBED_MODEL) -> Callable[[list[str]], np.ndarray]:
-    """Vectors from strata-models' `text-embed` role, at low priority (a bulk job)."""
+def strata_embedder(model: str = EMBED_MODEL, base_url: str | None = None) -> Callable[[list[str]], np.ndarray]:
+    """Vectors from strata-models' `text-embed` role, at low priority (a bulk job). `embed_text` has no URL argument, it reads
+    `STRATA_MODELS_URL`, so the configured one (`base_url`) is put there for the calls."""
+    import os
+
     from strata_python.clients import models as sm
 
     def run(texts: list[str]) -> np.ndarray:
+        if base_url:
+            os.environ["STRATA_MODELS_URL"] = base_url
         out: list[list[float]] = []
         for i in range(0, len(texts), 256):
             out.extend(
@@ -122,9 +128,11 @@ def load_inputs(
     """Title and (path, patch) of each target's files, read at once so the database is not held open while vectors are made."""
     rows = {(r.repo, r.number): r for r in session.scalars(select(RdPr)) if (r.repo, r.number) in targets}
     by_id: dict[int, list[tuple[str, str]]] = {}
-    ids = {r.id for r in rows.values()}
-    for pr_id, path, patch in session.execute(select(RdFile.pr_id, RdFile.path, RdFile.patch)):
-        if pr_id in ids:
+    ids = sorted(r.id for r in rows.values())
+    for i in range(0, len(ids), 500):  # only the targets' files are read, not every patch in the store
+        for pr_id, path, patch in session.execute(
+            select(RdFile.pr_id, RdFile.path, RdFile.patch).where(RdFile.pr_id.in_(ids[i : i + 500]))
+        ):
             by_id.setdefault(pr_id, []).append((path, patch))
     return {k: (r.title, by_id.get(r.id, [])) for k, r in rows.items()}
 

@@ -129,6 +129,11 @@ def bench_extras(run: PipelineRun) -> dict[str, Any]:
 INFRA_RETRY_WAIT_S = 60.0
 
 
+def review_config(nwo: str, conventions: str = "") -> ReviewConfig:
+    """The review configuration of a back-test: no checks, and the repository's `conventions` (shown in the review's opening message) when given."""
+    return ReviewConfig(repos={nwo: RepoConfig(conventions=conventions)} if conventions else {})
+
+
 def run_bench_task(
     s: Session,
     *,
@@ -155,7 +160,7 @@ def run_bench_task(
     gh = BenchGitHub({**pr_json, "head": head}, Path(env["RB_REPO"]))
     rt = ReviewRuntime(
         gh=gh,
-        cfg=ReviewConfig(repos={nwo: RepoConfig(conventions=conventions)} if conventions else {}),
+        cfg=review_config(nwo, conventions),
         workroot=workdir or workroot() / "bench",
         model=model,
         post_reviews=False,
