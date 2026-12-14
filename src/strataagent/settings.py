@@ -48,8 +48,8 @@ Redraw (`strata-agent redraw`, see docs/still-redraw.md):
 
 Diagrams (`strata-agent diagram`, see docs/diagrams.md; a picture drawn to a written brief):
 
-  diagram_model       model that draws: the free group (default `free:nemotron-3.5-super-vl-free-opencode`, a free model that takes pictures).
-  diagram_judge_model model that judges each step, a different one from the author (default `free:openrouter-gemma-4-31b-api`, free, takes pictures).
+  diagram_model       model that draws: the free group, Muse Ember 1.1 first (free, takes pictures and tools; it is free only until 2026-12-15 and then leaves the free groups by itself, the next free model taking over).
+  diagram_judge_model model that judges each step, a different one from the author (default `free:nemotron-3.5-super-vl-free-opencode`, free, takes pictures).
   diagram_retrospective_model  model that reads a finished diagram run (default: the free group, Muse Ember preferred).
                       A diagram run only uses the free groups (`free`, `free:<model>`, `free-small`...); a paid model is refused unless `--allow-paid`.
   diagram_font        path of a .ttf or .otf file the renderer draws labels in, instead of the bundled font for the brief's family (Instrument
@@ -230,8 +230,8 @@ SETTINGS = Settings(
         Setting("review_data_model", default="small", normalise=non_empty),
         Setting("redraw_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("redraw_judge_model", default="gemini-3.8-flash-api", normalise=non_empty),
-        Setting("diagram_model", default="free:nemotron-3.5-super-vl-free-opencode", normalise=non_empty),
-        Setting("diagram_judge_model", default="free:openrouter-gemma-4-31b-api", normalise=non_empty),
+        Setting("diagram_model", default="free:muse-ember-1.1-api", normalise=non_empty),
+        Setting("diagram_judge_model", default="free:nemotron-3.5-super-vl-free-opencode", normalise=non_empty),
         Setting("diagram_retrospective_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("diagram_font", default=""),
         Setting("story_model", default="free:muse-ember-1.1-api", normalise=non_empty),
