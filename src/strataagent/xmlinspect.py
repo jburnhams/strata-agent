@@ -4,8 +4,9 @@ A big SVG (or any XML) should not be read whole to answer a question about it. T
 `summary` (size, element count, root, namespaces, the common tags), `structure` (the element hierarchy, condensed: runs of
 the same sibling collapse to `rect x12`, depth and line limits), `text` (a bounded excerpt of the raw XML with the offset to
 continue from), `preview` (a rendered image where the XML is something that renders: SVG) and `validate` (does it parse, with
-the position of the first error). Schema validation is not offered: the standard library has none and no XML schema library
-is a dependency here, so `validate` says well-formed or not and nothing more.
+the position of the first error; with an XSD artifact given as `schema`, also does it conform, by `xmlschema`, with the path
+and reason of the first 10 violations). The schema is read from an artifact, parsed with every import and include refused
+(`allow="none"`: a schema that needs another file or a URL cannot be used, and nothing is fetched).
 
 Parsing refuses DOCTYPE and ENTITY declarations (entity expansion attacks) and caps the size."""
 
@@ -180,9 +181,31 @@ def text(data: bytes, *, start: int = 0, length: int = TEXT_DEFAULT) -> dict[str
     }
 
 
-def validate(data: bytes) -> dict[str, Any]:
+MAX_SCHEMA_ERRORS = 10
+
+
+def validate(data: bytes, schema: bytes | None = None) -> dict[str, Any]:
+    """Well-formed or the first error's position; with an XSD (`schema`), also whether it conforms."""
     try:
         parse(data)
     except XmlProblem as e:
         return {"well_formed": False, "error": str(e)}
-    return {"well_formed": True, "schema": "not checked (no schema validator is available)"}
+    if schema is None:
+        return {"well_formed": True, "schema": "not checked (pass `schema`, an XSD artifact, to check conformance)"}
+    import xmlschema
+
+    if _UNSAFE.search(schema):
+        raise XmlProblem("The schema has a DOCTYPE or ENTITY declaration, which is refused.")
+    try:
+        xsd = xmlschema.XMLSchema(schema.decode("utf-8", "replace"), allow="none")
+    except Exception as e:  # xmlschema raises many kinds for a schema it cannot use
+        raise XmlProblem(f"The schema cannot be used: {str(e).strip().splitlines()[0][:300]}") from e
+    errors: list[dict[str, str]] = []
+    total = 0
+    for err in xsd.iter_errors(data.decode("utf-8", "replace")):
+        total += 1
+        if len(errors) < MAX_SCHEMA_ERRORS:
+            errors.append(
+                {"path": str(getattr(err, "path", "") or ""), "reason": str(err.reason or err.message).strip()[:300]}
+            )
+    return {"well_formed": True, "conforms": total == 0, "violations": total, "errors": errors}

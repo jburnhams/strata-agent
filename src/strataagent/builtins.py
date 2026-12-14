@@ -988,10 +988,16 @@ def make_inspect_xml_tool() -> ToolSpec:
             elif mode == "text":
                 body = xmlinspect.text(data, start=number("start", 0), length=number("length", xmlinspect.TEXT_DEFAULT))
             elif mode == "validate":
-                body = xmlinspect.validate(data)
+                schema_data: bytes | None = None
+                if args.get("schema"):
+                    schema_meta, schema_data = artifacts.read_bytes(
+                        ctx.session, artifacts.parse_artifact_ref(str(args["schema"])).sha256, root=ctx.artifact_root
+                    )
+                    del schema_meta
+                body = xmlinspect.validate(data, schema_data)
             else:
                 return _preview(ctx, meta, data)
-        except xmlinspect.XmlProblem as e:
+        except (ValueError, KeyError) as e:  # XmlProblem is a ValueError; so is a schema ref that is not an artifact
             return ToolResult(text=f"Error: {e}", is_error=True)
         return ToolResult(text=json.dumps({"id": f"artifact://{meta.sha256}", "mode": mode, **body}))
 
@@ -1051,7 +1057,8 @@ def make_inspect_xml_tool() -> ToolSpec:
             "Look into an XML artifact (an SVG, say) without reading all of it, by `mode`: summary (size, element count, root, "
             "namespaces, common tags), structure (condensed element hierarchy; `depth`, `max_lines`, `under` an element id), "
             "text (a bounded excerpt of the raw XML from `start`, `length` characters; the answer gives next_start), preview (the "
-            "rendered image, for SVG) and validate (well-formed or the position of the error). Start with summary or structure."
+            "rendered image, for SVG) and validate (well-formed or the position of the error; give `schema`, an XSD artifact, to check "
+            "it conforms). Start with summary or structure."
         ),
         parameters={
             "type": "object",
@@ -1063,6 +1070,7 @@ def make_inspect_xml_tool() -> ToolSpec:
                 "depth": {"type": "integer", "minimum": 0},
                 "max_lines": {"type": "integer", "minimum": 1},
                 "under": {"type": "string", "description": "structure: start at the element with this id."},
+                "schema": {"type": "string", "description": "validate: an XSD artifact ref to check the XML against."},
             },
             "required": ["id"],
         },

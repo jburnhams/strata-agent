@@ -132,3 +132,40 @@ def test_the_artifact_stub_points_xml_at_inspect_xml(ctx: ToolContext):
     assert "InspectXml" in stub
     assert "InspectImage" not in stub
     assert "InspectXml" in {t.name for t in builtins.keel_builtin_tools()}
+
+
+XSD = (
+    b'<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="a"><xs:complexType><xs:sequence>'
+    b'<xs:element name="b" type="xs:int" maxOccurs="unbounded"/></xs:sequence></xs:complexType></xs:element></xs:schema>'
+)
+
+
+def test_validate_against_a_schema_lists_the_violations_with_their_paths():
+    ok = xmlinspect.validate(b"<a><b>1</b><b>2</b></a>", XSD)
+    assert ok["conforms"] is True
+    assert ok["errors"] == []
+    bad = xmlinspect.validate(b"<a><b>1</b><b>x</b><c/></a>", XSD)
+    assert bad["conforms"] is False
+    assert bad["violations"] == 2
+    assert {e["path"] for e in bad["errors"]} == {"/a/b[2]", "/a"}
+    assert xmlinspect.validate(b"<a/>")["schema"].startswith("not checked")
+
+
+def test_a_schema_import_is_blocked_not_fetched_and_a_non_schema_is_refused():
+    imp = b'<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:import namespace="urn:x" schemaLocation="http://example.invalid/x.xsd"/></xs:schema>'
+    with pytest.warns(Warning, match="block access"):  # the import is blocked, never fetched
+        got = xmlinspect.validate(b"<a/>", imp)
+    assert got["conforms"] is False
+    with pytest.raises(xmlinspect.XmlProblem, match="cannot be used"):
+        xmlinspect.validate(b"<a/>", b"<a/>")
+    with pytest.raises(xmlinspect.XmlProblem, match="DOCTYPE"):
+        xmlinspect.validate(b"<a/>", b'<!DOCTYPE x [<!ENTITY a "b">]><x/>')
+
+
+def test_the_tool_takes_a_schema_artifact(ctx: ToolContext):
+    tool = builtins.make_inspect_xml_tool()
+    data = _store(ctx, b"<a><b>x</b></a>", "application/xml")
+    xsd = _store(ctx, XSD, "application/xml")
+    got = json.loads(tool.handler(ctx, {"id": data, "mode": "validate", "schema": xsd}).text)
+    assert got["conforms"] is False
+    assert tool.handler(ctx, {"id": data, "mode": "validate", "schema": "artifact://" + "0" * 64}).is_error

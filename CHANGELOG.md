@@ -4,6 +4,9 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-14 (stacked on the diagram task: `claude/diagram-svg-agent`)
 
+**`InspectXml` validates against an XSD (`xmlschema`)**
+Jonathan: add the XML dependency if it is worth it. It is: validating a generated XML artifact against its schema is the check a model cannot do by reading, and the library is pure Python. `xmlinspect.validate(data, schema)` and the `schema` argument of `InspectXml` `validate`; imports and includes are blocked (`allow="none"`), so a schema cannot make the tool fetch anything. `pyproject.toml`: `xmlschema`.
+
 **Universal checks: hard failures and graduated improvements**
 Jonathan: checks that apply to every picture (no overlapping text), run automatically each turn with useful feedback, separating hard failures from softer graduated improvements.
 - `diagrams/universal.py` (new): hard findings (text hidden under a shape, text unreadable against its real backdrop, text too small, plus the existing overlap and off-edge ones) block `Complete`; soft findings carry a 0 to 1 penalty (contrast, small text, crowding, label sizes, margin, small or off-centre drawing, crossing lines, static lints) and add up to `quality`. `checks.Finding`, `CheckReport.findings`; every change answer carries `checks` (`fix_first`, `improve`, `quality`); `check` and `judge` return them; the svg harness caches one report per drawing. `arms`: mean `quality` per arm. Tests in `test_diagram_universal.py`.
