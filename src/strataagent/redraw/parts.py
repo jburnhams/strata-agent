@@ -18,10 +18,10 @@ from typing import Any, Literal, cast
 import numpy as np
 from numpy.typing import NDArray
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+from strata_python.svg import Shape
 
 from strataagent.redraw import motifs
 from strataagent.redraw.colour import crop_box, hex_of
-from strataagent.redraw.drawing import Shape
 
 How = Literal["plain", "flat", "ink", "pattern"]
 HOWS: tuple[How, ...] = ("plain", "flat", "ink", "pattern")

@@ -11,10 +11,10 @@ import numpy as np
 import vtracer  # pyright: ignore[reportMissingTypeStubs]
 from numpy.typing import NDArray
 from PIL import Image
+from strata_python.svg.guard import validate_and_measure_svg
+from strata_python.svg.render import render_svg_to_png
 
-from strataagent.vectorise.render import render_svg_to_png
 from strataagent.vectorise.scene import SceneComponent, SceneGraph, compile_scene_to_svg, component_param_count
-from strataagent.vectorise.svg_guard import validate_and_measure_svg
 
 
 @dataclass(frozen=True)

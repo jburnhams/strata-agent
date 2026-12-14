@@ -8,8 +8,10 @@ import numpy as np
 import pytest
 from PIL import Image
 from sqlalchemy.orm import Session
+from strata_python.svg import guard as svg_guard
+from strata_python.svg import render
 
-from strataagent.vectorise import arm_b, backends, corpus, fitters, render, residuals, scene, svg_guard, sweep
+from strataagent.vectorise import arm_b, backends, corpus, fitters, residuals, scene, sweep
 
 
 def _png_from_mask(mask: np.ndarray) -> bytes:

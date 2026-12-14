@@ -7,8 +7,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 from strata_python.contracts import ApiModel
-
-from strataagent.vectorise.svg_guard import SvgComplexity, validate_and_measure_svg
+from strata_python.svg.guard import SvgComplexity, validate_and_measure_svg
 
 
 class VectorMetrics(ApiModel):

@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 from strata_python.contracts import ApiModel
+from strata_python.svg.render import render_svg_to_png
 
 from strataagent.vectorise.fitters import (
     RegionCandidate,
@@ -22,7 +23,6 @@ from strataagent.vectorise.fitters import (
     split_region_strokes,
 )
 from strataagent.vectorise.metrics import VectorMetrics, compute_metrics
-from strataagent.vectorise.render import render_svg_to_png
 from strataagent.vectorise.residuals import ResidualRecord, classify_residuals
 from strataagent.vectorise.scene import PolicyName, SceneComponent, SceneGraph, compile_scene_to_svg
 

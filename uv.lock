@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.12'",
@@ -1502,8 +1502,7 @@ dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pillow" },
-    { name = "resvg-py" },
-    { name = "strata-python", extra = ["db"] },
+    { name = "strata-python", extra = ["db", "svg"] },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "vtracer" },
 ]
@@ -1525,8 +1524,7 @@ learn = [
 requires-dist = [
     { name = "numpy", specifier = ">=2.4.6" },
     { name = "pillow", specifier = ">=13.0.0" },
-    { name = "resvg-py", specifier = ">=0.5.0" },
-    { name = "strata-python", extras = ["db"], specifier = ">=0.7.15,<0.8" },
+    { name = "strata-python", extras = ["db", "svg"], specifier = ">=0.7.26,<0.8" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "vtracer", specifier = ">=0.6.15" },
 ]
@@ -1542,7 +1540,7 @@ learn = [{ name = "xgboost-cpu", marker = "sys_platform != 'darwin'", specifier 
 
 [[package]]
 name = "strata-python"
-version = "0.7.15"
+version = "0.7.26"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fastapi" },
@@ -1551,9 +1549,9 @@ dependencies = [
     { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "uvicorn" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/25/40/77b13fdb77c90a81948236faddd45c6f1ddaa4380e2ff61b31be18d57adf/strata_python-0.7.15.tar.gz", hash = "sha256:197507853c01cfde05ade75b0a7702f857b884bfaa8fb788b27614329e5ca60b", size = 740128, upload-time = "2026-12-12T12:33:20.964Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cb/cc/c234815803223e579a25a647ec436faee518150d468d4937fc2cd06ea26d/strata_python-0.7.26.tar.gz", hash = "sha256:132258b82223fbb0f55b51a790236947f8d46cb9e0c0b22951dd5e11e2e3c966", size = 799392, upload-time = "2026-12-14T14:02:30.627Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/58/8e/68d8f4f27cfb6b5ecf656d054ea607b56c2f3b859cccd018ca5def9260d5/strata_python-0.7.15-py3-none-any.whl", hash = "sha256:436933aacd6b34d25d1aa11d4a1a9aef6ee716279abdf52cd81ad826f2a60d43", size = 505006, upload-time = "2026-12-12T12:33:19.129Z" },
+    { url = "https://files.pythonhosted.org/packages/d9/ad/894aa3c0bf19f2b73ca33023ca97efef629f6ce5ae34516c0d58804919f1/strata_python-0.7.26-py3-none-any.whl", hash = "sha256:bc1fe95d153b8a9987b7e9f4aee0a930bd2b17dde7fb20f767af14f6e117262b", size = 533285, upload-time = "2026-12-14T14:02:29.103Z" },
 ]
 
 [package.optional-dependencies]
@@ -1571,6 +1569,10 @@ dev = [
     { name = "pytest-xdist" },
     { name = "ruff" },
     { name = "ty" },
+]
+svg = [
+    { name = "pillow" },
+    { name = "resvg-py" },
 ]
 
 [[package]]

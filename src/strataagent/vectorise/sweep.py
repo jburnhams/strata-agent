@@ -11,13 +11,13 @@ from PIL import Image
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
+from strata_python.svg.render import render_svg_to_png
 
 from strataagent import artifacts, gates, llm, pipelines
 from strataagent.models import VectorCandidate, VectorItem
 from strataagent.vectorise.backends import ALL_ADAPTERS, TracerAdapter, TracerPreset, get_backend
 from strataagent.vectorise.corpus import STARTER_FIXTURES, render_fixture_raster
 from strataagent.vectorise.metrics import VectorMetrics, compute_metrics, render_diff_png
-from strataagent.vectorise.render import render_svg_to_png
 
 
 def _utc(dt: datetime.datetime) -> datetime.datetime:

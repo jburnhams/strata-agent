@@ -29,14 +29,14 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 from strata_python.contracts import ApiModel
+from strata_python.svg import Drawing, Shape, render, validate_shape
+from strata_python.svg import guard as svg_guard
 
 from strataagent import artifacts, engine, llm, retrospective, settings, store
 from strataagent.builtins import keel_builtin_tools
 from strataagent.models import AgentRun, RunEvent
 from strataagent.redraw import colour, compare, judge, lattice, motifs, overlay, parts
-from strataagent.redraw.drawing import Drawing, Shape, validate_shape
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
-from strataagent.vectorise import render, svg_guard
 
 WORKLOAD = "redraw"
 TEMPLATE = "redraw.draw"

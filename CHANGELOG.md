@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-14
 
+**The drawing model, SVG guard and renderer now come from strata-python (`strata_python.svg`, branch `claude/project-thread-gdc7ws`)**
+Jonathan: move the non-model SVG code into strata-python so a lesson's diagram task and a story's pictures share it with redraw. strata-python 0.7.26 holds it, with the `text` shape, a stricter guard and `font_files` for labels; this repo now imports it.
+- **removed** `src/strataagent/redraw/drawing.py`, `src/strataagent/vectorise/svg_guard.py` and `src/strataagent/vectorise/render.py`: the same code lives in `strata_python.svg` (`drawing`, `guard`, `render`).
+- `src/strataagent/redraw/{harness,parts}.py`, `src/strataagent/vectorise/{agent_harness,arm_b,corpus,fitters,metrics,sweep}.py` and their tests: imports now point at `strata_python.svg`.
+- `pyproject.toml`, `uv.lock`: `strata-python[db,svg]>=0.7.26`; the direct `resvg-py` pin goes, the `svg` extra brings it.
+- Behaviour that changes: the guard now also refuses `@import`, a `url()` that is not a `#fragment` and a relative or protocol-relative `href`, in attributes and in `<style>` text.
+- Not done: redraw does not draw `text` labels yet, and stories still use their own copy of the read-aloud codec until strata-python's `readaloud` (merged, awaiting its release) is adopted.
+
 **Replay hints: what reviewers said on earlier pull requests of the same repository, as two replay arms (`normal-similar`, `normal-themes`)**
 Jonathan: a repo guide that learns from earlier pull requests, not only the repository's files; embeddings to group earlier comments and extract themes or rules.
 - `reviewdata/hints.py` (new): `similar` shows the high and medium gold findings of the 3 closest earlier pull requests of the repository (bge-m3 embedding of the diff in chunks, cosine at least 0.45); `themes` groups the repository's earlier findings by embedding (cosine 0.72, at least 3 findings from at least 2 pull requests) and has a model write each group as one rule, from the pull requests before the first of the month the reviewed one was opened. Only pull requests created before the one reviewed are used.

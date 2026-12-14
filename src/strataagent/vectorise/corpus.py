@@ -5,8 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image, ImageFilter
-
-from strataagent.vectorise.render import render_svg_to_png
+from strata_python.svg.render import render_svg_to_png
 
 
 @dataclass(frozen=True)
