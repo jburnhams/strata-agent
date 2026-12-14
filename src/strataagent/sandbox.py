@@ -20,9 +20,21 @@ is `auto`, or a name in `RUNNERS`. Code is never run unsandboxed: with no runner
 Nothing here knows what the code is for. A task supplies a **prelude** (helpers run first in the session) and decides what
 the output means; diagrams (`diagrams/script.py`) print SVG parts. The result has a `digest`, which a task records in its
 ledger so a replay can check it rebuilt the same thing. The session itself is rebuilt by replaying the ledger's
-`run_python` calls in order, like any other state-changing tool."""
+`run_python` calls in order, like any other state-changing tool.
+
+**Provenance.** Three kinds of state live differently: the REPL's variables and functions last as long as the task; generated
+source scripts and generated artifacts are persistent and content-addressed (so versioned by their hash). The source that made an
+artifact is worth more than the artifact, so every file the code returns gets a **provenance record** (an artifact of kind
+`provenance`, JSON) and a **generator source** (an artifact of kind `generator_source`: the prelude and every call that
+succeeded since the last reset, in order, as one script, because the last snippet alone may depend on earlier definitions).
+The record has the content hash, the generator, the ordered history (each call's code and output digest, and which host
+functions it used), the runtime and library versions, the execution parameters, the input artifacts the code read
+(`read_artifact`) and the parent artifact it was derived from (`save_artifact(..., parent=)`). That gives reproducibility
+(`reproduce` re-runs the generator and compares hashes), cheap modification (edit the source and run it again), provenance and
+reusable generators. Monty's own snapshots are an optimisation for undoing a failed call, never the stored form."""
 
 import contextlib
+import functools
 import hashlib
 import importlib
 import json
@@ -60,12 +72,12 @@ _PRELUDE_SOURCE = """
 import json
 
 
-def save_artifact(name, content, media_type="text/plain"):
-    \"\"\"Return a file from the sandbox as an artifact: `content` is text or bytes.\"\"\"
+def save_artifact(name, content, media_type="text/plain", parent=None):
+    \"\"\"Return a file from the sandbox as an artifact: `content` is text or bytes; `parent` is the artifact it derives from.\"\"\"
     raw = content.encode("utf-8") if isinstance(content, str) else bytes(content)
     if len(raw) > @LIMIT@:
         raise ValueError("save_artifact: a file may be at most @LIMIT@ bytes")
-    print("@MARK@" + json.dumps({"name": str(name), "media_type": str(media_type), "hex": raw.hex()}))
+    print("@MARK@" + json.dumps({"name": str(name), "media_type": str(media_type), "hex": raw.hex(), "parent": None if parent is None else str(parent)}))
 """
 BASE_PRELUDE = _PRELUDE_SOURCE.replace("@LIMIT@", str(MAX_FILE_BYTES)).replace(
     "@MARK@", _ARTIFACT.encode("unicode_escape").decode()
@@ -76,8 +88,10 @@ BASE_DOCS = """Python in a sandbox: a subset of Python 3 (functions, classes, co
 and most built-in types). No network, no files, no environment, and nothing else can be imported. Each call has a 10 second
 limit and the memory is limited. State persists between calls in this task: functions, imports and variables you define stay,
 so define a helper once and call it later. `reset=true` starts from a clean session. What the code prints comes back as
-`output`, and the value of the last expression as `value`. save_artifact(name, content, media_type='text/plain') returns a
-file (text or bytes, at most 5 MB, up to 20 files a call) as an artifact; the answer lists each with its sha256."""
+`output`, and the value of the last expression as `value`. save_artifact(name, content, media_type='text/plain', parent=None)
+returns a file (text or bytes, at most 5 MB, up to 20 files a call) as an artifact; `parent` is the artifact ref it derives from.
+The answer lists each with its sha256, its provenance record and its generator source (the code that made it, kept).
+read_artifact(ref, start=0, length=100000) (Monty only) reads a text artifact, and counts as an input of what you save later."""
 
 _RUNNER = """
 import ast, json, resource, sys
@@ -114,6 +128,9 @@ class SandboxFile:
     media_type: str
     data: bytes
     ref: artifacts.ArtifactRef | None = None
+    parent: str | None = None
+    provenance: artifacts.ArtifactRef | None = None
+    generator: artifacts.ArtifactRef | None = None
 
 
 @dataclass(frozen=True)
@@ -140,6 +157,8 @@ class SandboxResult:
                 "media_type": f.media_type,
                 "bytes": len(f.data),
                 "sha256": f.ref.sha256 if f.ref else None,
+                "provenance": f"artifact://{f.provenance.sha256}" if f.provenance else None,
+                "generator_source": f"artifact://{f.generator.sha256}" if f.generator else None,
             }
             for f in self.files
         ]
@@ -166,7 +185,8 @@ def _split_files(output: str) -> tuple[str, list[SandboxFile], list[str]]:
             dropped.append(f"{name} (over the file limits)")
             continue
         total += len(data)
-        files.append(SandboxFile(name, media, data))
+        parent = d.get("parent")
+        files.append(SandboxFile(name, media, data, parent=None if parent is None else str(parent)))
     return "\n".join(kept), files, dropped
 
 
@@ -382,6 +402,10 @@ class CodeSession:
     def __init__(self, prelude: str = "") -> None:
         self.prelude = BASE_PRELUDE + prelude
         self.calls = 0
+        # The calls that succeeded since the last reset, in order: what a rebuild or a generator needs, because the last call
+        # alone may depend on definitions from earlier ones.
+        self.history: list[dict[str, Any]] = []
+        self.inputs: list[str] = []
         self._inner: RunnerSession | None = None
         self._finalizer: weakref.finalize[..., Any] | None = None
 
@@ -399,6 +423,19 @@ class CodeSession:
             self._inner.close()
         self._inner = None
         self.calls = 0
+        self.history = []
+        self.inputs = []
+
+    def generator_source(self) -> str:
+        """One script that rebuilds this session's state: the prelude, then each successful call in order."""
+        parts = [
+            "# Generator: the prelude, then every call since the last reset, in order.",
+            "# --- prelude ---",
+            self.prelude,
+        ]
+        for n, cell in enumerate(self.history, 1):
+            parts += [f"# --- call {n} ---", str(cell["code"])]
+        return "\n".join(parts) + "\n"
 
     def close(self) -> None:
         self.reset()
@@ -410,11 +447,24 @@ class CodeSession:
             return SandboxResult(False, error=f"The code is {len(code)} characters; the most is {MAX_CODE}.")
         if reset:
             self.reset()
+        used: list[str] = []
+
+        def recorded(name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
+            def call(*args: Any, **kwargs: Any) -> Any:
+                if name not in used:
+                    used.append(name)
+                return fn(*args, **kwargs)
+
+            return call
+
+        wrapped = {n: recorded(n, f) for n, f in (functions or {}).items()}
         try:
-            result = self._open().feed(code, functions)
+            result = self._open().feed(code, wrapped)
         except RuntimeError as e:
             return SandboxResult(False, error=str(e))
         self.calls += 1
+        if result.ok:
+            self.history.append({"code": code, "digest": result.digest, "host_calls": used})
         if result.ok and _ARTIFACT in result.output:
             text, found, dropped = _split_files(result.output)
             result = SandboxResult(True, text, "", result.value, tuple(found), tuple(dropped))
@@ -428,6 +478,91 @@ def run_code(code: str, *, prelude: str = "") -> SandboxResult:
         return s.run(code)
     finally:
         s.close()
+
+
+@functools.cache
+def _system_python() -> str:
+    try:
+        out = subprocess.run([_PYTHON, "--version"], capture_output=True, text=True, timeout=10, check=False)  # noqa: S603
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    return (out.stdout or out.stderr).strip() or "unknown"
+
+
+def _version(package: str) -> str:
+    from importlib import metadata
+
+    try:
+        return metadata.version(package)
+    except metadata.PackageNotFoundError:
+        return "not installed"
+
+
+def provenance_record(
+    session: CodeSession, f: SandboxFile, *, content_hash: str, generator: str, run_id: int, args: dict[str, Any]
+) -> dict[str, Any]:
+    """Where a returned file came from: enough to explain it, re-run it, or change it and run it again."""
+    used = runner()
+    name = used.name if used else "none"
+    return {
+        "schema": 1,
+        "artifact_id": f"artifact://{content_hash}",
+        "content_hash": content_hash,
+        "name": f.name,
+        "media_type": f.media_type,
+        "run_id": run_id,
+        "generator_source": f"artifact://{generator}",
+        "history": [dict(c) for c in session.history],
+        "runtime": {
+            "runner": name,
+            "runner_version": _version("pydantic-monty") if name == "monty" else _system_python(),
+        },
+        "library_versions": {"strata-agent": _version("strata-agent"), "strata-python": _version("strata-python")},
+        "input_artifact_ids": [f"artifact://{i}" for i in session.inputs],
+        "execution_parameters": {
+            "reset": bool(args.get("reset")),
+            "timeout_s": TIMEOUT_S,
+            "max_memory_mb": 256,
+            "max_recursion_depth": 200,
+            "prelude_sha256": hashlib.sha256(session.prelude.encode()).hexdigest(),
+        },
+        "parent_artifact_id": f.parent,
+        # Host functions read or change state outside the sandbox, so a generator that used one re-runs only against that state.
+        "reproducible_from_source": not any(c["host_calls"] for c in session.history),
+    }
+
+
+@dataclass(frozen=True)
+class Reproduction:
+    ok: bool | None  # None: the generator used host functions, so a re-run cannot be compared
+    detail: str
+
+
+def reproduce(s: Any, provenance_sha: str, *, root: Path | None = None) -> Reproduction:
+    """Re-run a file's generator in a fresh sandbox and compare what it returns with the recorded content hash."""
+    _ref, raw = artifacts.read_bytes(s, provenance_sha, root=root)
+    record = json.loads(raw)
+    if not record.get("reproducible_from_source"):
+        return Reproduction(
+            None, "The generator called host functions, which read or change state outside the sandbox."
+        )
+    _gref, source = artifacts.read_bytes(s, str(record["generator_source"]).removeprefix("artifact://"), root=root)
+    fresh = CodeSession()
+    try:
+        result = fresh.run(source.decode())
+    finally:
+        fresh.close()
+    if not result.ok:
+        return Reproduction(False, f"The generator failed: {result.error}")
+    made = {f.name: hashlib.sha256(f.data).hexdigest() for f in result.files}
+    got = made.get(str(record["name"]))
+    if got is None:
+        return Reproduction(False, f"The generator no longer returns {record['name']!r}.")
+    if got != record["content_hash"]:
+        return Reproduction(
+            False, f"{record['name']!r} came out different: {got[:12]} instead of {str(record['content_hash'])[:12]}."
+        )
+    return Reproduction(True, "Re-running the generator gives the same bytes.")
 
 
 def code_tools(
@@ -466,39 +601,71 @@ def code_tools(
             body["dropped"] = list(result.dropped)
         return ToolResult(text=json.dumps(body))
 
-    def _store(ctx: ToolContext, result: SandboxResult) -> SandboxResult:
-        """Put the returned files in the artifact store, produced by this run."""
-        stored = tuple(
-            SandboxFile(
-                f.name,
-                f.media_type,
-                f.data,
-                artifacts.store_bytes(
-                    ctx.session,
-                    f.data,
-                    kind=kind,
-                    media_type=f.media_type,
-                    produced_by_run_id=ctx.run_id,
-                    meta={"name": f.name},
-                    root=ctx.artifact_root,
-                ),
-            )
-            for f in result.files
+    def _store(ctx: ToolContext, result: SandboxResult, args: dict[str, Any]) -> SandboxResult:
+        """Put the returned files in the artifact store, produced by this run, each with its provenance and generator."""
+        source = session.generator_source()
+        generator = artifacts.store_text(
+            ctx.session,
+            source,
+            kind="generator_source",
+            media_type="text/x-python; charset=utf-8",
+            produced_by_run_id=ctx.run_id,
+            meta={"calls": len(session.history)},
+            root=ctx.artifact_root,
         )
-        return SandboxResult(result.ok, result.output, result.error, result.value, stored, result.dropped)
+        stored: list[SandboxFile] = []
+        for f in result.files:
+            sha = hashlib.sha256(f.data).hexdigest()
+            record = provenance_record(
+                session, f, content_hash=sha, generator=generator.sha256, run_id=ctx.run_id, args=args
+            )
+            prov = artifacts.store_text(
+                ctx.session,
+                json.dumps(record, indent=1, sort_keys=True),
+                kind="provenance",
+                media_type="application/json",
+                produced_by_run_id=ctx.run_id,
+                meta={"for": sha, "name": f.name},
+                root=ctx.artifact_root,
+            )
+            ref = artifacts.store_bytes(
+                ctx.session,
+                f.data,
+                kind=kind,
+                media_type=f.media_type,
+                produced_by_run_id=ctx.run_id,
+                meta={"name": f.name, "provenance": prov.sha256, "generator_source": generator.sha256},
+                root=ctx.artifact_root,
+            )
+            stored.append(SandboxFile(f.name, f.media_type, f.data, ref, f.parent, prov, generator))
+        return SandboxResult(result.ok, result.output, result.error, result.value, tuple(stored), result.dropped)
+
+    def read_artifact(ctx: ToolContext) -> Callable[..., str]:
+        """The host function `read_artifact(ref, start=0, length=100000)`: a text artifact's characters, noted as an input."""
+
+        def read(ref: str, start: int = 0, length: int = 100_000) -> str:
+            parsed = artifacts.parse_artifact_ref(ref)
+            meta, data = artifacts.read_bytes(ctx.session, parsed.sha256, root=ctx.artifact_root)
+            if meta.media_type.startswith(("image/", "audio/", "video/")) and meta.media_type != "image/svg+xml":
+                raise ValueError(f"artifact://{meta.sha256} is {meta.media_type}, not text.")
+            if meta.sha256 not in session.inputs:
+                session.inputs.append(meta.sha256)
+            body = data.decode("utf-8", "replace")
+            return body[max(0, start) : max(0, start) + max(1, min(length, 200_000))]
+
+        return read
 
     def _run(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         code = args.get("code")
         if not isinstance(code, str) or not code.strip():
             return ToolResult(text="Error: pass 'code': the Python to run.", is_error=True)
         undo = begin() if begin is not None else None
-        result = session.run(
-            code, reset=bool(args.get("reset")), functions=functions(ctx, args) if functions is not None else None
-        )
+        host = {"read_artifact": read_artifact(ctx), **(functions(ctx, args) if functions is not None else {})}
+        result = session.run(code, reset=bool(args.get("reset")), functions=host)
         if not result.ok and undo is not None:
             undo()
         if result.ok and result.files:
-            result = _store(ctx, result)
+            result = _store(ctx, result, args)
         answered = handle(ctx, args, result) if handle is not None else _answer(result)
         if not answered.is_error:
             have = {a.sha256 for a in answered.artifacts}
@@ -547,12 +714,15 @@ __all__ = [
     "BASE_DOCS",
     "RUNNERS",
     "CodeSession",
+    "Reproduction",
     "Runner",
     "RunnerSession",
     "SandboxFile",
     "SandboxResult",
     "available",
     "code_tools",
+    "provenance_record",
+    "reproduce",
     "run_code",
     "runner",
 ]

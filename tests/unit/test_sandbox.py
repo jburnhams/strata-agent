@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
-from strataagent import engine, sandbox
+from strataagent import artifacts, engine, sandbox
 from strataagent.tools import ToolContext
 
 RUNNERS = ["monty", "subprocess"]
@@ -175,3 +175,87 @@ def test_returned_files_are_stored_as_artifacts_and_attached_to_the_result(db_se
     assert ref.media_type == "text/plain"
     again = tools["run_python"].handler(ctx, {"code": "1"})
     assert json.loads(again.text).get("artifacts") is None
+
+
+# --- provenance ---
+
+
+def _ctx(db_session: Session, tmp_path: Path) -> ToolContext:
+    spec = engine.RunSpec(
+        template_name="t",
+        system_prompt="s",
+        model="m",
+        initial_user_message="u",
+        budgets=engine.RunBudgets(max_turns=2),
+    )
+    return ToolContext(session=db_session, run_id=engine.create_run(db_session, spec).id, artifact_root=tmp_path)
+
+
+def test_a_returned_file_keeps_its_generator_history_inputs_and_parent_and_can_be_reproduced(
+    db_session: Session, tmp_path: Path
+):
+    if not sandbox.RUNNERS["monty"].available():
+        pytest.skip("read_artifact needs the Monty sandbox")
+    ctx = _ctx(db_session, tmp_path)
+    session = sandbox.CodeSession("PRE = 3\n")
+    tools = {t.name: t for t in sandbox.code_tools(session)}
+    run = tools["run_python"].handler
+    base = artifacts.store_text(db_session, "seed text", kind="t", root=tmp_path, produced_by_run_id=ctx.run_id)
+    assert not run(ctx, {"code": "def grid(n):\n    return '\\n'.join('row %d' % i for i in range(n * PRE))"}).is_error
+    first = json.loads(
+        run(
+            ctx,
+            {
+                "code": f"seed = read_artifact('artifact://{base.sha256}')\nsave_artifact('grid.txt', seed[:4] + grid(2))"
+            },
+        ).text
+    )
+    # reads an input, so it cannot be reproduced from source alone? No: read_artifact is a host function, so it is marked.
+    prov_ref = first["artifacts"][0]["provenance"]
+    assert prov_ref.startswith("artifact://")
+    _, raw = artifacts.read_bytes(db_session, prov_ref.removeprefix("artifact://"), root=tmp_path)
+    rec = json.loads(raw)
+    assert rec["content_hash"] == first["artifacts"][0]["sha256"]
+    assert rec["input_artifact_ids"] == [f"artifact://{base.sha256}"]
+    assert [c["host_calls"] for c in rec["history"]] == [[], ["read_artifact"]]
+    assert rec["runtime"]["runner"] == "monty"
+    assert rec["library_versions"]["strata-python"]
+    assert rec["execution_parameters"]["reset"] is False
+    assert rec["parent_artifact_id"] is None
+    assert rec["reproducible_from_source"] is False
+    assert sandbox.reproduce(db_session, prov_ref.removeprefix("artifact://"), root=tmp_path).ok is None
+    _, src = artifacts.read_bytes(db_session, rec["generator_source"].removeprefix("artifact://"), root=tmp_path)
+    assert b"def grid(n)" in src
+    assert b"PRE = 3" in src
+    assert src.index(b"def grid(n)") < src.index(b"seed = read_artifact")  # in order: earlier definitions first
+
+
+def test_a_pure_generator_is_reproduced_from_its_history_and_a_parent_is_recorded(db_session: Session, tmp_path: Path):
+    if not sandbox.available():
+        pytest.skip("no runner here")
+    ctx = _ctx(db_session, tmp_path)
+    session = sandbox.CodeSession()
+    run = {t.name: t for t in sandbox.code_tools(session)}["run_python"].handler
+    parent = json.loads(run(ctx, {"code": "save_artifact('v1.txt', 'one')"}).text)["artifacts"][0]["sha256"]
+    run(ctx, {"code": "def mk(n):\n    return 'x' * n"})
+    out = json.loads(run(ctx, {"code": f"save_artifact('v2.txt', mk(5), parent='artifact://{parent}')"}).text)
+    prov = out["artifacts"][0]["provenance"].removeprefix("artifact://")
+    _, raw = artifacts.read_bytes(db_session, prov, root=tmp_path)
+    rec = json.loads(raw)
+    assert rec["parent_artifact_id"] == f"artifact://{parent}"
+    assert rec["reproducible_from_source"] is True
+    assert len(rec["history"]) == 3
+    got = sandbox.reproduce(db_session, prov, root=tmp_path)
+    assert got.ok is True, got.detail
+    # A reset starts the history again: the new file's generator holds only what came after it.
+    after = json.loads(run(ctx, {"code": "save_artifact('v3.txt', 'fresh')", "reset": True}).text)
+    _, raw3 = artifacts.read_bytes(
+        db_session, after["artifacts"][0]["provenance"].removeprefix("artifact://"), root=tmp_path
+    )
+    assert len(json.loads(raw3)["history"]) == 1
+    assert json.loads(raw3)["execution_parameters"]["reset"] is True
+    tampered = dict(rec, content_hash="0" * 64)
+    forged = artifacts.store_text(db_session, json.dumps(tampered), kind="provenance", root=tmp_path)
+    bad = sandbox.reproduce(db_session, forged.sha256, root=tmp_path)
+    assert bad.ok is False
+    assert "different" in bad.detail
