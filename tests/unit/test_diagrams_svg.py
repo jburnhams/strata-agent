@@ -78,7 +78,6 @@ def test_a_good_document_passes_every_check_on_the_render():
         (f'<svg {NS}><rect id="plain" width="1" height="1"/></svg>', "plain has no fill, so it paints black"),
         (f'<svg {NS}><g fill="#b04030"><rect width="1" height="1"/></g></svg>', None),
         (f'<svg {NS}><text x="1" y="9">moo</text></svg>', "'moo'"),
-        (f'<svg {NS}><text x="1" y="9" font-family="Arial">hen</text></svg>', "labels are set in 'Silkscreen'"),
     ],
 )
 def test_a_document_that_breaks_the_brief_is_refused_with_the_reason(svg: str, match: str | None):
@@ -144,6 +143,20 @@ def test_patches_are_exact_and_each_old_text_must_be_unique():
         svgsource.patch(doc, [("<z/>", "<x/>")])
     with pytest.raises(ValueError, match="empty"):
         svgsource.patch(doc, [("", "<x/>")])
+
+
+def test_a_patch_finds_text_the_document_wrote_out_differently():
+    doc = '<g id="a">\n  <circle cx="1" cy="2" r="3" fill="#fff" />\n  <circle cx="5" cy="2" r="3" />\n</g>'
+    # The author wrote single quotes, tight spacing and no gap before the slash.
+    out = svgsource.patch(doc, [("<circle cx='1'  cy='2' r='3' fill='#fff'/>", '<circle cx="1" r="9"/>')])
+    assert '<circle cx="1" r="9"/>' in out
+    assert out.count("<circle") == 2
+    # Two loose matches are still ambiguous.
+    with pytest.raises(ValueError, match="not in the SVG"):
+        svgsource.patch(doc, [("<circle cy='2' r='3'/>", "<x/>")])
+    both = '<g><circle r="3" /><circle r="3" /></g>'
+    with pytest.raises(ValueError, match="not in the SVG"):
+        svgsource.patch(both, [("<circle r='3'/>", "<x/>")])
 
 
 def test_an_element_is_measured_alone_whatever_is_drawn_over_or_around_it():
@@ -859,3 +872,29 @@ def test_tools_say_so_when_the_source_cannot_be_read_or_there_is_no_model(db_ses
         out = group.execute(ctx, name, args)
         assert out.is_error
         assert "no model client" in out.text
+
+
+def test_a_font_the_author_names_is_set_to_the_briefs_font_instead_of_refused():
+    doc = (
+        f'<svg {NS} font-family="Arial"><text id="hen_label" x="40" y="140" font-size="14" fill="#202020" '
+        'font-family="sans-serif">hen</text><text id="barn_label" x="190" y="140" font-size="14" fill="#202020" '
+        'style="font-family:Georgia;font-weight:bold">barn</text></svg>'
+    )
+    text, problems = svgsource.change(svgsource.empty_source(BRIEF), doc, BRIEF)
+    assert not [p for p in problems if "font" in p.lower()], problems
+    assert text.count('font-family="Silkscreen"') >= 2
+    assert "Georgia" not in text
+    assert "font-weight:bold" in text
+
+
+def test_every_change_answer_carries_the_brief_checks_so_check_is_not_needed_to_see_them(
+    db_session: Session, tmp_path: Path
+):
+    moved = GOOD.replace('x="40" y="80"', 'x="240" y="80"')
+    client = AuthorAndJudge([], [[_write(1, moved)], [_write(2)]])
+    res = _run(db_session, tmp_path, client, max_turns=3)
+    first, second = (json.loads(str(r["text"])) for r in results(db_session, res.run.id)[:2])
+    assert first["brief_checks"]["ok"] is False
+    assert any("hen is left of barn" in p for p in first["brief_checks"]["positions_not_holding"])
+    assert "brief_checks" in second
+    assert "positions_not_holding" not in second["brief_checks"]

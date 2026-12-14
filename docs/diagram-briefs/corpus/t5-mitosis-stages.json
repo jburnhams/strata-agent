@@ -1,0 +1,149 @@
+{
+ "title": "The stages of mitosis",
+ "width": 1200,
+ "height": 640,
+ "background": "#fbf9f2",
+ "font_family": "Instrument Sans",
+ "palette": {
+  "cell": "#f4ead2",
+  "membrane": "#7a6a48",
+  "nucleus": "#d6e4f0",
+  "chrom": "#b0305a",
+  "chrom2": "#2a5a9a",
+  "spindle": "#8a8a8a",
+  "ink": "#222222",
+  "arrow": "#555555"
+ },
+ "elements": [
+  {
+   "id": "prophase",
+   "what": "stage 1 cell: chromosomes condensed into X shapes inside a still-visible nucleus"
+  },
+  {
+   "id": "prometaphase",
+   "what": "stage 2 cell: nuclear envelope gone, spindle fibres attached to the chromosomes"
+  },
+  {
+   "id": "metaphase",
+   "what": "stage 3 cell: X chromosomes lined up on the middle line, spindle fibres from both poles"
+  },
+  {
+   "id": "anaphase",
+   "what": "stage 4 cell: sister chromatids pulled apart toward opposite poles, V shapes"
+  },
+  {
+   "id": "telophase",
+   "what": "stage 5 cell: two clusters of chromosomes at the ends, cell pinching in the middle"
+  },
+  {
+   "id": "arrows",
+   "what": "four small arrows between the five cells showing the order"
+  }
+ ],
+ "labels": [
+  "Prophase",
+  "Prometaphase",
+  "Metaphase",
+  "Anaphase",
+  "Telophase",
+  "Mitosis: one cell becomes two"
+ ],
+ "relations": [
+  {
+   "a": "prophase",
+   "relation": "left_of",
+   "b": "prometaphase",
+   "tolerance": 6
+  },
+  {
+   "a": "prometaphase",
+   "relation": "left_of",
+   "b": "metaphase",
+   "tolerance": 6
+  },
+  {
+   "a": "metaphase",
+   "relation": "left_of",
+   "b": "anaphase",
+   "tolerance": 6
+  },
+  {
+   "a": "anaphase",
+   "relation": "left_of",
+   "b": "telophase",
+   "tolerance": 6
+  },
+  {
+   "a": "prophase",
+   "relation": "same_row",
+   "b": "telophase",
+   "tolerance": 12
+  }
+ ],
+ "requirements": [
+  "The five cells are in order left to right on one row, each with its name beneath it",
+  "Each stage shows the right chromosome arrangement (condensed, attached, lined up, pulled apart, two clusters)",
+  "The two chromosome sets are coloured differently so the separation can be followed, and spindle fibres are thin grey lines"
+ ],
+ "spec": {
+  "intent": "A school biology chart: a student should be able to name each stage from the picture alone.",
+  "facts": [
+   "Metaphase chromosomes line up on the equator",
+   "In anaphase sister chromatids move to opposite poles",
+   "Telophase ends with two nuclei forming and the cell dividing"
+  ],
+  "checks": [
+   {
+    "id": "order",
+    "look_for": "stages left to right in the right order with matching names beneath",
+    "fail_if": "wrong order or names under the wrong cell",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "metaphase",
+    "look_for": "chromosomes in a line across the middle of the third cell with fibres from both poles",
+    "fail_if": "scattered chromosomes",
+    "weight": 3,
+    "element": "metaphase"
+   },
+   {
+    "id": "anaphase",
+    "look_for": "V shaped chromatids moving to opposite ends in the fourth cell",
+    "fail_if": "still lined up or one pole only",
+    "weight": 3,
+    "element": "anaphase"
+   },
+   {
+    "id": "telophase",
+    "look_for": "two separate clusters and a visible pinch in the last cell",
+    "fail_if": "one cluster, no pinch",
+    "weight": 2,
+    "element": "telophase"
+   },
+   {
+    "id": "early",
+    "look_for": "condensed X chromosomes in a nucleus in the first cell and attached fibres in the second",
+    "fail_if": "no difference between the first two cells",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "legible",
+    "look_for": "labels beneath each cell are readable and the arrows point rightwards",
+    "fail_if": "overlapping text or arrows backwards",
+    "weight": 2,
+    "element": ""
+   }
+  ],
+  "composition": "One horizontal strip of five equal cells with even spacing; title above; labels beneath.",
+  "style": "Clean textbook figure: flat colours, thin membrane outline, no shading.",
+  "common_failures": [
+   "all five cells look identical",
+   "chromosomes drawn as dots",
+   "spindle missing"
+  ],
+  "good": "Each cell is instantly distinguishable and the story of separation reads left to right.",
+  "poor": "Five circles with different words."
+ }
+}

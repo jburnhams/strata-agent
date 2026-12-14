@@ -1,0 +1,210 @@
+{
+ "title": "An ocean food web",
+ "width": 1200,
+ "height": 800,
+ "background": "#e8f3f8",
+ "font_family": "Instrument Sans",
+ "palette": {
+  "water": "#e8f3f8",
+  "producer": "#7ac070",
+  "primary": "#f0c060",
+  "secondary": "#e89060",
+  "top": "#c05050",
+  "decomp": "#b0a0c8",
+  "arrow": "#444444",
+  "ink": "#222222",
+  "band": "#d6e8f0",
+  "sun": "#f6d84a"
+ },
+ "elements": [
+  {
+   "id": "sun",
+   "what": "a sun at the top left giving energy"
+  },
+  {
+   "id": "phyto",
+   "what": "phytoplankton, a cluster of tiny green cells, bottom left (producer)"
+  },
+  {
+   "id": "kelp",
+   "what": "kelp seaweed bottom right (producer)"
+  },
+  {
+   "id": "zoo",
+   "what": "zooplankton, a tiny crustacean (primary consumer)"
+  },
+  {
+   "id": "urchin",
+   "what": "a sea urchin (primary consumer)"
+  },
+  {
+   "id": "krill",
+   "what": "krill (primary consumer)"
+  },
+  {
+   "id": "herring",
+   "what": "a herring fish (secondary consumer)"
+  },
+  {
+   "id": "otter",
+   "what": "a sea otter (secondary consumer)"
+  },
+  {
+   "id": "squid",
+   "what": "a squid (secondary consumer)"
+  },
+  {
+   "id": "seal",
+   "what": "a seal (tertiary consumer)"
+  },
+  {
+   "id": "orca",
+   "what": "an orca at the top right (top predator)"
+  },
+  {
+   "id": "bacteria",
+   "what": "bacteria at the bottom centre (decomposers)"
+  }
+ ],
+ "labels": [
+  "Sun",
+  "Phytoplankton",
+  "Kelp",
+  "Zooplankton",
+  "Sea urchin",
+  "Krill",
+  "Herring",
+  "Sea otter",
+  "Squid",
+  "Seal",
+  "Orca",
+  "Bacteria",
+  "Producers",
+  "Primary consumers",
+  "Secondary consumers",
+  "Top predators"
+ ],
+ "relations": [
+  {
+   "a": "phyto",
+   "relation": "below",
+   "b": "zoo",
+   "tolerance": 6
+  },
+  {
+   "a": "zoo",
+   "relation": "below",
+   "b": "herring",
+   "tolerance": 6
+  },
+  {
+   "a": "herring",
+   "relation": "below",
+   "b": "seal",
+   "tolerance": 6
+  },
+  {
+   "a": "seal",
+   "relation": "below",
+   "b": "orca",
+   "tolerance": 6
+  },
+  {
+   "a": "kelp",
+   "relation": "below",
+   "b": "urchin",
+   "tolerance": 6
+  },
+  {
+   "a": "urchin",
+   "relation": "below",
+   "b": "otter",
+   "tolerance": 6
+  },
+  {
+   "a": "phyto",
+   "relation": "left_of",
+   "b": "kelp",
+   "tolerance": 6
+  },
+  {
+   "a": "sun",
+   "relation": "above",
+   "b": "phyto",
+   "tolerance": 6
+  }
+ ],
+ "requirements": [
+  "Organisms sit in horizontal bands by trophic level, producers at the bottom up to the top predator, each band named",
+  "Arrows go from the organism eaten to the one that eats it (the direction energy flows), and the feeding links are correct",
+  "Arrows are thin and few cross; every organism is drawn as a recognisable simple icon with its name"
+ ],
+ "spec": {
+  "intent": "A food web diagram for ages 10 to 13; the student should be able to follow energy from the sun to the orca.",
+  "facts": [
+   "Phytoplankton and kelp are producers",
+   "Zooplankton and krill eat phytoplankton",
+   "Urchins eat kelp",
+   "Herring eat zooplankton and krill",
+   "Otters eat urchins",
+   "Squid eat krill",
+   "Seals eat herring and squid",
+   "Orcas eat seals",
+   "Arrows point from food to eater",
+   "Bacteria break down everything that dies"
+  ],
+  "checks": [
+   {
+    "id": "levels",
+    "look_for": "four labelled bands from producers at the bottom to top predators at the top",
+    "fail_if": "organisms in the wrong level",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "direction",
+    "look_for": "every arrow points from the eaten to the eater",
+    "fail_if": "arrows pointing from eater to eaten",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "links",
+    "look_for": "the listed feeding links are drawn and no false links",
+    "fail_if": "missing or invented links",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "icons",
+    "look_for": "each organism is a recognisable icon: fish, squid, seal, orca, otter, urchin, kelp, plankton",
+    "fail_if": "plain blobs",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "crossings",
+    "look_for": "few or no crossing arrows and arrows do not run through icons or words",
+    "fail_if": "a tangle",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "sun",
+    "look_for": "an arrow from the sun to the producers",
+    "fail_if": "no energy source",
+    "weight": 1,
+    "element": "sun"
+   }
+  ],
+  "composition": "Producers at the bottom, orca at the top; sun at the top left; bands full width; bacteria with dashed arrows from everything.",
+  "style": "Friendly clean infographic; flat colours; thin grey arrows with small heads.",
+  "common_failures": [
+   "arrows reversed",
+   "orca eating krill directly",
+   "all organisms in one row"
+  ],
+  "good": "You can run a finger from the sun to the orca along arrows and name each step.",
+  "poor": "Twelve labelled icons joined by random lines."
+ }
+}

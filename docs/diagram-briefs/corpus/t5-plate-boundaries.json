@@ -1,0 +1,164 @@
+{
+ "title": "Three kinds of plate boundary",
+ "width": 1200,
+ "height": 800,
+ "background": "#f4f1ea",
+ "font_family": "Instrument Sans",
+ "palette": {
+  "crust": "#a88a5a",
+  "crust2": "#8a6a48",
+  "ocean": "#6aa8d0",
+  "mantle": "#e08a40",
+  "mantle2": "#c8602a",
+  "magma": "#d03020",
+  "arrow": "#222222",
+  "vol": "#6a4a3a",
+  "ink": "#222222",
+  "sky": "#f4f1ea"
+ },
+ "elements": [
+  {
+   "id": "convergent",
+   "what": "left panel: an oceanic plate sliding under a continental plate with a volcano on the continent"
+  },
+  {
+   "id": "divergent",
+   "what": "middle panel: two plates moving apart with magma rising between them under the ocean"
+  },
+  {
+   "id": "transform",
+   "what": "right panel: two plates sliding past each other, shown as two blocks with opposite arrows and a fault line"
+  },
+  {
+   "id": "mantle",
+   "what": "a mantle layer below all three panels with convection arrows"
+  },
+  {
+   "id": "arrows",
+   "what": "arrows showing the direction of plate movement in each panel"
+  },
+  {
+   "id": "volcano",
+   "what": "a cone volcano on the convergent panel"
+  },
+  {
+   "id": "ridge",
+   "what": "a mid-ocean ridge bump on the divergent panel"
+  },
+  {
+   "id": "trench",
+   "what": "a deep V trench in the ocean floor on the convergent panel"
+  }
+ ],
+ "labels": [
+  "Convergent",
+  "Divergent",
+  "Transform",
+  "Oceanic plate",
+  "Continental plate",
+  "Mid-ocean ridge",
+  "Trench",
+  "Volcano",
+  "Mantle",
+  "Fault"
+ ],
+ "relations": [
+  {
+   "a": "convergent",
+   "relation": "left_of",
+   "b": "divergent",
+   "tolerance": 6
+  },
+  {
+   "a": "divergent",
+   "relation": "left_of",
+   "b": "transform",
+   "tolerance": 6
+  },
+  {
+   "a": "volcano",
+   "relation": "inside",
+   "b": "convergent",
+   "tolerance": 40
+  },
+  {
+   "a": "ridge",
+   "relation": "inside",
+   "b": "divergent",
+   "tolerance": 40
+  },
+  {
+   "a": "mantle",
+   "relation": "below",
+   "b": "divergent",
+   "tolerance": 40
+  }
+ ],
+ "requirements": [
+  "Each of the three panels shows the plates moving the right way with arrows (towards, apart, past)",
+  "The convergent panel shows the oceanic plate going under the continental plate with a trench and a volcano on the upper plate",
+  "The divergent panel shows magma rising in the gap with new crust on both sides, and the transform panel shows a fault with opposite arrows"
+ ],
+ "spec": {
+  "intent": "A geography diagram for ages 11 to 14 comparing the three boundary types side by side.",
+  "facts": [
+   "At a convergent boundary the denser oceanic plate subducts",
+   "Volcanoes form on the overriding plate",
+   "At divergent boundaries magma rises and makes new crust",
+   "Transform boundaries slide past without creating or destroying crust"
+  ],
+  "checks": [
+   {
+    "id": "subduction",
+    "look_for": "oceanic plate dips beneath the continental one with a trench at the join",
+    "fail_if": "plates just touching or oceanic on top",
+    "weight": 3,
+    "element": "convergent"
+   },
+   {
+    "id": "volcano",
+    "look_for": "a volcano on the continental side, not the oceanic one",
+    "fail_if": "volcano on the wrong plate",
+    "weight": 2,
+    "element": "volcano"
+   },
+   {
+    "id": "rift",
+    "look_for": "gap between two plates with rising magma and a ridge",
+    "fail_if": "plates touching with no magma",
+    "weight": 3,
+    "element": "divergent"
+   },
+   {
+    "id": "transform",
+    "look_for": "two blocks with opposite arrows and a labelled fault line",
+    "fail_if": "arrows pointing together or apart",
+    "weight": 3,
+    "element": "transform"
+   },
+   {
+    "id": "arrows",
+    "look_for": "every arrow matches the movement it labels",
+    "fail_if": "contradicting arrows",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "labels",
+    "look_for": "labels sit on the parts they name with no overlap",
+    "fail_if": "overlap or wrong part",
+    "weight": 1,
+    "element": ""
+   }
+  ],
+  "composition": "Three equal panels side by side over one mantle strip; labels above and beside.",
+  "style": "Clean cut-away geology figure; flat colours; thin dark outlines; magma in strong red-orange.",
+  "common_failures": [
+   "oceanic plate on top at the subduction zone",
+   "arrows contradicting the label",
+   "volcano in the ocean on the wrong side"
+  ],
+  "good": "Each panel is understandable on its own and the movement is unmistakable.",
+  "poor": "Three similar brown blocks."
+ }
+}

@@ -1,0 +1,163 @@
+{
+ "title": "How the human eye focuses light",
+ "width": 1100,
+ "height": 720,
+ "background": "#f7f7fb",
+ "font_family": "Instrument Sans",
+ "palette": {
+  "sclera": "#f3efe6",
+  "cornea": "#cfe6f3",
+  "iris": "#4a7ab0",
+  "pupil": "#1a1a1a",
+  "lens": "#f0e2a0",
+  "retina": "#d05050",
+  "vitreous": "#e8f1f6",
+  "nerve": "#e6c06a",
+  "ray": "#e08a20",
+  "ink": "#222222"
+ },
+ "elements": [
+  {
+   "id": "eyeball",
+   "what": "a large circle-like eyeball in cross section, front on the left"
+  },
+  {
+   "id": "cornea",
+   "what": "the clear bulging front window of the eye"
+  },
+  {
+   "id": "iris",
+   "what": "the coloured ring behind the cornea with a central opening"
+  },
+  {
+   "id": "pupil",
+   "what": "the dark opening in the iris"
+  },
+  {
+   "id": "lens",
+   "what": "a biconvex lens just behind the pupil"
+  },
+  {
+   "id": "retina",
+   "what": "a coloured layer lining the back inside of the eyeball"
+  },
+  {
+   "id": "optic_nerve",
+   "what": "a thick stalk leaving the back of the eye on the right"
+  },
+  {
+   "id": "rays",
+   "what": "three orange light rays from a distant arrow entering the cornea, bending at the lens and meeting at one point on the retina"
+  },
+  {
+   "id": "object",
+   "what": "a small upright arrow outside the eye on the left, the thing being seen"
+  },
+  {
+   "id": "image",
+   "what": "a tiny upside down arrow on the retina where the rays meet"
+  }
+ ],
+ "labels": [
+  "Cornea",
+  "Iris",
+  "Pupil",
+  "Lens",
+  "Retina",
+  "Optic nerve",
+  "Light from the object",
+  "The image on the retina is upside down"
+ ],
+ "relations": [
+  {
+   "a": "object",
+   "relation": "left_of",
+   "b": "cornea",
+   "tolerance": 6
+  },
+  {
+   "a": "cornea",
+   "relation": "left_of",
+   "b": "lens",
+   "tolerance": 6
+  },
+  {
+   "a": "lens",
+   "relation": "left_of",
+   "b": "retina",
+   "tolerance": 6
+  },
+  {
+   "a": "retina",
+   "relation": "left_of",
+   "b": "optic_nerve",
+   "tolerance": 6
+  },
+  {
+   "a": "iris",
+   "relation": "inside",
+   "b": "eyeball",
+   "tolerance": 30
+  }
+ ],
+ "requirements": [
+  "The light rays enter at the cornea, bend at the lens and cross to meet at a single point on the retina",
+  "The image on the retina is drawn upside down compared with the object",
+  "Every labelled part has a thin leader line to the right part and no leader line crosses another"
+ ],
+ "spec": {
+  "intent": "A science diagram for ages 12 to 14 explaining how the eye forms an image.",
+  "facts": [
+   "The lens focuses the rays on the retina",
+   "The image on the retina is inverted",
+   "The optic nerve carries the signal to the brain",
+   "The pupil is the opening in the iris"
+  ],
+  "checks": [
+   {
+    "id": "focus",
+    "look_for": "three rays converge to one point on the retina",
+    "fail_if": "rays do not meet or meet in front of or behind the retina",
+    "weight": 3,
+    "element": "rays"
+   },
+   {
+    "id": "inverted",
+    "look_for": "the retinal image arrow points down while the object arrow points up",
+    "fail_if": "same direction",
+    "weight": 3,
+    "element": "image"
+   },
+   {
+    "id": "anatomy",
+    "look_for": "cornea, iris, pupil, lens, retina and optic nerve in believable positions front to back",
+    "fail_if": "parts in the wrong order",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "labels",
+    "look_for": "each label touches the right part with a leader line, none crossing",
+    "fail_if": "labels on the wrong part or crossing lines",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "shape",
+    "look_for": "the eyeball reads as an eye: round, front bulge, back stalk",
+    "fail_if": "a plain circle",
+    "weight": 1,
+    "element": "eyeball"
+   }
+  ],
+  "composition": "Eye in the centre, object to the left, labels around the eye in two neat columns.",
+  "style": "Clean textbook cross-section; flat colours; thin dark outlines.",
+  "common_failures": [
+   "rays pass straight through the lens",
+   "optic nerve at the front",
+   "image the right way up"
+  ],
+  "good": "A viewer can trace one ray from the arrow to the retina and see the flip.",
+  "poor": "A circle with words around it."
+ }
+}

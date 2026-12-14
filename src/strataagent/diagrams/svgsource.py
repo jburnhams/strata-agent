@@ -91,6 +91,20 @@ def _normalise(root: ET.Element, brief: DiagramBrief) -> None:
     root.set("viewBox", f"0 0 {brief.width} {brief.height}")
     if "font-family" not in root.attrib:
         root.set("font-family", brief.font_family)
+    for (
+        el
+    ) in root.iter():  # the brief's font is the only one there is: a family the author wrote (sans-serif) is set to it
+        if "font-family" in el.attrib:
+            el.set("font-family", brief.font_family)
+        style = el.attrib.get("style")
+        if style and "font-family" in style.lower():
+            el.set(
+                "style",
+                ";".join(
+                    f"font-family:{brief.font_family}" if d.split(":", 1)[0].strip().lower() == "font-family" else d
+                    for d in style.split(";")
+                ),
+            )
     for old in [el for el in root if el.attrib.get("data-bg")]:
         root.remove(old)
     bg = ET.Element(
@@ -218,13 +232,6 @@ def refusals(root: ET.Element, source: str, brief: DiagramBrief) -> list[str]:
     for i in ids:
         if not ID.match(i):
             out.append(f"id {i!r} must start with a letter and use only letters, digits, '_' and '-' (max 32).")
-    for el in root.iter():
-        family = _prop(el, "font-family")
-        if family is not None and family.strip().strip("'\"") != brief.font_family:
-            out.append(
-                f"font-family is {family!r}: labels are set in {brief.font_family!r} only (leave it off, the picture has it)."
-            )
-            break
     out += _colour_problems(root, brief)
     out += checks.word_problems(texts(root), brief)
     return out
@@ -289,13 +296,39 @@ def remove_parts(source: str, ids: Sequence[str]) -> str:
     return dump(root)
 
 
+def _loose(old: str) -> re.Pattern[str]:
+    """A pattern for `old` that ignores how the document was written out: runs of spacing and newlines match any spacing,
+    `/>` matches `/>` with or without a space before it, and either kind of quote matches either."""
+    parts: list[str] = []
+    for piece in re.split(r"(\s+|/>|[\"'])", old):
+        if not piece:
+            continue
+        if piece.isspace():
+            parts.append(r"\s+")
+        elif piece == "/>":
+            parts.append(r"\s*/>")
+        elif piece in "\"'":
+            parts.append("[\"']")
+        else:
+            parts.append(re.escape(piece))
+    return re.compile("".join(parts))
+
+
 def patch(source: str, edits: Sequence[tuple[str, str]]) -> str:
-    """Exact replacements, in order: each `old` must occur exactly once in the text as it then stands."""
+    """Replacements, in order: each `old` must occur exactly once in the text as it then stands. The text the author
+    wrote is rewritten when it is read (spacing, quotes, `/>`), so an `old` that is not there as written is tried again
+    ignoring those differences, and used if that finds it exactly once."""
     out = source
     for n, (old, new) in enumerate(edits, start=1):
         if not old:
             raise ValueError(f"Edit {n}: 'old' is empty.")
         count = out.count(old)
+        if count == 0:
+            loose = list(_loose(old).finditer(out))
+            if len(loose) == 1:
+                hit = loose[0]
+                out = out[: hit.start()] + new + out[hit.end() :]
+                continue
         if count != 1:
             raise ValueError(
                 f"Edit {n}: 'old' occurs {count} times in the SVG (it must occur exactly once): add surrounding text to make it unique."

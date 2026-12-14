@@ -1,6 +1,7 @@
 """Shared helpers of the diagram tests: a scripted model for the author and the judge, a small brief, and shapes."""
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 from strata_python.svg import Shape
 
 from strataagent import llm, retrospective
-from strataagent.diagrams import harness, judge
+from strataagent.diagrams import fidelity, harness, judge
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import RunEvent
 from strataagent.redraw import judge as redraw_judge
@@ -49,11 +50,14 @@ class AuthorAndJudge:
         self.judge_calls = 0
         self.judge_requests: list[llm.LlmRequest] = []
         self.models: list[str] = []
+        self.score = 8
 
     def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
         self.models.append(req.model)
         if req.system == retrospective.PROMPT:
             return llm.LlmResponse(text=json.dumps({"findings": []}))
+        if req.system == fidelity.PROMPT:
+            return llm.LlmResponse(text=json.dumps(self.scores(req)))
         if req.system == judge.JUDGE_PROMPT:
             assert not req.tools
             self.judge_requests.append(req)
@@ -70,6 +74,18 @@ class AuthorAndJudge:
         assert req.system != redraw_judge.JUDGE_PROMPT, "the redraw judge was used where the diagram judge belongs"
         # Out of script: look at the list until the turn budget ends the run.
         return llm.LlmResponse(tool_calls=self.author_steps.pop(0) if self.author_steps else [call(0, "list_shapes")])
+
+    def scores(self, req: llm.LlmRequest) -> dict[str, Any]:
+        """The scorer's answer: `self.score` out of 10 for every item the request lists."""
+        text = " ".join(str(m.get("content")) for m in req.messages)
+        item = {"score": self.score, "flaw": "" if self.score >= 9 else "a flaw"}
+        return {
+            "checks": dict.fromkeys(re.findall(r'checks\["([^"]+)"\]', text), item),
+            "requirements": [item for _ in re.findall(r"requirements\[\d+\]", text)],
+            "composition": item,
+            "style": item,
+            "polish": item,
+        }
 
     def submit_async(self, req: llm.LlmRequest) -> int:
         raise AssertionError("no batch in this test")

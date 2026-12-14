@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from strataagent import cli
 from strataagent.diagrams import arms
 from strataagent.diagrams.brief import DiagramBrief
+from strataagent.models import AgentRun
 
 GOOD_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg">'
@@ -46,7 +47,7 @@ def test_both_arms_run_on_the_same_brief_and_are_summarised(db_session: Session,
         ],
     )
     rows = arms.compare(
-        db_session, [make_brief()], llm_client=client, root=tmp_path, font_files=[FONT], retrospect=False
+        db_session, [make_brief()], llm_client=client, root=tmp_path, font_files=[FONT], retrospect=False, score=False
     )
     assert [(r.arm, r.met, r.error) for r in rows] == [("shapes", True, ""), ("svg", True, "")]
     assert all(r.run_id and r.judgements == 1 for r in rows)
@@ -58,7 +59,13 @@ def test_both_arms_run_on_the_same_brief_and_are_summarised(db_session: Session,
 def test_a_run_that_cannot_start_counts_against_its_arm_and_the_comparison_goes_on(db_session: Session, tmp_path: Path):
     # No font for this family: both runs are refused before any model call.
     rows = arms.compare(
-        db_session, [make_brief()], llm_client=AuthorAndJudge([], []), root=tmp_path, font_files=[], retrospect=False
+        db_session,
+        [make_brief()],
+        llm_client=AuthorAndJudge([], []),
+        root=tmp_path,
+        font_files=[],
+        retrospect=False,
+        score=False,
     )
     assert [r.met for r in rows] == [False, False]
     assert all("no font file" in r.error for r in rows)
@@ -200,7 +207,7 @@ def test_an_infrastructure_failure_is_retried_and_then_left_out_not_counted_as_a
         return _stub("done", None, len(attempts))
 
     monkeypatch.setattr(arms.harness, "run_diagram", fake)
-    rows = arms.compare(db_session, [make_brief()], arms=["svg:direct_xml", "svg:monty_xml"])
+    rows = arms.compare(db_session, [make_brief()], arms=["svg:direct_xml", "svg:monty_xml"], score=False)
     by = {r.arm: r for r in rows}
     assert by["svg:direct_xml"].met
     assert not by["svg:direct_xml"].infra
@@ -226,6 +233,7 @@ def test_skip_leaves_out_runs_already_done(db_session: Session, monkeypatch: pyt
         [make_brief()],
         arms=["svg:direct_xml", "svg:monty_xml"],
         skip={(make_brief().title, "svg:direct_xml", 1)},
+        score=False,
     )
     assert seen == ["monty_xml"]
     assert [r.arm for r in rows] == ["svg:monty_xml"]
@@ -329,3 +337,95 @@ def test_rebuilt_rows_mark_infrastructure_failures_and_runs_that_cannot_be_final
     rows = arms.rows_from_db(db_session, root=tmp_path)
     assert rows[0].error == "cannot finalise"
     assert not rows[0].met
+
+
+def test_a_drawing_is_scored_by_the_briefs_own_checks_and_the_score_is_read_back_from_the_database(
+    db_session: Session, tmp_path: Path
+):
+    from strataagent.diagrams import fidelity
+
+    brief = make_brief(
+        spec={
+            "intent": "A hen and a barn.",
+            "checks": [
+                {"id": "hen", "look_for": "a small hen", "fail_if": "no hen", "weight": 3},
+                {"id": "barn", "look_for": "a red barn", "fail_if": "no barn", "weight": 1},
+            ],
+        }
+    )
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")], [[call(1, "add_shape", shapes=FIRST)], [call(2, "judge")], [complete()]]
+    )
+    client.score = 6
+    rows = arms.compare(db_session, [brief], arms=["shapes"], llm_client=client, root=tmp_path, font_files=[FONT])
+    assert rows[0].error == ""
+    assert rows[0].fidelity == pytest.approx(0.6)
+    # The scorer is a child of the run, and its cost is not the cost of drawing.
+    spent = arms.tree_cost(db_session, rows[0].run_id or 0)
+    assert spent.runs == db_session.query(AgentRun).count() - 1
+    assert db_session.query(AgentRun).filter(AgentRun.template_name == fidelity.TEMPLATE).count() == 1
+    again = arms.rows_from_db(db_session, root=tmp_path)
+    assert again[0].fidelity == pytest.approx(0.6)
+    got = fidelity.stored(db_session, rows[0].run_id or 0, brief)
+    assert got is not None
+    assert got.checks == {"hen": 0.6, "barn": 0.6}
+    assert arms.summarise(rows)[0].mean_fidelity == pytest.approx(0.6)
+
+
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [
+        ("no json", "no JSON object"),
+        ('{"checks": {}, "requirements": [], "composition": {"score": 5}}', "needs"),
+        ('{"checks": {}, "requirements": [{"score": 11, "flaw": ""}, {"score": 5}]}', "0 to 10"),
+        ('{"checks": {}, "requirements": [{"score": 5}], "composition": 5}', "requirements needs 2"),
+    ],
+)
+def test_a_score_that_cannot_be_read_says_what_is_missing(text: str, match: str):
+    from strataagent.diagrams import fidelity
+
+    with pytest.raises(ValueError, match=match):
+        fidelity.parse(text, make_brief())
+
+
+def test_a_brief_without_a_spec_is_scored_on_its_requirements_and_looks_and_a_missing_drawing_scores_zero(
+    db_session: Session, tmp_path: Path
+):
+    from strataagent.diagrams import fidelity
+
+    brief = make_brief()
+    good = {"score": 8, "flaw": ""}
+    text = json.dumps(
+        {
+            "requirements": [good, {"score": 4, "flaw": "weak"}],
+            "composition": good,
+            "style": good,
+            "polish": {"score": 6, "flaw": "clumsy"},
+        }
+    )
+    got = fidelity.parse(text, brief)
+    assert got.score == pytest.approx(0.7 * 0.6 + 0.3 * (0.8 + 0.8 + 0.6) / 3)
+    assert got.flaws == ["requirement 2: weak", "polish: clumsy"]
+    assert "requirements[1]" in fidelity.task_text(brief)
+
+
+def test_runs_with_no_score_are_scored_later_once_each(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    from diagram_support import run
+
+    from strataagent import llm
+
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")], [[call(1, "add_shape", shapes=FIRST)], [call(2, "judge")], [complete()]]
+    )
+    res = run(db_session, tmp_path, client)
+    assert arms.rows_from_db(db_session, root=tmp_path)[0].fidelity is None
+    first = arms.score_unscored(db_session, client=client, root=tmp_path)
+    assert [(i, v, e) for i, v, e in first] == [(res.run.id, pytest.approx(0.8), "")]
+    assert arms.score_unscored(db_session, client=client, root=tmp_path) == []
+    assert arms.rows_from_db(db_session, root=tmp_path)[0].fidelity == pytest.approx(0.8)
+    assert arms.score_unscored(db_session, client=client, root=tmp_path, only={999}) == []
+    monkeypatch.setattr(llm, "StrataModelsClient", lambda **_: client)
+    assert cli.main(["diagram-score"]) == 0
+    assert "scored 0 of 0" in capsys.readouterr().out

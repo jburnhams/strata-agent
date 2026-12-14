@@ -641,13 +641,14 @@ def _print_arm_tables(rows: "list[ArmRow]") -> None:
     def table(title: str, summary: "list[ArmSummary]") -> None:
         print(title)
         print(
-            f"  {'arm':20} {'met':>9} {'quality':>8} {'$/run':>9} {'$/met':>9} {'tokens':>8} {'steps':>6} {'tools':>6}"
+            f"  {'arm':20} {'met':>9} {'fidelity':>8} {'quality':>8} {'$/run':>9} {'$/met':>9} {'tokens':>8} {'steps':>6} {'tools':>6}"
         )
         for x in summary:
             per_met = f"{x.list_cost_per_met_usd:.4f}" if x.list_cost_per_met_usd is not None else "-"
             quality = f"{x.mean_quality:.2f}" if x.mean_quality is not None else "-"
+            fid = f"{x.mean_fidelity:.2f}" if x.mean_fidelity is not None else "-"
             print(
-                f"{'*' if x.on_frontier else ' '} {x.arm:20} {x.met:>3}/{x.runs:<3}{x.met_share:>4.0%} {quality:>8} "
+                f"{'*' if x.on_frontier else ' '} {x.arm:20} {x.met:>3}/{x.runs:<3}{x.met_share:>4.0%} {fid:>8} {quality:>8} "
                 f"{x.mean_list_cost_usd:>9.4f} {per_met:>9} {x.mean_tokens:>8} {x.mean_steps:>6} {x.mean_tool_calls:>6}"
                 + (f"  ({x.failed_to_run} did not run)" if x.failed_to_run else "")
                 + (f"  ({x.infra_failures} left out: model service down)" if x.infra_failures else "")
@@ -685,6 +686,18 @@ def cmd_diagram_report(a: argparse.Namespace) -> int:
         )
     _print_arm_tables(rows)
     return 0
+
+
+def cmd_diagram_score(a: argparse.Namespace) -> int:
+    """Give every finished diagram run that has no fidelity score one (the strict vision scorer, `diagrams/fidelity.py`)."""
+    from strataagent.diagrams import arms
+
+    with db.session() as s:
+        got = arms.score_unscored(s, model=a.model)
+    for run_id, value, error in got:
+        print(f"  run #{run_id}: " + (f"fidelity {value:.2f}" if value is not None else f"not scored: {error}"))
+    print(f"scored {sum(1 for _, v, _ in got if v is not None)} of {len(got)}")
+    return 0 if all(v is not None for _, v, _ in got) else 1
 
 
 def cmd_diagram_arms(a: argparse.Namespace) -> int:
@@ -736,6 +749,8 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             max_turns=a.max_turns,
             max_cost_usd=a.max_cost,
             retrospect=False,
+            score=not a.no_score,
+            score_model=a.score_model,
             workers=a.parallel,
             session_factory=session_factory,
             skip={(r.brief, r.arm, r.repeat) for r in earlier},
@@ -1121,6 +1136,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="carry on a stopped comparison: runs already in the database count, only the missing ones run",
     )
+    da.add_argument(
+        "--no-score", action="store_true", help="skip the strict fidelity score of each drawing (one model call)"
+    )
+    da.add_argument("--score-model", help="the model that scores each drawing (default: the judge model)")
     da.add_argument("--parallel", type=int, default=1, help="how many runs at once (each has its own database session)")
     da.add_argument(
         "--arms",
@@ -1146,6 +1165,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     dr.add_argument("--corpus", help="the corpus folder, to assign each brief its difficulty tier")
     dr.add_argument("--out", help="also write the rows and summaries as JSON")
     dr.set_defaults(fn=cmd_diagram_report)
+    ds = sub.add_parser("diagram-score", help="score finished diagram runs that have no fidelity score yet")
+    ds.add_argument("--model", help="the scoring model (default: the judge model)")
+    ds.set_defaults(fn=cmd_diagram_score)
+
     sp = sub.add_parser("story", help="write a listening story to a spec, iterating until four separate checks pass")
     sp.add_argument("spec", help="the story spec (JSON), as the strata-models story roles take it")
     sp.add_argument("--out", help="write the passing story JSON here")

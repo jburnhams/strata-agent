@@ -1,0 +1,261 @@
+{
+ "title": "The first twenty elements of the periodic table",
+ "width": 1200,
+ "height": 700,
+ "background": "#ffffff",
+ "font_family": "Instrument Sans",
+ "palette": {
+  "alkali": "#f4b6a0",
+  "alkaline": "#f4d78a",
+  "metal": "#bcd8c0",
+  "nonmetal": "#a8d4f0",
+  "noble": "#d6b8e8",
+  "halogen": "#f0e08a",
+  "metalloid": "#c8c8c8",
+  "ink": "#222222",
+  "line": "#888888"
+ },
+ "elements": [
+  {
+   "id": "h",
+   "what": "box 1 H Hydrogen in the top left"
+  },
+  {
+   "id": "he",
+   "what": "box 2 He Helium in the top right"
+  },
+  {
+   "id": "li",
+   "what": "box 3 Li"
+  },
+  {
+   "id": "be",
+   "what": "box 4 Be"
+  },
+  {
+   "id": "b",
+   "what": "box 5 B"
+  },
+  {
+   "id": "c",
+   "what": "box 6 C"
+  },
+  {
+   "id": "n",
+   "what": "box 7 N"
+  },
+  {
+   "id": "o",
+   "what": "box 8 O"
+  },
+  {
+   "id": "f",
+   "what": "box 9 F"
+  },
+  {
+   "id": "ne",
+   "what": "box 10 Ne"
+  },
+  {
+   "id": "na",
+   "what": "box 11 Na"
+  },
+  {
+   "id": "mg",
+   "what": "box 12 Mg"
+  },
+  {
+   "id": "al",
+   "what": "box 13 Al"
+  },
+  {
+   "id": "si",
+   "what": "box 14 Si"
+  },
+  {
+   "id": "p",
+   "what": "box 15 P"
+  },
+  {
+   "id": "s",
+   "what": "box 16 S"
+  },
+  {
+   "id": "cl",
+   "what": "box 17 Cl"
+  },
+  {
+   "id": "ar",
+   "what": "box 18 Ar"
+  },
+  {
+   "id": "k",
+   "what": "box 19 K"
+  },
+  {
+   "id": "ca",
+   "what": "box 20 Ca"
+  },
+  {
+   "id": "key",
+   "what": "a colour key explaining the six colours"
+  }
+ ],
+ "labels": [
+  "H",
+  "He",
+  "Li",
+  "Be",
+  "B",
+  "C",
+  "N",
+  "O",
+  "F",
+  "Ne",
+  "Na",
+  "Mg",
+  "Al",
+  "Si",
+  "P",
+  "S",
+  "Cl",
+  "Ar",
+  "K",
+  "Ca",
+  "Alkali metal",
+  "Alkaline earth",
+  "Metal",
+  "Nonmetal",
+  "Halogen",
+  "Noble gas",
+  "The first twenty elements"
+ ],
+ "relations": [
+  {
+   "a": "h",
+   "relation": "left_of",
+   "b": "he",
+   "tolerance": 6
+  },
+  {
+   "a": "li",
+   "relation": "left_of",
+   "b": "be",
+   "tolerance": 6
+  },
+  {
+   "a": "na",
+   "relation": "same_column",
+   "b": "li",
+   "tolerance": 6
+  },
+  {
+   "a": "k",
+   "relation": "same_column",
+   "b": "li",
+   "tolerance": 6
+  },
+  {
+   "a": "ne",
+   "relation": "right_of",
+   "b": "li",
+   "tolerance": 6
+  },
+  {
+   "a": "he",
+   "relation": "same_column",
+   "b": "ne",
+   "tolerance": 6
+  },
+  {
+   "a": "ar",
+   "relation": "same_column",
+   "b": "he",
+   "tolerance": 6
+  },
+  {
+   "a": "h",
+   "relation": "above",
+   "b": "li",
+   "tolerance": 6
+  },
+  {
+   "a": "li",
+   "relation": "above",
+   "b": "na",
+   "tolerance": 6
+  },
+  {
+   "a": "na",
+   "relation": "above",
+   "b": "k",
+   "tolerance": 6
+  },
+  {
+   "a": "ca",
+   "relation": "same_column",
+   "b": "be",
+   "tolerance": 6
+  }
+ ],
+ "requirements": [
+  "The elements sit in the correct periodic table grid: rows of 2, 8, 8 and 2 with the gaps in the right places",
+  "Each box shows its atomic number small, its symbol large, and is coloured by its family using the key",
+  "Boxes are the same size, evenly spaced and aligned in rows and columns"
+ ],
+ "spec": {
+  "intent": "A reference chart for school chemistry, read by looking up an element.",
+  "facts": [
+   "Period 1 has H and He at the two ends",
+   "Periods 2 and 3 have eight elements each, Li to Ne and Na to Ar",
+   "Period 4 starts with K and Ca under Na and Mg",
+   "Group 1 is alkali metals except hydrogen; group 18 noble gases; group 17 halogens"
+  ],
+  "checks": [
+   {
+    "id": "grid",
+    "look_for": "H and He at the far ends of the top row, 8 across in the next two rows, K and Ca at the left of the fourth row",
+    "fail_if": "elements in the wrong columns",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "columns",
+    "look_for": "Na under Li, Mg under Be, Ar under Ne, Cl under F",
+    "fail_if": "columns do not line up",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "colour",
+    "look_for": "colours follow the families: group 1 one colour, group 2 another, noble gases a third, halogens a fourth, others consistent",
+    "fail_if": "colours random or no key",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "boxes",
+    "look_for": "equal size boxes with atomic number and symbol in every box",
+    "fail_if": "missing numbers or ragged boxes",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "key",
+    "look_for": "a key with every colour used and its name",
+    "fail_if": "no key",
+    "weight": 1,
+    "element": "key"
+   }
+  ],
+  "composition": "A grid centred in the picture with the key below or to the right; title at the top.",
+  "style": "Tidy and exact like a printed chart; flat colours; one font.",
+  "common_failures": [
+   "hydrogen above lithium in the same column as if group 1 without noting",
+   "gap in the wrong place",
+   "different box sizes"
+  ],
+  "good": "A student can find any of the twenty at once.",
+  "poor": "Boxes in a jumble."
+ }
+}

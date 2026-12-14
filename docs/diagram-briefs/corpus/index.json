@@ -166,5 +166,47 @@
   "kind": "education",
   "elements": 10,
   "labels": 10
+ },
+ {
+  "file": "t5-mitosis-stages.json",
+  "tier": 5,
+  "kind": "science",
+  "elements": 6,
+  "labels": 6
+ },
+ {
+  "file": "t5-eye-cross-section.json",
+  "tier": 5,
+  "kind": "science",
+  "elements": 10,
+  "labels": 8
+ },
+ {
+  "file": "t5-periodic-table-20.json",
+  "tier": 5,
+  "kind": "science",
+  "elements": 21,
+  "labels": 27
+ },
+ {
+  "file": "t5-castle-village-panorama.json",
+  "tier": 5,
+  "kind": "story",
+  "elements": 10,
+  "labels": 0
+ },
+ {
+  "file": "t5-plate-boundaries.json",
+  "tier": 5,
+  "kind": "science",
+  "elements": 8,
+  "labels": 10
+ },
+ {
+  "file": "t5-ocean-food-web.json",
+  "tier": 5,
+  "kind": "science",
+  "elements": 12,
+  "labels": 16
  }
 ]

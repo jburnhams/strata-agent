@@ -1,6 +1,6 @@
 # Diagram corpus
 
-24 briefs for evals, 6 per tier, named `t<tier>-<slug>.json` (list and counts in `index.json`). Subjects mix science, education and children's-story illustrations.
+30 briefs for evals, 6 per tier, named `t<tier>-<slug>.json` (list and counts in `index.json`). Subjects mix science, education and children's-story illustrations.
 
 | Tier | Difficulty | What makes it so |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ Run them (free groups only):
     strata-agent diagram-arms docs/diagram-briefs/corpus --ladder --runs 2
     strata-agent diagram-arms docs/diagram-briefs/corpus --tier 3,4 --arms svg:direct_xml,svg:full
 
-The primary measure is the share of briefs where every requirement is met on the final render, reported per arm and, with `--tier`, per difficulty. Elements and relations are checked by code; requirements by the judge. Tier 4 requirements ("feels magical", "no two leaders cross") are intentionally ones a judge can fail, to leave room above the easy tiers.
+The primary measure is the share of briefs where every requirement is met on the final render, reported per arm and, with `--tier`, per difficulty. Elements and relations are checked by code; requirements by the judge. Tier 5 is very hard on purpose (a five-stage mitosis strip, the eye focusing light, the first twenty elements in their grid, a depth-layered storybook panorama, three plate boundaries, a twelve-organism food web with directed links): most of what a model draws there is good but not right, which is what the fidelity score is for. Tier 4 requirements ("feels magical", "no two leaders cross") are intentionally ones a judge can fail, to leave room above the easy tiers.
 
 ## The judge spec
 
