@@ -4,6 +4,9 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-14 (stacked on the diagram task: `claude/diagram-svg-agent`)
 
+**The model client retries timeouts: connect by the standard policy, response once**
+Jonathan: update the clients to retry timeouts; tell connect timeouts from response timeouts, retry the latter once and treat the former with the standard policy. `llm.StrataModelsClient.timeout_kind` reads which it was from the exception strata-python's `_call` replaced (`__context__`: a `URLError` caused by a timeout is a connect timeout, so the request never reached the service; a bare `TimeoutError` is a response timeout). A connect timeout follows the standard waits and is exempt from the 30 s rule (nothing can be paid twice); a response timeout is asked again once after the first wait, then fails as infrastructure. A message that only says "timed out" is still not retried. Tests drive strata-python's own `_call` with `urlopen` scripted.
+
 **Evals report quality and cost together, in parallel, and resumable**
 Jonathan: take into account both quality and cost in the evals. `arms.py`: each row carries the run tree's list-price cost, tokens and seconds (`tree_cost`) and its tier; summaries give met share, mean quality, `$/run`, `$/met` and a quality-and-cost frontier, overall and per tier. `diagram-arms` prints them; `diagram-report` rebuilds them from the database (`rows_from_db`). Effort is agent steps and tool calls over the run tree, not wall time (Jonathan). `diagram-arms --parallel N` (each run its own session), `--resume`, and infrastructure failures retried twice then left out of the denominators.
 
