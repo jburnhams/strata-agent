@@ -10,11 +10,13 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy.orm import Session
+from strata_python.svg import guard as svg_guard
+from strata_python.svg import render
 from strata_python.testing import run_cli
 
 from strataagent import cli
 from strataagent.server.app import create_app
-from strataagent.vectorise import backends, corpus, metrics, render, svg_guard, sweep
+from strataagent.vectorise import backends, corpus, metrics, sweep
 
 
 def _solid_png(color: tuple[int, int, int], size: tuple[int, int] = (32, 32)) -> bytes:

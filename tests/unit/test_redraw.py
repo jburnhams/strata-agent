@@ -9,12 +9,12 @@ from typing import Any
 import pytest
 from PIL import Image, ImageDraw
 from sqlalchemy.orm import Session
+from strata_python.svg import Drawing, Shape, drawing
 from strata_python.testing import run_cli
 
 from strataagent import artifacts, cli, engine, llm, retrospective, settings, store, worker
 from strataagent.models import AgentRun, ProblemReport, RunEvent
-from strataagent.redraw import colour, compare, drawing, harness, judge, lattice, motifs, overlay, parts
-from strataagent.redraw.drawing import Drawing, Shape
+from strataagent.redraw import colour, compare, harness, judge, lattice, motifs, overlay, parts
 from strataagent.tools import make_complete_tool
 
 
