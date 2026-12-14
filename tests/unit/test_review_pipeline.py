@@ -210,7 +210,15 @@ def test_review_stage_lifts_the_default_token_limits(
     rt = runtime(http_server, remote, tmp_path)
     spec = pipeline.review_stage(rt).build_spec({"envelope": "x", "repo": REPO, "number": 1, "head_sha": remote.head})
     assert spec.max_tokens == 16_384  # the engine default of 2048 ended turns with no tool call
-    assert spec.budgets.max_tokens_in == 3_000_000  # the default 500k stopped a large PR at 20 calls
+    assert spec.budgets.max_tokens_in == max(
+        3_000_000, spec.budgets.max_turns * pipeline.REVIEW_INPUT_TOKENS_PER_TURN
+    )  # the default 500k stopped a large PR at 20 calls
+    long = pipeline.review_stage(rt, turns=lambda _d: 100).build_spec(
+        {"envelope": "x", "repo": REPO, "number": 1, "head_sha": remote.head}
+    )
+    assert (
+        long.budgets.max_tokens_in == 100 * pipeline.REVIEW_INPUT_TOKENS_PER_TURN
+    )  # grows with the turns a large PR's reviewer may take
 
 
 def test_a_dry_run_of_a_closed_pr_is_done_not_stale(

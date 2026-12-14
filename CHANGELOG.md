@@ -4,6 +4,9 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-14
 
+**Failed reviews that had their findings: repair turns, retry of an empty turn, a larger input budget**
+Jonathan: of the reviews that ended `budget_exhausted` in the last days, most had called `Complete` on the final turn and been refused by its verification (a missing `thread_updates` entry, a `resolve_fixed` with no reply, a path not in the change), with no turn left to fix it, so the whole review was lost. The engine now gives up to two more final turns (`MAX_FINAL_REPAIRS`, event `final_turn_repair`) when the final turn's ending call is refused. A model answer that is empty (`finish length` from the thinking using the whole output cap, or `finish stop` with nothing said) is not repeatable (five failed reviews resumed under every setting all finished), so that turn is asked again up to twice with the output cap doubled (to 65,536; event `empty_response_retry`) before the run fails. The review's input budget is the sum of what each turn re-reads, so it grew past 3M well before the turn budget on a large pull request (group reviewers ended at 30 to 42 of 70 to 100 turns): it is now `max(3M, turns x 100k)`; `max_cost_usd` still bounds the spend.
+
 **The drawing model, SVG guard and renderer now come from strata-python (`strata_python.svg`, branch `claude/project-thread-gdc7ws`)**
 Jonathan: move the non-model SVG code into strata-python so a lesson's diagram task and a story's pictures share it with redraw. strata-python 0.7.26 holds it, with the `text` shape, a stricter guard and `font_files` for labels; this repo now imports it.
 - **removed** `src/strataagent/redraw/drawing.py`, `src/strataagent/vectorise/svg_guard.py` and `src/strataagent/vectorise/render.py`: the same code lives in `strata_python.svg` (`drawing`, `guard`, `render`).

@@ -715,3 +715,181 @@ def test_a_run_on_a_group_stays_on_the_model_that_answered_first_also_when_conti
     assert json.loads(again.state_json)["served_by"] == "muse-ember-1.1-api"
     child = engine.spawn_subagent(db_session, run.id, "a side task", mode="fork")
     assert json.loads(child.state_json)["served_by"] == "muse-ember-1.1-api"
+
+
+def _work_and_complete_tools() -> ToolGroup:
+    work = ToolSpec(
+        name="work",
+        description="Do work",
+        parameters={"type": "object", "properties": {}},
+        handler=lambda _c, _a: ToolResult(text="worked"),
+    )
+    return ToolGroup([work, make_complete_tool()])
+
+
+def test_final_turn_ending_refused_by_verification_gets_a_repair_turn(db_session: Session, tmp_path: Path):
+    # The final steered turn's `Complete` was refused (a bad status): the run is given another final turn to fix it, not ended as budget_exhausted.
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="w1", name="work", arguments={})]),
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="c1", name="Complete", arguments={"status": "bad"})]),
+            llm.LlmResponse(
+                tool_calls=[llm.LlmToolCall(id="c2", name="Complete", arguments={"status": "done", "summary": "fixed"})]
+            ),
+        ]
+    )
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            model="claude-haiku-5-5-api",
+            priority="high",
+            initial_user_message="go",
+            budgets=engine.RunBudgets(max_turns=1),
+        ),
+    )
+    finished = engine.drive_run(
+        db_session, run.id, llm_client=fake, tools=_work_and_complete_tools(), artifact_root=tmp_path
+    )
+    assert finished.status == "done"
+    assert [e.kind for e in engine.list_events(db_session, run.id) if e.kind == "final_turn_repair"] == [
+        "final_turn_repair"
+    ]
+
+
+def test_final_turn_repairs_are_limited(db_session: Session, tmp_path: Path):
+    bad = [
+        llm.LlmResponse(tool_calls=[llm.LlmToolCall(id=f"c{i}", name="Complete", arguments={"status": "bad"})])
+        for i in range(5)
+    ]
+    fake = FakeLlm([llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="w1", name="work", arguments={})]), *bad])
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            model="claude-haiku-5-5-api",
+            priority="high",
+            initial_user_message="go",
+            budgets=engine.RunBudgets(max_turns=1),
+        ),
+    )
+    finished = engine.drive_run(
+        db_session, run.id, llm_client=fake, tools=_work_and_complete_tools(), artifact_root=tmp_path
+    )
+    assert finished.status == "budget_exhausted"
+    assert len(fake.requests) == 1 + 1 + engine.MAX_FINAL_REPAIRS
+
+
+def test_an_empty_turn_is_asked_again_with_a_higher_output_cap(db_session: Session, tmp_path: Path):
+    done = llm.LlmResponse(
+        tool_calls=[llm.LlmToolCall(id="c1", name="Complete", arguments={"status": "done", "summary": "ok"})]
+    )
+    fake = FakeLlm([llm.LlmError("empty response (finish length)"), llm.LlmError("empty response (finish stop)"), done])
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(model="claude-haiku-5-5-api", priority="high", initial_user_message="go", max_tokens=1000),
+    )
+    finished = engine.drive_run(
+        db_session, run.id, llm_client=fake, tools=_work_and_complete_tools(), artifact_root=tmp_path
+    )
+    assert finished.status == "done"
+    assert [r.max_tokens for r in fake.requests] == [1000, 2000, 4000]
+    assert len([e for e in engine.list_events(db_session, run.id) if e.kind == "empty_response_retry"]) == 2
+
+
+def test_empty_turns_fail_the_run_after_the_retries_and_other_errors_at_once(db_session: Session, tmp_path: Path):
+    def run_with(errors: list[Exception]) -> tuple[AgentRun, FakeLlm]:
+        fake = FakeLlm(errors)
+        run = engine.create_run(
+            db_session, engine.RunSpec(model="claude-haiku-5-5-api", priority="high", initial_user_message="go")
+        )
+        return engine.drive_run(
+            db_session, run.id, llm_client=fake, tools=_work_and_complete_tools(), artifact_root=tmp_path
+        ), fake
+
+    finished, fake = run_with([llm.LlmError("empty response (finish length)")] * 3)
+    assert finished.status == "failed"
+    assert len(fake.requests) == 1 + engine.MAX_EMPTY_RETRIES
+    finished, fake = run_with([llm.LlmError("boom")])
+    assert finished.status == "failed"
+    assert len(fake.requests) == 1
+
+
+def test_an_empty_answer_to_a_queued_turn_is_asked_again(db_session: Session, tmp_path: Path):
+    fake = FakeLlm()
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(model="claude-haiku-5-5-api", priority="normal", initial_user_message="go", max_tokens=1000),
+    )
+    tools = _work_and_complete_tools()
+    engine.step_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    (job,) = fake.jobs
+    fake.finish_job(job, llm.LlmError("empty response (finish length)"))
+    after = engine.step_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    assert after.status == "running"
+    assert json.loads(after.state_json)["empty_retries"] == 1
+    engine.step_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)  # asks again
+    assert [r.max_tokens for r in fake.requests] == [1000, 2000]
+    fake.finish_job(
+        max(fake.jobs),
+        llm.LlmResponse(
+            tool_calls=[llm.LlmToolCall(id="c", name="Complete", arguments={"status": "done", "summary": "ok"})]
+        ),
+    )
+    done = engine.step_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    assert done.status == "done"
+
+
+def test_the_retry_allowance_and_cap_are_per_turn(db_session: Session, tmp_path: Path):
+    work = llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="w", name="work", arguments={})])
+    done = llm.LlmResponse(
+        tool_calls=[llm.LlmToolCall(id="c", name="Complete", arguments={"status": "done", "summary": "ok"})]
+    )
+    empty = llm.LlmError("empty response (finish length)")
+    # an empty answer, an answered turn, then two more empty answers on a later turn: all within the allowance of that turn
+    fake = FakeLlm([empty, work, empty, empty, done])
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(model="claude-haiku-5-5-api", priority="high", initial_user_message="go", max_tokens=1000),
+    )
+    finished = engine.drive_run(
+        db_session, run.id, llm_client=fake, tools=_work_and_complete_tools(), artifact_root=tmp_path
+    )
+    assert finished.status == "done"
+    assert [r.max_tokens for r in fake.requests] == [1000, 2000, 1000, 2000, 4000]
+
+
+def test_a_spec_without_a_cap_gets_one_on_a_retried_turn(db_session: Session, tmp_path: Path):
+    done = llm.LlmResponse(
+        tool_calls=[llm.LlmToolCall(id="c", name="Complete", arguments={"status": "done", "summary": "ok"})]
+    )
+    fake = FakeLlm([llm.LlmError("empty response (finish length)"), done])
+    run = engine.create_run(
+        db_session, engine.RunSpec(model="claude-haiku-5-5-api", priority="high", initial_user_message="go")
+    )
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=_work_and_complete_tools(), artifact_root=tmp_path)
+    assert [r.max_tokens for r in fake.requests] == [None, 8192]
+
+
+def test_an_empty_answer_on_the_final_turn_is_asked_again(db_session: Session, tmp_path: Path):
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="w1", name="work", arguments={})]),
+            llm.LlmError("empty response (finish length)"),  # the budget-steered final turn
+            llm.LlmResponse(
+                tool_calls=[llm.LlmToolCall(id="c", name="Complete", arguments={"status": "done", "summary": "ok"})]
+            ),
+        ]
+    )
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            model="claude-haiku-5-5-api",
+            priority="high",
+            initial_user_message="go",
+            budgets=engine.RunBudgets(max_turns=1),
+        ),
+    )
+    finished = engine.drive_run(
+        db_session, run.id, llm_client=fake, tools=_work_and_complete_tools(), artifact_root=tmp_path
+    )
+    assert finished.status == "done"
+    assert len(fake.requests) == 3

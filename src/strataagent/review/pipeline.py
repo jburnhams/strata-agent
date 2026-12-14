@@ -486,6 +486,9 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
 MAX_PASSES = 3  # a third pass added no recall (docs/review-prompt-changes.md), so more are not offered
 REVIEW_MAX_OUTPUT_TOKENS = 16_384
 REVIEW_MAX_INPUT_TOKENS = 3_000_000
+# The input budget is the sum over turns of the prompt each turn re-reads, so a long review of a large pull request reaches 3M well before its turn budget
+# (2026-12-13: group reviewers ended `budget_exhausted` at 30 to 42 of 70 to 100 turns). It grows with the turns allowed; `max_cost_usd` is the real bound.
+REVIEW_INPUT_TOKENS_PER_TURN = 100_000
 
 
 @dataclass
@@ -537,6 +540,8 @@ def review_stage(
     def build_spec(data: dict[str, Any]) -> engine.RunSpec:
         is_followup = bool(data.get("followup"))
         max_turns = turns(data) if turns else rt.max_turns
+        if is_followup and turns is None:
+            max_turns = min(max_turns, followup.followup_turns(data))
         prompt = (system(data) if system else SYSTEM_PROMPT) + (followup.FOLLOWUP_RULES if is_followup else "")
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
@@ -552,9 +557,9 @@ def review_stage(
             if rt.compaction
             else None,
             budgets=engine.RunBudgets(
-                max_turns=min(max_turns, followup.followup_turns(data)) if is_followup and turns is None else max_turns,
+                max_turns=max_turns,
                 max_cost_usd=rt.max_cost_usd,
-                max_tokens_in=REVIEW_MAX_INPUT_TOKENS,
+                max_tokens_in=max(REVIEW_MAX_INPUT_TOKENS, max_turns * REVIEW_INPUT_TOKENS_PER_TURN),
             ),
             context={
                 "workload": "github-review",
