@@ -83,6 +83,9 @@ ignore = ["E501"]        # the formatter wraps code; long comments and docstring
 "pytest.importorskip".msg = "Do not skip when a dependency is missing: install it (locally and in CI) and let the test fail if it is not there. A deliberate skip is a marker with a reason, see AGENTS.md (Testing)."
 
 [tool.ruff.lint.per-file-ignores]
+"src/strataagent/xmlinspect.py" = ["RUF001", "RUF002"]    # the tree format uses × and box-drawing characters on purpose
+"tests/unit/test_xmlinspect.py" = ["RUF001", "RUF002"]
+"tests/unit/test_diagrams_svg.py" = ["RUF001"]
 "tests/**" = ["S101", "S104", "S105", "S106", "S108", "S603", "S607"]    # asserts, fake secrets, tmp paths, subprocess of our own CLI
 
 [tool.pyright]

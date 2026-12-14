@@ -28,13 +28,33 @@ def test_summary_counts_and_names_the_namespaces():
     assert s["elements_with_id"] == 2
 
 
-def test_structure_collapses_runs_and_is_bounded():
+def test_structure_is_a_tree_with_groups_by_tag():
+    svg = (
+        f"<svg {NS}><defs><linearGradient><stop/><stop/></linearGradient><linearGradient/><linearGradient/></defs>"
+        '<g id="background"><rect/></g><g id="grid">' + "<circle/>" * 2500 + "</g></svg>"
+    ).encode()
+    assert xmlinspect.structure(svg) == "\n".join(
+        [
+            "svg",
+            "├── defs",
+            "│   └── linearGradient × 3",
+            "│       └── stop × 2",
+            '├── g [id="background"]',
+            "│   └── rect × 1",
+            '└── g [id="grid"]',
+            "    └── circle × 2500",
+        ]
+    )
+
+
+def test_structure_is_bounded_and_can_start_under_an_id():
     out = xmlinspect.structure(SVG)
-    assert "rect x20" in out
-    assert 'g id="hen"' in out
+    assert "rect × 20" in out
+    assert 'g [id="hen"]' in out
     assert len(out.splitlines()) < 10
-    assert xmlinspect.structure(SVG, under="hen").startswith('g id="hen"')
-    assert "more;" in xmlinspect.structure(SVG, max_lines=2)
+    assert xmlinspect.structure(SVG, under="hen").startswith('g [id="hen"]')
+    assert "more:" in xmlinspect.structure(SVG, max_lines=2)
+    assert xmlinspect.structure(SVG, depth=0) == "svg"
     with pytest.raises(xmlinspect.XmlProblem, match="no element with id"):
         xmlinspect.structure(SVG, under="cow")
 

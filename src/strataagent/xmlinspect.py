@@ -91,15 +91,25 @@ def summary(data: bytes) -> dict[str, Any]:
 
 
 def _label(el: ET.Element) -> str:
-    attrs = [f'{k}="{el.attrib[k][:30]}"' for k in _KEY_ATTRS if k in el.attrib][:3]
-    return " ".join([local(el.tag), *attrs])
+    name = el.attrib.get("id")
+    return local(el.tag) + (f' [id="{name[:40]}"]' if name else "")
 
 
 def structure(
     data: bytes, *, depth: int = STRUCTURE_DEPTH, max_lines: int = STRUCTURE_LINES, under: str | None = None
 ) -> str:
-    """The element hierarchy: tag and a few key attributes per element, identical sibling runs collapsed, bounded by depth
-    and lines. `under` starts at the element with that id."""
+    """The element hierarchy as a tree. An element with an id is listed on its own as `tag [id="x"]`; elements without one
+    that share a tag are one line, `tag × N` (a lone one with children is just `tag`; the children of the first are shown beneath).
+    Bounded by `depth` and `max_lines`; `under` starts at the element with that id. For example::
+
+        svg
+        ├── defs
+        │   └── linearGradient × 3
+        ├── g [id="background"]
+        │   └── rect × 1
+        └── g [id="grid"]
+            └── circle × 2500
+    """
     root = parse(data)
     start = root
     if under:
@@ -107,41 +117,50 @@ def structure(
         if found is None:
             raise XmlProblem(f"There is no element with id {under!r}.")
         start = found
-    lines: list[str] = []
+    lines: list[str] = [_label(start)]
     cut = False
 
-    def walk(el: ET.Element, d: int) -> None:
-        nonlocal cut
-        if len(lines) >= max_lines:
-            cut = True
-            return
-        kids = list(el)
-        lines.append("  " * d + _label(el) + (f"  [{len(kids)} children]" if kids and d >= depth else ""))
-        if d >= depth:
-            return
-        i = 0
-        while i < len(kids):
-            k = kids[i]
-            run = 1
-            while (
-                i + run < len(kids)
-                and local(kids[i + run].tag) == local(k.tag)
-                and not k.attrib.get("id")
-                and not kids[i + run].attrib.get("id")
-                and len(k) == 0
-                and len(kids[i + run]) == 0
-            ):
-                run += 1
-            if run > 2:
-                lines.append("  " * (d + 1) + f"{local(k.tag)} x{run}")
-                i += run
-                continue
-            walk(k, d + 1)
-            i += 1
+    def entries(el: ET.Element) -> list[tuple[str, ET.Element]]:
+        """The lines under `el`: each element with an id, and each tag's id-less elements grouped, in first-seen order."""
+        order: list[str | ET.Element] = []
+        groups: dict[str, list[ET.Element]] = {}
+        for k in el:
+            if k.attrib.get("id"):
+                order.append(k)
+            else:
+                tag = local(k.tag)
+                if tag not in groups:
+                    groups[tag] = []
+                    order.append(tag)
+                groups[tag].append(k)
+        out: list[tuple[str, ET.Element]] = []
+        for item in order:
+            if isinstance(item, str):
+                members = groups[item]
+                single_parent = (
+                    len(members) == 1 and len(members[0]) > 0
+                )  # a lone element with children is just its tag
+                out.append((item if single_parent else f"{item} × {len(members)}", members[0]))
+            else:
+                out.append((_label(item), item))
+        return out
 
-    walk(start, 0)
+    def walk(el: ET.Element, prefix: str, level: int) -> None:
+        nonlocal cut
+        if level >= depth:
+            return
+        items = entries(el)
+        for i, (label, child) in enumerate(items):
+            if len(lines) >= max_lines:
+                cut = True
+                return
+            last = i == len(items) - 1
+            lines.append(prefix + ("└── " if last else "├── ") + label)
+            walk(child, prefix + ("    " if last else "│   "), level + 1)
+
+    walk(start, "", 0)
     if cut:
-        lines.append("... (more; raise max_lines, lower depth, or pass `under` an element id)")
+        lines.append("... (more: raise max_lines, lower depth, or pass `under` an element id)")
     return "\n".join(lines)
 
 

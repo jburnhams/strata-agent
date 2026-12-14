@@ -551,7 +551,7 @@ def test_a_big_document_is_summarised_not_read_whole_unless_asked(db_session: Se
     summary = json.loads(texts[0])
     assert "too_large" in summary
     assert summary["summary"]["elements"] > 400
-    assert "rect x400" in summary["structure"]
+    assert "rect × 400" in summary["structure"]
     assert len(texts[0]) < 3000
     assert texts[1].startswith(
         "<artifact "
