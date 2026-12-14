@@ -435,7 +435,9 @@ def test_bulk_job_ids_are_kept_while_collecting_and_a_stalled_job_gives_up(tmp_p
     assert not any(s["scored"] for s in scores)
     assert all("no answer from job" in s["error"] for s in scores)
     assert len(seen[0]) == 2  # both ids were on disk before the first poll
-    assert not (out / "score-jobs.json").exists()  # and are dropped at the end: the next run asks again
+    assert (
+        len(json.loads((out / "score-jobs.json").read_text())) == 2
+    )  # a timed-out job keeps its id: the next run follows it
 
     class Resume(Matcher):
         def submit_async(self, req: llm.LlmRequest) -> int:
@@ -445,7 +447,9 @@ def test_bulk_job_ids_are_kept_while_collecting_and_a_stalled_job_gives_up(tmp_p
             return llm.LlmResponse(text=self.text)
 
     sp = [replay.result_path(out, "normal", "ada/app", k, 0).with_suffix(".score.json") for k in (1, 2)]
-    (out / "score-jobs.json").write_text(json.dumps({str(sp[0]): 5, str(sp[1]): 6}))
+    (out / "score-jobs.json").write_text(
+        json.dumps({sp[0].relative_to(out).as_posix(): 5, sp[1].relative_to(out).as_posix(): 6})
+    )
     done = replay.score_dir(Resume('{"matches": []}'), "small", out, bulk=True, poll_s=0)
     assert all(s["scored"] for s in done)
 

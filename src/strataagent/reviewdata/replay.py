@@ -485,6 +485,11 @@ def load_targets(out_dir: Path) -> dict[tuple[str, int], dict[str, Any]]:
     return {(r["repo"], int(r["number"])): r for r in rows}
 
 
+def _job_key(out_dir: Path, sp: Path) -> str:
+    """A score file as the jobs file names it: relative to the results folder, so `--out-dir` may be spelled either way."""
+    return sp.relative_to(out_dir).as_posix()
+
+
 def _score_error(target: dict[str, Any], res: dict[str, Any], e: Exception) -> dict[str, Any]:
     return {
         **_score_base(target, res),
@@ -549,18 +554,20 @@ def score_dir(
             return failed(item, e)
 
     jobs_file = out_dir / "score-jobs.json"
+    kept: set[str] = set()  # ids of jobs whose answer did not come (a timeout): the next run follows them
     jobs: dict[str, int] = json.loads(jobs_file.read_text()) if bulk and jobs_file.exists() else {}
     early: dict[int, tuple[int, dict[str, Any]]] = {}
 
     def submit(item: tuple[int, dict[str, Any], dict[str, Any], Path]) -> None:
         i, res, target, sp = item
-        key = str(sp)
+        key = _job_key(out_dir, sp)
         try:
             req = match_request(model, target, res)
             if req is None:
                 early[i] = finish(item, None)
             elif key not in jobs:
                 jobs[key] = client.submit_async(req.model_copy(update={"priority": "low"}))
+                jobs_file.write_text(json.dumps(jobs, sort_keys=True))  # kept before the next request is sent
         except (ValueError, llm.LlmError) as e:
             early[i] = failed(item, e)
 
@@ -569,13 +576,18 @@ def score_dir(
             return early[item[0]]
         deadline = time.monotonic() + wait_s
         try:
-            while (r := client.poll_async(jobs[str(item[3])])) is None:
+            while (r := client.poll_async(jobs[_job_key(out_dir, item[3])])) is None:
                 if time.monotonic() > deadline:
-                    raise llm.LlmError(f"no answer from job {jobs[str(item[3])]} after {int(wait_s)} s")
+                    raise llm.LlmInfrastructureError(
+                        f"no answer from job {jobs[_job_key(out_dir, item[3])]} after {int(wait_s)} s"
+                    )
                 time.sleep(poll_s)
             return finish(item, r.text)
         except (ValueError, llm.LlmError) as e:
-            jobs.pop(str(item[3]), None)  # a lost or failed job is asked again by the next run
+            if isinstance(e, llm.LlmInfrastructureError):
+                kept.add(_job_key(out_dir, item[3]))  # a timeout keeps its id
+            else:
+                jobs.pop(_job_key(out_dir, item[3]), None)  # a failed job is asked again
             return failed(item, e)
 
     done = len(results) - len(todo)
@@ -583,8 +595,6 @@ def score_dir(
         if bulk:
             for item in todo:  # all submitted before any is collected
                 submit(item)
-            if jobs:
-                jobs_file.write_text(json.dumps(jobs, sort_keys=True))
         futures = [pool.submit(answered if bulk else one, item) for item in todo]
         for fut in as_completed(futures):
             i, sc = fut.result()
@@ -592,8 +602,13 @@ def score_dir(
             done += 1
             if progress:
                 progress(done, len(results))
-    if bulk:
-        jobs_file.unlink(missing_ok=True)  # every answer is in (a failed one is asked again by the next run)
+    if bulk and todo:
+        # Kept only for what has not been answered: a timeout keeps its id, so the next run follows it.
+        left = {k: v for k, v in jobs.items() if k in kept}
+        if left:
+            jobs_file.write_text(json.dumps(left, sort_keys=True))
+        else:
+            jobs_file.unlink(missing_ok=True)
     return [sc for sc in slots if sc is not None]
 
 
