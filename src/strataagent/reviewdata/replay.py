@@ -28,7 +28,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -503,13 +503,18 @@ def score_dir(
     workers: int = 1,
     bulk: bool = False,
     poll_s: float = 5.0,
+    wait_s: float = 6 * 3600,
     progress: Callable[[int, int], None] | None = None,
 ) -> list[dict[str, Any]]:
     """Score every result under `out_dir` that has no `.score.json` yet (`redo`: all), writing each next to its result.
-    The matcher calls are independent, so `workers` of them run at once; scores come back in the order of the results.
-    With `bulk` every question is submitted first, as a job of low priority (`POST /api/jobs/bulk`'s kind), and answered
-    afterwards: strata-models then sees them together and sends them through a vendor's batch API when the model has one
-    (half price), or queues them for the free models, which have none."""
+    The matcher calls are independent, so `workers` of them run at once; scores come back in the order of the results,
+    and `progress` is told as each one finishes. One call that fails, whatever the error, is that result's error score
+    (not written: the next run asks again) and the others go on.
+    With `bulk` every question is submitted first, as a job of low priority, and answered afterwards: strata-models then
+    sees them together and sends them through a vendor's batch API when the model has one (half price), or queues them
+    for the free models, which have none. The job ids are kept in `<out>/score-jobs.json` until every answer is in, so a
+    run that is stopped and started again follows the jobs it had submitted and does not pay for them twice; a job that
+    has not answered after `wait_s` is that result's error score."""
     tgt = load_targets(out_dir)
     results = load_results(out_dir, arm)
     slots: list[dict[str, Any] | None] = [None] * len(results)
@@ -529,56 +534,66 @@ def score_dir(
         item: tuple[int, dict[str, Any], dict[str, Any], Path], answer: str | None
     ) -> tuple[int, dict[str, Any]]:
         i, res, target, sp = item
-        try:
-            sc = score_answer(target, res, answer)
-        except ValueError as e:
-            return i, _score_error(target, res, e)  # not written: the next run asks again
+        sc = score_answer(target, res, answer)
         sp.write_text(json.dumps(sc, indent=1))
         return i, sc
 
+    def failed(item: tuple[int, dict[str, Any], dict[str, Any], Path], e: Exception) -> tuple[int, dict[str, Any]]:
+        return item[0], _score_error(item[2], item[1], e)  # not written: the next run asks again
+
     def one(item: tuple[int, dict[str, Any], dict[str, Any], Path]) -> tuple[int, dict[str, Any]]:
-        _, res, target, _ = item
+        try:
+            req = match_request(model, item[2], item[1])
+            return finish(item, client.complete(req).text if req else None)
+        except (ValueError, llm.LlmError) as e:
+            return failed(item, e)
+
+    jobs_file = out_dir / "score-jobs.json"
+    jobs: dict[str, int] = json.loads(jobs_file.read_text()) if bulk and jobs_file.exists() else {}
+    early: dict[int, tuple[int, dict[str, Any]]] = {}
+
+    def submit(item: tuple[int, dict[str, Any], dict[str, Any], Path]) -> None:
+        i, res, target, sp = item
+        key = str(sp)
         try:
             req = match_request(model, target, res)
-            return finish(item, client.complete(req).text if req else None)
-        except llm.LlmError as e:
-            return item[0], _score_error(target, res, e)
+            if req is None:
+                early[i] = finish(item, None)
+            elif key not in jobs:
+                jobs[key] = client.submit_async(req.model_copy(update={"priority": "low"}))
+        except (ValueError, llm.LlmError) as e:
+            early[i] = failed(item, e)
+
+    def answered(item: tuple[int, dict[str, Any], dict[str, Any], Path]) -> tuple[int, dict[str, Any]]:
+        if item[0] in early:
+            return early[item[0]]
+        deadline = time.monotonic() + wait_s
+        try:
+            while (r := client.poll_async(jobs[str(item[3])])) is None:
+                if time.monotonic() > deadline:
+                    raise llm.LlmError(f"no answer from job {jobs[str(item[3])]} after {int(wait_s)} s")
+                time.sleep(poll_s)
+            return finish(item, r.text)
+        except (ValueError, llm.LlmError) as e:
+            jobs.pop(str(item[3]), None)  # a lost or failed job is asked again by the next run
+            return failed(item, e)
 
     done = len(results) - len(todo)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        if not bulk:
-            outcomes: Any = pool.map(one, todo)
-        else:
-            jobs: dict[int, int] = {}
-            early: dict[int, tuple[int, dict[str, Any]]] = {}
-            for item in todo:
-                _, res, target, _ = item
-                try:
-                    req = match_request(model, target, res)
-                    if req is None:
-                        early[item[0]] = finish(item, None)
-                    else:
-                        jobs[item[0]] = client.submit_async(req.model_copy(update={"priority": "low"}))
-                except llm.LlmError as e:
-                    early[item[0]] = (item[0], _score_error(target, res, e))
-
-            def answered(item: tuple[int, dict[str, Any], dict[str, Any], Path]) -> tuple[int, dict[str, Any]]:
-                i, res, target, _ = item
-                if i in early:
-                    return early[i]
-                try:
-                    while (r := client.poll_async(jobs[i])) is None:
-                        time.sleep(poll_s)
-                    return finish(item, r.text)
-                except llm.LlmError as e:
-                    return i, _score_error(target, res, e)
-
-            outcomes = pool.map(answered, todo)
-        for i, sc in outcomes:
+        if bulk:
+            for item in todo:  # all submitted before any is collected
+                submit(item)
+            if jobs:
+                jobs_file.write_text(json.dumps(jobs, sort_keys=True))
+        futures = [pool.submit(answered if bulk else one, item) for item in todo]
+        for fut in as_completed(futures):
+            i, sc = fut.result()
             slots[i] = sc
             done += 1
             if progress:
                 progress(done, len(results))
+    if bulk:
+        jobs_file.unlink(missing_ok=True)  # every answer is in (a failed one is asked again by the next run)
     return [sc for sc in slots if sc is not None]
 
 
