@@ -837,6 +837,9 @@ def _apply_tool_calls(
     not_exclusive = continuation.get("not_exclusive", len(calls) > 1 and any(tc.name in exclusive for tc in calls))
     allow_bookkeeping = not bool(state.get("final_turn_bookkeeping_done"))
     bookkeeping_recorded = bool(continuation.get("bookkeeping"))
+    ending_rejected = (
+        False  # an ending tool was called and refused (its verification failed): the model may fix and call it again
+    )
     streaks: dict[str, int] = cast(dict[str, int], state.setdefault("tool_error_streaks", {}))
     note_threshold = spec.budgets.consecutive_error_note_threshold
     triggered_monitors: list[tuple[str, int]] = continuation.get("monitors", [])
@@ -909,6 +912,8 @@ def _apply_tool_calls(
                 triggered_monitors.append((tc.name, streaks[tc.name]))
         elif res.outcome is None:
             streaks[tc.name] = 0
+        if res.is_error and tc.name in tools.ending_names() and res.ending_status is None:
+            ending_rejected = True
         if not res.is_error and tools.is_final_turn_bookkeeping(tc.name):
             bookkeeping_recorded = True
         is_read = res.read_only if res.read_only is not None else tools.is_read_only(tc.name)
@@ -1020,7 +1025,13 @@ def _apply_tool_calls(
         )
 
     if state.get("final_turn_steered") and run.status not in TERMINAL_STATUSES:
-        if bookkeeping_recorded and allow_bookkeeping and tools.ending_names():
+        if ending_rejected and int(state.get("final_turn_repairs", 0)) < MAX_FINAL_REPAIRS:
+            # The final turn's ending call was refused by its verification (a missing field, a reply a resolution needs): the refusal says what to
+            # fix, and the run has no turn left to fix it in, so one more final turn is given (up to `MAX_FINAL_REPAIRS`) instead of losing the review.
+            state["final_turn_repairs"] = int(state.get("final_turn_repairs", 0)) + 1
+            state["final_turn_awaiting_ending"] = True
+            _emit(s, run, state, "final_turn_repair", {"repair": state["final_turn_repairs"]})
+        elif bookkeeping_recorded and allow_bookkeeping and tools.ending_names():
             # Final-turn bookkeeping (e.g. Retrospect / ReportProblem) succeeded: reserve one completion-only turn
             # so the model can still submit its ending summary/status without conflicting with terminal_not_exclusive.
             state["final_turn_bookkeeping_done"] = True
@@ -1115,6 +1126,29 @@ def _end_lease(s: Session, run_id: int, token: str) -> None:
     if held is None:
         s.rollback()
         raise RunClaimLost(run_id)
+
+
+MAX_FINAL_REPAIRS = 2  # extra final turns for an ending call refused by its verification
+MAX_EMPTY_RETRIES = 2  # a turn the model answered with nothing is asked again this many times before the run fails
+MAX_TURN_TOKENS = 65_536  # the most a retried turn may be allowed to write
+
+
+def _retry_empty_turn(s: Session, run: AgentRun, state: dict[str, Any], e: llm.LlmError) -> bool:
+    """A model answer that is empty (`finish length`: the turn's thinking used up the whole output cap; `finish stop` with nothing said) is not
+    repeatable: the same history gets a normal answer the next time. Ask the turn again, with a higher output cap, instead of failing the run and
+    losing its work. True when the turn is to be asked again."""
+    if not str(e).startswith("empty response") or int(state.get("empty_retries", 0)) >= MAX_EMPTY_RETRIES:
+        return False
+    state["empty_retries"] = int(state.get("empty_retries", 0)) + 1
+    _emit(s, run, state, "empty_response_retry", {"error": str(e), "retry": state["empty_retries"]})
+    return True
+
+
+def _turn_max_tokens(spec: RunSpec, state: dict[str, Any]) -> int | None:
+    """The output cap of this turn: the spec's, doubled for each time the turn came back empty (up to `MAX_TURN_TOKENS`)."""
+    if spec.max_tokens is None:
+        return None
+    return min(spec.max_tokens * 2 ** int(state.get("empty_retries", 0)), max(spec.max_tokens, MAX_TURN_TOKENS))
 
 
 def _llm_failure_outcome(e: llm.LlmError) -> dict[str, Any]:
@@ -1212,7 +1246,10 @@ def step_run(
             return run
         except llm.LlmError as e:
             run.pending_llm_job_id = None
-            _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
+            if _retry_empty_turn(s, run, state, e):
+                run.status = "running"
+            else:
+                _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
             run.state_json = json.dumps(state)
             run.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
@@ -1275,7 +1312,7 @@ def step_run(
             # Keep advertised tool schemas byte-identical across every turn so the prompt cache never collapses on
             # final-turn steer; `endings_only` and `allow_final_turn_bookkeeping` are enforced at execution time.
             tools=tools.advertised_schemas(),
-            max_tokens=spec.max_tokens,
+            max_tokens=_turn_max_tokens(spec, state),
             run_id=run.id,
         )
 
@@ -1311,7 +1348,8 @@ def step_run(
             return run
         except llm.LlmError as e:
             _end_lease(s, run.id, token)
-            _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
+            if not _retry_empty_turn(s, run, state, e):
+                _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
             run.state_json = json.dumps(state)
             run.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
