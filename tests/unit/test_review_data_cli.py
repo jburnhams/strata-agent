@@ -391,7 +391,9 @@ def test_replay_score_prints_the_report(
             {"complete": lambda self, req: cli.llm.LlmResponse(text='{"matches": [{"gold": 0, "posted": [0]}]}')},
         )(),
     )
-    ns_ = argparse.Namespace(out_dir=str(out), repos_dir=None, model=None, arm=None, redo=False, workers=2, bulk=False, json=False)
+    ns_ = argparse.Namespace(
+        out_dir=str(out), repos_dir=None, model=None, arm=None, redo=False, workers=2, bulk=False, json=False
+    )
     assert cli.cmd_replay_score(ns_) == 0
     text = capsys.readouterr().out
     assert "normal: 1/1 scored" in text
