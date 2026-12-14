@@ -14,6 +14,8 @@ from typing import Literal
 from pydantic import Field, model_validator
 from strata_python.contracts import ApiModel
 
+from strataagent.diagrams.fonts import DEFAULT_FAMILY
+
 ID = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")
 HEX = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 MAX_SIDE = 4000
@@ -69,7 +71,9 @@ class DiagramBrief(ApiModel):
     width: int = 800
     height: int = 600
     background: str = "#ffffff"
-    font_family: str = "sans-serif"
+    # The family the labels are set in: a bundled one (`fonts.BUNDLED`, default flashtap's Instrument Sans), or the family
+    # inside a font file the run is given.
+    font_family: str = DEFAULT_FAMILY
     # Colour roles the picture may use: a shape's fill and stroke must be one of these values (or none).
     palette: dict[str, str] = Field(default_factory=lambda: {})
     elements: list[Element] = Field(default_factory=lambda: [])

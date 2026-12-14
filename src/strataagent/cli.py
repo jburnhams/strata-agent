@@ -605,7 +605,7 @@ def cmd_diagram(a: argparse.Namespace) -> int:
             _, data = artifacts.read_bytes(s, res.svg_sha256)
             Path(a.out).write_bytes(data)
             if a.png:
-                fonts = a.font or ([settings.diagram_font()] if settings.diagram_font() else [])
+                fonts = diagram_harness.resolve_fonts(brief, a.font or None)
                 Path(a.png).write_bytes(render.render_svg_to_png(data.decode(), font_files=fonts))
     if a.json:
         print(res.model_dump_json(indent=1))
@@ -937,7 +937,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     dg.add_argument(
         "--font",
         action="append",
-        help="a .ttf/.otf file labels are drawn in (repeatable; default: diagram_font setting)",
+        help="a .ttf/.otf file labels are drawn in (repeatable; default: the diagram_font setting, else the bundled font for the brief's font_family)",
     )
     dg.add_argument("--model", help="author model id (default: diagram_model setting)")
     dg.add_argument("--judge-model", help="judge model id (default: diagram_judge_model setting)")

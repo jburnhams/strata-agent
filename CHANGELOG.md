@@ -12,6 +12,7 @@ Jonathan: a task of its own, separate from redraw and vectorisation, for any "dr
 - `src/strataagent/redraw/judge.py`: `reference_sha`, prompt and template are now optional, so the same two-order asking serves both tasks; `Judgement.worst_element`.
 - `src/strataagent/store.py`: accepted drawings of either task; picture labels for `diagram.judge`. `worker.py`: workload `diagram`. `cli.py`: `strata-agent diagram`. `settings.py`: `diagram_model`, `diagram_judge_model`, `diagram_font`. `web/openapi.json`.
 - `docs/diagrams.md` (new), `README.md`, `AGENTS.md`, `tests/unit/test_diagrams.py` (new), `tests/data/fonts/Silkscreen-Regular.ttf` (SIL OFL, from strata-python's tests).
+- `src/strataagent/diagrams/fonts.py`, `fonts/` (new): the apps' own faces bundled as TrueType (Instrument Sans, flashtap's, the default; Geist, strata-react's; SIL OFL), so labels match the app; resolution order `--font`, `diagram_font`, bundled by family.
 - Not built: the direct-SVG-patch arm, the strata-models `diagram` role evals (see `docs/diagrams.md`, "Not built").
 
 **The drawing model, SVG guard and renderer now come from strata-python (`strata_python.svg`, branch `claude/project-thread-gdc7ws`)**

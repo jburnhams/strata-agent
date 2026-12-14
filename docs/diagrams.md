@@ -10,7 +10,7 @@ Run it with `strata-agent diagram BRIEF.json [--out file.svg] [--png file.png] [
 
 | field | meaning |
 |---|---|
-| `title`, `width`, `height`, `background`, `font_family` | the picture; `font_family` is the family name inside the font file the renderer is given |
+| `title`, `width`, `height`, `background`, `font_family` | the picture; `font_family` is a bundled family (default `Instrument Sans`; or `Geist`) or the family name inside a font file the run is given |
 | `palette` | colour roles (`{role: #hex}`): a shape's fill and stroke (and a scatter's points) must be one of these or the background. Empty: any colour |
 | `elements` | `{id, what}`: the things in it. The id is the **shape id** that draws it; extra shapes of one element are named `<id>__<part>` (`hen__wing`), and the position checks measure them as one box |
 | `labels` | the words it prints, each a `text` shape. No other word may be drawn, and every label must be |
@@ -28,11 +28,13 @@ Run it with `strata-agent diagram BRIEF.json [--out file.svg] [--png file.png] [
 
 ## Fonts
 
-The renderer never uses system fonts, so a label draws nothing without a font file. A brief with labels and no font is **refused before any model call** (`--font`, or the `diagram_font` setting); a font file that does not provide `font_family` is refused too (a probe string is rendered and must draw ink). The font is stored in the run's context, so a rebuilt run renders the same pixels. The test font is `tests/data/fonts/Silkscreen-Regular.ttf` (SIL OFL, licence beside it).
+The renderer never uses system fonts, so a label draws nothing without a font file. To match the apps, the faces they use are **bundled** (`diagrams/fonts/`, SIL OFL, licence beside each file, `diagrams/fonts.py`): **Instrument Sans**, flashtap's `--font-sans` and the default `font_family`, and **Geist**, strata-react's own default. The apps load them from `@fontsource-variable` packages as woff2, which resvg cannot read, so these are the TrueType files of the same families from the Google Fonts release. They are variable fonts and resvg draws the default instance (regular weight), which is what a label wants.
+
+A run resolves its font files as: `--font` files, else the `diagram_font` setting, else the bundled file for the brief's `font_family`. A brief with labels and no font file for its family is **refused before any model call**, and so is a font file that does not provide `font_family` (a probe string is rendered and must draw ink). The files are stored in the run's context, so a rebuilt run renders the same pixels. The test font for a family nobody bundles is `tests/data/fonts/Silkscreen-Regular.ttf`.
 
 ## Settings
 
-`diagram_model` (author, default Haiku via strata-models), `diagram_judge_model` (default the cheaper hosted model with the judge role; must differ from the author), `diagram_font`.
+`diagram_model` (author, default Haiku via strata-models), `diagram_judge_model` (default the cheaper hosted model with the judge role; must differ from the author), `diagram_font` (a font file used instead of the bundled one).
 
 ## Not built (next)
 

@@ -34,7 +34,7 @@ from strata_python.svg import guard as svg_guard
 
 from strataagent import artifacts, engine, llm, retrospective, settings, store
 from strataagent.builtins import keel_builtin_tools
-from strataagent.diagrams import checks, judge
+from strataagent.diagrams import checks, fonts, judge
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun, RunEvent
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
@@ -154,6 +154,11 @@ def new_session(
     return s
 
 
+def resolve_fonts(brief: DiagramBrief, given: list[str] | None) -> list[str]:
+    """The font files a run renders with (see `fonts.font_files_for`)."""
+    return fonts.font_files_for(brief.font_family, given, settings.diagram_font())
+
+
 def check_fonts(brief: DiagramBrief, font_files: list[str]) -> None:
     """Refuse a run that prints labels with no font to print them in: the renderer never uses system fonts, so every
     label would draw as nothing and the judge would be asked about a picture with blank labels."""
@@ -161,8 +166,8 @@ def check_fonts(brief: DiagramBrief, font_files: list[str]) -> None:
         return
     if not font_files:
         raise ValueError(
-            "The brief has labels but no font file was given: pass --font FILE.ttf (or set diagram_font). The renderer never "
-            "uses system fonts, so a label draws nothing without one."
+            f"The brief has labels in {brief.font_family!r}, which is not a bundled family ({', '.join(fonts.BUNDLED)}), and no font file was "
+            "given: pass --font FILE.ttf (or set diagram_font). The renderer never uses system fonts, so a label draws nothing without one."
         )
     for f in font_files:
         if not Path(f).is_file():
@@ -726,9 +731,7 @@ def run_diagram(
     retrospect: bool = True,
 ) -> DiagramResult:
     """Draw `brief` to the end (for `high` priority) and record the last approved drawing."""
-    fonts = list(
-        font_files if font_files is not None else ([settings.diagram_font()] if settings.diagram_font() else [])
-    )
+    fonts = resolve_fonts(brief, font_files)
     check_fonts(brief, fonts)
     judge_name = judge_model or settings.diagram_judge_model()
     # agent-design §4h rule 3: the judge is a different model from the author, checked on the resolved id.

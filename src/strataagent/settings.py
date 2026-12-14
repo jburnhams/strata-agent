@@ -50,8 +50,8 @@ Diagrams (`strata-agent diagram`, see docs/diagrams.md; a picture drawn to a wri
 
   diagram_model       model that draws (default: the chat role's model).
   diagram_judge_model model that judges each step; a different model from the one that draws.
-  diagram_font        path of a .ttf or .otf file the renderer draws labels in (a brief with labels needs one: the renderer never uses system
-                      fonts, so a label draws nothing without it). `--font` on the command adds more. Empty (default): none.
+  diagram_font        path of a .ttf or .otf file the renderer draws labels in, instead of the bundled font for the brief's family (Instrument
+                      Sans, flashtap's face, the default; or Geist, strata-react's). The renderer never uses system fonts. `--font` overrides it.
 
 Stories (`strata-agent story`, see docs/stories.md; three different models, so nothing grades itself):
 

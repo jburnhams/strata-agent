@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from strata_python.svg import Drawing, Shape
 
 from strataagent import artifacts, cli, engine, llm, retrospective, settings, store, worker
-from strataagent.diagrams import checks, harness, judge
+from strataagent.diagrams import checks, fonts, harness, judge
 from strataagent.diagrams.brief import DiagramBrief, Relation
 from strataagent.models import AgentRun, RunEvent
 
@@ -468,3 +468,26 @@ def test_the_command_draws_a_brief_file(db_session: Session, tmp_path: Path, mon
     assert png.read_bytes().startswith(b"\x89PNG")
     with pytest.raises(SystemExit, match="No such brief"):
         cli.main(["diagram", str(tmp_path / "missing.json")])
+
+
+def test_the_apps_own_fonts_are_bundled_and_draw_ink():
+    # No font file is given: the brief's family (flashtap's Instrument Sans by default) comes from the bundled files.
+    brief = _brief(font_family="Instrument Sans")
+    assert DiagramBrief.model_validate({"title": "t", "requirements": ["r"]}).font_family == "Instrument Sans"
+    for family in ("Instrument Sans", "Geist"):
+        b = _brief(font_family=family)
+        files = harness.resolve_fonts(b, None)
+        assert files == [str(fonts.BUNDLED[family])]
+        harness.check_fonts(b, files)
+        d = Drawing(width=300, height=160, font_family=family)
+        d.add(_label("hen_label", "hen", 40, 140))
+        assert checks.drawn_box(d, d.shapes, files) is not None
+    assert brief.labels == ["hen", "barn"]
+    # Asked for, or configured, wins over the bundled file; an unknown family has none.
+    assert harness.resolve_fonts(brief, [FONT]) == [FONT]
+    assert fonts.font_files_for("Nonesuch", None) == []
+    assert fonts.font_files_for("Geist", None, "/x/own.ttf") == ["/x/own.ttf"]
+    # The families must really be the ones named: a bundled file that did not provide its family would draw nothing.
+    for family, path in fonts.BUNDLED.items():
+        assert path.is_file()
+        assert (path.parent / f"{path.stem}-OFL.txt").is_file(), f"{family} needs its licence beside it"
