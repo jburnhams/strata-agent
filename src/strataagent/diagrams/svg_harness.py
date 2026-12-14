@@ -16,12 +16,13 @@ from typing import Any, cast
 
 from strata_python.svg import SvgValidationError, render
 
-from strataagent import llm, sandbox
+from strataagent import llm, sandbox, xmlinspect
 from strataagent.builtins import keel_builtin_tools
 from strataagent.diagrams import checks, harness, judge, lint, script, sections, svgsource
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
+MAX_GET_CHARS = 12_000
 ARM = "svg"
 TEMPLATE = "diagram.draw-svg"
 REPLAYED_TOOLS: frozenset[str] = frozenset(
@@ -232,7 +233,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             return json.loads(res.text)
 
         def get_svg(id: str | None = None) -> Any:
-            got = call(handle_get, {"id": id} if id else {})
+            got = call(handle_get, {"id": id} if id else {"full": True})
             return got["svg"]
 
         def edits_of(edits: list[Any]) -> list[dict[str, str]]:
@@ -369,6 +370,21 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
 
     def handle_get(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         part = args.get("id")
+        if not part and len(vs.source) > MAX_GET_CHARS and not args.get("full"):
+            # A big document is not read whole by default: its summary and hierarchy say where to look.
+            data = vs.source.encode()
+            return ToolResult(
+                text=json.dumps(
+                    {
+                        "version": vs.version,
+                        "approved_version": vs.approved_version,
+                        "too_large": f"The SVG is {len(vs.source)} characters; here is its outline instead.",
+                        "summary": xmlinspect.summary(data),
+                        "structure": xmlinspect.structure(data),
+                        "next": "get_svg with an `id` for one part, or `full: true` for all of it.",
+                    }
+                )
+            )
         if not part:
             return ToolResult(
                 text=json.dumps({"version": vs.version, "approved_version": vs.approved_version, "svg": vs.source})
@@ -697,8 +713,11 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
         ),
         ToolSpec(
             name="get_svg",
-            description="The current SVG text (version numbers included), or just the part with `id`.",
-            parameters={"type": "object", "properties": {"id": {"type": "string"}}},
+            description=(
+                "The current SVG text (version numbers included), or just the part with `id`. A document over "
+                f"{MAX_GET_CHARS} characters comes as its summary and element hierarchy unless `full` is true."
+            ),
+            parameters={"type": "object", "properties": {"id": {"type": "string"}, "full": {"type": "boolean"}}},
             handler=handle_get,
             read_only=True,
         ),

@@ -537,3 +537,23 @@ def test_code_can_read_check_and_change_the_drawing_through_the_tools_and_a_fail
     final = json.loads(texts[4])["svg"][0]  # the half-done set_part of the failed call was undone
     assert 'x="60"' in final
     assert 'x="5"' not in final
+
+
+def test_a_big_document_is_summarised_not_read_whole_unless_asked(db_session: Session, tmp_path: Path):
+    many = "".join(f'<rect x="{i % 290}" y="{i % 150}" width="2" height="2" fill="#202020"/>' for i in range(400))
+    big = GOOD.replace("</svg>", f'<g id="dots">{many}</g></svg>')
+    client = AuthorAndJudge(
+        [],
+        [[_write(1, big)], [call(2, "get_svg")], [call(3, "get_svg", full=True)], [call(4, "get_svg", id="hen")]],
+    )
+    res = _run(db_session, tmp_path, client, max_turns=6)
+    texts = [str(r["text"]) for r in results(db_session, res.run.id)[1:4]]
+    summary = json.loads(texts[0])
+    assert "too_large" in summary
+    assert summary["summary"]["elements"] > 400
+    assert "rect x400" in summary["structure"]
+    assert len(texts[0]) < 3000
+    assert texts[1].startswith(
+        "<artifact "
+    )  # `full` is big, so the engine stores it and leaves a stub, as for any tool output
+    assert json.loads(texts[2])["id"] == "hen"

@@ -188,7 +188,12 @@ def format_stub(
         attrs.append(f'dims="{width}x{height}"')
 
     footer_lines: list[str] = []
-    if ref.media_type.startswith("image/"):
+    if ref.media_type in ("image/svg+xml", "text/xml", "application/xml"):
+        footer_lines.append(
+            f'! XML artifact. Call InspectXml(id="artifact://{ref.sha256}", mode="summary"), then "structure", "text" (an excerpt), '
+            '"preview" (rendered, for SVG) or "validate"; do not read it whole.'
+        )
+    elif ref.media_type.startswith("image/"):
         footer_lines.append(
             f'! Image artifact. Call InspectImage(id="artifact://{ref.sha256}", op="view")'
             " or pass region={x, y, width, height} to crop."
