@@ -306,6 +306,7 @@ def cmd_replay(a: argparse.Namespace) -> int:
         for lab in chosen
         for n in a.arm
         if not replay.finished(replay.result_path(out, n, lab.repo, lab.number, r))
+        and not (a.only_hinted and table[n].hints and not hints.read_hint(out, table[n].hints, lab.repo, lab.number))
     ]
     print(
         f"{len(chosen)} pull requests, {len(jobs)} replays to run ({len(a.arm) * len(chosen) * a.repeats - len(jobs)} already done)"
@@ -392,9 +393,12 @@ def cmd_replay_hints(a: argparse.Namespace) -> int:
     client = llm.StrataModelsClient(settings.models_url(), timeout=300)
     with db.session() as s:
         created = {(r.repo, r.number): r.created for r in s.scalars(select(RdPr))}
-        print(f"embedding the diffs and findings of {len(targets)} pull requests with {a.embed_model}", flush=True)
-        emb = hints.build_embeddings(s, targets, hints.strata_embedder(a.embed_model))
-    cache_file = out / "hints" / "themes-rules.json"
+        inputs = hints.load_inputs(s, targets)
+    print(f"embedding the diffs and findings of {len(targets)} pull requests with {a.embed_model}", flush=True)
+    emb = hints.build_embeddings(inputs, targets, hints.strata_embedder(a.embed_model))
+    cache_file = (
+        out / "hints" / "cache" / "themes-rules.json"
+    )  # not `hints/*.json`: `load_results` reads `<folder>/*.json`
     cache = hints.load_cache(cache_file)
     made = hints.write_hints(out, kinds, targets, created, emb, hints.asker(client, model), cache)
     cache_file.parent.mkdir(parents=True, exist_ok=True)
@@ -582,6 +586,11 @@ def add_parser(sub: Any) -> None:
     rp.add_argument("--seed", type=int, default=7)
     rp.add_argument("--repeats", type=int, default=1)
     rp.add_argument("--workers", type=int, default=6)
+    rp.add_argument(
+        "--only-hinted",
+        action="store_true",
+        help="skip a hint arm's replay of a pull request that has no hint (it would be the plain review again)",
+    )
     rp.add_argument("--dry-run", action="store_true")
     rp.set_defaults(fn=cmd_replay)
     rh = rsub.add_parser(
