@@ -524,7 +524,7 @@ def cmd_story(a: argparse.Namespace) -> int:
     )
     for note in res.notes:
         print(f"  {note}")
-    print("  approved: all three checks passed" if res.approved else "  not approved")
+    print("  approved: all four checks passed" if res.approved else "  not approved")
     return 0 if res.approved else 1
 
 
@@ -876,7 +876,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     rd.add_argument("--json", action="store_true")
     rd.add_argument("--no-retrospective", action="store_true", help="skip the after-run analysis")
     rd.set_defaults(fn=cmd_redraw)
-    sp = sub.add_parser("story", help="write a listening story to a spec, iterating until three separate checks pass")
+    sp = sub.add_parser("story", help="write a listening story to a spec, iterating until four separate checks pass")
     sp.add_argument("spec", help="the story spec (JSON), as the strata-models story roles take it")
     sp.add_argument("--out", help="write the passing story JSON here")
     sp.add_argument("--model", help="author model id (default: story_model setting)")

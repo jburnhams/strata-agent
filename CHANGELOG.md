@@ -12,6 +12,11 @@ Jonathan: move the non-model SVG code into strata-python so a lesson's diagram t
 - Behaviour that changes: the guard now also refuses `@import`, a `url()` that is not a `#fragment` and a relative or protocol-relative `href`, in attributes and in `<style>` text.
 - Not done: redraw does not draw `text` labels yet, and stories still use their own copy of the read-aloud codec until strata-python's `readaloud` (merged, awaiting its release) is adopted.
 
+**Story task: a fourth check, the structure reading.** The owner (2026-12-14) asked for it after 13 of the 16 stories the agent approved could not join Flashtap's pack: the pack keeps a story only with a structure reading, and the reader rejected causes not stated with "because" or "so" and events whose actor is only a pronoun. The agent never saw that rule.
+- `stories/harness.py`: new `structure` tool (`describe-story` read by strata-models, then `structure_checks`/`structure_score` from strata-python), `STRUCTURE_PASS = 0.9`, `MAX_STRUCTURE = 6`, `StructureFn`, session fields `structure_runs`/`structure_reading`, a fourth completion criterion and gate line, the replay of recorded structure outcomes after a restart, `StoryResult.structure_runs`, and the system prompt tells the author how a cause is read.
+- `cli.py` wording ("four checks"); `docs/stories.md` table and gate list.
+- `tests/unit/test_stories.py`: structure reader injected everywhere; new tests for the structure gate (stale after an edit, a low score blocks completion, replay).
+
 **Replay hints: what reviewers said on earlier pull requests of the same repository, as two replay arms (`normal-similar`, `normal-themes`)**
 Jonathan: a repo guide that learns from earlier pull requests, not only the repository's files; embeddings to group earlier comments and extract themes or rules.
 - `reviewdata/hints.py` (new): `similar` shows the high and medium gold findings of the 3 closest earlier pull requests of the repository (bge-m3 embedding of the diff in chunks, cosine at least 0.45); `themes` groups the repository's earlier findings by embedding (cosine 0.72, at least 3 findings from at least 2 pull requests) and has a model write each group as one rule, from the pull requests before the first of the month the reviewed one was opened. Only pull requests created before the one reviewed are used.
