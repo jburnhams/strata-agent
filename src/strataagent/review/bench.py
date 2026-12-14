@@ -25,7 +25,7 @@ from strataagent import llm
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.review import dispatcher, post
 from strataagent.review import findings as findings_mod
-from strataagent.review.config import ReviewConfig
+from strataagent.review.config import RepoConfig, ReviewConfig
 from strataagent.review.findings import Finding, parse_findings
 from strataagent.review.github import ReviewGitHub
 from strataagent.review.pipeline import DEFAULT_LARGE_MAX_COMMENTS, ReviewRuntime
@@ -129,6 +129,11 @@ def bench_extras(run: PipelineRun) -> dict[str, Any]:
 INFRA_RETRY_WAIT_S = 60.0
 
 
+def review_config(nwo: str, conventions: str = "") -> ReviewConfig:
+    """The review configuration of a back-test: no checks, and the repository's `conventions` (shown in the review's opening message) when given."""
+    return ReviewConfig(repos={nwo: RepoConfig(conventions=conventions)} if conventions else {})
+
+
 def run_bench_task(
     s: Session,
     *,
@@ -146,6 +151,7 @@ def run_bench_task(
     max_findings: int | None = findings_mod.MAX_FINDINGS,
     resume_failed: bool = False,
     split_chars: int = 0,
+    conventions: str = "",
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
@@ -154,7 +160,7 @@ def run_bench_task(
     gh = BenchGitHub({**pr_json, "head": head}, Path(env["RB_REPO"]))
     rt = ReviewRuntime(
         gh=gh,
-        cfg=ReviewConfig(),
+        cfg=review_config(nwo, conventions),
         workroot=workdir or workroot() / "bench",
         model=model,
         post_reviews=False,

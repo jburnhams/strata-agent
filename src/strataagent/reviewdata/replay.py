@@ -19,6 +19,7 @@ lower bound and is reported as such; the clean set is where a posted finding is 
 
 import contextlib
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -40,7 +41,7 @@ from strataagent import llm
 from strataagent.models import RdReplay
 from strataagent.review import findings
 from strataagent.review.profiles import PROFILES
-from strataagent.reviewdata import archive
+from strataagent.reviewdata import archive, hints
 from strataagent.reviewdata.golden import GoldFinding, PrLabels
 
 ARM_VERSION = "r1"
@@ -64,9 +65,10 @@ class Arm:
     compaction: tuple[int, int] | None = None
     max_tokens: int | None = None  # a carried-on review's output cap per turn, when the arm changes it (`resume.py`)
     uncapped: bool = False  # no cap on a reviewer's findings or on the comments posted: what an eval of how many findings a reviewer makes needs
+    hints: str = ""  # a kind of `hints.KINDS`: the pull request's hint file is shown to the reviewer as the repository's conventions
 
     def config(self) -> dict[str, Any]:
-        return {
+        cfg: dict[str, Any] = {
             "version": ARM_VERSION,
             "name": self.name,
             "model": self.model,
@@ -81,6 +83,9 @@ class Arm:
                 {"report_findings": True} if self.report_findings else {}
             ),  # absent when off, so earlier arms keep their configuration
         }
+        if self.hints:
+            cfg["hints"] = self.hints  # left out when empty: the results of the arms without hints stay as they were
+        return cfg
 
 
 def arms(model: str) -> dict[str, Arm]:
@@ -109,6 +114,14 @@ def arms(model: str) -> dict[str, Arm]:
         u("r-big", max_tokens=65_536),  # no compaction, a four times higher output cap per turn
     ):
         table[arm.name] = arm
+    base = table["normal"]
+    for kind in (
+        "similar",
+        "themes",
+    ):  # the normal profile with what reviewers said on earlier pull requests (`hints.py`)
+        table[f"normal-{kind}"] = Arm(
+            f"normal-{kind}", model, base.passes, base.max_comments, base.large_max_comments, hints=kind
+        )
     return table
 
 
@@ -263,6 +276,21 @@ def checkout(
 # ---- one replay ----------------------------------------------------------------------------------------------------
 
 
+def hint_sha(text: str) -> str:
+    """A short identity of a hint's text, kept in the result so a result made with other hints (or none) is not taken for this one."""
+    return hashlib.sha256(text.encode()).hexdigest()[:12] if text else ""
+
+
+def current(path: Path, hint: str | None) -> bool:
+    """Whether a finished result is the one to keep: for a hint arm (`hint` is its text, "" when there is none) it must
+    have been made with that same hint; for any other arm (`hint` None) a finished result is enough."""
+    if not finished(path):
+        return False
+    if hint is None:
+        return True
+    return json.loads(path.read_text()).get("hint_sha", "") == hint_sha(hint)
+
+
 def finished(path: Path) -> bool:
     """Whether a result file holds a review that ran (done or skipped): a failed one is tried again."""
     try:
@@ -337,6 +365,9 @@ def run_one(
                 )
             )
             row["head"] = pr.head_sha
+            hint = hints.read_hint(out_dir, arm.hints, repo, number) if arm.hints else ""
+            row["hint_sha"] = hint_sha(hint)
+            result_path(out_dir, arm.name, repo, number, repeat).with_suffix(".score.json").unlink(missing_ok=True)
             out = bench.run_bench_task(
                 session,
                 env={"RB_PR_JSON": str(pr_json), "RB_REPO": str(tree), "RB_AGENT": f"replay-{arm.name}"},
@@ -350,6 +381,7 @@ def run_one(
                 report_findings=arm.report_findings,
                 compaction=arm.compaction,
                 max_findings=None if arm.uncapped else findings.MAX_FINDINGS,
+                conventions=hint,
             )
         row["findings"] = out.get("findings", [])
         row["usage"] = out.get("usage", {})
@@ -512,7 +544,9 @@ def load_results(out_dir: Path, arm: str | None = None) -> list[dict[str, Any]]:
     for p in sorted(out_dir.glob(f"{arm or '*'}/*.json")):
         if p.name.endswith(".score.json"):
             continue
-        out.append(json.loads(p.read_text()))
+        row: Any = json.loads(p.read_text())
+        if isinstance(row, dict) and "arm" in row and "repo" in row:  # a result file, not a cache kept beside them
+            out.append(cast(dict[str, Any], row))
     return out
 
 
