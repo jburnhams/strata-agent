@@ -39,6 +39,7 @@ class CheckReport(ApiModel):
     missing: list[str] = Field(default_factory=lambda: [])
     relations: list[RelationResult] = Field(default_factory=lambda: [])
     boxes: dict[str, Box] = Field(default_factory=lambda: {})
+    warnings: list[str] = Field(default_factory=lambda: [])
 
     @property
     def ok(self) -> bool:

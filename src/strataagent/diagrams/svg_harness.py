@@ -17,7 +17,7 @@ from strata_python.svg import SvgValidationError, render
 
 from strataagent import llm
 from strataagent.builtins import keel_builtin_tools
-from strataagent.diagrams import checks, harness, judge, svgsource
+from strataagent.diagrams import checks, harness, judge, lint, svgsource
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
@@ -123,6 +123,9 @@ def build_tool_group(vs: SvgSession) -> ToolGroup:
 
     def _changed(ctx: ToolContext, args: dict[str, Any], answer: dict[str, Any]) -> ToolResult:
         """The answer to a change, with the result shown unless `show` is false."""
+        notes = _lint_notes()
+        if notes:
+            answer = {**answer, "lint": notes}
         if args.get("show") is False:
             return ToolResult(text=json.dumps({**answer, "version": vs.version}))
         try:
@@ -130,6 +133,14 @@ def build_tool_group(vs: SvgSession) -> ToolGroup:
         except Exception as e:  # whatever it was, the change stands
             return ToolResult(text=json.dumps({**answer, "version": vs.version, "not_shown": str(e)}))
         return ToolResult(text=json.dumps({**answer, "version": vs.version}), artifacts=[ref], image_refs=[ref.sha256])
+
+    def _lint_notes() -> list[str]:
+        """Warnings on the current source (cheap, static: no render), at most 8."""
+        try:
+            found = lint.lint(svgsource.parse(vs.source), vs.brief)
+        except ValueError:
+            return []
+        return found[:8] + ([f"... and {len(found) - 8} more (the lint tool lists all)."] if len(found) > 8 else [])
 
     def _commit(after: str, *, removing: list[str] | None = None) -> list[str]:
         """Make `after` the source unless the brief forbids it; the reasons if so."""
@@ -147,10 +158,14 @@ def build_tool_group(vs: SvgSession) -> ToolGroup:
         svg = args.get("svg")
         if not isinstance(svg, str) or not svg.strip():
             return ToolResult(text="Error: pass 'svg': the whole document, <svg ...>...</svg>.", is_error=True)
-        problems = _commit(svg)
+        fixed, fixes = lint.autofix(svg)
+        problems = _commit(fixed)
         if problems:
             return _refuse(problems, "Nothing was changed.")
-        return _changed(ctx, args, {"written": True, "parts": len(svgsource.element_ids(svgsource.parse(vs.source)))})
+        answer: dict[str, Any] = {"written": True, "parts": len(svgsource.element_ids(svgsource.parse(vs.source)))}
+        if fixes:
+            answer["auto_fixed"] = fixes
+        return _changed(ctx, args, answer)
 
     def handle_set_part(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         try:
@@ -233,13 +248,59 @@ def build_tool_group(vs: SvgSession) -> ToolGroup:
     def handle_render(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         try:
             region = harness.parse_region(args.get("region"))
-            png = vs.png()
+            png = vs.png(svgsource.with_grid(vs.source, vs.brief) if args.get("grid") else None)
             if region is not None:
                 png = harness.crop_png(png, region)
         except (ValueError, SvgValidationError) as e:
             return ToolResult(text=f"Error: {e}", is_error=True)
         ref = harness.store_artifact(ctx, png, kind="diagram_render", media_type="image/png")
         return ToolResult(text=json.dumps({"version": vs.version}), artifacts=[ref], image_refs=[ref.sha256])
+
+    def handle_lint(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        """Every lint of the current source: static warnings and the render-based layout ones."""
+        try:
+            rep = vs.report()
+            static = lint.lint(svgsource.parse(vs.source), vs.brief)
+        except (ValueError, SvgValidationError) as e:
+            return ToolResult(text=f"Error: {e}", is_error=True)
+        return ToolResult(
+            text=json.dumps({"warnings": static + rep.warnings, "layout_problems": rep.problems, "version": vs.version})
+        )
+
+    def handle_measure(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        """Boxes of drawn parts, and the size text will take, so labels can be placed before they are drawn."""
+        out: dict[str, Any] = {}
+        try:
+            root = svgsource.parse(vs.source)
+            raw = args.get("ids")
+            ids = [str(i) for i in cast(list[Any], raw)] if isinstance(raw, list) else [e.id for e in vs.brief.elements]
+            boxes: dict[str, Any] = {}
+            for i in ids:
+                if not svgsource.part_nodes(root, i):
+                    boxes[i] = None
+                    continue
+                b = svgsource.element_box(root, i, vs.brief, vs.font_files)
+                boxes[i] = None if b is None else [round(x) for x in b]
+            out["boxes"] = boxes
+            texts_raw = args.get("texts")
+            if isinstance(texts_raw, list):
+                sizes: list[dict[str, Any]] = []
+                for item in cast(list[Any], texts_raw)[:20]:
+                    d = cast(dict[str, Any], item) if isinstance(item, dict) else {"text": str(item)}
+                    size = float(d.get("size") or 16)
+                    box = svgsource.measure_text(str(d.get("text", "")), size, vs.brief, vs.font_files)
+                    sizes.append(
+                        {
+                            "text": d.get("text"),
+                            "size": size,
+                            "width": None if box is None else round(box[2]),
+                            "height": None if box is None else round(box[3]),
+                        }
+                    )
+                out["texts"] = sizes
+        except (ValueError, SvgValidationError) as e:
+            return ToolResult(text=f"Error: {e}", is_error=True)
+        return ToolResult(text=json.dumps(out))
 
     def handle_check(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
         try:
@@ -252,6 +313,7 @@ def build_tool_group(vs: SvgSession) -> ToolGroup:
                     "ok": rep.ok,
                     "problems": rep.problems,
                     "missing_elements": rep.missing,
+                    "warnings": rep.warnings[:12],
                     "positions": [r.model_dump(mode="json") for r in rep.relations],
                     "boxes": {k: [round(x) for x in v] for k, v in rep.boxes.items()},
                     "version": vs.version,
@@ -442,6 +504,10 @@ def build_tool_group(vs: SvgSession) -> ToolGroup:
             parameters={
                 "type": "object",
                 "properties": {
+                    "grid": {
+                        "type": "boolean",
+                        "description": "Overlay a coordinate grid (a line and number every 100 px) to read positions.",
+                    },
                     "region": {
                         "type": "object",
                         "properties": {
@@ -450,7 +516,7 @@ def build_tool_group(vs: SvgSession) -> ToolGroup:
                             "width": {"type": "integer", "minimum": 1},
                             "height": {"type": "integer", "minimum": 1},
                         },
-                    }
+                    },
                 },
             },
             handler=handle_render,
@@ -465,6 +531,38 @@ def build_tool_group(vs: SvgSession) -> ToolGroup:
             ),
             parameters={"type": "object", "properties": {}},
             handler=handle_check,
+            read_only=True,
+        ),
+        ToolSpec(
+            name="lint",
+            description=(
+                "Every lint of the current SVG: a path that will not draw, a shape with no size or no fill, a use or fill pointing at a "
+                "missing id, text too small, over other text or off the picture, low contrast. Free. Change answers carry the cheap ones."
+            ),
+            parameters={"type": "object", "properties": {}},
+            handler=handle_lint,
+            read_only=True,
+        ),
+        ToolSpec(
+            name="measure",
+            description=(
+                "Measured boxes [x0,y0,x1,y1] of drawn elements (`ids`, default all brief elements) and the width and height that "
+                "`texts` ([{text, size}]) will take in the brief's font, so you can place and size labels before drawing."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "ids": {"type": "array", "items": {"type": "string"}},
+                    "texts": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {"text": {"type": "string"}, "size": {"type": "number"}},
+                        },
+                    },
+                },
+            },
+            handler=handle_measure,
             read_only=True,
         ),
         ToolSpec(

@@ -15,7 +15,7 @@ from typing import Any
 
 from strata_python.svg import SvgValidationError, validate_and_measure_svg
 
-from strataagent.diagrams import checks
+from strataagent.diagrams import checks, lint
 from strataagent.diagrams.brief import HEX, ID, DiagramBrief, norm_colour
 from strataagent.diagrams.checks import PART_JOIN, CheckReport
 
@@ -65,7 +65,7 @@ def parse(source: str) -> ET.Element:
     try:
         root = ET.fromstring(source)  # noqa: S314 - DOCTYPE/ENTITY refused above, scripts and references by the guard
     except ET.ParseError as e:
-        raise ValueError(f"The SVG is not well-formed XML: {e}.") from e
+        raise ValueError(f"The SVG is not well-formed XML at {lint.diagnose(source, e)}") from e
     if local(root.tag) != "svg":
         raise ValueError(f"The document's root must be <svg>, not <{local(root.tag)}>.")
     return root
@@ -298,10 +298,12 @@ def element_box(root: ET.Element, element_id: str, brief: DiagramBrief, fonts: S
     return checks.ink_box(svg, brief.width, brief.height, fonts)
 
 
-def blank_texts(root: ET.Element, brief: DiagramBrief, fonts: Sequence[str]) -> list[str]:
-    """The <text>s that draw nothing, which is a font (or colour) problem, not a drawing choice."""
+def text_boxes(
+    root: ET.Element, brief: DiagramBrief, fonts: Sequence[str]
+) -> list[tuple[str, checks.Box | None, str | None]]:
+    """`(name, ink box, fill)` of each <text>, drawn alone. The box is None if it draws nothing."""
     nodes = [el for el in root.iter() if local(el.tag) == "text"]
-    out: list[str] = []
+    out: list[tuple[str, checks.Box | None, str | None]] = []
     for n, node in enumerate(nodes):
         marker = f"k{n}"
         node.set("data-k", marker)
@@ -309,13 +311,20 @@ def blank_texts(root: ET.Element, brief: DiagramBrief, fonts: Sequence[str]) -> 
             svg = _isolated(root, lambda el, marker=marker: el.attrib.get("data-k") == marker)
         finally:
             del node.attrib["data-k"]
-        if checks.ink_box(svg, brief.width, brief.height, fonts) is None:
-            label = "".join(node.itertext()).strip()
-            out.append(
-                f"{node.attrib.get('id') or 'a text'} draws nothing (text {label!r}): the font {brief.font_family!r} is not "
-                "available to the renderer, or its colour matches the background. The run's font files must include that family."
-            )
+        label = "".join(node.itertext()).strip()
+        name = node.attrib.get("id") or f"the text {label!r}"
+        out.append((name, checks.ink_box(svg, brief.width, brief.height, fonts), _prop(node, "fill")))
     return out
+
+
+def blank_texts(boxes: Sequence[tuple[str, checks.Box | None, str | None]], brief: DiagramBrief) -> list[str]:
+    """The <text>s that draw nothing, which is a font (or colour) problem, not a drawing choice."""
+    return [
+        f"{name} draws nothing: the font {brief.font_family!r} is not available to the renderer, or its colour matches "
+        "the background. The run's font files must include that family."
+        for name, box, _ in boxes
+        if box is None
+    ]
 
 
 def check_source(source: str, brief: DiagramBrief, fonts: Sequence[str] = ()) -> CheckReport:
@@ -325,7 +334,11 @@ def check_source(source: str, brief: DiagramBrief, fonts: Sequence[str] = ()) ->
     report.problems += _colour_problems(root, brief)
     report.problems += checks.word_problems(texts(root), brief)
     report.problems += checks.label_problems(texts(root), brief)
-    report.problems += blank_texts(root, brief, fonts)
+    boxes = text_boxes(root, brief, fonts)
+    report.problems += blank_texts(boxes, brief)
+    layout_problems, layout_warnings = lint.layout_lints([(n, b, f) for n, b, f in boxes if b is not None], brief)
+    report.problems += layout_problems
+    report.warnings += layout_warnings + lint.lint(root, brief)
     for e in brief.elements:
         if not part_nodes(root, e.id):
             report.missing.append(e.id)
@@ -339,3 +352,39 @@ def check_source(source: str, brief: DiagramBrief, fonts: Sequence[str] = ()) ->
         report.boxes[e.id] = box
     checks.add_relations(report, brief)
     return report
+
+
+def measure_text(
+    text: str, size: float, brief: DiagramBrief, fonts: Sequence[str], *, weight: str = "normal"
+) -> checks.Box | None:
+    """The width and height `text` takes at `size` in the brief's font: the ink box of a throwaway drawing, as
+    (0, 0, width, height) relative to the text's own start and its top, for laying out labels before drawing them."""
+    esc = text.replace("&", "&amp;").replace("<", "&lt;")
+    doc = (
+        f'<svg xmlns="{SVG_NS}" width="{brief.width}" height="{brief.height}" font-family="{brief.font_family}">'
+        f'<text x="0" y="{size * 1.2:g}" font-size="{size:g}" font-weight="{weight}" fill="#000000">{esc}</text></svg>'
+    )
+    box = checks.ink_box(doc, brief.width, brief.height, fonts)
+    return None if box is None else (0.0, 0.0, box[2] - box[0], box[3] - box[1])
+
+
+def with_grid(source: str, brief: DiagramBrief, step: int = 100) -> str:
+    """`source` with a coordinate grid over it (a line and the number every `step` pixels), for reading positions off a render."""
+    root = parse(source)
+    g = ET.SubElement(
+        root, _q("g"), {"data-grid": "1", "stroke": "#ff00ff", "stroke-opacity": "0.45", "stroke-width": "1"}
+    )
+    for x in range(0, brief.width, step):
+        ET.SubElement(g, _q("line"), {"x1": str(x), "y1": "0", "x2": str(x), "y2": str(brief.height)})
+        t = ET.SubElement(
+            g, _q("text"), {"x": str(x + 3), "y": "12", "font-size": "11", "fill": "#c000c0", "stroke": "none"}
+        )
+        t.text = str(x)
+    for y in range(0, brief.height, step):
+        ET.SubElement(g, _q("line"), {"x1": "0", "y1": str(y), "x2": str(brief.width), "y2": str(y)})
+        if y:
+            t = ET.SubElement(
+                g, _q("text"), {"x": "3", "y": str(y - 3), "font-size": "11", "fill": "#c000c0", "stroke": "none"}
+            )
+            t.text = str(y)
+    return dump(root)
