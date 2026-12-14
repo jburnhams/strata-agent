@@ -3,7 +3,11 @@
 A run may be given two tools, `run_python` and `get_python_docs` (`code_tools`). `run_python(code, reset=False)` executes
 code in a **persistent REPL scoped to the task**: functions, imports and variables survive from call to call, so the model
 defines a helper once, inspects a result, and improves it without writing the same code again. `reset=True` starts clean.
-The value of the last expression is returned, as in a notebook, with what the code printed. `get_python_docs` answers with
+The value of the last expression is returned, as in a notebook, with what the code printed. Code can also **return files**:
+`save_artifact(name, content, media_type)` (text or bytes) leaves the sandbox as an artifact, stored through the existing
+artifact store (`artifacts.py`) and attached to the tool's result like any other, so the run's tooling shows, links and
+reuses it (images are shown to the model). Files travel as marked lines of the output, which the session strips, so it
+works the same on every runner and the sandbox still reaches nothing but its output. `get_python_docs` answers with
 what the task says about its helpers and what the sandbox allows.
 
 The engine is a `Runner`: **Monty** (Pydantic's Python interpreter in Rust; no filesystem, environment, network or host
@@ -34,6 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from strataagent import artifacts
 from strataagent.review import tools as review_tools
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
@@ -44,12 +49,35 @@ _PYTHON = "/usr/bin/python3"
 _SENT = "\x00CELL\x00"
 _VALUE = "\x00VALUE\x00"
 
+_ARTIFACT = "\x1eARTIFACT\x1e"
+_SHOWN = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif"})
+MAX_FILES = 20
+MAX_FILE_BYTES = 5 << 20
+MAX_FILES_BYTES = 15 << 20
+
+# Defined first in every session: how code hands a file to the host.
+_PRELUDE_SOURCE = """
+import json
+
+
+def save_artifact(name, content, media_type="text/plain"):
+    \"\"\"Return a file from the sandbox as an artifact: `content` is text or bytes.\"\"\"
+    raw = content.encode("utf-8") if isinstance(content, str) else bytes(content)
+    if len(raw) > @LIMIT@:
+        raise ValueError("save_artifact: a file may be at most @LIMIT@ bytes")
+    print("@MARK@" + json.dumps({"name": str(name), "media_type": str(media_type), "hex": raw.hex()}))
+"""
+BASE_PRELUDE = _PRELUDE_SOURCE.replace("@LIMIT@", str(MAX_FILE_BYTES)).replace(
+    "@MARK@", _ARTIFACT.encode("unicode_escape").decode()
+)
+
 # What the sandbox allows, for `get_python_docs` (a task adds its own helpers after it).
 BASE_DOCS = """Python in a sandbox: a subset of Python 3 (functions, classes, comprehensions, f-strings, math, random, re, json
 and most built-in types). No network, no files, no environment, and nothing else can be imported. Each call has a 10 second
 limit and the memory is limited. State persists between calls in this task: functions, imports and variables you define stay,
 so define a helper once and call it later. `reset=true` starts from a clean session. What the code prints comes back as
-`output`, and the value of the last expression as `value`."""
+`output`, and the value of the last expression as `value`. save_artifact(name, content, media_type='text/plain') returns a
+file (text or bytes, at most 5 MB, up to 20 files a call) as an artifact; the answer lists each with its sha256."""
 
 _RUNNER = """
 import ast, json, resource, sys
@@ -79,15 +107,67 @@ if v is not None:
 
 
 @dataclass(frozen=True)
+class SandboxFile:
+    """A file the code returned with `save_artifact`; `ref` is set once the host has stored it."""
+
+    name: str
+    media_type: str
+    data: bytes
+    ref: artifacts.ArtifactRef | None = None
+
+
+@dataclass(frozen=True)
 class SandboxResult:
     ok: bool
     output: str = ""
     error: str = ""
     value: str = ""
+    files: tuple[SandboxFile, ...] = ()
+    dropped: tuple[str, ...] = ()
 
     @property
     def digest(self) -> str:
-        return hashlib.sha256((self.output + "\x00" + self.value).encode()).hexdigest()[:16]
+        h = hashlib.sha256((self.output + "\x00" + self.value).encode())
+        for f in self.files:
+            h.update(f.name.encode() + hashlib.sha256(f.data).digest())
+        return h.hexdigest()[:16]
+
+    def listing(self) -> list[dict[str, Any]]:
+        """The files for a tool's answer: name, type, size and the artifact's sha256 (after `code_tools` stored them)."""
+        return [
+            {
+                "name": f.name,
+                "media_type": f.media_type,
+                "bytes": len(f.data),
+                "sha256": f.ref.sha256 if f.ref else None,
+            }
+            for f in self.files
+        ]
+
+
+def _split_files(output: str) -> tuple[str, list[SandboxFile], list[str]]:
+    """The output without the marked file lines, the files, and what was dropped (over a limit or unreadable)."""
+    kept: list[str] = []
+    files: list[SandboxFile] = []
+    dropped: list[str] = []
+    total = 0
+    for line in output.split("\n"):
+        if not line.startswith(_ARTIFACT):
+            kept.append(line)
+            continue
+        try:
+            d = json.loads(line.removeprefix(_ARTIFACT))
+            data = bytes.fromhex(str(d["hex"]))
+            name, media = str(d["name"]) or "file", str(d["media_type"]) or "application/octet-stream"
+        except (ValueError, KeyError, TypeError):
+            dropped.append("a file that could not be read")
+            continue
+        if len(files) >= MAX_FILES or total + len(data) > MAX_FILES_BYTES or len(data) > MAX_FILE_BYTES:
+            dropped.append(f"{name} (over the file limits)")
+            continue
+        total += len(data)
+        files.append(SandboxFile(name, media, data))
+    return "\n".join(kept), files, dropped
 
 
 class RunnerSession(Protocol):
@@ -296,7 +376,7 @@ class CodeSession:
     use and closed when the session is dropped, so a task that never runs code costs nothing."""
 
     def __init__(self, prelude: str = "") -> None:
-        self.prelude = prelude
+        self.prelude = BASE_PRELUDE + prelude
         self.calls = 0
         self._inner: RunnerSession | None = None
         self._finalizer: weakref.finalize[..., Any] | None = None
@@ -329,6 +409,9 @@ class CodeSession:
         except RuntimeError as e:
             return SandboxResult(False, error=str(e))
         self.calls += 1
+        if result.ok and _ARTIFACT in result.output:
+            text, found, dropped = _split_files(result.output)
+            result = SandboxResult(True, text, "", result.value, tuple(found), tuple(dropped))
         return result
 
 
@@ -348,25 +431,65 @@ def code_tools(
     handle: Callable[[ToolContext, dict[str, Any], SandboxResult], ToolResult] | None = None,
     extra_properties: dict[str, Any] | None = None,
     description: str = "",
+    kind: str = "code_output",
 ) -> list[ToolSpec]:
     """`run_python` and `get_python_docs` over `session` (none when no runner can run here, so they are not offered).
 
     `handle` turns a result into the tool's answer: the task's chance to do something with the output (diagrams apply the
-    SVG the code emitted). It is called with a failed result too. Without it the answer is the result as JSON."""
+    SVG the code emitted). It is called with a failed result too. Without it the answer is the result as JSON. Files the code
+    returned are stored as artifacts of `kind` produced by the run, and attached to the answer (images are also shown to the
+    model), whatever `handle` does."""
     if not available():
         return []
 
     def _answer(result: SandboxResult) -> ToolResult:
         if not result.ok:
             return ToolResult(text=f"Error: {result.error}", is_error=True)
-        return ToolResult(text=json.dumps({"output": result.output, "value": result.value, "digest": result.digest}))
+        body: dict[str, Any] = {"output": result.output, "value": result.value, "digest": result.digest}
+        if result.files:
+            body["artifacts"] = result.listing()
+        if result.dropped:
+            body["dropped"] = list(result.dropped)
+        return ToolResult(text=json.dumps(body))
+
+    def _store(ctx: ToolContext, result: SandboxResult) -> SandboxResult:
+        """Put the returned files in the artifact store, produced by this run."""
+        stored = tuple(
+            SandboxFile(
+                f.name,
+                f.media_type,
+                f.data,
+                artifacts.store_bytes(
+                    ctx.session,
+                    f.data,
+                    kind=kind,
+                    media_type=f.media_type,
+                    produced_by_run_id=ctx.run_id,
+                    meta={"name": f.name},
+                    root=ctx.artifact_root,
+                ),
+            )
+            for f in result.files
+        )
+        return SandboxResult(result.ok, result.output, result.error, result.value, stored, result.dropped)
 
     def _run(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         code = args.get("code")
         if not isinstance(code, str) or not code.strip():
             return ToolResult(text="Error: pass 'code': the Python to run.", is_error=True)
         result = session.run(code, reset=bool(args.get("reset")))
-        return handle(ctx, args, result) if handle is not None else _answer(result)
+        if result.ok and result.files:
+            result = _store(ctx, result)
+        answered = handle(ctx, args, result) if handle is not None else _answer(result)
+        if not answered.is_error:
+            have = {a.sha256 for a in answered.artifacts}
+            for f in result.files:
+                if f.ref is not None and f.ref.sha256 not in have:
+                    have.add(f.ref.sha256)
+                    answered.artifacts.append(f.ref)
+                    if f.media_type in _SHOWN and f.ref.sha256 not in answered.image_refs:
+                        answered.image_refs.append(f.ref.sha256)
+        return answered
 
     def _docs(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
         return ToolResult(text=BASE_DOCS + ("\n\n" + docs.strip() if docs.strip() else ""))
@@ -407,6 +530,7 @@ __all__ = [
     "CodeSession",
     "Runner",
     "RunnerSession",
+    "SandboxFile",
     "SandboxResult",
     "available",
     "code_tools",

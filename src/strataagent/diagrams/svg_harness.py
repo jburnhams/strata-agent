@@ -214,6 +214,8 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             return ToolResult(text=f"Error: {ran.error} Neither the session nor the drawing changed.", is_error=True)
         emitted, printed = script.split_output(ran.output)
         seen: dict[str, Any] = {"output": printed, "value": ran.value, "digest": ran.digest}
+        if ran.files:
+            seen["artifacts"] = ran.listing()
         if not emitted:
             return ToolResult(text=json.dumps({**seen, "drawing_changed": False}))
         kept = "Your definitions are kept; the drawing was not changed."

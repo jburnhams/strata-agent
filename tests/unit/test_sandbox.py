@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
-from strataagent import sandbox
+from strataagent import engine, sandbox
 from strataagent.tools import ToolContext
 
 RUNNERS = ["monty", "subprocess"]
@@ -106,3 +106,72 @@ def test_the_tools_keep_a_session_reset_it_and_document_it(db_session: Session, 
     assert "persist" in docs
     assert "K is seven" in docs
     assert tools["run_python"].parameters["required"] == ["code"]
+
+
+# --- artifacts ---
+
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cfc0f01f0005000201a5f645400000000049454e44ae426082"
+)
+
+
+@pytest.mark.parametrize("name", RUNNERS)
+def test_code_returns_files_and_the_output_stays_clean(name: str, monkeypatch: pytest.MonkeyPatch):
+    from strataagent import settings
+
+    if not sandbox.RUNNERS[name].available():
+        pytest.skip(f"the {name} runner cannot run here")
+    monkeypatch.setattr(settings, "sandbox_runner", lambda: name)
+    s = sandbox.CodeSession()
+    got = s.run(
+        "print('before')\nsave_artifact('notes.txt', 'héllo')\nsave_artifact('dot.png', bytes([1, 2, 255]), 'image/png')\nprint('after')\n7"
+    )
+    assert got.ok, got.error
+    assert got.output.strip().splitlines() == ["before", "after"]
+    assert got.value == "7"
+    assert [(f.name, f.media_type, f.data) for f in got.files] == [
+        ("notes.txt", "text/plain", "héllo".encode()),
+        ("dot.png", "image/png", bytes([1, 2, 255])),
+    ]
+    s.close()
+
+
+def test_a_file_over_the_limit_is_refused_inside_the_sandbox_and_the_session_survives():
+    if not sandbox.available():
+        pytest.skip("no runner here")
+    s = sandbox.CodeSession()
+    big = s.run(f"save_artifact('big.bin', bytes(10) * {sandbox.MAX_FILE_BYTES})")
+    assert not big.ok
+    assert "at most" in big.error
+    assert s.run("1 + 1").value == "2"
+    s.close()
+
+
+def test_returned_files_are_stored_as_artifacts_and_attached_to_the_result(db_session: Session, tmp_path: Path):
+    from strataagent import artifacts
+
+    if not sandbox.available():
+        pytest.skip("no runner here")
+    tools = {t.name: t for t in sandbox.code_tools(sandbox.CodeSession(), kind="scratch")}
+    spec = engine.RunSpec(
+        template_name="t",
+        system_prompt="s",
+        model="m",
+        initial_user_message="u",
+        budgets=engine.RunBudgets(max_turns=2),
+    )
+    run = engine.create_run(db_session, spec)
+    ctx = ToolContext(session=db_session, run_id=run.id, artifact_root=tmp_path)
+    code = f"save_artifact('a.txt', 'hello')\nsave_artifact('p.png', bytes.fromhex('{PNG.hex()}'), 'image/png')"
+    got = tools["run_python"].handler(ctx, {"code": code})
+    assert not got.is_error, got.text
+    body = json.loads(got.text)
+    assert [a["name"] for a in body["artifacts"]] == ["a.txt", "p.png"]
+    assert len(got.artifacts) == 2
+    assert got.image_refs == [got.artifacts[1].sha256]  # only the image is shown to the model
+    ref, data = artifacts.read_bytes(db_session, body["artifacts"][0]["sha256"], root=tmp_path)
+    assert data == b"hello"
+    assert ref.kind == "scratch"
+    assert ref.media_type == "text/plain"
+    again = tools["run_python"].handler(ctx, {"code": "1"})
+    assert json.loads(again.text).get("artifacts") is None
