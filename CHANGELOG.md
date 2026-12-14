@@ -15,6 +15,12 @@ Jonathan: try strata-agent for writing Flashtap stories, so the author can itera
 
 ## 2026-12-13
 
+**`review-data replay-score` scores several replays at once (`--workers`, default 8)**
+Jonathan: scoring 1,900 replays took hours because each matcher call ran after the last. The calls are independent, so `score_dir` runs `workers` of them in a thread pool (the model service queues them) and returns the scores in the results' order; a failed one is still not written, so the next run asks again.
+- Review fixes: any error from one call (a malformed reply too) is that result's error score and the pool goes on; progress is reported as each finishes, not in submission order; `--bulk` keeps the submitted job ids in `<out>/score-jobs.json` until every answer is in (a stopped run follows its jobs and does not pay twice) and a job gives up after `wait_s` (6 h).
+- `--bulk` (Jonathan: use the bulk endpoint so strata-models can batch them): every matcher question is submitted first at low priority (`submit_async`) and collected afterwards, so a model with a vendor batch API (Claude, paid Gemini) is batched at half price; the free group has no batch API, so there it only queues them.
+- `reviewdata/replay.py` (`score_dir(..., workers=1, bulk=False)`, `match_request`, `score_answer`), `reviewdata/cli.py` (`--workers`, `--bulk`), `tests/unit/test_review_replay.py`.
+
 **Mid-size pull requests can be split between reviewers: `review_split_chars`, built and off in every profile (`extended` stays two passes)**
 Jonathan asked for the switch at about 18,000 characters of diff on small PRs; on the measurements (same recall as two passes, a quarter to a third more turns) he then chose two passes, so no profile sets it. A diff under the size limits but over `review_split_chars` is cut into contiguous groups of about 15,000 characters (at least two), one reviewer each, pooled, no extra passes; a one-file diff is read as before.
 - `src/strataagent/review/large.py` (`make_plan(group_chars, min_groups)`, `MID_GROUP_CHARS`), `pipeline.py` (`ReviewRuntime.split_chars`, the context stage), `settings.py` (`review_split_chars`, 0 or 5000 to 150000), `runtime.py`, `profiles.py` (`Profile.split_chars`, 0 in both), `bench.py`, `cli.py` (`review bench --split-chars`).
