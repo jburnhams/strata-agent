@@ -395,3 +395,124 @@ def with_grid(source: str, brief: DiagramBrief, step: int = 100) -> str:
             )
             t.text = str(y)
     return dump(root)
+
+
+# --- working with the tree: queries and edits by id, for the author's code ---
+
+
+def find(
+    source: str,
+    *,
+    tag: str | None = None,
+    id: str | None = None,
+    attr: str | None = None,
+    value: str | None = None,
+    under: str | None = None,
+    limit: int = 200,
+) -> list[dict[str, Any]]:
+    """The elements matching every given filter, in document order: `tag` (local name), `id` (a glob like `post_*`), `attr`
+    present (and equal to `value` if given), inside the element with id `under`. Each as {id, tag, attrs, children, text}."""
+    import fnmatch
+
+    root = parse(source)
+    scope = root
+    if under:
+        found = next((el for el in root.iter() if el.attrib.get("id") == under), None)
+        if found is None:
+            raise ValueError(f"There is no element with id {under!r}.")
+        scope = found
+    out: list[dict[str, Any]] = []
+    for el in scope.iter():
+        if el is scope and under is None:
+            continue
+        if tag and local(el.tag) != tag:
+            continue
+        if id and not fnmatch.fnmatchcase(el.attrib.get("id", ""), id):
+            continue
+        if attr and (attr not in el.attrib or (value is not None and el.attrib[attr] != value)):
+            continue
+        out.append(
+            {
+                "id": el.attrib.get("id", ""),
+                "tag": local(el.tag),
+                "attrs": {k: v[:80] for k, v in el.attrib.items()},
+                "children": len(el),
+                "text": "".join(el.itertext()).strip()[:60],
+            }
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _node(root: ET.Element, element_id: str) -> ET.Element:
+    found = next((el for el in root.iter() if el.attrib.get("id") == element_id), None)
+    if found is None:
+        raise ValueError(f"There is no element with id {element_id!r}.")
+    return found
+
+
+def set_attrs(source: str, element_id: str, attrs: dict[str, str | int | float | None]) -> str:
+    """`source` with the attributes of the element `element_id` set (a value of None removes the attribute)."""
+    root = parse(source)
+    node = _node(root, element_id)
+    for k, v in attrs.items():
+        if k == "id":
+            raise ValueError("An element's id is not changed here: redraw it with set_part.")
+        if v is None:
+            node.attrib.pop(k, None)
+        else:
+            node.set(k, f"{v:g}" if isinstance(v, float) else str(v))
+    return dump(root)
+
+
+def set_text(source: str, element_id: str, words: str) -> str:
+    root = parse(source)
+    node = _node(root, element_id)
+    for child in list(node):
+        node.remove(child)
+    node.text = words
+    return dump(root)
+
+
+def translate(source: str, ids: Sequence[str], dx: float, dy: float) -> str:
+    """`source` with every part of each element in `ids` moved by (dx, dy): a translate put in front of any transform it has,
+    so it is right for every shape (a path, a polygon, a group) without rewriting coordinates."""
+    root = parse(source)
+    for element_id in ids:
+        nodes = part_nodes(root, element_id)
+        if not nodes:
+            raise ValueError(f"There is no element with id {element_id!r}.")
+        # A part inside a moved group moves with it; only the outermost nodes get the translate.
+        inner = {id(d) for n in nodes for d in n.iter() if d is not n}
+        for n in nodes:
+            if id(n) in inner:
+                continue
+            existing = n.attrib.get("transform", "")
+            n.set("transform", f"translate({dx:g} {dy:g}) {existing}".strip())
+    return dump(root)
+
+
+def recolour(source: str, mapping: dict[str, str], ids: Sequence[str] | None = None) -> str:
+    """`source` with each colour in `mapping` (hex to hex, compared case-insensitively) replaced in fill, stroke, stop-color
+    and style declarations, over the whole drawing or only inside the elements `ids`."""
+    root = parse(source)
+    want = {norm_colour(k): v for k, v in mapping.items()}
+    scopes = [n for i in ids for n in part_nodes(root, i)] if ids is not None else [root]
+    for scope in scopes:
+        for el in scope.iter():
+            for a in _COLOUR_ATTRS:
+                v = el.attrib.get(a)
+                if v and norm_colour(v) in want:
+                    el.set(a, want[norm_colour(v)])
+            style = el.attrib.get("style")
+            if style:
+                parts: list[str] = []
+                for decl in style.split(";"):
+                    if ":" in decl:
+                        k, val = decl.split(":", 1)
+                        if k.strip().lower() in _COLOUR_ATTRS and norm_colour(val.strip()) in want:
+                            decl = f"{k.strip()}:{want[norm_colour(val.strip())]}"
+                    parts.append(decl)
+                el.set("style", ";".join(parts))
+    return dump(root)

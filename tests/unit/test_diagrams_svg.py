@@ -596,3 +596,39 @@ def test_renders_carry_refs_any_version_can_be_rendered_and_compare_marks_what_c
         ctx, {"id": compared["render"], "region": {"x": 0, "y": 0, "width": 100, "height": 100}}
     )
     assert not zoom.is_error, zoom.text
+
+
+def test_code_works_on_the_tree_with_find_translate_recolour_and_set_attrs(db_session: Session, tmp_path: Path):
+    from strataagent import sandbox
+
+    if not sandbox.RUNNERS["monty"].available():
+        pytest.skip("host functions need the Monty sandbox")
+    code = (
+        "hits = find(tag='rect', id='b*')\n"
+        "names = [h['id'] for h in hits]\n"
+        "translate('hen', 10, 0)\n"
+        "recolour({'#B04030': '#202020'}, ids=['barn'])\n"
+        "set_attrs('barn', opacity=0.9)\n"
+        "set_text('hen_label', 'hen')\n"
+        "[names, attrs('barn')['fill'], attrs('barn')['opacity'], len(find(attr='fill', value='#f0e0c0'))]"
+    )
+    bad = "translate('cow', 1, 1)"
+    client = AuthorAndJudge(
+        [],
+        [
+            [_write(1)],
+            [call(2, "run_python", code=code, show=False)],
+            [call(3, "run_python", code=bad)],
+            [call(4, "get_svg")],
+        ],
+    )
+    res = _run(db_session, tmp_path, client, max_turns=6)
+    texts = [str(r["text"]) for r in results(db_session, res.run.id)]
+    done = json.loads(texts[1])
+    assert done["drawing_changed"] is True
+    assert "'barn'" in done["value"]
+    assert "#202020" in done["value"]
+    assert "no element with id 'cow'" in texts[2]
+    doc = json.loads(texts[3])["svg"]
+    assert 'transform="translate(10 0)"' in doc
+    assert 'opacity="0.9"' in doc

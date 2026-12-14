@@ -298,7 +298,53 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
         def remove_part(id: str) -> Any:
             return call(handle_remove, {"id": id})
 
+        def commit(after: str, removing: list[str] | None = None) -> dict[str, Any]:
+            problems = _commit(after, removing=removing)
+            if problems:
+                raise ValueError(" ".join(problems))
+            return {"ok": True, "version": vs.version}
+
+        def tree(fn: Callable[[], str]) -> dict[str, Any]:
+            try:
+                return commit(fn())
+            except ValueError as e:
+                raise ValueError(str(e)) from e
+
+        def find(
+            tag: str | None = None,
+            id: str | None = None,
+            attr: str | None = None,
+            value: str | None = None,
+            under: str | None = None,
+            limit: int = 200,
+        ) -> list[dict[str, Any]]:
+            return svgsource.find(vs.source, tag=tag, id=id, attr=attr, value=value, under=under, limit=limit)
+
+        def attrs(id: str) -> dict[str, str]:
+            hits = svgsource.find(vs.source, id=id, limit=1)
+            if not hits or hits[0]["id"] != id:
+                raise ValueError(f"There is no element with id {id!r}.")
+            return hits[0]["attrs"]
+
+        def set_attrs(id: str, **changes: Any) -> dict[str, Any]:
+            return tree(lambda: svgsource.set_attrs(vs.source, id, changes))
+
+        def set_text(id: str, words: str) -> dict[str, Any]:
+            return tree(lambda: svgsource.set_text(vs.source, id, words))
+
+        def translate(ids: list[str] | str, dx: float, dy: float) -> dict[str, Any]:
+            return tree(lambda: svgsource.translate(vs.source, [ids] if isinstance(ids, str) else ids, dx, dy))
+
+        def recolour(mapping: dict[str, str], ids: list[str] | None = None) -> dict[str, Any]:
+            return tree(lambda: svgsource.recolour(vs.source, mapping, ids))
+
         return {
+            "find": find,
+            "attrs": attrs,
+            "set_attrs": set_attrs,
+            "set_text": set_text,
+            "translate": translate,
+            "recolour": recolour,
             "get_svg": get_svg,
             "list_parts": list_parts,
             "check": check,

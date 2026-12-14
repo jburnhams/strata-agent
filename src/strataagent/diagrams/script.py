@@ -139,7 +139,12 @@ Example: emit(g('fence', *row(8, 20, 100, 24, lambda x, y, i: rect(x, y, 10, 50,
 Host functions (tool calls from code; they need the Monty sandbox) run the same tools you have, with the same checks, and
 return plain data: get_svg(id=None) (the document, or the parts of that id as a list), list_parts(), check() ({ok, problems,
 missing_elements, warnings, positions, boxes}), lint(), measure(ids=None, texts=None), set_part(id, xml), patch(edits) where
-edits is a list of [old, new] exact replacements (an XML diff), and remove_part(id). A change the brief forbids raises
+edits is a list of [old, new] exact replacements (an XML diff), and remove_part(id).
+XML helpers (same host functions, so same checks): find(tag=None, id=None, attr=None, value=None, under=None) lists matching
+elements as {id, tag, attrs, children, text} (`id` may be a glob like 'post_*'; `under` is an element id); attrs(id); set_attrs(id,
+**attributes) (None removes one); set_text(id, words); translate(ids, dx, dy) moves every part of those elements (it adds a
+transform, so it is right for paths and groups too); recolour({'#aa0000': '#00aa00'}, ids=None) replaces colours in fills,
+strokes and styles. A change the brief forbids raises
 ValueError with the reason (catch it to try something else); if the call fails, every change it made is undone. Code can
 read the drawing, compute the change (move every hen 20px right, recolour all the posts) and apply it, all in one call.
 Define your own helpers once, e.g. def post(x, y, i): return rect(x, y, 10, 50, fill='#a07040'), and reuse them in later calls.
