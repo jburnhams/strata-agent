@@ -7,10 +7,13 @@ seed of the strata-models `diagram` role evals (docs/diagrams.md): the primary m
 brief, and cost and turns are guards, never the score. The judge's own agreement with a person's look is a separate
 check this does not make."""
 
+import json
 import statistics
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field
 from sqlalchemy import select
@@ -61,6 +64,9 @@ class ArmRow(ApiModel):
     tokens: int = 0
     seconds: float = 0.0
     tier: int | None = None  # the brief's difficulty tier, when it comes from a corpus folder
+    # The run failed on infrastructure (the model service timed out or was unreachable) after `INFRA_RETRIES` retries: it
+    # says nothing about the arm, so it is left out of the arm's denominators instead of counting as a miss.
+    infra: bool = False
     error: str = ""
 
 
@@ -79,6 +85,18 @@ class ArmSummary(ApiModel):
     list_cost_per_met_usd: float | None = None  # total list cost over the briefs met: what one success costs
     on_frontier: bool = False  # no other arm is at least as good on met share and quality and cheaper
     failed_to_run: int
+    infra_failures: int = 0  # runs left out because the model service failed, not the arm
+
+
+INFRA_RETRIES = 2
+
+
+def _infra_failure(res: harness.DiagramResult) -> str | None:
+    """The error of a run that failed on infrastructure, else None."""
+    outcome: dict[str, Any] = res.run.outcome or {}
+    if res.run.status == "failed" and outcome.get("failure_kind") == "infra_failure":
+        return str(outcome.get("error") or "infrastructure failure")
+    return None
 
 
 class TreeCost(ApiModel):
@@ -124,47 +142,86 @@ def compare(
     llm_client: llm.LlmClient | None = None,
     root: Path | None = None,
     retrospect: bool = False,
+    workers: int = 1,
+    session_factory: Callable[[], AbstractContextManager[Session]] | None = None,
+    skip: Collection[tuple[str, str, int]] = (),
 ) -> list[ArmRow]:
     """Run every brief through every arm `runs` times. Arms alternate within a brief so a service that slows down or
     rate limits does not favour one arm. A run that cannot start or breaks is a row with `error` and `met` False (it
-    counts against its arm), never a reason to stop the comparison."""
-    rows: list[ArmRow] = []
-    for brief in briefs:
-        for repeat in range(1, runs + 1):
-            for arm in arms:
-                row = ArmRow(brief=brief.title, arm=arm, repeat=repeat)
-                try:
-                    kind, profile = parse_arm(arm)
-                    res = harness.run_diagram(
-                        s,
-                        brief,
-                        arm=kind,
-                        profile=profile,
-                        model=model,
-                        judge_model=judge_model,
-                        allow_paid=allow_paid,
-                        font_files=font_files,
-                        max_turns=max_turns,
-                        max_cost_usd=max_cost_usd,
-                        llm_client=llm_client,
-                        root=root,
-                        retrospect=retrospect,
-                    )
-                except (ValueError, RuntimeError, KeyError, llm.LlmError) as e:
-                    row.error = str(e)
-                else:
-                    row.run_id = res.run.id
-                    row.status = res.run.status
-                    row.problems = res.problems
-                    row.quality = res.quality
-                    row.judgements = res.judgements
-                    row.turns = res.run.turns
-                    row.cost_usd = res.run.cost_usd
-                    spent = tree_cost(s, res.run.id)
-                    row.list_cost_usd, row.tokens, row.seconds = spent.list_usd, spent.tokens, spent.seconds
-                    row.met = res.run.status == "done" and res.approved and not res.problems
-                rows.append(row)
-    return rows
+    counts against its arm), never a reason to stop the comparison.
+
+    `workers` runs that many at once, each on its own database session from `session_factory` (required above 1); the
+    rows come back in the order the runs were listed, whatever order they finished in. `skip` is `(brief title, arm,
+    repeat)` triples already done, left out of the plan (resuming)."""
+    plan = [
+        ArmRow(brief=brief.title, arm=arm, repeat=repeat)
+        for brief in briefs
+        for repeat in range(1, runs + 1)
+        for arm in arms
+        if (brief.title, arm, repeat) not in skip
+    ]
+    by_title = {b.title: b for b in briefs}
+
+    def one(row: ArmRow, db_session: Session) -> ArmRow:
+        def _run(kind: Literal["shapes", "svg"], profile: str | None) -> harness.DiagramResult:
+            return harness.run_diagram(
+                db_session,
+                by_title[row.brief],
+                arm=kind,
+                profile=profile,
+                model=model,
+                judge_model=judge_model,
+                allow_paid=allow_paid,
+                font_files=font_files,
+                max_turns=max_turns,
+                max_cost_usd=max_cost_usd,
+                llm_client=llm_client,
+                root=root,
+                retrospect=retrospect,
+            )
+
+        try:
+            kind, profile = parse_arm(row.arm)
+            res = _run(kind, profile)
+            for _ in range(INFRA_RETRIES):
+                if _infra_failure(res) is None:
+                    break
+                row.run_id = res.run.id
+                res = _run(kind, profile)
+        except (ValueError, RuntimeError, KeyError, llm.LlmError) as e:
+            row.error = str(e)
+            return row
+        down = _infra_failure(res)
+        if down is not None:
+            row.run_id, row.error, row.infra, row.status = res.run.id, down, True, res.run.status
+            return row
+        row.run_id = res.run.id
+        row.status = res.run.status
+        row.problems = res.problems
+        row.quality = res.quality
+        row.judgements = res.judgements
+        row.turns = res.run.turns
+        row.cost_usd = res.run.cost_usd
+        spent = tree_cost(db_session, res.run.id)
+        row.list_cost_usd, row.tokens, row.seconds = spent.list_usd, spent.tokens, spent.seconds
+        row.met = res.run.status == "done" and res.approved and not res.problems
+        return row
+
+    if workers <= 1:
+        return [one(row, s) for row in plan]
+    if session_factory is None:
+        raise ValueError("Running more than one at once needs a session_factory: each run has its own session.")
+
+    def in_own_session(row: ArmRow) -> ArmRow:
+        with session_factory() as own:
+            try:
+                return one(row, own)
+            except Exception as e:  # a worker that breaks is a row that did not run, not the end of the comparison
+                row.error = f"{type(e).__name__}: {e}"
+                return row
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(in_own_session, plan))
 
 
 def summarise(rows: Sequence[ArmRow], *, tier: int | None = None) -> list[ArmSummary]:
@@ -174,7 +231,7 @@ def summarise(rows: Sequence[ArmRow], *, tier: int | None = None) -> list[ArmSum
     chosen = [r for r in rows if tier is None or r.tier == tier]
     out: list[ArmSummary] = []
     for arm in dict.fromkeys(r.arm for r in chosen):
-        mine = [r for r in chosen if r.arm == arm]
+        mine = [r for r in chosen if r.arm == arm and not r.infra]  # an infrastructure failure is not a miss
         ran = [r for r in mine if not r.error]
         met = sum(1 for r in mine if r.met)
         total = sum(r.list_cost_usd for r in ran)
@@ -195,6 +252,7 @@ def summarise(rows: Sequence[ArmRow], *, tier: int | None = None) -> list[ArmSum
                 mean_seconds=round(statistics.fmean(r.seconds for r in ran), 1) if ran else 0.0,
                 list_cost_per_met_usd=round(total / met, 5) if met else None,
                 failed_to_run=len(mine) - len(ran),
+                infra_failures=sum(1 for r in chosen if r.arm == arm and r.infra),
             )
         )
     mark_frontier(out)
@@ -241,6 +299,11 @@ def rows_from_db(s: Session, *, root: Path | None = None) -> list[ArmRow]:
         arm = "shapes" if spec.context.get("arm") != svg_harness.ARM else (f"svg:{profile}" if profile else "svg")
         n = seen[(brief, arm)] = seen.get((brief, arm), 0) + 1
         row = ArmRow(brief=brief, arm=arm, repeat=n, run_id=run.id, status=run.status)
+        outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
+        if run.status == "failed" and outcome.get("failure_kind") == "infra_failure":
+            row.infra, row.error = True, str(outcome.get("error") or "infrastructure failure")
+            rows.append(row)
+            continue
         try:
             res = harness.finalize(s, run.id, root=root)
         except (ValueError, RuntimeError, KeyError) as e:

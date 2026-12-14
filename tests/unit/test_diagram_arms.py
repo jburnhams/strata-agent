@@ -168,3 +168,61 @@ def test_tree_cost_adds_the_runs_below_a_run(db_session: Session):
     assert got.list_usd == 0.03
     assert got.tokens == 165
     assert got.runs == 2
+
+
+def test_running_more_than_one_at_once_needs_a_session_factory_for_each_run(db_session: Session):
+    with pytest.raises(ValueError, match="session_factory"):
+        arms.compare(db_session, [make_brief()], arms=["svg"], workers=2)
+
+
+def _stub(status: str, outcome: dict[str, str] | None, run_id: int):
+    from types import SimpleNamespace
+
+    run = SimpleNamespace(id=run_id, status=status, outcome=outcome, turns=3, cost_usd=0.0)
+    return SimpleNamespace(run=run, problems=[], quality=0.9, judgements=1, approved=True)
+
+
+def test_an_infrastructure_failure_is_retried_and_then_left_out_not_counted_as_a_miss(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+):
+    down = {"failure_kind": "infra_failure", "error": "strata-models is not reachable"}
+    attempts: list[str] = []
+
+    def fake(_s: Session, brief: DiagramBrief, **kw: object):
+        attempts.append(str(kw["profile"]))
+        if kw["profile"] == "monty_xml":  # always down
+            return _stub("failed", down, len(attempts))
+        if len(attempts) == 1:  # down once, then fine
+            return _stub("failed", down, len(attempts))
+        return _stub("done", None, len(attempts))
+
+    monkeypatch.setattr(arms.harness, "run_diagram", fake)
+    rows = arms.compare(db_session, [make_brief()], arms=["svg:direct_xml", "svg:monty_xml"])
+    by = {r.arm: r for r in rows}
+    assert by["svg:direct_xml"].met
+    assert not by["svg:direct_xml"].infra
+    assert by["svg:monty_xml"].infra
+    assert not by["svg:monty_xml"].met
+    assert attempts.count("monty_xml") == arms.INFRA_RETRIES + 1
+    summary = {x.arm: x for x in arms.summarise(rows)}
+    assert summary["svg:direct_xml"].met_share == 1.0
+    assert "svg:monty_xml" not in summary or summary["svg:monty_xml"].runs == 0
+    assert sum(x.infra_failures for x in summary.values()) == 1
+
+
+def test_skip_leaves_out_runs_already_done(db_session: Session, monkeypatch: pytest.MonkeyPatch):
+    seen: list[str] = []
+
+    def fake(_s: Session, brief: DiagramBrief, **kw: object):
+        seen.append(str(kw["profile"]))
+        return _stub("done", None, len(seen))
+
+    monkeypatch.setattr(arms.harness, "run_diagram", fake)
+    rows = arms.compare(
+        db_session,
+        [make_brief()],
+        arms=["svg:direct_xml", "svg:monty_xml"],
+        skip={(make_brief().title, "svg:direct_xml", 1)},
+    )
+    assert seen == ["monty_xml"]
+    assert [r.arm for r in rows] == ["svg:monty_xml"]

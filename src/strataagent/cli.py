@@ -650,6 +650,7 @@ def _print_arm_tables(rows: "list[ArmRow]") -> None:
                 f"{'*' if x.on_frontier else ' '} {x.arm:20} {x.met:>3}/{x.runs:<3}{x.met_share:>4.0%} {quality:>8} "
                 f"{x.mean_list_cost_usd:>9.4f} {per_met:>9} {x.mean_tokens:>8} {x.mean_turns:>6} {x.mean_seconds:>6.0f}"
                 + (f"  ({x.failed_to_run} did not run)" if x.failed_to_run else "")
+                + (f"  ({x.infra_failures} left out: model service down)" if x.infra_failures else "")
             )
         print()
 
@@ -719,7 +720,10 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             arms.parse_arm(arm)
         except ValueError as e:
             sys.exit(str(e))
+    earlier: list[ArmRow] = []
     with db.session() as s:
+        if a.resume:  # carry on: runs already in the database count, and only the missing ones run
+            earlier = [r for r in arms.rows_from_db(s) if not r.infra and r.brief in {b.title for b in briefs}]
         rows = arms.compare(
             s,
             briefs,
@@ -732,7 +736,11 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             max_turns=a.max_turns,
             max_cost_usd=a.max_cost,
             retrospect=False,
+            workers=a.parallel,
+            session_factory=db.session,
+            skip={(r.brief, r.arm, r.repeat) for r in earlier},
         )
+    rows = [*earlier, *rows]
     for r in rows:
         r.tier = tier_of_title.get(r.brief)
     summary = arms.summarise(rows)
@@ -1108,6 +1116,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--tier", help="with a corpus folder: only these difficulty tiers, e.g. 3,4 (docs/diagram-briefs/corpus/)"
     )
     da.add_argument("--runs", type=int, default=1, help="runs per brief per arm")
+    da.add_argument(
+        "--resume",
+        action="store_true",
+        help="carry on a stopped comparison: runs already in the database count, only the missing ones run",
+    )
+    da.add_argument("--parallel", type=int, default=1, help="how many runs at once (each has its own database session)")
     da.add_argument(
         "--arms",
         help="comma-separated arms: shapes, svg (everything), or svg:<profile> (default: shapes,svg); profiles are in diagrams/profiles.py",
