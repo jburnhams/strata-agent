@@ -10,7 +10,7 @@ position checks of the brief (`left_of`, `inside`, ...), the labels, the palette
 never judged better)."""
 
 from collections.abc import Iterable, Sequence
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import numpy as np
 from PIL import Image
@@ -32,6 +32,20 @@ class RelationResult(ApiModel):
     detail: str = ""
 
 
+Severity = Literal["hard", "soft"]
+
+
+class Finding(ApiModel):
+    """One universal finding (`universal.py`): `hard` ones are failures that block `Complete`; `soft` ones are graduated
+    by `penalty` from 0 (fine) to 1 (as bad as it gets) and never block."""
+
+    id: str  # the kind: text-hidden, contrast, ...
+    severity: Severity
+    message: str  # what is wrong, where, and how to fix it
+    subjects: list[str] = Field(default_factory=lambda: [])  # the text or element names it is about
+    penalty: float = 1.0
+
+
 class CheckReport(ApiModel):
     """The code checks of one drawing. `problems` is empty exactly when every check passes."""
 
@@ -40,6 +54,8 @@ class CheckReport(ApiModel):
     relations: list[RelationResult] = Field(default_factory=lambda: [])
     boxes: dict[str, Box] = Field(default_factory=lambda: {})
     warnings: list[str] = Field(default_factory=lambda: [])
+    # The universal findings (hard and soft) with the hard ones also in `problems`: see `universal.py`.
+    findings: list[Finding] = Field(default_factory=lambda: [])
 
     @property
     def ok(self) -> bool:

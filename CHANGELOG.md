@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-14 (stacked on the diagram task: `claude/diagram-svg-agent`)
 
+**Universal checks: hard failures and graduated improvements**
+Jonathan: checks that apply to every picture (no overlapping text), run automatically each turn with useful feedback, separating hard failures from softer graduated improvements.
+- `diagrams/universal.py` (new): hard findings (text hidden under a shape, text unreadable against its real backdrop, text too small, plus the existing overlap and off-edge ones) block `Complete`; soft findings carry a 0 to 1 penalty (contrast, small text, crowding, label sizes, margin, small or off-centre drawing, crossing lines, static lints) and add up to `quality`. `checks.Finding`, `CheckReport.findings`; every change answer carries `checks` (`fix_first`, `improve`, `quality`); `check` and `judge` return them; the svg harness caches one report per drawing. `arms`: mean `quality` per arm. Tests in `test_diagram_universal.py`.
+
 **Diagram corpus for evals**
 Jonathan: a list of scientific, educational and children's-story illustrations across difficulty, some very hard, for future evals.
 - `docs/diagram-briefs/corpus/`: 24 briefs (6 per tier: easy, medium, hard, very hard; science, education, story) with `index.json` and a README. `diagram-arms` takes a folder and `--tier 3,4`. Each brief has a judge-only `spec` (purpose, facts, weighted checks, composition, style, common failures, good and poor anchors), appended to the judge's rubric and never shown to the author.

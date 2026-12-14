@@ -61,6 +61,18 @@ Jonathan, 2026-12-14: the key comparison is against ordinary direct LLM output. 
 
 `strata-agent diagram-arms BRIEFS --ladder --runs 2` runs the five steps (or `--arms svg:direct_xml,svg:monty_xml,shapes`) and prints met share, turns, judgements and cost per arm. A run records its profile, and replay rebuilds the session with it.
 
+## Universal checks: hard failures and graduated improvements (`diagrams/universal.py`)
+
+Jonathan, 2026-12-14: besides a brief's own requirements, checks that apply to every picture (no overlapping text, ...), run automatically each turn, giving the author useful feedback, and separating hard failures from softer, graduated improvements.
+
+Every change answer carries `checks`, and `check` returns the same fields (more of them):
+
+- **Hard** (`fix_first`): failures that block `Complete`, each saying what is wrong, where and how to fix it. Text over text, text touching or past the edge, text that draws nothing (existing); **text hidden under a shape drawn over it** (35% or more of its solid ink covered), **text unreadable against what is behind it** (contrast under 1.8, measured against the render without text, not the page background), **text too small** (under 7 px of ink).
+- **Soft** (`improve`, biggest penalty first, at most 4 in a change answer): each has a `penalty` from 0 to 1 that grows with how far the measure is from good: contrast between 1.8 and 4.5, text 7 to 11 px tall, a label partly hidden (5 to 35%), labels closer than 4 px, more than four different label sizes, the drawing within 10 px of the edge, filling under 30% of the picture, off-centre, crossing `<line>`s (leaders and connectors), and every static lint. They never block.
+- **`quality`**: 1 minus the penalties (each soft finding multiplies the score by `1 - penalty/2`, so many small ones add up without any being a failure); a hard failure caps it at 0.5. `judge` returns the approved drawing's quality; `diagram-arms` reports the mean `quality` per arm next to the share of briefs met, a second number for evals.
+
+The prompt tells the author to fix the hard ones, then the largest penalties while cheap, and not to chase a penalty under 0.2. These checks are the same in every profile of the ladder (they are feedback, not a tool).
+
 ## How a run goes
 
 1. The author gets the brief as text and the tools `add_shape`, `edit_shape`, `remove_shape`, `list_shapes`, `rollback`, `render` (whole picture or a zoomed region), `check`, `judge`, plus the Keel built-ins and `Complete`. Every change shows the new render in the same answer.

@@ -690,6 +690,7 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
     for x in summary:
         print(
             f"  {x.arm:20} met {x.met}/{x.runs} ({x.met_share:.0%})  mean cost ${x.mean_cost_usd:.4f}  turns {x.mean_turns}  judgements {x.mean_judgements}"
+            + (f"  quality {x.mean_quality:.2f}" if x.mean_quality is not None else "")
             + (f"  ({x.failed_to_run} did not run)" if x.failed_to_run else "")
         )
     return 0

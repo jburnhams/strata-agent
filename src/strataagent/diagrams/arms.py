@@ -49,6 +49,7 @@ class ArmRow(ApiModel):
     status: str = ""
     met: bool = False
     problems: list[str] = Field(default_factory=lambda: [])
+    quality: float | None = None  # the universal-checks quality of the approved drawing (svg arms)
     judgements: int = 0
     turns: int = 0
     cost_usd: float = 0.0
@@ -63,6 +64,7 @@ class ArmSummary(ApiModel):
     mean_cost_usd: float
     mean_turns: float
     mean_judgements: float
+    mean_quality: float | None = None  # over the runs that have a drawing (svg arms)
     failed_to_run: int
 
 
@@ -113,6 +115,7 @@ def compare(
                     row.run_id = res.run.id
                     row.status = res.run.status
                     row.problems = res.problems
+                    row.quality = res.quality
                     row.judgements = res.judgements
                     row.turns = res.run.turns
                     row.cost_usd = res.run.cost_usd
@@ -137,6 +140,9 @@ def summarise(rows: Sequence[ArmRow]) -> list[ArmSummary]:
                 mean_cost_usd=round(statistics.fmean(r.cost_usd for r in ran), 4) if ran else 0.0,
                 mean_turns=round(statistics.fmean(r.turns for r in ran), 1) if ran else 0.0,
                 mean_judgements=round(statistics.fmean(r.judgements for r in ran), 1) if ran else 0.0,
+                mean_quality=round(statistics.fmean(r.quality for r in ran if r.quality is not None), 3)
+                if any(r.quality is not None for r in ran)
+                else None,
                 failed_to_run=len(mine) - len(ran),
             )
         )

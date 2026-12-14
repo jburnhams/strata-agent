@@ -9,6 +9,7 @@ exists, so every step is still a stored, replayable, revertible state and the ju
 
 Which arm draws better is not decided by argument: `scripts/diagram_arms.py` runs both on the same briefs."""
 
+import contextlib
 import io
 import json
 from collections.abc import Callable
@@ -21,7 +22,7 @@ from strata_python.svg import SvgValidationError, render
 
 from strataagent import llm, sandbox, xmlinspect
 from strataagent.builtins import keel_builtin_tools
-from strataagent.diagrams import checks, harness, judge, lint, profiles, script, sections, svgsource
+from strataagent.diagrams import checks, harness, judge, lint, profiles, script, sections, svgsource, universal
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
@@ -66,6 +67,11 @@ _PROMPT_MID = """
    shape need work most, and whether the approved drawing is good enough to stop.
 5. As soon as `judge` says good enough to stop and `check` finds nothing, call `Complete`; do not polish further. Account for
    every requirement with the evidence you saw, using its text exactly as given."""
+_PROMPT_CHECKS = """
+   Every change answer also carries `checks`: universal checks of any picture. `fix_first` lists hard failures (text over text,
+   off the edge, hidden under a shape, unreadable against its backdrop, too small); they block `Complete`. `improve` lists soft
+   findings, each with a penalty from 0 to 1 (larger is further from good), and `quality` (1 is nothing left to improve): fix
+   the hard ones, then the biggest penalties while they are cheap to fix; do not chase a penalty under 0.2."""
 _PROMPT_LINT = """
    A change answer lists lint warnings (a path that will not draw, a shape with no fill, ...); `lint`, `measure` (box of any element,
    width of any text) and `render` with `grid` help to place things. A document you write is auto-repaired where the repair is safe
@@ -83,6 +89,7 @@ def system_prompt(profile: profiles.Profile | None = None) -> str:
         + (_PROMPT_SECTION if profiles.offers(p, "draw_section") else "")
         + (_PROMPT_PYTHON if p.python else "")
         + _PROMPT_MID
+        + _PROMPT_CHECKS
         + (_PROMPT_LINT if profiles.offers(p, "lint") else "")
         + _PROMPT_TAIL
     )
@@ -109,6 +116,7 @@ class SvgSession:
     last: judge.Judgement | None = None
     code: sandbox.CodeSession = field(default_factory=script.new_session)
     profile: profiles.Profile = field(default_factory=lambda: profiles.get(None))
+    _reports: dict[str, checks.CheckReport] = field(default_factory=lambda: {})
 
     def snapshot(self) -> None:
         self.version += 1
@@ -125,7 +133,12 @@ class SvgSession:
             self.snapshot()
 
     def report(self, source: str | None = None) -> checks.CheckReport:
-        return svgsource.check_source(source or self.source, self.brief, self.font_files)
+        text = source or self.source
+        cached = self._reports.get(text)
+        if cached is None:  # one render pass per distinct drawing: a change answer, `check` and `Complete` share it
+            cached = svgsource.check_source(text, self.brief, self.font_files)
+            self._reports = {text: cached}
+        return cached.model_copy(deep=True)
 
     def approved_report(self) -> checks.CheckReport:
         """The code checks of the approved drawing."""
@@ -207,6 +220,9 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
         notes = _lint_notes()
         if notes:
             answer = {**answer, "lint": notes}
+        # The universal checks run on every change: hard failures to fix, graduated improvements to weigh.
+        with contextlib.suppress(ValueError, SvgValidationError):
+            answer = {**answer, "checks": universal.feedback(vs.report().findings)}
         if args.get("show") is False:
             return ToolResult(text=json.dumps({**answer, "version": vs.version}))
         try:
@@ -637,6 +653,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
                     "problems": rep.problems,
                     "missing_elements": rep.missing,
                     "warnings": rep.warnings[:12],
+                    **universal.feedback(rep.findings, limit=8),
                     "positions": [r.model_dump(mode="json") for r in rep.relations],
                     "boxes": {k: [round(x) for x in v] for k, v in rep.boxes.items()},
                     "version": vs.version,
@@ -724,6 +741,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
                     "worst_element": verdict.worst_element,
                     "reason": verdict.reason,
                     "code_problems_left": outstanding,
+                    "quality": universal.quality(vs.report(vs.approved if kept else None).findings),
                     "approved_version": vs.approved_version,
                     "version": vs.version,
                     "judgements_left": harness.MAX_JUDGEMENTS - vs.judgements,

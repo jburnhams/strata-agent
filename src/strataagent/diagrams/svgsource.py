@@ -15,7 +15,7 @@ from typing import Any
 
 from strata_python.svg import SvgValidationError, validate_and_measure_svg
 
-from strataagent.diagrams import checks, lint
+from strataagent.diagrams import checks, lint, universal
 from strataagent.diagrams.brief import HEX, ID, DiagramBrief, norm_colour
 from strataagent.diagrams.checks import PART_JOIN, CheckReport
 
@@ -274,7 +274,7 @@ def outline(root: ET.Element) -> list[dict[str, Any]]:
 # --- measuring on the render ---
 
 
-def _isolated(root: ET.Element, keep: Callable[[ET.Element], bool]) -> str:
+def isolated(root: ET.Element, keep: Callable[[ET.Element], bool]) -> str:
     """A copy of the document that draws only the nodes `keep` picks (and what is inside them)."""
     copy = ET.fromstring(dump(root))  # noqa: S314 - our own serialisation
 
@@ -294,7 +294,7 @@ def _isolated(root: ET.Element, keep: Callable[[ET.Element], bool]) -> str:
 
 def element_box(root: ET.Element, element_id: str, brief: DiagramBrief, fonts: Sequence[str]) -> checks.Box | None:
     wanted = {n.attrib["id"] for n in part_nodes(root, element_id)}
-    svg = _isolated(root, lambda el: el.attrib.get("id") in wanted)
+    svg = isolated(root, lambda el: el.attrib.get("id") in wanted)
     return checks.ink_box(svg, brief.width, brief.height, fonts)
 
 
@@ -308,7 +308,7 @@ def text_boxes(
         marker = f"k{n}"
         node.set("data-k", marker)
         try:
-            svg = _isolated(root, lambda el, marker=marker: el.attrib.get("data-k") == marker)
+            svg = isolated(root, lambda el, marker=marker: el.attrib.get("data-k") == marker)
         finally:
             del node.attrib["data-k"]
         label = "".join(node.itertext()).strip()
@@ -338,7 +338,14 @@ def check_source(source: str, brief: DiagramBrief, fonts: Sequence[str] = ()) ->
     report.problems += blank_texts(boxes, brief)
     layout_problems, layout_warnings = lint.layout_lints([(n, b, f) for n, b, f in boxes if b is not None], brief)
     report.problems += layout_problems
-    report.warnings += layout_warnings + lint.lint(root, brief)
+    static = lint.lint(root, brief)
+    report.warnings += layout_warnings + static
+    report.findings += [checks.Finding(id="text-layout", severity="hard", message=m) for m in layout_problems]
+    report.findings += [checks.Finding(id="lint", severity="soft", message=m, penalty=0.15) for m in static]
+    for f in universal.findings(source, root, brief, fonts, boxes):
+        report.findings.append(f)
+        if f.severity == "hard":
+            report.problems.append(f.message)
     for e in brief.elements:
         if not part_nodes(root, e.id):
             report.missing.append(e.id)
