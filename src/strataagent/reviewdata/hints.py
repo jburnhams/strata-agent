@@ -13,6 +13,7 @@ or of any later one can reach it):
 (no file: no hint, the review is the plain one) and the result is scored like any other arm."""
 
 import datetime
+import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -146,8 +147,10 @@ def build_embeddings(
     texts: list[str] = []
     owner: list[tuple[str, int]] = []
     for k in sorted(targets):
-        title, files = inputs.get(k, ("", []))
-        for c in diff_chunks(files) or [title]:
+        if k not in inputs:
+            continue  # nothing stored for this pull request: nothing to embed (an empty text would embed as noise)
+        title, files = inputs[k]
+        for c in diff_chunks(files) or ([title] if title else []):
             texts.append(c)
             owner.append(k)
     vecs = embed(texts, embedder)
@@ -260,14 +263,16 @@ def write_hints(
                 text = similar_hint(key, created, emb)
             elif kind == "themes":
                 cutoff = month_start(created[key])
-                ck = f"{repo}|{cutoff.date()}"
+                earlier = [
+                    (k, g, v)
+                    for k, items in emb.gold.items()
+                    if k[0] == repo and k in created and created[k] < cutoff
+                    for g, v in items
+                ]
+                # the key carries a fingerprint of the findings, so re-judged or added findings write fresh rules
+                finger = hashlib.sha256("\n".join(sorted(str(g) for _, g, _ in earlier)).encode()).hexdigest()[:10]
+                ck = f"{repo}|{cutoff.date()}|{finger}"
                 if ck not in cache:
-                    earlier = [
-                        (k, g, v)
-                        for k, items in emb.gold.items()
-                        if k[0] == repo and k in created and created[k] < cutoff
-                        for g, v in items
-                    ]
                     cache[ck] = theme_rules(earlier, ask)
                 text = themes_hint(cache[ck])
             else:

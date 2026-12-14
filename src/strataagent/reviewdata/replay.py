@@ -367,6 +367,7 @@ def run_one(
             row["head"] = pr.head_sha
             hint = hints.read_hint(out_dir, arm.hints, repo, number) if arm.hints else ""
             row["hint_sha"] = hint_sha(hint)
+            result_path(out_dir, arm.name, repo, number, repeat).with_suffix(".score.json").unlink(missing_ok=True)
             out = bench.run_bench_task(
                 session,
                 env={"RB_PR_JSON": str(pr_json), "RB_REPO": str(tree), "RB_AGENT": f"replay-{arm.name}"},

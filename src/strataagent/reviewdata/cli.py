@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -429,7 +430,7 @@ def cmd_replay_hints(a: argparse.Namespace) -> int:
     print(f"embedding the diffs and findings of {len(targets)} pull requests with {a.embed_model}", flush=True)
     emb = hints.build_embeddings(inputs, targets, hints.strata_embedder(a.embed_model, settings.models_url()))
     cache_file = (
-        out / "hints" / "cache" / "themes-rules.json"
+        out / "hints" / "cache" / f"themes-rules-{re.sub(r'[^A-Za-z0-9._-]', '_', model)}.json"
     )  # not `hints/*.json`: `load_results` reads `<folder>/*.json`
     cache = hints.load_cache(cache_file)
     made = hints.write_hints(out, kinds, targets, created, emb, hints.asker(client, model), cache)

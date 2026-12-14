@@ -108,7 +108,10 @@ def test_theme_hints_come_only_from_pull_requests_before_the_month_of_the_one_re
     assert "Keep handlers small." in hints.read_hint(tmp_path, "themes", "o/r", 7)
     assert hints.read_hint(tmp_path, "themes", "o/r", 1) == ""
     assert "finding 7" not in seen[0]  # its own findings never reach the rule
-    assert set(cache) == {"o/r|2026-02-01", "o/r|2026-01-01"}
+    assert {k.rsplit("|", 1)[0] for k in cache} == {
+        "o/r|2026-02-01",
+        "o/r|2026-01-01",
+    }  # each key ends in a fingerprint
 
 
 def test_hint_arms_exist_and_the_other_arms_keep_their_configuration() -> None:
@@ -135,3 +138,59 @@ def test_review_config_carries_the_hint_as_the_repository_conventions() -> None:
 
     assert review_config("o/r", "be careful").for_repo("o/r").conventions == "be careful"
     assert review_config("o/r").for_repo("o/r").conventions == ""
+
+
+def test_build_embeddings_skips_pull_requests_with_nothing_stored() -> None:
+    seen: list[list[str]] = []
+
+    def embedder(texts: list[str]) -> np.ndarray:
+        seen.append(texts)
+        return np.ones((len(texts), 2))
+
+    targets = {("o/r", 1): {"gold": []}, ("o/r", 2): {"gold": []}}
+    emb = hints.build_embeddings({("o/r", 1): ("title", [])}, targets, embedder)
+    assert seen
+    assert all(seen[0])  # no empty text reached the embedder
+    assert ("o/r", 2) not in emb.prs
+
+
+def test_new_findings_write_new_theme_rules(tmp_path: Path) -> None:
+    created = {("o/r", n): D(2026, 1, n) for n in range(1, 7)} | {("o/r", 7): D(2026, 2, 2)}
+    targets = {k: {"gold": []} for k in created}
+    cache: dict[str, list[str]] = {}
+    asked: list[str] = []
+
+    def ask(prompt: str) -> str:
+        asked.append(prompt)
+        return "Rule."
+
+    def emb(label: str) -> hints.Embeddings:
+        return hints.Embeddings(
+            prs={},
+            gold={k: [(gold(f"{label} {k[1]}"), v(1, 0)), (gold(f"{label}b {k[1]}"), v(1, 0.01))] for k in created},
+        )
+
+    hints.write_hints(tmp_path, ["themes"], targets, created, emb("one"), ask, cache)
+    hints.write_hints(tmp_path, ["themes"], targets, created, emb("one"), ask, cache)
+    n = len(asked)
+    hints.write_hints(tmp_path, ["themes"], targets, created, emb("two"), ask, cache)
+    assert len(asked) > n  # the same findings reuse the written rules; changed findings do not
+
+
+def test_strata_embedder_uses_the_configured_models_url_and_batches(monkeypatch: Any) -> None:
+    import os
+    from types import SimpleNamespace
+
+    from strata_python.clients import models as sm
+
+    calls: list[tuple[int, str]] = []
+
+    def fake_embed(texts: list[str], **kw: Any) -> Any:
+        calls.append((len(texts), os.environ["STRATA_MODELS_URL"]))
+        return SimpleNamespace(vectors=[[1.0, 0.0]] * len(texts))
+
+    monkeypatch.setattr(sm, "embed_text", fake_embed)
+    monkeypatch.setenv("STRATA_MODELS_URL", "http://wrong")
+    vectors = hints.strata_embedder("bge-m3", "http://models:1")([f"t{i}" for i in range(300)])
+    assert vectors.shape == (300, 2)
+    assert calls == [(256, "http://models:1"), (44, "http://models:1")]
