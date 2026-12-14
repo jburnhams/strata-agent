@@ -229,12 +229,12 @@ def compare(
         raise ValueError("Running more than one at once needs a session_factory: each run has its own session.")
 
     def in_own_session(row: ArmRow) -> ArmRow:
-        with session_factory() as own:
-            try:
+        try:  # a worker that breaks is a row that did not run, not the end of the comparison
+            with session_factory() as own:
                 return one(row, own)
-            except Exception as e:  # a worker that breaks is a row that did not run, not the end of the comparison
-                row.error = f"{type(e).__name__}: {e}"
-                return row
+        except Exception as e:
+            row.error = f"{type(e).__name__}: {e}"
+            return row
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return list(pool.map(in_own_session, plan))

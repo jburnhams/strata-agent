@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from diagram_support import FIRST, FONT, AuthorAndJudge, call, complete, make_brief
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from strataagent import cli
@@ -228,3 +229,29 @@ def test_skip_leaves_out_runs_already_done(db_session: Session, monkeypatch: pyt
     )
     assert seen == ["monty_xml"]
     assert [r.arm for r in rows] == ["svg:monty_xml"]
+
+
+def test_parallel_runs_each_get_their_own_session_on_one_shared_engine(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+):
+    from strataagent import db
+
+    seen: list[int] = []
+
+    def fake(session: Session, brief: DiagramBrief, **kw: object):
+        seen.append(id(session))
+        session.execute(text("select 1"))
+        return _stub("done", None, len(seen))
+
+    monkeypatch.setattr(arms.harness, "run_diagram", fake)
+    with db.sessions() as factory:
+        rows = arms.compare(
+            db_session,
+            [make_brief()],
+            arms=["svg:direct_xml", "svg:monty_xml", "svg:monty_strings", "svg:monty_domain"],
+            workers=4,
+            session_factory=factory,
+        )
+    assert [r.arm for r in rows] == ["svg:direct_xml", "svg:monty_xml", "svg:monty_strings", "svg:monty_domain"]
+    assert all(r.met for r in rows)
+    assert len(set(seen)) == 4

@@ -721,7 +721,7 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
         except ValueError as e:
             sys.exit(str(e))
     earlier: list[ArmRow] = []
-    with db.session() as s:
+    with db.session() as s, db.sessions() as session_factory:
         if a.resume:  # carry on: runs already in the database count, and only the missing ones run
             earlier = [r for r in arms.rows_from_db(s) if not r.infra and r.brief in {b.title for b in briefs}]
         rows = arms.compare(
@@ -737,7 +737,7 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             max_cost_usd=a.max_cost,
             retrospect=False,
             workers=a.parallel,
-            session_factory=db.session,
+            session_factory=session_factory,
             skip={(r.brief, r.arm, r.repeat) for r in earlier},
         )
     rows = [*earlier, *rows]
