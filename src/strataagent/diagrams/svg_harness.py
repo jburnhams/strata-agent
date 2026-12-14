@@ -9,11 +9,14 @@ exists, so every step is still a stored, replayable, revertible state and the ju
 
 Which arm draws better is not decided by argument: `scripts/diagram_arms.py` runs both on the same briefs."""
 
+import io
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+import numpy as np
+from PIL import Image
 from strata_python.svg import SvgValidationError, render
 
 from strataagent import llm, sandbox, xmlinspect
@@ -46,6 +49,8 @@ How to work. Turns are limited, so write early and do several things in one turn
    `x`, `y` (the baseline), `font-size` and `text-anchor` and only the listed words. Colours are hex, from the palette if it has one.
 2. Look at the picture each change returns. Then call `check`: code measures the drawing against the brief (every element and
    label present, positions, palette) and says exactly what is wrong. Fix those before you ask for a judgement.
+   `render` returns the picture's artifact ref: view it again, crop or zoom with `InspectImage` (full-resolution region crops), render
+   an earlier `version`, and `compare` two versions (side by side with the changed pixels in red) to see what a change touched.
    A big diagram with many elements or distinct areas: `draw_section` hands sections (element ids, a region, the labels) to
    sub-agents that draw them one after another; then look at the whole and fix the seams yourself.
    For repeated or computed shapes (a row of posts, a ring of petals) use `run_python`: a persistent Python session, so a helper
@@ -108,6 +113,30 @@ class SvgSession:
         )
 
 
+def diff_pngs(before: bytes, after: bytes) -> tuple[bytes, float, list[int] | None]:
+    """A PNG of `before`, `after` and `after` with the changed pixels in red, side by side; the share of pixels that changed
+    and their box [x0, y0, x1, y1] (None when nothing did)."""
+    with Image.open(io.BytesIO(before)) as a, Image.open(io.BytesIO(after)) as b:
+        ia, ib = a.convert("RGB"), b.convert("RGB")
+    if ia.size != ib.size:
+        raise ValueError("The two versions render at different sizes.")
+    pa, pb = np.asarray(ia, dtype=np.int16), np.asarray(ib, dtype=np.int16)
+    changed = np.abs(pa - pb).max(axis=2) > 12
+    marked = np.asarray(ib, dtype=np.uint8).copy()
+    marked = (marked * 0.35 + 255 * 0.65).astype(np.uint8)
+    marked[changed] = (230, 30, 30)
+    ys, xs = np.nonzero(changed)
+    box = [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1] if len(xs) else None
+    gap = 8
+    canvas = Image.new("RGB", (ia.width * 3 + gap * 2, ia.height), (120, 120, 120))
+    canvas.paste(ia, (0, 0))
+    canvas.paste(ib, (ia.width + gap, 0))
+    canvas.paste(Image.fromarray(marked), (2 * (ia.width + gap), 0))
+    out = io.BytesIO()
+    canvas.save(out, format="PNG")
+    return out.getvalue(), float(changed.mean()), box
+
+
 def new_session(
     brief: DiagramBrief, *, font_files: list[str], judge_model: str, client: llm.LlmClient | None
 ) -> SvgSession:
@@ -147,7 +176,8 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             ref = harness.store_artifact(ctx, vs.png(), kind="diagram_render", media_type="image/png")
         except Exception as e:  # whatever it was, the change stands
             return ToolResult(text=json.dumps({**answer, "version": vs.version, "not_shown": str(e)}))
-        return ToolResult(text=json.dumps({**answer, "version": vs.version}), artifacts=[ref], image_refs=[ref.sha256])
+        shown = {**answer, "version": vs.version, "render": f"artifact://{ref.sha256}"}
+        return ToolResult(text=json.dumps(shown), artifacts=[ref], image_refs=[ref.sha256])
 
     def _lint_notes() -> list[str]:
         """Warnings on the current source (cheap, static: no render), at most 8."""
@@ -418,16 +448,52 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
         vs.snapshot()
         return ToolResult(text=json.dumps({"restored_from": version, "version": vs.version}))
 
+    def source_of(which: Any) -> tuple[str, str]:
+        """(source, name) of `which`: the current drawing (None), "approved", or a version number."""
+        if which in (None, "", "current"):
+            return vs.source, f"version {vs.version}"
+        if which == "approved":
+            return vs.approved, f"approved (version {vs.approved_version})"
+        try:
+            v = int(which)
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"A version is a number, 'approved' or 'current', not {which!r}.") from e
+        snap = vs.snapshots.get(v)
+        if snap is None:
+            raise ValueError(f"There is no version {v}. Versions: {sorted(vs.snapshots)[-10:]}.")
+        return snap, f"version {v}"
+
     def handle_render(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         try:
             region = harness.parse_region(args.get("region"))
-            png = vs.png(svgsource.with_grid(vs.source, vs.brief) if args.get("grid") else None)
+            source, name = source_of(args.get("version"))
+            png = vs.png(svgsource.with_grid(source, vs.brief) if args.get("grid") else source)
             if region is not None:
                 png = harness.crop_png(png, region)
         except (ValueError, SvgValidationError) as e:
             return ToolResult(text=f"Error: {e}", is_error=True)
         ref = harness.store_artifact(ctx, png, kind="diagram_render", media_type="image/png")
-        return ToolResult(text=json.dumps({"version": vs.version}), artifacts=[ref], image_refs=[ref.sha256])
+        body = {"version": vs.version, "rendered": name, "render": f"artifact://{ref.sha256}"}
+        return ToolResult(text=json.dumps(body), artifacts=[ref], image_refs=[ref.sha256])
+
+    def handle_compare(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        """Before and after side by side with what changed marked, and how much changed."""
+        try:
+            before, bname = source_of(args.get("a", "approved"))
+            after, aname = source_of(args.get("b"))
+            png, share, box = diff_pngs(vs.png(before), vs.png(after))
+        except (ValueError, SvgValidationError) as e:
+            return ToolResult(text=f"Error: {e}", is_error=True)
+        ref = harness.store_artifact(ctx, png, kind="diagram_render", media_type="image/png")
+        body: dict[str, Any] = {
+            "a": bname,
+            "b": aname,
+            "changed_share": round(share, 4),
+            "changed_box": box,
+            "render": f"artifact://{ref.sha256}",
+            "layout": "left: a, middle: b, right: b with the changed pixels in red",
+        }
+        return ToolResult(text=json.dumps(body), artifacts=[ref], image_refs=[ref.sha256])
 
     def handle_lint(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
         """Every lint of the current source: static warnings and the render-based layout ones."""
@@ -730,10 +796,17 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
         ),
         ToolSpec(
             name="render",
-            description="Show the drawing as it renders now. Optional region {x, y, width, height} to zoom in on.",
+            description=(
+                "Show the drawing as it renders (now, or an earlier `version`, or 'approved'). Optional region {x, y, width, height} "
+                "to zoom in on. The answer gives the picture's artifact ref, which InspectImage can view again, crop and zoom."
+            ),
             parameters={
                 "type": "object",
                 "properties": {
+                    "version": {
+                        "type": ["integer", "string"],
+                        "description": "A version number, 'approved' or 'current'.",
+                    },
                     "grid": {
                         "type": "boolean",
                         "description": "Overlay a coordinate grid (a line and number every 100 px) to read positions.",
@@ -761,6 +834,23 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             ),
             parameters={"type": "object", "properties": {}},
             handler=handle_check,
+            read_only=True,
+        ),
+        ToolSpec(
+            name="compare",
+            description=(
+                "Two versions side by side with what changed marked in red, and the share of the picture that changed. `a` "
+                "(default 'approved') and `b` (default the current drawing) are a version number, 'approved' or 'current'. Use it to "
+                "check that a change touched only what you meant to."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "a": {"type": ["integer", "string"]},
+                    "b": {"type": ["integer", "string"]},
+                },
+            },
+            handler=handle_compare,
             read_only=True,
         ),
         ToolSpec(

@@ -557,3 +557,42 @@ def test_a_big_document_is_summarised_not_read_whole_unless_asked(db_session: Se
         "<artifact "
     )  # `full` is big, so the engine stores it and leaves a stub, as for any tool output
     assert json.loads(texts[2])["id"] == "hen"
+
+
+def test_renders_carry_refs_any_version_can_be_rendered_and_compare_marks_what_changed(
+    db_session: Session, tmp_path: Path
+):
+    client = AuthorAndJudge(
+        [],
+        [
+            [_write(1)],
+            [call(2, "patch_svg", edits=[{"old": 'x="40" y="80"', "new": 'x="60" y="80"'}], show=False)],
+            [call(3, "render", version=2)],
+            [call(4, "compare", a=2, b="current")],
+            [call(5, "compare", a=99)],
+            [call(6, "render", version="approved", grid=True)],
+        ],
+    )
+    res = _run(db_session, tmp_path, client, max_turns=8)
+    rows = results(db_session, res.run.id)
+    written = json.loads(str(rows[0]["text"]))
+    assert written["render"].startswith("artifact://")
+    rendered = json.loads(str(rows[2]["text"]))
+    assert rendered["rendered"] == "version 2"
+    assert rendered["render"].startswith("artifact://")
+    compared = json.loads(str(rows[3]["text"]))
+    assert 0 < compared["changed_share"] < 0.2
+    assert compared["changed_box"][0] >= 40
+    assert "no version 99" in str(rows[4]["text"]).lower()
+    assert "approved" in json.loads(str(rows[5]["text"]))["rendered"]
+    ref, png = artifacts.read_bytes(db_session, compared["render"].removeprefix("artifact://"), root=tmp_path)
+    assert ref.media_type == "image/png"
+    assert png[:4] == b"\x89PNG"
+    from strataagent import builtins
+    from strataagent.tools import ToolContext
+
+    ctx = ToolContext(session=db_session, run_id=res.run.id, artifact_root=tmp_path)
+    zoom = builtins.make_inspect_image_tool().handler(
+        ctx, {"id": compared["render"], "region": {"x": 0, "y": 0, "width": 100, "height": 100}}
+    )
+    assert not zoom.is_error, zoom.text
