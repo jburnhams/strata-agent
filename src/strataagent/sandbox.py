@@ -215,10 +215,18 @@ class Runner(Protocol):
 # --- the subprocess runner ---
 
 
+def _python_in_usr() -> bool:
+    """Whether `/usr/bin/python3` is a real file under `/usr` (not a link to a toolcache outside it, which the sandbox cannot see)."""
+    try:
+        return Path(_PYTHON).resolve(strict=True).is_relative_to("/usr")
+    except OSError:
+        return False
+
+
 def sandbox_command(scratch: Path) -> list[str] | None:
     """The argv that runs `runner.py` in `scratch` with no network and nothing of the host but a read-only /usr, or None."""
     bwrap = shutil.which("bwrap")
-    if bwrap and Path(_PYTHON).exists():
+    if bwrap and _python_in_usr():
         return [
             bwrap,
             *["--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib"],
