@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-14
 
+**Replay hints: what reviewers said on earlier pull requests of the same repository, as two replay arms (`normal-similar`, `normal-themes`)**
+Jonathan: a repo guide that learns from earlier pull requests, not only the repository's files; embeddings to group earlier comments and extract themes or rules.
+- `reviewdata/hints.py` (new): `similar` shows the high and medium gold findings of the 3 closest earlier pull requests of the repository (bge-m3 embedding of the diff in chunks, cosine at least 0.45); `themes` groups the repository's earlier findings by embedding (cosine 0.72, at least 3 findings from at least 2 pull requests) and has a model write each group as one rule, from the pull requests before the first of the month the reviewed one was opened. Only pull requests created before the one reviewed are used.
+- `review-data replay-hints` writes the hint files under `<out>/hints/<kind>/`; the arms read them as the repository's `conventions` (`run_bench_task(conventions=...)`); no file means the plain review. `replay --only-hinted` skips a hint arm's replay of a pull request that has no hint; `replay --prs FILE` takes a JSON list of `[repo, number]`.
+- Measured on the free group (paired with plain normal): similar hints 0.131 against 0.141 recall on 320 pull requests (23 wins, 24 losses, mean change -0.025, CI -0.084 to +0.028); themes 0.067 against 0.054 on 91 (CI -0.077 to +0.143). No recall gain.
+- `tests/unit/test_review_hints.py`, `tests/unit/test_review_replay.py`.
+
 **A story task: an author model writes a listening story and iterates until code, a blind judge and a sanity reader all pass it (`strata-agent story`, branch `claude/story-agent`)**
 Jonathan: try strata-agent for writing Flashtap stories, so the author can iterate and edit until done, with the judge a tool call that keeps it honest. See `docs/stories.md`.
 - Review round on this PR: `harness.py` — a rebuilt run keeps the real judge and sanity readers (it had dummies that could never read again), a write or edit that clears the gate records the passing story, and `run_story` refuses a priority other than `high` (normal/low park the run, so the synchronous loop would stop early); `cli.py` offers `--priority high` only; tests for each in `tests/unit/test_stories.py`.

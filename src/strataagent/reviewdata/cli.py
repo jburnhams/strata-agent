@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from sqlalchemy import case, func, select
 from strataagent import db, llm, settings
 from strataagent.models import RdItem, RdPr, RdReviewRun
 from strataagent.review.github import ReviewGitHub
-from strataagent.reviewdata import archive, collect, enrich, golden, replay, resume, router, triage
+from strataagent.reviewdata import archive, collect, enrich, golden, hints, replay, resume, router, triage
 from strataagent.reviewdata.features import as_dict
 
 # Left out of the default repository list: a repository whose pull requests are not ours to learn from.
@@ -290,7 +291,7 @@ def cmd_replay(a: argparse.Namespace) -> int:
             labels,
             sets=tuple(a.set or ["findings", "clean"]),
             repos=set(a.repo) if a.repo else None,
-            limit=0 if a.large else a.limit,
+            limit=0 if (a.large or a.prs) else a.limit,
             seed=a.seed,
         )
         if a.large:  # only pull requests over the size limits, the ones a split review reads in pages
@@ -313,6 +314,15 @@ def cmd_replay(a: argparse.Namespace) -> int:
                 for lab in chosen
                 if len([f for f in lab.findings if not f.own and f.grade != "rejected"]) >= a.min_gold
             ]
+        if a.prs:  # only these pull requests: a JSON list of [repo, number]; the limit then counts these
+            wanted = {(r, int(n)) for r, n in json.loads(Path(a.prs).read_text())}
+            chosen = [lab for lab in chosen if (lab.repo, lab.number) in wanted]
+            missing = wanted - {(lab.repo, lab.number) for lab in chosen}
+            if missing:
+                print(
+                    f"{len(missing)} of the {len(wanted)} pull requests in {a.prs} are not in the replay set (sets, merged, repository)"
+                )
+            chosen = chosen[: a.limit] if a.limit else chosen
         ids = {f.item_id for lab in chosen for f in lab.findings if not f.own}
         texts = {r[0]: r[1] for r in s.execute(select(RdItem.id, RdItem.body).where(RdItem.id.in_(ids)))} if ids else {}
     out.mkdir(parents=True, exist_ok=True)
@@ -325,7 +335,11 @@ def cmd_replay(a: argparse.Namespace) -> int:
         for r in range(a.repeats)
         for lab in chosen
         for n in a.arm
-        if not replay.finished(replay.result_path(out, n, lab.repo, lab.number, r))
+        if not replay.current(
+            replay.result_path(out, n, lab.repo, lab.number, r),
+            hints.read_hint(out, table[n].hints, lab.repo, lab.number) if table[n].hints else None,
+        )
+        and not (a.only_hinted and table[n].hints and not hints.read_hint(out, table[n].hints, lab.repo, lab.number))
     ]
     print(
         f"{len(chosen)} pull requests, {len(jobs)} replays to run ({len(a.arm) * len(chosen) * a.repeats - len(jobs)} already done)"
@@ -397,6 +411,33 @@ def cmd_replay_import(a: argparse.Namespace) -> int:
     """Copy the replay result and score files into the database (idempotent; `replay` and `replay-score` do it too)."""
     out, _ = _replay_dirs(a)
     print(f"{_store_replays(out)} replay row(s) added or changed")
+    return 0
+
+
+def cmd_replay_hints(a: argparse.Namespace) -> int:
+    """Write the hint files the `normal-similar` and `normal-themes` arms read, for every pull request in the targets file:
+    what reviewers said on the earlier pull requests of the same repository (`hints.py`)."""
+    out, _ = _replay_dirs(a)
+    kinds: list[str] = list(a.kind or hints.KINDS)
+    targets = replay.load_targets(out)
+    if not targets:
+        sys.exit(f"no targets under {out}: run `review-data replay --dry-run` first")
+    model = a.model or settings.review_data_model()
+    client = llm.StrataModelsClient(settings.models_url(), timeout=300)
+    with db.session() as s:
+        created = {(r.repo, r.number): r.created for r in s.scalars(select(RdPr))}
+        inputs = hints.load_inputs(s, targets)
+    print(f"embedding the diffs and findings of {len(targets)} pull requests with {a.embed_model}", flush=True)
+    emb = hints.build_embeddings(inputs, targets, hints.strata_embedder(a.embed_model, settings.models_url()))
+    cache_file = (
+        out / "hints" / "cache" / f"themes-rules-{re.sub(r'[^A-Za-z0-9._-]', '_', model)}.json"
+    )  # not `hints/*.json`: `load_results` reads `<folder>/*.json`
+    cache = hints.load_cache(cache_file)
+    made = hints.write_hints(out, kinds, targets, created, emb, hints.asker(client, model), cache)
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    cache_file.write_text(json.dumps(cache, indent=1, sort_keys=True))
+    for kind, n in made.items():
+        print(f"{kind}: {n} of {len(targets)} pull requests have a hint")
     return 0
 
 
@@ -661,11 +702,25 @@ def add_parser(sub: Any) -> None:
         help="only pull requests over the size limits (the ones reviewed in pages); --limit then counts these",
     )
     rp.add_argument("--min-gold", type=int, default=0, help="only pull requests with at least this many gold findings")
+    rp.add_argument("--prs", help="only the pull requests in this JSON file, a list of [repo, number]")
     rp.add_argument("--seed", type=int, default=7)
     rp.add_argument("--repeats", type=int, default=1)
     rp.add_argument("--workers", type=int, default=6)
+    rp.add_argument(
+        "--only-hinted",
+        action="store_true",
+        help="skip a hint arm's replay of a pull request that has no hint (it would be the plain review again)",
+    )
     rp.add_argument("--dry-run", action="store_true")
     rp.set_defaults(fn=cmd_replay)
+    rh = rsub.add_parser(
+        "replay-hints",
+        help="write what reviewers said on earlier pull requests of the same repository, for the hint arms of `replay`",
+    )
+    replay_dirs(rh)
+    rh.add_argument("--kind", action="append", choices=hints.KINDS, help="similar and/or themes (default: both)")
+    rh.add_argument("--embed-model", default=hints.EMBED_MODEL)
+    rh.set_defaults(fn=cmd_replay_hints)
     r1 = rsub.add_parser("replay-one", help="one replay in a scratch database (used by `replay`)")
     replay_dirs(r1)
     r1.add_argument("--arm", required=True)

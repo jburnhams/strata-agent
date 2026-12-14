@@ -243,6 +243,8 @@ def _replay_args(tmp_path: Any, **kw: Any) -> argparse.Namespace:
         "arm": ["normal"],
         "large": False,
         "min_gold": 0,
+        "prs": None,
+        "only_hinted": False,
         "set": None,
         "repo": None,
         "limit": 0,
@@ -479,3 +481,57 @@ def test_router_defaults_to_high_gold_and_the_flag_reaches_the_report(
         )
         assert cli.cmd_router(args) == 0
         assert f"gold {gold}" in capsys.readouterr().out
+
+
+def test_replay_prs_file_restricts_the_run_and_reports_the_missing(
+    gh: FakeGh, db_session: Session, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _labelled_store(db_session)
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    wanted = tmp_path / "prs.json"
+    wanted.write_text(json.dumps([["ada/app", 2], ["ada/app", 99]]))
+    assert cli.cmd_replay(_replay_args(tmp_path, dry_run=True, prs=str(wanted))) == 0
+    out = capsys.readouterr().out
+    assert "1 pull requests, 1 replays to run" in out
+    assert "1 of the 2 pull requests" in out  # the one that is not in the store is counted, not dropped silently
+
+
+def test_replay_only_hinted_runs_the_hint_arms_only_where_a_hint_exists(
+    gh: FakeGh, db_session: Session, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from strataagent.reviewdata import hints
+
+    _labelled_store(db_session)
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    hp = hints.hint_path(tmp_path / "out", "similar", "ada/app", 1)
+    hp.parent.mkdir(parents=True)
+    hp.write_text("an earlier finding")
+    args = _replay_args(tmp_path, dry_run=True, arm=["normal-similar"], only_hinted=True)
+    assert cli.cmd_replay(args) == 0
+    assert "2 pull requests, 1 replays to run" in capsys.readouterr().out
+
+
+def test_replay_hints_writes_the_hint_files_and_reports_how_many(
+    gh: FakeGh, db_session: Session, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import numpy as np
+
+    from strataagent.reviewdata import hints
+
+    _labelled_store(db_session)
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    assert cli.cmd_replay(_replay_args(tmp_path, dry_run=True)) == 0
+    seen: list[str] = []
+
+    def fake_embedder(model: str, base_url: str | None = None) -> Any:
+        seen.append(model)
+        return lambda texts: np.ones((len(texts), 3))
+
+    monkeypatch.setattr(hints, "strata_embedder", fake_embedder)
+    args = argparse.Namespace(
+        out_dir=str(tmp_path / "out"), repos_dir=None, model="small", kind=None, embed_model="bge-m3"
+    )
+    assert cli.cmd_replay_hints(args) == 0
+    assert seen == ["bge-m3"]
+    assert "similar:" in capsys.readouterr().out
+    assert list((tmp_path / "out" / "hints" / "cache").glob("themes-rules-*.json"))
