@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-14 (stacked on the diagram task: `claude/diagram-svg-agent`)
+
+**The svg arm as a coding agent: lint, auto-fix, layout tools, code mode, section sub-agents**
+Jonathan: primitives tools do not help when a model can write SVG; think of it as a coding agent with SVG as the code (syntax checking and linting with fixes or useful feedback, other helpful tools, sub-agents for sections, code mode for repeated elements).
+- `diagrams/lint.py` (new): auto-fix (fence, prose, XML declaration, bare `&`, missing xmlns), parse errors with line, column and caret, static lints, render-based layout lints (text over text and text off the picture block `Complete`; contrast is a warning). `svgsource.py`, `svg_harness.py`: `lint`, `measure`, `render grid`.
+- `diagrams/script.py` (new): `run_script`, sandboxed Python (bubblewrap, else `unshare -rn`, else not offered), a helper kit, replay digest check.
+- `diagrams/sections.py` (new): `draw_section`, child runs per section on a section brief (`DiagramBrief.section`, `region`), applied through the same gate, replayed from the ledger.
+- `docs/diagrams.md`, `tests/unit/test_diagram_lint.py` (new), `tests/unit/test_diagrams_svg.py`.
+
 ## 2026-12-14
 
 **Diagram task: draw a picture from a written brief (`diagrams/`, branch `claude/diagram-task`)**
