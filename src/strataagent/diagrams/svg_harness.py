@@ -564,7 +564,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
                 name="run_script",
                 description=(
                     "Code mode, for repeated or computed shapes (fence posts, windows, petals, a staircase): run a short Python script "
-                    "(standard library only, no network or files, 10 s) that prints top-level SVG elements, each with an id, with "
+                    "(a Python subset: math, random, f-strings, functions; no network, files or other imports; 10 s) that prints top-level SVG elements, each with an id, with "
                     "`emit(...)`. They are set in the drawing exactly like set_part. Helpers are already imported: el g rect circle ellipse "
                     "line polygon path text regular_polygon star rotated ring row grid lerp mix emit (attributes are keyword arguments, "
                     "stroke_width -> stroke-width). E.g. emit(g('fence', *row(8, 20, 100, 24, lambda x, y, i: rect(x, y, 10, 50, fill='#a07040')))). "

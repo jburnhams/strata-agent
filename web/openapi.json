@@ -3782,6 +3782,15 @@
       "title": "Diagram Retrospective Model",
       "type": "string"
      },
+     "diagram_script_runner": {
+      "enum": [
+       "auto",
+       "monty",
+       "subprocess"
+      ],
+      "title": "Diagram Script Runner",
+      "type": "string"
+     },
      "models_url": {
       "title": "Models Url",
       "type": "string"
@@ -3913,6 +3922,7 @@
      "diagram_judge_model",
      "diagram_retrospective_model",
      "diagram_font",
+     "diagram_script_runner",
      "story_model",
      "story_judge_model",
      "story_sanity_model",

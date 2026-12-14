@@ -24,6 +24,7 @@ export const defaultSettings: Settings = {
   diagram_judge_model: 'nemotron',
   diagram_retrospective_model: 'ember',
   diagram_font: '',
+  diagram_script_runner: 'auto',
   story_model: 'ember',
   story_judge_model: 'iceman',
   story_sanity_model: 'gemini-flash',

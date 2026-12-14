@@ -1,5 +1,6 @@
 """Unit tests for linting and auto-fixing the SVG an author writes."""
 
+import re
 from xml.etree import ElementTree as ET
 
 import pytest
@@ -125,35 +126,62 @@ def test_measure_text_and_grid():
     assert 'data-grid="1"' in grid
 
 
-# --- code mode ---
+# --- code mode: every runner behind the interface gives the same answers ---
+
+RUNNERS = ["monty", "subprocess"]
 
 
-def test_a_script_runs_sandboxed_and_prints_parts():
+def _runner(name: str):
     from strataagent.diagrams import script
 
-    if not script.available():
-        pytest.skip("no sandbox on this machine")
-    ok = script.run_script("emit(g('fence', *row(3, 10, 50, 20, lambda x, y, i: rect(x, y, 8, 40, fill='#aa8844'))))")
-    assert ok.ok
+    r = script.RUNNERS[name]
+    if not r.available():
+        pytest.skip(f"the {name} runner cannot run here")
+    return r
+
+
+@pytest.mark.parametrize("name", RUNNERS)
+def test_a_script_runs_sandboxed_and_prints_parts(name: str):
+    r = _runner(name)
+    ok = r.run("emit(g('fence', *row(3, 10, 50, 20, lambda x, y, i: rect(x, y, 8, 40, fill='#aa8844'))))")
+    assert ok.ok, ok.error
     assert ok.output.count("<rect") == 3
-    assert script.run_script("emit(g('a'))").digest == script.run_script("emit(g('a'))").digest
+    assert r.run("emit(g('a'))").digest == r.run("emit(g('a'))").digest
 
 
+def test_both_runners_print_the_same_text():
+    code = "emit(g('s', star(50, 50, 20, 8, fill='#ffffff'), *ring(5, 50, 50, 30, lambda x, y, a, i: circle(x, y, 3, fill=mix('#000000', '#ffffff', i / 4)))))"
+    a, b = (_runner(n).run(code) for n in RUNNERS)
+    assert a.ok, a.error
+    assert b.ok, b.error
+    assert a.output == b.output
+
+
+@pytest.mark.parametrize("name", RUNNERS)
 @pytest.mark.parametrize(
     ("code", "match"),
     [
         ("1/0", "ZeroDivisionError"),
-        ("while True: pass", "time or memory"),
-        ("import socket; socket.create_connection(('1.1.1.1', 80), 2)", "OSError"),
+        ("while True: pass", "(time|Timeout)"),
+        ("import socket; socket.create_connection(('1.1.1.1', 80), 2)", "Error"),
         ("print(open('/etc/passwd').read()[:5])", "Error"),
-        ("x = [0] * (10**9)", "MemoryError"),
+        ("x = [0] * (10**9)", "(MemoryError|memory)"),
+        ("print('x' * 1_000_000)", "the most is"),
     ],
 )
-def test_a_script_that_misbehaves_is_stopped_and_says_why(code: str, match: str):
+def test_a_script_that_misbehaves_is_stopped_and_says_why(name: str, code: str, match: str):
+    got = _runner(name).run(code)
+    assert not got.ok
+    assert re.search(match, got.error), got.error
+
+
+def test_the_configured_runner_is_used_and_none_available_refuses(monkeypatch: pytest.MonkeyPatch):
+    from strataagent import settings
     from strataagent.diagrams import script
 
-    if not script.available():
-        pytest.skip("no sandbox on this machine")
-    got = script.run_script(code)
-    assert not got.ok
-    assert match in got.error or match == "Error"
+    monkeypatch.setattr(settings, "diagram_script_runner", lambda: "subprocess")
+    got = script.runner()
+    assert got is None or got.name == "subprocess"
+    monkeypatch.setattr(settings, "diagram_script_runner", lambda: "nonesuch")
+    assert script.runner() is None
+    assert script.run_script("emit(g('a'))").ok is False

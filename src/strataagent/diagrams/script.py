@@ -5,21 +5,25 @@ script runs in a sandbox and prints **top-level elements, each with an id** (`em
 path a hand-written part does (`svgsource.set_parts`, then the brief's refusals), so nothing a script prints is trusted
 more than text the author typed.
 
-The sandbox: bubblewrap with a read-only `/usr`, no home, no network, an empty working directory and the system Python
-(`-I -S`, standard library only); where bubblewrap is missing, a network-less namespace (`unshare -rn`); where neither
-works, the tool says so and refuses (a script is never run unsandboxed). CPU, memory, file size and wall-clock time are
-limited and the output is capped. Output is deterministic (`random` is seeded, there is no clock a script is told), so
+Behind `ScriptRunner`, so the sandbox can be swapped: **Monty** (Pydantic's Python interpreter in Rust: no filesystem,
+environment, network or imports of the host exist inside it; time, memory and recursion limits) is the default; the
+**subprocess** runner (bubblewrap with a read-only `/usr`, no home, no network, or `unshare -rn`, the system Python, rlimits)
+is the fallback and the reference. The tool is offered only when a runner is available; a script is never run unsandboxed.
+The output is capped. Output is deterministic (`random` is seeded, there is no clock a script is told), so
 replaying a run's ledger re-runs a script to the same text, and the replay checks that it did."""
 
 import hashlib
+import importlib
 import os
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from strataagent.review import tools as review_tools
 
@@ -30,7 +34,7 @@ _PYTHON = "/usr/bin/python3"
 
 KIT = '''
 """svg helpers for a diagram script. Every function returns a string of SVG; `emit(...)` prints the top-level parts."""
-import math, random, sys
+import math, random
 
 random.seed(7)
 _ESC = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}
@@ -142,7 +146,7 @@ def emit(*parts):
     """Print the top-level parts (strings or lists of strings). Each needs an id; the harness sets them in the drawing."""
     for p in parts:
         for s in (p if isinstance(p, (list, tuple)) else [p]):
-            sys.stdout.write(str(s) + "\\n")
+            print(str(s))
 '''
 
 _RUNNER = """
@@ -185,12 +189,7 @@ def sandbox_command(scratch: Path) -> list[str] | None:
     return None
 
 
-def available() -> bool:
-    return sandbox_command(Path("/nonexistent")) is not None
-
-
-def run_script(code: str) -> ScriptResult:
-    """Run `code` (Python, with the kit imported) and return what it printed, or why it failed."""
+def _run_subprocess(code: str) -> ScriptResult:
     if len(code) > MAX_CODE:
         return ScriptResult(False, error=f"The script is {len(code)} characters; the most is {MAX_CODE}.")
     scratch = Path(tempfile.mkdtemp(prefix="strata-script-"))
@@ -232,3 +231,99 @@ def run_script(code: str) -> ScriptResult:
         return ScriptResult(True, output=out.decode("utf-8", "replace"))
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _subprocess_available() -> bool:
+    return sandbox_command(Path("/nonexistent")) is not None
+
+
+def _run_monty(code: str) -> ScriptResult:
+    import pydantic_monty as monty
+
+    lines: list[str] = []
+    size = 0
+
+    def collect(_stream: str, text: str) -> None:
+        nonlocal size
+        size += len(text)
+        if size <= MAX_OUTPUT:
+            lines.append(text)
+
+    limits = monty.ResourceLimits(
+        max_feed_duration_secs=float(TIMEOUT_S), max_memory=256 << 20, max_recursion_depth=200
+    )
+    try:
+        with monty.Monty() as pool, pool.checkout(limits=limits) as session:
+            session.feed_run(KIT, print_callback=collect)
+            session.feed_run(code, print_callback=collect)
+    except monty.MontyError as e:
+        return ScriptResult(False, error=f"The script failed: {str(e).strip()[-600:]}")
+    if size > MAX_OUTPUT:
+        return ScriptResult(False, error=f"The script printed {size} characters; the most is {MAX_OUTPUT}.")
+    return ScriptResult(True, output="".join(lines))
+
+
+def _monty_available() -> bool:
+    try:
+        importlib.import_module("pydantic_monty")
+    except ImportError:
+        return False
+    return True
+
+
+class ScriptRunner(Protocol):
+    """Runs the author's script in a sandbox. A runner that cannot run here says so (`available`)."""
+
+    @property
+    def name(self) -> str: ...
+
+    def available(self) -> bool: ...
+
+    def run(self, code: str) -> ScriptResult: ...
+
+
+@dataclass(frozen=True)
+class _Runner:
+    name: str
+    _available: Callable[[], bool]
+    _run: Callable[[str], ScriptResult]
+
+    def available(self) -> bool:
+        return self._available()
+
+    def run(self, code: str) -> ScriptResult:
+        return self._run(code)
+
+
+RUNNERS: dict[str, ScriptRunner] = {
+    "monty": _Runner("monty", _monty_available, _run_monty),
+    "subprocess": _Runner("subprocess", _subprocess_available, _run_subprocess),
+}
+_AUTO = ("monty", "subprocess")
+
+
+def runner() -> ScriptRunner | None:
+    """The configured runner (`diagram_script_runner`: auto, or a name in `RUNNERS`), or None when none can run here."""
+    from strataagent import settings
+
+    wanted = settings.diagram_script_runner()
+    names = _AUTO if wanted == "auto" else (wanted,)
+    for name in names:
+        r = RUNNERS.get(name)
+        if r is not None and r.available():
+            return r
+    return None
+
+
+def available() -> bool:
+    return runner() is not None
+
+
+def run_script(code: str) -> ScriptResult:
+    """Run `code` (Python, with the kit imported) and return what it printed, or why it failed."""
+    if len(code) > MAX_CODE:
+        return ScriptResult(False, error=f"The script is {len(code)} characters; the most is {MAX_CODE}.")
+    r = runner()
+    if r is None:
+        return ScriptResult(False, error="Scripts are not available on this machine: no sandbox can run here.")
+    return r.run(code)
