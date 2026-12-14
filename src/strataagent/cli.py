@@ -493,7 +493,7 @@ def cmd_vectorise(args: argparse.Namespace) -> int:
 
 
 def cmd_story(a: argparse.Namespace) -> int:
-    """Write a story to a spec: the author iterates until the code checks, a blind judge and a sanity reader all pass."""
+    """Write a story to a spec: the author iterates until the code checks, a blind judge, a sanity reader and a structure reading all pass."""
     from strataagent.stories import harness as story_harness
 
     src = Path(a.spec)
@@ -520,7 +520,7 @@ def cmd_story(a: argparse.Namespace) -> int:
         print(res.model_dump_json(indent=1))
         return 0 if res.approved else 1
     print(
-        f"  run #{res.run.id} status={res.run.status} judgements={res.judgements} sanity={res.sanity_runs} cost=${res.run.cost_usd:.4f}"
+        f"  run #{res.run.id} status={res.run.status} judgements={res.judgements} sanity={res.sanity_runs} structure={res.structure_runs} cost=${res.run.cost_usd:.4f}"
     )
     for note in res.notes:
         print(f"  {note}")

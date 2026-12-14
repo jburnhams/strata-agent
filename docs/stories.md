@@ -1,4 +1,4 @@
-# Writing a listening story, checked three ways
+# Writing a listening story, checked four ways
 
 Status: **built, first live trials run** (`src/strataagent/stories/`, `strata-agent story`). Written 2026-12-14 at the owner's suggestion: let the agent iterate and edit until done, and keep the judge outside it, as a tool call, so it stays honest.
 
@@ -32,7 +32,7 @@ The author, the judge and the sanity checker must be **three different models** 
 
 ## Tools
 
-`write_story` (the whole story JSON, with the numbered sentences and code problems in the answer), `edit_story` (exact replacements through `stories.apply_patch`, plus evidence updates; nothing applied if any fails; the author may remove a sentence), `check`, `judge` (at most 8 a run), `sanity` (at most 6), the Keel built-ins and `Complete`.
+`write_story` (the whole story JSON, with the numbered sentences and code problems in the answer), `edit_story` (exact replacements through `stories.apply_patch`, plus evidence updates; nothing applied if any fails; the author may remove a sentence), `check`, `judge` (at most 8 a run), `sanity` (at most 6), `structure` (at most 6), the Keel built-ins and `Complete`.
 
 ## Running it
 
@@ -42,12 +42,12 @@ The author, the judge and the sanity checker must be **three different models** 
 
 `spec.json` is the spec the strata-models story roles take (brief, key facts with `must_say` words, limits, reading level, item types, question mix, required skills; keys starting `_` stay hidden from every model). Settings `story_model`, `story_judge_model` and `story_sanity_model` default to different models of strata-models' free group. The author runs at `high` priority (a synchronous run; the command refuses other priorities); a story takes a few minutes.
 
-A restarted worker rebuilds the story from the ledger (`rebuild_session`): story changes are replayed in order; a judge or sanity call is **not** asked again, its recorded verdict (the first characters of the stored result) is put back against the text it was made on.
+A restarted worker rebuilds the story from the ledger (`rebuild_session`): story changes are replayed in order; a judge, sanity or structure call is **not** asked again, its recorded verdict (the first characters of the stored result) is put back against the text it was made on.
 
 ## What the first trials showed (2026-12-14, free group, scratch database)
 
 - A story from a held spec whose key facts could not fit its own 7-word sentence limit ran 25 turns and ended `failed`, saying so: the judge kept asking for single-sentence key facts the limit forbids. The honest ending is the point; the cure was in the spec generator, which now refuses a key fact over the limit.
-- A story the fixed loop had left for a person (awkward comparison wording) passed all three checks in 12 turns, 4 judge and 4 sanity readings.
+- A story the fixed loop had left for a person (awkward comparison wording) passed all three checks then in use (the structure reading came later) in 12 turns, 4 judge and 4 sanity readings.
 
 ## Not built
 
