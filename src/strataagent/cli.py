@@ -882,7 +882,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     sp.add_argument("--model", help="author model id (default: story_model setting)")
     sp.add_argument("--judge-model", help="blind judge model id (default: story_judge_model setting)")
     sp.add_argument("--sanity-model", help="sanity checker model id (default: story_sanity_model setting)")
-    sp.add_argument("--priority", choices=list(settings.PRIORITIES), default="high")
+    sp.add_argument("--priority", choices=["high"], default="high", help="a story run is synchronous: high only")
     sp.add_argument("--max-turns", type=int, default=24)
     sp.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the run")
     sp.add_argument("--json", action="store_true")

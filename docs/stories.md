@@ -38,7 +38,7 @@ The author, the judge and the sanity checker must be **three different models** 
 ./strata-agent story spec.json --out story.json [--model ... --judge-model ... --sanity-model ...] [--max-turns 24 --max-cost 1.0]
 ```
 
-`spec.json` is the spec the strata-models story roles take (brief, key facts with `must_say` words, limits, reading level, item types, question mix, required skills; keys starting `_` stay hidden from every model). Settings `story_model`, `story_judge_model` and `story_sanity_model` default to different models of strata-models' free group. The author runs at `high` priority (a synchronous run); a story takes a few minutes.
+`spec.json` is the spec the strata-models story roles take (brief, key facts with `must_say` words, limits, reading level, item types, question mix, required skills; keys starting `_` stay hidden from every model). Settings `story_model`, `story_judge_model` and `story_sanity_model` default to different models of strata-models' free group. The author runs at `high` priority (a synchronous run; the command refuses other priorities); a story takes a few minutes.
 
 A restarted worker rebuilds the story from the ledger (`rebuild_session`): story changes are replayed in order; a judge or sanity call is **not** asked again, its recorded verdict (the first characters of the stored result) is put back against the text it was made on.
 

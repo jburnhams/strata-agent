@@ -6,6 +6,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 **A story task: an author model writes a listening story and iterates until code, a blind judge and a sanity reader all pass it (`strata-agent story`, branch `claude/story-agent`)**
 Jonathan: try strata-agent for writing Flashtap stories, so the author can iterate and edit until done, with the judge a tool call that keeps it honest. See `docs/stories.md`.
+- Review round on this PR: `harness.py` — a rebuilt run keeps the real judge and sanity readers (it had dummies that could never read again), a write or edit that clears the gate records the passing story, and `run_story` refuses a priority other than `high` (normal/low park the run, so the synchronous loop would stop early); `cli.py` offers `--priority high` only; tests for each in `tests/unit/test_stories.py`.
 - **new** `src/strataagent/stories/harness.py`: the tools (`write_story`, `edit_story`, `check`, `judge`, `sanity`, `Complete`), the completion gate (every reading must be of the exact current text and pass), the last-passing-text result, rebuild from the ledger, `run_story`; the author, judge and sanity models must differ.
 - **new** `src/strataagent/stories/sanity.py`: the sense, wording, unambiguous-answers, safe and true reading, on its own model.
 - `src/strataagent/cli.py` (`story`), `worker.py` (rebuilds a story run's tools), `settings.py` (`story_model`, `story_judge_model`, `story_sanity_model`).

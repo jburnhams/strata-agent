@@ -290,6 +290,56 @@ def test_a_restarted_worker_rebuilds_the_story_and_its_readings(db_session: Sess
     assert (sess.judgements, sess.sanity_runs) == (1, 1)
 
 
+def test_a_rebuilt_run_can_still_judge_and_sanity_check_an_edit(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    readers = Readers([_reading()], ["pass"])
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        [[_call(1, "write_story", story=STORY)], [_call(2, "judge"), _call(3, "sanity")], [_complete()]],
+        readers,
+    )
+    run = db_session.get_one(AgentRun, res.run.id)
+    later = Readers([_reading()], ["pass"])
+    monkeypatch.setattr(harness, "_models_judge", later.judge_fn)
+    monkeypatch.setattr(harness, "_models_sanity", later.sanity_fn)
+    sess = harness.rebuild_session(run, harness.engine.RunSpec.model_validate_json(run.spec_json), db_session)
+    tools = harness.build_tool_group(sess)
+    ctx = harness.ToolContext(session=db_session, run_id=run.id)
+    edit = {"changes": [{"where": "q1.prompt", "before": "How many", "after": "How many little", "because": "x"}]}
+    assert not tools.execute(ctx, "edit_story", edit, endings_only=False).is_error
+    assert sess.gate() != []  # the old readings are of the old text
+    assert not tools.execute(ctx, "judge", {}, endings_only=False).is_error
+    assert not tools.execute(ctx, "sanity", {}, endings_only=False).is_error
+    assert sess.gate() == []
+    assert sess.passed is not None
+    assert sess.passed["questions"][0]["prompt"] == "How many little buns did Mo have?"
+    assert len(later.texts) == 2
+
+
+def test_a_write_that_clears_the_last_code_problem_records_the_passing_story():
+    readers = Readers([_reading()], ["pass"])
+    spec = json.loads(json.dumps(SPEC))
+    spec["limits"]["max_sentences"] = 1  # code problem that does not depend on the text's hash
+    sess = harness.new_session(
+        spec, judge_model="j", sanity_model="s", judge_fn=readers.judge_fn, sanity_fn=readers.sanity_fn
+    )
+    tools = harness.build_tool_group(sess)
+    ctx = harness.ToolContext(session=None, run_id=0)  # type: ignore[arg-type]
+    for name, args in (("write_story", {"story": STORY}), ("judge", {}), ("sanity", {})):
+        assert not tools.execute(ctx, name, args, endings_only=False).is_error
+    assert sess.passed is None  # both readings passed, a code problem still blocks
+    sess.spec["limits"]["max_sentences"] = 6
+    assert not tools.execute(ctx, "write_story", {"story": STORY}, endings_only=False).is_error
+    assert sess.passed is not None
+
+
+def test_a_story_run_must_be_high_priority(db_session: Session, tmp_path: Path):
+    with pytest.raises(ValueError, match="priority must be 'high'"):
+        harness.run_story(db_session, SPEC, model="a", judge_model="j", sanity_model="s", priority="low", root=tmp_path)
+
+
 def test_sanity_parse_accepts_fenced_json_and_refuses_other_text():
     fenced = '```json\n{"verdict": "pass", "problems": []}\n```'
     assert sanity.parse(fenced)["verdict"] == "pass"

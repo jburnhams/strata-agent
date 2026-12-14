@@ -182,15 +182,6 @@ def _models_judge(spec: Mapping[str, Any], story: Mapping[str, Any], model: str)
     return models.judge_story(spec, story, "strata-agent", priority="low", model=model)
 
 
-def _no_judge(_spec: Mapping[str, Any], _story: Mapping[str, Any], _model: str) -> dict[str, Any] | None:
-    """A rebuilt run never asks the judge again: its recorded readings are applied instead."""
-    return None
-
-
-def _no_sanity(_story: Mapping[str, Any], _model: str) -> dict[str, Any]:
-    return {"verdict": "fail"}
-
-
 def _models_sanity(story: Mapping[str, Any], model: str) -> dict[str, Any]:
     return sanity.ask(story, model=model)
 
@@ -250,6 +241,8 @@ def build_tool_group(sess: StorySession) -> ToolGroup:
         if bad:
             return ToolResult(text="Error: " + "; ".join(bad), is_error=True)
         sess.set_story(cast(dict[str, Any], json.loads(json.dumps(story))))
+        # A write can clear the last code problem without changing the text the readings were made on.
+        sess.record_if_passed()
         return _answer(sess.story or {})
 
     def handle_edit(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
@@ -264,6 +257,7 @@ def build_tool_group(sess: StorySession) -> ToolGroup:
         if errs:
             return ToolResult(text="Error: nothing was changed. " + "; ".join(errs), is_error=True)
         sess.set_story(new)
+        sess.record_if_passed()
         return _answer(sess.story or {})
 
     def handle_check(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
@@ -414,16 +408,15 @@ def build_tool_group(sess: StorySession) -> ToolGroup:
 def rebuild_session(run: AgentRun, spec: engine.RunSpec, session: Session, client: Any = None) -> StorySession:
     """Rebuild a run's story from its ledger: story changes replayed in order, each reading applied from its record.
 
-    A judge or sanity call is not asked again: its recorded outcome is put back against the text it was made on, so a
-    restart cannot change a verdict already given."""
+    A judge or sanity call is not asked again during the replay: its recorded outcome is put back against the text it
+    was made on, so a restart cannot change a verdict already given. The rebuilt session keeps the real readers, so the
+    author can still judge and sanity-check any text it changes after the restart."""
     del client
     c = spec.context
     sess = new_session(
         cast(dict[str, Any], c["spec"]),
         judge_model=str(c.get("judge_model") or settings.story_judge_model()),
         sanity_model=str(c.get("sanity_model") or settings.story_sanity_model()),
-        judge_fn=_no_judge,
-        sanity_fn=_no_sanity,
     )
     tools = build_tool_group(sess)
     events = list(session.scalars(select(RunEvent).where(RunEvent.run_id == run.id).order_by(RunEvent.seq.asc())))
@@ -489,6 +482,10 @@ def run_story(
     root: Path | None = None,
 ) -> tuple[StoryResult, dict[str, Any] | None]:
     """Run a story to the end and return the result and the last story that passed the gate (None if none did)."""
+    if priority != "high":
+        # Only a high-priority run is stepped synchronously; normal/low park as waiting_llm and the loop below would
+        # stop with the run still pending and its passing text held only in this process.
+        raise ValueError("A story run is synchronous, so its priority must be 'high'.")
     author = model or settings.story_model()
     j_model = judge_model or settings.story_judge_model()
     s_model = sanity_model or settings.story_sanity_model()
