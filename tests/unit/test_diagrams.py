@@ -139,6 +139,11 @@ def test_the_palette_is_enforced_on_fill_stroke_and_scatter_points():
         ("same_row", (0, 0, 10, 10), (50, 2, 60, 12), True),
         ("same_row", (0, 0, 10, 10), (50, 20, 60, 30), False),
         ("same_column", (0, 0, 10, 10), (2, 50, 12, 60), True),
+        ("same_column", (0, 0, 10, 10), (20, 50, 30, 60), False),
+        ("same_column", (0, 0, 10, 10), (4, 50, 14, 60), True),  # exactly the tolerance
+        ("same_column", (0, 0, 10, 10), (4.5, 50, 14.5, 60), False),  # just past it
+        ("left_of", (0, 0, 16, 10), (12, 0, 30, 10), True),  # exactly the give
+        ("left_of", (0, 0, 16.5, 10), (12, 0, 30, 10), False),
     ],
 )
 def test_each_relation_is_measured_on_boxes(relation: str, a: checks.Box, b: checks.Box, holds: bool):

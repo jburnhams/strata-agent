@@ -74,12 +74,22 @@ def test_a_good_document_passes_every_check_on_the_render():
         (f'<svg {NS}><rect width="1" height="1" fill="#ff00ff"/></svg>', "not in the palette"),
         (f'<svg {NS}><rect width="1" height="1" style="fill:#ff00ff"/></svg>', "not in the palette"),
         (f'<svg {NS}><rect width="1" height="1" fill="red"/></svg>', "hex"),
+        (f'<svg {NS}><rect width="1" height="1" fill="#b04030" stroke="#ff00ff"/></svg>', "not in the palette"),
+        (f'<svg {NS}><rect id="plain" width="1" height="1"/></svg>', "plain has no fill, so it paints black"),
+        (f'<svg {NS}><g fill="#b04030"><rect width="1" height="1"/></g></svg>', None),
+        (
+            f'<svg {NS}><rect id="ghost" width="1" height="1" fill="#ffffff"/></svg>',
+            "ghost is painted only in the background",
+        ),
         (f'<svg {NS}><text x="1" y="9">moo</text></svg>', "'moo'"),
         (f'<svg {NS}><text x="1" y="9" font-family="Arial">hen</text></svg>', "labels are set in 'Silkscreen'"),
     ],
 )
-def test_a_document_that_breaks_the_brief_is_refused_with_the_reason(svg: str, match: str):
+def test_a_document_that_breaks_the_brief_is_refused_with_the_reason(svg: str, match: str | None):
     problems = _change(svg)
+    if match is None:
+        assert not [p for p in problems if "palette" in p or "no fill" in p or "background colour" in p]
+        return
     assert problems
     assert any(re.search(match, p) for p in problems), problems
 
@@ -123,6 +133,10 @@ def test_a_part_replaces_its_own_double_underscore_parts_too():
     assert [i["id"] for i in svgsource.outline(svgsource.parse(svgsource.remove_parts(doc, ["hen"])))] == ["henhouse"]
     with pytest.raises(ValueError, match="no part 'cow'"):
         svgsource.remove_parts(doc, ["cow"])
+    anon = f'<svg {NS}><rect width="9" height="9"/><rect id="hen" width="3" height="3"/></svg>'
+    with pytest.raises(ValueError, match="empty"):
+        svgsource.remove_parts(anon, [""])
+    assert svgsource.remove_parts(anon, ["hen"]).count("<rect") == 1
 
 
 def test_patches_are_exact_and_each_old_text_must_be_unique():
@@ -165,6 +179,19 @@ def test_a_wrong_position_and_missing_elements_are_each_named():
     assert any("Not so yet: hen is left of barn" in p for p in rep.problems)
     rep = svgsource.check_source(svgsource.empty_source(BRIEF), BRIEF, [FONT])
     assert rep.missing == ["barn", "hen"]
+
+
+def test_a_label_listed_twice_must_be_drawn_twice_and_words_do_not_stand_in_for_labels():
+    from strataagent.diagrams import checks
+
+    brief = make_brief(labels=["hen", "hen", "red barn"])
+    assert checks.absent_labels(["hen", "barn red"], brief) == ["hen", "red barn"]
+    assert checks.absent_labels(["Hen.", "hen", "Red barn"], brief) == []
+
+
+def test_the_bundled_test_font_is_in_the_tree():
+    assert Path(FONT).is_file()
+    assert Path(FONT).with_name("Silkscreen-OFL.txt").is_file()
 
 
 # --- the loop ---

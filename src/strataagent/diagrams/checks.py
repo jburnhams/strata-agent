@@ -9,6 +9,7 @@ position checks of the brief (`left_of`, `inside`, ...), the labels, the palette
 `DiagramBrief` says what they mean and `harness.py` says what happens when one fails (the step is refused or reverted,
 never judged better)."""
 
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from typing import Any, Literal, cast
 
@@ -162,10 +163,22 @@ def word_problems(texts: Iterable[str], brief: DiagramBrief) -> list[str]:
     return ["These words are not in the brief's labels: " + ", ".join(repr(w) for w in extra) + listed]
 
 
+def _norm_text(text: str) -> str:
+    return " ".join(w.strip(".,!?'-").casefold() for w in text.split())
+
+
 def absent_labels(texts: Iterable[str], brief: DiagramBrief) -> list[str]:
-    """The brief's labels whose words are not all drawn yet."""
-    drawn = _words(texts)
-    return [label for label in brief.labels if not _words([label]) <= drawn]
+    """The brief's labels not drawn yet: each drawn text covers one label (same words, case and end punctuation aside),
+    so a label listed twice must be drawn twice."""
+    remaining = Counter(_norm_text(t) for t in texts)
+    out: list[str] = []
+    for label in brief.labels:
+        key = _norm_text(label)
+        if remaining[key] > 0:
+            remaining[key] -= 1
+        else:
+            out.append(label)
+    return out
 
 
 def _gap(a: Box, b: Box) -> tuple[float, float]:

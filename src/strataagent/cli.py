@@ -614,7 +614,7 @@ def cmd_diagram(a: argparse.Namespace) -> int:
                 Path(a.png).write_bytes(render.render_svg_to_png(data.decode(), font_files=fonts))
     if a.json:
         print(res.model_dump_json(indent=1))
-        return 0
+        return 0 if res.svg_sha256 is not None and not res.problems else 1
     print(f"  run #{res.run.id} status={res.run.status} judgements={res.judgements} cost=${res.run.cost_usd:.4f}")
     for note in res.notes:
         print(f"  {note}")

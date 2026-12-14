@@ -23,17 +23,6 @@ MAX_SIDE = 4000
 RelationKind = Literal[
     "left_of", "right_of", "above", "below", "inside", "overlaps", "apart", "same_row", "same_column"
 ]
-RELATIONS: tuple[str, ...] = (
-    "left_of",
-    "right_of",
-    "above",
-    "below",
-    "inside",
-    "overlaps",
-    "apart",
-    "same_row",
-    "same_column",
-)
 _PHRASE: dict[str, str] = {
     "left_of": "is left of",
     "right_of": "is right of",

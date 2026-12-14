@@ -45,10 +45,9 @@ def _q(name: str) -> str:
 
 
 def empty_source(brief: DiagramBrief) -> str:
-    """The blank document: the brief's size and font, and a background rect (no id) in the brief's background colour."""
+    """The blank document: the brief's size and font, and the background rect `_normalise` keeps first."""
     root = ET.Element(_q("svg"))
     _normalise(root, brief)
-    ET.SubElement(root, _q("rect"), {"width": str(brief.width), "height": str(brief.height), "fill": brief.background})
     return dump(root)
 
 
@@ -144,11 +143,74 @@ def texts(root: ET.Element) -> list[str]:
     return ["".join(el.itertext()).strip() for el in root.iter() if local(el.tag) == "text"]
 
 
+_FILLED = frozenset({"rect", "circle", "ellipse", "path", "polygon", "polyline", "text"})
+_NO_PAINT = frozenset({"defs", "clipPath", "mask", "marker", "symbol", "pattern", "linearGradient", "radialGradient"})
+
+
+def _default_black(el: ET.Element, parents: dict[ET.Element, ET.Element]) -> bool:
+    """A drawn shape or text with no fill anywhere up its ancestry: the SVG default, black."""
+    if local(el.tag) not in _FILLED:
+        return False
+    cur: ET.Element | None = parents.get(el)
+    while cur is not None:
+        if local(cur.tag) in _NO_PAINT:
+            return False
+        cur = parents.get(cur)
+    return _effective(el, parents, "fill") is None
+
+
+def _effective(el: ET.Element, parents: dict[ET.Element, ET.Element], attr: str) -> str | None:
+    """The value of a presentation attribute on `el` or the nearest ancestor that sets it."""
+    cur: ET.Element | None = el
+    while cur is not None:
+        v = _prop(cur, attr)
+        if v is not None:
+            return v.strip()
+        cur = parents.get(cur)
+    return None
+
+
+def _invisible(el: ET.Element, parents: dict[ET.Element, ET.Element], brief: DiagramBrief) -> bool:
+    """A drawn element painted only in the background colour (or not painted): it cannot be seen."""
+    if local(el.tag) not in _FILLED or el.attrib.get("data-bg") or not _default_black_free(el, parents):
+        return False
+    fill = _effective(el, parents, "fill")
+    stroke = _effective(el, parents, "stroke")
+    bg = norm_colour(brief.background)
+
+    def hidden(v: str | None) -> bool:
+        return v is None or v.lower() in _NAMED_OK or (HEX.match(v) is not None and norm_colour(v) == bg)
+
+    if fill is None:
+        return False  # default black: drawn
+    return hidden(fill) and hidden(stroke)
+
+
+def _default_black_free(el: ET.Element, parents: dict[ET.Element, ET.Element]) -> bool:
+    cur: ET.Element | None = parents.get(el)
+    while cur is not None:
+        if local(cur.tag) in _NO_PAINT:
+            return False
+        cur = parents.get(cur)
+    return True
+
+
 def _colour_problems(root: ET.Element, brief: DiagramBrief) -> list[str]:
     out: list[str] = []
     names = ", ".join(f"{k} {v}" for k, v in brief.palette.items())
     allowed = brief.palette_values()
+    parents = {c: p for p in root.iter() for c in p}
     for el in root.iter():
+        if brief.palette and _default_black(el, parents) and "#000000" not in allowed:
+            where = el.attrib.get("id") or f"<{local(el.tag)}>"
+            out.append(
+                f"{where} has no fill, so it paints black (#000000), which is not in the palette ({names}): give it a fill."
+            )
+        if _invisible(el, parents, brief):
+            where = el.attrib.get("id") or f"<{local(el.tag)}>"
+            out.append(
+                f"{where} is painted only in the background colour (or not at all), so nothing of it can be seen: give it another colour."
+            )
         for attr in _COLOUR_ATTRS:
             value = _prop(el, attr)
             if value is None:
@@ -245,6 +307,8 @@ def _replace_at(root: ET.Element, element_id: str) -> tuple[ET.Element, int] | N
 def remove_parts(source: str, ids: Sequence[str]) -> str:
     root = parse(source)
     for i in ids:
+        if not i.strip():
+            raise ValueError("A part id is empty: name the part to remove.")
         if _replace_at(root, i) is None:
             raise ValueError(f"There is no part {i!r}.")
     return dump(root)

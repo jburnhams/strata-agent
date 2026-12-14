@@ -11,6 +11,7 @@ from strataagent import llm, retrospective
 from strataagent.diagrams import harness, judge
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import RunEvent
+from strataagent.redraw import judge as redraw_judge
 
 FONT = str(Path(__file__).parent.parent / "data" / "fonts" / "Silkscreen-Regular.ttf")
 
@@ -66,6 +67,7 @@ class AuthorAndJudge:
                 "reason": "r",
             }
             return llm.LlmResponse(text=json.dumps(verdict))
+        assert req.system != redraw_judge.JUDGE_PROMPT, "the redraw judge was used where the diagram judge belongs"
         # Out of script: look at the list until the turn budget ends the run.
         return llm.LlmResponse(tool_calls=self.author_steps.pop(0) if self.author_steps else [call(0, "list_shapes")])
 
