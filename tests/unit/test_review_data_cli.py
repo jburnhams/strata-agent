@@ -243,6 +243,8 @@ def _replay_args(tmp_path: Any, **kw: Any) -> argparse.Namespace:
         "arm": ["normal"],
         "large": False,
         "min_gold": 0,
+        "prs": None,
+        "only_hinted": False,
         "set": None,
         "repo": None,
         "limit": 0,
