@@ -714,6 +714,11 @@ def rebuild_session(
         arguments = cast(dict[str, Any], call.get("arguments") or {})
         # `show` only draws a picture of the result; a replay wants the state, not the pictures again.
         replayed = tools.execute(tctx, name, {**arguments, "show": False}, endings_only=False)
+        if name == "run_script" and not replayed.is_error:
+            was = json.loads(str(res.get("text") or "{}")).get("digest")
+            now = json.loads(replayed.text).get("digest")
+            if was != now:
+                raise RuntimeError("Could not rebuild the drawing: a script printed different output on replay.")
         if replayed.is_error:
             # Going on would hang later verdicts on a drawing that is not the one they judged.
             raise RuntimeError(f"Could not rebuild the drawing: {name} failed on replay: {replayed.text}")

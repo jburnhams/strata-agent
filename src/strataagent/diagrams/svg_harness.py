@@ -17,13 +17,15 @@ from strata_python.svg import SvgValidationError, render
 
 from strataagent import llm
 from strataagent.builtins import keel_builtin_tools
-from strataagent.diagrams import checks, harness, judge, lint, svgsource
+from strataagent.diagrams import checks, harness, judge, lint, script, svgsource
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
 ARM = "svg"
 TEMPLATE = "diagram.draw-svg"
-REPLAYED_TOOLS: frozenset[str] = frozenset({"write_svg", "set_part", "patch_svg", "remove_part", "rollback", "judge"})
+REPLAYED_TOOLS: frozenset[str] = frozenset(
+    {"write_svg", "set_part", "patch_svg", "remove_part", "run_script", "rollback", "judge"}
+)
 
 SYSTEM_PROMPT = """You draw a diagram from a written brief by writing SVG, so it is clean and exact: flat colours, clear shapes,
 readable labels. The brief says what is in it (each element has an id), where things sit, which colours and which words you
@@ -39,6 +41,8 @@ How to work. Turns are limited, so write early and do several things in one turn
    `x`, `y` (the baseline), `font-size` and `text-anchor` and only the listed words. Colours are hex, from the palette if it has one.
 2. Look at the picture each change returns. Then call `check`: code measures the drawing against the brief (every element and
    label present, positions, palette) and says exactly what is wrong. Fix those before you ask for a judgement.
+   For repeated or computed shapes (a row of posts, a ring of petals) write a short Python script with `run_script`: it prints
+   parts with `emit(...)` and the helper functions are already imported; the result is set like any part.
 3. Change what is wrong with `set_part` (redraw one element) or `patch_svg` (exact replacements; `get_svg` shows the current
    text, one part with `id`). A change that drops a brief element, or breaks the rules above, is refused.
 4. Call `judge`: a second model decides whether the drawing is now closer to meeting the requirements than the last approved
@@ -46,6 +50,9 @@ How to work. Turns are limited, so write early and do several things in one turn
    shape need work most, and whether the approved drawing is good enough to stop.
 5. As soon as `judge` says good enough to stop and `check` finds nothing, call `Complete`; do not polish further. Account for
    every requirement with the evidence you saw, using its text exactly as given.
+   A change answer lists lint warnings (a path that will not draw, a shape with no fill, ...); `lint`, `measure` (box of any element,
+   width of any text) and `render` with `grid` help to place things. A document you write is auto-repaired where the repair is safe
+   (code fence, stray &, missing xmlns): the answer says so.
 6. Whenever a tool made you repeat yourself, guess, or settle for less, call `ReportProblem` and say what tool would have done it."""
 
 
@@ -194,6 +201,34 @@ def build_tool_group(vs: SvgSession) -> ToolGroup:
         if problems:
             return _refuse(problems, "Nothing was changed.")
         return _changed(ctx, args, {"patched": len(edits)})
+
+    def handle_script(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        code = args.get("code")
+        if not isinstance(code, str) or not code.strip():
+            return ToolResult(text="Error: pass 'code': a Python script that calls emit(...).", is_error=True)
+        ran = script.run_script(code)
+        if not ran.ok:
+            return ToolResult(text=f"Error: {ran.error} Nothing was changed.", is_error=True)
+        try:
+            holder = svgsource.parse(f'<svg xmlns="{svgsource.SVG_NS}">{ran.output}</svg>')
+        except ValueError as e:
+            return ToolResult(
+                text=f"Error: the script's output is not valid SVG: {e} Nothing was changed.", is_error=True
+            )
+        pairs = [(el.attrib.get("id", ""), svgsource.dump(el)) for el in holder]
+        if not pairs or any(not i for i, _ in pairs):
+            return ToolResult(
+                text="Error: the script must emit at least one top-level element, each with an id (use g(id, ...)). Nothing was changed.",
+                is_error=True,
+            )
+        try:
+            after = svgsource.set_parts(vs.source, pairs)
+        except ValueError as e:
+            return ToolResult(text=f"Error: {e} Nothing was changed.", is_error=True)
+        problems = _commit(after)
+        if problems:
+            return _refuse(problems, "Nothing was changed.")
+        return _changed(ctx, args, {"script_ok": True, "set": [i for i, _ in pairs], "digest": ran.digest})
 
     def handle_remove(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         ids = (
@@ -431,6 +466,25 @@ def build_tool_group(vs: SvgSession) -> ToolGroup:
         "properties": {"id": {"type": "string"}, "xml": {"type": "string"}},
         "required": ["id", "xml"],
     }
+    scripts = (
+        [
+            ToolSpec(
+                name="run_script",
+                description=(
+                    "Code mode, for repeated or computed shapes (fence posts, windows, petals, a staircase): run a short Python script "
+                    "(standard library only, no network or files, 10 s) that prints top-level SVG elements, each with an id, with "
+                    "`emit(...)`. They are set in the drawing exactly like set_part. Helpers are already imported: el g rect circle ellipse "
+                    "line polygon path text regular_polygon star rotated ring row grid lerp mix emit (attributes are keyword arguments, "
+                    "stroke_width -> stroke-width). E.g. emit(g('fence', *row(8, 20, 100, 24, lambda x, y, i: rect(x, y, 10, 50, fill='#a07040')))). "
+                    "Deterministic: `random` is seeded."
+                ),
+                parameters={"type": "object", "properties": {"code": {"type": "string"}, **show}, "required": ["code"]},
+                handler=handle_script,
+            )
+        ]
+        if script.available()
+        else []
+    )
     specs = [
         ToolSpec(
             name="write_svg",
@@ -475,6 +529,7 @@ def build_tool_group(vs: SvgSession) -> ToolGroup:
             },
             handler=handle_patch,
         ),
+        *scripts,
         ToolSpec(
             name="remove_part",
             description="Remove an element by id (and its `<id>__...` parts), or several as 'ids'. The only way to drop a brief element.",

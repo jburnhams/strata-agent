@@ -123,3 +123,37 @@ def test_measure_text_and_grid():
     assert box[3] > 5
     grid = svgsource.with_grid(svgsource.empty_source(BRIEF), BRIEF)
     assert 'data-grid="1"' in grid
+
+
+# --- code mode ---
+
+
+def test_a_script_runs_sandboxed_and_prints_parts():
+    from strataagent.diagrams import script
+
+    if not script.available():
+        pytest.skip("no sandbox on this machine")
+    ok = script.run_script("emit(g('fence', *row(3, 10, 50, 20, lambda x, y, i: rect(x, y, 8, 40, fill='#aa8844'))))")
+    assert ok.ok
+    assert ok.output.count("<rect") == 3
+    assert script.run_script("emit(g('a'))").digest == script.run_script("emit(g('a'))").digest
+
+
+@pytest.mark.parametrize(
+    ("code", "match"),
+    [
+        ("1/0", "ZeroDivisionError"),
+        ("while True: pass", "time or memory"),
+        ("import socket; socket.create_connection(('1.1.1.1', 80), 2)", "OSError"),
+        ("print(open('/etc/passwd').read()[:5])", "Error"),
+        ("x = [0] * (10**9)", "MemoryError"),
+    ],
+)
+def test_a_script_that_misbehaves_is_stopped_and_says_why(code: str, match: str):
+    from strataagent.diagrams import script
+
+    if not script.available():
+        pytest.skip("no sandbox on this machine")
+    got = script.run_script(code)
+    assert not got.ok
+    assert match in got.error or match == "Error"
