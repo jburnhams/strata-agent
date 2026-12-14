@@ -209,6 +209,75 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             return _refuse(problems, "Nothing was changed.")
         return _changed(ctx, args, {"patched": len(edits)})
 
+    started: list[int] = [vs.version]
+
+    def begin_call() -> Callable[[], None]:
+        """Note the drawing before a code call; the returned undo puts it back if the call fails half way."""
+        before = (vs.source, vs.version, dict(vs.snapshots))
+        started[0] = vs.version
+
+        def undo() -> None:
+            vs.source, vs.version, vs.snapshots = before[0], before[1], before[2]
+
+        return undo
+
+    def host_functions(ctx: ToolContext, _args: dict[str, Any]) -> dict[str, Callable[..., Any]]:
+        """The tools the author's code may call (Monty only): the same handlers, answers as plain data, a refusal as an
+        exception that the code may catch (an uncaught one fails the call, which then changes nothing)."""
+
+        def call(handler: Callable[[ToolContext, dict[str, Any]], ToolResult], args: dict[str, Any]) -> Any:
+            res = handler(ctx, {**args, "show": False})
+            if res.is_error:
+                raise ValueError(res.text.removeprefix("Error: "))
+            return json.loads(res.text)
+
+        def get_svg(id: str | None = None) -> Any:
+            got = call(handle_get, {"id": id} if id else {})
+            return got["svg"]
+
+        def edits_of(edits: list[Any]) -> list[dict[str, str]]:
+            out: list[dict[str, str]] = []
+            for e in edits:
+                if isinstance(e, dict):
+                    d = cast(dict[str, Any], e)
+                    out.append({"old": str(d["old"]), "new": str(d["new"])})
+                else:
+                    pair = cast(list[Any], e)
+                    out.append({"old": str(pair[0]), "new": str(pair[1])})
+            return out
+
+        def list_parts() -> Any:
+            return call(handle_list, {})["parts"]
+
+        def check() -> Any:
+            return call(handle_check, {})
+
+        def lint_all() -> Any:
+            return call(handle_lint, {})
+
+        def measure(ids: list[str] | None = None, texts: list[Any] | None = None) -> Any:
+            return call(handle_measure, {"ids": ids, "texts": texts})
+
+        def set_part(id: str, xml: str) -> Any:
+            return call(handle_set_part, {"id": id, "xml": xml})
+
+        def patch(edits: list[Any]) -> Any:
+            return call(handle_patch, {"edits": edits_of(edits)})
+
+        def remove_part(id: str) -> Any:
+            return call(handle_remove, {"id": id})
+
+        return {
+            "get_svg": get_svg,
+            "list_parts": list_parts,
+            "check": check,
+            "lint": lint_all,
+            "measure": measure,
+            "set_part": set_part,
+            "patch": patch,
+            "remove_part": remove_part,
+        }
+
     def handle_script(ctx: ToolContext, args: dict[str, Any], ran: sandbox.SandboxResult) -> ToolResult:
         if not ran.ok:
             return ToolResult(text=f"Error: {ran.error} Neither the session nor the drawing changed.", is_error=True)
@@ -217,7 +286,9 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
         if ran.files:
             seen["artifacts"] = ran.listing()
         if not emitted:
-            return ToolResult(text=json.dumps({**seen, "drawing_changed": False}))
+            if vs.version != started[0]:  # its calls to set_part and the like changed the drawing
+                return _changed(ctx, args, {**seen, "drawing_changed": True})
+            return ToolResult(text=json.dumps({**seen, "drawing_changed": False, "version": vs.version}))
         kept = "Your definitions are kept; the drawing was not changed."
         try:
             holder = svgsource.parse(f'<svg xmlns="{svgsource.SVG_NS}">{"".join(emitted)}</svg>')
@@ -564,6 +635,8 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
         vs.code,
         docs=script.DOCS,
         handle=handle_script,
+        functions=host_functions,
+        begin=begin_call,
         extra_properties=show,
         description="Here emit(...) sends SVG parts to the drawing exactly like set_part, so use it for repeated or computed shapes.",
     )

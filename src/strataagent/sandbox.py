@@ -171,7 +171,10 @@ def _split_files(output: str) -> tuple[str, list[SandboxFile], list[str]]:
 
 
 class RunnerSession(Protocol):
-    def feed(self, code: str) -> SandboxResult: ...
+    def feed(self, code: str, functions: dict[str, Callable[..., Any]] | None = None) -> SandboxResult:
+        """Run `code`. `functions` are host functions the code may call by name; a runner that cannot offer them (the
+        subprocess runner has no way back to the host) ignores them, and the code sees a NameError."""
+        ...
 
     def close(self) -> None: ...
 
@@ -218,7 +221,8 @@ class _SubprocessSession:
     def close(self) -> None:
         self.cells = []
 
-    def feed(self, code: str) -> SandboxResult:
+    def feed(self, code: str, functions: dict[str, Callable[..., Any]] | None = None) -> SandboxResult:
+        del functions  # no way back to the host from a separate process
         scratch = Path(tempfile.mkdtemp(prefix="strata-code-"))
         try:
             (scratch / "cells.json").write_text(json.dumps([*self.cells, code]))
@@ -273,18 +277,19 @@ def _mute(_stream: str, _text: str) -> None:
 
 
 class _MontySession:
-    """Monty keeps state across calls natively. A call that fails may have changed it half way, so it is rebuilt from the
-    prelude and the calls that succeeded: a failed call has no effect, as with the subprocess runner."""
+    """Monty keeps state across calls natively. A call that fails may have changed it half way, so after each good call the
+    state is dumped, and a failed call is undone by restoring the dump into a fresh session: a failed call has no effect,
+    as with the subprocess runner. It also lets code call host functions (`feed(code, functions)`)."""
 
     def __init__(self, prelude: str) -> None:
         self._monty: Any = importlib.import_module("pydantic_monty")
-        self._prelude = prelude
-        self._cells: list[str] = []
         self._stack: contextlib.ExitStack | None = None
         self._session: Any = None
-        self._start()
+        self._open(None)
+        self._session.feed_run(prelude, print_callback=_mute)
+        self._snap: bytes = self._session.dump()
 
-    def _start(self) -> None:
+    def _open(self, state: bytes | None) -> None:
         self.close()
         limits = self._monty.ResourceLimits(
             max_feed_duration_secs=float(TIMEOUT_S), max_memory=256 << 20, max_recursion_depth=200
@@ -293,16 +298,15 @@ class _MontySession:
         pool = stack.enter_context(self._monty.Monty())
         self._session = stack.enter_context(pool.checkout(limits=limits))
         self._stack = stack
-        self._session.feed_run(self._prelude, print_callback=_mute)
-        for cell in self._cells:
-            self._session.feed_run(cell, print_callback=_mute)
+        if state is not None:
+            self._session.load_session(state)
 
     def close(self) -> None:
         if self._stack is not None:
             self._stack.close()
         self._stack = None
 
-    def feed(self, code: str) -> SandboxResult:
+    def feed(self, code: str, functions: dict[str, Callable[..., Any]] | None = None) -> SandboxResult:
         lines: list[str] = []
         size = 0
 
@@ -313,14 +317,14 @@ class _MontySession:
                 lines.append(text)
 
         try:
-            value = self._session.feed_run(code, print_callback=collect)
+            value = self._session.feed_run(code, print_callback=collect, external_lookup=functions or {})
         except self._monty.MontyError as e:
-            self._start()
+            self._open(self._snap)
             return SandboxResult(False, error=f"The code failed: {_clip(str(e).strip())}")
         if size > MAX_OUTPUT:
-            self._start()
+            self._open(self._snap)
             return SandboxResult(False, error=f"The code printed {size} characters; the most is {MAX_OUTPUT}.")
-        self._cells.append(code)
+        self._snap = self._session.dump()
         return SandboxResult(True, output="".join(lines), value="" if value is None else repr(value))
 
 
@@ -399,13 +403,15 @@ class CodeSession:
     def close(self) -> None:
         self.reset()
 
-    def run(self, code: str, *, reset: bool = False) -> SandboxResult:
+    def run(
+        self, code: str, *, reset: bool = False, functions: dict[str, Callable[..., Any]] | None = None
+    ) -> SandboxResult:
         if len(code) > MAX_CODE:
             return SandboxResult(False, error=f"The code is {len(code)} characters; the most is {MAX_CODE}.")
         if reset:
             self.reset()
         try:
-            result = self._open().feed(code)
+            result = self._open().feed(code, functions)
         except RuntimeError as e:
             return SandboxResult(False, error=str(e))
         self.calls += 1
@@ -432,13 +438,21 @@ def code_tools(
     extra_properties: dict[str, Any] | None = None,
     description: str = "",
     kind: str = "code_output",
+    functions: Callable[[ToolContext, dict[str, Any]], dict[str, Callable[..., Any]]] | None = None,
+    begin: Callable[[], Callable[[], None]] | None = None,
 ) -> list[ToolSpec]:
     """`run_python` and `get_python_docs` over `session` (none when no runner can run here, so they are not offered).
 
     `handle` turns a result into the tool's answer: the task's chance to do something with the output (diagrams apply the
     SVG the code emitted). It is called with a failed result too. Without it the answer is the result as JSON. Files the code
     returned are stored as artifacts of `kind` produced by the run, and attached to the answer (images are also shown to the
-    model), whatever `handle` does."""
+    model), whatever `handle` does.
+
+    `functions(ctx, args)` gives the **host functions** this call's code may call (tool calls from code: read the task's
+    state, change it); they run on the host with the task's own checks, and an exception in one is an exception in the code,
+    which can catch it. Only a runner that can call back offers them (Monty). `begin()` is called before the code runs and
+    returns an undo, called when the call fails, so a call that changed the task's state through those functions and then
+    failed leaves it as it was."""
     if not available():
         return []
 
@@ -477,7 +491,12 @@ def code_tools(
         code = args.get("code")
         if not isinstance(code, str) or not code.strip():
             return ToolResult(text="Error: pass 'code': the Python to run.", is_error=True)
-        result = session.run(code, reset=bool(args.get("reset")))
+        undo = begin() if begin is not None else None
+        result = session.run(
+            code, reset=bool(args.get("reset")), functions=functions(ctx, args) if functions is not None else None
+        )
+        if not result.ok and undo is not None:
+            undo()
         if result.ok and result.files:
             result = _store(ctx, result)
         answered = handle(ctx, args, result) if handle is not None else _answer(result)

@@ -136,6 +136,12 @@ lerp(a, b, t), mix(colour1, colour2, t), esc(text), n(number).
 emit(*parts) sends top-level parts to the drawing, each with an id (use g(id, ...) to group), exactly as set_part would; what
 you only print comes back to you as output and changes nothing. A call that fails changes neither the session nor the drawing.
 Example: emit(g('fence', *row(8, 20, 100, 24, lambda x, y, i: rect(x, y, 10, 50, fill='#a07040'))))
+Host functions (tool calls from code; they need the Monty sandbox) run the same tools you have, with the same checks, and
+return plain data: get_svg(id=None) (the document, or the parts of that id as a list), list_parts(), check() ({ok, problems,
+missing_elements, warnings, positions, boxes}), lint(), measure(ids=None, texts=None), set_part(id, xml), patch(edits) where
+edits is a list of [old, new] exact replacements (an XML diff), and remove_part(id). A change the brief forbids raises
+ValueError with the reason (catch it to try something else); if the call fails, every change it made is undone. Code can
+read the drawing, compute the change (move every hen 20px right, recolour all the posts) and apply it, all in one call.
 Define your own helpers once, e.g. def post(x, y, i): return rect(x, y, 10, 50, fill='#a07040'), and reuse them in later calls.
 `random` is seeded (7), so a rebuilt run draws the same."""
 

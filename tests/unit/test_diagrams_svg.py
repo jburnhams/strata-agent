@@ -493,3 +493,47 @@ def test_a_bad_section_is_refused_before_anything_starts(sections: list[Any], ma
 
     with pytest.raises(ValueError, match=match):
         sec.parse_sections(sections, BRIEF)
+
+
+# --- tool calls from code (host functions, Monty) ---
+
+
+def test_code_can_read_check_and_change_the_drawing_through_the_tools_and_a_failed_call_undoes_it(
+    db_session: Session, tmp_path: Path
+):
+    from strataagent import sandbox
+
+    runner = sandbox.RUNNERS["monty"]
+    if not runner.available():
+        pytest.skip("host functions need the Monty sandbox")
+    shift = (
+        "import json\n"
+        "before = get_svg('hen')[0]\n"
+        'r = patch([[\'x="40" y="80"\', \'x="60" y="80"\']])\n'
+        "c = check()\n"
+        "[r['patched'], c['ok'], 'x=\"60\"' in get_svg('hen')[0]]"
+    )
+    refused = 'set_part(\'barn\', \'<rect id="barn" x="1" y="1" width="5" height="5" fill="#ff00ff"/>\')'
+    caught = f"try:\n    {refused}\nexcept ValueError as e:\n    msg = str(e)\nmsg[:100]"
+    half = 'set_part(\'hen\', \'<g id="hen"><rect x="5" y="80" width="40" height="40" fill="#f0e0c0"/></g>\')\n1/0'
+    client = AuthorAndJudge(
+        [],
+        [
+            [_write(1)],
+            [call(2, "run_python", code=shift, show=False)],
+            [call(3, "run_python", code=caught)],
+            [call(4, "run_python", code=half)],
+            [call(5, "get_svg", id="hen")],
+        ],
+    )
+    res = _run(db_session, tmp_path, client, max_turns=7)
+    rows = results(db_session, res.run.id)
+    texts = [str(r.get("text")) for r in rows]
+    moved = json.loads(texts[1])
+    assert moved["drawing_changed"] is True
+    assert json.loads(moved["value"].replace("True", "true").replace("False", "false")) == [1, True, True]
+    assert "not in the palette" in texts[2]
+    assert "ZeroDivisionError" in texts[3]
+    final = json.loads(texts[4])["svg"][0]  # the half-done set_part of the failed call was undone
+    assert 'x="60"' in final
+    assert 'x="5"' not in final
