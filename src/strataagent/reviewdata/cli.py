@@ -293,6 +293,9 @@ def cmd_replay(a: argparse.Namespace) -> int:
             limit=a.limit,
             seed=a.seed,
         )
+        if a.prs:  # only these pull requests: a JSON list of [repo, number]
+            wanted = {(r, int(n)) for r, n in json.loads(Path(a.prs).read_text())}
+            chosen = [lab for lab in chosen if (lab.repo, lab.number) in wanted]
         ids = {f.item_id for lab in chosen for f in lab.findings if not f.own}
         texts = {r[0]: r[1] for r in s.execute(select(RdItem.id, RdItem.body).where(RdItem.id.in_(ids)))} if ids else {}
     out.mkdir(parents=True, exist_ok=True)
@@ -583,6 +586,7 @@ def add_parser(sub: Any) -> None:
     )
     rp.add_argument("--repo", action="append", help="only this repository (repeatable)")
     rp.add_argument("--limit", type=int, default=0, help="the first N pull requests in the seeded order (0: all)")
+    rp.add_argument("--prs", help="only the pull requests in this JSON file, a list of [repo, number]")
     rp.add_argument("--seed", type=int, default=7)
     rp.add_argument("--repeats", type=int, default=1)
     rp.add_argument("--workers", type=int, default=6)
