@@ -4,6 +4,9 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-14 (stacked on the diagram task: `claude/diagram-svg-agent`)
 
+**Evals report quality and cost together**
+Jonathan: take into account both quality and cost in the evals. `arms.py`: each row carries the run tree's list-price cost, tokens and seconds (`tree_cost`) and its tier; summaries give met share, mean quality, `$/run`, `$/met` and a quality-and-cost frontier, overall and per tier. `diagram-arms` prints them; `diagram-report` rebuilds them from the database (`rows_from_db`).
+
 **`InspectXml` validates against an XSD (`xmlschema`)**
 Jonathan: add the XML dependency if it is worth it. It is: validating a generated XML artifact against its schema is the check a model cannot do by reading, and the library is pure Python. `xmlinspect.validate(data, schema)` and the `schema` argument of `InspectXml` `validate`; imports and includes are blocked (`allow="none"`), so a schema cannot make the tool fetch anything. `pyproject.toml`: `xmlschema`.
 

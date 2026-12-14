@@ -13,12 +13,14 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent import llm
 from strataagent.diagrams import harness, profiles
 from strataagent.diagrams.brief import DiagramBrief
+from strataagent.models import AgentRun
 
 # An arm is "shapes", "svg" (the full toolset), or "svg:<profile>" for one step of the ladder (`profiles.py`).
 Arm = str
@@ -52,7 +54,13 @@ class ArmRow(ApiModel):
     quality: float | None = None  # the universal-checks quality of the approved drawing (svg arms)
     judgements: int = 0
     turns: int = 0
-    cost_usd: float = 0.0
+    cost_usd: float = 0.0  # charged: 0 on the free groups
+    # What the whole run tree (author, judge, section sub-agents) would cost at list price, its tokens and wall time:
+    # the cost that means something on a free group, where the charge is always 0.
+    list_cost_usd: float = 0.0
+    tokens: int = 0
+    seconds: float = 0.0
+    tier: int | None = None  # the brief's difficulty tier, when it comes from a corpus folder
     error: str = ""
 
 
@@ -65,7 +73,40 @@ class ArmSummary(ApiModel):
     mean_turns: float
     mean_judgements: float
     mean_quality: float | None = None  # over the runs that have a drawing (svg arms)
+    mean_list_cost_usd: float = 0.0  # per run, the whole tree at list price
+    mean_tokens: int = 0
+    mean_seconds: float = 0.0
+    list_cost_per_met_usd: float | None = None  # total list cost over the briefs met: what one success costs
+    on_frontier: bool = False  # no other arm is at least as good on met share and quality and cheaper
     failed_to_run: int
+
+
+class TreeCost(ApiModel):
+    list_usd: float = 0.0
+    tokens: int = 0
+    seconds: float = 0.0
+    runs: int = 0
+
+
+def tree_cost(s: Session, run_id: int) -> TreeCost:
+    """The cost of a run and every run below it (judge verdicts, section sub-agents) at list price, in tokens and in seconds
+    from the first start to the last update. A run whose list cost was not recorded counts what it was charged."""
+    seen: list[AgentRun] = []
+    frontier = [run_id]
+    while frontier:
+        found = list(s.scalars(select(AgentRun).where(AgentRun.id.in_(frontier))))
+        seen += found
+        frontier = list(s.scalars(select(AgentRun.id).where(AgentRun.parent_run_id.in_([r.id for r in found]))))
+    if not seen:
+        return TreeCost()
+    start = min(r.created for r in seen)
+    end = max(r.updated for r in seen)
+    return TreeCost(
+        list_usd=round(sum(r.list_cost_usd if r.list_cost_usd is not None else r.cost_usd for r in seen), 6),
+        tokens=sum(r.tokens_in + r.tokens_out for r in seen),
+        seconds=round((end - start).total_seconds(), 1),
+        runs=len(seen),
+    )
 
 
 def compare(
@@ -119,18 +160,24 @@ def compare(
                     row.judgements = res.judgements
                     row.turns = res.run.turns
                     row.cost_usd = res.run.cost_usd
+                    spent = tree_cost(s, res.run.id)
+                    row.list_cost_usd, row.tokens, row.seconds = spent.list_usd, spent.tokens, spent.seconds
                     row.met = res.run.status == "done" and res.approved and not res.problems
                 rows.append(row)
     return rows
 
 
-def summarise(rows: Sequence[ArmRow]) -> list[ArmSummary]:
-    """Per arm: how many runs met the brief, and the mean cost, turns and judgements (over the runs that ran)."""
+def summarise(rows: Sequence[ArmRow], *, tier: int | None = None) -> list[ArmSummary]:
+    """Per arm: how many runs met the brief, the mean quality, and what that cost (mean list cost, tokens and seconds per
+    run, and the list cost of one success), over the rows of one difficulty `tier` when given. Quality and cost are
+    reported together on purpose: `on_frontier` marks the arms nothing else beats on both."""
+    chosen = [r for r in rows if tier is None or r.tier == tier]
     out: list[ArmSummary] = []
-    for arm in dict.fromkeys(r.arm for r in rows):
-        mine = [r for r in rows if r.arm == arm]
+    for arm in dict.fromkeys(r.arm for r in chosen):
+        mine = [r for r in chosen if r.arm == arm]
         ran = [r for r in mine if not r.error]
         met = sum(1 for r in mine if r.met)
+        total = sum(r.list_cost_usd for r in ran)
         out.append(
             ArmSummary(
                 arm=arm,
@@ -143,7 +190,66 @@ def summarise(rows: Sequence[ArmRow]) -> list[ArmSummary]:
                 mean_quality=round(statistics.fmean(r.quality for r in ran if r.quality is not None), 3)
                 if any(r.quality is not None for r in ran)
                 else None,
+                mean_list_cost_usd=round(total / len(ran), 5) if ran else 0.0,
+                mean_tokens=round(statistics.fmean(r.tokens for r in ran)) if ran else 0,
+                mean_seconds=round(statistics.fmean(r.seconds for r in ran), 1) if ran else 0.0,
+                list_cost_per_met_usd=round(total / met, 5) if met else None,
                 failed_to_run=len(mine) - len(ran),
             )
         )
+    mark_frontier(out)
     return out
+
+
+def mark_frontier(summaries: Sequence[ArmSummary]) -> None:
+    """Set `on_frontier`: an arm is off it when another is at least as good on met share and on mean quality (an arm with
+    no quality counts as 0) and no dearer per run, and strictly better on one of the three."""
+
+    def key(x: ArmSummary) -> tuple[float, float, float]:
+        return x.met_share, x.mean_quality or 0.0, -x.mean_list_cost_usd
+
+    for x in summaries:
+        x.on_frontier = not any(
+            all(b >= a for a, b in zip(key(x), key(y), strict=True)) and key(y) != key(x)
+            for y in summaries
+            if y is not x
+        )
+
+
+def rows_from_db(s: Session, *, root: Path | None = None) -> list[ArmRow]:
+    """The rows of every finished diagram run in the database, rebuilt from the runs themselves: for a comparison that was
+    stopped before it wrote its file, or one to re-read with the cost measures. The arm and brief come from the run's own
+    context; `met` and `quality` from `finalize`, as in `compare`."""
+    from strataagent import engine
+    from strataagent.diagrams import svg_harness
+
+    rows: list[ArmRow] = []
+    seen: dict[tuple[str, str], int] = {}
+    runs = s.scalars(
+        select(AgentRun)
+        .where(
+            AgentRun.parent_run_id.is_(None),
+            AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE]),
+            AgentRun.status.in_(["done", "failed", "budget_exhausted"]),
+        )
+        .order_by(AgentRun.id)
+    )
+    for run in runs:
+        spec = engine.RunSpec.model_validate_json(run.spec_json)
+        brief = str(spec.context.get("brief", {}).get("title", ""))
+        profile = str(spec.context.get("profile") or "")
+        arm = "shapes" if spec.context.get("arm") != svg_harness.ARM else (f"svg:{profile}" if profile else "svg")
+        n = seen[(brief, arm)] = seen.get((brief, arm), 0) + 1
+        row = ArmRow(brief=brief, arm=arm, repeat=n, run_id=run.id, status=run.status)
+        try:
+            res = harness.finalize(s, run.id, root=root)
+        except (ValueError, RuntimeError, KeyError) as e:
+            row.error = str(e)
+        else:
+            row.problems, row.quality, row.judgements = res.problems, res.quality, res.judgements
+            row.turns, row.cost_usd = res.run.turns, res.run.cost_usd
+            row.met = res.run.status == "done" and res.approved and not res.problems
+        spent = tree_cost(s, run.id)
+        row.list_cost_usd, row.tokens, row.seconds = spent.list_usd, spent.tokens, spent.seconds
+        rows.append(row)
+    return rows

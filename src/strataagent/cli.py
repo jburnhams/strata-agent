@@ -27,6 +27,8 @@ from strataagent.vectorise import sweep as vec_sweep
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
+    from strataagent.diagrams.arms import ArmRow, ArmSummary
+
 
 def run_server(host: str, port: int) -> None:
     from strataagent.server import app as server_app  # here, so the other commands do not import FastAPI's routes
@@ -625,6 +627,65 @@ def cmd_diagram(a: argparse.Namespace) -> int:
     return 0 if res.svg_sha256 is not None and not res.problems else 1
 
 
+def _tier_of(file: Path) -> int | None:
+    """The difficulty tier a corpus brief file names (`t<tier>-<slug>.json`)."""
+    n = file.name
+    return int(n[1]) if len(n) > 2 and n[0] == "t" and n[1].isdigit() and n[2] == "-" else None
+
+
+def _print_arm_tables(rows: "list[ArmRow]") -> None:
+    """Quality and cost side by side per arm, overall and per difficulty tier: met share, mean quality, list cost per run
+    and per success, tokens, turns, seconds, and `*` for the arms nothing else beats on quality and cost together."""
+    from strataagent.diagrams import arms
+
+    def table(title: str, summary: "list[ArmSummary]") -> None:
+        print(title)
+        print(
+            f"  {'arm':20} {'met':>9} {'quality':>8} {'$/run':>9} {'$/met':>9} {'tokens':>8} {'turns':>6} {'secs':>6}"
+        )
+        for x in summary:
+            per_met = f"{x.list_cost_per_met_usd:.4f}" if x.list_cost_per_met_usd is not None else "-"
+            quality = f"{x.mean_quality:.2f}" if x.mean_quality is not None else "-"
+            print(
+                f"{'*' if x.on_frontier else ' '} {x.arm:20} {x.met:>3}/{x.runs:<3}{x.met_share:>4.0%} {quality:>8} "
+                f"{x.mean_list_cost_usd:>9.4f} {per_met:>9} {x.mean_tokens:>8} {x.mean_turns:>6} {x.mean_seconds:>6.0f}"
+                + (f"  ({x.failed_to_run} did not run)" if x.failed_to_run else "")
+            )
+        print()
+
+    table("All briefs (list-price cost; * = on the quality and cost frontier)", arms.summarise(rows))
+    for tier in sorted({r.tier for r in rows if r.tier is not None}):
+        table(f"Tier {tier}", arms.summarise(rows, tier=tier))
+
+
+def cmd_diagram_report(a: argparse.Namespace) -> int:
+    """Re-read the diagram runs in the database (or a result file) as quality and cost tables, per arm and per tier."""
+    from strataagent.diagrams import arms
+
+    with db.session() as s:
+        rows = arms.rows_from_db(s)
+    tiers: dict[str, int] = {}
+    for f in sorted(Path(a.corpus).glob("t*.json")) if a.corpus else []:
+        tier = _tier_of(f)
+        if tier is not None:
+            tiers[json.loads(f.read_text())["title"]] = tier
+    for r in rows:
+        r.tier = tiers.get(r.brief)
+    if a.out:
+        summary = arms.summarise(rows)
+        Path(a.out).write_text(
+            json.dumps(
+                {
+                    "rows": [r.model_dump(mode="json") for r in rows],
+                    "summary": [x.model_dump(mode="json") for x in summary],
+                },
+                indent=1,
+            )
+        )
+    _print_arm_tables(rows)
+    return 0
+
+
 def cmd_diagram_arms(a: argparse.Namespace) -> int:
     """Run the same briefs through the chosen arms (default shapes and svg; `--ladder` for the five-step ladder) and say which met them more often."""
     from strataagent.diagrams import arms
@@ -632,6 +693,7 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
 
     briefs: list[DiagramBrief] = []
     files: list[Path] = []
+    tier_of_title: dict[str, int] = {}
     for name in a.briefs:
         src = Path(name)
         if src.is_dir():  # a corpus folder: every brief in it, optionally only some tiers (file names start t<tier>-)
@@ -648,6 +710,9 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             briefs.append(DiagramBrief.model_validate_json(src.read_text()))
         except ValueError as e:
             sys.exit(f"{src} is not a valid brief: {e}")
+        tier = _tier_of(src)
+        if tier is not None:
+            tier_of_title[briefs[-1].title] = tier
     chosen: list[str] = list(arms.LADDER) if a.ladder else (a.arms.split(",") if a.arms else ["shapes", "svg"])
     for arm in chosen:
         try:
@@ -668,6 +733,8 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             max_cost_usd=a.max_cost,
             retrospect=False,
         )
+    for r in rows:
+        r.tier = tier_of_title.get(r.brief)
     summary = arms.summarise(rows)
     if a.out:
         Path(a.out).write_text(
@@ -687,12 +754,7 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
         )
         print(f"  {r.brief[:40]:40} {r.arm:20} #{r.repeat} {mark}  turns={r.turns} cost=${r.cost_usd:.4f}")
     print()
-    for x in summary:
-        print(
-            f"  {x.arm:20} met {x.met}/{x.runs} ({x.met_share:.0%})  mean cost ${x.mean_cost_usd:.4f}  turns {x.mean_turns}  judgements {x.mean_judgements}"
-            + (f"  quality {x.mean_quality:.2f}" if x.mean_quality is not None else "")
-            + (f"  ({x.failed_to_run} did not run)" if x.failed_to_run else "")
-        )
+    _print_arm_tables(rows)
     return 0
 
 
@@ -1063,6 +1125,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     da.add_argument("--max-turns", type=int, default=30)
     da.add_argument("--max-cost", type=float, default=1.0, help="USD budget per run, judge included")
     da.set_defaults(fn=cmd_diagram_arms)
+    dr = sub.add_parser(
+        "diagram-report",
+        help="re-read the diagram runs in the database as quality and cost tables, per arm and per tier",
+    )
+    dr.add_argument("--corpus", help="the corpus folder, to assign each brief its difficulty tier")
+    dr.add_argument("--out", help="also write the rows and summaries as JSON")
+    dr.set_defaults(fn=cmd_diagram_report)
     sp = sub.add_parser("story", help="write a listening story to a spec, iterating until three separate checks pass")
     sp.add_argument("spec", help="the story spec (JSON), as the strata-models story roles take it")
     sp.add_argument("--out", help="write the passing story JSON here")

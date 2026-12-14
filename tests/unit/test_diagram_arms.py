@@ -108,7 +108,63 @@ def test_the_command_prints_a_table_and_writes_the_rows(
     assert cli.main(["diagram-arms", str(brief_file), "--font", FONT, "--out", str(out)]) == 0
     printed = capsys.readouterr().out
     assert "shapes" in printed
-    assert "met 1/1 (100%)" in printed
+    assert "1/1" in printed
+    assert "100%" in printed
+    assert "$/met" in printed
     data = json.loads(out.read_text())
     assert [r["arm"] for r in data["rows"]] == ["shapes", "svg"]
     assert len(data["summary"]) == 2
+
+
+def _row(arm: str, *, met: bool, quality: float, cost: float, tier: int | None = None) -> arms.ArmRow:
+    return arms.ArmRow(
+        brief="b", arm=arm, repeat=1, met=met, quality=quality, list_cost_usd=cost, tokens=1000, seconds=10.0, tier=tier
+    )
+
+
+def test_summaries_report_quality_and_list_cost_together_and_mark_the_frontier():
+    rows = [
+        _row("cheap", met=True, quality=0.8, cost=0.01),
+        _row("cheap", met=False, quality=0.8, cost=0.01),
+        _row("good", met=True, quality=0.9, cost=0.04),
+        _row("good", met=True, quality=0.9, cost=0.04),
+        _row("dominated", met=True, quality=0.7, cost=0.05),
+        _row("dominated", met=False, quality=0.7, cost=0.05),
+    ]
+    by = {x.arm: x for x in arms.summarise(rows)}
+    assert by["good"].met_share == 1.0
+    assert by["good"].list_cost_per_met_usd == 0.04
+    assert by["cheap"].list_cost_per_met_usd == 0.02  # 0.02 spent for one success
+    assert by["cheap"].mean_list_cost_usd == 0.01
+    assert by["cheap"].on_frontier
+    assert by["good"].on_frontier
+    assert not by["dominated"].on_frontier  # worse on met share and quality, and dearer than cheap
+
+
+def test_summaries_can_be_cut_by_difficulty_tier():
+    rows = [_row("a", met=True, quality=1.0, cost=0.01, tier=1), _row("a", met=False, quality=0.5, cost=0.03, tier=4)]
+    assert arms.summarise(rows, tier=1)[0].met_share == 1.0
+    assert arms.summarise(rows, tier=4)[0].met_share == 0.0
+    assert arms.summarise(rows)[0].mean_list_cost_usd == 0.02
+
+
+def test_tree_cost_adds_the_runs_below_a_run(db_session: Session):
+    from strataagent import engine
+
+    spec = engine.RunSpec(
+        template_name="t",
+        system_prompt="s",
+        model="m",
+        initial_user_message="u",
+        budgets=engine.RunBudgets(max_turns=2),
+    )
+    root = engine.create_run(db_session, spec)
+    child = engine.create_run(db_session, spec)
+    child.parent_run_id = root.id
+    root.list_cost_usd, root.tokens_in, root.tokens_out = 0.01, 100, 50
+    child.list_cost_usd, child.tokens_in, child.tokens_out = 0.02, 10, 5
+    db_session.flush()
+    got = arms.tree_cost(db_session, root.id)
+    assert got.list_usd == 0.03
+    assert got.tokens == 165
+    assert got.runs == 2

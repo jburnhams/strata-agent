@@ -59,7 +59,9 @@ Jonathan, 2026-12-14: the key comparison is against ordinary direct LLM output. 
 | `monty_inspect` | Iterative verification | `lint`, `measure`, `compare`, host `check`/`lint`/`measure`, `InspectImage`, `InspectXml` |
 | `full` (default `svg`) | Everything | the above plus `draw_section` |
 
-`strata-agent diagram-arms BRIEFS --ladder --runs 2` runs the five steps (or `--arms svg:direct_xml,svg:monty_xml,shapes`) and prints met share, turns, judgements and cost per arm. A run records its profile, and replay rebuilds the session with it.
+`strata-agent diagram-arms BRIEFS --ladder --runs 2` runs the five steps (or `--arms svg:direct_xml,svg:monty_xml,shapes`).
+
+**Quality and cost are reported together** (Jonathan, 2026-12-14), overall and per difficulty tier of a corpus folder: the share of briefs met, the mean universal-checks `quality`, and what the run cost at **list price** across the whole run tree (author, judge verdicts, section sub-agents; the charge is 0 on the free groups, so the list price is the cost that means something), as `$/run`, **`$/met`** (the list cost of one success: total spent over briefs met), tokens, turns and seconds. A `*` marks the arms on the **frontier**: nothing else is at least as good on met share and quality and no dearer, and strictly better on one. No weighting of cost against quality is invented; read the frontier and `$/met`. `strata-agent diagram-report --corpus docs/diagram-briefs/corpus` rebuilds the same tables from the runs in the database, for a comparison stopped before it wrote its file. A run records its profile, and replay rebuilds the session with it.
 
 ## Universal checks: hard failures and graduated improvements (`diagrams/universal.py`)
 
