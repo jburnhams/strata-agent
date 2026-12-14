@@ -389,3 +389,102 @@ def test_a_script_draws_repeated_parts_and_is_rebuilt_from_the_ledger(db_session
     rebuilt = harness.rebuild_session(db_session, row, spec, root=tmp_path, client=None)
     assert isinstance(rebuilt, svg_harness.SvgSession)
     assert rebuilt.source.count('width="8"') == 2
+
+
+# --- section sub-agents ---
+
+BARN_PARTS = [
+    {"id": "barn", "xml": '<rect id="barn" x="170" y="40" width="100" height="80" fill="#b04030"/>'},
+    {"id": "barn_label", "xml": '<text id="barn_label" x="190" y="140" font-size="14" fill="#202020">barn</text>'},
+]
+HEN_PARTS = [
+    {"id": "hen", "xml": '<g id="hen"><rect x="40" y="80" width="40" height="40" fill="#f0e0c0"/></g>'},
+    {"id": "hen_label", "xml": '<text id="hen_label" x="40" y="140" font-size="14" fill="#202020">hen</text>'},
+]
+SECTIONS = [
+    {"name": "barn", "ids": ["barn"], "labels": ["barn"], "region": {"x": 150, "y": 0, "width": 150, "height": 160}},
+    {"name": "hen", "ids": ["hen"], "labels": ["hen"], "region": {"x": 0, "y": 0, "width": 150, "height": 160}},
+]
+
+
+def _section_complete(i: int, *requirements: str) -> Any:
+    return complete(*requirements)
+
+
+def test_sections_are_drawn_by_child_runs_and_put_together_by_the_parent(db_session: Session, tmp_path: Path):
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")],
+        [
+            [call(1, "draw_section", sections=SECTIONS, show=False)],
+            [call(2, "set_part", parts=BARN_PARTS, show=False)],
+            [_section_complete(3, "barn: a red barn", "Everything of this section stays inside x 150-300, y 0-160.")],
+            [call(4, "set_part", parts=HEN_PARTS, show=False)],
+            [
+                _section_complete(
+                    5, "hen: a small cream hen", "Everything of this section stays inside x 0-150, y 0-160."
+                )
+            ],
+            [call(6, "judge")],
+            [complete()],
+        ],
+    )
+    res = _run(db_session, tmp_path, client, max_turns=12)
+    assert res.run.status == "done", res
+    assert res.problems == []
+    first = json.loads(results(db_session, res.run.id)[0]["text"])
+    assert [s["status"] for s in first["sections"]] == ["done", "done"]
+    assert [s["set"] for s in first["sections"]] == [["barn", "barn_label"], ["hen", "hen_label"]]
+    assert len(first["applied"]) == 2
+    children = db_session.query(AgentRun).filter(AgentRun.parent_run_id == res.run.id).all()
+    drawn = [c for c in children if c.template_name == "diagram.draw-section"]
+    assert len(drawn) == 2
+    assert all(c.status == "done" for c in drawn)
+    row = db_session.get_one(AgentRun, res.run.id)
+    spec = engine.RunSpec.model_validate_json(row.spec_json)
+    rebuilt = harness.rebuild_session(db_session, row, spec, root=tmp_path, client=None)
+    assert isinstance(rebuilt, svg_harness.SvgSession)
+    assert 'id="barn"' in rebuilt.source
+    assert 'id="hen"' in rebuilt.source
+    assert rebuilt.judgements == 1
+
+
+def test_a_section_that_draws_outside_its_region_cannot_complete_and_none_of_it_is_used(
+    db_session: Session, tmp_path: Path
+):
+    wrong = [{"id": "barn", "xml": '<rect id="barn" x="10" y="40" width="100" height="80" fill="#b04030"/>'}]
+    client = AuthorAndJudge(
+        [],
+        [
+            [call(1, "draw_section", sections=SECTIONS[:1], max_turns=3, show=False)],
+            [call(2, "set_part", parts=wrong, show=False)],
+            [call(3, "check")],
+            [_section_complete(4, "barn: a red barn", "Everything of this section stays inside x 150-300, y 0-160.")],
+            [call(5, "get_svg")],
+        ],
+    )
+    res = _run(db_session, tmp_path, client, max_turns=8)
+    first = json.loads(results(db_session, res.run.id)[0]["text"])
+    assert first["sections"][0]["status"] != "done"
+    assert first["sections"][0]["set"] == []
+    assert first["applied"] == []
+    child = db_session.query(AgentRun).filter(AgentRun.parent_run_id == res.run.id).first()
+    assert child is not None
+    checked = json.loads(results(db_session, child.id)[1]["text"])
+    assert any("outside this section's region" in p for p in checked["problems"])
+
+
+@pytest.mark.parametrize(
+    ("sections", "match"),
+    [
+        ([], "Pass 'sections'"),
+        ([{"ids": ["cow"]}], "not elements: cow"),
+        ([{"ids": ["hen"]}, {"ids": ["hen"]}], "repeats"),
+        ([{"ids": ["hen"], "labels": ["moo"]}], "not in it"),
+        ([{"ids": ["hen"], "region": {"x": 0, "y": 0, "width": 999, "height": 10}}], "inside the 300x160"),
+    ],
+)
+def test_a_bad_section_is_refused_before_anything_starts(sections: list[Any], match: str):
+    from strataagent.diagrams import sections as sec
+
+    with pytest.raises(ValueError, match=match):
+        sec.parse_sections(sections, BRIEF)

@@ -34,7 +34,7 @@ from strata_python.svg import guard as svg_guard
 
 from strataagent import artifacts, engine, llm, retrospective, settings, store
 from strataagent.builtins import keel_builtin_tools
-from strataagent.diagrams import checks, fonts, judge, svg_harness
+from strataagent.diagrams import checks, fonts, judge, sections, svg_harness
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun, RunEvent
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
@@ -684,7 +684,11 @@ def rebuild_session(
         client=client,
     )
     vs = made
-    tools = svg_harness.build_tool_group(cast(Any, vs)) if svg_arm else build_tool_group(cast(Any, vs))
+    tools = (
+        svg_harness.build_tool_group(cast(Any, vs), section=bool(c.get("section")))
+        if svg_arm
+        else build_tool_group(cast(Any, vs))
+    )
     replayed_tools = svg_harness.REPLAYED_TOOLS if svg_arm else REPLAYED_TOOLS
     events = list(s.scalars(select(RunEvent).where(RunEvent.run_id == run.id).order_by(RunEvent.seq.asc())))
     results: dict[str, dict[str, Any]] = {}
@@ -712,6 +716,12 @@ def rebuild_session(
             vs.apply_judgement(kept=kept, done=kept and recorded.get("good_enough_to_stop") == "yes")
             continue
         arguments = cast(dict[str, Any], call.get("arguments") or {})
+        if name == "draw_section":
+            # The children are not run again: what they drew is applied from the ledger, as set_part would.
+            # One change per section, as when they were applied, so version numbers come out the same.
+            for group in sections.recorded_parts(str(res.get("text") or "{}")):
+                tools.execute(tctx, "set_part", {"parts": group, "show": False}, endings_only=False)
+            continue
         # `show` only draws a picture of the result; a replay wants the state, not the pictures again.
         replayed = tools.execute(tctx, name, {**arguments, "show": False}, endings_only=False)
         if name == "run_script" and not replayed.is_error:

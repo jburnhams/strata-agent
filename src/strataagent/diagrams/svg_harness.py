@@ -10,6 +10,7 @@ exists, so every step is still a stored, replayable, revertible state and the ju
 Which arm draws better is not decided by argument: `scripts/diagram_arms.py` runs both on the same briefs."""
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -17,15 +18,18 @@ from strata_python.svg import SvgValidationError, render
 
 from strataagent import llm
 from strataagent.builtins import keel_builtin_tools
-from strataagent.diagrams import checks, harness, judge, lint, script, svgsource
+from strataagent.diagrams import checks, harness, judge, lint, script, sections, svgsource
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
 ARM = "svg"
 TEMPLATE = "diagram.draw-svg"
 REPLAYED_TOOLS: frozenset[str] = frozenset(
-    {"write_svg", "set_part", "patch_svg", "remove_part", "run_script", "rollback", "judge"}
+    {"write_svg", "set_part", "patch_svg", "remove_part", "run_script", "draw_section", "rollback", "judge"}
 )
+
+# A section sub-agent works on a part of the picture and is not judged: no judge, no rollback, no removing an element.
+_SECTION_WITHOUT = frozenset({"judge", "rollback", "remove_part"})
 
 SYSTEM_PROMPT = """You draw a diagram from a written brief by writing SVG, so it is clean and exact: flat colours, clear shapes,
 readable labels. The brief says what is in it (each element has an id), where things sit, which colours and which words you
@@ -41,6 +45,8 @@ How to work. Turns are limited, so write early and do several things in one turn
    `x`, `y` (the baseline), `font-size` and `text-anchor` and only the listed words. Colours are hex, from the palette if it has one.
 2. Look at the picture each change returns. Then call `check`: code measures the drawing against the brief (every element and
    label present, positions, palette) and says exactly what is wrong. Fix those before you ask for a judgement.
+   A big diagram with many elements or distinct areas: `draw_section` hands sections (element ids, a region, the labels) to
+   sub-agents that draw them one after another; then look at the whole and fix the seams yourself.
    For repeated or computed shapes (a row of posts, a ring of petals) write a short Python script with `run_script`: it prints
    parts with `emit(...)` and the helper functions are already imported; the result is set like any part.
 3. Change what is wrong with `set_part` (redraw one element) or `patch_svg` (exact replacements; `get_svg` shows the current
@@ -125,7 +131,7 @@ def _pairs(args: dict[str, Any], key: str) -> list[tuple[str, str]]:
     return out
 
 
-def build_tool_group(vs: SvgSession) -> ToolGroup:
+def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
     """The SVG tools, the code check, the judge, and `Complete` with the frozen requirements and the judge's word."""
 
     def _changed(ctx: ToolContext, args: dict[str, Any], answer: dict[str, Any]) -> ToolResult:
@@ -229,6 +235,49 @@ def build_tool_group(vs: SvgSession) -> ToolGroup:
         if problems:
             return _refuse(problems, "Nothing was changed.")
         return _changed(ctx, args, {"script_ok": True, "set": [i for i, _ in pairs], "digest": ran.digest})
+
+    def handle_section(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        if vs.client is None:
+            return ToolResult(
+                text="Error: no model client is attached to this run, so no section can be drawn.", is_error=True
+            )
+        try:
+            wanted = sections.parse_sections(args.get("sections"), vs.brief)
+        except ValueError as e:
+            return ToolResult(text=f"Error: {e} Nothing was started.", is_error=True)
+
+        def child_tools(sb: DiagramBrief) -> tuple[ToolGroup, Callable[[], str]]:
+            child = new_session(sb, font_files=vs.font_files, judge_model=vs.judge_model, client=vs.client)
+            return build_tool_group(child, section=True), lambda: child.source
+
+        outcomes = sections.run_sections(
+            ctx,
+            brief=vs.brief,
+            sections=wanted,
+            parent_source=lambda: vs.source,
+            new_child_tools=child_tools,
+            client=vs.client,
+            max_turns=int(args.get("max_turns") or sections.CHILD_TURNS),
+        )
+        applied: list[list[dict[str, str]]] = []
+        report: list[dict[str, Any]] = []
+        for o in outcomes:
+            row = sections.outcome_json(o)
+            if o.parts:
+                try:
+                    after = svgsource.set_parts(vs.source, o.parts)
+                except ValueError as e:
+                    row["problems"] = [*o.problems, str(e)]
+                else:
+                    refused = _commit(after)
+                    if refused:
+                        row["problems"] = [*o.problems, *refused]
+                        row["set"] = []
+                    else:
+                        applied.append([{"id": i, "xml": x} for i, x in o.parts])
+            report.append(row)
+        answer: dict[str, Any] = {"sections": report, "applied": applied}
+        return _changed(ctx, args, answer)
 
     def handle_remove(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         ids = (
@@ -466,6 +515,49 @@ def build_tool_group(vs: SvgSession) -> ToolGroup:
         "properties": {"id": {"type": "string"}, "xml": {"type": "string"}},
         "required": ["id", "xml"],
     }
+    section_tool = [
+        ToolSpec(
+            name="draw_section",
+            description=(
+                "Draw a big diagram a part at a time: each section is given to a sub-agent that draws only the elements `ids` "
+                "(brief element ids) inside an optional `region` {x, y, width, height} (the picture's own coordinates), printing "
+                "only the `labels` (words from the brief) you give it, following your `notes`. Sections run one after another and "
+                "their parts are set in the drawing like set_part; one that fails changes nothing. Up to 4 per call. Use it when "
+                "the diagram has many elements or distinct areas; then look at the whole and fix the seams yourself."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "sections": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string"},
+                                "ids": {"type": "array", "items": {"type": "string"}},
+                                "region": {
+                                    "type": "object",
+                                    "properties": {
+                                        "x": {"type": "integer"},
+                                        "y": {"type": "integer"},
+                                        "width": {"type": "integer"},
+                                        "height": {"type": "integer"},
+                                    },
+                                },
+                                "labels": {"type": "array", "items": {"type": "string"}},
+                                "notes": {"type": "string"},
+                            },
+                            "required": ["ids"],
+                        },
+                    },
+                    "max_turns": {"type": "integer", "description": "Turns for each section agent (default 10)."},
+                    **show,
+                },
+                "required": ["sections"],
+            },
+            handler=handle_section,
+        )
+    ]
     scripts = (
         [
             ToolSpec(
@@ -530,6 +622,7 @@ def build_tool_group(vs: SvgSession) -> ToolGroup:
             handler=handle_patch,
         ),
         *scripts,
+        *([] if section else section_tool),
         ToolSpec(
             name="remove_part",
             description="Remove an element by id (and its `<id>__...` parts), or several as 'ids'. The only way to drop a brief element.",
@@ -637,5 +730,19 @@ def build_tool_group(vs: SvgSession) -> ToolGroup:
             handler=handle_rollback,
         ),
     ]
-    complete = make_complete_tool(criteria=vs.brief.criteria(), check=check_complete)
+
+    def check_section_complete(_args: dict[str, Any]) -> list[str]:
+        """A section has no judge: it is done when its own code checks pass on what is drawn now."""
+        if vs.source == svgsource.empty_source(vs.brief):
+            return ["Nothing is drawn yet."]
+        try:
+            return vs.report().problems
+        except (ValueError, SvgValidationError) as e:
+            return [str(e)]
+
+    if section:
+        specs = [sp for sp in specs if sp.name not in _SECTION_WITHOUT]
+    complete = make_complete_tool(
+        criteria=vs.brief.criteria(), check=check_section_complete if section else check_complete
+    )
     return ToolGroup([*specs, *keel_builtin_tools(), complete])

@@ -350,6 +350,13 @@ def check_source(source: str, brief: DiagramBrief, fonts: Sequence[str] = ()) ->
             )
             continue
         report.boxes[e.id] = box
+        if brief.region is not None:
+            x, y, w, h = brief.region
+            if box[0] < x - 2 or box[1] < y - 2 or box[2] > x + w + 2 or box[3] > y + h + 2:
+                report.problems.append(
+                    f"{e.id} spans x {box[0]:.0f}-{box[2]:.0f}, y {box[1]:.0f}-{box[3]:.0f}, outside this section's region "
+                    f"x {x}-{x + w}, y {y}-{y + h}."
+                )
     checks.add_relations(report, brief)
     return report
 

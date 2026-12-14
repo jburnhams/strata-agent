@@ -81,6 +81,8 @@ class DiagramBrief(ApiModel):
     labels: list[str] = Field(default_factory=lambda: [])
     relations: list[Relation] = Field(default_factory=lambda: [])
     requirements: list[str]
+    # Set only on the brief of a section sub-agent: (x, y, width, height), the part of the picture its elements stay in.
+    region: tuple[int, int, int, int] | None = None
 
     @model_validator(mode="after")
     def _consistent(self) -> "DiagramBrief":
@@ -112,6 +114,39 @@ class DiagramBrief(ApiModel):
             raise ValueError("Requirements must differ: each is accounted for by its exact text.")
         self.requirements = reqs
         return self
+
+    def section(
+        self,
+        ids: list[str],
+        *,
+        region: tuple[int, int, int, int] | None = None,
+        labels: list[str] | None = None,
+        notes: str = "",
+    ) -> "DiagramBrief":
+        """The brief of one section of this picture: only the elements `ids`, the relations among them, the labels given
+        (a section prints none unless told), and a requirement per element. Coordinates stay the picture's own."""
+        have = {e.id: e for e in self.elements}
+        unknown = [i for i in ids if i not in have]
+        if unknown or not ids:
+            raise ValueError(f"A section names brief elements; not elements: {', '.join(unknown) or '(none given)'}.")
+        extra = [w for w in labels or [] if w not in self.labels]
+        if extra:
+            raise ValueError(f"A section's labels come from the brief's labels; not in it: {'; '.join(extra)}.")
+        reqs = [f"{i}: {have[i].what}" for i in ids]
+        if region is not None:
+            x, y, w, h = region
+            reqs.append(f"Everything of this section stays inside x {x}-{x + w}, y {y}-{y + h}.")
+        if notes.strip():
+            reqs.append(f"Note: {notes.strip()}")
+        return self.model_copy(
+            update={
+                "elements": [have[i] for i in ids],
+                "relations": [r for r in self.relations if r.a in ids and r.b in ids],
+                "labels": list(labels or []),
+                "requirements": reqs,
+                "region": region,
+            }
+        )
 
     def palette_values(self) -> set[str]:
         return {norm_colour(v) for v in self.palette.values()} | {norm_colour(self.background)}
