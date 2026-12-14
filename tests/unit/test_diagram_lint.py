@@ -1,12 +1,12 @@
 """Unit tests for linting and auto-fixing the SVG an author writes."""
 
-import re
 from xml.etree import ElementTree as ET
 
 import pytest
 from diagram_support import FONT, make_brief
 
-from strataagent.diagrams import lint, svgsource
+from strataagent import sandbox
+from strataagent.diagrams import lint, script, svgsource
 
 NS = 'xmlns="http://www.w3.org/2000/svg"'
 BRIEF = make_brief()
@@ -126,62 +126,24 @@ def test_measure_text_and_grid():
     assert 'data-grid="1"' in grid
 
 
-# --- code mode: every runner behind the interface gives the same answers ---
-
-RUNNERS = ["monty", "subprocess"]
+# --- code mode: the diagram kit, on every runner ---
 
 
-def _runner(name: str):
-    from strataagent.diagrams import script
-
-    r = script.RUNNERS[name]
+@pytest.mark.parametrize("name", ["monty", "subprocess"])
+def test_the_diagram_kit_prints_parts_on_every_runner(name: str):
+    r = sandbox.RUNNERS[name]
     if not r.available():
         pytest.skip(f"the {name} runner cannot run here")
-    return r
-
-
-@pytest.mark.parametrize("name", RUNNERS)
-def test_a_script_runs_sandboxed_and_prints_parts(name: str):
-    r = _runner(name)
-    ok = r.run("emit(g('fence', *row(3, 10, 50, 20, lambda x, y, i: rect(x, y, 8, 40, fill='#aa8844'))))")
+    ok = r.run("emit(g('fence', *row(3, 10, 50, 20, lambda x, y, i: rect(x, y, 8, 40, fill='#aa8844'))))", script.KIT)
     assert ok.ok, ok.error
     assert ok.output.count("<rect") == 3
-    assert r.run("emit(g('a'))").digest == r.run("emit(g('a'))").digest
 
 
-def test_both_runners_print_the_same_text():
+def test_both_runners_print_the_same_text_for_the_kit():
     code = "emit(g('s', star(50, 50, 20, 8, fill='#ffffff'), *ring(5, 50, 50, 30, lambda x, y, a, i: circle(x, y, 3, fill=mix('#000000', '#ffffff', i / 4)))))"
-    a, b = (_runner(n).run(code) for n in RUNNERS)
+    got = [sandbox.RUNNERS[n] for n in ("monty", "subprocess")]
+    if not all(r.available() for r in got):
+        pytest.skip("both runners are needed")
+    a, b = (r.run(code, script.KIT) for r in got)
     assert a.ok, a.error
-    assert b.ok, b.error
     assert a.output == b.output
-
-
-@pytest.mark.parametrize("name", RUNNERS)
-@pytest.mark.parametrize(
-    ("code", "match"),
-    [
-        ("1/0", "ZeroDivisionError"),
-        ("while True: pass", "(time|Timeout)"),
-        ("import socket; socket.create_connection(('1.1.1.1', 80), 2)", "Error"),
-        ("print(open('/etc/passwd').read()[:5])", "Error"),
-        ("x = [0] * (10**9)", "(MemoryError|memory)"),
-        ("print('x' * 1_000_000)", "the most is"),
-    ],
-)
-def test_a_script_that_misbehaves_is_stopped_and_says_why(name: str, code: str, match: str):
-    got = _runner(name).run(code)
-    assert not got.ok
-    assert re.search(match, got.error), got.error
-
-
-def test_the_configured_runner_is_used_and_none_available_refuses(monkeypatch: pytest.MonkeyPatch):
-    from strataagent import settings
-    from strataagent.diagrams import script
-
-    monkeypatch.setattr(settings, "diagram_script_runner", lambda: "subprocess")
-    got = script.runner()
-    assert got is None or got.name == "subprocess"
-    monkeypatch.setattr(settings, "diagram_script_runner", lambda: "nonesuch")
-    assert script.runner() is None
-    assert script.run_script("emit(g('a'))").ok is False

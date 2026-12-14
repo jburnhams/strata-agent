@@ -3782,15 +3782,6 @@
       "title": "Diagram Retrospective Model",
       "type": "string"
      },
-     "diagram_script_runner": {
-      "enum": [
-       "auto",
-       "monty",
-       "subprocess"
-      ],
-      "title": "Diagram Script Runner",
-      "type": "string"
-     },
      "models_url": {
       "title": "Models Url",
       "type": "string"
@@ -3882,6 +3873,15 @@
       "title": "Review Workers",
       "type": "string"
      },
+     "sandbox_runner": {
+      "enum": [
+       "auto",
+       "monty",
+       "subprocess"
+      ],
+      "title": "Sandbox Runner",
+      "type": "string"
+     },
      "story_judge_model": {
       "title": "Story Judge Model",
       "type": "string"
@@ -3922,7 +3922,7 @@
      "diagram_judge_model",
      "diagram_retrospective_model",
      "diagram_font",
-     "diagram_script_runner",
+     "sandbox_runner",
      "story_model",
      "story_judge_model",
      "story_sanity_model",

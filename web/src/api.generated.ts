@@ -2094,7 +2094,7 @@ export interface components {
             default_priority: "high" | "normal" | "low";
             /** Diagram Font */
             diagram_font: string;
-            diagram_script_runner: string;
+            sandbox_runner: string;
             /** Diagram Judge Model */
             diagram_judge_model: string;
             /** Diagram Model */

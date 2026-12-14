@@ -16,7 +16,7 @@ from typing import Any, cast
 
 from strata_python.svg import SvgValidationError, render
 
-from strataagent import llm
+from strataagent import llm, sandbox
 from strataagent.builtins import keel_builtin_tools
 from strataagent.diagrams import checks, harness, judge, lint, script, sections, svgsource
 from strataagent.diagrams.brief import DiagramBrief
@@ -208,11 +208,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             return _refuse(problems, "Nothing was changed.")
         return _changed(ctx, args, {"patched": len(edits)})
 
-    def handle_script(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-        code = args.get("code")
-        if not isinstance(code, str) or not code.strip():
-            return ToolResult(text="Error: pass 'code': a Python script that calls emit(...).", is_error=True)
-        ran = script.run_script(code)
+    def handle_script(ctx: ToolContext, args: dict[str, Any], ran: sandbox.SandboxResult) -> ToolResult:
         if not ran.ok:
             return ToolResult(text=f"Error: {ran.error} Nothing was changed.", is_error=True)
         try:
@@ -558,25 +554,21 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             handler=handle_section,
         )
     ]
-    scripts = (
-        [
-            ToolSpec(
-                name="run_script",
-                description=(
-                    "Code mode, for repeated or computed shapes (fence posts, windows, petals, a staircase): run a short Python script "
-                    "(a Python subset: math, random, f-strings, functions; no network, files or other imports; 10 s) that prints top-level SVG elements, each with an id, with "
-                    "`emit(...)`. They are set in the drawing exactly like set_part. Helpers are already imported: el g rect circle ellipse "
-                    "line polygon path text regular_polygon star rotated ring row grid lerp mix emit (attributes are keyword arguments, "
-                    "stroke_width -> stroke-width). E.g. emit(g('fence', *row(8, 20, 100, 24, lambda x, y, i: rect(x, y, 10, 50, fill='#a07040')))). "
-                    "Deterministic: `random` is seeded."
-                ),
-                parameters={"type": "object", "properties": {"code": {"type": "string"}, **show}, "required": ["code"]},
-                handler=handle_script,
-            )
-        ]
-        if script.available()
-        else []
+    run_script = sandbox.code_tool(
+        name="run_script",
+        description=(
+            "Code mode, for repeated or computed shapes (fence posts, windows, petals, a staircase): run a short Python script "
+            "(a Python subset: math, random, f-strings, functions; no network, files or other imports; 10 s) that prints top-level SVG elements, each with an id, with "
+            "`emit(...)`. They are set in the drawing exactly like set_part. Helpers are already imported: el g rect circle ellipse "
+            "line polygon path text regular_polygon star rotated ring row grid lerp mix emit (attributes are keyword arguments, "
+            "stroke_width -> stroke-width). E.g. emit(g('fence', *row(8, 20, 100, 24, lambda x, y, i: rect(x, y, 10, 50, fill='#a07040')))). "
+            "Deterministic: `random` is seeded."
+        ),
+        prelude=script.KIT,
+        handle=handle_script,
+        extra_properties=show,
     )
+    scripts = [run_script] if run_script is not None else []
     specs = [
         ToolSpec(
             name="write_svg",
