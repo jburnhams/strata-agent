@@ -225,6 +225,20 @@ def _python_in_usr() -> str | None:
     return str(real) if real.is_relative_to("/usr") else None
 
 
+def _root_links() -> list[str]:
+    """bwrap arguments that give the sandbox the host's /bin, /lib and /lib64 as they are: a link into /usr where the
+    host merged them (the dynamic loader is found through them, and where it lives differs between distributions), the
+    directory itself where it did not."""
+    out: list[str] = []
+    for name in ("bin", "sbin", "lib", "lib32", "lib64"):
+        path = Path("/") / name
+        if path.is_symlink():
+            out += ["--symlink", os.readlink(path), str(path)]
+        elif path.is_dir():
+            out += ["--ro-bind", str(path), str(path)]
+    return out
+
+
 def sandbox_command(scratch: Path) -> list[str] | None:
     """The argv that runs `runner.py` in `scratch` with no network and nothing of the host but a read-only /usr, or None."""
     bwrap = shutil.which("bwrap")
@@ -232,8 +246,9 @@ def sandbox_command(scratch: Path) -> list[str] | None:
     if bwrap and python:
         return [
             bwrap,
-            *["--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib"],
-            *["--symlink", "usr/lib", "/lib64", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"],  # noqa: S108
+            *["--ro-bind", "/usr", "/usr"],
+            *_root_links(),
+            *["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"],  # noqa: S108
             *["--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", str(scratch), "/work"],
             *["--chdir", "/work", python, "-I", "-S", "runner.py"],
         ]
