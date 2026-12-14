@@ -25,7 +25,7 @@ from strataagent import llm
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.review import dispatcher, post
 from strataagent.review import findings as findings_mod
-from strataagent.review.config import ReviewConfig
+from strataagent.review.config import RepoConfig, ReviewConfig
 from strataagent.review.findings import Finding, parse_findings
 from strataagent.review.github import ReviewGitHub
 from strataagent.review.pipeline import DEFAULT_LARGE_MAX_COMMENTS, ReviewRuntime
@@ -146,6 +146,7 @@ def run_bench_task(
     max_findings: int | None = findings_mod.MAX_FINDINGS,
     resume_failed: bool = False,
     split_chars: int = 0,
+    conventions: str = "",
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
@@ -154,7 +155,7 @@ def run_bench_task(
     gh = BenchGitHub({**pr_json, "head": head}, Path(env["RB_REPO"]))
     rt = ReviewRuntime(
         gh=gh,
-        cfg=ReviewConfig(),
+        cfg=ReviewConfig(repos={nwo: RepoConfig(conventions=conventions)} if conventions else {}),
         workroot=workdir or workroot() / "bench",
         model=model,
         post_reviews=False,

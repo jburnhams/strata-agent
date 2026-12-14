@@ -35,7 +35,7 @@ class Matcher:
 
 def test_arms_follow_the_review_profiles() -> None:
     table = replay.arms("small")
-    assert {"normal", "extended"} <= set(table)
+    assert {"normal", "extended", "normal-similar", "normal-themes"} <= set(table)
     assert table["normal"].passes == 1
     assert table["extended"].passes == 2
     assert table["extended"].max_comments is None

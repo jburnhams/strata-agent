@@ -40,7 +40,7 @@ from strataagent import llm
 from strataagent.models import RdReplay
 from strataagent.review import findings
 from strataagent.review.profiles import PROFILES
-from strataagent.reviewdata import archive
+from strataagent.reviewdata import archive, hints
 from strataagent.reviewdata.golden import GoldFinding, PrLabels
 
 ARM_VERSION = "r1"
@@ -64,9 +64,10 @@ class Arm:
     compaction: tuple[int, int] | None = None
     max_tokens: int | None = None  # a carried-on review's output cap per turn, when the arm changes it (`resume.py`)
     uncapped: bool = False  # no cap on a reviewer's findings or on the comments posted: what an eval of how many findings a reviewer makes needs
+    hints: str = ""  # a kind of `hints.KINDS`: the pull request's hint file is shown to the reviewer as the repository's conventions
 
     def config(self) -> dict[str, Any]:
-        return {
+        cfg: dict[str, Any] = {
             "version": ARM_VERSION,
             "name": self.name,
             "model": self.model,
@@ -81,6 +82,9 @@ class Arm:
                 {"report_findings": True} if self.report_findings else {}
             ),  # absent when off, so earlier arms keep their configuration
         }
+        if self.hints:
+            cfg["hints"] = self.hints  # left out when empty: the results of the arms without hints stay as they were
+        return cfg
 
 
 def arms(model: str) -> dict[str, Arm]:
@@ -109,6 +113,14 @@ def arms(model: str) -> dict[str, Arm]:
         u("r-big", max_tokens=65_536),  # no compaction, a four times higher output cap per turn
     ):
         table[arm.name] = arm
+    base = table["normal"]
+    for kind in (
+        "similar",
+        "themes",
+    ):  # the normal profile with what reviewers said on earlier pull requests (`hints.py`)
+        table[f"normal-{kind}"] = Arm(
+            f"normal-{kind}", model, base.passes, base.max_comments, base.large_max_comments, hints=kind
+        )
     return table
 
 
@@ -350,6 +362,7 @@ def run_one(
                 report_findings=arm.report_findings,
                 compaction=arm.compaction,
                 max_findings=None if arm.uncapped else findings.MAX_FINDINGS,
+                conventions=hints.read_hint(out_dir, arm.hints, repo, number) if arm.hints else "",
             )
         row["findings"] = out.get("findings", [])
         row["usage"] = out.get("usage", {})
