@@ -362,28 +362,33 @@ def test_the_command_draws_with_the_svg_arm(db_session: Session, tmp_path: Path,
     assert b'id="barn"' in out.read_bytes()
 
 
-def test_a_script_draws_repeated_parts_and_is_rebuilt_from_the_ledger(db_session: Session, tmp_path: Path):
-    from strataagent.diagrams import script
+def test_python_draws_repeated_parts_keeps_its_definitions_and_is_rebuilt_from_the_ledger(
+    db_session: Session, tmp_path: Path
+):
+    from strataagent import sandbox
 
-    if not script.available():
+    if not sandbox.available():
         pytest.skip("no sandbox on this machine")
-    code = "emit(g('hen', *row(2, 40, 80, 10, lambda x, y, i: rect(x, y, 8, 40, fill='#f0e0c0'))))"
+    define = "def post(x, y, i):\n    return rect(x, y, 8, 40, fill='#f0e0c0')\n'defined'"
+    draw = "emit(g('hen', *row(2, 40, 80, 10, post)))"
     client = AuthorAndJudge(
         [("B", "yes"), ("A", "yes")],
         [
             [_write(1)],
-            [call(2, "run_script", code=code, show=False)],
-            [call(3, "run_script", code="1/0")],
-            [call(4, "run_script", code="emit(rect(0, 0, 5, 5, fill='#b04030'))")],
-            [call(5, "get_svg", id="hen")],
+            [call(2, "run_python", code=define)],
+            [call(3, "run_python", code=draw, show=False)],
+            [call(4, "run_python", code="1/0")],
+            [call(5, "run_python", code="emit(rect(0, 0, 5, 5, fill='#b04030'))")],
+            [call(6, "get_python_docs")],
         ],
     )
-    res = _run(db_session, tmp_path, client, max_turns=8)
-    rows = results(db_session, res.run.id)
-    texts = [str(r.get("text")) for r in rows]
-    assert any('"script_ok": true' in t for t in texts)
-    assert any("ZeroDivisionError" in t and "Nothing was changed" in t for t in texts)
-    assert any("each with an id" in t for t in texts)
+    res = _run(db_session, tmp_path, client, max_turns=9)
+    texts = [str(r.get("text")) for r in results(db_session, res.run.id)]
+    assert any('"value": "\'defined\'"' in t and '"drawing_changed": false' in t for t in texts)
+    assert any('"set": ["hen"]' in t for t in texts), [t[:300] for t in texts[1:4]]
+    assert any("ZeroDivisionError" in t and "neither the session nor the drawing changed" in t.lower() for t in texts)
+    assert any("each emitted part needs an id" in t for t in texts)
+    assert any("emit(*parts)" in t for t in texts)
     row = db_session.get_one(AgentRun, res.run.id)
     spec = engine.RunSpec.model_validate_json(row.spec_json)
     rebuilt = harness.rebuild_session(db_session, row, spec, root=tmp_path, client=None)

@@ -25,7 +25,7 @@ from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make
 ARM = "svg"
 TEMPLATE = "diagram.draw-svg"
 REPLAYED_TOOLS: frozenset[str] = frozenset(
-    {"write_svg", "set_part", "patch_svg", "remove_part", "run_script", "draw_section", "rollback", "judge"}
+    {"write_svg", "set_part", "patch_svg", "remove_part", "run_python", "draw_section", "rollback", "judge"}
 )
 
 # A section sub-agent works on a part of the picture and is not judged: no judge, no rollback, no removing an element.
@@ -47,8 +47,8 @@ How to work. Turns are limited, so write early and do several things in one turn
    label present, positions, palette) and says exactly what is wrong. Fix those before you ask for a judgement.
    A big diagram with many elements or distinct areas: `draw_section` hands sections (element ids, a region, the labels) to
    sub-agents that draw them one after another; then look at the whole and fix the seams yourself.
-   For repeated or computed shapes (a row of posts, a ring of petals) write a short Python script with `run_script`: it prints
-   parts with `emit(...)` and the helper functions are already imported; the result is set like any part.
+   For repeated or computed shapes (a row of posts, a ring of petals) use `run_python`: a persistent Python session, so a helper
+   you define stays for later calls (see `get_python_docs`); `emit(...)` sends parts to the drawing, set like any part.
 3. Change what is wrong with `set_part` (redraw one element) or `patch_svg` (exact replacements; `get_svg` shows the current
    text, one part with `id`). A change that drops a brief element, or breaks the rules above, is refused.
 4. Call `judge`: a second model decides whether the drawing is now closer to meeting the requirements than the last approved
@@ -78,6 +78,7 @@ class SvgSession:
     judgements: int = 0
     approved_done: bool = False
     last: judge.Judgement | None = None
+    code: sandbox.CodeSession = field(default_factory=script.new_session)
 
     def snapshot(self) -> None:
         self.version += 1
@@ -210,27 +211,30 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
 
     def handle_script(ctx: ToolContext, args: dict[str, Any], ran: sandbox.SandboxResult) -> ToolResult:
         if not ran.ok:
-            return ToolResult(text=f"Error: {ran.error} Nothing was changed.", is_error=True)
+            return ToolResult(text=f"Error: {ran.error} Neither the session nor the drawing changed.", is_error=True)
+        emitted, printed = script.split_output(ran.output)
+        seen: dict[str, Any] = {"output": printed, "value": ran.value, "digest": ran.digest}
+        if not emitted:
+            return ToolResult(text=json.dumps({**seen, "drawing_changed": False}))
+        kept = "Your definitions are kept; the drawing was not changed."
         try:
-            holder = svgsource.parse(f'<svg xmlns="{svgsource.SVG_NS}">{ran.output}</svg>')
+            holder = svgsource.parse(f'<svg xmlns="{svgsource.SVG_NS}">{"".join(emitted)}</svg>')
         except ValueError as e:
-            return ToolResult(
-                text=f"Error: the script's output is not valid SVG: {e} Nothing was changed.", is_error=True
-            )
+            return ToolResult(text=f"Error: what you emitted is not valid SVG: {e} {kept}", is_error=True)
         pairs = [(el.attrib.get("id", ""), svgsource.dump(el)) for el in holder]
-        if not pairs or any(not i for i, _ in pairs):
+        if any(not i for i, _ in pairs):
             return ToolResult(
-                text="Error: the script must emit at least one top-level element, each with an id (use g(id, ...)). Nothing was changed.",
+                text=f"Error: each emitted part needs an id (use g(id, ...)). {kept}",
                 is_error=True,
             )
         try:
             after = svgsource.set_parts(vs.source, pairs)
         except ValueError as e:
-            return ToolResult(text=f"Error: {e} Nothing was changed.", is_error=True)
+            return ToolResult(text=f"Error: {e} {kept}", is_error=True)
         problems = _commit(after)
         if problems:
-            return _refuse(problems, "Nothing was changed.")
-        return _changed(ctx, args, {"script_ok": True, "set": [i for i, _ in pairs], "digest": ran.digest})
+            return _refuse(problems, kept)
+        return _changed(ctx, args, {**seen, "set": [i for i, _ in pairs]})
 
     def handle_section(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         if vs.client is None:
@@ -554,21 +558,13 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             handler=handle_section,
         )
     ]
-    run_script = sandbox.code_tool(
-        name="run_script",
-        description=(
-            "Code mode, for repeated or computed shapes (fence posts, windows, petals, a staircase): run a short Python script "
-            "(a Python subset: math, random, f-strings, functions; no network, files or other imports; 10 s) that prints top-level SVG elements, each with an id, with "
-            "`emit(...)`. They are set in the drawing exactly like set_part. Helpers are already imported: el g rect circle ellipse "
-            "line polygon path text regular_polygon star rotated ring row grid lerp mix emit (attributes are keyword arguments, "
-            "stroke_width -> stroke-width). E.g. emit(g('fence', *row(8, 20, 100, 24, lambda x, y, i: rect(x, y, 10, 50, fill='#a07040')))). "
-            "Deterministic: `random` is seeded."
-        ),
-        prelude=script.KIT,
+    scripts = sandbox.code_tools(
+        vs.code,
+        docs=script.DOCS,
         handle=handle_script,
         extra_properties=show,
+        description="Here emit(...) sends SVG parts to the drawing exactly like set_part, so use it for repeated or computed shapes.",
     )
-    scripts = [run_script] if run_script is not None else []
     specs = [
         ToolSpec(
             name="write_svg",

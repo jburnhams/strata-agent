@@ -130,20 +130,32 @@ def test_measure_text_and_grid():
 
 
 @pytest.mark.parametrize("name", ["monty", "subprocess"])
-def test_the_diagram_kit_prints_parts_on_every_runner(name: str):
+def test_the_diagram_kit_emits_parts_on_every_runner(name: str):
     r = sandbox.RUNNERS[name]
     if not r.available():
         pytest.skip(f"the {name} runner cannot run here")
-    ok = r.run("emit(g('fence', *row(3, 10, 50, 20, lambda x, y, i: rect(x, y, 8, 40, fill='#aa8844'))))", script.KIT)
+    s = r.open(script.KIT)
+    ok = s.feed(
+        "def post(x, y, i):\n    return rect(x, y, 8, 40, fill='#aa8844')\nprint('debug')\nemit(g('fence', *row(3, 10, 50, 20, post)))"
+    )
     assert ok.ok, ok.error
-    assert ok.output.count("<rect") == 3
+    parts, printed = script.split_output(ok.output)
+    assert len(parts) == 1
+    assert parts[0].count("<rect") == 3
+    assert printed == "debug"
+    assert s.feed("post(0, 0, 0)").value.startswith("'<rect")
+    s.close()
 
 
-def test_both_runners_print_the_same_text_for_the_kit():
+def test_both_runners_emit_the_same_text_for_the_kit():
     code = "emit(g('s', star(50, 50, 20, 8, fill='#ffffff'), *ring(5, 50, 50, 30, lambda x, y, a, i: circle(x, y, 3, fill=mix('#000000', '#ffffff', i / 4)))))"
     got = [sandbox.RUNNERS[n] for n in ("monty", "subprocess")]
     if not all(r.available() for r in got):
         pytest.skip("both runners are needed")
-    a, b = (r.run(code, script.KIT) for r in got)
-    assert a.ok, a.error
-    assert a.output == b.output
+    outs: list[str] = []
+    for r in got:
+        s = r.open(script.KIT)
+        outs.append(s.feed(code).output)
+        s.close()
+    assert outs[0] == outs[1]
+    assert outs[0].startswith(script.MARK)

@@ -8,7 +8,6 @@ than text the author typed. The kit is seeded (`random`), so a ledger replay re-
 the digest. Only the kit and what is done with the output are diagram-specific."""
 
 from strataagent import sandbox
-from strataagent.sandbox import SandboxResult
 
 KIT = '''
 """svg helpers for a diagram script. Every function returns a string of SVG; `emit(...)` prints the top-level parts."""
@@ -121,16 +120,39 @@ def mix(c1, c2, t):
 
 
 def emit(*parts):
-    """Print the top-level parts (strings or lists of strings). Each needs an id; the harness sets them in the drawing."""
+    """Send top-level parts (strings or lists of strings) to the drawing. Each needs an id."""
     for p in parts:
         for s in (p if isinstance(p, (list, tuple)) else [p]):
-            print(str(s))
+            print("\\x1eSVG\\x1e" + str(s).replace("\\n", " "))
 '''
 
 
-def available() -> bool:
-    return sandbox.available()
+DOCS = """Helpers are already defined in the session (functions that return SVG text; attributes are keyword arguments, and
+stroke_width becomes stroke-width, a trailing underscore is dropped): el(tag, *children, **attrs), g(id, *children, **attrs),
+rect(x, y, w, h), circle(cx, cy, r), ellipse(cx, cy, rx, ry), line(x1, y1, x2, y2), polygon(points), path(d),
+text(x, y, words, size=16, anchor='start'), regular_polygon(cx, cy, r, sides), star(cx, cy, outer, inner, points=5),
+rotated(shape, angle, cx, cy), ring(count, cx, cy, radius, make), row(count, x, y, step, make), grid(cols, rows, x, y, dx, dy, make),
+lerp(a, b, t), mix(colour1, colour2, t), esc(text), n(number).
+emit(*parts) sends top-level parts to the drawing, each with an id (use g(id, ...) to group), exactly as set_part would; what
+you only print comes back to you as output and changes nothing. A call that fails changes neither the session nor the drawing.
+Example: emit(g('fence', *row(8, 20, 100, 24, lambda x, y, i: rect(x, y, 10, 50, fill='#a07040'))))
+Define your own helpers once, e.g. def post(x, y, i): return rect(x, y, 10, 50, fill='#a07040'), and reuse them in later calls.
+`random` is seeded (7), so a rebuilt run draws the same."""
+
+MARK = "\x1eSVG\x1e"
 
 
-def run_script(code: str) -> SandboxResult:
-    return sandbox.run_code(code, prelude=KIT)
+def new_session() -> sandbox.CodeSession:
+    return sandbox.CodeSession(KIT)
+
+
+def split_output(output: str) -> tuple[list[str], str]:
+    """The parts a call emitted (the lines marked by `emit`) and the rest of what it printed."""
+    parts: list[str] = []
+    rest: list[str] = []
+    for line in output.split("\n"):
+        if line.startswith(MARK):
+            parts.append(line.removeprefix(MARK))
+        elif line:
+            rest.append(line)
+    return parts, "\n".join(rest)

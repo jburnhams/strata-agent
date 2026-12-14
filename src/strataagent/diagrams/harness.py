@@ -724,7 +724,7 @@ def rebuild_session(
             continue
         # `show` only draws a picture of the result; a replay wants the state, not the pictures again.
         replayed = tools.execute(tctx, name, {**arguments, "show": False}, endings_only=False)
-        if name == "run_script" and not replayed.is_error:
+        if name == "run_python" and not replayed.is_error:
             was = json.loads(str(res.get("text") or "{}")).get("digest")
             now = json.loads(replayed.text).get("digest")
             if was != now:

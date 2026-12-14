@@ -31,7 +31,7 @@ The brief below is your section: its elements (each has an id that your top-leve
 relative to each other, the colours and words you may use, and the region of the picture you keep inside. Coordinates are the
 whole picture's, origin top-left, so what you draw lands where you draw it. Do not draw a background.
 
-How to work: draw everything early with `set_part` (one call, `parts` takes several) or `run_script` for repeated shapes, look
+How to work: draw everything early with `set_part` (one call, `parts` takes several) or `run_python` for repeated shapes, look
 at the picture it returns, call `check` (code measures it against your section, including the region) and fix what it says.
 When `check` finds nothing, call `Complete` straight away; there is no judge for a section. Use the tags rect circle ellipse
 line polyline polygon path text tspan g defs use and gradients; no style element, images or scripts. Extra shapes for an
