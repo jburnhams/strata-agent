@@ -14,6 +14,8 @@ site/node_modules/
 src/strataagent/server/static/
 web/coverage/
 data/
+# Test fixtures live under tests/data (a licensed test font is checked in there)
+!tests/data/
 out/
 web/storybook-static/
 web/dist-visual/

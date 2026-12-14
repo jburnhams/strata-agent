@@ -3766,6 +3766,22 @@
       "title": "Default Priority",
       "type": "string"
      },
+     "diagram_font": {
+      "title": "Diagram Font",
+      "type": "string"
+     },
+     "diagram_judge_model": {
+      "title": "Diagram Judge Model",
+      "type": "string"
+     },
+     "diagram_model": {
+      "title": "Diagram Model",
+      "type": "string"
+     },
+     "diagram_retrospective_model": {
+      "title": "Diagram Retrospective Model",
+      "type": "string"
+     },
      "models_url": {
       "title": "Models Url",
       "type": "string"
@@ -3857,6 +3873,15 @@
       "title": "Review Workers",
       "type": "string"
      },
+     "sandbox_runner": {
+      "enum": [
+       "auto",
+       "monty",
+       "subprocess"
+      ],
+      "title": "Sandbox Runner",
+      "type": "string"
+     },
      "story_judge_model": {
       "title": "Story Judge Model",
       "type": "string"
@@ -3893,6 +3918,11 @@
      "review_data_model",
      "redraw_model",
      "redraw_judge_model",
+     "diagram_model",
+     "diagram_judge_model",
+     "diagram_retrospective_model",
+     "diagram_font",
+     "sandbox_runner",
      "story_model",
      "story_judge_model",
      "story_sanity_model",

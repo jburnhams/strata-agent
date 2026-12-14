@@ -2,8 +2,8 @@
 with neither, a SQLite file in the app's home folder (`~/.app/app.db`, moved with APP_HOME), so a checkout runs with
 nothing to set up. The server opens it through `strata_python.db.web.add_database`; the CLI through `session()`."""
 
-from collections.abc import Generator
-from contextlib import contextmanager
+from collections.abc import Callable, Generator
+from contextlib import AbstractContextManager, contextmanager
 
 from sqlalchemy.orm import Session
 from strata_python.db import Project, local_url
@@ -26,5 +26,16 @@ def session() -> Generator[Session]:
     try:
         with Session(engine) as s:
             yield s
+    finally:
+        engine.dispose()
+
+
+@contextmanager
+def sessions() -> Generator[Callable[[], AbstractContextManager[Session]]]:
+    """A factory of sessions that share one engine, opened (and migrated) once, for work that runs in several threads at
+    once: `session()` migrates the database every time it is called, and that is not safe to do from threads together."""
+    engine = PROJECT.open(default=default_url())
+    try:
+        yield lambda: Session(engine)
     finally:
         engine.dispose()

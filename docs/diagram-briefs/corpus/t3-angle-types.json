@@ -1,0 +1,98 @@
+{
+ "title": "Types of angle",
+ "width": 860,
+ "height": 320,
+ "background": "#ffffff",
+ "palette": {
+  "ray": "#222222",
+  "arc": "#e8503c",
+  "fill": "#fde8e0",
+  "ink": "#222222"
+ },
+ "elements": [
+  {
+   "id": "acute",
+   "what": "an angle of about 40 degrees with a small arc"
+  },
+  {
+   "id": "right",
+   "what": "a right angle with the square corner mark"
+  },
+  {
+   "id": "obtuse",
+   "what": "an angle of about 130 degrees with an arc"
+  },
+  {
+   "id": "straight",
+   "what": "a straight angle: a line with a half-circle arc over a dot"
+  }
+ ],
+ "labels": [
+  "acute",
+  "right",
+  "obtuse",
+  "straight"
+ ],
+ "relations": [
+  {
+   "a": "acute",
+   "relation": "left_of",
+   "b": "right",
+   "tolerance": 4
+  },
+  {
+   "a": "right",
+   "relation": "left_of",
+   "b": "obtuse",
+   "tolerance": 4
+  },
+  {
+   "a": "obtuse",
+   "relation": "left_of",
+   "b": "straight",
+   "tolerance": 4
+  }
+ ],
+ "requirements": [
+  "Each angle is drawn to the size its name says",
+  "Every angle has a visible arc or mark at the vertex",
+  "Labels sit under their angles"
+ ],
+ "spec": {
+  "intent": "Teach angle names.",
+  "facts": [
+   "Acute < 90, right = 90 with a square mark, obtuse between 90 and 180, straight = 180."
+  ],
+  "checks": [
+   {
+    "id": "sizes",
+    "look_for": "each angle is about the size its name says",
+    "fail_if": "acute drawn as right, etc.",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "marks",
+    "look_for": "each shows an arc, the right angle a square",
+    "fail_if": "no mark",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "labels",
+    "look_for": "under the right angle and spelt as listed",
+    "fail_if": "swapped",
+    "weight": 3,
+    "element": ""
+   }
+  ],
+  "composition": "Four equal cells in a row.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "right angle not 90",
+   "obtuse looks acute"
+  ],
+  "good": "accurate angles.",
+  "poor": "angles do not match names."
+ }
+}

@@ -1,0 +1,111 @@
+{
+ "title": "A map for the bear hunt",
+ "width": 780,
+ "height": 460,
+ "background": "#f6ecd0",
+ "palette": {
+  "grass": "#9ac060",
+  "river": "#4a9ad8",
+  "mud": "#8a6a48",
+  "forest": "#2c6a3c",
+  "cave": "#4a3a30",
+  "path": "#b8a070",
+  "ink": "#222222"
+ },
+ "elements": [
+  {
+   "id": "grass",
+   "what": "a field of long grass at the start, bottom left"
+  },
+  {
+   "id": "river",
+   "what": "a wavy blue river crossing the middle"
+  },
+  {
+   "id": "mud",
+   "what": "a brown mud patch"
+  },
+  {
+   "id": "forest",
+   "what": "a dark green patch of trees"
+  },
+  {
+   "id": "cave",
+   "what": "a dark cave entrance at the top right"
+  },
+  {
+   "id": "path",
+   "what": "a dotted path from the grass through the river, mud, forest to the cave"
+  }
+ ],
+ "labels": [
+  "grass",
+  "river",
+  "mud",
+  "forest",
+  "cave"
+ ],
+ "relations": [
+  {
+   "a": "grass",
+   "relation": "below",
+   "b": "cave",
+   "tolerance": 4
+  },
+  {
+   "a": "grass",
+   "relation": "left_of",
+   "b": "cave",
+   "tolerance": 4
+  }
+ ],
+ "requirements": [
+  "The path visits the five places in that order and ends at the cave",
+  "Each place is a clearly different colour and texture",
+  "Labels do not cover the path"
+ ],
+ "spec": {
+  "intent": "A map for the bear hunt story so children can follow the journey.",
+  "facts": [
+   "The journey goes through grass, river, mud, forest, to the cave."
+  ],
+  "checks": [
+   {
+    "id": "order",
+    "look_for": "the path visits grass, river, mud, forest, cave in that order",
+    "fail_if": "a place is skipped or order differs",
+    "weight": 3,
+    "element": "path"
+   },
+   {
+    "id": "distinct",
+    "look_for": "each place has its own colour and texture",
+    "fail_if": "two look alike",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "labels",
+    "look_for": "labels beside places and never on the path",
+    "fail_if": "label hides the path",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "end",
+    "look_for": "the path ends at the cave",
+    "fail_if": "ends elsewhere",
+    "weight": 3,
+    "element": "cave"
+   }
+  ],
+  "composition": "Start at bottom left, finish top right.",
+  "style": "Friendly picture-book style for ages 4 to 7: flat colour, bold simple shapes, no tiny detail.",
+  "common_failures": [
+   "path that bypasses the river",
+   "labels over the path"
+  ],
+  "good": "an inviting map with a clear route.",
+  "poor": "unclear route."
+ }
+}

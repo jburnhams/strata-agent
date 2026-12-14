@@ -27,6 +27,8 @@ from strataagent.vectorise import sweep as vec_sweep
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
+    from strataagent.diagrams.arms import ArmRow, ArmSummary
+
 
 def run_server(host: str, port: int) -> None:
     from strataagent.server import app as server_app  # here, so the other commands do not import FastAPI's routes
@@ -570,6 +572,200 @@ def cmd_redraw(a: argparse.Namespace) -> int:
     return 0 if res.svg_sha256 is not None else 1
 
 
+def cmd_diagram(a: argparse.Namespace) -> int:
+    """Draw a diagram from a written brief: the author builds named shapes, a second model judges each step."""
+    from strata_python.svg import render
+
+    from strataagent.diagrams import harness as diagram_harness
+    from strataagent.diagrams.brief import DiagramBrief
+
+    src = Path(a.brief)
+    if not src.is_file():
+        sys.exit(f"No such brief: {src}")
+    try:
+        brief = DiagramBrief.model_validate_json(src.read_text())
+    except ValueError as e:
+        sys.exit(f"The brief is not valid: {e}")
+    with db.session() as s:
+        try:
+            res = diagram_harness.run_diagram(
+                s,
+                brief,
+                model=a.model,
+                judge_model=a.judge_model,
+                allow_paid=a.allow_paid,
+                arm=a.arm,
+                profile=a.profile,
+                font_files=a.font or None,
+                priority=a.priority,
+                max_turns=a.max_turns,
+                max_cost_usd=a.max_cost,
+                retrospect=not a.no_retrospective,
+            )
+        except (KeyError, ValueError, RuntimeError) as e:
+            sys.exit(str(e))
+        if res.svg_sha256 is not None and a.out:
+            from strataagent import artifacts
+
+            _, data = artifacts.read_bytes(s, res.svg_sha256)
+            Path(a.out).write_bytes(data)
+            if a.png:
+                fonts = diagram_harness.resolve_fonts(brief, a.font or None)
+                Path(a.png).write_bytes(render.render_svg_to_png(data.decode(), font_files=fonts))
+    if a.json:
+        print(res.model_dump_json(indent=1))
+        return 0 if res.svg_sha256 is not None and not res.problems else 1
+    print(f"  run #{res.run.id} status={res.run.status} judgements={res.judgements} cost=${res.run.cost_usd:.4f}")
+    for note in res.notes:
+        print(f"  {note}")
+    for problem in res.problems:
+        print(f"  code check: {problem}")
+    if a.out and res.svg_sha256 is not None:
+        print(f"  wrote {a.out}")
+    for f in res.findings:
+        print(f"  [{f.priority}] {f.subject_kind}:{f.subject_name}: {f.expected}")
+    return 0 if res.svg_sha256 is not None and not res.problems else 1
+
+
+def _tier_of(file: Path) -> int | None:
+    """The difficulty tier a corpus brief file names (`t<tier>-<slug>.json`)."""
+    n = file.name
+    return int(n[1]) if len(n) > 2 and n[0] == "t" and n[1].isdigit() and n[2] == "-" else None
+
+
+def _print_arm_tables(rows: "list[ArmRow]") -> None:
+    """Quality and cost side by side per arm, overall and per difficulty tier: met share, mean quality, list cost per run
+    and per success, tokens, agent steps and tool calls over the run tree, and `*` for the arms nothing else beats on quality and cost together."""
+    from strataagent.diagrams import arms
+
+    def table(title: str, summary: "list[ArmSummary]") -> None:
+        print(title)
+        print(
+            f"  {'arm':20} {'met':>9} {'quality':>8} {'$/run':>9} {'$/met':>9} {'tokens':>8} {'steps':>6} {'tools':>6}"
+        )
+        for x in summary:
+            per_met = f"{x.list_cost_per_met_usd:.4f}" if x.list_cost_per_met_usd is not None else "-"
+            quality = f"{x.mean_quality:.2f}" if x.mean_quality is not None else "-"
+            print(
+                f"{'*' if x.on_frontier else ' '} {x.arm:20} {x.met:>3}/{x.runs:<3}{x.met_share:>4.0%} {quality:>8} "
+                f"{x.mean_list_cost_usd:>9.4f} {per_met:>9} {x.mean_tokens:>8} {x.mean_steps:>6} {x.mean_tool_calls:>6}"
+                + (f"  ({x.failed_to_run} did not run)" if x.failed_to_run else "")
+                + (f"  ({x.infra_failures} left out: model service down)" if x.infra_failures else "")
+            )
+        print()
+
+    table("All briefs (list-price cost; * = on the quality and cost frontier)", arms.summarise(rows))
+    for tier in sorted({r.tier for r in rows if r.tier is not None}):
+        table(f"Tier {tier}", arms.summarise(rows, tier=tier))
+
+
+def cmd_diagram_report(a: argparse.Namespace) -> int:
+    """Re-read the diagram runs in the database (or a result file) as quality and cost tables, per arm and per tier."""
+    from strataagent.diagrams import arms
+
+    with db.session() as s:
+        rows = arms.rows_from_db(s)
+    tiers: dict[str, int] = {}
+    for f in sorted(Path(a.corpus).glob("t*.json")) if a.corpus else []:
+        tier = _tier_of(f)
+        if tier is not None:
+            tiers[json.loads(f.read_text())["title"]] = tier
+    for r in rows:
+        r.tier = tiers.get(r.brief)
+    if a.out:
+        summary = arms.summarise(rows)
+        Path(a.out).write_text(
+            json.dumps(
+                {
+                    "rows": [r.model_dump(mode="json") for r in rows],
+                    "summary": [x.model_dump(mode="json") for x in summary],
+                },
+                indent=1,
+            )
+        )
+    _print_arm_tables(rows)
+    return 0
+
+
+def cmd_diagram_arms(a: argparse.Namespace) -> int:
+    """Run the same briefs through the chosen arms (default shapes and svg; `--ladder` for the five-step ladder) and say which met them more often."""
+    from strataagent.diagrams import arms
+    from strataagent.diagrams.brief import DiagramBrief
+
+    briefs: list[DiagramBrief] = []
+    files: list[Path] = []
+    tier_of_title: dict[str, int] = {}
+    for name in a.briefs:
+        src = Path(name)
+        if src.is_dir():  # a corpus folder: every brief in it, optionally only some tiers (file names start t<tier>-)
+            tiers: set[str] = {t.strip() for t in str(a.tier).split(",")} if a.tier else set()
+            files += [
+                f for f in sorted(src.glob("*.json")) if f.name != "index.json" and (not tiers or f.name[1:2] in tiers)
+            ]
+        else:
+            files.append(src)
+    for src in files:
+        if not src.is_file():
+            sys.exit(f"No such brief: {src}")
+        try:
+            briefs.append(DiagramBrief.model_validate_json(src.read_text()))
+        except ValueError as e:
+            sys.exit(f"{src} is not a valid brief: {e}")
+        tier = _tier_of(src)
+        if tier is not None:
+            tier_of_title[briefs[-1].title] = tier
+    chosen: list[str] = list(arms.LADDER) if a.ladder else (a.arms.split(",") if a.arms else ["shapes", "svg"])
+    for arm in chosen:
+        try:
+            arms.parse_arm(arm)
+        except ValueError as e:
+            sys.exit(str(e))
+    earlier: list[ArmRow] = []
+    with db.session() as s, db.sessions() as session_factory:
+        if a.resume:  # carry on: runs already in the database count, and only the missing ones run
+            earlier = [r for r in arms.rows_from_db(s) if not r.infra and r.brief in {b.title for b in briefs}]
+        rows = arms.compare(
+            s,
+            briefs,
+            arms=chosen,
+            runs=a.runs,
+            model=a.model,
+            judge_model=a.judge_model,
+            allow_paid=a.allow_paid,
+            font_files=a.font or None,
+            max_turns=a.max_turns,
+            max_cost_usd=a.max_cost,
+            retrospect=False,
+            workers=a.parallel,
+            session_factory=session_factory,
+            skip={(r.brief, r.arm, r.repeat) for r in earlier},
+        )
+    rows = [*earlier, *rows]
+    for r in rows:
+        r.tier = tier_of_title.get(r.brief)
+    summary = arms.summarise(rows)
+    if a.out:
+        Path(a.out).write_text(
+            json.dumps(
+                {
+                    "rows": [r.model_dump(mode="json") for r in rows],
+                    "summary": [x.model_dump(mode="json") for x in summary],
+                },
+                indent=1,
+            )
+        )
+    for r in rows:
+        mark = (
+            "met"
+            if r.met
+            else ("error: " + r.error if r.error else f"not met ({r.status}; {len(r.problems)} code problems)")
+        )
+        print(f"  {r.brief[:40]:40} {r.arm:20} #{r.repeat} {mark}  turns={r.turns} cost=${r.cost_usd:.4f}")
+    print()
+    _print_arm_tables(rows)
+    return 0
+
+
 def cmd_retrospective(a: argparse.Namespace) -> int:
     """Have a model read a run's record and file what got in its way as problem reports."""
     from strataagent import llm, retrospective
@@ -876,6 +1072,80 @@ def main(argv: Sequence[str] | None = None) -> int:
     rd.add_argument("--json", action="store_true")
     rd.add_argument("--no-retrospective", action="store_true", help="skip the after-run analysis")
     rd.set_defaults(fn=cmd_redraw)
+    dg = sub.add_parser("diagram", help="draw a diagram from a written brief, judged by a second model at each step")
+    dg.add_argument(
+        "brief", help="the diagram brief (JSON: title, size, palette, elements, labels, relations, requirements)"
+    )
+    dg.add_argument("--out", help="write the last approved SVG here")
+    dg.add_argument("--png", help="with --out: also write its render here")
+    dg.add_argument(
+        "--font",
+        action="append",
+        help="a .ttf/.otf file labels are drawn in (repeatable; default: the diagram_font setting, else the bundled font for the brief's font_family)",
+    )
+    dg.add_argument("--model", help="author model id (default: diagram_model setting)")
+    dg.add_argument("--judge-model", help="judge model id (default: diagram_judge_model setting)")
+    dg.add_argument(
+        "--arm",
+        choices=["shapes", "svg"],
+        default="shapes",
+        help="how the author draws: with shape tools (default), or by writing the SVG itself, whole or a part at a time",
+    )
+    dg.add_argument(
+        "--allow-paid",
+        action="store_true",
+        help="allow a model outside the free groups (diagrams use only free ones by default)",
+    )
+    dg.add_argument("--priority", choices=list(settings.PRIORITIES), default="high")
+    dg.add_argument(
+        "--profile",
+        help="svg arm: what the author is given (diagrams/profiles.py): full (default), direct_xml, monty_strings, monty_xml, monty_domain, monty_inspect",
+    )
+    dg.add_argument("--max-turns", type=int, default=30)
+    dg.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the run tree, judge included")
+    dg.add_argument("--json", action="store_true")
+    dg.add_argument("--no-retrospective", action="store_true", help="skip the after-run analysis")
+    dg.set_defaults(fn=cmd_diagram)
+    da = sub.add_parser(
+        "diagram-arms", help="run the same briefs through both diagram arms (shape tools, written SVG) and compare"
+    )
+    da.add_argument(
+        "briefs", nargs="+", help="diagram brief files, or a folder of them (see docs/diagram-briefs/, corpus/)"
+    )
+    da.add_argument(
+        "--tier", help="with a corpus folder: only these difficulty tiers, e.g. 3,4 (docs/diagram-briefs/corpus/)"
+    )
+    da.add_argument("--runs", type=int, default=1, help="runs per brief per arm")
+    da.add_argument(
+        "--resume",
+        action="store_true",
+        help="carry on a stopped comparison: runs already in the database count, only the missing ones run",
+    )
+    da.add_argument("--parallel", type=int, default=1, help="how many runs at once (each has its own database session)")
+    da.add_argument(
+        "--arms",
+        help="comma-separated arms: shapes, svg (everything), or svg:<profile> (default: shapes,svg); profiles are in diagrams/profiles.py",
+    )
+    da.add_argument(
+        "--ladder",
+        action="store_true",
+        help="the ladder: svg:direct_xml (baseline), monty_strings, monty_xml, monty_domain, monty_inspect",
+    )
+    da.add_argument("--out", help="write every row and the summary here (JSON)")
+    da.add_argument("--font", action="append", help="a .ttf/.otf file labels are drawn in (repeatable)")
+    da.add_argument("--model", help="author model id (default: diagram_model setting)")
+    da.add_argument("--judge-model", help="judge model id (default: diagram_judge_model setting)")
+    da.add_argument("--allow-paid", action="store_true", help="allow a model outside the free groups")
+    da.add_argument("--max-turns", type=int, default=30)
+    da.add_argument("--max-cost", type=float, default=1.0, help="USD budget per run, judge included")
+    da.set_defaults(fn=cmd_diagram_arms)
+    dr = sub.add_parser(
+        "diagram-report",
+        help="re-read the diagram runs in the database as quality and cost tables, per arm and per tier",
+    )
+    dr.add_argument("--corpus", help="the corpus folder, to assign each brief its difficulty tier")
+    dr.add_argument("--out", help="also write the rows and summaries as JSON")
+    dr.set_defaults(fn=cmd_diagram_report)
     sp = sub.add_parser("story", help="write a listening story to a spec, iterating until four separate checks pass")
     sp.add_argument("spec", help="the story spec (JSON), as the strata-models story roles take it")
     sp.add_argument("--out", help="write the passing story JSON here")

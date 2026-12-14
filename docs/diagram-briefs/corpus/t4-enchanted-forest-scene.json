@@ -1,0 +1,129 @@
+{
+ "title": "The enchanted forest page",
+ "width": 960,
+ "height": 640,
+ "background": "#14281e",
+ "palette": {
+  "sky": "#14281e",
+  "moon": "#f4efc8",
+  "trunk": "#4a3220",
+  "leaf": "#2c6a44",
+  "leaf2": "#4a9a5c",
+  "girl": "#e8503c",
+  "skin": "#f0c8a0",
+  "fox": "#e07a2c",
+  "mush": "#e8402c",
+  "spot": "#ffffff",
+  "glow": "#f6e07a"
+ },
+ "elements": [
+  {
+   "id": "moon",
+   "what": "a large moon behind the trees, top centre"
+  },
+  {
+   "id": "tree1",
+   "what": "a big tree on the left with a round crown and a hollow"
+  },
+  {
+   "id": "tree2",
+   "what": "a big tree on the right with a spreading crown"
+  },
+  {
+   "id": "girl",
+   "what": "a small girl in a red cloak seen from behind, centre, walking a path"
+  },
+  {
+   "id": "fox",
+   "what": "a fox sitting at her side looking up at her"
+  },
+  {
+   "id": "path",
+   "what": "a winding path narrowing toward the horizon"
+  },
+  {
+   "id": "mushrooms",
+   "what": "a ring of five red toadstools with white spots at the bottom left"
+  },
+  {
+   "id": "fireflies",
+   "what": "about eight small glowing yellow fireflies"
+  }
+ ],
+ "labels": [],
+ "relations": [
+  {
+   "a": "tree1",
+   "relation": "left_of",
+   "b": "girl",
+   "tolerance": 4
+  },
+  {
+   "a": "girl",
+   "relation": "left_of",
+   "b": "tree2",
+   "tolerance": 4
+  },
+  {
+   "a": "moon",
+   "relation": "above",
+   "b": "girl",
+   "tolerance": 4
+  },
+  {
+   "a": "girl",
+   "relation": "left_of",
+   "b": "fox",
+   "tolerance": 30
+  }
+ ],
+ "requirements": [
+  "The path leads the eye from the girl to the moon through a sense of depth (things further away are smaller)",
+  "The girl and the fox are the clear focus; the trees frame them",
+  "It feels magical and calm: glowing fireflies and moonlight, not a flat set of shapes"
+ ],
+ "spec": {
+  "intent": "A magical picture-book spread.",
+  "facts": [
+   "Things further away are smaller and lower in contrast."
+  ],
+  "checks": [
+   {
+    "id": "focus",
+    "look_for": "the girl and fox are the clear focus, centred on the path",
+    "fail_if": "lost among the trees",
+    "weight": 3,
+    "element": "girl"
+   },
+   {
+    "id": "depth",
+    "look_for": "path narrows toward the moon, with overlapping trees giving depth",
+    "fail_if": "flat layout",
+    "weight": 3,
+    "element": "path"
+   },
+   {
+    "id": "mood",
+    "look_for": "moonlight and glowing fireflies feel magical and calm",
+    "fail_if": "harsh colours",
+    "weight": 2,
+    "element": "fireflies"
+   },
+   {
+    "id": "details",
+    "look_for": "five toadstools and about eight fireflies",
+    "fail_if": "absurd counts",
+    "weight": 1,
+    "element": "mushrooms"
+   }
+  ],
+  "composition": "Triangular composition leading up to the moon.",
+  "style": "Friendly picture-book style for ages 4 to 7: flat colour, bold simple shapes, no tiny detail.",
+  "common_failures": [
+   "flat cut-out look",
+   "girl facing the viewer"
+  ],
+  "good": "a warm, deep scene.",
+  "poor": "flat shapes with no depth."
+ }
+}

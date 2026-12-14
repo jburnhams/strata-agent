@@ -1,0 +1,131 @@
+{
+ "title": "The rock cycle",
+ "width": 860,
+ "height": 620,
+ "background": "#f4efe6",
+ "palette": {
+  "ig": "#c8402c",
+  "sed": "#d8b060",
+  "meta": "#7a5aa8",
+  "magma": "#e8701c",
+  "arrow": "#222222",
+  "ink": "#222222"
+ },
+ "elements": [
+  {
+   "id": "igneous",
+   "what": "a box for igneous rock, top"
+  },
+  {
+   "id": "sedimentary",
+   "what": "a box for sedimentary rock, bottom left"
+  },
+  {
+   "id": "metamorphic",
+   "what": "a box for metamorphic rock, bottom right"
+  },
+  {
+   "id": "magma",
+   "what": "an orange magma blob at the centre"
+  },
+  {
+   "id": "a1",
+   "what": "an arrow from igneous to sedimentary"
+  },
+  {
+   "id": "a2",
+   "what": "an arrow from sedimentary to metamorphic"
+  },
+  {
+   "id": "a3",
+   "what": "an arrow from metamorphic to magma"
+  },
+  {
+   "id": "a4",
+   "what": "an arrow from magma to igneous"
+  },
+  {
+   "id": "a5",
+   "what": "an arrow from metamorphic back to igneous (uplift)"
+  }
+ ],
+ "labels": [
+  "igneous",
+  "sedimentary",
+  "metamorphic",
+  "magma",
+  "weathering",
+  "heat and pressure",
+  "melting",
+  "cooling"
+ ],
+ "relations": [
+  {
+   "a": "igneous",
+   "relation": "above",
+   "b": "sedimentary",
+   "tolerance": 4
+  },
+  {
+   "a": "igneous",
+   "relation": "above",
+   "b": "metamorphic",
+   "tolerance": 4
+  },
+  {
+   "a": "sedimentary",
+   "relation": "left_of",
+   "b": "metamorphic",
+   "tolerance": 4
+  }
+ ],
+ "requirements": [
+  "Each process label sits beside the arrow it names",
+  "Arrows do not cross boxes or each other more than necessary",
+  "The five arrows have clear heads and point the right way"
+ ],
+ "spec": {
+  "intent": "Show how the three rock types change into each other.",
+  "facts": [
+   "Igneous weathers to sediment, which becomes sedimentary rock; heat and pressure make metamorphic rock; melting gives magma; cooling gives igneous."
+  ],
+  "checks": [
+   {
+    "id": "arrows",
+    "look_for": "five arrows connect the boxes in the described directions",
+    "fail_if": "an arrow reversed or missing",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "labels",
+    "look_for": "each process label sits beside its own arrow",
+    "fail_if": "label by the wrong arrow",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "crossings",
+    "look_for": "no arrow crosses a box and crossings are minimal",
+    "fail_if": "arrows cut through boxes",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "boxes",
+    "look_for": "three rock boxes and the magma are clearly separate",
+    "fail_if": "overlap",
+    "weight": 2,
+    "element": ""
+   }
+  ],
+  "composition": "Triangle with igneous on top; magma in the centre.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "arrow loops that touch other boxes",
+   "labels hanging in space"
+  ],
+  "good": "a clear flow diagram you can follow with a finger.",
+  "poor": "spaghetti of arrows."
+ }
+}

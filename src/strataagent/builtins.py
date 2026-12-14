@@ -946,12 +946,146 @@ def make_ask_user_tool() -> ToolSpec:
     )
 
 
+def make_inspect_xml_tool() -> ToolSpec:
+    """`InspectXml`: look into an XML artifact (an SVG, say) without reading it all. Modes: `summary`, `structure`, `text`
+    (bounded excerpt), `preview` (a rendered image, for SVG) and `validate`. See `xmlinspect.py`."""
+    from strataagent import xmlinspect
+
+    def _handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        raw_id = str(args.get("id") or "").strip()
+        mode = str(args.get("mode") or "summary").strip()
+        modes = ("summary", "structure", "text", "preview", "validate")
+        if mode not in modes:
+            return ToolResult(text=f"Error: mode must be one of {', '.join(modes)}.", is_error=True)
+        try:
+            parsed = artifacts.parse_artifact_ref(raw_id)
+            meta, data = artifacts.read_bytes(ctx.session, parsed.sha256, root=ctx.artifact_root)
+        except (ValueError, KeyError) as e:
+            return ToolResult(text=f"Error: {e}", is_error=True)
+        if meta.media_type.startswith("image/") and meta.media_type != "image/svg+xml":
+            return ToolResult(
+                text=f"Error: artifact://{meta.sha256} is a raster image; use InspectImage.", is_error=True
+            )
+
+        def number(key: str, default: int) -> int:
+            try:
+                return int(args.get(key, default))
+            except (TypeError, ValueError):
+                return default
+
+        try:
+            if mode == "summary":
+                body: Any = xmlinspect.summary(data)
+            elif mode == "structure":
+                body = {
+                    "structure": xmlinspect.structure(
+                        data,
+                        depth=number("depth", xmlinspect.STRUCTURE_DEPTH),
+                        max_lines=number("max_lines", xmlinspect.STRUCTURE_LINES),
+                        under=str(args["under"]) if args.get("under") else None,
+                    )
+                }
+            elif mode == "text":
+                body = xmlinspect.text(data, start=number("start", 0), length=number("length", xmlinspect.TEXT_DEFAULT))
+            elif mode == "validate":
+                schema_data: bytes | None = None
+                if args.get("schema"):
+                    schema_meta, schema_data = artifacts.read_bytes(
+                        ctx.session, artifacts.parse_artifact_ref(str(args["schema"])).sha256, root=ctx.artifact_root
+                    )
+                    del schema_meta
+                body = xmlinspect.validate(data, schema_data)
+            else:
+                return _preview(ctx, meta, data)
+        except (ValueError, KeyError) as e:  # XmlProblem is a ValueError; so is a schema ref that is not an artifact
+            return ToolResult(text=f"Error: {e}", is_error=True)
+        return ToolResult(text=json.dumps({"id": f"artifact://{meta.sha256}", "mode": mode, **body}))
+
+    def _preview(ctx: ToolContext, meta: artifacts.ArtifactRef, data: bytes) -> ToolResult:
+        from strata_python.svg import SvgValidationError, render
+
+        try:
+            root = xmlinspect.parse(data)
+        except xmlinspect.XmlProblem as e:
+            return ToolResult(text=f"Error: {e}", is_error=True)
+        if xmlinspect.local(root.tag) != "svg":
+            return ToolResult(
+                text=f"Error: there is no preview for <{xmlinspect.local(root.tag)}> XML; only SVG renders. Use structure or text.",
+                is_error=True,
+            )
+        box = [float(v) for v in re.split(r"[ ,]+", root.attrib.get("viewBox", "").strip()) if v]
+
+        def side(key: str, from_box: float | None) -> int:
+            m = re.match(r"\s*([\d.]+)", root.attrib.get(key, ""))
+            return max(16, min(4096, round(float(m.group(1)) if m else (from_box or 512))))
+
+        width = side("width", box[2] if len(box) == 4 else None)
+        height = side("height", box[3] if len(box) == 4 else None)
+        try:
+            from strataagent.diagrams import fonts as diagram_fonts
+
+            font_files = [str(p) for p in diagram_fonts.BUNDLED.values()]
+        except ImportError:  # pragma: no cover - the diagram fonts are part of this package
+            font_files = []
+        try:
+            png = render.render_svg_to_png(
+                data.decode("utf-8", "replace"), width=width, height=height, font_files=font_files
+            )
+        except (SvgValidationError, ValueError) as e:
+            return ToolResult(text=f"Error: the SVG would not render: {e}", is_error=True)
+        ref = artifacts.store_bytes(
+            ctx.session,
+            png,
+            kind="xml_preview",
+            media_type="image/png",
+            produced_by_run_id=ctx.run_id,
+            root=ctx.artifact_root,
+        )
+        text = json.dumps(
+            {
+                "id": f"artifact://{meta.sha256}",
+                "mode": "preview",
+                "preview": f"artifact://{ref.sha256}",
+                "size": [width, height],
+            }
+        )
+        return ToolResult(text=text, artifacts=[ref], image_refs=[ref.sha256])
+
+    return ToolSpec(
+        name="InspectXml",
+        description=(
+            "Look into an XML artifact (an SVG, say) without reading all of it, by `mode`: summary (size, element count, root, "
+            "namespaces, common tags), structure (condensed element hierarchy; `depth`, `max_lines`, `under` an element id), "
+            "text (a bounded excerpt of the raw XML from `start`, `length` characters; the answer gives next_start), preview (the "
+            "rendered image, for SVG) and validate (well-formed or the position of the error; give `schema`, an XSD artifact, to check "
+            "it conforms). Start with summary or structure."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "XML artifact ref (`artifact://<sha256>` or bare sha256)."},
+                "mode": {"type": "string", "enum": ["summary", "structure", "text", "preview", "validate"]},
+                "start": {"type": "integer", "minimum": 0},
+                "length": {"type": "integer", "minimum": 1},
+                "depth": {"type": "integer", "minimum": 0},
+                "max_lines": {"type": "integer", "minimum": 1},
+                "under": {"type": "string", "description": "structure: start at the element with this id."},
+                "schema": {"type": "string", "description": "validate: an XSD artifact ref to check the XML against."},
+            },
+            "required": ["id"],
+        },
+        handler=_handle,
+        read_only=True,
+    )
+
+
 def keel_builtin_tools() -> list[ToolSpec]:
-    """The standard Keel Core built-in tool bundle (`Read`, `Grep`, `InspectImage`, `ReportProblem`, `Retrospect`)."""
+    """The standard Keel Core built-in tool bundle (`Read`, `Grep`, `InspectImage`, `InspectXml`, `ReportProblem`, `Retrospect`)."""
     return [
         make_read_tool(),
         make_grep_tool(),
         make_inspect_image_tool(),
+        make_inspect_xml_tool(),
         make_report_problem_tool(),
         make_retrospect_tool(),
     ]

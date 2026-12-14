@@ -519,3 +519,87 @@ def test_an_answer_to_a_named_model_has_nothing_to_prefer():
         {"text": "ok"},  # an older service
     ):
         assert llm._from_chat_answer(sm.ChatAnswer.from_json(raw), raw).served_by == ""  # pyright: ignore[reportPrivateUsage]
+
+
+def _answer() -> dict[str, object]:
+    return {
+        "id": "x",
+        "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+        "usage": {},
+    }
+
+
+def _timeouts(monkeypatch: pytest.MonkeyPatch, outcomes: list[BaseException | dict[str, object]]) -> list[int]:
+    """strata-python's own `_call` with `urlopen` scripted: each call takes the next outcome, an exception to raise or an answer."""
+    import io
+    import json
+    from contextlib import contextmanager
+
+    calls: list[int] = []
+
+    @contextmanager
+    def fake_urlopen(*_a: object, **_k: object):
+        calls.append(1)
+        out = outcomes.pop(0)
+        if isinstance(out, BaseException):
+            raise out
+        yield io.BytesIO(json.dumps(out).encode())
+
+    monkeypatch.setattr(sm.urllib.request, "urlopen", fake_urlopen)
+    return calls
+
+
+def _chat(waits: list[float]) -> str:
+    client = llm.StrataModelsClient(sleep=waits.append)
+    return client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}])).text
+
+
+def test_the_kind_of_timeout_is_read_from_what_strata_python_replaced(monkeypatch: pytest.MonkeyPatch):
+    import urllib.error
+
+    _timeouts(
+        monkeypatch, [urllib.error.URLError(TimeoutError("timed out")), TimeoutError("timed out"), OSError("boom")]
+    )
+    kinds: list[str | None] = []
+    for _ in range(3):
+        with pytest.raises(sm.Unavailable) as e:
+            sm.chat([{"role": "user", "content": "x"}], app="t", timeout=1.0, base_url="http://x")
+        kinds.append(llm.StrataModelsClient.timeout_kind(e.value))
+    assert kinds == ["connect", "response", None]
+    assert (
+        llm.StrataModelsClient.timeout_kind(sm.Unavailable("strata-models is not reachable at http://x: timed out"))
+        is None
+    )
+
+
+def test_a_response_timeout_is_asked_again_once_and_then_fails(monkeypatch: pytest.MonkeyPatch):
+    waits: list[float] = []
+    calls = _timeouts(monkeypatch, [TimeoutError("timed out"), _answer()])
+    assert _chat(waits) == "ok"
+    assert len(calls) == 2
+    assert waits == [llm.StrataModelsClient.RETRY_WAITS_S[0]]
+    calls = _timeouts(monkeypatch, [TimeoutError("timed out"), TimeoutError("timed out"), _answer()])
+    with pytest.raises(llm.LlmInfrastructureError, match="timed out"):
+        _chat([])
+    assert len(calls) == 2
+
+
+def test_a_connect_timeout_follows_the_standard_policy_even_when_it_took_long(monkeypatch: pytest.MonkeyPatch):
+    import urllib.error
+
+    clock = [0.0]
+    monkeypatch.setattr(llm.time, "monotonic", lambda: clock[0])
+    outcomes: list[BaseException | dict[str, object]] = [urllib.error.URLError(TimeoutError("timed out"))] * 3 + [
+        _answer()
+    ]
+    calls = _timeouts(monkeypatch, outcomes)
+    waits: list[float] = []
+
+    def sleep(w: float) -> None:
+        waits.append(w)
+        clock[0] += 100.0  # each attempt "took" 100 s: slow, yet a connect timeout is retried all the same
+
+    client = llm.StrataModelsClient(sleep=sleep)
+    assert client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}])).text == "ok"
+    assert len(calls) == 4
+    assert waits == list(llm.StrataModelsClient.RETRY_WAITS_S[:3])

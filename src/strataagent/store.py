@@ -215,6 +215,10 @@ class RunPicture(ApiModel):
     label: str
 
 
+# What a drawing run stores each approved drawing as: a redraw of a picture, or a diagram drawn to a brief.
+DRAWING_KINDS = ("redraw_svg", "diagram_svg")
+
+
 def accepted_drawings(s: Session, run_id: int) -> list[str]:
     """The drawings a run's judge accepted, in the order it accepted them: the last is the run's drawing.
 
@@ -234,14 +238,14 @@ def accepted_drawings(s: Session, run_id: int) -> list[str]:
         # The ledger keeps each result's artifacts as their hashes.
         for sha in cast(list[str], payload.get("artifacts") or []):
             artifact = s.get(Artifact, sha)
-            if artifact is not None and artifact.kind == "redraw_svg":
+            if artifact is not None and artifact.kind in DRAWING_KINDS:
                 found.append(sha)
     if found:
         return found
     return list(
         s.scalars(
             select(Artifact.sha256)
-            .where(Artifact.produced_by_run_id == run_id, Artifact.kind == "redraw_svg")
+            .where(Artifact.produced_by_run_id == run_id, Artifact.kind.in_(DRAWING_KINDS))
             .order_by(Artifact.created, Artifact.sha256)
         )
     )
@@ -256,6 +260,8 @@ def run_pictures(s: Session, run_id: int) -> list[RunPicture]:
     given = engine.RunSpec.model_validate_json(row.spec_json).initial_image_refs
     if row.template_name == "redraw.judge" and len(given) == 3:
         labels = ["Original", "Drawing A", "Drawing B"]
+    elif row.template_name == "diagram.judge" and len(given) == 2:
+        labels = ["Drawing A", "Drawing B"]
     elif len(given) == 1:
         labels = ["Original"]
     else:

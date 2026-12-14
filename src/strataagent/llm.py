@@ -7,6 +7,7 @@ Delegates HTTP transport, OpenAI chat payloads, and batch job submission/polling
 
 import re
 import time
+import urllib.error
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, TypeVar, cast
@@ -252,13 +253,36 @@ class StrataModelsClient:
         self.timeout = timeout
         self.sleep = sleep
 
+    @staticmethod
+    def timeout_kind(e: BaseException) -> Literal["connect", "response"] | None:
+        """Which timeout a strata-models `Unavailable` was, read from the exception it replaced (strata-python raises it `from
+        None`, which keeps the original as `__context__`): a **connect** timeout is a `URLError` whose reason is a timeout, so the
+        request never reached the service; a **response** timeout is a bare `TimeoutError` while waiting for the answer, so the
+        service may have it. None for anything else, including a bare message that only says "timed out"."""
+        cause = e.__context__
+        if isinstance(cause, urllib.error.URLError) and isinstance(cause.reason, TimeoutError):
+            return "connect"
+        if isinstance(cause, TimeoutError):
+            return "response"
+        return None
+
     def _while_unreachable(self, call: Callable[[], _T]) -> _T:
         first = time.monotonic()
+        response_retried = False
         for n, wait in enumerate(self.RETRY_WAITS_S):
             started = time.monotonic()
             try:
                 return call()
             except (sm.Unavailable, sm.JobFailed) as e:
+                kind = self.timeout_kind(e)
+                if kind == "response":
+                    # The service took the call and did not answer in time: ask again once (it may be paid for twice, which a
+                    # wait that long suggests is already lost), then fail as infrastructure.
+                    if response_retried:
+                        raise
+                    response_retried = True
+                    self.sleep(self.RETRY_WAITS_S[0])
+                    continue
                 # Waiting helps a service that is restarting and a provider that says it is overloaded (a 503 is not
                 # billed). Any other error answer would only be repeated.
                 gone = isinstance(e, sm.Unavailable) and "not reachable" in str(e)
@@ -273,7 +297,10 @@ class StrataModelsClient:
                 # come and one more call as long as the longest allowed would otherwise run past it (LEASE_SECONDS, 3600 s).
                 in_lease = time.monotonic() - first + sum(self.RETRY_WAITS_S[n:]) + self.timeout < self.LEASE_BUDGET_S
                 slow = time.monotonic() - started > self.RETRY_ONLY_UNDER_S
-                if not (gone or busy) or (slow and not (dropped and in_lease)):
+                # A connect timeout never reached the service, so nothing can be paid twice however long it took: it follows the
+                # standard policy like any other unreachable service.
+                unsent = kind == "connect"
+                if not (gone or busy) or (slow and not ((dropped or unsent) and in_lease)):
                     raise
                 self.sleep(wait)
         return call()
