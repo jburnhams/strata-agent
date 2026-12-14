@@ -1,75 +1,293 @@
-"""Exporting a failed review and carrying it on in a scratch database (`reviewdata/resume.py`)."""
+"""A review that is asked for again carries on the earlier one instead of starting over: its unposted findings are checked against the
+new head, its conversation is resumed, and a forced second look on the same head reads the earlier review too."""
 
 import json
 from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import select
 from sqlalchemy.orm import Session
+from strata_python.http_server import ScriptedServer
 
-from strataagent import engine, settings
-from strataagent.models import AgentRun, PipelineRun, PrReview
-from strataagent.reviewdata import resume
+from strataagent import llm
+from strataagent.models import AgentRun, PrReview
+from strataagent.review import dispatcher, followup, pipeline
+from tests.unit.test_engine import FakeLlm
+from tests.unit.test_review_followup import (
+    APP_ROUND2,
+    _push_commit,  # pyright: ignore[reportPrivateUsage]
+    _push_empty_commit,  # pyright: ignore[reportPrivateUsage]
+    _route_graphql,  # pyright: ignore[reportPrivateUsage]
+)
+from tests.unit.test_review_pipeline import posts
+from tests.utils.gitfixtures import Remote, make_remote
+from tests.utils.review_fixtures import FINDING, REPO, pr_json, read_then_complete, runtime, script_pr, script_status
+
+# A finding on a line the second round added (the diff shows it), as the first round might have reported it on code that then moved.
+MOVED = {**FINDING, "line": 19, "title": "ratio divides by zero when b is zero"}
 
 
-def _failed_review(s: Session, error: str = "empty response (finish length)", head: str = "a") -> int:
-    import datetime
-
-    now = datetime.datetime.now(datetime.UTC)
-    pr = PipelineRun(
-        pipeline_name="github.pr-review",
-        status="failed",
-        current_stage=0,
-        input_json="{}",
-        state_json="{}",
-        output_json=None,
-        created=now,
-        updated=now,
+def _complete(**args: Any) -> llm.LlmResponse:
+    return llm.LlmResponse(
+        tool_calls=[
+            llm.LlmToolCall(id="c1", name="Complete", arguments={"status": "done", "summary": "Checked.", **args})
+        ]
     )
-    s.add(pr)
-    s.flush()
-    spec = engine.RunSpec(template_name="github.pr-review", model="small", max_tokens=16384)
-    run = engine.create_run(s, spec, pipeline_run_id=pr.id, stage_name="review", commit=False)
-    run.status = "failed"
-    run.outcome_json = json.dumps({"error": error})
-    s.add(
-        PrReview(
-            repo="o/r", number=3, head_sha=head * 40, status="failed", created=now, updated=now, pipeline_run_id=pr.id
-        )
-    )
-    s.commit()
-    return run.id
 
 
-def test_failed_runs_keeps_only_empty_response_failures(db_session: Session) -> None:
-    keep = _failed_review(db_session)
-    _failed_review(db_session, "budget_exhausted", "b")
-    assert [r.id for r in resume.failed_runs(db_session)] == [keep]
+def _stale_review(server: ScriptedServer, remote: Remote, remote2: Remote, tmp_path: Path, db: Session) -> Any:
+    """A review of `remote.head` that finds FINDING and ends stale: the PR was pushed to (`remote2.head`) while it ran."""
+    for _ in range(2):  # the dispatcher and the context stage see the head
+        server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote), once=True)
+    server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote2))  # the post stage sees the push
+    server.route("GET", f"/repos/{REPO}/pulls/7/files", [{"filename": "src/app.py", "status": "modified"}])
+    server.route("GET", f"/repos/{REPO}/pulls/7/comments", [])
+    server.route("GET", f"/repos/{REPO}/issues/7/comments", [])
+    server.route("GET", f"/repos/{REPO}/pulls/7/reviews", [])
+    script_status(server)
+    rt = runtime(server, remote, tmp_path, post_reviews=True)
+    row = dispatcher.review_pr(db, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert row is not None
+    assert (row.status, row.findings_total, row.findings_posted) == ("stale", 1, 0)
+    assert posts(server) == []
+    return rt
 
 
-def test_export_then_import_carries_the_arms_compaction_and_cap(
-    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_review_cut_short_by_a_push_is_continued_and_told_it_was_not_finished(
+    http_server: ScriptedServer, tmp_path: Path, db_session: Session
 ) -> None:
-    monkeypatch.setattr(settings.SETTINGS, "home", lambda: str(tmp_path))
-    run_id = _failed_review(db_session)
-    dump = json.loads(json.dumps(resume.export_run(db_session, run_id)))
-    assert (dump["repo"], dump["number"], dump["head"]) == ("o/r", 3, "a" * 40)
-    review_id = resume.import_dump(db_session, dump, compaction=(80_000, 4), max_tokens=65_536)
-    assert db_session.get_one(PrReview, review_id).status == "failed"
-    spec: dict[str, Any] = json.loads(db_session.get_one(AgentRun, run_id).spec_json)
-    assert spec["compaction"]["trigger_chars"] == 80_000
-    assert spec["compaction"]["keep_turns"] == 4
-    assert spec["max_tokens"] == 65_536
-    # a second import (a resume killed and tried again) starts from the export again instead of failing on a duplicate key
-    resume.import_dump(db_session, dump, compaction=None)
-    assert json.loads(db_session.get_one(AgentRun, run_id).spec_json)["compaction"] is None
-    assert len(list(db_session.scalars(select(PipelineRun)))) == 1
+    remote, remote2 = _two_heads(tmp_path)
+    for _ in range(2):
+        http_server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote), once=True)
+    http_server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote2))
+    http_server.route("GET", f"/repos/{REPO}/pulls/7/files", [{"filename": "src/app.py", "status": "modified"}])
+    http_server.route("GET", f"/repos/{REPO}/pulls/7/comments", [])
+    http_server.route("GET", f"/repos/{REPO}/issues/7/comments", [])
+    http_server.route("GET", f"/repos/{REPO}/pulls/7/reviews", [])
+    script_status(http_server)
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True, watch_head_s=1e-9)
+    stale = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert stale is not None
+    assert stale.status == "stale"
+
+    _next_round(http_server, remote2)
+    fake = FakeLlm(
+        [
+            _complete(
+                findings=[],
+                carried_updates=[{"ref": 1, "verdict": "fixed", "note": "average() now guards the zero case"}],
+            )
+        ]
+    )
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
+    assert row is not None
+    assert (row.status, row.findings_posted) == ("done", 0)
+    assert followup.CUT_NOTE in str(fake.requests[0].messages[-1]["content"])
 
 
-def test_export_refuses_a_run_without_a_review_row(db_session: Session) -> None:
-    run_id = _failed_review(db_session)
-    db_session.query(PrReview).delete()
-    db_session.commit()
-    with pytest.raises(ValueError, match="no review row"):
-        resume.export_run(db_session, run_id)
+def test_a_carried_finding_survives_a_follow_up_that_is_split_between_reviewers(
+    http_server: ScriptedServer, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    remote, remote2 = _two_heads(tmp_path)
+    rt = _stale_review(http_server, remote, remote2, tmp_path, db_session)
+    _next_round(http_server, remote2)
+    monkeypatch.setattr(pipeline, "MAX_REVIEW_LINES", 2)  # the scope is now over the limits: it is split
+    fake = FakeLlm(
+        [
+            _complete(
+                findings=[], carried_updates=[{"ref": 1, "verdict": "still_valid", "line": 19, "note": "read ratio()"}]
+            )
+        ]
+    )
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
+    assert row is not None
+    assert (row.status, row.findings_total, row.findings_posted) == ("done", 1, 1)
+    assert "reviewer 1 of 1" in fake.requests[0].system
+    assert '<finding ref="1" at="src/app.py:13"' in str(fake.requests[0].messages[-1]["content"])
+    posted = posts(http_server)[0].json()["comments"]
+    assert [(c["path"], c["line"]) for c in posted] == [("src/app.py", 19)]
+
+
+def _next_round(server: ScriptedServer, remote2: Remote) -> None:
+    server.routes.clear()
+    script_pr(server, remote2)
+    _route_graphql(server, [])
+    server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 2001})
+
+
+def _two_heads(tmp_path: Path) -> tuple[Remote, Remote]:
+    remote = make_remote(tmp_path)
+    head2 = _push_commit(remote, APP_ROUND2, "fix average and add ratio")
+    return remote, Remote(path=remote.path, url=remote.url, base=remote.base, main_tip=remote.main_tip, head=head2)
+
+
+def test_an_unposted_review_is_checked_against_the_new_head_and_its_conversation_is_resumed(
+    http_server: ScriptedServer, tmp_path: Path, db_session: Session
+) -> None:
+    remote, remote2 = _two_heads(tmp_path)
+    rt = _stale_review(http_server, remote, remote2, tmp_path, db_session)
+    stale = db_session.query(PrReview).one()
+    _next_round(http_server, remote2)
+
+    # The earlier review put its finding on line 13; the reviewer finds it moved to line 19 and still holds.
+    fake = FakeLlm(
+        [
+            _complete(
+                findings=[], carried_updates=[{"ref": 1, "verdict": "still_valid", "line": 19, "note": "read ratio()"}]
+            )
+        ]
+    )
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
+    assert row is not None
+    assert (row.status, row.findings_total, row.findings_posted) == ("done", 1, 1)
+
+    request = fake.requests[0]
+    assert len(request.messages) > 2  # the earlier conversation, then the update
+    assert "<pull_request>" in str(request.messages[0]["content"])  # its own opening message, kept
+    update = str(request.messages[-1]["content"])
+    assert '<finding ref="1" at="src/app.py:13"' in update
+    assert "average divides by zero" in update
+    assert "<incremental_diff " in update
+    assert "carried_updates" in json.dumps(request.tools)
+    posted = posts(http_server)[0].json()["comments"]
+    assert [(c["path"], c["line"]) for c in posted] == [("src/app.py", 19)]
+    assert "average divides by zero" in posted[0]["body"]
+
+    prun = db_session.get(AgentRun, db_session.query(AgentRun).order_by(AgentRun.id.desc()).first().id)  # type: ignore[union-attr]
+    assert prun is not None
+    assert json.loads(prun.state_json)["resumed_from"] != prun.id
+    assert stale.id != row.id
+
+
+def test_a_carried_finding_that_the_new_commits_fixed_is_dropped(
+    http_server: ScriptedServer, tmp_path: Path, db_session: Session
+) -> None:
+    remote, remote2 = _two_heads(tmp_path)
+    rt = _stale_review(http_server, remote, remote2, tmp_path, db_session)
+    _next_round(http_server, remote2)
+    fake = FakeLlm(
+        [_complete(findings=[], carried_updates=[{"ref": 1, "verdict": "fixed", "note": "average() now guards"}])]
+    )
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
+    assert row is not None
+    assert (row.detail, row.findings_total) == ("clean", 0)
+    assert posts(http_server) == []
+
+
+def test_the_gate_sends_back_a_review_that_leaves_a_carried_finding_unanswered(
+    http_server: ScriptedServer, tmp_path: Path, db_session: Session
+) -> None:
+    remote, remote2 = _two_heads(tmp_path)
+    rt = _stale_review(http_server, remote, remote2, tmp_path, db_session)
+    _next_round(http_server, remote2)
+    answered = _complete(findings=[], carried_updates=[{"ref": 1, "verdict": "fixed", "note": "guarded now"}])
+    fake = FakeLlm([_complete(findings=[]), answered])
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
+    assert row is not None
+    assert row.status == "done"
+    refusal = [m for m in fake.requests[1].messages if m["role"] == "tool"][-1]["content"]
+    assert "carried_updates missing entries for refs: 1" in refusal
+
+
+def test_when_no_code_changed_the_unposted_findings_are_posted_without_asking_the_model(
+    http_server: ScriptedServer, tmp_path: Path, db_session: Session
+) -> None:
+    remote = make_remote(tmp_path)
+    head2 = _push_empty_commit(remote, "retrigger CI")
+    remote2 = Remote(path=remote.path, url=remote.url, base=remote.base, main_tip=remote.main_tip, head=head2)
+    rt = _stale_review(http_server, remote, remote2, tmp_path, db_session)
+    _next_round(http_server, remote2)
+    fake = FakeLlm([])
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
+    assert row is not None
+    assert (row.status, row.findings_total, row.findings_posted) == ("done", 1, 1)
+    assert fake.requests == []
+    assert [(c["path"], c["line"]) for c in posts(http_server)[0].json()["comments"]] == [("src/app.py", 13)]
+
+
+def test_a_review_asked_for_again_on_the_same_head_carries_on_the_earlier_one(
+    http_server: ScriptedServer, tmp_path: Path, db_session: Session
+) -> None:
+    remote = make_remote(tmp_path)
+    script_pr(http_server, remote)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 1001})
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    first = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert first is not None
+    assert first.findings_posted == 1
+    _route_graphql(http_server, [])
+
+    fake = FakeLlm([_complete(findings=[])])
+    again = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake, force=True)
+    assert again is not None
+    assert again.id != first.id
+    assert len(fake.requests[0].messages) > 2
+    update = str(fake.requests[0].messages[-1]["content"])
+    assert "asked for again on the same head" in update
+    assert "<incremental_diff base" not in update
+    assert "<diff " not in update  # it already read the diff
+
+
+def test_fresh_asks_for_a_review_from_nothing(http_server: ScriptedServer, tmp_path: Path, db_session: Session) -> None:
+    remote = make_remote(tmp_path)
+    script_pr(http_server, remote)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 1001})
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    fake = FakeLlm(read_then_complete([]))
+    again = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake, force=True, fresh=True)
+    assert again is not None
+    assert len(fake.requests[0].messages) == 1
+    assert "<diff " in str(fake.requests[0].messages[0]["content"])
+
+
+CARRIED = [
+    {**FINDING, "line": 5},
+    {**FINDING, "line": 9, "title": "second problem"},
+]
+
+
+class _File:
+    elided = None
+    anchors = frozenset({5, 9, 12})
+
+
+class _Diff:
+    def file(self, path: str) -> _File | None:
+        return _File() if path == "src/app.py" else None
+
+
+def test_every_carried_finding_must_be_answered_and_a_kept_one_must_be_on_a_line_the_diff_shows() -> None:
+    diff: Any = _Diff()
+    ok = [
+        {"ref": 1, "verdict": "still_valid", "note": "same code"},
+        {"ref": 2, "verdict": "wrong", "note": "dead branch"},
+    ]
+    assert followup.carried_problems(diff, followup.numbered(CARRIED), ok) == []
+    assert followup.carried_problems(diff, followup.numbered(CARRIED), ok[:1]) == [
+        "carried_updates missing entries for refs: 2."
+    ]
+    moved = [{"ref": 1, "verdict": "still_valid", "line": 99, "note": "moved"}, ok[1]]
+    assert "which the diff does not show" in followup.carried_problems(diff, followup.numbered(CARRIED), moved)[0]
+    assert followup.carried_problems(
+        diff, followup.numbered(CARRIED), [*ok, {"ref": 3, "verdict": "fixed", "note": "n/a x"}]
+    )[0].startswith("carried_update 3: ref 3 is not one of [1, 2]")
+    assert "duplicate" in followup.carried_problems(diff, followup.numbered(CARRIED), [*ok, ok[0]])[0]
+    assert followup.carried_problems(diff, {}, None) == []
+
+
+def test_the_kept_findings_are_the_still_valid_ones_on_their_current_lines() -> None:
+    updates = [
+        {"ref": 2, "verdict": "still_valid", "line": 12, "note": "moved down"},
+        {"ref": 1, "verdict": "wrong", "note": "not a defect"},
+    ]
+    kept = followup.kept_carried(followup.numbered(CARRIED), updates)
+    assert [(k["title"], k["line"]) for k in kept] == [("second problem", 12)]
+    assert followup.kept_carried(followup.numbered(CARRIED), None) == []
+
+
+def test_a_carried_finding_can_move_file_and_range() -> None:
+    f = {"path": "a.py", "line": 5, "end_line": 9}
+    assert followup.apply_carried(f, {"path": "b.py"}) == {"path": "b.py", "line": 5, "end_line": 9}
+    assert followup.apply_carried(f, {"end_line": 12})["end_line"] == 12  # a range stated on its own is applied
+    assert followup.apply_carried(f, {"line": 7})["end_line"] is None  # a moved start drops the old end

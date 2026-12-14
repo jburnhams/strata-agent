@@ -156,6 +156,20 @@ def _is_overflow(detail: str) -> bool:
     return "context" in low or "too long" in low or "maximum context length" in low
 
 
+# A job that failed because the provider (or strata-models) answered 429 or a 5xx, after the client's own waits for an overloaded provider: an
+# outage, not a result of the call. The engine records it as `infra_failure`, so a retry policy, a tolerated stage and the review poller treat it as
+# one (carried on and asked again) and not as a reviewer that gave up. A 4xx other than 429 (a bad request) stays a plain `LlmError`.
+_PROVIDER_TROUBLE = re.compile(r"(?:HTTP|answered) (?:429|5\d\d)\b")
+
+
+def _failure(e: sm.JobFailed) -> LlmError:
+    """The error a failed job becomes: a context overflow, an outage of the provider, or any other failure of the call."""
+    detail = str(e)
+    if _is_overflow(detail):
+        return ContextOverflowError(detail)
+    return LlmInfrastructureError(detail) if _PROVIDER_TROUBLE.search(detail) else LlmError(detail)
+
+
 def _list_cost(raw: object) -> float | None:
     """`usage.list_cost_usd` of a chat answer (strata_python's ChatAnswer does not carry it), or None."""
     if not isinstance(raw, dict):
@@ -302,9 +316,7 @@ class StrataModelsClient:
                 )
             )
         except sm.JobFailed as e:
-            if _is_overflow(str(e)):
-                raise ContextOverflowError(str(e)) from e
-            raise LlmError(str(e)) from e
+            raise _failure(e) from e
         except sm.Unavailable as e:
             still = _STILL_GOING.search(str(e))
             if still is None:
@@ -336,9 +348,7 @@ class StrataModelsClient:
         except sm.JobFailed as e:
             if _RESTARTED.search(str(e)):
                 raise _JobLost(str(e)) from e
-            if _is_overflow(str(e)):
-                raise ContextOverflowError(str(e)) from e
-            raise LlmError(str(e)) from e
+            raise _failure(e) from e
         except sm.Unavailable as e:
             raise LlmInfrastructureError(str(e)) from e
         return None if raw is None else _from_chat_answer(sm.ChatAnswer.from_json(raw), raw)
@@ -360,15 +370,13 @@ class StrataModelsClient:
             # Same classification as the synchronous path, so a retry policy that covers infrastructure applies to batch priority too.
             raise LlmInfrastructureError(str(e)) from e
         except sm.JobFailed as e:
-            raise LlmError(str(e)) from e
+            raise _failure(e) from e
 
     def poll_async(self, job_id: int, *, timeout: float | None = None) -> LlmResponse | None:
         try:
             raw = sm.poll(job_id, base_url=self.base_url, timeout=timeout or self.timeout)
         except sm.JobFailed as e:
-            if _is_overflow(str(e)):
-                raise ContextOverflowError(str(e)) from e
-            raise LlmError(str(e)) from e
+            raise _failure(e) from e
         except sm.Unavailable as e:
             raise LlmInfrastructureError(str(e)) from e
         if raw is None:

@@ -161,6 +161,14 @@ def cmd_templates(args: argparse.Namespace) -> int:
     return 0
 
 
+def _split_chars_arg(value: str) -> int:
+    """The setting's own rule (0, or 5000 to 150000 characters), so a benchmark arm cannot record a value the product refuses."""
+    try:
+        return settings.valid_split_chars(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+
+
 def cmd_review_bench(a: argparse.Namespace) -> int:
     """`review bench`: one benchmark task from the RB_* variables, findings written to RB_OUT (docs/review.md, Benchmark)."""
     import os
@@ -190,6 +198,7 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
             large_max_comments=chosen.large_max_comments
             if a.large_max_comments is None
             else (None if a.large_max_comments == 0 else a.large_max_comments),
+            split_chars=chosen.split_chars if a.split_chars is None else a.split_chars,
         )
     Path(env["RB_OUT"]).write_text(json.dumps(out, indent=1))
     print(f"  {len(out['findings'])} finding(s) -> {env['RB_OUT']}")
@@ -286,6 +295,7 @@ def cmd_review(a: argparse.Namespace) -> int:
                     llm_client=client,
                     review_bots=a.bots,
                     force=a.force,
+                    fresh=a.fresh,
                     allow_closed=a.dry_run,  # history is only ever reviewed without posting
                     at_sha=a.at or "",
                 )
@@ -671,7 +681,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             continue
         if name == "run":
             sp.add_argument("ref", help="owner/name#123 or the pull request URL")
-            sp.add_argument("--force", action="store_true", help="review again even if this head was reviewed")
+            sp.add_argument(
+                "--force",
+                action="store_true",
+                help="review again even if this head was reviewed: a second look that carries on the earlier review",
+            )
+            sp.add_argument(
+                "--fresh",
+                action="store_true",
+                help="with --force, review from nothing: do not use the earlier review of this pull request",
+            )
             sp.add_argument(
                 "--at",
                 metavar="SHA",
@@ -726,6 +745,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         choices=range(0, 101),
         metavar="0-100",
         help="override the profile's comment limit for a large pull request (0: no limit)",
+    )
+    rb.add_argument(
+        "--split-chars",
+        type=_split_chars_arg,
+        metavar="N",
+        help="override the profile's split size: a diff over N characters is split between reviewers (0: never, the default of every profile; 18000 is the size measured)",
     )
     rb.add_argument(
         "--no-large",

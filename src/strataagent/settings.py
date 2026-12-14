@@ -24,6 +24,8 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_max_comments the most comments one review posts: a whole number from 1 to 100, or `none` for no limit (default 15).
   review_large        `true` (default) reviews a pull request over 1,500 changed lines or 40 files by splitting it between reviewers, each reading
                       its share in pages; `false` skips it, as before 2026-12-11 (docs/review.md, "Large pull requests").
+  review_split_chars  a pull request under the size limits whose diff is over this many characters is split between reviewers (as a large one
+                      is) instead of read by one reviewer: 0 (default) is off, in every profile; 18000 is the size measured (docs/review.md, "Mid-size pull requests").
   review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default: no limit).
   review_report_findings  `true` gives the reviewers of a large pull request a `ReportFindings` tool (a few findings per call, each with a ref) so a finding is
                       kept as soon as it is made; `false` (default) ends with all findings in `Complete`. Off until measured (docs/review.md).
@@ -136,6 +138,23 @@ def _large_max_comments(value: str) -> str:
         raise ValueError(f"review_large_max_comments is a whole number from 1 to 100, or none, not {value!r}") from None
 
 
+def _split_chars(value: str) -> str:
+    try:
+        n = int(value.strip())
+    except ValueError:
+        raise ValueError(
+            f"review_split_chars is 0 (off) or a number of characters from 5000 to 150000, not {value!r}"
+        ) from None
+    if n != 0 and not 5_000 <= n <= 150_000:
+        raise ValueError(f"review_split_chars is 0 (off) or a number of characters from 5000 to 150000, not {value!r}")
+    return str(n)
+
+
+def valid_split_chars(value: str) -> int:
+    """`review_split_chars` as a number, by the setting's own rule (0, or 5000 to 150000); for a command-line override."""
+    return int(_split_chars(value))
+
+
 def _workers(value: str) -> str:
     try:
         n = int(value.strip())
@@ -190,6 +209,7 @@ SETTINGS = Settings(
         Setting("review_large_max_comments", default="none", normalise=_large_max_comments),
         Setting("review_report_findings", default="false", normalise=boolean),
         Setting("review_compaction", default="off", normalise=_compaction),
+        Setting("review_split_chars", default="0", normalise=_split_chars),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
         Setting("review_data_model", default="small", normalise=non_empty),
@@ -271,6 +291,11 @@ def review_large_max_comments() -> int | None:
     """Comments a large pull request posts at most; None is no limit."""
     value = SETTINGS.get("review_large_max_comments")
     return None if value == "none" else int(value)
+
+
+def review_split_chars() -> int:
+    """Diffs over this many characters are split between reviewers even under the size limits; 0 is off."""
+    return int(SETTINGS.get("review_split_chars"))
 
 
 def review_passes() -> int:

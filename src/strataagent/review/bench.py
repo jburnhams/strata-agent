@@ -116,6 +116,7 @@ def bench_extras(run: PipelineRun) -> dict[str, Any]:
     if isinstance(lg, dict):  # a large pull request: how it was split
         plan = cast(dict[str, Any], cast(dict[str, Any], lg).get("plan") or {})
         out["large"] = {
+            "why": cast(dict[str, Any], lg).get("why"),
             "total_chars": plan.get("total_chars"),
             "groups": [
                 {"index": g["index"], "files": len(g["paths"]), "chars": g["chars"], "pages": g["pages"]}
@@ -144,6 +145,7 @@ def run_bench_task(
     compaction: tuple[int, int] | None = None,
     max_findings: int | None = findings_mod.MAX_FINDINGS,
     resume_failed: bool = False,
+    split_chars: int = 0,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
@@ -164,6 +166,7 @@ def run_bench_task(
         report_findings=report_findings,
         compaction=compaction,
         max_findings=max_findings,
+        split_chars=split_chars,
     )
     # The checkout is fetched by SHA from a local path: git refuses a SHA that is not an advertised ref unless told otherwise.
     os.environ.setdefault("GIT_CONFIG_COUNT", "1")
@@ -230,5 +233,6 @@ def run_bench_task(
         "report_findings": report_findings,
         "compaction": list(compaction) if compaction else None,
         "max_findings": max_findings,
+        "split_chars": split_chars,
         **extras,
     }

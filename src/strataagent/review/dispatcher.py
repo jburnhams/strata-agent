@@ -219,11 +219,16 @@ def review_pr(
     at_sha: str = "",
     settle: float = 0,
     since: datetime.datetime | None = None,
+    fresh: bool = False,
 ) -> PrReview | None:
     """Review the PR's current head once, or the commit `at_sha` names (a head the PR had earlier: the back-test reviews the code
     its reviewers saw, not the fixed code now at the head; the diff is still merge-base..that commit, and nothing is ever posted). Returns its row (new, or the existing one when the head was already taken).
-    `force` takes the head again: the old row is kept as `replaced` so the history of attempts is not lost.
+    `force` takes the head again: the old row is kept as `replaced` so the history of attempts is not lost, and the review carries on from it
+    (a second look at the same head, with its conversation) unless `fresh` asks for a review from nothing.
     `allow_closed` reviews a merged or closed PR at its recorded head: the back-test on history (never with posting)."""
+    asked_again = (
+        force  # the caller's own ask, before a takeover of an interrupted attempt sets `force` for its own reasons
+    )
     pr = rt.gh.pull(repo, number)
     pinned = (
         at_sha != ""
@@ -298,7 +303,9 @@ def review_pr(
         existing.head_sha = f"{existing.head_sha[:30]}~{existing.id:09d}"[:40]
         s.commit()
 
-    prior = None if pinned else followup.find_prior_session(s, repo, number, head)
+    # A head taken again (`--force`, `@bot re-review`) was reviewed before: that review is the prior session, and what is asked is a second look.
+    retrigger = existing is not None and asked_again
+    prior = None if pinned or fresh else followup.find_prior_session(s, repo, number, head, same_head=retrigger)
     prior_sha = prior.last_head_sha if prior is not None else ""
 
     def skip(reason: str) -> PrReview | None:
@@ -334,7 +341,9 @@ def review_pr(
     row = _claim(s, pr, "running", "", at_sha)
     if row is None:
         return find(s, repo, number, head)
-    return _run_review(s, rt, row, llm_client=llm_client, pinned=pinned, allow_closed=allow_closed)
+    return _run_review(
+        s, rt, row, llm_client=llm_client, pinned=pinned, allow_closed=allow_closed, retrigger=retrigger, fresh=fresh
+    )
 
 
 def resumable(s: Session, row: PrReview) -> bool:
@@ -376,6 +385,8 @@ def _run_review(
     pinned: bool,
     allow_closed: bool,
     resume: bool = False,
+    retrigger: bool = False,
+    fresh: bool = False,
 ) -> PrReview:
     """Run the review pipeline for the claimed row (or, with `resume`, carry on its unfinished pipeline run) and record the outcome."""
     repo, number, head = row.repo, row.number, row.head_sha
@@ -384,7 +395,7 @@ def _run_review(
     if (
         rt.post_reviews and not pinned and not allow_closed
     ):  # the PR shows a 👀 and a status comment while this head is reviewed
-        prior = followup.find_prior_session(s, repo, number, head)
+        prior = None if fresh else followup.find_prior_session(s, repo, number, head, same_head=retrigger)
         status = ReviewStatus(
             rt.gh,
             repo,
@@ -411,7 +422,9 @@ def _run_review(
             run = pipelines.start_pipeline(
                 s,
                 build_pipeline(rt),
-                {"repo": repo, "number": number, "head_sha": head, "attempt": row.id, "pinned": pinned},
+                {"repo": repo, "number": number, "head_sha": head, "attempt": row.id, "pinned": pinned}
+                | ({"retrigger": True} if retrigger else {})
+                | ({"fresh": True} if fresh else {}),
                 llm_client=llm_client,
                 on_created=lambda r: _link_run(s, row, r),  # so a crash leaves a row that says which run to carry on
             )
@@ -448,6 +461,7 @@ def _run_review(
                     result=_result(s, row),
                     details_url=_details_url(s, rt, row),
                     detail_passes=_passes(s, row),
+                    retry_pending=_retry_promised(s, row),
                 )
                 if noted:
                     try:
@@ -590,6 +604,26 @@ def _retry_infrastructure(s: Session, row: PrReview) -> bool:
     updated = row.updated if row.updated.tzinfo else row.updated.replace(tzinfo=datetime.UTC)
     if _now() - updated < INFRA_RETRY_AFTER:
         return False
+    return _infra_retries_left(s, row)
+
+
+def _retry_promised(s: Session, row: PrReview) -> bool:
+    """What the PR's comment may promise: a lookup that fails must not stop the comment being finished, and when unsure it is the manual instruction that is never wrong, so False."""
+    try:
+        return _infra_retries_left(s, row)
+    except Exception:
+        s.rollback()
+        log.warning(
+            "could not count the retries of %s#%s; the comment will not promise one",
+            row.repo,
+            row.number,
+            exc_info=True,
+        )
+        return False
+
+
+def _infra_retries_left(s: Session, row: PrReview) -> bool:
+    """Whether the poller will still ask again for this outage-failed review (the age wait aside): the budget is `INFRA_RETRIES` earlier attempts at the head."""
     earlier = s.scalar(
         select(func.count())
         .select_from(PrReview)

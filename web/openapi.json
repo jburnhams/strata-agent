@@ -3849,6 +3849,10 @@
       "title": "Review Since",
       "type": "string"
      },
+     "review_split_chars": {
+      "title": "Review Split Chars",
+      "type": "string"
+     },
      "review_workers": {
       "title": "Review Workers",
       "type": "string"
@@ -3871,6 +3875,7 @@
      "review_large_max_comments",
      "review_report_findings",
      "review_compaction",
+     "review_split_chars",
      "review_post",
      "review_diff_format",
      "review_data_model",
