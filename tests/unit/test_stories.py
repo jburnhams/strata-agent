@@ -85,6 +85,12 @@ class Readers:
         return {"verdict": self.sane.pop(0), "problems": []}
 
 
+@pytest.fixture(autouse=True)
+def _structure_reads_well(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The structure reader is a model call; every test but the structure ones has it pass."""
+    monkeypatch.setattr(harness, "_models_structure", lambda _story: {"score": 1.0, "problems": []})
+
+
 class Author:
     """Scripted `LlmClient`: the author's turns, one list of tool calls each."""
 
@@ -136,7 +142,11 @@ def test_all_three_checks_pass_and_the_story_is_the_result(db_session: Session, 
     res, story = _run(
         db_session,
         tmp_path,
-        [[_call(1, "write_story", story=STORY)], [_call(2, "judge"), _call(3, "sanity")], [_complete()]],
+        [
+            [_call(1, "write_story", story=STORY)],
+            [_call(2, "judge"), _call(3, "sanity"), _call(53, "structure")],
+            [_complete()],
+        ],
         readers,
     )
     assert res.run.status == "done", res
@@ -164,10 +174,10 @@ def test_complete_is_refused_until_both_readers_have_read_the_current_text(db_se
         tmp_path,
         [
             [_call(1, "write_story", story=STORY)],
-            [_call(2, "judge"), _call(4, "sanity")],
+            [_call(2, "judge"), _call(4, "sanity"), _call(54, "structure")],
             [edit],
             [_complete()],  # refused: both readings are of the old text
-            [_call(5, "judge"), _call(6, "sanity")],
+            [_call(5, "judge"), _call(6, "sanity"), _call(56, "structure")],
             [_complete()],
         ],
         readers,
@@ -188,7 +198,7 @@ def test_a_blocker_or_a_wrong_blind_answer_or_a_sanity_doubt_stops_completion(db
             tmp_path,
             [
                 [_call(1, "write_story", story=STORY)],
-                [_call(2, "judge"), _call(3, "sanity")],
+                [_call(2, "judge"), _call(3, "sanity"), _call(53, "structure")],
                 [_complete()],
                 [_complete("failed")],
             ],
@@ -212,7 +222,7 @@ def test_a_failed_run_with_an_earlier_pass_keeps_the_last_passing_story(db_sessi
         tmp_path,
         [
             [_call(1, "write_story", story=STORY)],
-            [_call(2, "judge"), _call(4, "sanity")],
+            [_call(2, "judge"), _call(4, "sanity"), _call(54, "structure")],
             [spoil],
             [_complete("failed")],
         ],
@@ -233,7 +243,7 @@ def test_code_problems_are_reported_and_block_completion(db_session: Session, tm
         tmp_path,
         [
             [_call(1, "write_story", story=bad)],
-            [_call(2, "judge"), _call(3, "sanity")],
+            [_call(2, "judge"), _call(3, "sanity"), _call(53, "structure")],
             [_complete()],
             [_complete("failed")],
         ],
@@ -277,7 +287,11 @@ def test_a_restarted_worker_rebuilds_the_story_and_its_readings(db_session: Sess
     res, _ = _run(
         db_session,
         tmp_path,
-        [[_call(1, "write_story", story=STORY)], [_call(2, "judge"), _call(3, "sanity")], [_complete()]],
+        [
+            [_call(1, "write_story", story=STORY)],
+            [_call(2, "judge"), _call(3, "sanity"), _call(53, "structure")],
+            [_complete()],
+        ],
         readers,
     )
     run = db_session.get_one(AgentRun, res.run.id)
@@ -297,7 +311,11 @@ def test_a_rebuilt_run_can_still_judge_and_sanity_check_an_edit(
     res, _ = _run(
         db_session,
         tmp_path,
-        [[_call(1, "write_story", story=STORY)], [_call(2, "judge"), _call(3, "sanity")], [_complete()]],
+        [
+            [_call(1, "write_story", story=STORY)],
+            [_call(2, "judge"), _call(3, "sanity"), _call(53, "structure")],
+            [_complete()],
+        ],
         readers,
     )
     run = db_session.get_one(AgentRun, res.run.id)
@@ -312,6 +330,7 @@ def test_a_rebuilt_run_can_still_judge_and_sanity_check_an_edit(
     assert sess.gate() != []  # the old readings are of the old text
     assert not tools.execute(ctx, "judge", {}, endings_only=False).is_error
     assert not tools.execute(ctx, "sanity", {}, endings_only=False).is_error
+    assert not tools.execute(ctx, "structure", {}, endings_only=False).is_error
     assert sess.gate() == []
     assert sess.passed is not None
     assert sess.passed["questions"][0]["prompt"] == "How many little buns did Mo have?"
@@ -327,7 +346,7 @@ def test_a_write_that_clears_the_last_code_problem_records_the_passing_story():
     )
     tools = harness.build_tool_group(sess)
     ctx = harness.ToolContext(session=None, run_id=0)  # type: ignore[arg-type]
-    for name, args in (("write_story", {"story": STORY}), ("judge", {}), ("sanity", {})):
+    for name, args in (("write_story", {"story": STORY}), ("judge", {}), ("sanity", {}), ("structure", {})):
         assert not tools.execute(ctx, name, args, endings_only=False).is_error
     assert sess.passed is None  # both readings passed, a code problem still blocks
     sess.spec["limits"]["max_sentences"] = 6
@@ -357,7 +376,11 @@ def test_story_command_writes_the_passing_story(db_session: Session, tmp_path: P
     spec.write_text(json.dumps(SPEC))
     out = tmp_path / "story.json"
     readers = Readers([_reading()], ["pass"])
-    steps = [[_call(1, "write_story", story=STORY)], [_call(2, "judge"), _call(3, "sanity")], [_complete()]]
+    steps = [
+        [_call(1, "write_story", story=STORY)],
+        [_call(2, "judge"), _call(3, "sanity"), _call(53, "structure")],
+        [_complete()],
+    ]
     real = harness.run_story
 
     def fake(s: Session, sp: Any, **kw: Any):
@@ -369,3 +392,95 @@ def test_story_command_writes_the_passing_story(db_session: Session, tmp_path: P
     )
     assert res.code == 0, res.out
     assert json.loads(out.read_text())["title"] == "Mo's Buns"
+
+
+def test_a_low_structure_score_blocks_completion_until_the_text_reads_better(db_session: Session, tmp_path: Path):
+    scores = [
+        {"score": 0.6, "problems": ["cause: 'e2' is not said with because or so"]},
+        {"score": 1.0, "problems": []},
+    ]
+    readers = Readers([_reading(), _reading()], ["pass", "pass"])
+    steps = [
+        [_call(1, "write_story", story=STORY)],
+        [_call(2, "judge"), _call(3, "sanity"), _call(4, "structure")],
+        [_complete()],
+        [
+            _call(
+                5,
+                "edit_story",
+                changes=[{"where": "story", "before": "Mo had", "after": "Mo had", "because": "no change"}],
+            )
+        ],
+        [_call(6, "structure")],
+        [_complete()],
+    ]
+    res, story = harness_run_with_structure(db_session, tmp_path, steps, readers, scores)
+    assert res.structure_runs == 2
+    assert story is not None
+    assert res.approved
+
+
+def harness_run_with_structure(db_session: Session, tmp_path: Path, steps: Any, readers: Readers, scores: Any):
+    return harness.run_story(
+        db_session,
+        SPEC,
+        model="author",
+        judge_model="judge",
+        sanity_model="sane",
+        llm_client=Author(steps),
+        judge_fn=readers.judge_fn,
+        sanity_fn=readers.sanity_fn,
+        structure_fn=lambda _story: scores.pop(0),
+        root=tmp_path,
+        max_turns=10,
+    )
+
+
+def test_the_gate_names_the_structure_reading_until_it_has_passed():
+    sess = harness.new_session(SPEC, judge_model="j", sanity_model="s", structure_fn=lambda _s: {"score": 0.5})
+    sess.set_story(STORY)
+    assert any("structure" in g for g in sess.gate())
+    sess.structure_reading = harness.Reading(sess.current_hash(), ok=False)
+    assert any("did not pass" in g and "structure" in g for g in sess.gate())
+    sess.set_story({**STORY, "title": "Other"})  # a new text: the old reading is stale
+    assert any("has not read this exact text: call structure" in g for g in sess.gate())
+
+
+def test_structure_tool_errors_are_plain_sentences_and_the_reader_is_asked_at_most_six_times():
+    sess = harness.new_session(SPEC, judge_model="j", sanity_model="s", structure_fn=lambda _s: {"score": 1.0})
+    tools = harness.build_tool_group(sess)
+    ctx = harness.ToolContext(session=None, run_id=0)  # type: ignore[arg-type]
+    assert "write the story first" in tools.execute(ctx, "structure", {}, endings_only=False).text
+    sess.set_story(STORY)
+    for _ in range(harness.MAX_STRUCTURE):
+        assert not tools.execute(ctx, "structure", {}, endings_only=False).is_error
+    assert "most structure readings" in tools.execute(ctx, "structure", {}, endings_only=False).text
+
+    def broken(_story: Any) -> dict[str, Any]:
+        raise RuntimeError("the structure reader gave no reading")
+
+    sess2 = harness.new_session(SPEC, judge_model="j", sanity_model="s", structure_fn=broken)
+    sess2.set_story(STORY)
+    res = harness.build_tool_group(sess2).execute(ctx, "structure", {}, endings_only=False)
+    assert res.is_error
+    assert "could not run" in res.text
+
+
+def test_the_structure_reading_is_held_to_the_text(monkeypatch: pytest.MonkeyPatch):
+    from strata_python.clients import models
+
+    monkeypatch.undo()  # the autouse stand-in would hide the real function
+    seen: dict[str, Any] = {}
+
+    def describe(story: Any, app: str, **kw: Any) -> dict[str, Any] | None:
+        seen.update(app=app, **kw)
+        return None
+
+    monkeypatch.setattr(models, "describe_story", describe)
+    with pytest.raises(RuntimeError, match="no reading"):
+        harness._models_structure(STORY)  # pyright: ignore[reportPrivateUsage]
+    assert seen["priority"] == "low"
+    monkeypatch.setattr(models, "describe_story", lambda *_a, **_k: {"entities": [], "events": []})
+    got = harness._models_structure(STORY)  # pyright: ignore[reportPrivateUsage]
+    assert got["score"] < harness.STRUCTURE_PASS
+    assert got["problems"]

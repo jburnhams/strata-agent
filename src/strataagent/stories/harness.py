@@ -1,4 +1,4 @@
-"""The story run: an author model writes and edits a short listening story until three independent checks agree it is done.
+"""The story run: an author model writes and edits a short listening story until four independent checks agree it is done.
 
 A third kind of task on Keel Core, after vectorisation and redraw (docs/stories.md). Where the fixed loop in strata-python
 (`stories.best_of_n`: write once, then up to N judged edits) stops when it runs out of rounds, this one lets the author
@@ -6,8 +6,9 @@ iterate, but never lets it grade its own work: the checks are tools run by other
 completion gate reads their record, not the author's say-so.
 
 Rules this module enforces so a prompt does not have to:
-- the three checks are code (`stories.code_checks`, the same ones the fixed loop and the pack use), a blind judge
-  (strata-models' `judge-story`, answer keys hidden) and a sanity reading (`sanity.py`), the judge and the sanity model
+- the four checks are code (`stories.code_checks`, the same ones the fixed loop and the pack use), a blind judge
+  (strata-models' `judge-story`, answer keys hidden), a sanity reading (`sanity.py`) and a structure reading (`describe-story`
+  held to the text, scoring 0.9 or more as the pack export asks), the judge and the sanity model
   being different models from the author and from each other;
 - a reading belongs to one exact text: any change to the story makes every earlier reading stale, and `Complete(done)`
   needs a fresh reading of the current text from each, with no blocker, every blind answer matching its key and a pass;
@@ -38,21 +39,25 @@ from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make
 
 WORKLOAD = "story"
 TEMPLATE = "story.write"
-REPLAYED_TOOLS: frozenset[str] = frozenset({"write_story", "edit_story", "judge", "sanity"})
+REPLAYED_TOOLS: frozenset[str] = frozenset({"write_story", "edit_story", "judge", "sanity", "structure"})
 MAX_JUDGEMENTS = 8
 MAX_SANITY = 6
+MAX_STRUCTURE = 6
+STRUCTURE_PASS = 0.9  # the score Flashtap's pack export asks of a reading before it keeps one
 CRITERIA = [
     "Every key fact is stated in its required words and the code checks find no problem.",
     "The blind judge answered every question as the key does and reported no blocker, on the final text.",
     "The sanity check passed on the final text: it makes sense, the language is clear for the age and every question has one right answer.",
+    "The structure reading of the final text scores 0.9 or more: its events, causes, quantities and places can be read back from the sentences.",
 ]
 
 JudgeFn = Callable[[Mapping[str, Any], Mapping[str, Any], str], "dict[str, Any] | None"]
 SanityFn = Callable[[Mapping[str, Any], str], "dict[str, Any]"]
+StructureFn = Callable[[Mapping[str, Any]], "dict[str, Any]"]
 
 SYSTEM_PROMPT = """You write one very short read-aloud story for children, with listening questions, to a spec, as a JSON
-object, and you keep improving it until three separate checks agree it is done. You do not grade your own work: `check`,
-`judge` and `sanity` do, and `Complete` refuses until each has passed on the exact text you have now.
+object, and you keep improving it until four separate checks agree it is done. You do not grade your own work: `check`,
+`judge`, `sanity` and `structure` do, and `Complete` refuses until each has passed on the exact text you have now.
 
 The story JSON has exactly these fields:
 {"title": "<2 to 5 words>", "reading_level_used": "<the level, in a few words>",
@@ -76,11 +81,14 @@ The spec (in the first message) binds you:
 How to work, with few turns:
 1. `write_story` with your first full draft. It runs the code checks and tells you the problems and the numbered sentences.
 2. Fix code problems with `edit_story` (exact before/after replacements) or write the whole story again.
-3. When `check` is clean, call `judge` (a blind reader answers the questions without the keys) and `sanity` together in one turn.
-   Read their issues; each blocker, each wrong answer and each problem is yours to cure, then check, judge and sanity again.
+3. When `check` is clean, call `judge` (a blind reader answers the questions without the keys), `sanity` and `structure` together in one turn.
+   Read their issues; each blocker, each wrong answer and each problem is yours to cure, then check, judge, sanity and structure again.
+   `structure` reads the events, causes, counts and places back out of the sentences. A cause counts only when the later sentence says
+   "because" or "so" outright ("The ice sat in the sun. So it melted."), and every person and thing an event names must be said in its
+   own sentence (not only by a pronoun); fix what it lists.
 4. A fixed `sanity` doubt is a real doubt about wording or meaning: change the text, do not argue. If a reading disagrees with the
    spec, the spec wins.
-5. Call `Complete` with status 'done' only when all three passed on the current text; account for every criterion with the evidence.
+5. Call `Complete` with status 'done' only when all four passed on the current text; account for every criterion with the evidence.
    If you cannot reach it, call `Complete` with status 'failed' and say what stopped you."""
 
 
@@ -108,12 +116,15 @@ class StorySession:
     sanity_model: str
     judge_fn: JudgeFn
     sanity_fn: SanityFn
+    structure_fn: StructureFn
     story: dict[str, Any] | None = None
     version: int = 0
     judgements: int = 0
     sanity_runs: int = 0
+    structure_runs: int = 0
     judge_reading: Reading | None = None
     sanity_reading: Reading | None = None
+    structure_reading: Reading | None = None
     passed: dict[str, Any] | None = None
 
     def current_hash(self) -> str:
@@ -140,6 +151,12 @@ class StorySession:
             out.append("The sanity check has not read this exact text: call sanity.")
         elif not self.sanity_reading.ok:
             out.append("The sanity check did not pass this text: cure its problems, then check and sanity again.")
+        if self.structure_reading is None or self.structure_reading.hash != h:
+            out.append("The structure reading has not read this exact text: call structure.")
+        elif not self.structure_reading.ok:
+            out.append(
+                "The structure reading did not pass this text: fix what it lists, then check and structure again."
+            )
         return out
 
     def record_if_passed(self) -> None:
@@ -156,6 +173,7 @@ class StoryResult(ApiModel):
     approved: bool = False
     judgements: int = 0
     sanity_runs: int = 0
+    structure_runs: int = 0
     notes: list[str] = Field(default_factory=lambda: [])
 
 
@@ -166,6 +184,7 @@ def new_session(
     sanity_model: str,
     judge_fn: JudgeFn | None = None,
     sanity_fn: SanityFn | None = None,
+    structure_fn: StructureFn | None = None,
 ) -> StorySession:
     return StorySession(
         spec=dict(spec),
@@ -173,6 +192,7 @@ def new_session(
         sanity_model=sanity_model,
         judge_fn=judge_fn or _models_judge,
         sanity_fn=sanity_fn or _models_sanity,
+        structure_fn=structure_fn or _models_structure,
     )
 
 
@@ -184,6 +204,18 @@ def _models_judge(spec: Mapping[str, Any], story: Mapping[str, Any], model: str)
 
 def _models_sanity(story: Mapping[str, Any], model: str) -> dict[str, Any]:
     return sanity.ask(story, model=model)
+
+
+def _models_structure(story: Mapping[str, Any]) -> dict[str, Any]:
+    """Ask strata-models' `describe-story` role (a cheap model) to read the story's structure, then hold the reading to the
+    text with strata-python's own checks, the ones Flashtap's pack export applies: the score and the problems found."""
+    from strata_python.clients import models
+
+    reading = models.describe_story(story, "strata-agent", priority="low")
+    if reading is None:
+        raise RuntimeError("the structure reader gave no reading")
+    _, problems = ss.structure_checks(story, reading)
+    return {"score": ss.structure_score(story, reading), "problems": list(problems)}
 
 
 def _numbered(story: Mapping[str, Any]) -> list[str]:
@@ -329,6 +361,34 @@ def build_tool_group(sess: StorySession) -> ToolGroup:
             )
         )
 
+    def handle_structure(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        if sess.story is None:
+            return ToolResult(text="Error: write the story first.", is_error=True)
+        if sess.structure_runs >= MAX_STRUCTURE:
+            return ToolResult(
+                text=f"Error: the most structure readings a run may ask for is {MAX_STRUCTURE}.", is_error=True
+            )
+        try:
+            got = sess.structure_fn(sess.story)
+        except (ValueError, RuntimeError, llm.LlmError) as e:
+            return ToolResult(text=f"Error: the structure reading could not run: {e}", is_error=True)
+        sess.structure_runs += 1
+        score = float(got.get("score") or 0.0)
+        sess.structure_reading = Reading(sess.current_hash(), ok=score >= STRUCTURE_PASS, detail=got)
+        sess.record_if_passed()
+        return ToolResult(
+            text=json.dumps(
+                {
+                    "passed": sess.structure_reading.ok,
+                    "score": round(score, 2),
+                    "problems": [str(p)[:200] for p in cast(list[Any], got.get("problems") or [])][:8],
+                    "structure_left": MAX_STRUCTURE - sess.structure_runs,
+                    "still_needed": [x[:200] for x in sess.gate()],
+                },
+                ensure_ascii=False,
+            )
+        )
+
     def check_complete(args: dict[str, Any]) -> list[str]:
         if str(args.get("status")) != "done":
             return []
@@ -401,6 +461,18 @@ def build_tool_group(sess: StorySession) -> ToolGroup:
             handler=handle_sanity,
         ),
     ]
+    specs.append(
+        ToolSpec(
+            name="structure",
+            description=(
+                "A cheap reader pulls the events, causes, counts and places out of the sentences and the program holds that reading "
+                "to the text. It must score 0.9 or more; its problems say which sentence to change (usually a cause with no "
+                "'because' or 'so', or an actor named only by a pronoun)."
+            ),
+            parameters={"type": "object", "properties": {}},
+            handler=handle_structure,
+        )
+    )
     complete = make_complete_tool(criteria=CRITERIA, check=check_complete)
     return ToolGroup([*specs, *keel_builtin_tools(), complete])
 
@@ -434,17 +506,20 @@ def rebuild_session(run: AgentRun, spec: engine.RunSpec, session: Session, clien
         res = results.get(str(call.get("id")))
         if res is None or res.get("is_error") or name not in REPLAYED_TOOLS:
             continue
-        if name in ("judge", "sanity"):
+        if name in ("judge", "sanity", "structure"):
             text = str(res.get("text") or "")
             ok = (
                 re.match(r'\{"passed": true', text) is not None
-                if name == "judge"
+                if name in ("judge", "structure")
                 else re.match(r'\{"verdict": "pass"', text) is not None
             )
             reading = Reading(sess.current_hash(), ok=ok)
             if name == "judge":
                 sess.judgements += 1
                 sess.judge_reading = reading
+            elif name == "structure":
+                sess.structure_runs += 1
+                sess.structure_reading = reading
             else:
                 sess.sanity_runs += 1
                 sess.sanity_reading = reading
@@ -479,6 +554,7 @@ def run_story(
     llm_client: llm.LlmClient | None = None,
     judge_fn: JudgeFn | None = None,
     sanity_fn: SanityFn | None = None,
+    structure_fn: StructureFn | None = None,
     root: Path | None = None,
 ) -> tuple[StoryResult, dict[str, Any] | None]:
     """Run a story to the end and return the result and the last story that passed the gate (None if none did)."""
@@ -495,7 +571,14 @@ def run_story(
             f"The author, the judge and the sanity checker must be three different models (got {author}, {j_model}, {s_model})."
         )
     client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
-    sess = new_session(spec, judge_model=j_model, sanity_model=s_model, judge_fn=judge_fn, sanity_fn=sanity_fn)
+    sess = new_session(
+        spec,
+        judge_model=j_model,
+        sanity_model=s_model,
+        judge_fn=judge_fn,
+        sanity_fn=sanity_fn,
+        structure_fn=structure_fn,
+    )
     tools = build_tool_group(sess)
     public = ss.public_spec(spec)
     user = (
@@ -527,7 +610,7 @@ def run_story(
     notes: list[str] = []
     sha: str | None = None
     if sess.passed is None:
-        notes.append("No version of the story passed all three checks, so there is no result.")
+        notes.append("No version of the story passed all four checks, so there is no result.")
     else:
         ref = artifacts.store_text(
             s,
@@ -539,9 +622,7 @@ def run_story(
         )
         sha = ref.sha256
     if summary.status == "budget_exhausted":
-        notes.append(
-            "The run stopped on its budget; the result is the last story that passed all three checks, if any."
-        )
+        notes.append("The run stopped on its budget; the result is the last story that passed all four checks, if any.")
     return (
         StoryResult(
             run=summary,
@@ -549,6 +630,7 @@ def run_story(
             approved=sess.passed is not None,
             judgements=sess.judgements,
             sanity_runs=sess.sanity_runs,
+            structure_runs=sess.structure_runs,
             notes=notes,
         ),
         sess.passed,

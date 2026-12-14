@@ -493,7 +493,7 @@ def cmd_vectorise(args: argparse.Namespace) -> int:
 
 
 def cmd_story(a: argparse.Namespace) -> int:
-    """Write a story to a spec: the author iterates until the code checks, a blind judge and a sanity reader all pass."""
+    """Write a story to a spec: the author iterates until the code checks, a blind judge, a sanity reader and a structure reading all pass."""
     from strataagent.stories import harness as story_harness
 
     src = Path(a.spec)
@@ -520,11 +520,11 @@ def cmd_story(a: argparse.Namespace) -> int:
         print(res.model_dump_json(indent=1))
         return 0 if res.approved else 1
     print(
-        f"  run #{res.run.id} status={res.run.status} judgements={res.judgements} sanity={res.sanity_runs} cost=${res.run.cost_usd:.4f}"
+        f"  run #{res.run.id} status={res.run.status} judgements={res.judgements} sanity={res.sanity_runs} structure={res.structure_runs} cost=${res.run.cost_usd:.4f}"
     )
     for note in res.notes:
         print(f"  {note}")
-    print("  approved: all three checks passed" if res.approved else "  not approved")
+    print("  approved: all four checks passed" if res.approved else "  not approved")
     return 0 if res.approved else 1
 
 
@@ -876,7 +876,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     rd.add_argument("--json", action="store_true")
     rd.add_argument("--no-retrospective", action="store_true", help="skip the after-run analysis")
     rd.set_defaults(fn=cmd_redraw)
-    sp = sub.add_parser("story", help="write a listening story to a spec, iterating until three separate checks pass")
+    sp = sub.add_parser("story", help="write a listening story to a spec, iterating until four separate checks pass")
     sp.add_argument("spec", help="the story spec (JSON), as the strata-models story roles take it")
     sp.add_argument("--out", help="write the passing story JSON here")
     sp.add_argument("--model", help="author model id (default: story_model setting)")
