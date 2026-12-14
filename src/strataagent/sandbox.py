@@ -215,24 +215,27 @@ class Runner(Protocol):
 # --- the subprocess runner ---
 
 
-def _python_in_usr() -> bool:
-    """Whether `/usr/bin/python3` is a real file under `/usr` (not a link to a toolcache outside it, which the sandbox cannot see)."""
+def _python_in_usr() -> str | None:
+    """`/usr/bin/python3` with its links followed, if that is a real file under `/usr` (a link out to /etc/alternatives or a
+    toolcache is not visible inside the sandbox, which sees only /usr), else None."""
     try:
-        return Path(_PYTHON).resolve(strict=True).is_relative_to("/usr")
+        real = Path(_PYTHON).resolve(strict=True)
     except OSError:
-        return False
+        return None
+    return str(real) if real.is_relative_to("/usr") else None
 
 
 def sandbox_command(scratch: Path) -> list[str] | None:
     """The argv that runs `runner.py` in `scratch` with no network and nothing of the host but a read-only /usr, or None."""
     bwrap = shutil.which("bwrap")
-    if bwrap and _python_in_usr():
+    python = _python_in_usr()
+    if bwrap and python:
         return [
             bwrap,
             *["--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib"],
             *["--symlink", "usr/lib", "/lib64", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"],  # noqa: S108
             *["--unshare-all", "--die-with-parent", "--new-session", "--ro-bind", str(scratch), "/work"],
-            *["--chdir", "/work", _PYTHON, "-I", "-S", "runner.py"],
+            *["--chdir", "/work", python, "-I", "-S", "runner.py"],
         ]
     prefix = review_tools.isolation_prefix()
     if prefix is not None:
