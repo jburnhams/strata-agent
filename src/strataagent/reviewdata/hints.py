@@ -116,22 +116,30 @@ def strata_embedder(model: str = EMBED_MODEL) -> Callable[[list[str]], np.ndarra
     return run
 
 
-def build_embeddings(
-    session: Session, targets: dict[tuple[str, int], dict[str, Any]], embedder: Callable[[list[str]], np.ndarray]
-) -> Embeddings:
-    """Vectors for the diffs of the pull requests in `targets` and for their high/medium gold findings."""
-    rows = {(r.repo, r.number): r for r in session.scalars(select(RdPr))}
+def load_inputs(
+    session: Session, targets: dict[tuple[str, int], dict[str, Any]]
+) -> dict[tuple[str, int], tuple[str, list[tuple[str, str]]]]:
+    """Title and (path, patch) of each target's files, read at once so the database is not held open while vectors are made."""
+    rows = {(r.repo, r.number): r for r in session.scalars(select(RdPr)) if (r.repo, r.number) in targets}
     by_id: dict[int, list[tuple[str, str]]] = {}
-    ids = {rows[k].id for k in targets if k in rows}
+    ids = {r.id for r in rows.values()}
     for pr_id, path, patch in session.execute(select(RdFile.pr_id, RdFile.path, RdFile.patch)):
         if pr_id in ids:
             by_id.setdefault(pr_id, []).append((path, patch))
+    return {k: (r.title, by_id.get(r.id, [])) for k, r in rows.items()}
+
+
+def build_embeddings(
+    inputs: dict[tuple[str, int], tuple[str, list[tuple[str, str]]]],
+    targets: dict[tuple[str, int], dict[str, Any]],
+    embedder: Callable[[list[str]], np.ndarray],
+) -> Embeddings:
+    """Vectors for the diffs of the pull requests in `targets` and for their high/medium gold findings."""
     texts: list[str] = []
     owner: list[tuple[str, int]] = []
     for k in sorted(targets):
-        r = rows.get(k)
-        chunks = diff_chunks(by_id.get(r.id, [])) if r else []
-        for c in chunks or [f"{r.title if r else ''}"]:
+        title, files = inputs.get(k, ("", []))
+        for c in diff_chunks(files) or [title]:
             texts.append(c)
             owner.append(k)
     vecs = embed(texts, embedder)

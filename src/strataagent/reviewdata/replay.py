@@ -525,7 +525,9 @@ def load_results(out_dir: Path, arm: str | None = None) -> list[dict[str, Any]]:
     for p in sorted(out_dir.glob(f"{arm or '*'}/*.json")):
         if p.name.endswith(".score.json"):
             continue
-        out.append(json.loads(p.read_text()))
+        row = json.loads(p.read_text())
+        if isinstance(row, dict) and "arm" in row and "repo" in row:  # a result file, not a cache kept beside them
+            out.append(row)
     return out
 
 
