@@ -149,14 +149,7 @@ _NO_PAINT = frozenset({"defs", "clipPath", "mask", "marker", "symbol", "pattern"
 
 def _default_black(el: ET.Element, parents: dict[ET.Element, ET.Element]) -> bool:
     """A drawn shape or text with no fill anywhere up its ancestry: the SVG default, black."""
-    if local(el.tag) not in _FILLED:
-        return False
-    cur: ET.Element | None = parents.get(el)
-    while cur is not None:
-        if local(cur.tag) in _NO_PAINT:
-            return False
-        cur = parents.get(cur)
-    return _effective(el, parents, "fill") is None
+    return _drawn(el, parents) and _effective(el, parents, "fill") is None
 
 
 def _effective(el: ET.Element, parents: dict[ET.Element, ET.Element], attr: str) -> str | None:
@@ -170,23 +163,10 @@ def _effective(el: ET.Element, parents: dict[ET.Element, ET.Element], attr: str)
     return None
 
 
-def _invisible(el: ET.Element, parents: dict[ET.Element, ET.Element], brief: DiagramBrief) -> bool:
-    """A drawn element painted only in the background colour (or not painted): it cannot be seen."""
-    if local(el.tag) not in _FILLED or el.attrib.get("data-bg") or not _default_black_free(el, parents):
+def _drawn(el: ET.Element, parents: dict[ET.Element, ET.Element]) -> bool:
+    """A shape or text that is painted on the picture (not a definition, clip, mask, marker, pattern or gradient)."""
+    if local(el.tag) not in _FILLED:
         return False
-    fill = _effective(el, parents, "fill")
-    stroke = _effective(el, parents, "stroke")
-    bg = norm_colour(brief.background)
-
-    def hidden(v: str | None) -> bool:
-        return v is None or v.lower() in _NAMED_OK or (HEX.match(v) is not None and norm_colour(v) == bg)
-
-    if fill is None:
-        return False  # default black: drawn
-    return hidden(fill) and hidden(stroke)
-
-
-def _default_black_free(el: ET.Element, parents: dict[ET.Element, ET.Element]) -> bool:
     cur: ET.Element | None = parents.get(el)
     while cur is not None:
         if local(cur.tag) in _NO_PAINT:
@@ -205,11 +185,6 @@ def _colour_problems(root: ET.Element, brief: DiagramBrief) -> list[str]:
             where = el.attrib.get("id") or f"<{local(el.tag)}>"
             out.append(
                 f"{where} has no fill, so it paints black (#000000), which is not in the palette ({names}): give it a fill."
-            )
-        if _invisible(el, parents, brief):
-            where = el.attrib.get("id") or f"<{local(el.tag)}>"
-            out.append(
-                f"{where} is painted only in the background colour (or not at all), so nothing of it can be seen: give it another colour."
             )
         for attr in _COLOUR_ATTRS:
             value = _prop(el, attr)

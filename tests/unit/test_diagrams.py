@@ -435,3 +435,92 @@ def test_diagrams_use_only_the_free_groups_unless_paid_is_asked_for(db_session: 
     )
     res = run(db_session, tmp_path, client, model="claude-haiku-5-5-api", allow_paid=True, retrospect=False)
     assert res.run.status == "done"
+
+
+def test_the_shapes_arm_edits_removes_lists_and_rolls_back_in_words(db_session: Session, tmp_path: Path):
+    client = AuthorAndJudge(
+        [],
+        [
+            [call(1, "add_shape", shapes=FIRST)],
+            [call(2, "edit_shape", id="barn", dx=5)],
+            [call(3, "edit_shape", id="cow", dx=5)],
+            [call(4, "list_shapes")],
+            [call(5, "remove_shape", id="hen")],
+            [call(6, "remove_shape", ids=["cow"])],
+            [call(7, "rollback", version="x")],
+            [call(8, "rollback", version=99)],
+            [call(9, "rollback", version=2)],
+            [call(10, "list_shapes")],
+        ],
+    )
+    res = run(db_session, tmp_path, client, max_turns=11)
+    t = [str(r["text"]) for r in results(db_session, res.run.id)]
+    assert "edited" in t[1]
+    assert "cow" in t[2]
+    assert json.loads(t[3])["shapes"]
+    assert json.loads(t[4])["removed"] == ["hen"]
+    assert "Nothing was removed" in t[5]
+    assert "must be an integer" in t[6]
+    assert "no version 99" in t[7]
+    assert json.loads(t[8])["restored_from"] == 2
+    assert any(s["id"] == "hen" for s in json.loads(t[9])["shapes"])
+
+
+def test_the_shapes_arm_refuses_malformed_calls_and_early_judgement_in_words(db_session: Session, tmp_path: Path):
+    client = AuthorAndJudge(
+        [],
+        [
+            [call(1, "judge")],
+            [call(2, "add_shape")],
+            [call(3, "add_shape", kind="bogus", params={})],
+            [call(4, "edit_shape")],
+            [call(5, "edit_shape", id="barn", fill="#ff00ff")],
+            [complete()],
+            [call(7, "add_shape", shapes=FIRST)],
+            [call(8, "edit_shape", id="barn", fill="#ff00ff")],
+            [call(9, "edit_shape", changes=[{"id": "barn", "dx": 1}, {"id": "cow", "dx": 1}])],
+            [call(10, "render", region={"x": 0, "y": 0, "width": 50, "height": 50})],
+            [call(11, "render", region=[0, 0, -1, 5])],
+        ],
+    )
+    res = run(db_session, tmp_path, client, max_turns=12)
+    t = [str(r["text"]) for r in results(db_session, res.run.id)]
+    assert "no shapes yet" in t[0]
+    assert "pass a shape" in t[1]
+    assert t[2].startswith("Error")
+    assert "pass 'id' with changes" in t[3]
+    assert t[4].startswith("Error")
+    assert t[5].lower().startswith("error") or "approved" in t[5]
+    assert t[7].startswith("Error")
+    assert t[8].startswith("Error")
+    assert not t[9].startswith("Error")
+    assert t[10].startswith("Error")
+
+
+def test_shapes_tools_report_a_render_that_fails_and_regions_that_cannot_be_read(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from strataagent.tools import ToolContext
+
+    for bad in ("x", ["a"], {"x": 1}):
+        with pytest.raises(ValueError, match="region must be"):
+            harness.parse_region(bad)
+    vs = harness.new_session(make_brief(), font_files=[FONT], judge_model="judge", client=AuthorAndJudge([], []))
+    group = harness.build_tool_group(vs)
+    ctx = ToolContext(session=db_session, run_id=1, artifact_root=tmp_path)
+    added = group.execute(ctx, "add_shape", {"shapes": FIRST, "show": False})
+    assert not added.is_error, added.text
+
+    def broken(*_a: Any, **_k: Any) -> bytes:
+        raise ValueError("no render today")
+
+    monkeypatch.setattr(harness, "_render", broken)
+    assert "no render today" in group.execute(ctx, "render", {}).text
+    assert "no render today" in group.execute(ctx, "judge", {}).text
+    shown = group.execute(ctx, "add_shape", {"shapes": [shape("moo", 5, 5, 5, 5, "#202020")]})
+    assert "not_shown" in shown.text
+    vs.judgements = harness.MAX_JUDGEMENTS
+    assert "most judgements" in group.execute(ctx, "judge", {}).text
+    vs.client = None
+    vs.judgements = 0
+    assert "no model client" in group.execute(ctx, "judge", {}).text

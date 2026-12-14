@@ -255,3 +255,77 @@ def test_parallel_runs_each_get_their_own_session_on_one_shared_engine(
     assert [r.arm for r in rows] == ["svg:direct_xml", "svg:monty_xml", "svg:monty_strings", "svg:monty_domain"]
     assert all(r.met for r in rows)
     assert len(set(seen)) == 4
+
+
+def test_rows_are_rebuilt_from_the_runs_in_the_database(db_session: Session, tmp_path: Path):
+    from diagram_support import run
+
+    client = AuthorAndJudge([("B", "yes")], [[call(1, "add_shape", shapes=FIRST)], [call(2, "judge")], [complete()]])
+    res = run(db_session, tmp_path, client)
+    rows = arms.rows_from_db(db_session, root=tmp_path)
+    assert [(r.brief, r.arm, r.run_id) for r in rows] == [("A hen beside a barn", "shapes", res.run.id)]
+    assert rows[0].steps >= 3
+    assert rows[0].tool_calls >= 2
+
+
+def test_the_arms_and_report_commands_run_resume_and_print_tables(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    from strataagent import llm
+
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    brief = make_brief()
+    (corpus / "t2-hen.json").write_text(brief.model_dump_json())
+    (corpus / "index.json").write_text("[]")
+    steps = [[call(1, "write_svg", svg=GOOD_SVG)], [call(2, "judge")], [complete()]]
+    monkeypatch.setattr(llm, "StrataModelsClient", lambda **_: AuthorAndJudge([("B", "yes")], steps))
+    out, rep = tmp_path / "out.json", tmp_path / "rep.json"
+    args = ["diagram-arms", str(corpus), "--arms", "svg:monty_xml", "--tier", "2", "--font", FONT, "--out", str(out)]
+    assert cli.main(args) == 0
+    assert "Tier 2" in capsys.readouterr().out
+    assert json.loads(out.read_text())["rows"][0]["tier"] == 2
+    # Resuming finds the finished run and runs nothing new.
+    monkeypatch.setattr(llm, "StrataModelsClient", lambda **_: AuthorAndJudge([], []))
+    assert cli.main([*args, "--resume"]) == 0
+    assert len(json.loads(out.read_text())["rows"]) == 1
+    assert cli.main(["diagram-report", "--corpus", str(corpus), "--out", str(rep)]) == 0
+    assert "svg:monty_xml" in capsys.readouterr().out
+    assert json.loads(rep.read_text())["summary"][0]["arm"] == "svg:monty_xml"
+    with pytest.raises(SystemExit, match="No such brief"):
+        cli.main(["diagram-arms", str(tmp_path / "missing.json")])
+    with pytest.raises(SystemExit):
+        cli.main(["diagram-arms", str(corpus), "--arms", "nonsense"])
+    bad = tmp_path / "bad.json"
+    bad.write_text("{}")
+    with pytest.raises(SystemExit, match="not a valid brief"):
+        cli.main(["diagram-arms", str(bad)])
+
+
+def test_rebuilt_rows_mark_infrastructure_failures_and_runs_that_cannot_be_finalised(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from diagram_support import run
+
+    from strataagent.diagrams import harness
+    from strataagent.models import AgentRun
+
+    client = AuthorAndJudge([("B", "yes")], [[call(1, "add_shape", shapes=FIRST)], [call(2, "judge")], [complete()]])
+    res = run(db_session, tmp_path, client)
+    row = db_session.get_one(AgentRun, res.run.id)
+    row.status = "failed"
+    row.outcome_json = json.dumps({"failure_kind": "infra_failure", "error": "strata-models down"})
+    db_session.commit()
+    rows = arms.rows_from_db(db_session, root=tmp_path)
+    assert rows[0].infra
+    assert "strata-models down" in rows[0].error
+    row.outcome_json = None
+    db_session.commit()
+
+    def broken(*_a: object, **_k: object) -> None:
+        raise ValueError("cannot finalise")
+
+    monkeypatch.setattr(harness, "finalize", broken)
+    rows = arms.rows_from_db(db_session, root=tmp_path)
+    assert rows[0].error == "cannot finalise"
+    assert not rows[0].met

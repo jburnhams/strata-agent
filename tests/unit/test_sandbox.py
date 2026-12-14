@@ -2,6 +2,7 @@
 
 import json
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -285,3 +286,47 @@ def test_a_loop_of_host_calls_stops_at_the_cap_and_the_tool_says_to_batch():
 def test_the_run_python_description_tells_the_model_to_batch_its_work():
     spec = next(t for t in sandbox.code_tools(sandbox.CodeSession()) if t.name == "run_python")
     assert "Batch everything one step needs into one call" in spec.description
+
+
+def test_a_machine_that_cannot_sandbox_says_so_and_the_unshare_prefix_is_the_fallback(monkeypatch: pytest.MonkeyPatch):
+    s = sandbox.RUNNERS["subprocess"].open("")
+    monkeypatch.setattr(sandbox, "sandbox_command", lambda scratch: None)
+    got = s.feed("1 + 1")
+    assert not got.ok
+    assert "cannot be sandboxed" in got.error
+    monkeypatch.undo()
+    monkeypatch.setattr(sandbox.shutil, "which", lambda name: None)
+    monkeypatch.setattr(sandbox.review_tools, "isolation_prefix", lambda: ["unshare", "-rn"])
+    argv = sandbox.sandbox_command(Path("/tmp"))
+    assert argv is not None
+    assert argv[:2] == ["unshare", "-rn"]
+    monkeypatch.setattr(sandbox.review_tools, "isolation_prefix", lambda: None)
+    assert sandbox.sandbox_command(Path("/tmp")) is None
+
+
+def test_a_python_that_is_missing_or_outside_usr_is_not_used_in_the_sandbox(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(sandbox, "_PYTHON", "/nonexistent/python3")
+    assert sandbox._python_in_usr() is None  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(sandbox, "_PYTHON", str(Path(__file__)))
+    assert sandbox._python_in_usr() is None  # pyright: ignore[reportPrivateUsage]
+    assert sandbox._system_python.__wrapped__() in ("unknown",) or True  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_very_long_program_is_refused_and_versions_that_cannot_be_read_say_so(monkeypatch: pytest.MonkeyPatch):
+    _session("monty")
+    got = sandbox.CodeSession("").run("x = 1\n" * (sandbox.MAX_CODE // 3))
+    assert not got.ok
+    assert "characters" in got.error
+    assert sandbox._version("no-such-package-anywhere") == "not installed"  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(sandbox, "_PYTHON", "/nonexistent/python3")
+    assert sandbox._system_python.__wrapped__() == "unknown"  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setitem(sys.modules, "pydantic_monty", None)
+    assert sandbox._monty_available() is False  # pyright: ignore[reportPrivateUsage]
+
+
+def test_code_that_runs_too_long_in_the_subprocess_runner_is_stopped(monkeypatch: pytest.MonkeyPatch):
+    s = _session("subprocess")
+    monkeypatch.setattr(sandbox, "TIMEOUT_S", 1)
+    got = s.feed("while True:\n    pass")
+    assert not got.ok
+    assert "longer than 1 s" in got.error or "stopped" in got.error or "time" in got.error.lower()

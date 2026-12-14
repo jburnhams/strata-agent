@@ -1,7 +1,5 @@
 """Unit tests for linting and auto-fixing the SVG an author writes."""
 
-from xml.etree import ElementTree as ET
-
 import pytest
 from diagram_support import FONT, make_brief
 
@@ -19,7 +17,7 @@ def test_autofix_strips_the_fence_text_declaration_and_adds_xmlns():
     assert out.endswith("</svg>")
     assert any("code fence" in f for f in fixes)
     assert len(fixes) == 2
-    ET.fromstring(out)  # noqa: S314
+    svgsource.parse(out)
 
 
 def test_autofix_escapes_a_bare_ampersand_but_not_an_entity():
@@ -58,7 +56,7 @@ def test_path_problem(d: str, expect: str | None):
 
 
 def _lint(body: str) -> list[str]:
-    root = ET.fromstring(f"<svg {NS}>{body}</svg>")  # noqa: S314
+    root = svgsource.parse(f"<svg {NS}>{body}</svg>")
     return lint.lint(root, BRIEF)
 
 
@@ -159,3 +157,37 @@ def test_both_runners_emit_the_same_text_for_the_kit():
         s.close()
     assert outs[0] == outs[1]
     assert outs[0].startswith(script.MARK)
+
+
+def test_lint_reads_odd_numbers_shapes_and_short_colours():
+    brief = make_brief()
+    root = svgsource.parse(
+        '<svg xmlns="http://www.w3.org/2000/svg"><rect id="a" width="nan" height="3"/><ellipse id="e" rx="0" ry="2"/>'
+        '<circle id="c" r="0"/><line id="ln" x1="0" y1="0" x2="inf" y2="1"/></svg>'
+    )
+    out = "\n".join(lint.lint(root, brief))
+    assert "holds a non-number" in out
+    assert "an ellipse needs rx and ry" in out
+    assert "a circle needs r above 0" in out
+    assert lint.path_problem("M 1 2 #") is not None
+    assert lint.contrast("#fff", "#000") > 20
+    fixed, notes = lint.autofix('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>')
+    assert "removed the XML declaration" in notes
+    assert not fixed.startswith("<?xml")
+
+
+def test_universal_checks_cover_lines_hidden_text_sizes_and_failed_renders():
+    from strataagent.diagrams import universal
+
+    brief = make_brief(width=300, height=160)
+    crossing = svgsource.parse(
+        '<svg xmlns="http://www.w3.org/2000/svg"><line id="l1" x1="0" y1="0" x2="100" y2="100"/>'
+        '<line id="l2" x1="0" y1="100" x2="100" y2="0"/><line id="bad" x1="a" y1="0" x2="1" y2="1"/></svg>'
+    )
+    assert [f.id for f in universal._line_crossings(crossing)] == ["lines-cross"]  # pyright: ignore[reportPrivateUsage]
+    many = svgsource.parse(
+        '<svg xmlns="http://www.w3.org/2000/svg">' + '<line x1="0" y1="0" x2="1" y2="1"/>' * 81 + "</svg>"
+    )
+    assert universal._line_crossings(many) == []  # pyright: ignore[reportPrivateUsage]
+    assert universal._backdrop_contrast("red", [0, 0, 0]) is None  # pyright: ignore[reportPrivateUsage]
+    assert universal._frame_findings("not svg", brief, [FONT]) == []  # pyright: ignore[reportPrivateUsage]

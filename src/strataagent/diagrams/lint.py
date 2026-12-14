@@ -19,7 +19,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 
 from strataagent.diagrams import checks
-from strataagent.diagrams.brief import DiagramBrief
+from strataagent.diagrams.brief import HEX, DiagramBrief, norm_colour
 
 SVG_NS = "http://www.w3.org/2000/svg"
 _BARE_AMP = re.compile(r"&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9A-Fa-f]+);)")
@@ -118,6 +118,21 @@ def _inherited(root: ET.Element, el: ET.Element, attr: str, parents: dict[ET.Ele
     return False
 
 
+_SHAPES = frozenset({"rect", "circle", "ellipse", "path", "polygon", "polyline", "text"})
+_DEFINITIONS = frozenset(
+    {"defs", "clipPath", "mask", "marker", "symbol", "pattern", "linearGradient", "radialGradient"}
+)
+
+
+def _inside_definition(el: ET.Element, parents: dict[ET.Element, ET.Element]) -> bool:
+    cur = parents.get(el)
+    while cur is not None:
+        if _local(cur.tag) in _DEFINITIONS:
+            return True
+        cur = parents.get(cur)
+    return False
+
+
 def lint(root: ET.Element, brief: DiagramBrief) -> list[str]:
     """Warnings on a document that parses and is allowed. Each names the element and says what to change."""
     out: list[str] = []
@@ -127,8 +142,37 @@ def lint(root: ET.Element, brief: DiagramBrief) -> list[str]:
     def where(el: ET.Element) -> str:
         return el.attrib.get("id") or f"<{_local(el.tag)}>"
 
+    background = norm_colour(brief.background)
+
+    def paint(el: ET.Element, attr: str) -> str | None:
+        cur: ET.Element | None = el
+        while cur is not None:
+            if attr in cur.attrib:
+                return cur.attrib[attr].strip()
+            cur = parents.get(cur)
+        return None
+
+    def unseen(value: str | None) -> bool:
+        return (
+            value is None
+            or value.lower() in ("none", "transparent")
+            or (HEX.match(value) is not None and norm_colour(value) == background)
+        )
+
     for el in root.iter():
         name = _local(el.tag)
+        if (
+            name in _SHAPES
+            and not el.attrib.get("data-bg")
+            and paint(el, "fill") is not None
+            and unseen(paint(el, "fill"))
+            and unseen(paint(el, "stroke"))
+            and not _inside_definition(el, parents)
+        ):
+            out.append(
+                f"{where(el)}: painted only in the background colour (or not at all), so it shows nothing unless it "
+                "is meant to hide what is under it."
+            )
         for attr, value in el.attrib.items():
             if re.search(r"\b(nan|inf|infinity)\b", value, re.IGNORECASE) and attr != "id":
                 out.append(f"{where(el)}: {attr}={value!r} holds a non-number.")

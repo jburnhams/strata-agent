@@ -77,10 +77,6 @@ def test_a_good_document_passes_every_check_on_the_render():
         (f'<svg {NS}><rect width="1" height="1" fill="#b04030" stroke="#ff00ff"/></svg>', "not in the palette"),
         (f'<svg {NS}><rect id="plain" width="1" height="1"/></svg>', "plain has no fill, so it paints black"),
         (f'<svg {NS}><g fill="#b04030"><rect width="1" height="1"/></g></svg>', None),
-        (
-            f'<svg {NS}><rect id="ghost" width="1" height="1" fill="#ffffff"/></svg>',
-            "ghost is painted only in the background",
-        ),
         (f'<svg {NS}><text x="1" y="9">moo</text></svg>', "'moo'"),
         (f'<svg {NS}><text x="1" y="9" font-family="Arial">hen</text></svg>', "labels are set in 'Silkscreen'"),
     ],
@@ -513,6 +509,10 @@ def test_a_section_that_draws_outside_its_region_cannot_complete_and_none_of_it_
         ([{"ids": ["hen"]}, {"ids": ["hen"]}], "repeats"),
         ([{"ids": ["hen"], "labels": ["moo"]}], "not in it"),
         ([{"ids": ["hen"], "region": {"x": 0, "y": 0, "width": 999, "height": 10}}], "inside the 300x160"),
+        ([{"ids": ["hen"]}] * 9, "At most"),
+        (["hen"], "must be an object"),
+        ([{"ids": ["hen"], "region": [1, 2, 3, 4]}], "region is"),
+        ([{"ids": ["hen"], "region": {"x": "a", "y": 0, "width": 5, "height": 5}}], "whole numbers"),
     ],
 )
 def test_a_bad_section_is_refused_before_anything_starts(sections: list[Any], match: str):
@@ -659,3 +659,203 @@ def test_code_works_on_the_tree_with_find_translate_recolour_and_set_attrs(db_se
     doc = json.loads(texts[3])["svg"]
     assert 'transform="translate(10 0)"' in doc
     assert 'opacity="0.9"' in doc
+
+
+def test_the_inspection_tools_answer_and_refuse_bad_input_in_words(db_session: Session, tmp_path: Path):
+    bad = f"<svg {NS}><rect id='barn' width='1' height='1' fill='#ff00ff'/></svg>"
+    client = AuthorAndJudge(
+        [],
+        [
+            [_write(1)],
+            [call(2, "rollback", version="x")],
+            [call(3, "rollback", version=99)],
+            [call(4, "rollback", version=2)],
+            [call(5, "render", version="nope")],
+            [call(6, "render", region={"x": 0, "y": 0, "width": 0, "height": 5})],
+            [call(7, "render", region=[10, 10, 80, 60], version="current")],
+            [call(8, "compare", a="approved", b="current")],
+            [call(9, "lint")],
+            [call(10, "measure", ids=["barn", "cow"], texts=[{"text": "hen", "size": 14}, "barn"])],
+            [call(11, "list_parts")],
+            [call(12, "remove_part", id="")],
+            [call(13, "remove_part", ids=["barn"])],
+            [call(14, "write_svg", svg=bad)],
+        ],
+    )
+    res = _run(db_session, tmp_path, client, max_turns=16)
+    t = [str(r["text"]) for r in results(db_session, res.run.id)]
+    assert "version must be an integer" in t[1]
+    assert "no version 99" in t[2].lower()
+    assert json.loads(t[3])["restored_from"] == 2
+    assert "A version is a number" in t[4]
+    assert "width > 0" in t[5]
+    assert json.loads(t[6])["rendered"].startswith("version")
+    assert json.loads(t[7])["changed_share"] > 0
+    assert "warnings" in json.loads(t[8])
+    measured = json.loads(t[9])
+    assert measured["boxes"]["cow"] is None
+    assert "barn" in measured["boxes"]
+    assert [s["text"] for s in measured["texts"]] == ["hen", "barn"]
+    assert {p["id"] for p in json.loads(t[10])["parts"]} >= {"barn", "hen"}
+    assert "empty" in t[11]
+    assert json.loads(t[12])["removed"] == ["barn"] or "Error" in t[12]
+    assert "not in the palette" in t[13]
+
+
+def test_malformed_tool_calls_are_refused_in_words_and_change_nothing(db_session: Session, tmp_path: Path):
+    fenced = "```svg\n" + GOOD + "\n```"
+    client = AuthorAndJudge(
+        [],
+        [
+            [call(1, "write_svg")],
+            [call(2, "write_svg", svg="not xml at all <")],
+            [call(3, "write_svg", svg=fenced, show=False)],
+            [call(4, "set_part")],
+            [call(5, "set_part", id="cow", xml="<rect/>")],
+            [call(6, "patch_svg")],
+            [call(7, "patch_svg", edits=[{"old": "", "new": "x"}])],
+            [call(8, "remove_part", id="cow")],
+            [call(9, "remove_part", ids=["hen_label"])],
+            [call(10, "judge")],
+            [complete()],
+        ],
+    )
+    res = _run(db_session, tmp_path, client, max_turns=12)
+    t = [str(r["text"]) for r in results(db_session, res.run.id)]
+    assert "pass 'svg'" in t[0]
+    assert t[1].startswith("Error")
+    assert "auto_fixed" in t[2]
+    assert "Pass 'id' and 'xml'" in t[3]
+    assert t[4].startswith("Error")
+    assert "pass 'edits'" in t[5]
+    assert t[6].startswith("Error")
+    assert "no part 'cow'" in t[7]
+    assert t[8]
+    assert t[9].startswith("Error") or "verdict" in t[9]
+
+
+def test_code_reaches_every_host_function_and_its_errors_come_back_as_exceptions(db_session: Session, tmp_path: Path):
+    from strataagent import sandbox
+
+    if not sandbox.RUNNERS["monty"].available():
+        pytest.skip("host functions need the Monty sandbox")
+    code = (
+        "out = {}\n"
+        "out['parts'] = [p['id'] for p in list_parts()]\n"
+        "out['lint'] = type(lint()).__name__\n"
+        "out['measure'] = sorted(measure(['barn'], ['hen'])['boxes'])\n"
+        "out['svg'] = len(get_svg('barn'))\n"
+        "out['check'] = 'ok' in check()\n"
+        'set_part(\'moo\', \'<circle id="moo" cx="5" cy="5" r="3" fill="#202020"/>\')\n'
+        "remove_part('moo')\n"
+        "errs = []\n"
+        "for fn in (lambda: remove_part('cow'), lambda: set_part('barn', '<rect id=\"barn\" fill=\"#ff00ff\"/>'),\n"
+        "           lambda: get_svg('cow'), lambda: patch([['zzz', 'y']]), lambda: set_attrs('cow', fill='#202020')):\n"
+        "    try:\n"
+        "        fn()\n"
+        "    except Exception as e:\n"
+        "        errs.append(type(e).__name__)\n"
+        "out['errors'] = len(errs)\n"
+        "out"
+    )
+    client = AuthorAndJudge([], [[_write(1)], [call(2, "run_python", code=code)]])
+    res = _run(db_session, tmp_path, client, max_turns=3)
+    done = json.loads(str(results(db_session, res.run.id)[1]["text"]))
+    assert "barn" in done["value"]
+    assert "'errors': 5" in done["value"], done
+
+
+def test_tree_helpers_refuse_and_report_in_words():
+    doc = (
+        f'<svg {NS}><g id="grp" style="fill:#B04030;stroke:#202020"><rect id="a" width="2" height="2" style="fill:#B04030"/>'
+        '<text id="t" x="1" y="9">hen<tspan>x</tspan></text></g></svg>'
+    )
+    with pytest.raises(ValueError, match="characters; the most is"):
+        svgsource.parse("<svg>" + "x" * (svgsource.MAX_SOURCE + 1) + "</svg>")
+    with pytest.raises(ValueError, match="no element with id 'nope'"):
+        svgsource.find(doc, under="nope")
+    assert [h["id"] for h in svgsource.find(doc, under="grp", tag="rect")] == ["a"]
+    with pytest.raises(ValueError, match="id is not changed"):
+        svgsource.set_attrs(doc, "a", {"id": "b"})
+    assert "width" not in svgsource.set_attrs(doc, "a", {"width": None}).split('id="a"')[1].split(">")[0]
+    assert "<tspan" not in svgsource.set_text(doc, "t", "cow")
+    out = svgsource.recolour(doc, {"#b04030": "#202020"})
+    assert "B04030" not in out
+    assert svgsource.recolour(doc, {"#111111": "#222222"}, ids=["a"]).count("#222222") == 0
+
+
+def test_paint_in_the_background_colour_is_a_lint_warning_not_a_refusal():
+    from strataagent.diagrams import lint
+
+    doc = f'<svg {NS}><rect id="ghost" width="1" height="1" fill="#ffffff"/><rect id="seen" width="1" height="1" fill="#b04030"/></svg>'
+    assert not [p for p in _change(doc) if "background colour" in p]
+    warnings = lint.lint(svgsource.parse(doc), BRIEF)
+    assert any("ghost: painted only in the background colour" in w for w in warnings)
+    assert not any("seen" in w for w in warnings)
+
+
+def test_the_judge_and_complete_refuse_an_empty_drawing_and_emitted_parts_are_checked(
+    db_session: Session, tmp_path: Path
+):
+    from strataagent import sandbox
+
+    if not sandbox.RUNNERS["monty"].available():
+        pytest.skip("emit needs the Monty sandbox")
+    client = AuthorAndJudge(
+        [],
+        [
+            [call(1, "judge")],
+            [complete()],
+            [call(3, "run_python", code="emit('<rect width=3')")],
+            [call(4, "run_python", code='emit(\'<rect width="3" height="3" fill="#b04030"/>\')')],
+            [call(5, "run_python", code='emit(\'<rect id="barn" width="3" height="3" fill="#ff00ff"/>\')')],
+            [call(6, "run_python", code="print('nothing emitted')")],
+        ],
+    )
+    res = _run(db_session, tmp_path, client, max_turns=8)
+    t = [str(r["text"]) for r in results(db_session, res.run.id)]
+    assert "drawing is empty" in t[0]
+    assert t[1].lower().startswith("error") or "approved" in t[1]
+    assert "not valid SVG" in t[2]
+    assert "needs an id" in t[3]
+    assert "not in the palette" in t[4]
+    assert json.loads(t[5])["drawing_changed"] is False
+
+
+def test_a_childs_parts_skip_its_background_and_refuse_ids_it_does_not_own():
+    from strataagent.diagrams import sections as sec
+
+    spec = sec.SectionSpec(name="s", ids=["hen"])
+    child = (
+        f'<svg {NS}><rect data-bg="1" width="5" height="5"/><defs/><rect width="2" height="2"/>'
+        '<g id="hen"/><g id="hen__wing"/><g id="barn"/></svg>'
+    )
+    parent = svgsource.empty_source(BRIEF)
+    parent = svgsource.set_parts(parent, [("barn", '<g id="barn"/>')])
+    parts, problems = sec._parts_from(child, spec, parent)  # pyright: ignore[reportPrivateUsage]
+    assert [i for i, _ in parts] == ["hen", "hen__wing"]
+    assert any("has no id" in p for p in problems)
+    assert any("'barn' is already in the drawing" in p for p in problems)
+
+
+def test_tools_say_so_when_the_source_cannot_be_read_or_there_is_no_model(db_session: Session, tmp_path: Path):
+    from strataagent.tools import ToolContext
+
+    vs = svg_harness.new_session(BRIEF, font_files=[FONT], judge_model="judge", client=None)
+    group = svg_harness.build_tool_group(vs)
+    ctx = ToolContext(session=db_session, run_id=1, artifact_root=tmp_path)
+    vs.source = "this is not xml <"
+    for name, args in [
+        ("check", {}),
+        ("lint", {}),
+        ("measure", {}),
+        ("render", {}),
+        ("compare", {}),
+        ("list_parts", {}),
+    ]:
+        out = group.execute(ctx, name, args)
+        assert out.is_error, name
+    for name, args in [("judge", {}), ("draw_section", {"sections": [{"ids": ["hen"]}]})]:
+        out = group.execute(ctx, name, args)
+        assert out.is_error
+        assert "no model client" in out.text

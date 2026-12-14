@@ -111,3 +111,12 @@ def test_feedback_lists_hard_first_and_the_biggest_soft_penalties_first():
     assert out["fix_first"] == ["broken"]
     assert out["improve"] == ["[0.8] big thing"]
     assert out["improve_more"] == 1
+
+
+def test_five_text_sizes_are_a_soft_finding_and_a_picture_that_cannot_render_has_none():
+    sizes = "".join(
+        f'<text id="t{i}" x="{15 + 55 * i}" y="120" font-size="{12 + 5 * i}" font-family="Silkscreen" fill="#202020">hen</text>'
+        for i in range(5)
+    )
+    assert "text-sizes" in _ids(_report(sizes), "soft")
+    assert universal._frame_findings("not svg", BRIEF, [FONT]) == []  # pyright: ignore[reportPrivateUsage]
