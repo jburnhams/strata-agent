@@ -1,0 +1,488 @@
+"""The second way to draw a diagram: the author writes the SVG itself, whole or a part at a time, and iterates on it.
+
+Same task, same brief, same code checks and the same blind pairwise judge as the shape arm (`harness.py`); only what
+the author holds differs. Here it is given the SVG text and returns **the whole document** (`write_svg`), **one part**
+by id (`set_part`, so a diagram can be built in several calls and one piece redrawn without touching the rest), or **an
+exact patch** (`patch_svg`, each `old` occurring once). Nothing is trusted (`svgsource.py`): a change that is not
+well-formed, paints outside the palette, prints an unlisted word or **drops a brief element id** is refused before it
+exists, so every step is still a stored, replayable, revertible state and the judge only ever sees valid pictures.
+
+Which arm draws better is not decided by argument: `scripts/diagram_arms.py` runs both on the same briefs."""
+
+import json
+from dataclasses import dataclass, field
+from typing import Any, cast
+
+from strata_python.svg import SvgValidationError, render
+
+from strataagent import llm
+from strataagent.builtins import keel_builtin_tools
+from strataagent.diagrams import checks, harness, judge, svgsource
+from strataagent.diagrams.brief import DiagramBrief
+from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
+
+ARM = "svg"
+TEMPLATE = "diagram.draw-svg"
+REPLAYED_TOOLS: frozenset[str] = frozenset({"write_svg", "set_part", "patch_svg", "remove_part", "rollback", "judge"})
+
+SYSTEM_PROMPT = """You draw a diagram from a written brief by writing SVG, so it is clean and exact: flat colours, clear shapes,
+readable labels. The brief says what is in it (each element has an id), where things sit, which colours and which words you
+may use, and the requirements you will be accounted for.
+
+How to work. Turns are limited, so write early and do several things in one turn.
+1. First turn: write the diagram. Either `write_svg` with the whole document, or one `set_part` call per element (`parts` takes
+   several at once), each an element whose `id` is exactly the brief's element id. An element made of several shapes is a
+   `<g id="hen">` holding them (or extra shapes with ids `hen__wing`); the box of all of them is what the position checks measure.
+   Use only these tags: rect circle ellipse line polyline polygon path text tspan g defs use clipPath and gradients. No style
+   element, no images, no scripts. Coordinates are pixels, origin top-left; the picture's size, background and font are
+   already set. Draw the sizes and places the brief asks for, with clear space between things. Labels are `<text>` with
+   `x`, `y` (the baseline), `font-size` and `text-anchor` and only the listed words. Colours are hex, from the palette if it has one.
+2. Look at the picture each change returns. Then call `check`: code measures the drawing against the brief (every element and
+   label present, positions, palette) and says exactly what is wrong. Fix those before you ask for a judgement.
+3. Change what is wrong with `set_part` (redraw one element) or `patch_svg` (exact replacements; `get_svg` shows the current
+   text, one part with `id`). A change that drops a brief element, or breaks the rules above, is refused.
+4. Call `judge`: a second model decides whether the drawing is now closer to meeting the requirements than the last approved
+   one. If not, the harness puts the approved drawing back, so try something different. It says which requirement and which
+   shape need work most, and whether the approved drawing is good enough to stop.
+5. As soon as `judge` says good enough to stop and `check` finds nothing, call `Complete`; do not polish further. Account for
+   every requirement with the evidence you saw, using its text exactly as given.
+6. Whenever a tool made you repeat yourself, guess, or settle for less, call `ReportProblem` and say what tool would have done it."""
+
+
+@dataclass
+class SvgSession:
+    """Working state of one svg-arm run: the source, its snapshots, and the last approved source."""
+
+    brief: DiagramBrief
+    font_files: list[str]
+    judge_model: str
+    client: llm.LlmClient | None
+    source: str
+    approved: str
+    version: int = 1
+    approved_version: int = 0
+    snapshots: dict[int, str] = field(default_factory=lambda: {})
+    judgements: int = 0
+    approved_done: bool = False
+    last: judge.Judgement | None = None
+
+    def snapshot(self) -> None:
+        self.version += 1
+        self.snapshots[self.version] = self.source
+
+    def apply_judgement(self, *, kept: bool, done: bool) -> None:
+        """Keep the source as the approved one, or put the approved one back (the same call a replay makes)."""
+        if kept:
+            self.approved = self.source
+            self.approved_version = self.version
+            self.approved_done = done
+        else:
+            self.source = self.approved
+            self.snapshot()
+
+    def report(self, source: str | None = None) -> checks.CheckReport:
+        return svgsource.check_source(source or self.source, self.brief, self.font_files)
+
+    def approved_report(self) -> checks.CheckReport:
+        """The code checks of the approved drawing."""
+        return self.report(self.approved)
+
+    def png(self, source: str | None = None) -> bytes:
+        return render.render_svg_to_png(
+            source or self.source, width=self.brief.width, height=self.brief.height, font_files=self.font_files
+        )
+
+
+def new_session(
+    brief: DiagramBrief, *, font_files: list[str], judge_model: str, client: llm.LlmClient | None
+) -> SvgSession:
+    blank = svgsource.empty_source(brief)
+    s = SvgSession(
+        brief=brief, font_files=font_files, judge_model=judge_model, client=client, source=blank, approved=blank
+    )
+    s.snapshots[1] = blank
+    return s
+
+
+def _pairs(args: dict[str, Any], key: str) -> list[tuple[str, str]]:
+    """`parts: [{id, xml}]`, or one `id` and `xml`."""
+    raw = args.get("parts")
+    items = (
+        [cast(dict[str, Any], i) for i in cast(list[Any], raw) if isinstance(i, dict)]
+        if isinstance(raw, list)
+        else [args]
+    )
+    out = [(str(i.get("id") or ""), str(i.get("xml") or "")) for i in items if i.get("id") and i.get("xml")]
+    if not out:
+        raise ValueError(f"Pass 'id' and 'xml' (one element), or 'parts': a list of {{id, xml}}. ({key})")
+    return out
+
+
+def build_tool_group(vs: SvgSession) -> ToolGroup:
+    """The SVG tools, the code check, the judge, and `Complete` with the frozen requirements and the judge's word."""
+
+    def _changed(ctx: ToolContext, args: dict[str, Any], answer: dict[str, Any]) -> ToolResult:
+        """The answer to a change, with the result shown unless `show` is false."""
+        if args.get("show") is False:
+            return ToolResult(text=json.dumps({**answer, "version": vs.version}))
+        try:
+            ref = harness.store_artifact(ctx, vs.png(), kind="diagram_render", media_type="image/png")
+        except Exception as e:  # whatever it was, the change stands
+            return ToolResult(text=json.dumps({**answer, "version": vs.version, "not_shown": str(e)}))
+        return ToolResult(text=json.dumps({**answer, "version": vs.version}), artifacts=[ref], image_refs=[ref.sha256])
+
+    def _commit(after: str, *, removing: list[str] | None = None) -> list[str]:
+        """Make `after` the source unless the brief forbids it; the reasons if so."""
+        text, problems = svgsource.change(vs.source, after, vs.brief, removing=removing or [])
+        if problems:
+            return problems
+        vs.source = text
+        vs.snapshot()
+        return []
+
+    def _refuse(problems: list[str], nothing: str) -> ToolResult:
+        return ToolResult(text="Error: " + " ".join(problems) + f" {nothing}", is_error=True)
+
+    def handle_write(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        svg = args.get("svg")
+        if not isinstance(svg, str) or not svg.strip():
+            return ToolResult(text="Error: pass 'svg': the whole document, <svg ...>...</svg>.", is_error=True)
+        problems = _commit(svg)
+        if problems:
+            return _refuse(problems, "Nothing was changed.")
+        return _changed(ctx, args, {"written": True, "parts": len(svgsource.element_ids(svgsource.parse(vs.source)))})
+
+    def handle_set_part(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        try:
+            pairs = _pairs(args, "set_part")
+            after = svgsource.set_parts(vs.source, pairs)
+        except ValueError as e:
+            return ToolResult(text=f"Error: {e} Nothing was changed.", is_error=True)
+        problems = _commit(after)
+        if problems:
+            return _refuse(problems, "Nothing was changed.")
+        return _changed(ctx, args, {"set": [p for p, _ in pairs]})
+
+    def handle_patch(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        raw = args.get("edits")
+        if not isinstance(raw, list) or not raw:
+            return ToolResult(text="Error: pass 'edits': a list of {old, new}.", is_error=True)
+        try:
+            edits = [
+                (str(cast(dict[str, Any], e).get("old", "")), str(cast(dict[str, Any], e).get("new", "")))
+                for e in cast(list[Any], raw)
+            ]
+            after = svgsource.patch(vs.source, edits)
+        except ValueError as e:
+            return ToolResult(text=f"Error: {e} Nothing was changed.", is_error=True)
+        problems = _commit(after)
+        if problems:
+            return _refuse(problems, "Nothing was changed.")
+        return _changed(ctx, args, {"patched": len(edits)})
+
+    def handle_remove(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        ids = (
+            [str(i) for i in cast(list[Any], args["ids"])]
+            if isinstance(args.get("ids"), list)
+            else [str(args.get("id") or "")]
+        )
+        try:
+            after = svgsource.remove_parts(vs.source, ids)
+        except ValueError as e:
+            return ToolResult(text=f"Error: {e} Nothing was removed.", is_error=True)
+        problems = _commit(after, removing=ids)
+        if problems:
+            return _refuse(problems, "Nothing was removed.")
+        return ToolResult(text=json.dumps({"removed": ids, "version": vs.version}))
+
+    def handle_get(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        part = args.get("id")
+        if not part:
+            return ToolResult(
+                text=json.dumps({"version": vs.version, "approved_version": vs.approved_version, "svg": vs.source})
+            )
+        root = svgsource.parse(vs.source)
+        nodes = svgsource.part_nodes(root, str(part))
+        if not nodes:
+            known = ", ".join(i for i in svgsource.element_ids(root)[:30]) or "none yet"
+            return ToolResult(text=f"Error: there is no part {part!r}. Ids: {known}.", is_error=True)
+        return ToolResult(text=json.dumps({"id": part, "svg": [svgsource.dump(n) for n in nodes]}))
+
+    def handle_list(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        root = svgsource.parse(vs.source)
+        return ToolResult(
+            text=json.dumps(
+                {"version": vs.version, "approved_version": vs.approved_version, "parts": svgsource.outline(root)}
+            )
+        )
+
+    def handle_rollback(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        raw = args.get("version")
+        if isinstance(raw, bool) or not isinstance(raw, int | str) or not str(raw).lstrip("-").isdigit():
+            return ToolResult(text="Error: version must be an integer.", is_error=True)
+        version = int(raw)
+        snap = vs.snapshots.get(version)
+        if snap is None:
+            return ToolResult(
+                text=f"Error: there is no version {version}. Versions: {sorted(vs.snapshots)[-10:]}.", is_error=True
+            )
+        vs.source = snap
+        vs.snapshot()
+        return ToolResult(text=json.dumps({"restored_from": version, "version": vs.version}))
+
+    def handle_render(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        try:
+            region = harness.parse_region(args.get("region"))
+            png = vs.png()
+            if region is not None:
+                png = harness.crop_png(png, region)
+        except (ValueError, SvgValidationError) as e:
+            return ToolResult(text=f"Error: {e}", is_error=True)
+        ref = harness.store_artifact(ctx, png, kind="diagram_render", media_type="image/png")
+        return ToolResult(text=json.dumps({"version": vs.version}), artifacts=[ref], image_refs=[ref.sha256])
+
+    def handle_check(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        try:
+            rep = vs.report()
+        except (ValueError, SvgValidationError) as e:
+            return ToolResult(text=f"Error: {e}", is_error=True)
+        return ToolResult(
+            text=json.dumps(
+                {
+                    "ok": rep.ok,
+                    "problems": rep.problems,
+                    "missing_elements": rep.missing,
+                    "positions": [r.model_dump(mode="json") for r in rep.relations],
+                    "boxes": {k: [round(x) for x in v] for k, v in rep.boxes.items()},
+                    "version": vs.version,
+                }
+            )
+        )
+
+    def handle_judge(ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        if vs.client is None:
+            return ToolResult(
+                text="Error: no model client is attached to this run, so nothing can judge.", is_error=True
+            )
+        if vs.judgements >= harness.MAX_JUDGEMENTS:
+            return ToolResult(
+                text=f"Error: the most judgements a run may ask for is {harness.MAX_JUDGEMENTS}.", is_error=True
+            )
+        if vs.source == svgsource.empty_source(vs.brief):
+            return ToolResult(
+                text="Error: the drawing is empty; write something before asking for a judgement.", is_error=True
+            )
+        try:
+            held = {r.sentence for r in vs.report(vs.approved).relations if r.holds}
+            now = vs.report()
+            candidate = vs.png()
+            previous = vs.png(vs.approved)
+        except (ValueError, SvgValidationError) as e:
+            return ToolResult(text=f"Error: {e}", is_error=True)
+        # A position that held in the approved drawing and no longer does is a regression a number can see: no judge is asked.
+        broken = sorted(held - {r.sentence for r in now.relations if r.holds})
+        if broken:
+            vs.apply_judgement(kept=False, done=False)
+            return ToolResult(
+                text=json.dumps(
+                    {
+                        "verdict": "reverted",
+                        "kept": False,
+                        "reason": "Your step broke a position the approved drawing had right: "
+                        + "; ".join(broken)
+                        + ".",
+                        "approved_version": vs.approved_version,
+                        "version": vs.version,
+                        "judgements_left": harness.MAX_JUDGEMENTS - vs.judgements,
+                        "note": "The approved drawing is back. Make the change in a way that keeps those positions.",
+                    }
+                )
+            )
+        cand_ref = harness.store_artifact(ctx, candidate, kind="diagram_render", media_type="image/png")
+        prev_ref = harness.store_artifact(ctx, previous, kind="diagram_render", media_type="image/png")
+        try:
+            verdict = judge.judge_step(
+                ctx,
+                reference_sha=None,
+                previous_sha=prev_ref.sha256,
+                candidate_sha=cand_ref.sha256,
+                rubric=vs.brief.rubric(),
+                model=vs.judge_model,
+                client=vs.client,
+                prompt=judge.JUDGE_PROMPT,
+                template=judge.JUDGE_TEMPLATE,
+                context=vs.brief.context(),
+            )
+        except judge.JudgeFailed as e:
+            return ToolResult(
+                text=f"Error: the judge could not run: {e}. Your drawing is unchanged and not yet approved.",
+                is_error=True,
+            )
+        vs.judgements += 1
+        vs.last = verdict
+        kept = verdict.verdict == "better"
+        vs.apply_judgement(kept=kept, done=kept and verdict.done == "yes")
+        accepted = (
+            [harness.store_artifact(ctx, vs.approved.encode(), kind="diagram_svg", media_type="image/svg+xml")]
+            if kept
+            else []
+        )
+        outstanding = vs.report(vs.approved).problems if kept else now.problems
+        return ToolResult(
+            artifacts=accepted,
+            text=json.dumps(
+                {
+                    "verdict": verdict.verdict,
+                    "kept": kept,
+                    "good_enough_to_stop": verdict.done,
+                    "worst_part": verdict.worst_part,
+                    "worst_element": verdict.worst_element,
+                    "reason": verdict.reason,
+                    "code_problems_left": outstanding,
+                    "approved_version": vs.approved_version,
+                    "version": vs.version,
+                    "judgements_left": harness.MAX_JUDGEMENTS - vs.judgements,
+                    "note": ""
+                    if kept
+                    else "Your step was reverted to the last approved drawing. Try a different change.",
+                }
+            ),
+        )
+
+    def check_complete(_args: dict[str, Any]) -> list[str]:
+        if vs.approved == svgsource.empty_source(vs.brief):
+            return ["Nothing has been approved yet: write the diagram and call judge."]
+        problems: list[str] = []
+        if not vs.approved_done:
+            problems.append(
+                "The last judge verdict did not say the approved drawing is good enough to stop. Act on its worst_part, then call judge."
+            )
+        try:
+            problems += vs.report(vs.approved).problems
+        except (ValueError, SvgValidationError) as e:
+            problems.append(str(e))
+        return problems
+
+    show: dict[str, Any] = {"show": {"type": "boolean", "description": "Show the drawing afterwards (default true)."}}
+    part_item: dict[str, Any] = {
+        "type": "object",
+        "properties": {"id": {"type": "string"}, "xml": {"type": "string"}},
+        "required": ["id", "xml"],
+    }
+    specs = [
+        ToolSpec(
+            name="write_svg",
+            description="Replace the whole document with `svg` (<svg>...</svg>; size, background and font are already set). All or nothing.",
+            parameters={"type": "object", "properties": {"svg": {"type": "string"}, **show}, "required": ["svg"]},
+            handler=handle_write,
+        ),
+        ToolSpec(
+            name="set_part",
+            description=(
+                "Add or redraw one element: `id` and `xml` (one element whose id attribute is that id; a <g> holds several shapes). "
+                "It replaces the element of that id (and its `<id>__...` parts) where it was, or is added on top. Several at once as `parts`."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "xml": {"type": "string"},
+                    "parts": {"type": "array", "items": part_item},
+                    **show,
+                },
+            },
+            handler=handle_set_part,
+        ),
+        ToolSpec(
+            name="patch_svg",
+            description="Exact text replacements in the current SVG, in order: each `old` must occur exactly once (add context to make it so). All or nothing.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "edits": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {"old": {"type": "string"}, "new": {"type": "string"}},
+                            "required": ["old", "new"],
+                        },
+                    },
+                    **show,
+                },
+                "required": ["edits"],
+            },
+            handler=handle_patch,
+        ),
+        ToolSpec(
+            name="remove_part",
+            description="Remove an element by id (and its `<id>__...` parts), or several as 'ids'. The only way to drop a brief element.",
+            parameters={
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "ids": {"type": "array", "items": {"type": "string"}}},
+            },
+            handler=handle_remove,
+        ),
+        ToolSpec(
+            name="get_svg",
+            description="The current SVG text (version numbers included), or just the part with `id`.",
+            parameters={"type": "object", "properties": {"id": {"type": "string"}}},
+            handler=handle_get,
+            read_only=True,
+        ),
+        ToolSpec(
+            name="list_parts",
+            description="The ids in the drawing and their tags, and its version numbers.",
+            parameters={"type": "object", "properties": {}},
+            handler=handle_list,
+            read_only=True,
+        ),
+        ToolSpec(
+            name="render",
+            description="Show the drawing as it renders now. Optional region {x, y, width, height} to zoom in on.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "region": {
+                        "type": "object",
+                        "properties": {
+                            "x": {"type": "integer"},
+                            "y": {"type": "integer"},
+                            "width": {"type": "integer", "minimum": 1},
+                            "height": {"type": "integer", "minimum": 1},
+                        },
+                    }
+                },
+            },
+            handler=handle_render,
+            read_only=True,
+        ),
+        ToolSpec(
+            name="check",
+            description=(
+                "Code's checks of the drawing against the brief, measured on the render: every element and label present, "
+                "each position (left_of, inside, ...) with the boxes it measured, the palette. Says exactly what is wrong. "
+                "Free: use it before every judge."
+            ),
+            parameters={"type": "object", "properties": {}},
+            handler=handle_check,
+            read_only=True,
+        ),
+        ToolSpec(
+            name="judge",
+            description=(
+                "Ask a second model whether the drawing is now closer to meeting the brief than the last approved one. If it is, "
+                "the drawing becomes the approved one. If not, the harness puts the approved drawing back. Returns the verdict, "
+                "the requirement and shape that most need work, and whether the approved drawing is good enough to stop."
+            ),
+            parameters={"type": "object", "properties": {}},
+            handler=handle_judge,
+        ),
+        ToolSpec(
+            name="rollback",
+            description="Put the drawing back to an earlier version number (see get_svg or any change's answer).",
+            parameters={"type": "object", "properties": {"version": {"type": "integer"}}, "required": ["version"]},
+            handler=handle_rollback,
+        ),
+    ]
+    complete = make_complete_tool(criteria=vs.brief.criteria(), check=check_complete)
+    return ToolGroup([*specs, *keel_builtin_tools(), complete])

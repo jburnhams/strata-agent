@@ -60,21 +60,30 @@ def drawn_box(d: Drawing, shapes: Sequence[Shape], font_files: Sequence[str] = (
     alone = Drawing(
         width=d.width, height=d.height, background="#ffffff", font_family=d.font_family, shapes=list(shapes)
     )
-    on_white = _pixels(alone, font_files)
-    on_black = _pixels(alone.model_copy(update={"background": "#000000"}), font_files)
-    white = np.full_like(on_white, 255)
-    black = np.zeros_like(on_black)
-    mask = (np.abs(on_white - white).max(axis=2) > _INK) | (np.abs(on_black - black).max(axis=2) > _INK)
+    return ink_box(alone.to_svg(), d.width, d.height, font_files, flat_background=True)
+
+
+def ink_box(
+    svg: str, width: int, height: int, font_files: Sequence[str] = (), *, flat_background: bool = False
+) -> Box | None:
+    """The box of everything `svg` draws, found as the pixels that differ from the background on white and on black.
+
+    `flat_background`: the SVG already paints its own background rect (a `Drawing` does, first, in white), so that rect is
+    re-coloured black for the second render; otherwise the renderer's own background is varied."""
+    on_white = _pixels(svg, width, height, font_files, "#ffffff")
+    black_svg = svg.replace('fill="#ffffff"/>', 'fill="#000000"/>', 1) if flat_background else svg
+    on_black = _pixels(black_svg, width, height, font_files, "#000000")
+    mask = (np.abs(on_white - 255).max(axis=2) > _INK) | (on_black.max(axis=2) > _INK)
     ys, xs = np.nonzero(mask)
     if len(xs) == 0:
         return None
     return float(xs.min()), float(ys.min()), float(xs.max() + 1), float(ys.max() + 1)
 
 
-def _pixels(d: Drawing, font_files: Sequence[str]) -> Any:
+def _pixels(svg: str, width: int, height: int, font_files: Sequence[str], background: str) -> Any:
     import io
 
-    png = render.render_svg_to_png(d.to_svg(), width=d.width, height=d.height, font_files=font_files)
+    png = render.render_svg_to_png(svg, width=width, height=height, background=background, font_files=font_files)
     with Image.open(io.BytesIO(png)) as im:
         return np.asarray(im.convert("RGB"), dtype=np.int16)
 
@@ -116,21 +125,30 @@ def palette_problems(d: Drawing, brief: DiagramBrief) -> list[str]:
     return out
 
 
-def word_problems(d: Drawing, brief: DiagramBrief) -> list[str]:
-    """Words drawn that the brief does not list, and (when asked for) labels that were never drawn."""
-    out: list[str] = []
-    extra = d.unlisted_words(brief.labels)
-    if extra:
-        out.append(
-            "These words are not in the brief's labels: "
-            + ", ".join(repr(w) for w in extra)
-            + (
-                f". The labels are: {'; '.join(brief.labels)}."
-                if brief.labels
-                else ". The brief lists no labels, so draw no text."
-            )
-        )
-    return out
+def unlisted_words(texts: Iterable[str], labels: Iterable[str]) -> list[str]:
+    """The words in `texts` that are not among `labels` (a brief's), case folded and with punctuation at a word's ends
+    ignored, so "Root." is covered by "root". A word is reported as it was drawn."""
+    ok = _words(labels)
+    return [w for text in texts for w in text.split() if w.strip(".,!?'-").casefold() not in ok]
+
+
+def word_problems(texts: Iterable[str], brief: DiagramBrief) -> list[str]:
+    """Words drawn that the brief does not list."""
+    extra = unlisted_words(texts, brief.labels)
+    if not extra:
+        return []
+    listed = (
+        f". The labels are: {'; '.join(brief.labels)}."
+        if brief.labels
+        else ". The brief lists no labels, so draw no text."
+    )
+    return ["These words are not in the brief's labels: " + ", ".join(repr(w) for w in extra) + listed]
+
+
+def absent_labels(texts: Iterable[str], brief: DiagramBrief) -> list[str]:
+    """The brief's labels whose words are not all drawn yet."""
+    drawn = _words(texts)
+    return [label for label in brief.labels if not _words([label]) <= drawn]
 
 
 def _gap(a: Box, b: Box) -> tuple[float, float]:
@@ -170,11 +188,8 @@ def check_drawing(d: Drawing, brief: DiagramBrief, font_files: Sequence[str] = (
     that are both drawn and visible; a missing one is reported once, not once per relation)."""
     report = CheckReport()
     report.problems += palette_problems(d, brief)
-    report.problems += word_problems(d, brief)
-    drawn_words = _words(d.words())
-    absent_labels = [label for label in brief.labels if not _words([label]) <= drawn_words]
-    if absent_labels:
-        report.problems.append("Labels not drawn yet: " + "; ".join(absent_labels) + ".")
+    report.problems += word_problems(d.words(), brief)
+    report.problems += label_problems(d.words(), brief)
     # Text that renders as nothing is a font problem, not a drawing choice: say so, or the judge sees a blank label.
     for s in d.shapes:
         if s.kind == "text" and drawn_box(d, [s], font_files) is None:
@@ -194,6 +209,18 @@ def check_drawing(d: Drawing, brief: DiagramBrief, font_files: Sequence[str] = (
             )
             continue
         report.boxes[e.id] = box
+    add_relations(report, brief)
+    return report
+
+
+def label_problems(texts: Iterable[str], brief: DiagramBrief) -> list[str]:
+    left = absent_labels(texts, brief)
+    return ["Labels not drawn yet: " + "; ".join(left) + "."] if left else []
+
+
+def add_relations(report: CheckReport, brief: DiagramBrief) -> None:
+    """The missing elements, then each relation between two elements that were both found and measured (a missing one is
+    reported once, not once per relation). `report.boxes` and `report.missing` are filled by the caller."""
     if report.missing:
         report.problems.append("Elements not drawn yet: " + ", ".join(report.missing) + ".")
     for r in brief.relations:
@@ -204,4 +231,3 @@ def check_drawing(d: Drawing, brief: DiagramBrief, font_files: Sequence[str] = (
         report.relations.append(RelationResult(sentence=brief.sentence(r), holds=ok, detail=detail))
         if not ok:
             report.problems.append(f"Not so yet: {brief.sentence(r)} ({detail}; allowed give {r.tolerance:g} px).")
-    return report

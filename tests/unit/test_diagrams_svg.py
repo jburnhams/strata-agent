@@ -1,0 +1,352 @@
+"""Unit tests for the diagram task's second arm: the author writes the SVG itself (whole, a part, or a patch)."""
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief, results, run
+from sqlalchemy.orm import Session
+
+from strataagent import artifacts, cli, engine, llm, worker
+from strataagent.diagrams import harness, svg_harness, svgsource
+from strataagent.models import AgentRun
+
+NS = 'xmlns="http://www.w3.org/2000/svg"'
+GOOD = (
+    f"<svg {NS}>"
+    '<rect id="barn" x="170" y="40" width="100" height="80" fill="#b04030"/>'
+    '<g id="hen"><rect x="40" y="80" width="40" height="40" fill="#f0e0c0"/></g>'
+    '<text id="hen_label" x="40" y="140" font-size="14" fill="#202020">hen</text>'
+    '<text id="barn_label" x="190" y="140" font-size="14" fill="#202020">barn</text>'
+    "</svg>"
+)
+BRIEF = make_brief()
+
+
+def _change(after: str, before: str | None = None, **kw: Any) -> list[str]:
+    return svgsource.change(before or svgsource.empty_source(BRIEF), after, BRIEF, **kw)[1]
+
+
+# --- the document and what it may hold ---
+
+
+def test_the_blank_document_carries_the_briefs_size_font_and_background():
+    root = svgsource.parse(svgsource.empty_source(BRIEF))
+    assert root.attrib["width"] == "300"
+    assert root.attrib["viewBox"] == "0 0 300 160"
+    assert root.attrib["font-family"] == "Silkscreen"
+    assert svgsource.parse(svgsource.empty_source(BRIEF))[0].attrib["fill"] == BRIEF.background
+
+
+def test_a_good_document_passes_every_check_on_the_render():
+    text, problems = svgsource.change(svgsource.empty_source(BRIEF), GOOD, BRIEF)
+    assert problems == []
+    rep = svgsource.check_source(text, BRIEF, [FONT])
+    assert rep.ok, rep.problems
+    assert rep.boxes["hen"] == (40.0, 80.0, 80.0, 120.0)
+    assert rep.boxes["barn"] == (170.0, 40.0, 270.0, 120.0)
+    assert rep.relations[0].holds
+
+
+@pytest.mark.parametrize(
+    ("svg", "match"),
+    [
+        ("not xml", "not well-formed"),
+        ("<html/>", "root must be <svg>"),
+        (f'<!DOCTYPE svg [<!ENTITY a "b">]><svg {NS}/>', "DOCTYPE"),
+        (f"<svg {NS}><script>alert(1)</script></svg>", "script"),
+        (f"<svg {NS}><style>rect{{fill:red}}</style></svg>", "not allowed: style"),
+        (f'<svg {NS}><image href="http://x/y.png"/></svg>', "(not allowed|forbidden|External)"),
+        (f'<svg {NS}><rect id="a" width="1" height="1"/><rect id="a" width="1" height="1"/></svg>', "unique"),
+        (f'<svg {NS}><rect id="1bad" width="1" height="1"/></svg>', "must start with a letter"),
+        (f'<svg {NS}><rect width="1" height="1" fill="#ff00ff"/></svg>', "not in the palette"),
+        (f'<svg {NS}><rect width="1" height="1" style="fill:#ff00ff"/></svg>', "not in the palette"),
+        (f'<svg {NS}><rect width="1" height="1" fill="red"/></svg>', "hex"),
+        (f'<svg {NS}><text x="1" y="9">moo</text></svg>', "'moo'"),
+        (f'<svg {NS}><text x="1" y="9" font-family="Arial">hen</text></svg>', "labels are set in 'Silkscreen'"),
+    ],
+)
+def test_a_document_that_breaks_the_brief_is_refused_with_the_reason(svg: str, match: str):
+    problems = _change(svg)
+    assert problems
+    assert any(re.search(match, p) for p in problems), problems
+
+
+def test_a_change_may_not_drop_a_brief_element_unless_it_says_so():
+    before, _ = svgsource.change(svgsource.empty_source(BRIEF), GOOD, BRIEF)
+    without_hen = GOOD.replace('<g id="hen"><rect x="40" y="80" width="40" height="40" fill="#f0e0c0"/></g>', "")
+    problems = _change(without_hen, before)
+    assert any("drop the element(s) hen" in p for p in problems)
+    assert _change(without_hen, before, removing=["hen"]) == []
+
+
+def test_set_parts_replaces_in_place_adds_on_top_and_keeps_ids_honest():
+    before, _ = svgsource.change(svgsource.empty_source(BRIEF), GOOD, BRIEF)
+    redrawn = svgsource.set_parts(
+        before,
+        [
+            (
+                "hen",
+                '<g id="hen" xmlns="http://www.w3.org/2000/svg"><rect x="50" y="80" width="40" height="40" fill="#f0e0c0"/></g>',
+            )
+        ],
+    )
+    ids = [i["id"] for i in svgsource.outline(svgsource.parse(redrawn))]
+    assert ids == ["barn", "hen", "hen_label", "barn_label"]  # same place in the stack
+    assert 'x="50"' in redrawn
+    added = svgsource.set_parts(before, [("cloud", '<ellipse id="cloud" cx="5" cy="5" rx="3" ry="2" fill="#e8f0d8"/>')])
+    assert [i["id"] for i in svgsource.outline(svgsource.parse(added))][-1] == "cloud"
+    with pytest.raises(ValueError, match="must have id"):
+        svgsource.set_parts(before, [("hen", '<g id="other"/>')])
+    with pytest.raises(ValueError, match="exactly one element"):
+        svgsource.set_parts(before, [("hen", '<g id="hen"/><g id="x"/>')])
+    with pytest.raises(ValueError, match="one element"):
+        svgsource.set_parts(before, [("hen", "just words")])
+
+
+def test_a_part_replaces_its_own_double_underscore_parts_too():
+    doc = f'<svg {NS}><rect id="hen" width="9" height="9"/><rect id="hen__wing" width="3" height="3"/><rect id="henhouse" width="2" height="2"/></svg>'
+    out = svgsource.set_parts(doc, [("hen", '<rect id="hen" width="5" height="5"/>')])
+    assert [i["id"] for i in svgsource.outline(svgsource.parse(out))] == ["hen", "henhouse"]
+    assert [i["id"] for i in svgsource.outline(svgsource.parse(svgsource.remove_parts(doc, ["hen"])))] == ["henhouse"]
+    with pytest.raises(ValueError, match="no part 'cow'"):
+        svgsource.remove_parts(doc, ["cow"])
+
+
+def test_patches_are_exact_and_each_old_text_must_be_unique():
+    doc = "<a><b/><b/><c/></a>"
+    assert svgsource.patch(doc, [("<c/>", "<d/>"), ("<d/>", "<e/>")]) == "<a><b/><b/><e/></a>"
+    with pytest.raises(ValueError, match="occurs 2 times"):
+        svgsource.patch(doc, [("<b/>", "<x/>")])
+    with pytest.raises(ValueError, match="not in the SVG"):
+        svgsource.patch(doc, [("<z/>", "<x/>")])
+    with pytest.raises(ValueError, match="empty"):
+        svgsource.patch(doc, [("", "<x/>")])
+
+
+def test_an_element_is_measured_alone_whatever_is_drawn_over_or_around_it():
+    # A big background and an overlapping shape must not widen the box of `hen`; a <use> of a def still draws.
+    doc = (
+        f'<svg {NS}><defs><circle id="dot" r="5"/></defs>'
+        '<rect width="300" height="160" fill="#e8f0d8"/>'
+        '<g id="hen"><use href="#dot" x="60" y="100" fill="#f0e0c0"/></g>'
+        '<rect id="barn" x="50" y="90" width="100" height="60" fill="#b04030"/></svg>'
+    )
+    root = svgsource.parse(svgsource.normalise(doc, BRIEF)[0])
+    box = svgsource.element_box(root, "hen", BRIEF, [FONT])
+    assert box is not None
+    assert box[0] >= 54
+    assert box[2] <= 66
+    assert svgsource.element_box(root, "barn", BRIEF, [FONT]) == (50.0, 90.0, 150.0, 150.0)
+
+
+def test_a_label_with_no_font_draws_nothing_and_is_said_so():
+    text, _ = svgsource.change(svgsource.empty_source(BRIEF), GOOD, BRIEF)
+    rep = svgsource.check_source(text, BRIEF, [])
+    assert any("draws nothing" in p and "hen_label" in p for p in rep.problems)
+
+
+def test_a_wrong_position_and_missing_elements_are_each_named():
+    moved = GOOD.replace('x="40" y="80"', 'x="240" y="80"')
+    text, _ = svgsource.change(svgsource.empty_source(BRIEF), moved, BRIEF)
+    rep = svgsource.check_source(text, BRIEF, [FONT])
+    assert any("Not so yet: hen is left of barn" in p for p in rep.problems)
+    rep = svgsource.check_source(svgsource.empty_source(BRIEF), BRIEF, [FONT])
+    assert rep.missing == ["barn", "hen"]
+
+
+# --- the loop ---
+
+
+def _write(i: int, svg: str = GOOD) -> Any:
+    return call(i, "write_svg", svg=svg)
+
+
+def _run(db: Session, tmp_path: Path, client: AuthorAndJudge, **kw: Any):
+    return run(db, tmp_path, client, arm="svg", **kw)
+
+
+def test_the_author_writes_the_svg_and_the_judge_approves_it(db_session: Session, tmp_path: Path):
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")],
+        [[_write(1)], [call(2, "check")], [call(3, "judge")], [complete()]],
+    )
+    res = _run(db_session, tmp_path, client)
+    assert res.run.status == "done", res
+    assert res.approved
+    assert res.judgements == 1
+    assert res.problems == []
+    _, svg = artifacts.read_bytes(db_session, res.svg_sha256 or "", root=tmp_path)
+    assert b'id="hen"' in svg
+    assert b"<text" in svg
+    assert client.judge_calls == 2
+    assert json.loads(results(db_session, res.run.id)[1]["text"])["ok"] is True
+    row = db_session.get_one(AgentRun, res.run.id)
+    assert row.template_name == svg_harness.TEMPLATE
+
+
+def test_a_document_built_one_part_at_a_time(db_session: Session, tmp_path: Path):
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")],
+        [
+            [
+                call(
+                    1,
+                    "set_part",
+                    parts=[
+                        {
+                            "id": "barn",
+                            "xml": '<rect id="barn" x="170" y="40" width="100" height="80" fill="#b04030"/>',
+                        },
+                        {
+                            "id": "hen",
+                            "xml": '<g id="hen"><rect x="40" y="80" width="40" height="40" fill="#f0e0c0"/></g>',
+                        },
+                    ],
+                )
+            ],
+            [
+                call(
+                    2,
+                    "set_part",
+                    id="hen_label",
+                    xml='<text id="hen_label" x="40" y="140" font-size="14" fill="#202020">hen</text>',
+                )
+            ],
+            [
+                call(
+                    3,
+                    "set_part",
+                    id="barn_label",
+                    xml='<text id="barn_label" x="190" y="140" font-size="14" fill="#202020">barn</text>',
+                )
+            ],
+            [call(4, "judge")],
+            [complete()],
+        ],
+    )
+    res = _run(db_session, tmp_path, client)
+    assert res.run.status == "done", res
+    assert res.problems == []
+
+
+def test_a_step_that_breaks_the_brief_never_exists_and_says_why(db_session: Session, tmp_path: Path):
+    bad_colour = GOOD.replace("#b04030", "#ff00ff")
+    bad_word = GOOD.replace(">barn<", ">cow<")
+    client = AuthorAndJudge(
+        [],
+        [
+            [_write(1, bad_colour), _write(2, bad_word), call(3, "get_svg")],
+            [call(4, "patch_svg", edits=[{"old": "nothing like this", "new": "x"}])],
+        ],
+    )
+    res = _run(db_session, tmp_path, client, max_turns=3)
+    out = results(db_session, res.run.id)
+    assert out[0]["is_error"]
+    assert "not in the palette" in out[0]["text"]
+    assert out[1]["is_error"]
+    assert "'cow'" in out[1]["text"]
+    assert "Nothing was changed" in out[1]["text"]
+    assert svgsource.outline(svgsource.parse(json.loads(out[2]["text"])["svg"])) == []
+    assert out[3]["is_error"]
+    assert "not in the SVG" in out[3]["text"]
+
+
+def test_a_patch_cannot_drop_a_brief_element_and_a_part_can_be_read(db_session: Session, tmp_path: Path):
+    drop = '<g id="hen">'  # renaming the element is dropping it
+    client = AuthorAndJudge(
+        [],
+        [
+            [
+                _write(1),
+                call(2, "patch_svg", edits=[{"old": drop, "new": '<g id="chicken">'}]),
+                call(3, "get_svg", id="hen"),
+            ],
+            [call(4, "remove_part", id="hen"), call(5, "list_parts"), call(6, "get_svg", id="hen")],
+        ],
+    )
+    res = _run(db_session, tmp_path, client, max_turns=3)
+    out = results(db_session, res.run.id)
+    assert out[1]["is_error"]
+    assert "drop the element(s) hen" in out[1]["text"]
+    assert "hen" in json.loads(out[2]["text"])["svg"][0]
+    assert not out[3]["is_error"]
+    assert [p["id"] for p in json.loads(out[4]["text"])["parts"]] == ["barn", "hen_label", "barn_label"]
+    assert out[5]["is_error"]
+
+
+def test_a_step_that_breaks_a_held_position_is_reverted_without_asking_the_judge(db_session: Session, tmp_path: Path):
+    client = AuthorAndJudge(
+        [("B", "no"), ("A", "no")],
+        [
+            [_write(1)],
+            [call(2, "judge")],
+            [call(3, "patch_svg", edits=[{"old": 'x="40" y="80"', "new": 'x="240" y="80"'}], show=False)],
+            [call(4, "judge")],
+            [call(5, "list_parts")],
+        ],
+    )
+    res = _run(db_session, tmp_path, client, max_turns=9)
+    assert client.judge_calls == 2
+    second = [r for r in results(db_session, res.run.id) if r["name"] == "judge" and "reverted" in r["text"]]
+    assert "hen is left of barn" in json.loads(second[0]["text"])["reason"]
+    assert res.judgements == 1
+
+
+def test_complete_needs_the_code_checks_to_pass_as_well_as_the_judge(db_session: Session, tmp_path: Path):
+    no_labels = GOOD.replace(
+        '<text id="hen_label" x="40" y="140" font-size="14" fill="#202020">hen</text>', ""
+    ).replace('<text id="barn_label" x="190" y="140" font-size="14" fill="#202020">barn</text>', "")
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")],
+        [[_write(1, no_labels)], [call(2, "judge")], [complete()]],
+    )
+    res = _run(db_session, tmp_path, client, max_turns=4)
+    done = next(r for r in results(db_session, res.run.id) if r["name"] == "Complete")
+    assert done["is_error"]
+    assert "Labels not drawn yet" in done["text"]
+    assert any("Labels not drawn yet" in p for p in res.problems)
+
+
+def test_the_svg_session_is_rebuilt_from_the_ledger_without_asking_the_judge_again(db_session: Session, tmp_path: Path):
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")],
+        [
+            [_write(1)],
+            [call(2, "judge")],
+            [call(3, "patch_svg", edits=[{"old": 'x="40" y="80"', "new": 'x="30" y="80"'}], show=False)],
+            [call(4, "list_parts")],
+        ],
+    )
+    res = _run(db_session, tmp_path, client, max_turns=8)
+    row = db_session.get_one(AgentRun, res.run.id)
+    spec = engine.RunSpec.model_validate_json(row.spec_json)
+    assert spec.context["arm"] == "svg"
+    rebuilt = harness.rebuild_session(db_session, row, spec, root=tmp_path, client=None)
+    assert isinstance(rebuilt, svg_harness.SvgSession)
+    assert rebuilt.judgements == 1
+    assert rebuilt.approved_done is True
+    assert 'x="40" y="80"' in rebuilt.approved
+    assert 'x="30" y="80"' in rebuilt.source
+    assert client.judge_calls == 2
+    group = worker.default_tools_for_run(row, tmp_path, llm_client=None)
+    names = {t["function"]["name"] for t in group.advertised_schemas()}
+    assert {"write_svg", "set_part", "patch_svg", "remove_part", "get_svg", "check", "judge", "Complete"} <= names
+
+
+def test_the_command_draws_with_the_svg_arm(db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")],
+        [[_write(1)], [call(2, "judge")], [complete()]],
+    )
+    monkeypatch.setattr(llm, "StrataModelsClient", lambda **_: client)
+    brief_file = tmp_path / "brief.json"
+    brief_file.write_text(make_brief().model_dump_json())
+    out = tmp_path / "out.svg"
+    code = cli.main(
+        ["diagram", str(brief_file), "--arm", "svg", "--font", FONT, "--out", str(out), "--no-retrospective"]
+    )
+    assert code == 0
+    assert b'id="barn"' in out.read_bytes()

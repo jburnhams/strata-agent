@@ -592,6 +592,7 @@ def cmd_diagram(a: argparse.Namespace) -> int:
                 model=a.model,
                 judge_model=a.judge_model,
                 allow_paid=a.allow_paid,
+                arm=a.arm,
                 font_files=a.font or None,
                 priority=a.priority,
                 max_turns=a.max_turns,
@@ -621,6 +622,60 @@ def cmd_diagram(a: argparse.Namespace) -> int:
     for f in res.findings:
         print(f"  [{f.priority}] {f.subject_kind}:{f.subject_name}: {f.expected}")
     return 0 if res.svg_sha256 is not None and not res.problems else 1
+
+
+def cmd_diagram_arms(a: argparse.Namespace) -> int:
+    """Run the same briefs through the shape arm and the SVG arm and say which met them more often."""
+    from strataagent.diagrams import arms
+    from strataagent.diagrams.brief import DiagramBrief
+
+    briefs: list[DiagramBrief] = []
+    for name in a.briefs:
+        src = Path(name)
+        if not src.is_file():
+            sys.exit(f"No such brief: {src}")
+        try:
+            briefs.append(DiagramBrief.model_validate_json(src.read_text()))
+        except ValueError as e:
+            sys.exit(f"{src} is not a valid brief: {e}")
+    with db.session() as s:
+        rows = arms.compare(
+            s,
+            briefs,
+            runs=a.runs,
+            model=a.model,
+            judge_model=a.judge_model,
+            allow_paid=a.allow_paid,
+            font_files=a.font or None,
+            max_turns=a.max_turns,
+            max_cost_usd=a.max_cost,
+            retrospect=False,
+        )
+    summary = arms.summarise(rows)
+    if a.out:
+        Path(a.out).write_text(
+            json.dumps(
+                {
+                    "rows": [r.model_dump(mode="json") for r in rows],
+                    "summary": [x.model_dump(mode="json") for x in summary],
+                },
+                indent=1,
+            )
+        )
+    for r in rows:
+        mark = (
+            "met"
+            if r.met
+            else ("error: " + r.error if r.error else f"not met ({r.status}; {len(r.problems)} code problems)")
+        )
+        print(f"  {r.brief[:40]:40} {r.arm:6} #{r.repeat} {mark}  turns={r.turns} cost=${r.cost_usd:.4f}")
+    print()
+    for x in summary:
+        print(
+            f"  {x.arm:6} met {x.met}/{x.runs} ({x.met_share:.0%})  mean cost ${x.mean_cost_usd:.4f}  turns {x.mean_turns}  judgements {x.mean_judgements}"
+            + (f"  ({x.failed_to_run} did not run)" if x.failed_to_run else "")
+        )
+    return 0
 
 
 def cmd_retrospective(a: argparse.Namespace) -> int:
@@ -943,6 +998,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     dg.add_argument("--model", help="author model id (default: diagram_model setting)")
     dg.add_argument("--judge-model", help="judge model id (default: diagram_judge_model setting)")
     dg.add_argument(
+        "--arm",
+        choices=["shapes", "svg"],
+        default="shapes",
+        help="how the author draws: with shape tools (default), or by writing the SVG itself, whole or a part at a time",
+    )
+    dg.add_argument(
         "--allow-paid",
         action="store_true",
         help="allow a model outside the free groups (diagrams use only free ones by default)",
@@ -953,6 +1014,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     dg.add_argument("--json", action="store_true")
     dg.add_argument("--no-retrospective", action="store_true", help="skip the after-run analysis")
     dg.set_defaults(fn=cmd_diagram)
+    da = sub.add_parser(
+        "diagram-arms", help="run the same briefs through both diagram arms (shape tools, written SVG) and compare"
+    )
+    da.add_argument("briefs", nargs="+", help="diagram brief files (see docs/diagram-briefs/)")
+    da.add_argument("--runs", type=int, default=1, help="runs per brief per arm")
+    da.add_argument("--out", help="write every row and the summary here (JSON)")
+    da.add_argument("--font", action="append", help="a .ttf/.otf file labels are drawn in (repeatable)")
+    da.add_argument("--model", help="author model id (default: diagram_model setting)")
+    da.add_argument("--judge-model", help="judge model id (default: diagram_judge_model setting)")
+    da.add_argument("--allow-paid", action="store_true", help="allow a model outside the free groups")
+    da.add_argument("--max-turns", type=int, default=30)
+    da.add_argument("--max-cost", type=float, default=1.0, help="USD budget per run, judge included")
+    da.set_defaults(fn=cmd_diagram_arms)
     sp = sub.add_parser("story", help="write a listening story to a spec, iterating until three separate checks pass")
     sp.add_argument("spec", help="the story spec (JSON), as the strata-models story roles take it")
     sp.add_argument("--out", help="write the passing story JSON here")

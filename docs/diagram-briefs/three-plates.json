@@ -1,0 +1,32 @@
+{
+  "title": "Three plates with two apples on each",
+  "width": 720,
+  "height": 300,
+  "background": "#fbf6ea",
+  "palette": {"plate": "#ffffff", "rim": "#c8c0b0", "apple": "#d83a2e", "stalk": "#5a3a1e", "leaf": "#4a9a3c", "table": "#d8b888"},
+  "elements": [
+    {"id": "plate1", "what": "the left plate: a white round plate seen from above with a grey rim"},
+    {"id": "plate2", "what": "the middle plate, the same size as the others"},
+    {"id": "plate3", "what": "the right plate, the same size as the others"},
+    {"id": "apples1", "what": "exactly two red apples, each with a short stalk, lying on the left plate"},
+    {"id": "apples2", "what": "exactly two red apples on the middle plate"},
+    {"id": "apples3", "what": "exactly two red apples on the right plate"}
+  ],
+  "labels": [],
+  "relations": [
+    {"a": "plate1", "relation": "left_of", "b": "plate2", "tolerance": 4},
+    {"a": "plate2", "relation": "left_of", "b": "plate3", "tolerance": 4},
+    {"a": "plate1", "relation": "same_row", "b": "plate2", "tolerance": 8},
+    {"a": "plate2", "relation": "same_row", "b": "plate3", "tolerance": 8},
+    {"a": "apples1", "relation": "inside", "b": "plate1", "tolerance": 4},
+    {"a": "apples2", "relation": "inside", "b": "plate2", "tolerance": 4},
+    {"a": "apples3", "relation": "inside", "b": "plate3", "tolerance": 4},
+    {"a": "plate1", "relation": "apart", "b": "plate2", "tolerance": 4},
+    {"a": "plate2", "relation": "apart", "b": "plate3", "tolerance": 4}
+  ],
+  "requirements": [
+    "There are exactly three plates in a row, evenly spaced, all the same size",
+    "Each plate has exactly two apples on it, so six apples in all",
+    "The apples are easy to count: none overlap each other or the plate's edge"
+  ]
+}

@@ -1,0 +1,334 @@
+"""A diagram as SVG source the model writes and edits, held to the same brief and checks as the shape drawing.
+
+The other way to draw (see `docs/diagrams.md`): instead of calling shape tools, the author is given the SVG text and
+returns the whole document, one **part** (an element, by id) or an exact text patch. Nothing a model writes is
+trusted. A change is refused, before it exists, when the result is not well-formed, uses an element outside a small
+allow list, paints outside the brief's palette, prints a word the brief does not list, sets a font other than the
+brief's, repeats an id, or **loses a brief element id the drawing had** (a patch cannot drop what a position or a round
+depends on; `remove_part` says it is meant). What it measures is the same as for shapes: element boxes from the render,
+by hiding every other drawn thing (`checks.ink_box`), so the same relations, labels and font rules apply."""
+
+import re
+import xml.etree.ElementTree as ET
+from collections.abc import Callable, Iterable, Sequence
+from typing import Any
+
+from strata_python.svg import SvgValidationError, validate_and_measure_svg
+
+from strataagent.diagrams import checks
+from strataagent.diagrams.brief import HEX, ID, DiagramBrief, norm_colour
+from strataagent.diagrams.checks import PART_JOIN, CheckReport
+
+SVG_NS = "http://www.w3.org/2000/svg"
+ET.register_namespace("", SVG_NS)
+MAX_SOURCE = 200_000
+# What a flat diagram needs. No <style> (it could repaint outside the palette), no <image>, no filters or masks.
+ALLOWED = frozenset(
+    {
+        "svg", "g", "defs", "rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "text", "tspan", "use",
+        "clipPath", "linearGradient", "radialGradient", "stop", "title", "desc",
+    }
+)  # fmt: skip
+DRAWABLE = frozenset({"rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "text", "use"})
+_UNSAFE_XML = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_COLOUR_ATTRS = ("fill", "stroke", "stop-color", "color")
+_LOCAL_REF = re.compile(r"^url\(\s*#[A-Za-z][\w-]*\s*\)$")
+_NAMED_OK = frozenset({"none", "transparent", "currentcolor"})
+
+
+def local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _q(name: str) -> str:
+    return f"{{{SVG_NS}}}{name}"
+
+
+def empty_source(brief: DiagramBrief) -> str:
+    """The blank document: the brief's size and font, and a background rect (no id) in the brief's background colour."""
+    root = ET.Element(_q("svg"))
+    _normalise(root, brief)
+    ET.SubElement(root, _q("rect"), {"width": str(brief.width), "height": str(brief.height), "fill": brief.background})
+    return dump(root)
+
+
+def dump(root: ET.Element) -> str:
+    return ET.tostring(root, encoding="unicode")
+
+
+def parse(source: str) -> ET.Element:
+    """The document's root, or the sentence that says what is wrong with the text."""
+    if len(source) > MAX_SOURCE:
+        raise ValueError(f"The SVG is {len(source)} characters; the most is {MAX_SOURCE}. Simplify it.")
+    if _UNSAFE_XML.search(source):
+        raise ValueError("DOCTYPE and ENTITY declarations are not allowed.")
+    try:
+        root = ET.fromstring(source)  # noqa: S314 - DOCTYPE/ENTITY refused above, scripts and references by the guard
+    except ET.ParseError as e:
+        raise ValueError(f"The SVG is not well-formed XML: {e}.") from e
+    if local(root.tag) != "svg":
+        raise ValueError(f"The document's root must be <svg>, not <{local(root.tag)}>.")
+    return root
+
+
+def _style(el: ET.Element) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for decl in el.attrib.get("style", "").split(";"):
+        if ":" in decl:
+            k, v = decl.split(":", 1)
+            out[k.strip().lower()] = v.strip()
+    return out
+
+
+def _prop(el: ET.Element, name: str) -> str | None:
+    return _style(el).get(name) or el.attrib.get(name)
+
+
+def _normalise(root: ET.Element, brief: DiagramBrief) -> None:
+    """The size and font are the brief's, whatever the author wrote: set them on the root."""
+    root.set("width", str(brief.width))
+    root.set("height", str(brief.height))
+    root.set("viewBox", f"0 0 {brief.width} {brief.height}")
+    if "font-family" not in root.attrib:
+        root.set("font-family", brief.font_family)
+
+
+def normalise(source: str, brief: DiagramBrief) -> tuple[str, ET.Element]:
+    root = parse(source)
+    _normalise(root, brief)
+    return dump(root), root
+
+
+def _fragment(xml: str) -> ET.Element:
+    """One element from `xml` (with or without the SVG namespace)."""
+    text = xml.strip()
+    if not text.startswith("<"):
+        raise ValueError('A part is one element like <rect id="hen" .../>.')
+    wrapped = f'<svg xmlns="{SVG_NS}">{_strip_ns(text)}</svg>'
+    holder = parse(wrapped)
+    if len(holder) != 1:
+        raise ValueError(f"A part is exactly one element (a <g> to hold several); this has {len(holder)}.")
+    return holder[0]
+
+
+def _strip_ns(text: str) -> str:
+    return text.replace(f' xmlns="{SVG_NS}"', "")
+
+
+def element_ids(root: ET.Element) -> list[str]:
+    return [el.attrib["id"] for el in root.iter() if "id" in el.attrib]
+
+
+def part_nodes(root: ET.Element, element_id: str) -> list[ET.Element]:
+    """The nodes that draw one element: the one with its id, and any `<id>__<part>`."""
+    return [
+        el
+        for el in root.iter()
+        if el.attrib.get("id") == element_id or el.attrib.get("id", "").startswith(element_id + PART_JOIN)
+    ]
+
+
+def present_elements(root: ET.Element, brief: DiagramBrief) -> set[str]:
+    return {e.id for e in brief.elements if part_nodes(root, e.id)}
+
+
+def texts(root: ET.Element) -> list[str]:
+    """What each <text> prints (its own text and its <tspan>s'), one string per <text>."""
+    return ["".join(el.itertext()).strip() for el in root.iter() if local(el.tag) == "text"]
+
+
+def _colour_problems(root: ET.Element, brief: DiagramBrief) -> list[str]:
+    out: list[str] = []
+    names = ", ".join(f"{k} {v}" for k, v in brief.palette.items())
+    allowed = brief.palette_values()
+    for el in root.iter():
+        for attr in _COLOUR_ATTRS:
+            value = _prop(el, attr)
+            if value is None:
+                continue
+            v = value.strip()
+            where = el.attrib.get("id") or f"<{local(el.tag)}>"
+            if v.lower() in _NAMED_OK or _LOCAL_REF.match(v):
+                continue
+            if not HEX.match(v):
+                out.append(f"{where} has {attr}={value!r}: colours are hex like #c8b89a (or none).")
+            elif brief.palette and norm_colour(v) not in allowed:
+                out.append(f"{where} has {attr}={v}, which is not in the palette ({names}).")
+    return out
+
+
+def refusals(root: ET.Element, source: str, brief: DiagramBrief) -> list[str]:
+    """What a document may not contain: each is a sentence that says what to change."""
+    out: list[str] = []
+    try:
+        validate_and_measure_svg(source, pure_vector=True)
+    except SvgValidationError as e:
+        return [str(e)]
+    bad = sorted({local(el.tag) for el in root.iter() if local(el.tag) not in ALLOWED})
+    if bad:
+        return [f"Elements not allowed: {', '.join(bad)}. Use only {', '.join(sorted(ALLOWED))}."]
+    ids = element_ids(root)
+    dup = sorted({i for i in ids if ids.count(i) > 1})
+    if dup:
+        out.append(f"Ids must be unique; repeated: {', '.join(dup)}.")
+    for i in ids:
+        if not ID.match(i):
+            out.append(f"id {i!r} must start with a letter and use only letters, digits, '_' and '-' (max 32).")
+    for el in root.iter():
+        family = _prop(el, "font-family")
+        if family is not None and family.strip().strip("'\"") != brief.font_family:
+            out.append(
+                f"font-family is {family!r}: labels are set in {brief.font_family!r} only (leave it off, the picture has it)."
+            )
+            break
+    out += _colour_problems(root, brief)
+    out += checks.word_problems(texts(root), brief)
+    return out
+
+
+def change(before: str, after: str, brief: DiagramBrief, *, removing: Iterable[str] = ()) -> tuple[str, list[str]]:
+    """The normalised `after` and the reasons it may not replace `before` (none: it may). A brief element that `before`
+    had must still be in `after`, unless it is named in `removing`."""
+    try:
+        text, root = normalise(after, brief)
+    except ValueError as e:
+        return before, [str(e)]
+    problems = refusals(root, text, brief)
+    if not problems:
+        old = present_elements(parse(before), brief)
+        lost = sorted(old - present_elements(root, brief) - set(removing))
+        if lost:
+            problems.append(
+                f"This would drop the element(s) {', '.join(lost)}, which the brief needs: keep them (change them, do not "
+                "delete them), or use remove_part if you mean it."
+            )
+    return text, problems
+
+
+def set_parts(source: str, parts: Sequence[tuple[str, str]]) -> str:
+    """`source` with each (id, xml) part replacing the element of that id (and its `<id>__` parts), or added at the
+    end of the picture if there is none. Raises ValueError for a part whose own id is not the id it is filed under."""
+    root = parse(source)
+    for part_id, xml in parts:
+        node = _fragment(xml)
+        if node.attrib.get("id") != part_id:
+            raise ValueError(f'The part for {part_id!r} must have id="{part_id}" on its element.')
+        at = _replace_at(root, part_id)
+        if at is None:
+            root.append(node)
+        else:
+            parent, index = at
+            parent.insert(index, node)
+    return dump(root)
+
+
+def _replace_at(root: ET.Element, element_id: str) -> tuple[ET.Element, int] | None:
+    """Remove the nodes of `element_id` (its own and its parts) and say where the first one was."""
+    first: tuple[ET.Element, int] | None = None
+    for parent in list(root.iter()):
+        for index, child in list(enumerate(parent)):
+            cid = child.attrib.get("id", "")
+            if cid == element_id or cid.startswith(element_id + PART_JOIN):
+                if first is None:
+                    first = (parent, index)
+                parent.remove(child)
+    return first
+
+
+def remove_parts(source: str, ids: Sequence[str]) -> str:
+    root = parse(source)
+    for i in ids:
+        if _replace_at(root, i) is None:
+            raise ValueError(f"There is no part {i!r}.")
+    return dump(root)
+
+
+def patch(source: str, edits: Sequence[tuple[str, str]]) -> str:
+    """Exact replacements, in order: each `old` must occur exactly once in the text as it then stands."""
+    out = source
+    for n, (old, new) in enumerate(edits, start=1):
+        if not old:
+            raise ValueError(f"Edit {n}: 'old' is empty.")
+        count = out.count(old)
+        if count != 1:
+            raise ValueError(
+                f"Edit {n}: 'old' occurs {count} times in the SVG (it must occur exactly once): add surrounding text to make it unique."
+                if count
+                else f"Edit {n}: 'old' is not in the SVG. Call get_svg to read the current text."
+            )
+        out = out.replace(old, new, 1)
+    return out
+
+
+def outline(root: ET.Element) -> list[dict[str, Any]]:
+    return [{"id": el.attrib["id"], "tag": local(el.tag)} for el in root.iter() if "id" in el.attrib]
+
+
+# --- measuring on the render ---
+
+
+def _isolated(root: ET.Element, keep: Callable[[ET.Element], bool]) -> str:
+    """A copy of the document that draws only the nodes `keep` picks (and what is inside them)."""
+    copy = ET.fromstring(dump(root))  # noqa: S314 - our own serialisation
+
+    def walk(el: ET.Element, inside: bool) -> None:
+        name = local(el.tag)
+        if name in ("defs", "clipPath", "linearGradient", "radialGradient"):
+            return  # what `use` and `url(#..)` point at: never hidden
+        inside = inside or keep(el)
+        if name in DRAWABLE and not inside:
+            el.set("display", "none")
+        for child in el:
+            walk(child, inside)
+
+    walk(copy, False)
+    return dump(copy)
+
+
+def element_box(root: ET.Element, element_id: str, brief: DiagramBrief, fonts: Sequence[str]) -> checks.Box | None:
+    wanted = {n.attrib["id"] for n in part_nodes(root, element_id)}
+    svg = _isolated(root, lambda el: el.attrib.get("id") in wanted)
+    return checks.ink_box(svg, brief.width, brief.height, fonts)
+
+
+def blank_texts(root: ET.Element, brief: DiagramBrief, fonts: Sequence[str]) -> list[str]:
+    """The <text>s that draw nothing, which is a font (or colour) problem, not a drawing choice."""
+    nodes = [el for el in root.iter() if local(el.tag) == "text"]
+    out: list[str] = []
+    for n, node in enumerate(nodes):
+        marker = f"k{n}"
+        node.set("data-k", marker)
+        try:
+            svg = _isolated(root, lambda el, marker=marker: el.attrib.get("data-k") == marker)
+        finally:
+            del node.attrib["data-k"]
+        if checks.ink_box(svg, brief.width, brief.height, fonts) is None:
+            label = "".join(node.itertext()).strip()
+            out.append(
+                f"{node.attrib.get('id') or 'a text'} draws nothing (text {label!r}): the font {brief.font_family!r} is not "
+                "available to the renderer, or its colour matches the background. The run's font files must include that family."
+            )
+    return out
+
+
+def check_source(source: str, brief: DiagramBrief, fonts: Sequence[str] = ()) -> CheckReport:
+    """Every code check of the brief on an SVG document (see `checks.check_drawing`, which this mirrors)."""
+    report = CheckReport()
+    root = parse(source)
+    report.problems += _colour_problems(root, brief)
+    report.problems += checks.word_problems(texts(root), brief)
+    report.problems += checks.label_problems(texts(root), brief)
+    report.problems += blank_texts(root, brief, fonts)
+    for e in brief.elements:
+        if not part_nodes(root, e.id):
+            report.missing.append(e.id)
+            continue
+        box = element_box(root, e.id, brief, fonts)
+        if box is None:
+            report.problems.append(
+                f"{e.id} is in the drawing but draws nothing visible (off the picture, or its colour is the background's)."
+            )
+            continue
+        report.boxes[e.id] = box
+    checks.add_relations(report, brief)
+    return report

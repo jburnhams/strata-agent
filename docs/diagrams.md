@@ -2,7 +2,7 @@
 
 Status: **built** (`src/strataagent/diagrams/`, 2026-12-14). Redraw (`docs/still-redraw.md`) starts from a picture and a vectorisation starts from ink; this task starts from **words**, and is the one a lesson's diagram, a story's scene picture, a `Hotspots` map or a `GridWorld` board is drawn with. What it shares with redraw is the drawing model (`strata_python.svg`: `Drawing`, `Shape`, the SVG guard and the renderer) and the Keel judge pattern (agent-design `spec/keel/tools-and-agents.md` §4h); it drops every tool that needs a reference picture (colour blobs, `trace_parts`, `fit_lattice`, `find_motifs`, outline overlay).
 
-Run it with `strata-agent diagram BRIEF.json [--out file.svg] [--png file.png] [--font FILE.ttf]`; a parked or restarted run is rebuilt by the worker (workload `diagram`).
+Run it with `strata-agent diagram BRIEF.json [--arm shapes|svg] [--out file.svg] [--png file.png] [--font FILE.ttf]`; a parked or restarted run is rebuilt by the worker (workload `diagram`).
 
 ## The brief
 
@@ -16,6 +16,21 @@ Run it with `strata-agent diagram BRIEF.json [--out file.svg] [--png file.png] [
 | `labels` | the words it prints, each a `text` shape. No other word may be drawn, and every label must be |
 | `relations` | `{a, relation, b, tolerance?}` between two elements: `left_of right_of above below inside overlaps apart same_row same_column`, measured on the **rendered** boxes with a give in pixels (default 4) |
 | `requirements` | sentences a person checks by looking. Each is one frozen acceptance criterion: the author accounts for it as `met` at completion (the gate compares the exact text) and the judge gets it as its rubric |
+
+## Two ways to draw (`--arm`)
+
+Jonathan, 2026-12-14: models write SVG well now, so one direct call (or several, a part each) iterated until the judge is happy may beat tools that abstract over SVG. Both are built, with the same brief, code checks, judge, budget and free-group rule, so the comparison is fair and only what the author holds differs:
+
+| | `shapes` (default, `harness.py`) | `svg` (`svg_harness.py`, `svgsource.py`) |
+|---|---|---|
+| the author's tools | `add_shape`, `edit_shape`, `remove_shape`, `list_shapes`, `rollback`, `render`, `check`, `judge` | `write_svg` (whole document), `set_part` (one element by id, or several as `parts`), `patch_svg` (exact replacements, each `old` once), `remove_part`, `get_svg`, `list_parts`, `rollback`, `render`, `check`, `judge` |
+| what a step is | a validated shape change | a validated document: a change that is not well-formed, uses a tag outside the allow list (no `style`, `image`, filters), paints outside the palette, prints an unlisted word, sets another font, repeats an id, or **drops a brief element id** is refused before it exists (`remove_part` says it is meant) |
+| history | snapshots of the `Drawing` | snapshots of the source text; undo is restoring one; replay is from the ledger |
+| element boxes | render of the element's shapes alone | render of the document with every other drawn thing hidden (`display="none"`; defs and gradients stay) |
+
+The saved SVG of the `svg` arm is the author's own document (normalised by the XML serialiser, with the brief's size, viewBox and font set on the root and a background `rect` first).
+
+`strata-agent diagram-arms BRIEF.json... [--runs N] [--out rows.json]` runs every brief through both arms (alternating, so a slow or rate-limited service does not favour one) and prints, per arm, the share of runs that **met the brief** (the run ended `done` and code finds nothing wrong on the approved drawing) with mean cost, turns and judgements. Sample briefs are in `docs/diagram-briefs/` (a hen beside a barn, three plates of two apples, the parts of a plant). This is the seed of the strata-models `diagram` role evals: same primary metric, paired by brief, cost and turns as guards. Nothing has run on a real model yet, so no arm is known to win; the judge's agreement with a person's look at the first diagrams is a separate check (not made here).
 
 ## How a run goes
 
@@ -38,6 +53,6 @@ A run resolves its font files as: `--font` files, else the `diagram_font` settin
 
 ## Not built (next)
 
-- **The direct-SVG-patch arm** (agent-design: the author is given the SVG source and returns a patch, checked and kept as one reversible step) next to the shape tools. The checks above already work on any `Drawing`; a patch arm needs the patch format, a parser from SVG back to shapes (or a second history type) and the rule that a patch cannot drop a brief element id.
-- **Evals** (the `diagram` role and its spec in strata-models: share of briefs with every requirement met on the final render, guards on cost and steps) and the judge's agreement with Jonathan's looks at the first diagrams. Nothing here is measured yet: the tests use a scripted model.
-- Fitters that feed lettering and curves (the redraw lettering has the same gap); `Hotspots` and board briefs (a brief kind that also emits the hit regions from the element boxes).
+- **Evals proper** (the `diagram` role and its spec in strata-models: share of briefs with every requirement met on the final render, a minimum effect worth a change, guards on cost and steps, prompt versions and model candidates). `diagram-arms` is the in-repo seed; it has not run on a real model.
+- Calibrating the judge against a person's looks at the first diagrams.
+- Fitters that feed lettering and curves (the redraw lettering has the same gap); `Hotspots` and board briefs (a brief kind that also emits the hit regions from the element boxes); a unified-diff patch form for the `svg` arm (exact replacements and per-part rewrites are built).

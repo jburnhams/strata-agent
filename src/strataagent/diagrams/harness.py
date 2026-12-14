@@ -22,7 +22,7 @@ import json
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from PIL import Image
 from pydantic import Field
@@ -34,7 +34,7 @@ from strata_python.svg import guard as svg_guard
 
 from strataagent import artifacts, engine, llm, retrospective, settings, store
 from strataagent.builtins import keel_builtin_tools
-from strataagent.diagrams import checks, fonts, judge
+from strataagent.diagrams import checks, fonts, judge, svg_harness
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun, RunEvent
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
@@ -137,6 +137,10 @@ class DiagramSession:
     def report(self, d: Drawing | None = None) -> checks.CheckReport:
         return checks.check_drawing(d or self.drawing, self.brief, self.font_files)
 
+    def approved_report(self) -> checks.CheckReport:
+        """The code checks of the approved drawing."""
+        return self.report(self.approved)
+
 
 def new_session(
     brief: DiagramBrief, *, font_files: list[str], judge_model: str, client: llm.LlmClient | None
@@ -194,7 +198,7 @@ def _render(vs: DiagramSession, d: Drawing) -> bytes:
     return render.render_svg_to_png(svg, width=d.width, height=d.height, font_files=vs.font_files)
 
 
-def _crop(png: bytes, region: tuple[int, int, int, int]) -> bytes:
+def crop_png(png: bytes, region: tuple[int, int, int, int]) -> bytes:
     with Image.open(io.BytesIO(png)) as im:
         x, y, w, h = region
         box = (max(0, x), max(0, y), min(im.width, x + w), min(im.height, y + h))
@@ -208,7 +212,7 @@ def _crop(png: bytes, region: tuple[int, int, int, int]) -> bytes:
         return out.getvalue()
 
 
-def _store(ctx: ToolContext, data: bytes, *, kind: str, media_type: str) -> artifacts.ArtifactRef:
+def store_artifact(ctx: ToolContext, data: bytes, *, kind: str, media_type: str) -> artifacts.ArtifactRef:
     return artifacts.store_bytes(
         ctx.session, data, kind=kind, media_type=media_type, produced_by_run_id=ctx.run_id, root=ctx.artifact_root
     )
@@ -222,7 +226,7 @@ def _items(args: dict[str, Any], one: str, many: str) -> list[dict[str, Any]]:
     return [args] if args.get(one) is not None or one == "shape" else []
 
 
-def _region(raw: Any) -> tuple[int, int, int, int] | None:
+def parse_region(raw: Any) -> tuple[int, int, int, int] | None:
     if raw is None:
         return None
     try:
@@ -241,7 +245,7 @@ def _region(raw: Any) -> tuple[int, int, int, int] | None:
 
 def _refusals(d: Drawing, brief: DiagramBrief) -> list[str]:
     """What a change may not leave in the drawing: a colour outside the palette, a word that is not a listed label."""
-    return [*checks.palette_problems(d, brief), *checks.word_problems(d, brief)]
+    return [*checks.palette_problems(d, brief), *checks.word_problems(d.words(), brief)]
 
 
 def build_tool_group(vs: DiagramSession) -> ToolGroup:
@@ -272,7 +276,7 @@ def build_tool_group(vs: DiagramSession) -> ToolGroup:
             return ToolResult(text=json.dumps({**answer, "version": vs.version}))
         # The change is made: a look at it that fails must not report the change as failed, or a replay would drop it.
         try:
-            ref = _store(ctx, _render(vs, vs.drawing), kind="diagram_render", media_type="image/png")
+            ref = store_artifact(ctx, _render(vs, vs.drawing), kind="diagram_render", media_type="image/png")
         except Exception as e:  # whatever it was, the change stands
             return ToolResult(text=json.dumps({**answer, "version": vs.version, "not_shown": str(e)}))
         return ToolResult(text=json.dumps({**answer, "version": vs.version}), artifacts=[ref], image_refs=[ref.sha256])
@@ -365,13 +369,13 @@ def build_tool_group(vs: DiagramSession) -> ToolGroup:
 
     def handle_render(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         try:
-            region = _region(args.get("region"))
+            region = parse_region(args.get("region"))
             png = _render(vs, vs.drawing)
             if region is not None:
-                png = _crop(png, region)
+                png = crop_png(png, region)
         except (ValueError, svg_guard.SvgValidationError) as e:
             return ToolResult(text=f"Error: {e}", is_error=True)
-        ref = _store(ctx, png, kind="diagram_render", media_type="image/png")
+        ref = store_artifact(ctx, png, kind="diagram_render", media_type="image/png")
         return ToolResult(text=json.dumps({"version": vs.version}), artifacts=[ref], image_refs=[ref.sha256])
 
     def handle_check(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
@@ -430,8 +434,8 @@ def build_tool_group(vs: DiagramSession) -> ToolGroup:
                     }
                 )
             )
-        cand_ref = _store(ctx, candidate, kind="diagram_render", media_type="image/png")
-        prev_ref = _store(ctx, previous, kind="diagram_render", media_type="image/png")
+        cand_ref = store_artifact(ctx, candidate, kind="diagram_render", media_type="image/png")
+        prev_ref = store_artifact(ctx, previous, kind="diagram_render", media_type="image/png")
         try:
             verdict = judge.judge_step(
                 ctx,
@@ -456,7 +460,9 @@ def build_tool_group(vs: DiagramSession) -> ToolGroup:
         vs.apply_judgement(kept=kept, done=kept and verdict.done == "yes")
         # In the result, so the run's own record says which drawing each verdict accepted.
         accepted = (
-            [_store(ctx, vs.approved.to_svg().encode(), kind="diagram_svg", media_type="image/svg+xml")] if kept else []
+            [store_artifact(ctx, vs.approved.to_svg().encode(), kind="diagram_svg", media_type="image/svg+xml")]
+            if kept
+            else []
         )
         outstanding = vs.report(vs.approved).problems if kept else now.problems
         return ToolResult(
@@ -622,9 +628,12 @@ def _font_list(context: dict[str, Any]) -> list[str]:
     return [str(f) for f in cast(list[Any], context.get("font_files") or [])]
 
 
-def _context(brief: DiagramBrief, judge_model: str, font_files: list[str], retrospect: bool = True) -> dict[str, Any]:
+def _context(
+    brief: DiagramBrief, judge_model: str, font_files: list[str], retrospect: bool = True, arm: str = "shapes"
+) -> dict[str, Any]:
     return {
         "workload": WORKLOAD,
+        "arm": arm,
         "brief": brief.model_dump(mode="json"),
         "judge_model": judge_model,
         "font_files": font_files,
@@ -661,19 +670,22 @@ def analyse_once(
 
 def rebuild_session(
     s: Session, run: AgentRun, spec: engine.RunSpec, *, root: Path | None, client: llm.LlmClient | None
-) -> DiagramSession:
+) -> "DiagramSession | svg_harness.SvgSession":
     """Rebuild a run's session from its context by replaying its successful state-changing tool calls in order.
 
     A judge call is not asked again: its recorded outcome (kept or not, and whether it said done) is applied, so a
     restart or a parked batch cannot change a drawing the judge already ruled on."""
     c = spec.context
-    vs = new_session(
+    svg_arm = c.get("arm") == svg_harness.ARM
+    made = (svg_harness.new_session if svg_arm else new_session)(
         DiagramBrief.model_validate(c["brief"]),
         font_files=_font_list(c),
         judge_model=str(c.get("judge_model") or settings.diagram_judge_model()),
         client=client,
     )
-    tools = build_tool_group(vs)
+    vs = made
+    tools = svg_harness.build_tool_group(cast(Any, vs)) if svg_arm else build_tool_group(cast(Any, vs))
+    replayed_tools = svg_harness.REPLAYED_TOOLS if svg_arm else REPLAYED_TOOLS
     events = list(s.scalars(select(RunEvent).where(RunEvent.run_id == run.id).order_by(RunEvent.seq.asc())))
     results: dict[str, dict[str, Any]] = {}
     for ev in events:
@@ -687,7 +699,7 @@ def rebuild_session(
         call = cast(dict[str, Any], json.loads(ev.payload_json))
         name = str(call.get("name"))
         res = results.get(str(call.get("id")))
-        if res is None or res.get("is_error") or name not in REPLAYED_TOOLS:
+        if res is None or res.get("is_error") or name not in replayed_tools:
             continue
         if name == "judge":
             try:
@@ -714,7 +726,10 @@ def tools_for_run(run: AgentRun, *, root: Path | None = None, llm_client: llm.Ll
     if s is None:
         raise RuntimeError("A diagram run must be attached to a session to rebuild its tools.")
     spec = engine.RunSpec.model_validate_json(run.spec_json)
-    return build_tool_group(rebuild_session(s, run, spec, root=root, client=llm_client))
+    rebuilt = rebuild_session(s, run, spec, root=root, client=llm_client)
+    if isinstance(rebuilt, svg_harness.SvgSession):
+        return svg_harness.build_tool_group(rebuilt)
+    return build_tool_group(rebuilt)
 
 
 def latest_approved(s: Session, run_id: int) -> artifacts.ArtifactRef | None:
@@ -730,6 +745,7 @@ def run_diagram(
     model: str | None = None,
     judge_model: str | None = None,
     allow_paid: bool = False,
+    arm: Literal["shapes", "svg"] = "shapes",
     font_files: list[str] | None = None,
     priority: llm.Priority = "high",
     max_turns: int = 30,
@@ -761,8 +777,11 @@ def run_diagram(
                 "or pass allow_paid / --allow-paid to spend money on purpose."
             )
     client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
-    vs = new_session(brief, font_files=fonts, judge_model=judge_name, client=client)
-    tools = build_tool_group(vs)
+    if arm == "svg":
+        svg_session = svg_harness.new_session(brief, font_files=fonts, judge_model=judge_name, client=client)
+        tools = svg_harness.build_tool_group(svg_session)
+    else:
+        tools = build_tool_group(new_session(brief, font_files=fonts, judge_model=judge_name, client=client))
     user = (
         "Draw this diagram.\n"
         + brief.to_text()
@@ -771,8 +790,8 @@ def run_diagram(
         + f"\nYou have {max_turns} turns."
     )
     spec = engine.RunSpec(
-        template_name=TEMPLATE,
-        system_prompt=SYSTEM_PROMPT,
+        template_name=svg_harness.TEMPLATE if arm == "svg" else TEMPLATE,
+        system_prompt=svg_harness.SYSTEM_PROMPT if arm == "svg" else SYSTEM_PROMPT,
         model=model or settings.diagram_model(),
         priority=priority,
         initial_user_message=user,
@@ -780,7 +799,7 @@ def run_diagram(
         budgets=engine.RunBudgets(max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=MAX_TOKENS_IN),
         criteria=brief.criteria(),
         inject_promoted_learnings=True,
-        context=_context(brief, judge_name, fonts, retrospect),
+        context=_context(brief, judge_name, fonts, retrospect, arm),
     )
     run = engine.create_run(s, spec)
     t0 = time.monotonic()
@@ -819,7 +838,7 @@ def finalize(s: Session, run_id: int, *, root: Path | None = None, seconds: floa
             s, rendered, kind="diagram_render", media_type="image/png", produced_by_run_id=run_id, root=root
         ).sha256
         vs = rebuild_session(s, row, spec, root=root, client=None)
-        problems = vs.report(vs.approved).problems
+        problems = vs.approved_report().problems
     if summary.status == "budget_exhausted":
         notes.append("The run stopped on its budget; the result is the last drawing the judge approved.")
     results = [
