@@ -2094,7 +2094,6 @@ export interface components {
             default_priority: "high" | "normal" | "low";
             /** Diagram Font */
             diagram_font: string;
-            sandbox_runner: string;
             /** Diagram Judge Model */
             diagram_judge_model: string;
             /** Diagram Model */
@@ -2146,6 +2145,11 @@ export interface components {
             review_split_chars: string;
             /** Review Workers */
             review_workers: string;
+            /**
+             * Sandbox Runner
+             * @enum {string}
+             */
+            sandbox_runner: "auto" | "monty" | "subprocess";
             /** Story Judge Model */
             story_judge_model: string;
             /** Story Model */
