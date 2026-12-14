@@ -570,6 +570,58 @@ def cmd_redraw(a: argparse.Namespace) -> int:
     return 0 if res.svg_sha256 is not None else 1
 
 
+def cmd_diagram(a: argparse.Namespace) -> int:
+    """Draw a diagram from a written brief: the author builds named shapes, a second model judges each step."""
+    from strata_python.svg import render
+
+    from strataagent.diagrams import harness as diagram_harness
+    from strataagent.diagrams.brief import DiagramBrief
+
+    src = Path(a.brief)
+    if not src.is_file():
+        sys.exit(f"No such brief: {src}")
+    try:
+        brief = DiagramBrief.model_validate_json(src.read_text())
+    except ValueError as e:
+        sys.exit(f"The brief is not valid: {e}")
+    with db.session() as s:
+        try:
+            res = diagram_harness.run_diagram(
+                s,
+                brief,
+                model=a.model,
+                judge_model=a.judge_model,
+                font_files=a.font or None,
+                priority=a.priority,
+                max_turns=a.max_turns,
+                max_cost_usd=a.max_cost,
+                retrospect=not a.no_retrospective,
+            )
+        except (KeyError, ValueError, RuntimeError) as e:
+            sys.exit(str(e))
+        if res.svg_sha256 is not None and a.out:
+            from strataagent import artifacts
+
+            _, data = artifacts.read_bytes(s, res.svg_sha256)
+            Path(a.out).write_bytes(data)
+            if a.png:
+                fonts = a.font or ([settings.diagram_font()] if settings.diagram_font() else [])
+                Path(a.png).write_bytes(render.render_svg_to_png(data.decode(), font_files=fonts))
+    if a.json:
+        print(res.model_dump_json(indent=1))
+        return 0
+    print(f"  run #{res.run.id} status={res.run.status} judgements={res.judgements} cost=${res.run.cost_usd:.4f}")
+    for note in res.notes:
+        print(f"  {note}")
+    for problem in res.problems:
+        print(f"  code check: {problem}")
+    if a.out and res.svg_sha256 is not None:
+        print(f"  wrote {a.out}")
+    for f in res.findings:
+        print(f"  [{f.priority}] {f.subject_kind}:{f.subject_name}: {f.expected}")
+    return 0 if res.svg_sha256 is not None and not res.problems else 1
+
+
 def cmd_retrospective(a: argparse.Namespace) -> int:
     """Have a model read a run's record and file what got in its way as problem reports."""
     from strataagent import llm, retrospective
@@ -876,6 +928,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     rd.add_argument("--json", action="store_true")
     rd.add_argument("--no-retrospective", action="store_true", help="skip the after-run analysis")
     rd.set_defaults(fn=cmd_redraw)
+    dg = sub.add_parser("diagram", help="draw a diagram from a written brief, judged by a second model at each step")
+    dg.add_argument(
+        "brief", help="the diagram brief (JSON: title, size, palette, elements, labels, relations, requirements)"
+    )
+    dg.add_argument("--out", help="write the last approved SVG here")
+    dg.add_argument("--png", help="with --out: also write its render here")
+    dg.add_argument(
+        "--font",
+        action="append",
+        help="a .ttf/.otf file labels are drawn in (repeatable; default: diagram_font setting)",
+    )
+    dg.add_argument("--model", help="author model id (default: diagram_model setting)")
+    dg.add_argument("--judge-model", help="judge model id (default: diagram_judge_model setting)")
+    dg.add_argument("--priority", choices=list(settings.PRIORITIES), default="high")
+    dg.add_argument("--max-turns", type=int, default=30)
+    dg.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the run tree, judge included")
+    dg.add_argument("--json", action="store_true")
+    dg.add_argument("--no-retrospective", action="store_true", help="skip the after-run analysis")
+    dg.set_defaults(fn=cmd_diagram)
     sp = sub.add_parser("story", help="write a listening story to a spec, iterating until three separate checks pass")
     sp.add_argument("spec", help="the story spec (JSON), as the strata-models story roles take it")
     sp.add_argument("--out", help="write the passing story JSON here")

@@ -1,0 +1,155 @@
+"""The diagram brief: what a picture drawn from words has to show, in a form code can check and a judge can read.
+
+A brief is written by whoever needs the picture (a lesson, a story scene, a map). It names the **elements** the
+picture is made of (their ids are the drawing's shape ids, so a check and a judge can both say which one is wrong),
+the **labels** it may print, the **palette** it may paint with, the **relations** in space between elements ("the
+hen is left of the barn"), and the **requirements**: sentences a person would check by looking. Each requirement is
+one frozen acceptance criterion (agent-design Keel `formats.md` §3c, rule 6 of §4h): the author must account for it
+as `met` at completion and the judge is given it as its rubric. Elements, labels and relations are also checked by
+code (`checks.py`), because a number can say where a box is though only a model can say whether a hen looks like one."""
+
+import re
+from typing import Literal
+
+from pydantic import Field, model_validator
+from strata_python.contracts import ApiModel
+
+ID = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")
+HEX = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+MAX_SIDE = 4000
+
+RelationKind = Literal[
+    "left_of", "right_of", "above", "below", "inside", "overlaps", "apart", "same_row", "same_column"
+]
+RELATIONS: tuple[str, ...] = (
+    "left_of",
+    "right_of",
+    "above",
+    "below",
+    "inside",
+    "overlaps",
+    "apart",
+    "same_row",
+    "same_column",
+)
+_PHRASE: dict[str, str] = {
+    "left_of": "is left of",
+    "right_of": "is right of",
+    "above": "is above",
+    "below": "is below",
+    "inside": "is inside",
+    "overlaps": "overlaps",
+    "apart": "does not touch",
+    "same_row": "is level with (same row as)",
+    "same_column": "is in line with (same column as)",
+}
+
+
+class Element(ApiModel):
+    """One thing in the picture. Its `id` is the id of the shape that draws it."""
+
+    id: str
+    what: str = Field(description="What it is and how it should look, in words.")
+
+
+class Relation(ApiModel):
+    """Where two elements sit relative to each other, measured on the render (their drawn bounding boxes)."""
+
+    a: str
+    relation: RelationKind
+    b: str
+    # How many pixels of give a relation allows: left_of holds when a ends no more than this past where b starts.
+    tolerance: float = 4.0
+
+
+class DiagramBrief(ApiModel):
+    """What to draw."""
+
+    title: str
+    width: int = 800
+    height: int = 600
+    background: str = "#ffffff"
+    font_family: str = "sans-serif"
+    # Colour roles the picture may use: a shape's fill and stroke must be one of these values (or none).
+    palette: dict[str, str] = Field(default_factory=lambda: {})
+    elements: list[Element] = Field(default_factory=lambda: [])
+    # The words the picture prints, each as a `text` shape. No other word may be drawn; every label must be.
+    labels: list[str] = Field(default_factory=lambda: [])
+    relations: list[Relation] = Field(default_factory=lambda: [])
+    requirements: list[str]
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "DiagramBrief":
+        if not 16 <= self.width <= MAX_SIDE or not 16 <= self.height <= MAX_SIDE:
+            raise ValueError(f"width and height are from 16 to {MAX_SIDE} pixels.")
+        if not HEX.match(self.background):
+            raise ValueError("background is a hex colour like #ffffff.")
+        for role, value in self.palette.items():
+            if not HEX.match(value):
+                raise ValueError(f"palette role {role!r} is {value!r}: use a hex colour like #c8b89a.")
+        ids = [e.id for e in self.elements]
+        for i in ids:
+            if not ID.match(i):
+                raise ValueError(
+                    f"element id {i!r} must start with a letter and use only letters, digits, '_' and '-' (max 32)."
+                )
+        if len(set(ids)) != len(ids):
+            raise ValueError("Element ids must differ.")
+        for r in self.relations:
+            for end in (r.a, r.b):
+                if end not in ids:
+                    raise ValueError(f"relation {r.a} {r.relation} {r.b}: {end!r} is not an element of the brief.")
+            if r.a == r.b:
+                raise ValueError(f"relation {r.a} {r.relation} {r.b} names one element twice.")
+        reqs = [q.strip() for q in self.requirements]
+        if not reqs or any(not q for q in reqs):
+            raise ValueError("A brief needs at least one requirement, and none may be empty.")
+        if len(set(reqs)) != len(reqs):
+            raise ValueError("Requirements must differ: each is accounted for by its exact text.")
+        self.requirements = reqs
+        return self
+
+    def palette_values(self) -> set[str]:
+        return {norm_colour(v) for v in self.palette.values()} | {norm_colour(self.background)}
+
+    def sentence(self, r: Relation) -> str:
+        return f"{r.a} {_PHRASE[r.relation]} {r.b}"
+
+    def criteria(self) -> list[str]:
+        """The frozen acceptance criteria: the requirements, verbatim. Code accounts for the rest (see `checks`)."""
+        return list(self.requirements)
+
+    def rubric(self) -> list[str]:
+        """What the judge is given: every requirement, then the elements and relations it should look for by id."""
+        out = list(self.requirements)
+        out += [f"[{e.id}] {e.what}" for e in self.elements]
+        out += [self.sentence(r) for r in self.relations]
+        if self.labels:
+            out.append("The picture prints exactly these labels and no other words: " + "; ".join(self.labels))
+        return out
+
+    def context(self) -> str:
+        return f"The picture is: {self.title}. Shapes are named by id; name the id of the worst one."
+
+    def to_text(self) -> str:
+        """The brief as the author reads it."""
+        lines = [f"Title: {self.title}", f"Size: {self.width}x{self.height} px, background {self.background}"]
+        if self.palette:
+            lines.append("Colours you may use: " + ", ".join(f"{k} {v}" for k, v in self.palette.items()))
+        if self.elements:
+            lines.append("Elements (draw each as a shape, or a few shapes, whose id is exactly this id):")
+            lines += [f"- {e.id}: {e.what}" for e in self.elements]
+        if self.relations:
+            lines.append("Where things sit:")
+            lines += [f"- {self.sentence(r)}" for r in self.relations]
+        if self.labels:
+            lines.append(
+                "Labels to print, each as a `text` shape (these words and no others): " + "; ".join(self.labels)
+            )
+        return "\n".join(lines)
+
+
+def norm_colour(colour: str) -> str:
+    """A hex colour in one spelling, so #ABC and #aabbcc compare equal."""
+    c = colour.lower()
+    return "#" + "".join(ch * 2 for ch in c[1:]) if len(c) == 4 else c

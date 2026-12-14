@@ -46,6 +46,13 @@ Redraw (`strata-agent redraw`, see docs/still-redraw.md):
   redraw_judge_model  model that judges each step; a different model from the one that draws, by default the cheaper
                       hosted model with the same role (a larger or paid model needs a stated reason).
 
+Diagrams (`strata-agent diagram`, see docs/diagrams.md; a picture drawn to a written brief):
+
+  diagram_model       model that draws (default: the chat role's model).
+  diagram_judge_model model that judges each step; a different model from the one that draws.
+  diagram_font        path of a .ttf or .otf file the renderer draws labels in (a brief with labels needs one: the renderer never uses system
+                      fonts, so a label draws nothing without it). `--font` on the command adds more. Empty (default): none.
+
 Stories (`strata-agent story`, see docs/stories.md; three different models, so nothing grades itself):
 
   story_model         model that writes and edits (default: the free group, Muse Ember preferred).
@@ -221,6 +228,9 @@ SETTINGS = Settings(
         Setting("review_data_model", default="small", normalise=non_empty),
         Setting("redraw_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("redraw_judge_model", default="gemini-3.8-flash-api", normalise=non_empty),
+        Setting("diagram_model", default="claude-haiku-5-5-api", normalise=non_empty),
+        Setting("diagram_judge_model", default="gemini-3.8-flash-api", normalise=non_empty),
+        Setting("diagram_font", default=""),
         Setting("story_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("story_judge_model", default="free:iceman-contributor-free-opencode-api", normalise=non_empty),
         Setting("story_sanity_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
@@ -337,6 +347,21 @@ def review_diff_format() -> Literal["unified", "numbered"]:
 def redraw_model() -> str:
     """Model that draws in a redraw run."""
     return SETTINGS.get("redraw_model")
+
+
+def diagram_model() -> str:
+    """Model that draws in a diagram run."""
+    return SETTINGS.get("diagram_model")
+
+
+def diagram_judge_model() -> str:
+    """Model that judges each step of a diagram run (a different model from the drawer)."""
+    return SETTINGS.get("diagram_judge_model")
+
+
+def diagram_font() -> str:
+    """A font file the diagram renderer draws labels in, or empty."""
+    return SETTINGS.get("diagram_font")
 
 
 def redraw_judge_model() -> str:

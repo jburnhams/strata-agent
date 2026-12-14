@@ -2092,6 +2092,12 @@ export interface components {
              * @enum {string}
              */
             default_priority: "high" | "normal" | "low";
+            /** Diagram Font */
+            diagram_font: string;
+            /** Diagram Judge Model */
+            diagram_judge_model: string;
+            /** Diagram Model */
+            diagram_model: string;
             /** Models Url */
             models_url: string;
             /** Redraw Judge Model */

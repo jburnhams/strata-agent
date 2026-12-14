@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from strataagent import channels, clarify, engine, gates, llm, mcp_client, settings, spinoffs
 from strataagent.builtins import keel_builtin_tools, make_ask_user_tool
 from strataagent.continuations import statuses_for
+from strataagent.diagrams import harness as diagram_harness
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.redraw import harness as redraw_harness
 from strataagent.stories import harness as story_harness
@@ -87,6 +88,10 @@ def default_tools_for_run(
     spec = engine.RunSpec.model_validate_json(run.spec_json)
     if spec.context.get("workload") == redraw_harness.WORKLOAD:
         group = redraw_harness.tools_for_run(run, root=artifact_root, llm_client=llm_client)
+        _attach_mcp_tools(group, spec, run)
+        return group
+    if spec.context.get("workload") == diagram_harness.WORKLOAD:
+        group = diagram_harness.tools_for_run(run, root=artifact_root, llm_client=llm_client)
         _attach_mcp_tools(group, spec, run)
         return group
     if spec.context.get("workload") == story_harness.WORKLOAD:
@@ -160,6 +165,7 @@ def _finish(
         if llm_client is not None:
             try:
                 redraw_harness.analyse_once(s, run, client=llm_client, root=artifact_root)
+                diagram_harness.analyse_once(s, run, client=llm_client, root=artifact_root)
             except (RuntimeError, ValueError, llm.LlmError):
                 logger.warning("The after-run analysis of run %s failed", run.id, exc_info=True)
     return engine.summarize_run(run)

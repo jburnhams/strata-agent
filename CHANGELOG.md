@@ -4,6 +4,16 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-14
 
+**Diagram task: draw a picture from a written brief (`diagrams/`, branch `claude/diagram-task`)**
+Jonathan: a task of its own, separate from redraw and vectorisation, for any "draw to a brief" (flashtap lessons, story scenes, `Hotspots` maps, `GridWorld` boards). Same drawing model and judge pattern, no reference picture: the brief's requirements are the frozen criteria and the judge's rubric.
+- `src/strataagent/diagrams/brief.py` (new): `DiagramBrief` (elements by shape id, labels, palette, relations, requirements).
+- `src/strataagent/diagrams/checks.py` (new): code checks measured on the render: element and label presence, palette, unlisted words, text that draws nothing without a font, and ten position relations on rendered boxes.
+- `src/strataagent/diagrams/harness.py` (new), `judge.py` (new): the tools, the reference-less pairwise judge that names the worst shape id, the regression guard (a step that breaks a held position is reverted without asking the judge), `Complete` that also needs the code checks to pass, replay from the ledger, `run_diagram`.
+- `src/strataagent/redraw/judge.py`: `reference_sha`, prompt and template are now optional, so the same two-order asking serves both tasks; `Judgement.worst_element`.
+- `src/strataagent/store.py`: accepted drawings of either task; picture labels for `diagram.judge`. `worker.py`: workload `diagram`. `cli.py`: `strata-agent diagram`. `settings.py`: `diagram_model`, `diagram_judge_model`, `diagram_font`. `web/openapi.json`.
+- `docs/diagrams.md` (new), `README.md`, `AGENTS.md`, `tests/unit/test_diagrams.py` (new), `tests/data/fonts/Silkscreen-Regular.ttf` (SIL OFL, from strata-python's tests).
+- Not built: the direct-SVG-patch arm, the strata-models `diagram` role evals (see `docs/diagrams.md`, "Not built").
+
 **The drawing model, SVG guard and renderer now come from strata-python (`strata_python.svg`, branch `claude/project-thread-gdc7ws`)**
 Jonathan: move the non-model SVG code into strata-python so a lesson's diagram task and a story's pictures share it with redraw. strata-python 0.7.26 holds it, with the `text` shape, a stricter guard and `font_files` for labels; this repo now imports it.
 - **removed** `src/strataagent/redraw/drawing.py`, `src/strataagent/vectorise/svg_guard.py` and `src/strataagent/vectorise/render.py`: the same code lives in `strata_python.svg` (`drawing`, `guard`, `render`).
