@@ -41,6 +41,12 @@ Redraw (`strata-agent redraw`, see docs/still-redraw.md):
   redraw_judge_model  model that judges each step; a different model from the one that draws, by default the cheaper
                       hosted model with the same role (a larger or paid model needs a stated reason).
 
+Stories (`strata-agent story`, see docs/stories.md; three different models, so nothing grades itself):
+
+  story_model         model that writes and edits (default: the free group, Muse Ember preferred).
+  story_judge_model   model that reads the story blind through the `judge-story` role (default: the free group, Iceman preferred).
+  story_sanity_model  model that does the last sense and wording check (default: the free group, Gemini Flash preferred).
+
   retrospective_model  model that reads a finished run and files what got in its way (`strata-agent retrospective`)."""
 
 import datetime
@@ -180,6 +186,9 @@ SETTINGS = Settings(
         Setting("review_data_model", default="small", normalise=non_empty),
         Setting("redraw_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("redraw_judge_model", default="gemini-3.8-flash-api", normalise=non_empty),
+        Setting("story_model", default="free:muse-ember-1.1-api", normalise=non_empty),
+        Setting("story_judge_model", default="free:iceman-contributor-free-opencode-api", normalise=non_empty),
+        Setting("story_sanity_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
         Setting("retrospective_model", default="gemini-3.8-flash-api", normalise=non_empty),
     ],
 )
@@ -284,6 +293,21 @@ def redraw_model() -> str:
 def redraw_judge_model() -> str:
     """Model that judges each step of a redraw run (a different model from the drawer)."""
     return SETTINGS.get("redraw_judge_model")
+
+
+def story_model() -> str:
+    """Model that writes and edits a story."""
+    return SETTINGS.get("story_model")
+
+
+def story_judge_model() -> str:
+    """Model that reads a story blind (the `judge-story` role)."""
+    return SETTINGS.get("story_judge_model")
+
+
+def story_sanity_model() -> str:
+    """Model that does the sanity check on a finished story."""
+    return SETTINGS.get("story_sanity_model")
 
 
 def retrospective_model() -> str:

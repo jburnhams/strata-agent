@@ -30,6 +30,7 @@ export GITHUB_TOKEN=...                       # read PRs; also needed to post (n
 ### Agentic vectorisation and still redraw
 
 - **Vectorisation of scanned illustrations** ([agentic-vectorisation-research-spec.md](agentic-vectorisation-research-spec.md)): a hybrid deterministic-controller + bounded-VLM harness pairing cheap vision-language models with geometric fitters and contour fallbacks. In the comparison gallery, Haiku runs open a review bound to the exact SVG digest; approve to record the artifact as pipeline output, or reject to block it (open reviews expire after seven days; API callers can request the same flow with `require_approval: true`).
+- **Listening stories** ([docs/stories.md](docs/stories.md)): an author model writes a short read-aloud story to a spec and iterates until the code checks, a blind judge (another model) and a sanity reader (a third) all pass the exact text; `strata-agent story spec.json`.
 - **Colour still redraw** ([docs/still-redraw.md](docs/still-redraw.md)): builds a clean SVG from a video still step by step, using a second model to judge whether each edit improves the render.
 
 ## Quick start
@@ -55,6 +56,7 @@ For hot-reload frontend development, run `./strata-agent serve` in one terminal 
 | [docs/review.md](docs/review.md) | Reviewing GitHub pull requests: the pipeline, the tools, the formats, posting, ReviewBench, what is not built. |
 | [docs/review-eval.md](docs/review-eval.md) | Review evaluation protocol: hypotheses, multi-provider labelling, blind scoring, dev/test split. |
 | [docs/review-prompt-changes.md](docs/review-prompt-changes.md) | Reviewer prompt version log, measured precision/recall, caveats, and open work. |
+| [docs/stories.md](docs/stories.md) | Writing a listening story, checked three ways: the gate, the tools, the first live trials. |
 | [docs/still-redraw.md](docs/still-redraw.md) | Redrawing a colour still as a clean SVG with a second model judging each edit. |
 | [docs/agent-design-gaps.md](docs/agent-design-gaps.md) | Feature-by-feature status against `agent-design` (implemented, prototype, not started). |
 | [docs/progress.md](docs/progress.md) | Log of what was tried, measured, and decided. |

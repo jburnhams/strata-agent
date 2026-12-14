@@ -3848,6 +3848,18 @@
      "review_workers": {
       "title": "Review Workers",
       "type": "string"
+     },
+     "story_judge_model": {
+      "title": "Story Judge Model",
+      "type": "string"
+     },
+     "story_model": {
+      "title": "Story Model",
+      "type": "string"
+     },
+     "story_sanity_model": {
+      "title": "Story Sanity Model",
+      "type": "string"
      }
     },
     "required": [
@@ -3871,6 +3883,9 @@
      "review_data_model",
      "redraw_model",
      "redraw_judge_model",
+     "story_model",
+     "story_judge_model",
+     "story_sanity_model",
      "retrospective_model"
     ],
     "title": "StrataAgentSettings",
