@@ -2133,6 +2133,12 @@ export interface components {
             review_split_chars: string;
             /** Review Workers */
             review_workers: string;
+            /** Story Judge Model */
+            story_judge_model: string;
+            /** Story Model */
+            story_model: string;
+            /** Story Sanity Model */
+            story_sanity_model: string;
         };
         /** StrataAgentSystemInfo */
         StrataAgentSystemInfo: {

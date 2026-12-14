@@ -492,6 +492,42 @@ def cmd_vectorise(args: argparse.Namespace) -> int:
     return 0  # pragma: no cover
 
 
+def cmd_story(a: argparse.Namespace) -> int:
+    """Write a story to a spec: the author iterates until the code checks, a blind judge and a sanity reader all pass."""
+    from strataagent.stories import harness as story_harness
+
+    src = Path(a.spec)
+    if not src.is_file():
+        sys.exit(f"No such spec: {src}")
+    spec = json.loads(src.read_text(encoding="utf-8"))
+    with db.session() as s:
+        try:
+            res, story = story_harness.run_story(
+                s,
+                spec,
+                model=a.model,
+                judge_model=a.judge_model,
+                sanity_model=a.sanity_model,
+                priority=a.priority,
+                max_turns=a.max_turns,
+                max_cost_usd=a.max_cost,
+            )
+        except (KeyError, ValueError, RuntimeError) as e:
+            sys.exit(str(e))
+    if story is not None and a.out:
+        Path(a.out).write_text(json.dumps(story, ensure_ascii=False, indent=1), encoding="utf-8")
+    if a.json:
+        print(res.model_dump_json(indent=1))
+        return 0 if res.approved else 1
+    print(
+        f"  run #{res.run.id} status={res.run.status} judgements={res.judgements} sanity={res.sanity_runs} cost=${res.run.cost_usd:.4f}"
+    )
+    for note in res.notes:
+        print(f"  {note}")
+    print("  approved: all three checks passed" if res.approved else "  not approved")
+    return 0 if res.approved else 1
+
+
 def cmd_redraw(a: argparse.Namespace) -> int:
     """Redraw a picture as a clean SVG: the author builds named shapes, a second model judges each step."""
     from strataagent.redraw import harness as redraw_harness
@@ -840,6 +876,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     rd.add_argument("--json", action="store_true")
     rd.add_argument("--no-retrospective", action="store_true", help="skip the after-run analysis")
     rd.set_defaults(fn=cmd_redraw)
+    sp = sub.add_parser("story", help="write a listening story to a spec, iterating until three separate checks pass")
+    sp.add_argument("spec", help="the story spec (JSON), as the strata-models story roles take it")
+    sp.add_argument("--out", help="write the passing story JSON here")
+    sp.add_argument("--model", help="author model id (default: story_model setting)")
+    sp.add_argument("--judge-model", help="blind judge model id (default: story_judge_model setting)")
+    sp.add_argument("--sanity-model", help="sanity checker model id (default: story_sanity_model setting)")
+    sp.add_argument("--priority", choices=list(settings.PRIORITIES), default="high")
+    sp.add_argument("--max-turns", type=int, default=24)
+    sp.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the run")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_story)
     rt = sub.add_parser("retrospective", help="have a model read a finished run and file what got in its way")
     rt.add_argument("run_id", type=int)
     rt.add_argument("--model", help="model id (default: retrospective_model setting)")
