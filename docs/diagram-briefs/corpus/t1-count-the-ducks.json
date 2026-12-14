@@ -37,5 +37,50 @@
   "There are exactly five ducks, easy to count",
   "The ducks are the same size, level, and do not overlap",
   "Every duck faces the same way"
- ]
+ ],
+ "spec": {
+  "intent": "A counting page: a child counts the ducks. Exactness matters more than beauty.",
+  "facts": [
+   "There must be exactly five ducks."
+  ],
+  "checks": [
+   {
+    "id": "count",
+    "look_for": "exactly five ducks can be counted without ambiguity",
+    "fail_if": "four, six or merged ducks",
+    "weight": 3,
+    "element": "ducks"
+   },
+   {
+    "id": "same",
+    "look_for": "ducks are the same size and level and face the same way",
+    "fail_if": "one is larger, off the row, or facing the other way",
+    "weight": 3,
+    "element": "ducks"
+   },
+   {
+    "id": "clear",
+    "look_for": "no duck overlaps another or the pond's edge",
+    "fail_if": "overlap or clipping",
+    "weight": 2,
+    "element": "ducks"
+   },
+   {
+    "id": "duck-reads",
+    "look_for": "each has a round body, head, orange beak and eye",
+    "fail_if": "a duck is a yellow circle only",
+    "weight": 2,
+    "element": "ducks"
+   }
+  ],
+  "composition": "A single even row across the middle of the pond.",
+  "style": "Friendly picture-book style for ages 4 to 7: flat colour, bold simple shapes, no tiny detail.",
+  "common_failures": [
+   "six ducks because of a wing shape counted as a duck",
+   "uneven gaps",
+   "ducks half out of the pond"
+  ],
+  "good": "five identical, evenly spaced ducks.",
+  "poor": "a cluster of yellow blobs of unclear number."
+ }
 }

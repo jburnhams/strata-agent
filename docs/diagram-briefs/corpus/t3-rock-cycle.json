@@ -83,5 +83,49 @@
   "Each process label sits beside the arrow it names",
   "Arrows do not cross boxes or each other more than necessary",
   "The five arrows have clear heads and point the right way"
- ]
+ ],
+ "spec": {
+  "intent": "Show how the three rock types change into each other.",
+  "facts": [
+   "Igneous weathers to sediment, which becomes sedimentary rock; heat and pressure make metamorphic rock; melting gives magma; cooling gives igneous."
+  ],
+  "checks": [
+   {
+    "id": "arrows",
+    "look_for": "five arrows connect the boxes in the described directions",
+    "fail_if": "an arrow reversed or missing",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "labels",
+    "look_for": "each process label sits beside its own arrow",
+    "fail_if": "label by the wrong arrow",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "crossings",
+    "look_for": "no arrow crosses a box and crossings are minimal",
+    "fail_if": "arrows cut through boxes",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "boxes",
+    "look_for": "three rock boxes and the magma are clearly separate",
+    "fail_if": "overlap",
+    "weight": 2,
+    "element": ""
+   }
+  ],
+  "composition": "Triangle with igneous on top; magma in the centre.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "arrow loops that touch other boxes",
+   "labels hanging in space"
+  ],
+  "good": "a clear flow diagram you can follow with a finger.",
+  "poor": "spaghetti of arrows."
+ }
 }

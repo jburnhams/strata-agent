@@ -63,5 +63,50 @@
   "Four discs of the same size in a row, in that order",
   "The lit part of each is the right shape for its phase",
   "Each label is under its disc"
- ]
+ ],
+ "spec": {
+  "intent": "Show four moon phases in order so a child can learn the names.",
+  "facts": [
+   "New moon: no lit part. First quarter: the right half lit. Full: all lit. Last quarter: the left half lit (northern hemisphere)."
+  ],
+  "checks": [
+   {
+    "id": "shapes",
+    "look_for": "each disc shows the right lit shape for its phase",
+    "fail_if": "a phase shows the wrong half or a crescent for a quarter",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "order",
+    "look_for": "new, first quarter, full, last quarter from left to right",
+    "fail_if": "order differs",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "size",
+    "look_for": "four equal discs on one row",
+    "fail_if": "sizes or heights differ",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "labels",
+    "look_for": "each label under its own disc and readable on the dark sky",
+    "fail_if": "a label is missing, swapped or unreadable",
+    "weight": 3,
+    "element": ""
+   }
+  ],
+  "composition": "Four equal discs evenly spaced; labels centred below.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "new moon invisible against the sky",
+   "quarter drawn as a crescent",
+   "lit side reversed"
+  ],
+  "good": "four crisp discs with the dark side faintly visible.",
+  "poor": "phases wrong or discs of different sizes."
+ }
 }

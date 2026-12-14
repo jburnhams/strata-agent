@@ -54,5 +54,57 @@
   "The fox sits on the hill and faces the moon",
   "The moon is the largest bright shape",
   "There are exactly five stars and none overlap the moon"
- ]
+ ],
+ "spec": {
+  "intent": "A calm bedtime page: a fox gazes at a big moon. A child should see at once who is looking at what.",
+  "facts": [
+   "A fox has pointed ears, a pointed muzzle and a long bushy tail with a pale tip."
+  ],
+  "checks": [
+   {
+    "id": "fox-reads",
+    "look_for": "the fox is recognisable as a fox from its ears, snout and tail, sitting side-on",
+    "fail_if": "it could be a cat, dog or a blob",
+    "weight": 3,
+    "element": "fox"
+   },
+   {
+    "id": "gaze",
+    "look_for": "the fox's head is raised and turned toward the moon",
+    "fail_if": "it faces away, down, or out of the picture",
+    "weight": 3,
+    "element": "fox"
+   },
+   {
+    "id": "moon-big",
+    "look_for": "the moon is the largest bright shape and clearly round",
+    "fail_if": "it is small, cropped, or not the brightest thing",
+    "weight": 2,
+    "element": "moon"
+   },
+   {
+    "id": "stars",
+    "look_for": "exactly five stars, separate from each other and from the moon",
+    "fail_if": "four or six stars, or a star touching the moon",
+    "weight": 3,
+    "element": "stars"
+   },
+   {
+    "id": "ground",
+    "look_for": "the fox sits on top of the hill, not floating or buried",
+    "fail_if": "the fox hovers or is half under the hill",
+    "weight": 2,
+    "element": "hill"
+   }
+  ],
+  "composition": "The moon top right, the fox bottom left, so the gaze crosses the page diagonally.",
+  "style": "Friendly picture-book style for ages 4 to 7: flat colour, bold simple shapes, no tiny detail.",
+  "common_failures": [
+   "fox facing away from the moon",
+   "stars scattered as many dots so they cannot be counted",
+   "fox is the same colour as the hill"
+  ],
+  "good": "an unmistakable fox in profile on a dark hill, head tipped up, a glowing moon, five clear stars.",
+  "poor": "orange blobs with no readable head, or a fox looking at the ground."
+ }
 }

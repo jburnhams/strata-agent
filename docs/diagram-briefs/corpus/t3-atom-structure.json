@@ -59,5 +59,49 @@
   "Exactly 3 protons, 4 neutrons and 3 electrons, easy to count",
   "Two electrons are on the inner orbit and one on the outer, each centred on its orbit line",
   "Each label has a leader line to one example particle"
- ]
+ ],
+ "spec": {
+  "intent": "Show a lithium atom's structure exactly.",
+  "facts": [
+   "Lithium has 3 protons, 4 neutrons and 3 electrons: 2 in the first shell and 1 in the second."
+  ],
+  "checks": [
+   {
+    "id": "counts",
+    "look_for": "3 protons, 4 neutrons and 3 electrons exactly, countable",
+    "fail_if": "any count wrong",
+    "weight": 3,
+    "element": "nucleus"
+   },
+   {
+    "id": "shells",
+    "look_for": "two electrons on the inner shell and one on the outer, each on its orbit line",
+    "fail_if": "wrong shell or off the line",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "nucleus",
+    "look_for": "tight cluster at the centre",
+    "fail_if": "scattered",
+    "weight": 2,
+    "element": "nucleus"
+   },
+   {
+    "id": "leaders",
+    "look_for": "each of three labels has a leader to one particle",
+    "fail_if": "wrong target",
+    "weight": 2,
+    "element": ""
+   }
+  ],
+  "composition": "Concentric circles centred in the picture.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "a fourth electron",
+   "protons and neutrons the same colour"
+  ],
+  "good": "a correct, countable atom.",
+  "poor": "wrong counts."
+ }
 }

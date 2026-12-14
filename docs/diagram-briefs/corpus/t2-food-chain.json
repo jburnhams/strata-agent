@@ -63,5 +63,49 @@
   "Arrows point from the eaten to the eater (grass to rabbit to fox to eagle)",
   "Four organisms in one row, each recognisable",
   "Labels sit under their organisms"
- ]
+ ],
+ "spec": {
+  "intent": "Show who eats whom in a grassland.",
+  "facts": [
+   "Grass is eaten by the rabbit, the rabbit by the fox, the fox by the eagle (arrows show energy flow toward the eater)."
+  ],
+  "checks": [
+   {
+    "id": "direction",
+    "look_for": "every arrow points from the eaten to the eater",
+    "fail_if": "any arrow reversed",
+    "weight": 3,
+    "element": "arrows"
+   },
+   {
+    "id": "organisms",
+    "look_for": "each organism is recognisable",
+    "fail_if": "two look alike",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "order",
+    "look_for": "grass, rabbit, fox, eagle left to right",
+    "fail_if": "order differs",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "labels",
+    "look_for": "names under their organisms",
+    "fail_if": "wrong or overlapping",
+    "weight": 2,
+    "element": ""
+   }
+  ],
+  "composition": "A left-to-right chain with arrows between neighbours.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "arrows reversed",
+   "eagle looks like a bird blob"
+  ],
+  "good": "four recognisable organisms and three clear arrows.",
+  "poor": "arrows wrong way."
+ }
 }

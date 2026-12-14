@@ -15,3 +15,7 @@ Run them (free groups only):
     strata-agent diagram-arms docs/diagram-briefs/corpus --tier 3,4 --arms svg:direct_xml,svg:full
 
 The primary measure is the share of briefs where every requirement is met on the final render, reported per arm and, with `--tier`, per difficulty. Elements and relations are checked by code; requirements by the judge. Tier 4 requirements ("feels magical", "no two leaders cross") are intentionally ones a judge can fail, to leave room above the easy tiers.
+
+## The judge spec
+
+Every brief carries a `spec` (`JudgeSpec` in `diagrams/brief.py`), written the way flashtap lessons and stories are specified: the purpose and audience, ground-truth `facts` the picture must not contradict, `checks` (each with what a person sees when right, what when wrong, a weight 1 to 3 and the element it is about), composition, style, common failures, and what an excellent and a failing picture look like. The judge gets it appended to the brief's rubric; the author never sees it (it would be the answer key). Checks can be scored one by one in an eval, and weight 3 marks the ones a picture cannot fail and be acceptable.

@@ -58,5 +58,49 @@
   "The three boxes are the same size; molecule counts and spacing clearly show packed, close, and sparse",
   "Every molecule is a real H2O shape (one O, two H), none are stray circles",
   "Labels sit above their boxes and there are arrows for heating between them"
- ]
+ ],
+ "spec": {
+  "intent": "Show the three states of water at molecular level.",
+  "facts": [
+   "Solid: regular lattice. Liquid: close but irregular. Gas: far apart. A water molecule is one O and two H at about 104 degrees."
+  ],
+  "checks": [
+   {
+    "id": "molecules",
+    "look_for": "every molecule has one O and two H",
+    "fail_if": "stray circles",
+    "weight": 3,
+    "element": "molecule"
+   },
+   {
+    "id": "spacing",
+    "look_for": "solid regular, liquid irregular, gas sparse",
+    "fail_if": "same spacing",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "counts",
+    "look_for": "about 12, 12 and 6",
+    "fail_if": "wildly off",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "arrows",
+    "look_for": "heating arrows between boxes",
+    "fail_if": "missing",
+    "weight": 1,
+    "element": ""
+   }
+  ],
+  "composition": "Three equal boxes in a row.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "molecules as plain circles",
+   "liquid also a lattice"
+  ],
+  "good": "clearly different spacing.",
+  "poor": "three boxes of dots."
+ }
 }

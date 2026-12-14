@@ -57,5 +57,48 @@
   "Three chairs of clearly decreasing size left to right",
   "All three have the same design, only the size differs",
   "Each label sits under its chair"
- ]
+ ],
+ "spec": {
+  "intent": "Show the three bears' chairs for the story.",
+  "facts": [
+   "Papa is big, Mama medium, Baby small."
+  ],
+  "checks": [
+   {
+    "id": "sizes",
+    "look_for": "three chairs of clearly decreasing size from left to right",
+    "fail_if": "equal sizes or wrong order",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "same-design",
+    "look_for": "all three have the same design",
+    "fail_if": "designs differ, not just size",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "floor",
+    "look_for": "all stand on the floor",
+    "fail_if": "float",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "labels",
+    "look_for": "Papa under the big one, Mama the medium, Baby the small",
+    "fail_if": "swapped",
+    "weight": 3,
+    "element": ""
+   }
+  ],
+  "composition": "Three chairs along the floor, labels beneath.",
+  "style": "Friendly picture-book style for ages 4 to 7: flat colour, bold simple shapes, no tiny detail.",
+  "common_failures": [
+   "chairs the same height with different widths"
+  ],
+  "good": "three clearly scaled chairs.",
+  "poor": "chairs hard to tell apart."
+ }
 }

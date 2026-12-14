@@ -81,5 +81,49 @@
   "The path leads the eye from the girl to the moon through a sense of depth (things further away are smaller)",
   "The girl and the fox are the clear focus; the trees frame them",
   "It feels magical and calm: glowing fireflies and moonlight, not a flat set of shapes"
- ]
+ ],
+ "spec": {
+  "intent": "A magical picture-book spread.",
+  "facts": [
+   "Things further away are smaller and lower in contrast."
+  ],
+  "checks": [
+   {
+    "id": "focus",
+    "look_for": "the girl and fox are the clear focus, centred on the path",
+    "fail_if": "lost among the trees",
+    "weight": 3,
+    "element": "girl"
+   },
+   {
+    "id": "depth",
+    "look_for": "path narrows toward the moon, with overlapping trees giving depth",
+    "fail_if": "flat layout",
+    "weight": 3,
+    "element": "path"
+   },
+   {
+    "id": "mood",
+    "look_for": "moonlight and glowing fireflies feel magical and calm",
+    "fail_if": "harsh colours",
+    "weight": 2,
+    "element": "fireflies"
+   },
+   {
+    "id": "details",
+    "look_for": "five toadstools and about eight fireflies",
+    "fail_if": "absurd counts",
+    "weight": 1,
+    "element": "mushrooms"
+   }
+  ],
+  "composition": "Triangular composition leading up to the moon.",
+  "style": "Friendly picture-book style for ages 4 to 7: flat colour, bold simple shapes, no tiny detail.",
+  "common_failures": [
+   "flat cut-out look",
+   "girl facing the viewer"
+  ],
+  "good": "a warm, deep scene.",
+  "poor": "flat shapes with no depth."
+ }
 }

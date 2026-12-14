@@ -89,5 +89,67 @@
   "Blue on the left side and red on the right, as a textbook shows it",
   "The left ventricle wall is visibly thicker than the right",
   "Each label is joined by a line to the right chamber or vessel and no lines cross"
- ]
+ ],
+ "spec": {
+  "intent": "Teach the four chambers and blood flow of the heart.",
+  "facts": [
+   "In textbook view the right side of the heart is on the picture's left.",
+   "Deoxygenated blood (blue) fills the right atrium and ventricle; oxygenated blood (red) the left.",
+   "The left ventricle wall is thickest.",
+   "The vena cava enters the right atrium; the aorta leaves the left ventricle."
+  ],
+  "checks": [
+   {
+    "id": "sides",
+    "look_for": "blue chambers on the picture's left and red on the right",
+    "fail_if": "colours swapped or mixed",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "wall",
+    "look_for": "the left ventricle wall is visibly thicker than the right",
+    "fail_if": "walls equal",
+    "weight": 3,
+    "element": "lv"
+   },
+   {
+    "id": "layout",
+    "look_for": "atria above their ventricles",
+    "fail_if": "an atrium below a ventricle",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "vessels",
+    "look_for": "vena cava into the right atrium, aorta out of the top",
+    "fail_if": "vessels attach to the wrong chamber",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "flow",
+    "look_for": "arrows show right atrium to right ventricle and left atrium to left ventricle",
+    "fail_if": "arrows backwards",
+    "weight": 2,
+    "element": "flow"
+   },
+   {
+    "id": "leaders",
+    "look_for": "six labels, each with a leader ending on its own part, none crossing",
+    "fail_if": "wrong target or crossing",
+    "weight": 3,
+    "element": ""
+   }
+  ],
+  "composition": "Heart upright, apex down, labels in margins.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "colours reversed",
+   "aorta from the atrium",
+   "labels over the heart"
+  ],
+  "good": "anatomically correct and cleanly labelled.",
+  "poor": "looks like a Valentine heart with four boxes."
+ }
 }

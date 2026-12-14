@@ -64,6 +64,52 @@ class Relation(ApiModel):
     tolerance: float = 4.0
 
 
+class Check(ApiModel):
+    """One thing the judge looks for in the picture, with the failure that would break it."""
+
+    id: str
+    look_for: str = Field(description="What a person sees when it is right.")
+    fail_if: str = Field(description="What a person sees when it is wrong.")
+    weight: int = Field(default=2, ge=1, le=3, description="3 matters most: a picture failing it is not acceptable.")
+    element: str = Field(default="", description="The element id it is about, when it is about one.")
+
+
+class JudgeSpec(ApiModel):
+    """What only the judge reads: the detailed specification of a good picture, the way a lesson or story is specified.
+
+    The author never sees it (it would be the answer key); the judge gets it appended to the brief's own rubric, and an
+    eval can score a picture against `checks` one by one."""
+
+    intent: str = Field(description="What the picture is for, who looks at it, and what they should take from it.")
+    facts: list[str] = Field(default_factory=lambda: [], description="Ground truth the picture must not contradict.")
+    checks: list[Check] = Field(default_factory=lambda: [])
+    composition: str = Field(default="", description="Reading order, focus, spacing, balance.")
+    style: str = Field(default="", description="How it should look: line, colour, friendliness, detail level.")
+    common_failures: list[str] = Field(
+        default_factory=lambda: [], description="Mistakes pictures like this usually make."
+    )
+    good: str = Field(default="", description="What an excellent picture of this looks like.")
+    poor: str = Field(default="", description="What a picture that fails looks like.")
+
+    def lines(self) -> list[str]:
+        out = [f"Purpose: {self.intent}"]
+        out += [f"Fact (must not be contradicted): {f}" for f in self.facts]
+        out += [
+            f"Check {c.id} (weight {c.weight}{', ' + c.element if c.element else ''}): right when {c.look_for}; wrong when {c.fail_if}"
+            for c in self.checks
+        ]
+        if self.composition:
+            out.append(f"Composition: {self.composition}")
+        if self.style:
+            out.append(f"Style: {self.style}")
+        out += [f"Common failure: {f}" for f in self.common_failures]
+        if self.good:
+            out.append(f"An excellent picture: {self.good}")
+        if self.poor:
+            out.append(f"A failing picture: {self.poor}")
+        return out
+
+
 class DiagramBrief(ApiModel):
     """What to draw."""
 
@@ -81,6 +127,8 @@ class DiagramBrief(ApiModel):
     labels: list[str] = Field(default_factory=lambda: [])
     relations: list[Relation] = Field(default_factory=lambda: [])
     requirements: list[str]
+    # The detailed specification only the judge reads (never shown to the author): see `JudgeSpec`.
+    spec: JudgeSpec | None = None
     # Set only on the brief of a section sub-agent: (x, y, width, height), the part of the picture its elements stay in.
     region: tuple[int, int, int, int] | None = None
 
@@ -107,6 +155,10 @@ class DiagramBrief(ApiModel):
                     raise ValueError(f"relation {r.a} {r.relation} {r.b}: {end!r} is not an element of the brief.")
             if r.a == r.b:
                 raise ValueError(f"relation {r.a} {r.relation} {r.b} names one element twice.")
+        if self.spec is not None:
+            for c in self.spec.checks:
+                if c.element and c.element not in ids:
+                    raise ValueError(f"spec check {c.id!r} names {c.element!r}, which is not an element of the brief.")
         reqs = [q.strip() for q in self.requirements]
         if not reqs or any(not q for q in reqs):
             raise ValueError("A brief needs at least one requirement, and none may be empty.")
@@ -144,6 +196,7 @@ class DiagramBrief(ApiModel):
                 "relations": [r for r in self.relations if r.a in ids and r.b in ids],
                 "labels": list(labels or []),
                 "requirements": reqs,
+                "spec": None,
                 "region": region,
             }
         )
@@ -165,6 +218,8 @@ class DiagramBrief(ApiModel):
         out += [self.sentence(r) for r in self.relations]
         if self.labels:
             out.append("The picture prints exactly these labels and no other words: " + "; ".join(self.labels))
+        if self.spec is not None:
+            out += self.spec.lines()
         return out
 
     def context(self) -> str:

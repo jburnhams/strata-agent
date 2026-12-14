@@ -6,7 +6,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 **Diagram corpus for evals**
 Jonathan: a list of scientific, educational and children's-story illustrations across difficulty, some very hard, for future evals.
-- `docs/diagram-briefs/corpus/`: 24 briefs (6 per tier: easy, medium, hard, very hard; science, education, story) with `index.json` and a README. `diagram-arms` takes a folder and `--tier 3,4`.
+- `docs/diagram-briefs/corpus/`: 24 briefs (6 per tier: easy, medium, hard, very hard; science, education, story) with `index.json` and a README. `diagram-arms` takes a folder and `--tier 3,4`. Each brief has a judge-only `spec` (purpose, facts, weighted checks, composition, style, common failures, good and poor anchors), appended to the judge's rubric and never shown to the author.
 
 **Evaluation ladder: `svg:<profile>` arms**
 Jonathan: compare against ordinary direct output with five steps: direct XML, Monty with strings, with XML helpers, with domain libraries, with inspection tools.

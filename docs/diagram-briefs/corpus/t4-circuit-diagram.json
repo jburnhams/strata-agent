@@ -61,5 +61,49 @@
   "Both lamps sit on separate branches wired in parallel, each branch joined at two junction dots",
   "The wire is a single complete loop with only right angles and no crossings",
   "Symbols are the standard ones and labels sit beside, not on, the wires"
- ]
+ ],
+ "spec": {
+  "intent": "A standard circuit diagram.",
+  "facts": [
+   "Parallel lamps share both junctions; each branch has its own lamp; the switch is on the main wire; an open switch means the circuit is broken."
+  ],
+  "checks": [
+   {
+    "id": "parallel",
+    "look_for": "two lamps each on their own branch between two junction dots",
+    "fail_if": "lamps in series",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "loop",
+    "look_for": "one complete rectilinear loop, right angles only",
+    "fail_if": "diagonal wires or a gap",
+    "weight": 3,
+    "element": "wires"
+   },
+   {
+    "id": "symbols",
+    "look_for": "battery, open switch and lamp symbols are the standard ones",
+    "fail_if": "wrong symbols",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "labels",
+    "look_for": "beside, not on, the wires",
+    "fail_if": "over wires",
+    "weight": 2,
+    "element": ""
+   }
+  ],
+  "composition": "Rectangle layout with branches stacked.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "lamps in series",
+   "wires crossing without a dot"
+  ],
+  "good": "a textbook circuit.",
+  "poor": "looks like a series circuit."
+ }
 }

@@ -141,3 +141,21 @@ def test_the_corpus_is_valid_and_has_six_briefs_in_each_of_four_tiers():
         ids = {e.id for e in brief.elements}
         assert all(r.a in ids and r.b in ids for r in brief.relations), entry["file"]
         assert brief.requirements, entry["file"]
+
+
+def test_every_corpus_brief_has_a_judge_spec_the_author_never_sees():
+    from strataagent.diagrams.brief import DiagramBrief
+
+    root = Path(__file__).resolve().parents[2] / "docs" / "diagram-briefs" / "corpus"
+    for f in sorted(root.glob("t*.json")):
+        brief = DiagramBrief.model_validate_json(f.read_text())
+        assert brief.spec is not None, f.name
+        assert len(brief.spec.checks) >= 3, f.name
+        assert brief.spec.facts, f.name
+        assert brief.spec.intent, f.name
+        assert any(c.weight == 3 for c in brief.spec.checks), f.name
+        rubric = "\n".join(brief.rubric())
+        assert "Purpose:" in rubric, f.name
+        assert "Check " in rubric, f.name
+        assert "Purpose:" not in brief.to_text(), f.name
+        assert brief.section([brief.elements[0].id]).spec is None

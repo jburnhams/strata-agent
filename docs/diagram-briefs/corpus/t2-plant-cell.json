@@ -76,5 +76,57 @@
   "Labels connect to their parts with thin lines that do not cross each other",
   "The nucleus is left of the large vacuole, all inside the wall",
   "The wall is visibly thicker than the membrane"
- ]
+ ],
+ "spec": {
+  "intent": "Label the main parts of a plant cell for a school science book.",
+  "facts": [
+   "A plant cell has a cell wall outside the membrane, a nucleus, one large central vacuole and chloroplasts."
+  ],
+  "checks": [
+   {
+    "id": "wall",
+    "look_for": "a thick wall, with a thinner membrane inside it",
+    "fail_if": "one outline only, or the membrane thicker than the wall",
+    "weight": 3,
+    "element": "wall"
+   },
+   {
+    "id": "nucleus",
+    "look_for": "a round nucleus with a darker nucleolus",
+    "fail_if": "no nucleolus or nucleus outside the cell",
+    "weight": 2,
+    "element": "nucleus"
+   },
+   {
+    "id": "vacuole",
+    "look_for": "a large vacuole filling much of the cell",
+    "fail_if": "tiny or missing",
+    "weight": 3,
+    "element": "vacuole"
+   },
+   {
+    "id": "chloroplasts",
+    "look_for": "at least two green chloroplasts with a visible inner structure",
+    "fail_if": "plain green ovals with no structure",
+    "weight": 2,
+    "element": "chloroplast1"
+   },
+   {
+    "id": "leaders",
+    "look_for": "every label has a thin leader to its own part and no two leaders cross",
+    "fail_if": "a label floats, a leader points at the wrong part, or leaders cross",
+    "weight": 3,
+    "element": ""
+   }
+  ],
+  "composition": "Cell centred and large; labels in margins left and right.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "labels on the shapes themselves",
+   "membrane and wall confused",
+   "chloroplasts outside the cell"
+  ],
+  "good": "tidy cell, five leaders that do not cross.",
+  "poor": "blobs inside a box with labels dropped nearby."
+ }
 }

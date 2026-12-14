@@ -80,5 +80,56 @@
   "The carpel is in the centre with the stamens either side",
   "Eight labels, each with a leader line to its own part, no leader lines cross",
   "Ovules are inside the ovary"
- ]
+ ],
+ "spec": {
+  "intent": "Label the reproductive parts of a flower.",
+  "facts": [
+   "Stamen = filament + anther; carpel = stigma + style + ovary containing ovules; sepals sit under the petals."
+  ],
+  "checks": [
+   {
+    "id": "carpel",
+    "look_for": "carpel central, stigma on top, style a thin line, ovary at base",
+    "fail_if": "parts out of order",
+    "weight": 3,
+    "element": "ovary"
+   },
+   {
+    "id": "stamens",
+    "look_for": "two stamens either side with an anther each",
+    "fail_if": "stamens inside the carpel",
+    "weight": 2,
+    "element": "stamen1"
+   },
+   {
+    "id": "ovules",
+    "look_for": "two ovules inside the ovary",
+    "fail_if": "ovules outside",
+    "weight": 3,
+    "element": "ovary"
+   },
+   {
+    "id": "leaders",
+    "look_for": "eight labels, each with a leader to its own part, none crossing",
+    "fail_if": "wrong or crossing",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "sepals",
+    "look_for": "sepals under the flower head",
+    "fail_if": "over the petals",
+    "weight": 1,
+    "element": "sepal"
+   }
+  ],
+  "composition": "Flower in the middle, labels left and right.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "anther at the base",
+   "labels on the parts"
+  ],
+  "good": "textbook cross-section.",
+  "poor": "pretty flower with no clear parts."
+ }
 }

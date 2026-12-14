@@ -64,5 +64,42 @@
   "Each label is directly under the shape it names",
   "The shapes are about the same height and evenly spaced",
   "The square is a true square"
- ]
+ ],
+ "spec": {
+  "intent": "Teach four shape names.",
+  "facts": [
+   "A square has four equal sides and square corners; a rectangle has two long and two short sides."
+  ],
+  "checks": [
+   {
+    "id": "true-shapes",
+    "look_for": "the square is square, the rectangle clearly not square, the triangle has three straight sides",
+    "fail_if": "the square is oblong or the triangle is rounded",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "labels",
+    "look_for": "each name is under its own shape and spelt as listed",
+    "fail_if": "labels swapped or misspelt",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "spacing",
+    "look_for": "even spacing and similar height",
+    "fail_if": "crowded or ragged",
+    "weight": 1,
+    "element": ""
+   }
+  ],
+  "composition": "A single row, labels centred beneath.",
+  "style": "Friendly picture-book style for ages 4 to 7: flat colour, bold simple shapes, no tiny detail.",
+  "common_failures": [
+   "rectangle nearly square",
+   "label centred under the wrong shape"
+  ],
+  "good": "four crisp shapes, four correct labels.",
+  "poor": "wrong shape under a name."
+ }
 }

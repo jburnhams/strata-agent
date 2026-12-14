@@ -99,5 +99,49 @@
   "It is a tree: every box but the root has exactly one line to a parent above it",
   "No lines cross, and siblings are evenly spaced on one row",
   "Each box is large enough for its label with a margin and a small icon is drawn in each leaf"
- ]
+ ],
+ "spec": {
+  "intent": "A branching classification tree.",
+  "facts": [
+   "Vertebrates: fish, amphibians, reptiles, birds, mammals. Invertebrates: insects, molluscs."
+  ],
+  "checks": [
+   {
+    "id": "tree",
+    "look_for": "every box except the root has exactly one parent line",
+    "fail_if": "orphan box or two parents",
+    "weight": 3,
+    "element": "root"
+   },
+   {
+    "id": "crossing",
+    "look_for": "no lines cross",
+    "fail_if": "lines cross",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "spacing",
+    "look_for": "siblings evenly spaced on a row",
+    "fail_if": "ragged",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "fit",
+    "look_for": "labels fit in boxes with margin and each leaf has an icon",
+    "fail_if": "overflow or no icon",
+    "weight": 2,
+    "element": ""
+   }
+  ],
+  "composition": "Root at top centre; two branches; leaves on the bottom row.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "molluscs under vertebrates",
+   "label overflow"
+  ],
+  "good": "tidy tree.",
+  "poor": "tangled lines."
+ }
 }

@@ -67,5 +67,51 @@
   "Rain falls from the cloud to the land, not to the sea",
   "The rising arrow starts at the sea and points at the cloud",
   "Each of the three labels sits beside the step it names"
- ]
+ ],
+ "spec": {
+  "intent": "Explain evaporation, condensation and precipitation to a young child in one glance.",
+  "facts": [
+   "Water rises from the sea (evaporation), cools into cloud (condensation), then falls as rain onto land.",
+   "Rain falls down, never up."
+  ],
+  "checks": [
+   {
+    "id": "direction",
+    "look_for": "one arrow rises from the sea to the cloud, rain lines fall from cloud to land",
+    "fail_if": "arrows point the wrong way or rain falls upward",
+    "weight": 3,
+    "element": "arrow_up"
+   },
+   {
+    "id": "rain-on-land",
+    "look_for": "the rain lands on the land strip",
+    "fail_if": "rain falls on the sea only, or nowhere",
+    "weight": 2,
+    "element": "rain"
+   },
+   {
+    "id": "labels",
+    "look_for": "evaporation is by the rising arrow, condensation by the cloud, rain by the falling lines",
+    "fail_if": "a label is by the wrong step or on top of something",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "elements",
+    "look_for": "sun, sea, land and cloud are all there and distinguishable",
+    "fail_if": "one is missing or two look the same",
+    "weight": 2,
+    "element": ""
+   }
+  ],
+  "composition": "Left to right: sea and sun, cloud centre, land right, so the loop reads in order.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "labels swapped",
+   "arrow without a head",
+   "rain drawn as a solid block"
+  ],
+  "good": "a clear loop with each label by its own step.",
+  "poor": "right objects with labels in the wrong places."
+ }
 }

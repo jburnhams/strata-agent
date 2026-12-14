@@ -101,5 +101,57 @@
   "The organs are in anatomically sensible places and order, with the stomach on the picture's left and the liver on the right",
   "The small intestine is a believable coil, framed by the large intestine",
   "Nine labels, each with a leader line ending on its organ; no two leaders cross; no label covers an organ"
- ]
+ ],
+ "spec": {
+  "intent": "Anatomy diagram of the digestive system for school.",
+  "facts": [
+   "Order: mouth, oesophagus, stomach, small intestine, large intestine, rectum; liver on the right, stomach on the left of the picture; gall bladder under liver; pancreas behind stomach."
+  ],
+  "checks": [
+   {
+    "id": "order",
+    "look_for": "organs appear in digestive order top to bottom",
+    "fail_if": "order wrong",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "sides",
+    "look_for": "stomach on picture's left, liver on right",
+    "fail_if": "reversed",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "intestines",
+    "look_for": "small intestine coiled, framed by the large",
+    "fail_if": "large inside small or no coil",
+    "weight": 3,
+    "element": "small"
+   },
+   {
+    "id": "organs",
+    "look_for": "gall bladder, pancreas and liver all identifiable",
+    "fail_if": "missing or wrong place",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "leaders",
+    "look_for": "nine labels, each with a leader to its organ, none crossing, none covering an organ",
+    "fail_if": "crossing or wrong",
+    "weight": 3,
+    "element": ""
+   }
+  ],
+  "composition": "Body outline centred; labels in two margin columns.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "liver on the wrong side",
+   "large intestine drawn as a coil",
+   "labels over organs"
+  ],
+  "good": "plausible anatomy with clean labelling.",
+  "poor": "a pile of coloured shapes."
+ }
 }

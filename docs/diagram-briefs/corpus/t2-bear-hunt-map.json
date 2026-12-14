@@ -63,5 +63,49 @@
   "The path visits the five places in that order and ends at the cave",
   "Each place is a clearly different colour and texture",
   "Labels do not cover the path"
- ]
+ ],
+ "spec": {
+  "intent": "A map for the bear hunt story so children can follow the journey.",
+  "facts": [
+   "The journey goes through grass, river, mud, forest, to the cave."
+  ],
+  "checks": [
+   {
+    "id": "order",
+    "look_for": "the path visits grass, river, mud, forest, cave in that order",
+    "fail_if": "a place is skipped or order differs",
+    "weight": 3,
+    "element": "path"
+   },
+   {
+    "id": "distinct",
+    "look_for": "each place has its own colour and texture",
+    "fail_if": "two look alike",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "labels",
+    "look_for": "labels beside places and never on the path",
+    "fail_if": "label hides the path",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "end",
+    "look_for": "the path ends at the cave",
+    "fail_if": "ends elsewhere",
+    "weight": 3,
+    "element": "cave"
+   }
+  ],
+  "composition": "Start at bottom left, finish top right.",
+  "style": "Friendly picture-book style for ages 4 to 7: flat colour, bold simple shapes, no tiny detail.",
+  "common_failures": [
+   "path that bypasses the river",
+   "labels over the path"
+  ],
+  "good": "an inviting map with a clear route.",
+  "poor": "unclear route."
+ }
 }
