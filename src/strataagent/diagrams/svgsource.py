@@ -85,12 +85,19 @@ def _prop(el: ET.Element, name: str) -> str | None:
 
 
 def _normalise(root: ET.Element, brief: DiagramBrief) -> None:
-    """The size and font are the brief's, whatever the author wrote: set them on the root."""
+    """The size, font and background are the brief's, whatever the author wrote: set on the root, and a background rect
+    (marked `data-bg`, no id) is kept first, so a document written whole cannot lose the brief's background colour."""
     root.set("width", str(brief.width))
     root.set("height", str(brief.height))
     root.set("viewBox", f"0 0 {brief.width} {brief.height}")
     if "font-family" not in root.attrib:
         root.set("font-family", brief.font_family)
+    for old in [el for el in root if el.attrib.get("data-bg")]:
+        root.remove(old)
+    bg = ET.Element(
+        _q("rect"), {"data-bg": "1", "width": str(brief.width), "height": str(brief.height), "fill": brief.background}
+    )
+    root.insert(0, bg)
 
 
 def normalise(source: str, brief: DiagramBrief) -> tuple[str, ET.Element]:

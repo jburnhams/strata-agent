@@ -40,6 +40,16 @@ def test_the_blank_document_carries_the_briefs_size_font_and_background():
     assert svgsource.parse(svgsource.empty_source(BRIEF))[0].attrib["fill"] == BRIEF.background
 
 
+def test_a_document_written_whole_keeps_the_briefs_background_exactly_once():
+    text, _ = svgsource.normalise(GOOD, make_brief(background="#e8f0d8"))
+    root = svgsource.parse(text)
+    assert root[0].attrib["fill"] == "#e8f0d8"
+    assert root[0].attrib["data-bg"] == "1"
+    again, _ = svgsource.normalise(text, make_brief(background="#e8f0d8"))
+    assert again == text
+    assert sum(1 for el in svgsource.parse(again) if el.attrib.get("data-bg")) == 1
+
+
 def test_a_good_document_passes_every_check_on_the_render():
     text, problems = svgsource.change(svgsource.empty_source(BRIEF), GOOD, BRIEF)
     assert problems == []
