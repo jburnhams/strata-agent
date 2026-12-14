@@ -259,3 +259,29 @@ def test_a_pure_generator_is_reproduced_from_its_history_and_a_parent_is_recorde
     bad = sandbox.reproduce(db_session, forged.sha256, root=tmp_path)
     assert bad.ok is False
     assert "different" in bad.detail
+
+
+def test_a_loop_of_host_calls_stops_at_the_cap_and_the_tool_says_to_batch():
+    if not sandbox.RUNNERS["monty"].available():
+        pytest.skip("host functions need the Monty sandbox")
+    session = sandbox.CodeSession()
+    calls: list[int] = []
+    try:
+        ok = session.run(
+            "n = 0\nfor i in range(10):\n    n += ping(i)\nn", functions={"ping": lambda i: calls.append(i) or 1}
+        )
+        assert ok.ok
+        too_many = session.run(
+            f"for i in range({sandbox.MAX_HOST_CALLS + 5}):\n    ping(i)", functions={"ping": lambda i: calls.append(i)}
+        )
+        assert not too_many.ok
+        assert "more than" in too_many.error
+        assert "one call" in too_many.error
+    finally:
+        session.close()
+    assert len(calls) == 10 + sandbox.MAX_HOST_CALLS
+
+
+def test_the_run_python_description_tells_the_model_to_batch_its_work():
+    spec = next(t for t in sandbox.code_tools(sandbox.CodeSession()) if t.name == "run_python")
+    assert "Batch everything one step needs into one call" in spec.description

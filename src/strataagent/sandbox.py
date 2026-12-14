@@ -57,6 +57,8 @@ from strataagent.tools import ToolContext, ToolResult, ToolSpec
 TIMEOUT_S = 10
 MAX_OUTPUT = 150_000
 MAX_CODE = 20_000
+# The most host-function calls (tool calls from code) one call may make: a loop that calls one per item still ends.
+MAX_HOST_CALLS = 500
 _PYTHON = "/usr/bin/python3"
 _SENT = "\x00CELL\x00"
 _VALUE = "\x00VALUE\x00"
@@ -448,9 +450,17 @@ class CodeSession:
         if reset:
             self.reset()
         used: list[str] = []
+        made = 0
 
         def recorded(name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
             def call(*args: Any, **kwargs: Any) -> Any:
+                nonlocal made
+                made += 1
+                if made > MAX_HOST_CALLS:
+                    raise RuntimeError(
+                        f"This call made more than {MAX_HOST_CALLS} calls to host functions; do the repeated work in "
+                        "Python (build the whole list first, then apply it in one call)."
+                    )
                 if name not in used:
                     used.append(name)
                 return fn(*args, **kwargs)
@@ -686,6 +696,8 @@ def code_tools(
             description=(
                 "Run Python in a persistent, isolated sandbox: what you define (functions, variables) stays for later calls. "
                 "Returns what it printed and the value of the last expression. `reset` starts clean. "
+                "Batch everything one step needs into one call: each call is a full model round trip, and the work inside "
+                "the code is cheap, so coming back to decide is the expensive part. Print only what you need to see. "
                 + (description + " " if description else "")
                 + "Call get_python_docs for what is available."
             ),
