@@ -816,7 +816,8 @@ def test_empty_turns_fail_the_run_after_the_retries_and_other_errors_at_once(db_
 def test_an_empty_answer_to_a_queued_turn_is_asked_again(db_session: Session, tmp_path: Path):
     fake = FakeLlm()
     run = engine.create_run(
-        db_session, engine.RunSpec(model="claude-haiku-5-5-api", priority="normal", initial_user_message="go")
+        db_session,
+        engine.RunSpec(model="claude-haiku-5-5-api", priority="normal", initial_user_message="go", max_tokens=1000),
     )
     tools = _work_and_complete_tools()
     engine.step_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
@@ -825,3 +826,70 @@ def test_an_empty_answer_to_a_queued_turn_is_asked_again(db_session: Session, tm
     after = engine.step_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
     assert after.status == "running"
     assert json.loads(after.state_json)["empty_retries"] == 1
+    engine.step_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)  # asks again
+    assert [r.max_tokens for r in fake.requests] == [1000, 2000]
+    fake.finish_job(
+        max(fake.jobs),
+        llm.LlmResponse(
+            tool_calls=[llm.LlmToolCall(id="c", name="Complete", arguments={"status": "done", "summary": "ok"})]
+        ),
+    )
+    done = engine.step_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    assert done.status == "done"
+
+
+def test_the_retry_allowance_and_cap_are_per_turn(db_session: Session, tmp_path: Path):
+    work = llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="w", name="work", arguments={})])
+    done = llm.LlmResponse(
+        tool_calls=[llm.LlmToolCall(id="c", name="Complete", arguments={"status": "done", "summary": "ok"})]
+    )
+    empty = llm.LlmError("empty response (finish length)")
+    # an empty answer, an answered turn, then two more empty answers on a later turn: all within the allowance of that turn
+    fake = FakeLlm([empty, work, empty, empty, done])
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(model="claude-haiku-5-5-api", priority="high", initial_user_message="go", max_tokens=1000),
+    )
+    finished = engine.drive_run(
+        db_session, run.id, llm_client=fake, tools=_work_and_complete_tools(), artifact_root=tmp_path
+    )
+    assert finished.status == "done"
+    assert [r.max_tokens for r in fake.requests] == [1000, 2000, 1000, 2000, 4000]
+
+
+def test_a_spec_without_a_cap_gets_one_on_a_retried_turn(db_session: Session, tmp_path: Path):
+    done = llm.LlmResponse(
+        tool_calls=[llm.LlmToolCall(id="c", name="Complete", arguments={"status": "done", "summary": "ok"})]
+    )
+    fake = FakeLlm([llm.LlmError("empty response (finish length)"), done])
+    run = engine.create_run(
+        db_session, engine.RunSpec(model="claude-haiku-5-5-api", priority="high", initial_user_message="go")
+    )
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=_work_and_complete_tools(), artifact_root=tmp_path)
+    assert [r.max_tokens for r in fake.requests] == [None, 8192]
+
+
+def test_an_empty_answer_on_the_final_turn_is_asked_again(db_session: Session, tmp_path: Path):
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="w1", name="work", arguments={})]),
+            llm.LlmError("empty response (finish length)"),  # the budget-steered final turn
+            llm.LlmResponse(
+                tool_calls=[llm.LlmToolCall(id="c", name="Complete", arguments={"status": "done", "summary": "ok"})]
+            ),
+        ]
+    )
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            model="claude-haiku-5-5-api",
+            priority="high",
+            initial_user_message="go",
+            budgets=engine.RunBudgets(max_turns=1),
+        ),
+    )
+    finished = engine.drive_run(
+        db_session, run.id, llm_client=fake, tools=_work_and_complete_tools(), artifact_root=tmp_path
+    )
+    assert finished.status == "done"
+    assert len(fake.requests) == 3

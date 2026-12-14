@@ -540,6 +540,8 @@ def review_stage(
     def build_spec(data: dict[str, Any]) -> engine.RunSpec:
         is_followup = bool(data.get("followup"))
         max_turns = turns(data) if turns else rt.max_turns
+        if is_followup and turns is None:
+            max_turns = min(max_turns, followup.followup_turns(data))
         prompt = (system(data) if system else SYSTEM_PROMPT) + (followup.FOLLOWUP_RULES if is_followup else "")
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
@@ -555,7 +557,7 @@ def review_stage(
             if rt.compaction
             else None,
             budgets=engine.RunBudgets(
-                max_turns=min(max_turns, followup.followup_turns(data)) if is_followup and turns is None else max_turns,
+                max_turns=max_turns,
                 max_cost_usd=rt.max_cost_usd,
                 max_tokens_in=max(REVIEW_MAX_INPUT_TOKENS, max_turns * REVIEW_INPUT_TOKENS_PER_TURN),
             ),

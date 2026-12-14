@@ -760,6 +760,9 @@ def _apply_response(
             },
         )
 
+    state.pop(
+        "empty_retries", None
+    )  # the turn was answered: the next one starts with the spec's output cap and a full retry allowance
     _emit(
         s,
         run,
@@ -1140,15 +1143,20 @@ def _retry_empty_turn(s: Session, run: AgentRun, state: dict[str, Any], e: llm.L
     if not str(e).startswith("empty response") or int(state.get("empty_retries", 0)) >= MAX_EMPTY_RETRIES:
         return False
     state["empty_retries"] = int(state.get("empty_retries", 0)) + 1
+    if state.get("final_turn_steered"):
+        # The budget is already used up: the next admission goes through only for a turn that is waiting for its ending call, so this one is marked so.
+        state["final_turn_awaiting_ending"] = True
     _emit(s, run, state, "empty_response_retry", {"error": str(e), "retry": state["empty_retries"]})
     return True
 
 
 def _turn_max_tokens(spec: RunSpec, state: dict[str, Any]) -> int | None:
-    """The output cap of this turn: the spec's, doubled for each time the turn came back empty (up to `MAX_TURN_TOKENS`)."""
-    if spec.max_tokens is None:
+    """The output cap of this turn: the spec's, doubled for each time this turn has come back empty (up to `MAX_TURN_TOKENS`; one above that is kept)."""
+    retries = int(state.get("empty_retries", 0))
+    if spec.max_tokens is None and not retries:
         return None
-    return min(spec.max_tokens * 2 ** int(state.get("empty_retries", 0)), max(spec.max_tokens, MAX_TURN_TOKENS))
+    base = spec.max_tokens or 4096  # a spec with no cap runs at the service's own; a retried turn is given a real one
+    return min(base * 2**retries, max(base, MAX_TURN_TOKENS))  # a spec already above the ceiling keeps its own cap
 
 
 def _llm_failure_outcome(e: llm.LlmError) -> dict[str, Any]:
