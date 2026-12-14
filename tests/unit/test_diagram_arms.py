@@ -236,10 +236,10 @@ def test_parallel_runs_each_get_their_own_session_on_one_shared_engine(
 ):
     from strataagent import db
 
-    seen: list[int] = []
+    seen: list[Session] = []  # kept, so a closed session's id cannot be reused by the next
 
     def fake(session: Session, brief: DiagramBrief, **kw: object):
-        seen.append(id(session))
+        seen.append(session)
         session.execute(text("select 1"))
         return _stub("done", None, len(seen))
 
@@ -254,7 +254,7 @@ def test_parallel_runs_each_get_their_own_session_on_one_shared_engine(
         )
     assert [r.arm for r in rows] == ["svg:direct_xml", "svg:monty_xml", "svg:monty_strings", "svg:monty_domain"]
     assert all(r.met for r in rows)
-    assert len(set(seen)) == 4
+    assert len({id(x) for x in seen}) == 4
 
 
 def test_rows_are_rebuilt_from_the_runs_in_the_database(db_session: Session, tmp_path: Path):
