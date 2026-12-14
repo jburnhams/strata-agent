@@ -1,0 +1,58 @@
+{
+ "title": "A fox looking at the moon",
+ "width": 640,
+ "height": 400,
+ "background": "#1c2a4a",
+ "palette": {
+  "sky": "#1c2a4a",
+  "moon": "#f4efc8",
+  "fox": "#e07a2c",
+  "belly": "#f6e6d0",
+  "hill": "#2c4a3a",
+  "star": "#fff4a8"
+ },
+ "elements": [
+  {
+   "id": "moon",
+   "what": "a big pale round moon in the upper right"
+  },
+  {
+   "id": "fox",
+   "what": "an orange fox sitting side-on with a white chest and a bushy tail, head raised to the moon"
+  },
+  {
+   "id": "hill",
+   "what": "a dark green hill along the bottom"
+  },
+  {
+   "id": "stars",
+   "what": "five small yellow stars scattered in the sky"
+  }
+ ],
+ "labels": [],
+ "relations": [
+  {
+   "a": "fox",
+   "relation": "left_of",
+   "b": "moon",
+   "tolerance": 6
+  },
+  {
+   "a": "fox",
+   "relation": "inside",
+   "b": "hill",
+   "tolerance": 80
+  },
+  {
+   "a": "moon",
+   "relation": "above",
+   "b": "fox",
+   "tolerance": 4
+  }
+ ],
+ "requirements": [
+  "The fox sits on the hill and faces the moon",
+  "The moon is the largest bright shape",
+  "There are exactly five stars and none overlap the moon"
+ ]
+}

@@ -1,0 +1,67 @@
+{
+ "title": "A map for the bear hunt",
+ "width": 780,
+ "height": 460,
+ "background": "#f6ecd0",
+ "palette": {
+  "grass": "#9ac060",
+  "river": "#4a9ad8",
+  "mud": "#8a6a48",
+  "forest": "#2c6a3c",
+  "cave": "#4a3a30",
+  "path": "#b8a070",
+  "ink": "#222222"
+ },
+ "elements": [
+  {
+   "id": "grass",
+   "what": "a field of long grass at the start, bottom left"
+  },
+  {
+   "id": "river",
+   "what": "a wavy blue river crossing the middle"
+  },
+  {
+   "id": "mud",
+   "what": "a brown mud patch"
+  },
+  {
+   "id": "forest",
+   "what": "a dark green patch of trees"
+  },
+  {
+   "id": "cave",
+   "what": "a dark cave entrance at the top right"
+  },
+  {
+   "id": "path",
+   "what": "a dotted path from the grass through the river, mud, forest to the cave"
+  }
+ ],
+ "labels": [
+  "grass",
+  "river",
+  "mud",
+  "forest",
+  "cave"
+ ],
+ "relations": [
+  {
+   "a": "grass",
+   "relation": "below",
+   "b": "cave",
+   "tolerance": 4
+  },
+  {
+   "a": "grass",
+   "relation": "left_of",
+   "b": "cave",
+   "tolerance": 4
+  }
+ ],
+ "requirements": [
+  "The path visits the five places in that order and ends at the cave",
+  "Each place is a clearly different colour and texture",
+  "Labels do not cover the path"
+ ]
+}

@@ -1,0 +1,103 @@
+{
+ "title": "A classification tree of animals",
+ "width": 960,
+ "height": 720,
+ "background": "#fbf8ee",
+ "palette": {
+  "node": "#e8f0d0",
+  "edge": "#4a6a30",
+  "ink": "#222222",
+  "leaf": "#f0d8a8"
+ },
+ "elements": [
+  {
+   "id": "root",
+   "what": "a root box at the top: Animals"
+  },
+  {
+   "id": "vert",
+   "what": "a box: Vertebrates"
+  },
+  {
+   "id": "invert",
+   "what": "a box: Invertebrates"
+  },
+  {
+   "id": "fish",
+   "what": "a leaf: Fish"
+  },
+  {
+   "id": "amph",
+   "what": "a leaf: Amphibians"
+  },
+  {
+   "id": "rept",
+   "what": "a leaf: Reptiles"
+  },
+  {
+   "id": "bird",
+   "what": "a leaf: Birds"
+  },
+  {
+   "id": "mamm",
+   "what": "a leaf: Mammals"
+  },
+  {
+   "id": "insect",
+   "what": "a leaf: Insects"
+  },
+  {
+   "id": "mollusc",
+   "what": "a leaf: Molluscs"
+  }
+ ],
+ "labels": [
+  "Animals",
+  "Vertebrates",
+  "Invertebrates",
+  "Fish",
+  "Amphibians",
+  "Reptiles",
+  "Birds",
+  "Mammals",
+  "Insects",
+  "Molluscs"
+ ],
+ "relations": [
+  {
+   "a": "root",
+   "relation": "above",
+   "b": "vert",
+   "tolerance": 4
+  },
+  {
+   "a": "root",
+   "relation": "above",
+   "b": "invert",
+   "tolerance": 4
+  },
+  {
+   "a": "vert",
+   "relation": "above",
+   "b": "fish",
+   "tolerance": 4
+  },
+  {
+   "a": "invert",
+   "relation": "above",
+   "b": "insect",
+   "tolerance": 4
+  },
+  {
+   "a": "vert",
+   "relation": "left_of",
+   "b": "invert",
+   "tolerance": 4
+  }
+ ],
+ "requirements": [
+  "It is a tree: every box but the root has exactly one line to a parent above it",
+  "No lines cross, and siblings are evenly spaced on one row",
+  "Each box is large enough for its label with a margin and a small icon is drawn in each leaf"
+ ]
+}

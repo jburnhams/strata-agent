@@ -127,34 +127,51 @@ def emit(*parts):
 '''
 
 
-DOCS = """Helpers are already defined in the session (functions that return SVG text; attributes are keyword arguments, and
-stroke_width becomes stroke-width, a trailing underscore is dropped): el(tag, *children, **attrs), g(id, *children, **attrs),
-rect(x, y, w, h), circle(cx, cy, r), ellipse(cx, cy, rx, ry), line(x1, y1, x2, y2), polygon(points), path(d),
-text(x, y, words, size=16, anchor='start'), regular_polygon(cx, cy, r, sides), star(cx, cy, outer, inner, points=5),
-rotated(shape, angle, cx, cy), ring(count, cx, cy, radius, make), row(count, x, y, step, make), grid(cols, rows, x, y, dx, dy, make),
-lerp(a, b, t), mix(colour1, colour2, t), esc(text), n(number).
-emit(*parts) sends top-level parts to the drawing, each with an id (use g(id, ...) to group), exactly as set_part would; what
-you only print comes back to you as output and changes nothing. A call that fails changes neither the session nor the drawing.
-Example: emit(g('fence', *row(8, 20, 100, 24, lambda x, y, i: rect(x, y, 10, 50, fill='#a07040'))))
-Host functions (tool calls from code; they need the Monty sandbox) run the same tools you have, with the same checks, and
-return plain data: get_svg(id=None) (the document, or the parts of that id as a list), list_parts(), check() ({ok, problems,
-missing_elements, warnings, positions, boxes}), lint(), measure(ids=None, texts=None), set_part(id, xml), patch(edits) where
-edits is a list of [old, new] exact replacements (an XML diff), and remove_part(id).
-XML helpers (same host functions, so same checks): find(tag=None, id=None, attr=None, value=None, under=None) lists matching
-elements as {id, tag, attrs, children, text} (`id` may be a glob like 'post_*'; `under` is an element id); attrs(id); set_attrs(id,
-**attributes) (None removes one); set_text(id, words); translate(ids, dx, dy) moves every part of those elements (it adds a
-transform, so it is right for paths and groups too); recolour({'#aa0000': '#00aa00'}, ids=None) replaces colours in fills,
-strokes and styles. A change the brief forbids raises
-ValueError with the reason (catch it to try something else); if the call fails, every change it made is undone. Code can
-read the drawing, compute the change (move every hen 20px right, recolour all the posts) and apply it, all in one call.
-Define your own helpers once, e.g. def post(x, y, i): return rect(x, y, 10, 50, fill='#a07040'), and reuse them in later calls.
-`random` is seeded (7), so a rebuilt run draws the same."""
+_DOCS_BASE = """Python session for this drawing. emit(*parts) sends top-level SVG parts (strings, or lists of strings) to the drawing, each
+with an id, exactly as set_part would; what you only print comes back to you as output and changes nothing. esc(text) escapes
+text for SVG and n(number) writes a number short. A call that fails changes neither the session nor the drawing. Define your own
+helpers once and reuse them in later calls. `random` is seeded (7), so a rebuilt run draws the same.
+Example: emit('<g id="fence">' + ''.join(f'<rect x="{20 + i * 24}" y="100" width="10" height="50" fill="#a07040"/>' for i in range(8)) + '</g>')"""
+
+_DOCS_SHAPES = """Helpers are already defined (functions that return SVG text; attributes are keyword arguments, and stroke_width becomes
+stroke-width, a trailing underscore is dropped): el(tag, *children, **attrs), g(id, *children, **attrs), rect(x, y, w, h),
+circle(cx, cy, r), ellipse(cx, cy, rx, ry), line(x1, y1, x2, y2), polygon(points), path(d), text(x, y, words, size=16, anchor='start'),
+regular_polygon(cx, cy, r, sides), star(cx, cy, outer, inner, points=5), rotated(shape, angle, cx, cy), ring(count, cx, cy, radius, make),
+row(count, x, y, step, make), grid(cols, rows, x, y, dx, dy, make), lerp(a, b, t), mix(colour1, colour2, t).
+Example: emit(g('fence', *row(8, 20, 100, 24, lambda x, y, i: rect(x, y, 10, 50, fill='#a07040'))))"""
+
+_DOCS_XML = """Host functions (tool calls from code; they need the Monty sandbox) run the same tools you have, with the same checks, and
+return plain data: get_svg(id=None) (the document, or the parts of that id as a list), list_parts(), set_part(id, xml), patch(edits)
+where edits is a list of [old, new] exact replacements (an XML diff), and remove_part(id).
+XML helpers: find(tag=None, id=None, attr=None, value=None, under=None) lists matching elements as {id, tag, attrs, children, text}
+(`id` may be a glob like 'post_*'; `under` is an element id); attrs(id); set_attrs(id, **attributes) (None removes one);
+set_text(id, words); translate(ids, dx, dy) moves every part of those elements (it adds a transform, so it is right for paths and
+groups too); recolour({'#aa0000': '#00aa00'}, ids=None) replaces colours in fills, strokes and styles. A change the brief forbids
+raises ValueError with the reason (catch it to try something else); if the call fails, every change it made is undone. Code can read
+the drawing, compute the change (move every hen 20px right, recolour all the posts) and apply it, all in one call."""
+
+_DOCS_INSPECT = """Inspection from code: check() ({ok, problems, missing_elements, warnings, positions, boxes}), lint() and
+measure(ids=None, texts=None) are the tools of the same names, returning data you can test and loop over."""
+
+
+def docs_for(*, shapes: bool, xml: bool, inspect: bool) -> str:
+    return "\n\n".join(
+        d for d, on in ((_DOCS_BASE, True), (_DOCS_SHAPES, shapes), (_DOCS_XML, xml), (_DOCS_INSPECT, inspect)) if on
+    )
+
+
+DOCS = docs_for(shapes=True, xml=True, inspect=True)
 
 MARK = "\x1eSVG\x1e"
 
 
-def new_session() -> sandbox.CodeSession:
-    return sandbox.CodeSession(KIT)
+_SPLIT_FROM, _SPLIT_TO = KIT.index("def el("), KIT.index("def emit(")
+KIT_BASE = KIT[:_SPLIT_FROM] + KIT[_SPLIT_TO:]  # imports, the seed, esc, n and emit
+KIT_SHAPES = KIT[_SPLIT_FROM:_SPLIT_TO]  # el, g, rect, ... mix: the domain library
+
+
+def new_session(*, shapes: bool = True) -> sandbox.CodeSession:
+    return sandbox.CodeSession(KIT if shapes else KIT_BASE)
 
 
 def split_output(output: str) -> tuple[list[str], str]:

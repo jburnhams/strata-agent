@@ -1,0 +1,62 @@
+{
+ "title": "Water in its three states at molecular scale",
+ "width": 900,
+ "height": 560,
+ "background": "#ffffff",
+ "palette": {
+  "o": "#e8503c",
+  "h": "#ffffff",
+  "bond": "#888888",
+  "box": "#3c6ae8",
+  "ink": "#222222",
+  "hout": "#999999"
+ },
+ "elements": [
+  {
+   "id": "solid",
+   "what": "a box showing ice: about 12 molecules in a regular lattice"
+  },
+  {
+   "id": "liquid",
+   "what": "a box showing water: about 12 molecules close but irregular, with different orientations"
+  },
+  {
+   "id": "gas",
+   "what": "a box showing steam: about 6 molecules far apart"
+  },
+  {
+   "id": "molecule",
+   "what": "each molecule is a large red O circle with two small white H circles outlined in grey, bent about 104 degrees"
+  }
+ ],
+ "labels": [
+  "solid (ice)",
+  "liquid (water)",
+  "gas (steam)"
+ ],
+ "relations": [
+  {
+   "a": "solid",
+   "relation": "left_of",
+   "b": "liquid",
+   "tolerance": 4
+  },
+  {
+   "a": "liquid",
+   "relation": "left_of",
+   "b": "gas",
+   "tolerance": 4
+  },
+  {
+   "a": "solid",
+   "relation": "same_row",
+   "b": "gas",
+   "tolerance": 10
+  }
+ ],
+ "requirements": [
+  "The three boxes are the same size; molecule counts and spacing clearly show packed, close, and sparse",
+  "Every molecule is a real H2O shape (one O, two H), none are stray circles",
+  "Labels sit above their boxes and there are arrows for heating between them"
+ ]
+}

@@ -10,17 +10,33 @@ check this does not make."""
 import statistics
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Literal
 
 from pydantic import Field
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent import llm
-from strataagent.diagrams import harness
+from strataagent.diagrams import harness, profiles
 from strataagent.diagrams.brief import DiagramBrief
 
-Arm = Literal["shapes", "svg"]
+# An arm is "shapes", "svg" (the full toolset), or "svg:<profile>" for one step of the ladder (`profiles.py`).
+Arm = str
+
+
+def parse_arm(arm: str) -> tuple[Literal["shapes", "svg"], str | None]:
+    """The harness arm and the profile an arm label names. Raises ValueError for one that does not exist."""
+    if arm == "shapes":
+        return "shapes", None
+    if arm == "svg":
+        return "svg", None
+    if arm.startswith("svg:"):
+        profiles.get(arm.removeprefix("svg:"))
+        return "svg", arm.removeprefix("svg:")
+    raise ValueError(f"There is no arm {arm!r}: use shapes, svg, or svg:<profile> ({', '.join(profiles.PROFILES)}).")
+
+
+LADDER: tuple[Arm, ...] = tuple(f"svg:{n}" for n in profiles.LADDER)
 
 
 class ArmRow(ApiModel):
@@ -75,10 +91,12 @@ def compare(
             for arm in arms:
                 row = ArmRow(brief=brief.title, arm=arm, repeat=repeat)
                 try:
+                    kind, profile = parse_arm(arm)
                     res = harness.run_diagram(
                         s,
                         brief,
-                        arm=arm,
+                        arm=kind,
+                        profile=profile,
                         model=model,
                         judge_model=judge_model,
                         allow_paid=allow_paid,
@@ -106,9 +124,7 @@ def compare(
 def summarise(rows: Sequence[ArmRow]) -> list[ArmSummary]:
     """Per arm: how many runs met the brief, and the mean cost, turns and judgements (over the runs that ran)."""
     out: list[ArmSummary] = []
-    for arm in get_args(Arm):
-        if not any(r.arm == arm for r in rows):
-            continue
+    for arm in dict.fromkeys(r.arm for r in rows):
         mine = [r for r in rows if r.arm == arm]
         ran = [r for r in mine if not r.error]
         met = sum(1 for r in mine if r.met)

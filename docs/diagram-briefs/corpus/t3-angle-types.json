@@ -1,0 +1,61 @@
+{
+ "title": "Types of angle",
+ "width": 860,
+ "height": 320,
+ "background": "#ffffff",
+ "palette": {
+  "ray": "#222222",
+  "arc": "#e8503c",
+  "fill": "#fde8e0",
+  "ink": "#222222"
+ },
+ "elements": [
+  {
+   "id": "acute",
+   "what": "an angle of about 40 degrees with a small arc"
+  },
+  {
+   "id": "right",
+   "what": "a right angle with the square corner mark"
+  },
+  {
+   "id": "obtuse",
+   "what": "an angle of about 130 degrees with an arc"
+  },
+  {
+   "id": "straight",
+   "what": "a straight angle: a line with a half-circle arc over a dot"
+  }
+ ],
+ "labels": [
+  "acute",
+  "right",
+  "obtuse",
+  "straight"
+ ],
+ "relations": [
+  {
+   "a": "acute",
+   "relation": "left_of",
+   "b": "right",
+   "tolerance": 4
+  },
+  {
+   "a": "right",
+   "relation": "left_of",
+   "b": "obtuse",
+   "tolerance": 4
+  },
+  {
+   "a": "obtuse",
+   "relation": "left_of",
+   "b": "straight",
+   "tolerance": 4
+  }
+ ],
+ "requirements": [
+  "Each angle is drawn to the size its name says",
+  "Every angle has a visible arc or mark at the vertex",
+  "Labels sit under their angles"
+ ]
+}

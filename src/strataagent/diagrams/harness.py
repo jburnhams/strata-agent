@@ -34,7 +34,7 @@ from strata_python.svg import guard as svg_guard
 
 from strataagent import artifacts, engine, llm, retrospective, settings, store
 from strataagent.builtins import keel_builtin_tools
-from strataagent.diagrams import checks, fonts, judge, sections, svg_harness
+from strataagent.diagrams import checks, fonts, judge, profiles, sections, svg_harness
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun, RunEvent
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
@@ -629,11 +629,17 @@ def _font_list(context: dict[str, Any]) -> list[str]:
 
 
 def _context(
-    brief: DiagramBrief, judge_model: str, font_files: list[str], retrospect: bool = True, arm: str = "shapes"
+    brief: DiagramBrief,
+    judge_model: str,
+    font_files: list[str],
+    retrospect: bool = True,
+    arm: str = "shapes",
+    profile: str | None = None,
 ) -> dict[str, Any]:
     return {
         "workload": WORKLOAD,
         "arm": arm,
+        "profile": profile or "",
         "brief": brief.model_dump(mode="json"),
         "judge_model": judge_model,
         "font_files": font_files,
@@ -682,6 +688,7 @@ def rebuild_session(
         font_files=_font_list(c),
         judge_model=str(c.get("judge_model") or settings.diagram_judge_model()),
         client=client,
+        **({"profile": str(c.get("profile") or "") or None} if svg_arm else {}),
     )
     vs = made
     tools = (
@@ -761,6 +768,7 @@ def run_diagram(
     judge_model: str | None = None,
     allow_paid: bool = False,
     arm: Literal["shapes", "svg"] = "shapes",
+    profile: str | None = None,
     font_files: list[str] | None = None,
     priority: llm.Priority = "high",
     max_turns: int = 30,
@@ -793,7 +801,9 @@ def run_diagram(
             )
     client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
     if arm == "svg":
-        svg_session = svg_harness.new_session(brief, font_files=fonts, judge_model=judge_name, client=client)
+        svg_session = svg_harness.new_session(
+            brief, font_files=fonts, judge_model=judge_name, client=client, profile=profile
+        )
         tools = svg_harness.build_tool_group(svg_session)
     else:
         tools = build_tool_group(new_session(brief, font_files=fonts, judge_model=judge_name, client=client))
@@ -806,7 +816,7 @@ def run_diagram(
     )
     spec = engine.RunSpec(
         template_name=svg_harness.TEMPLATE if arm == "svg" else TEMPLATE,
-        system_prompt=svg_harness.SYSTEM_PROMPT if arm == "svg" else SYSTEM_PROMPT,
+        system_prompt=svg_harness.system_prompt(profiles.get(profile)) if arm == "svg" else SYSTEM_PROMPT,
         model=model or settings.diagram_model(),
         priority=priority,
         initial_user_message=user,
@@ -814,7 +824,7 @@ def run_diagram(
         budgets=engine.RunBudgets(max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=MAX_TOKENS_IN),
         criteria=brief.criteria(),
         inject_promoted_learnings=True,
-        context=_context(brief, judge_name, fonts, retrospect, arm),
+        context=_context(brief, judge_name, fonts, retrospect, arm, profile),
     )
     run = engine.create_run(s, spec)
     t0 = time.monotonic()

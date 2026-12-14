@@ -1,0 +1,58 @@
+{
+ "title": "The three little pigs' houses",
+ "width": 780,
+ "height": 320,
+ "background": "#cfe8f4",
+ "palette": {
+  "straw": "#e8c860",
+  "wood": "#9a6a38",
+  "brick": "#b8402c",
+  "roof": "#6a3a28",
+  "grass": "#8ac060",
+  "door": "#4a2a1c"
+ },
+ "elements": [
+  {
+   "id": "house1",
+   "what": "a house of straw: a yellow-gold square body with a straw-coloured roof and a door"
+  },
+  {
+   "id": "house2",
+   "what": "a house of wood: a brown body with plank lines, a roof and a door"
+  },
+  {
+   "id": "house3",
+   "what": "a house of bricks: a red body with a brick pattern, a roof, a door and a chimney"
+  },
+  {
+   "id": "grass",
+   "what": "grass along the bottom"
+  }
+ ],
+ "labels": [],
+ "relations": [
+  {
+   "a": "house1",
+   "relation": "left_of",
+   "b": "house2",
+   "tolerance": 4
+  },
+  {
+   "a": "house2",
+   "relation": "left_of",
+   "b": "house3",
+   "tolerance": 4
+  },
+  {
+   "a": "house1",
+   "relation": "same_row",
+   "b": "house3",
+   "tolerance": 10
+  }
+ ],
+ "requirements": [
+  "Three houses in a row, left to right straw, wood, brick",
+  "The three materials are told apart at a glance",
+  "Only the brick house has a chimney"
+ ]
+}

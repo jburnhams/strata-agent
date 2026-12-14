@@ -1,0 +1,46 @@
+{
+ "title": "A number line with fractions",
+ "width": 820,
+ "height": 260,
+ "background": "#ffffff",
+ "palette": {
+  "line": "#222222",
+  "mark": "#3c6ae8",
+  "ink": "#222222",
+  "hi": "#e8503c"
+ },
+ "elements": [
+  {
+   "id": "axis",
+   "what": "a long horizontal number line from 0 to 1"
+  },
+  {
+   "id": "ticks",
+   "what": "tick marks at 0, 1/4, 1/2, 3/4 and 1, evenly spaced"
+  },
+  {
+   "id": "dot",
+   "what": "a red dot on 3/4"
+  }
+ ],
+ "labels": [
+  "0",
+  "1/4",
+  "1/2",
+  "3/4",
+  "1"
+ ],
+ "relations": [
+  {
+   "a": "dot",
+   "relation": "above",
+   "b": "axis",
+   "tolerance": 30
+  }
+ ],
+ "requirements": [
+  "The five ticks are evenly spaced",
+  "Each label is centred under its tick",
+  "The dot sits exactly over the 3/4 tick"
+ ]
+}

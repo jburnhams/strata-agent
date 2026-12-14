@@ -1,0 +1,93 @@
+{
+ "title": "The four chambers of the heart",
+ "width": 800,
+ "height": 640,
+ "background": "#fdf3f0",
+ "palette": {
+  "oxy": "#d83a3a",
+  "deoxy": "#3a5ad8",
+  "wall": "#a8504c",
+  "valve": "#f0e0a8",
+  "ink": "#222222",
+  "line": "#555555"
+ },
+ "elements": [
+  {
+   "id": "heart",
+   "what": "a heart outline, apex down, wall drawn thick"
+  },
+  {
+   "id": "ra",
+   "what": "right atrium, upper left of the picture (the patient's right), blue"
+  },
+  {
+   "id": "rv",
+   "what": "right ventricle, lower left, blue"
+  },
+  {
+   "id": "la",
+   "what": "left atrium, upper right, red"
+  },
+  {
+   "id": "lv",
+   "what": "left ventricle, lower right, red, with the thickest wall"
+  },
+  {
+   "id": "vena",
+   "what": "vena cava entering the right atrium from above, blue"
+  },
+  {
+   "id": "aorta",
+   "what": "the aorta leaving the top, red"
+  },
+  {
+   "id": "flow",
+   "what": "arrows showing blood flowing ra to rv, then la to lv"
+  }
+ ],
+ "labels": [
+  "right atrium",
+  "right ventricle",
+  "left atrium",
+  "left ventricle",
+  "vena cava",
+  "aorta"
+ ],
+ "relations": [
+  {
+   "a": "ra",
+   "relation": "above",
+   "b": "rv",
+   "tolerance": 4
+  },
+  {
+   "a": "la",
+   "relation": "above",
+   "b": "lv",
+   "tolerance": 4
+  },
+  {
+   "a": "ra",
+   "relation": "left_of",
+   "b": "la",
+   "tolerance": 4
+  },
+  {
+   "a": "rv",
+   "relation": "left_of",
+   "b": "lv",
+   "tolerance": 4
+  },
+  {
+   "a": "ra",
+   "relation": "inside",
+   "b": "heart",
+   "tolerance": 6
+  }
+ ],
+ "requirements": [
+  "Blue on the left side and red on the right, as a textbook shows it",
+  "The left ventricle wall is visibly thicker than the right",
+  "Each label is joined by a line to the right chamber or vessel and no lines cross"
+ ]
+}

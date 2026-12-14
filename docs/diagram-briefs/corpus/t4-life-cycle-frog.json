@@ -1,0 +1,66 @@
+{
+ "title": "The life cycle of a frog",
+ "width": 860,
+ "height": 760,
+ "background": "#e6f4ec",
+ "palette": {
+  "egg": "#f4f0d0",
+  "jelly": "#bcd8c0",
+  "tadpole": "#4a5a3c",
+  "frog": "#4aa03c",
+  "pond": "#8ac8d8",
+  "arrow": "#222222",
+  "ink": "#222222"
+ },
+ "elements": [
+  {
+   "id": "spawn",
+   "what": "a clump of frogspawn: black dots in clear jelly"
+  },
+  {
+   "id": "embryo",
+   "what": "a developing egg showing a curled tadpole shape"
+  },
+  {
+   "id": "tadpole",
+   "what": "a tadpole with a round head and a tail"
+  },
+  {
+   "id": "legs",
+   "what": "a young tadpole with back legs"
+  },
+  {
+   "id": "froglet",
+   "what": "a froglet with four legs and a short tail"
+  },
+  {
+   "id": "frog",
+   "what": "an adult green frog sitting"
+  },
+  {
+   "id": "arrows",
+   "what": "five arrows joining the six stages in a circle, clockwise"
+  }
+ ],
+ "labels": [
+  "frogspawn",
+  "embryo",
+  "tadpole",
+  "tadpole with legs",
+  "froglet",
+  "adult frog"
+ ],
+ "relations": [
+  {
+   "a": "spawn",
+   "relation": "above",
+   "b": "frog",
+   "tolerance": 4
+  }
+ ],
+ "requirements": [
+  "Six stages arranged in a clockwise ring with arrows between neighbours",
+  "Each stage shows the right body shape: tail shrinks, legs appear in the right order",
+  "Labels sit outside the ring next to their stage, never on an arrow"
+ ]
+}

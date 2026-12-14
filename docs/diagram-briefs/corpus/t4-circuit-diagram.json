@@ -1,0 +1,65 @@
+{
+ "title": "A circuit with a switch and two lamps in parallel",
+ "width": 860,
+ "height": 520,
+ "background": "#ffffff",
+ "palette": {
+  "wire": "#222222",
+  "lamp": "#f6d02c",
+  "cell": "#e8503c",
+  "ink": "#222222"
+ },
+ "elements": [
+  {
+   "id": "cell",
+   "what": "a battery symbol (long and short plates) on the left wire"
+  },
+  {
+   "id": "switch",
+   "what": "an open-switch symbol on the top wire"
+  },
+  {
+   "id": "lamp1",
+   "what": "a lamp symbol (circle with a cross) on the upper branch"
+  },
+  {
+   "id": "lamp2",
+   "what": "a lamp symbol on the lower branch"
+  },
+  {
+   "id": "wires",
+   "what": "rectilinear wire lines joining everything as a closed circuit: two parallel branches between two junction dots"
+  }
+ ],
+ "labels": [
+  "cell",
+  "switch",
+  "lamp 1",
+  "lamp 2"
+ ],
+ "relations": [
+  {
+   "a": "cell",
+   "relation": "left_of",
+   "b": "lamp1",
+   "tolerance": 4
+  },
+  {
+   "a": "lamp1",
+   "relation": "above",
+   "b": "lamp2",
+   "tolerance": 4
+  },
+  {
+   "a": "lamp1",
+   "relation": "same_column",
+   "b": "lamp2",
+   "tolerance": 20
+  }
+ ],
+ "requirements": [
+  "Both lamps sit on separate branches wired in parallel, each branch joined at two junction dots",
+  "The wire is a single complete loop with only right angles and no crossings",
+  "Symbols are the standard ones and labels sit beside, not on, the wires"
+ ]
+}

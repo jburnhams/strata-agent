@@ -1,0 +1,63 @@
+{
+ "title": "A lithium atom",
+ "width": 720,
+ "height": 560,
+ "background": "#0e1630",
+ "palette": {
+  "nuc_p": "#e8402c",
+  "nuc_n": "#9aa0b0",
+  "elec": "#3ac0f0",
+  "orbit": "#5a6490",
+  "ink": "#e8e8f0"
+ },
+ "elements": [
+  {
+   "id": "nucleus",
+   "what": "a small cluster at the centre of exactly 3 red protons and 4 grey neutrons, touching"
+  },
+  {
+   "id": "shell1",
+   "what": "a thin inner circular orbit"
+  },
+  {
+   "id": "shell2",
+   "what": "a thin larger outer circular orbit"
+  },
+  {
+   "id": "e1",
+   "what": "an electron on the inner orbit"
+  },
+  {
+   "id": "e2",
+   "what": "a second electron on the inner orbit, opposite the first"
+  },
+  {
+   "id": "e3",
+   "what": "one electron on the outer orbit"
+  }
+ ],
+ "labels": [
+  "proton",
+  "neutron",
+  "electron"
+ ],
+ "relations": [
+  {
+   "a": "nucleus",
+   "relation": "inside",
+   "b": "shell1",
+   "tolerance": 2
+  },
+  {
+   "a": "shell1",
+   "relation": "inside",
+   "b": "shell2",
+   "tolerance": 2
+  }
+ ],
+ "requirements": [
+  "Exactly 3 protons, 4 neutrons and 3 electrons, easy to count",
+  "Two electrons are on the inner orbit and one on the outer, each centred on its orbit line",
+  "Each label has a leader line to one example particle"
+ ]
+}

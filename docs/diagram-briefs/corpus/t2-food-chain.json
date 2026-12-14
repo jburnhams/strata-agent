@@ -1,0 +1,67 @@
+{
+ "title": "A grassland food chain",
+ "width": 860,
+ "height": 300,
+ "background": "#eef6e0",
+ "palette": {
+  "grass": "#5aa040",
+  "rabbit": "#c8b8a0",
+  "fox": "#e07a2c",
+  "eagle": "#7a5a3a",
+  "arrow": "#222222",
+  "ink": "#222222"
+ },
+ "elements": [
+  {
+   "id": "grass",
+   "what": "a clump of grass"
+  },
+  {
+   "id": "rabbit",
+   "what": "a grey-brown rabbit"
+  },
+  {
+   "id": "fox",
+   "what": "an orange fox"
+  },
+  {
+   "id": "eagle",
+   "what": "a brown eagle in flight"
+  },
+  {
+   "id": "arrows",
+   "what": "three arrows, one from each living thing to the one that eats it"
+  }
+ ],
+ "labels": [
+  "grass",
+  "rabbit",
+  "fox",
+  "eagle"
+ ],
+ "relations": [
+  {
+   "a": "grass",
+   "relation": "left_of",
+   "b": "rabbit",
+   "tolerance": 4
+  },
+  {
+   "a": "rabbit",
+   "relation": "left_of",
+   "b": "fox",
+   "tolerance": 4
+  },
+  {
+   "a": "fox",
+   "relation": "left_of",
+   "b": "eagle",
+   "tolerance": 4
+  }
+ ],
+ "requirements": [
+  "Arrows point from the eaten to the eater (grass to rabbit to fox to eagle)",
+  "Four organisms in one row, each recognisable",
+  "Labels sit under their organisms"
+ ]
+}

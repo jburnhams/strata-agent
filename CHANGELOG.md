@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-14 (stacked on the diagram task: `claude/diagram-svg-agent`)
 
+**Diagram corpus for evals**
+Jonathan: a list of scientific, educational and children's-story illustrations across difficulty, some very hard, for future evals.
+- `docs/diagram-briefs/corpus/`: 24 briefs (6 per tier: easy, medium, hard, very hard; science, education, story) with `index.json` and a README. `diagram-arms` takes a folder and `--tier 3,4`.
+
+**Evaluation ladder: `svg:<profile>` arms**
+Jonathan: compare against ordinary direct output with five steps: direct XML, Monty with strings, with XML helpers, with domain libraries, with inspection tools.
+- `diagrams/profiles.py` (new), `svg_harness.py` (tools, prelude, host functions and system prompt per profile), `harness.py` (`profile` recorded in the run context and rebuilt on replay), `arms.py` (`svg:<profile>`, `LADDER`), `cli.py` (`diagram --profile`, `diagram-arms --arms/--ladder`). Tests in `test_diagram_profiles.py`.
+
 **The svg arm as a coding agent: lint, auto-fix, layout tools, code mode, section sub-agents**
 Jonathan: primitives tools do not help when a model can write SVG; think of it as a coding agent with SVG as the code (syntax checking and linting with fixes or useful feedback, other helpful tools, sub-agents for sections, code mode for repeated elements).
 - `diagrams/lint.py` (new): auto-fix (fence, prose, XML declaration, bare `&`, missing xmlns), parse errors with line, column and caret, static lints, render-based layout lints (text over text and text off the picture block `Complete`; contrast is a warning). `svgsource.py`, `svg_harness.py`: `lint`, `measure`, `render grid`.

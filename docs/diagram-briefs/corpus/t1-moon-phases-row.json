@@ -1,0 +1,67 @@
+{
+ "title": "Four phases of the moon",
+ "width": 760,
+ "height": 240,
+ "background": "#0e1630",
+ "palette": {
+  "sky": "#0e1630",
+  "lit": "#f2eed0",
+  "dark": "#3a4260",
+  "ink": "#e8e8f0"
+ },
+ "elements": [
+  {
+   "id": "new",
+   "what": "a dark disc (new moon)"
+  },
+  {
+   "id": "first",
+   "what": "a disc with its right half lit"
+  },
+  {
+   "id": "full",
+   "what": "a fully lit disc"
+  },
+  {
+   "id": "last",
+   "what": "a disc with its left half lit"
+  }
+ ],
+ "labels": [
+  "new moon",
+  "first quarter",
+  "full moon",
+  "last quarter"
+ ],
+ "relations": [
+  {
+   "a": "new",
+   "relation": "left_of",
+   "b": "first",
+   "tolerance": 4
+  },
+  {
+   "a": "first",
+   "relation": "left_of",
+   "b": "full",
+   "tolerance": 4
+  },
+  {
+   "a": "full",
+   "relation": "left_of",
+   "b": "last",
+   "tolerance": 4
+  },
+  {
+   "a": "new",
+   "relation": "same_row",
+   "b": "last",
+   "tolerance": 8
+  }
+ ],
+ "requirements": [
+  "Four discs of the same size in a row, in that order",
+  "The lit part of each is the right shape for its phase",
+  "Each label is under its disc"
+ ]
+}

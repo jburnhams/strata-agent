@@ -1,0 +1,71 @@
+{
+ "title": "The water cycle, in four steps",
+ "width": 720,
+ "height": 420,
+ "background": "#eaf6fb",
+ "palette": {
+  "sun": "#f6c92c",
+  "sea": "#3a8ac8",
+  "cloud": "#ffffff",
+  "rain": "#2a6aa8",
+  "land": "#8ab860",
+  "ink": "#222222",
+  "arrow": "#d8502c"
+ },
+ "elements": [
+  {
+   "id": "sun",
+   "what": "a yellow sun in the top left"
+  },
+  {
+   "id": "sea",
+   "what": "a blue sea strip on the left bottom"
+  },
+  {
+   "id": "land",
+   "what": "a green land strip on the right bottom"
+  },
+  {
+   "id": "cloud",
+   "what": "a white cloud at the top centre"
+  },
+  {
+   "id": "rain",
+   "what": "slanted rain lines falling from the cloud onto the land"
+  },
+  {
+   "id": "arrow_up",
+   "what": "an arrow rising from the sea toward the cloud"
+  }
+ ],
+ "labels": [
+  "evaporation",
+  "condensation",
+  "rain"
+ ],
+ "relations": [
+  {
+   "a": "sea",
+   "relation": "left_of",
+   "b": "land",
+   "tolerance": 20
+  },
+  {
+   "a": "cloud",
+   "relation": "above",
+   "b": "land",
+   "tolerance": 4
+  },
+  {
+   "a": "sun",
+   "relation": "left_of",
+   "b": "cloud",
+   "tolerance": 4
+  }
+ ],
+ "requirements": [
+  "Rain falls from the cloud to the land, not to the sea",
+  "The rising arrow starts at the sea and points at the cloud",
+  "Each of the three labels sits beside the step it names"
+ ]
+}

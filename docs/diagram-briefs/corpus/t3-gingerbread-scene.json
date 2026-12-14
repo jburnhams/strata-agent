@@ -1,0 +1,75 @@
+{
+ "title": "The gingerbread man runs away",
+ "width": 860,
+ "height": 460,
+ "background": "#f6e8c8",
+ "palette": {
+  "biscuit": "#c8883c",
+  "icing": "#ffffff",
+  "field": "#9ac860",
+  "fox": "#e07a2c",
+  "river": "#5aa0d8",
+  "ink": "#222222",
+  "sky": "#cfe8f4",
+  "cow": "#f0f0e8",
+  "patch": "#222222"
+ },
+ "elements": [
+  {
+   "id": "man",
+   "what": "a gingerbread man running to the right: white icing smile, three buttons, arms out"
+  },
+  {
+   "id": "farmer",
+   "what": "a farmer chasing, small, far behind on the left, with a hat"
+  },
+  {
+   "id": "cow",
+   "what": "a cow with black patches, left of the man"
+  },
+  {
+   "id": "fox",
+   "what": "a fox waiting beside the river on the right"
+  },
+  {
+   "id": "river",
+   "what": "a blue river along the right edge"
+  },
+  {
+   "id": "field",
+   "what": "a green field"
+  }
+ ],
+ "labels": [],
+ "relations": [
+  {
+   "a": "farmer",
+   "relation": "left_of",
+   "b": "cow",
+   "tolerance": 4
+  },
+  {
+   "a": "cow",
+   "relation": "left_of",
+   "b": "man",
+   "tolerance": 4
+  },
+  {
+   "a": "man",
+   "relation": "left_of",
+   "b": "fox",
+   "tolerance": 4
+  },
+  {
+   "a": "fox",
+   "relation": "left_of",
+   "b": "river",
+   "tolerance": 20
+  }
+ ],
+ "requirements": [
+  "The man is the biggest figure and clearly running away from the chasers",
+  "The scene reads left to right as chase to danger",
+  "The fox looks sly and sits by the river"
+ ]
+}

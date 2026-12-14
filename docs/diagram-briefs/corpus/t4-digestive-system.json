@@ -1,0 +1,105 @@
+{
+ "title": "The human digestive system",
+ "width": 800,
+ "height": 900,
+ "background": "#fdf4ee",
+ "palette": {
+  "organ": "#e8a090",
+  "gut": "#d8806c",
+  "liver": "#a0502c",
+  "stomach": "#e08a7a",
+  "ink": "#222222",
+  "line": "#555555",
+  "bg": "#fdf4ee"
+ },
+ "elements": [
+  {
+   "id": "body",
+   "what": "a simple front-view torso outline"
+  },
+  {
+   "id": "mouth",
+   "what": "the mouth at the top"
+  },
+  {
+   "id": "oesophagus",
+   "what": "a tube from the mouth down to the stomach"
+  },
+  {
+   "id": "stomach",
+   "what": "a J-shaped stomach on the left of the picture, below the diaphragm"
+  },
+  {
+   "id": "liver",
+   "what": "a large dark-brown liver on the right, over the stomach"
+  },
+  {
+   "id": "gallbladder",
+   "what": "a small green sac under the liver"
+  },
+  {
+   "id": "pancreas",
+   "what": "a thin pancreas behind and below the stomach"
+  },
+  {
+   "id": "small",
+   "what": "a coiled small intestine filling the middle"
+  },
+  {
+   "id": "large",
+   "what": "a large intestine framing the small intestine as an upside-down U"
+  },
+  {
+   "id": "rectum",
+   "what": "the rectum at the bottom"
+  }
+ ],
+ "labels": [
+  "mouth",
+  "oesophagus",
+  "stomach",
+  "liver",
+  "gall bladder",
+  "pancreas",
+  "small intestine",
+  "large intestine",
+  "rectum"
+ ],
+ "relations": [
+  {
+   "a": "mouth",
+   "relation": "above",
+   "b": "stomach",
+   "tolerance": 4
+  },
+  {
+   "a": "stomach",
+   "relation": "above",
+   "b": "small",
+   "tolerance": 4
+  },
+  {
+   "a": "small",
+   "relation": "above",
+   "b": "rectum",
+   "tolerance": 4
+  },
+  {
+   "a": "stomach",
+   "relation": "left_of",
+   "b": "liver",
+   "tolerance": 120
+  },
+  {
+   "a": "small",
+   "relation": "inside",
+   "b": "large",
+   "tolerance": 80
+  }
+ ],
+ "requirements": [
+  "The organs are in anatomically sensible places and order, with the stomach on the picture's left and the liver on the right",
+  "The small intestine is a believable coil, framed by the large intestine",
+  "Nine labels, each with a leader line ending on its organ; no two leaders cross; no label covers an organ"
+ ]
+}

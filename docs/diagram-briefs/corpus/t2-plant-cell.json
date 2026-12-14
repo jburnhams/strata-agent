@@ -1,0 +1,80 @@
+{
+ "title": "Parts of a plant cell",
+ "width": 800,
+ "height": 520,
+ "background": "#f4f9ee",
+ "palette": {
+  "wall": "#4a8a3a",
+  "membrane": "#8ac060",
+  "cyto": "#e8f4d0",
+  "nucleus": "#a070c8",
+  "vacuole": "#9ad0e8",
+  "chloro": "#2c8a3c",
+  "ink": "#222222",
+  "line": "#555555"
+ },
+ "elements": [
+  {
+   "id": "wall",
+   "what": "a thick green rounded-rectangle cell wall around everything"
+  },
+  {
+   "id": "membrane",
+   "what": "a thinner membrane just inside the wall"
+  },
+  {
+   "id": "nucleus",
+   "what": "a purple round nucleus left of centre with a darker dot in it"
+  },
+  {
+   "id": "vacuole",
+   "what": "a large pale-blue vacuole filling the right half"
+  },
+  {
+   "id": "chloroplast1",
+   "what": "a green oval chloroplast with stacked discs, top left"
+  },
+  {
+   "id": "chloroplast2",
+   "what": "a second chloroplast, bottom left"
+  }
+ ],
+ "labels": [
+  "cell wall",
+  "cell membrane",
+  "nucleus",
+  "vacuole",
+  "chloroplast"
+ ],
+ "relations": [
+  {
+   "a": "nucleus",
+   "relation": "left_of",
+   "b": "vacuole",
+   "tolerance": 6
+  },
+  {
+   "a": "nucleus",
+   "relation": "inside",
+   "b": "wall",
+   "tolerance": 4
+  },
+  {
+   "a": "vacuole",
+   "relation": "inside",
+   "b": "wall",
+   "tolerance": 4
+  },
+  {
+   "a": "chloroplast1",
+   "relation": "inside",
+   "b": "wall",
+   "tolerance": 4
+  }
+ ],
+ "requirements": [
+  "Labels connect to their parts with thin lines that do not cross each other",
+  "The nucleus is left of the large vacuole, all inside the wall",
+  "The wall is visibly thicker than the membrane"
+ ]
+}

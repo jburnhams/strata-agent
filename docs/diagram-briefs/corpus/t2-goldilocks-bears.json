@@ -1,0 +1,61 @@
+{
+ "title": "Goldilocks and the three bears' chairs",
+ "width": 800,
+ "height": 380,
+ "background": "#f8ecd8",
+ "palette": {
+  "wood": "#a06a38",
+  "seat": "#c84a3c",
+  "floor": "#d8b888",
+  "wall": "#f0d8b0",
+  "ink": "#222222"
+ },
+ "elements": [
+  {
+   "id": "chair1",
+   "what": "a big chair, the tallest"
+  },
+  {
+   "id": "chair2",
+   "what": "a medium chair"
+  },
+  {
+   "id": "chair3",
+   "what": "a small chair, the shortest"
+  },
+  {
+   "id": "floor",
+   "what": "the floor strip along the bottom"
+  }
+ ],
+ "labels": [
+  "Papa",
+  "Mama",
+  "Baby"
+ ],
+ "relations": [
+  {
+   "a": "chair1",
+   "relation": "left_of",
+   "b": "chair2",
+   "tolerance": 4
+  },
+  {
+   "a": "chair2",
+   "relation": "left_of",
+   "b": "chair3",
+   "tolerance": 4
+  },
+  {
+   "a": "chair1",
+   "relation": "inside",
+   "b": "floor",
+   "tolerance": 200
+  }
+ ],
+ "requirements": [
+  "Three chairs of clearly decreasing size left to right",
+  "All three have the same design, only the size differs",
+  "Each label sits under its chair"
+ ]
+}

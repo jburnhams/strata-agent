@@ -593,6 +593,7 @@ def cmd_diagram(a: argparse.Namespace) -> int:
                 judge_model=a.judge_model,
                 allow_paid=a.allow_paid,
                 arm=a.arm,
+                profile=a.profile,
                 font_files=a.font or None,
                 priority=a.priority,
                 max_turns=a.max_turns,
@@ -625,23 +626,39 @@ def cmd_diagram(a: argparse.Namespace) -> int:
 
 
 def cmd_diagram_arms(a: argparse.Namespace) -> int:
-    """Run the same briefs through the shape arm and the SVG arm and say which met them more often."""
+    """Run the same briefs through the chosen arms (default shapes and svg; `--ladder` for the five-step ladder) and say which met them more often."""
     from strataagent.diagrams import arms
     from strataagent.diagrams.brief import DiagramBrief
 
     briefs: list[DiagramBrief] = []
+    files: list[Path] = []
     for name in a.briefs:
         src = Path(name)
+        if src.is_dir():  # a corpus folder: every brief in it, optionally only some tiers (file names start t<tier>-)
+            tiers: set[str] = {t.strip() for t in str(a.tier).split(",")} if a.tier else set()
+            files += [
+                f for f in sorted(src.glob("*.json")) if f.name != "index.json" and (not tiers or f.name[1:2] in tiers)
+            ]
+        else:
+            files.append(src)
+    for src in files:
         if not src.is_file():
             sys.exit(f"No such brief: {src}")
         try:
             briefs.append(DiagramBrief.model_validate_json(src.read_text()))
         except ValueError as e:
             sys.exit(f"{src} is not a valid brief: {e}")
+    chosen: list[str] = list(arms.LADDER) if a.ladder else (a.arms.split(",") if a.arms else ["shapes", "svg"])
+    for arm in chosen:
+        try:
+            arms.parse_arm(arm)
+        except ValueError as e:
+            sys.exit(str(e))
     with db.session() as s:
         rows = arms.compare(
             s,
             briefs,
+            arms=chosen,
             runs=a.runs,
             model=a.model,
             judge_model=a.judge_model,
@@ -668,11 +685,11 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             if r.met
             else ("error: " + r.error if r.error else f"not met ({r.status}; {len(r.problems)} code problems)")
         )
-        print(f"  {r.brief[:40]:40} {r.arm:6} #{r.repeat} {mark}  turns={r.turns} cost=${r.cost_usd:.4f}")
+        print(f"  {r.brief[:40]:40} {r.arm:20} #{r.repeat} {mark}  turns={r.turns} cost=${r.cost_usd:.4f}")
     print()
     for x in summary:
         print(
-            f"  {x.arm:6} met {x.met}/{x.runs} ({x.met_share:.0%})  mean cost ${x.mean_cost_usd:.4f}  turns {x.mean_turns}  judgements {x.mean_judgements}"
+            f"  {x.arm:20} met {x.met}/{x.runs} ({x.met_share:.0%})  mean cost ${x.mean_cost_usd:.4f}  turns {x.mean_turns}  judgements {x.mean_judgements}"
             + (f"  ({x.failed_to_run} did not run)" if x.failed_to_run else "")
         )
     return 0
@@ -1009,6 +1026,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="allow a model outside the free groups (diagrams use only free ones by default)",
     )
     dg.add_argument("--priority", choices=list(settings.PRIORITIES), default="high")
+    dg.add_argument(
+        "--profile",
+        help="svg arm: what the author is given (diagrams/profiles.py): full (default), direct_xml, monty_strings, monty_xml, monty_domain, monty_inspect",
+    )
     dg.add_argument("--max-turns", type=int, default=30)
     dg.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the run tree, judge included")
     dg.add_argument("--json", action="store_true")
@@ -1017,8 +1038,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     da = sub.add_parser(
         "diagram-arms", help="run the same briefs through both diagram arms (shape tools, written SVG) and compare"
     )
-    da.add_argument("briefs", nargs="+", help="diagram brief files (see docs/diagram-briefs/)")
+    da.add_argument(
+        "briefs", nargs="+", help="diagram brief files, or a folder of them (see docs/diagram-briefs/, corpus/)"
+    )
+    da.add_argument(
+        "--tier", help="with a corpus folder: only these difficulty tiers, e.g. 3,4 (docs/diagram-briefs/corpus/)"
+    )
     da.add_argument("--runs", type=int, default=1, help="runs per brief per arm")
+    da.add_argument(
+        "--arms",
+        help="comma-separated arms: shapes, svg (everything), or svg:<profile> (default: shapes,svg); profiles are in diagrams/profiles.py",
+    )
+    da.add_argument(
+        "--ladder",
+        action="store_true",
+        help="the ladder: svg:direct_xml (baseline), monty_strings, monty_xml, monty_domain, monty_inspect",
+    )
     da.add_argument("--out", help="write every row and the summary here (JSON)")
     da.add_argument("--font", action="append", help="a .ttf/.otf file labels are drawn in (repeatable)")
     da.add_argument("--model", help="author model id (default: diagram_model setting)")

@@ -1,0 +1,84 @@
+{
+ "title": "Cross-section of a flower",
+ "width": 800,
+ "height": 680,
+ "background": "#f2f8ea",
+ "palette": {
+  "petal": "#f08ac8",
+  "sepal": "#4a9a3c",
+  "stem": "#3a8a30",
+  "stamen": "#f0c828",
+  "carpel": "#c8e080",
+  "ovule": "#f8f0a0",
+  "ink": "#222222"
+ },
+ "elements": [
+  {
+   "id": "stem",
+   "what": "a green stem rising from the bottom"
+  },
+  {
+   "id": "sepal",
+   "what": "two green sepals under the flower head"
+  },
+  {
+   "id": "petal",
+   "what": "a cut-away pink petal on each side"
+  },
+  {
+   "id": "stamen1",
+   "what": "a stamen: a long filament with an anther on top, left"
+  },
+  {
+   "id": "stamen2",
+   "what": "a second stamen, right"
+  },
+  {
+   "id": "stigma",
+   "what": "the sticky stigma at the top of the carpel"
+  },
+  {
+   "id": "style",
+   "what": "a thin style joining stigma and ovary"
+  },
+  {
+   "id": "ovary",
+   "what": "a rounded ovary at the base of the carpel with two ovules inside it"
+  }
+ ],
+ "labels": [
+  "petal",
+  "sepal",
+  "stamen",
+  "anther",
+  "stigma",
+  "style",
+  "ovary",
+  "ovule"
+ ],
+ "relations": [
+  {
+   "a": "stigma",
+   "relation": "above",
+   "b": "ovary",
+   "tolerance": 4
+  },
+  {
+   "a": "style",
+   "relation": "inside",
+   "b": "petal",
+   "tolerance": 300
+  },
+  {
+   "a": "stem",
+   "relation": "below",
+   "b": "ovary",
+   "tolerance": 4
+  }
+ ],
+ "requirements": [
+  "The carpel is in the centre with the stamens either side",
+  "Eight labels, each with a leader line to its own part, no leader lines cross",
+  "Ovules are inside the ovary"
+ ]
+}

@@ -1,0 +1,68 @@
+{
+ "title": "Four basic shapes",
+ "width": 720,
+ "height": 260,
+ "background": "#fbf6ea",
+ "palette": {
+  "a": "#e8503c",
+  "b": "#3c8ae8",
+  "c": "#f0c828",
+  "d": "#48b058",
+  "ink": "#222222"
+ },
+ "elements": [
+  {
+   "id": "circle",
+   "what": "a red circle"
+  },
+  {
+   "id": "square",
+   "what": "a blue square"
+  },
+  {
+   "id": "triangle",
+   "what": "a yellow triangle pointing up"
+  },
+  {
+   "id": "rect",
+   "what": "a green rectangle that is wider than tall"
+  }
+ ],
+ "labels": [
+  "circle",
+  "square",
+  "triangle",
+  "rectangle"
+ ],
+ "relations": [
+  {
+   "a": "circle",
+   "relation": "left_of",
+   "b": "square",
+   "tolerance": 4
+  },
+  {
+   "a": "square",
+   "relation": "left_of",
+   "b": "triangle",
+   "tolerance": 4
+  },
+  {
+   "a": "triangle",
+   "relation": "left_of",
+   "b": "rect",
+   "tolerance": 4
+  },
+  {
+   "a": "circle",
+   "relation": "same_row",
+   "b": "rect",
+   "tolerance": 10
+  }
+ ],
+ "requirements": [
+  "Each label is directly under the shape it names",
+  "The shapes are about the same height and evenly spaced",
+  "The square is a true square"
+ ]
+}

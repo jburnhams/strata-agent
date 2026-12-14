@@ -21,7 +21,7 @@ from strata_python.svg import SvgValidationError, render
 
 from strataagent import llm, sandbox, xmlinspect
 from strataagent.builtins import keel_builtin_tools
-from strataagent.diagrams import checks, harness, judge, lint, script, sections, svgsource
+from strataagent.diagrams import checks, harness, judge, lint, profiles, script, sections, svgsource
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
@@ -35,7 +35,7 @@ REPLAYED_TOOLS: frozenset[str] = frozenset(
 # A section sub-agent works on a part of the picture and is not judged: no judge, no rollback, no removing an element.
 _SECTION_WITHOUT = frozenset({"judge", "rollback", "remove_part"})
 
-SYSTEM_PROMPT = """You draw a diagram from a written brief by writing SVG, so it is clean and exact: flat colours, clear shapes,
+_PROMPT_HEAD = """You draw a diagram from a written brief by writing SVG, so it is clean and exact: flat colours, clear shapes,
 readable labels. The brief says what is in it (each element has an id), where things sit, which colours and which words you
 may use, and the requirements you will be accounted for.
 
@@ -48,24 +48,47 @@ How to work. Turns are limited, so write early and do several things in one turn
    already set. Draw the sizes and places the brief asks for, with clear space between things. Labels are `<text>` with
    `x`, `y` (the baseline), `font-size` and `text-anchor` and only the listed words. Colours are hex, from the palette if it has one.
 2. Look at the picture each change returns. Then call `check`: code measures the drawing against the brief (every element and
-   label present, positions, palette) and says exactly what is wrong. Fix those before you ask for a judgement.
+   label present, positions, palette) and says exactly what is wrong. Fix those before you ask for a judgement."""
+_PROMPT_RENDER = """
    `render` returns the picture's artifact ref: view it again, crop or zoom with `InspectImage` (full-resolution region crops), render
-   an earlier `version`, and `compare` two versions (side by side with the changed pixels in red) to see what a change touched.
+   an earlier `version`, and `compare` two versions (side by side with the changed pixels in red) to see what a change touched."""
+_PROMPT_SECTION = """
    A big diagram with many elements or distinct areas: `draw_section` hands sections (element ids, a region, the labels) to
-   sub-agents that draw them one after another; then look at the whole and fix the seams yourself.
+   sub-agents that draw them one after another; then look at the whole and fix the seams yourself."""
+_PROMPT_PYTHON = """
    For repeated or computed shapes (a row of posts, a ring of petals) use `run_python`: a persistent Python session, so a helper
-   you define stays for later calls (see `get_python_docs`); `emit(...)` sends parts to the drawing, set like any part.
+   you define stays for later calls (see `get_python_docs`); `emit(...)` sends parts to the drawing, set like any part."""
+_PROMPT_MID = """
 3. Change what is wrong with `set_part` (redraw one element) or `patch_svg` (exact replacements; `get_svg` shows the current
    text, one part with `id`). A change that drops a brief element, or breaks the rules above, is refused.
 4. Call `judge`: a second model decides whether the drawing is now closer to meeting the requirements than the last approved
    one. If not, the harness puts the approved drawing back, so try something different. It says which requirement and which
    shape need work most, and whether the approved drawing is good enough to stop.
 5. As soon as `judge` says good enough to stop and `check` finds nothing, call `Complete`; do not polish further. Account for
-   every requirement with the evidence you saw, using its text exactly as given.
+   every requirement with the evidence you saw, using its text exactly as given."""
+_PROMPT_LINT = """
    A change answer lists lint warnings (a path that will not draw, a shape with no fill, ...); `lint`, `measure` (box of any element,
    width of any text) and `render` with `grid` help to place things. A document you write is auto-repaired where the repair is safe
-   (code fence, stray &, missing xmlns): the answer says so.
+   (code fence, stray &, missing xmlns): the answer says so."""
+_PROMPT_TAIL = """
 6. Whenever a tool made you repeat yourself, guess, or settle for less, call `ReportProblem` and say what tool would have done it."""
+
+
+def system_prompt(profile: profiles.Profile | None = None) -> str:
+    """The author's instructions, naming only the tools its profile offers."""
+    p = profile or profiles.get(None)
+    return (
+        _PROMPT_HEAD
+        + (_PROMPT_RENDER if profiles.offers(p, "compare") else "")
+        + (_PROMPT_SECTION if profiles.offers(p, "draw_section") else "")
+        + (_PROMPT_PYTHON if p.python else "")
+        + _PROMPT_MID
+        + (_PROMPT_LINT if profiles.offers(p, "lint") else "")
+        + _PROMPT_TAIL
+    )
+
+
+SYSTEM_PROMPT = system_prompt()
 
 
 @dataclass
@@ -85,6 +108,7 @@ class SvgSession:
     approved_done: bool = False
     last: judge.Judgement | None = None
     code: sandbox.CodeSession = field(default_factory=script.new_session)
+    profile: profiles.Profile = field(default_factory=lambda: profiles.get(None))
 
     def snapshot(self) -> None:
         self.version += 1
@@ -138,11 +162,24 @@ def diff_pngs(before: bytes, after: bytes) -> tuple[bytes, float, list[int] | No
 
 
 def new_session(
-    brief: DiagramBrief, *, font_files: list[str], judge_model: str, client: llm.LlmClient | None
+    brief: DiagramBrief,
+    *,
+    font_files: list[str],
+    judge_model: str,
+    client: llm.LlmClient | None,
+    profile: str | None = None,
 ) -> SvgSession:
     blank = svgsource.empty_source(brief)
+    chosen = profiles.get(profile)
     s = SvgSession(
-        brief=brief, font_files=font_files, judge_model=judge_model, client=client, source=blank, approved=blank
+        brief=brief,
+        font_files=font_files,
+        judge_model=judge_model,
+        client=client,
+        source=blank,
+        approved=blank,
+        code=script.new_session(shapes=chosen.shapes_library),
+        profile=chosen,
     )
     s.snapshots[1] = blank
     return s
@@ -338,22 +375,23 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
         def recolour(mapping: dict[str, str], ids: list[str] | None = None) -> dict[str, Any]:
             return tree(lambda: svgsource.recolour(vs.source, mapping, ids))
 
-        return {
-            "find": find,
-            "attrs": attrs,
-            "set_attrs": set_attrs,
-            "set_text": set_text,
-            "translate": translate,
-            "recolour": recolour,
-            "get_svg": get_svg,
-            "list_parts": list_parts,
-            "check": check,
-            "lint": lint_all,
-            "measure": measure,
-            "set_part": set_part,
-            "patch": patch,
-            "remove_part": remove_part,
+        everything: dict[str, tuple[str, Callable[..., Any]]] = {
+            "find": ("xml", find),
+            "attrs": ("xml", attrs),
+            "set_attrs": ("xml", set_attrs),
+            "set_text": ("xml", set_text),
+            "translate": ("xml", translate),
+            "recolour": ("xml", recolour),
+            "get_svg": ("xml", get_svg),
+            "list_parts": ("xml", list_parts),
+            "set_part": ("xml", set_part),
+            "patch": ("xml", patch),
+            "remove_part": ("xml", remove_part),
+            "check": ("inspect", check),
+            "lint": ("inspect", lint_all),
+            "measure": ("inspect", measure),
         }
+        return {name: fn for name, (group, fn) in everything.items() if group in vs.profile.host}
 
     def handle_script(ctx: ToolContext, args: dict[str, Any], ran: sandbox.SandboxResult) -> ToolResult:
         if not ran.ok:
@@ -761,7 +799,9 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
     ]
     scripts = sandbox.code_tools(
         vs.code,
-        docs=script.DOCS,
+        docs=script.docs_for(
+            shapes=vs.profile.shapes_library, xml="xml" in vs.profile.host, inspect="inspect" in vs.profile.host
+        ),
         handle=handle_script,
         functions=host_functions,
         begin=begin_call,
@@ -812,7 +852,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             },
             handler=handle_patch,
         ),
-        *scripts,
+        *(scripts if vs.profile.python else []),
         *([] if section else section_tool),
         ToolSpec(
             name="remove_part",
@@ -960,7 +1000,11 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
 
     if section:
         specs = [sp for sp in specs if sp.name not in _SECTION_WITHOUT]
+    specs = [sp for sp in specs if profiles.offers(vs.profile, sp.name)]
+    extras = [
+        t for t in keel_builtin_tools() if vs.profile.inspection_builtins or t.name not in profiles.INSPECTION_BUILTINS
+    ]
     complete = make_complete_tool(
         criteria=vs.brief.criteria(), check=check_section_complete if section else check_complete
     )
-    return ToolGroup([*specs, *keel_builtin_tools(), complete])
+    return ToolGroup([*specs, *extras, complete])

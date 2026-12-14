@@ -1,0 +1,41 @@
+{
+ "title": "Count the ducks: five in a row",
+ "width": 720,
+ "height": 260,
+ "background": "#dff0f8",
+ "palette": {
+  "water": "#8ac8e8",
+  "duck": "#f6d02c",
+  "beak": "#e8801c",
+  "eye": "#222222",
+  "reed": "#4a8a3a"
+ },
+ "elements": [
+  {
+   "id": "pond",
+   "what": "a pale blue pond filling the lower two thirds"
+  },
+  {
+   "id": "ducks",
+   "what": "exactly five yellow ducks seen from the side in an evenly spaced row on the pond, all the same size, each with an orange beak and a dot eye"
+  },
+  {
+   "id": "reeds",
+   "what": "two green reeds at the right edge"
+  }
+ ],
+ "labels": [],
+ "relations": [
+  {
+   "a": "ducks",
+   "relation": "inside",
+   "b": "pond",
+   "tolerance": 30
+  }
+ ],
+ "requirements": [
+  "There are exactly five ducks, easy to count",
+  "The ducks are the same size, level, and do not overlap",
+  "Every duck faces the same way"
+ ]
+}
