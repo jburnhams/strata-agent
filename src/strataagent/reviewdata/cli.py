@@ -15,7 +15,7 @@ from sqlalchemy import case, func, select
 from strataagent import db, llm, settings
 from strataagent.models import RdItem, RdPr, RdReviewRun
 from strataagent.review.github import ReviewGitHub
-from strataagent.reviewdata import archive, collect, enrich, golden, replay, router, triage
+from strataagent.reviewdata import archive, collect, enrich, golden, replay, resume, router, triage
 from strataagent.reviewdata.features import as_dict
 
 # Left out of the default repository list: a repository whose pull requests are not ours to learn from.
@@ -290,9 +290,29 @@ def cmd_replay(a: argparse.Namespace) -> int:
             labels,
             sets=tuple(a.set or ["findings", "clean"]),
             repos=set(a.repo) if a.repo else None,
-            limit=a.limit,
+            limit=0 if a.large else a.limit,
             seed=a.seed,
         )
+        if a.large:  # only pull requests over the size limits, the ones a split review reads in pages
+            from strataagent.review.pipeline import MAX_REVIEW_FILES, MAX_REVIEW_LINES
+
+            size = {
+                r[0]: (r[1] + r[2], r[3])
+                for r in s.execute(select(RdPr.id, RdPr.additions, RdPr.deletions, RdPr.changed_files))
+            }
+            chosen = [
+                lab
+                for lab in chosen
+                if size.get(lab.pr_id, (0, 0))[0] > MAX_REVIEW_LINES
+                or size.get(lab.pr_id, (0, 0))[1] > MAX_REVIEW_FILES
+            ]
+            chosen = chosen[: a.limit] if a.limit else chosen
+        if a.min_gold:  # the pull requests the other reviewers raised many findings on: where one `Complete` holding all of them is the question
+            chosen = [
+                lab
+                for lab in chosen
+                if len([f for f in lab.findings if not f.own and f.grade != "rejected"]) >= a.min_gold
+            ]
         ids = {f.item_id for lab in chosen for f in lab.findings if not f.own}
         texts = {r[0]: r[1] for r in s.execute(select(RdItem.id, RdItem.body).where(RdItem.id.in_(ids)))} if ids else {}
     out.mkdir(parents=True, exist_ok=True)
@@ -408,6 +428,86 @@ def cmd_replay_one(a: argparse.Namespace) -> int:
         Path(db.default_url().removeprefix("sqlite:///")), keep
     )  # the run's own record, imported later
     print(f"{a.repo}#{a.number} [{a.arm}] {row['status']}: {len(row['findings'])} finding(s) {row['detail']}")
+    return 0
+
+
+def cmd_resume_failed(a: argparse.Namespace) -> int:
+    """Carry the failed reviews (an empty response: the output cap, or a stop with nothing said) on under each named `r-*` arm, one subprocess each in
+    its own scratch database: whether compaction would have saved them. Reads the live database for the failed runs, writes nothing to it."""
+    out, repos = _replay_dirs(a)
+    table = replay.arms(a.model or settings.review_data_model())
+    unknown = [n for n in a.arm if n not in table]
+    if unknown:
+        sys.exit(f"unknown arm {unknown}: use one of {', '.join(table)}")
+    with db.session() as s:
+        ids = a.run_id or [r.id for r in resume.failed_runs(s, since_days=a.days)]
+        dumps: dict[int, Path] = {}
+        dumps_meta: dict[int, tuple[str, int]] = {}
+        for i in ids:
+            try:
+                dump = resume.export_run(s, i)
+                dumps[i] = resume.keep(out, dump)
+                dumps_meta[i] = (str(dump["repo"]), int(dump["number"]))
+            except ValueError as e:  # a run with no review row (a back-test, a follow-up): nothing to carry on
+                print(f"  run {i} skipped: {e}")
+        ids = list(dumps)
+    jobs = [
+        (n, i)
+        for i in ids
+        for n in a.arm
+        if not replay.finished(replay.result_path(out, n, str(dumps_meta[i][0]), int(dumps_meta[i][1]), i))
+    ]  # a resume that finished is not done again
+    print(f"{len(ids)} failed runs, {len(jobs)} resumes")
+    if a.dry_run:
+        return 0
+
+    def one(job: tuple[str, int]) -> int:
+        arm, run_id = job
+        folder = out / "work" / f"{arm}-run{run_id}"
+        home = folder / "home"
+        home.mkdir(parents=True, exist_ok=True)
+        env = {
+            **os.environ,
+            "STRATA_AGENT_HOME": str(home),
+            "STRATA_AGENT_DATA": str(home),
+            "STRATA_MODELS_URL": settings.models_url(),
+        }
+        env.pop("STRATA_DB_LIVE", None)
+        env.pop("STRATA_DB_DATABASE", None)
+        cmd = [
+            sys.executable, "-c", "import sys; from strataagent.cli import main; sys.exit(main(sys.argv[1:]))",
+            "review-data", "resume-one", "--arm", arm, "--dump", str(dumps[run_id]),
+            "--out-dir", str(out), "--repos-dir", str(repos), "--model", a.model or settings.review_data_model(),
+        ]  # fmt: skip
+        done = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)  # noqa: S603
+        print(done.stdout.strip() or done.stderr.strip()[-200:], flush=True)
+        if not done.returncode:
+            shutil.rmtree(folder, ignore_errors=True)
+        return done.returncode
+
+    with ThreadPoolExecutor(max_workers=max(1, a.workers)) as pool:
+        list(pool.map(one, jobs))
+    return 0
+
+
+def cmd_resume_one(a: argparse.Namespace) -> int:
+    """One failed review carried on, in its own scratch database (called by `resume-failed`)."""
+    if os.environ.get("STRATA_DB_LIVE"):
+        sys.exit("resume-one refuses to run against the live database")
+    out, repos = _replay_dirs(a)
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+    gh = ReviewGitHub(token, user_agent="strata-agent-review-replay")
+    client = llm.StrataModelsClient(settings.models_url(), timeout=settings.review_llm_timeout())
+    arm = replay.arms(a.model)[a.arm]
+    dump = json.loads(Path(a.dump).read_text())
+    with db.session() as s:
+        row = resume.resume_one(
+            arm=arm, dump=dump, out_dir=out, repos_dir=repos, gh=gh, client=client, session=s, token=token,
+            scratch=out / "work" / f"{a.arm}-run{dump['run_id']}" / "scratch",
+        )  # fmt: skip
+    print(
+        f"{row['repo']}#{row['number']} run {dump['run_id']} [{a.arm}] {row['status']}: {len(row['findings'])} finding(s) {row['detail']}"
+    )
     return 0
 
 
@@ -555,6 +655,12 @@ def add_parser(sub: Any) -> None:
     )
     rp.add_argument("--repo", action="append", help="only this repository (repeatable)")
     rp.add_argument("--limit", type=int, default=0, help="the first N pull requests in the seeded order (0: all)")
+    rp.add_argument(
+        "--large",
+        action="store_true",
+        help="only pull requests over the size limits (the ones reviewed in pages); --limit then counts these",
+    )
+    rp.add_argument("--min-gold", type=int, default=0, help="only pull requests with at least this many gold findings")
     rp.add_argument("--seed", type=int, default=7)
     rp.add_argument("--repeats", type=int, default=1)
     rp.add_argument("--workers", type=int, default=6)
@@ -567,6 +673,28 @@ def add_parser(sub: Any) -> None:
     r1.add_argument("--number", type=int, required=True)
     r1.add_argument("--repeat", type=int, default=0)
     r1.set_defaults(fn=cmd_replay_one)
+    rf = rsub.add_parser(
+        "resume-failed", help="carry the failed reviews (empty response) on under each r-* arm, nothing posted"
+    )
+    replay_dirs(rf)
+    rf.add_argument("--arm", action="append", required=True)
+    rf.add_argument(
+        "--run-id",
+        type=int,
+        action="append",
+        help="a failed agent run (repeatable; default: every empty-response failure)",
+    )
+    rf.add_argument("--days", type=int, default=10)
+    rf.add_argument("--workers", type=int, default=4)
+    rf.add_argument("--dry-run", action="store_true")
+    rf.set_defaults(fn=cmd_resume_failed)
+    r2 = rsub.add_parser(
+        "resume-one", help="one failed review carried on in a scratch database (used by `resume-failed`)"
+    )
+    replay_dirs(r2)
+    r2.add_argument("--arm", required=True)
+    r2.add_argument("--dump", required=True)
+    r2.set_defaults(fn=cmd_resume_one)
     rs = rsub.add_parser("replay-score", help="score replay results against the gold findings and print the report")
     replay_dirs(rs)
     rs.add_argument("--arm")

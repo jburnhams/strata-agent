@@ -26,7 +26,9 @@ from strata_python.gitrepo import Checkout, checkout
 from strata_python.http import HttpError
 
 from strataagent import engine, pipelines
-from strataagent.review import followup, interrupt, large, passes, post
+from strataagent.builtins import make_read_tool
+from strataagent.review import findings as findings_mod
+from strataagent.review import followup, interrupt, large, passes, post, reported
 from strataagent.review.config import ReviewConfig
 from strataagent.review.diff import (
     DiffFormat,
@@ -40,7 +42,7 @@ from strataagent.review.findings import Confidence, ReviewReport, parse_findings
 from strataagent.review.github import ReviewGitHub
 from strataagent.review.outbound import rewrite_outbound
 from strataagent.review.status import MARKER, ReviewStatus, annotation_level, watch_tools
-from strataagent.review.tools import ReviewWorkspace, review_tools
+from strataagent.review.tools import ReviewWorkspace, make_report_findings, review_tools
 from strataagent.tools import ToolGroup
 
 log = logging.getLogger(__name__)
@@ -99,6 +101,12 @@ class ReviewRuntime:
     large_prs: bool = True
     # Comments a large pull request posts at most; None is no limit.
     large_max_comments: int | None = DEFAULT_LARGE_MAX_COMMENTS
+    # The reviewers of a large pull request get `ReportFindings` (review/tools.py): findings are recorded as they are made, a few per call.
+    report_findings: bool = False
+    # (characters, turns kept): compact a review's history as it grows (engine.Compaction); None keeps it whole.
+    compaction: tuple[int, int] | None = None
+    # The most findings one reviewer may report (`findings.MAX_FINDINGS`); None is no cap, for a benchmark that measures how many it finds.
+    max_findings: int | None = findings_mod.MAX_FINDINGS
     # A pull request under the size limits whose diff is longer than this many characters is split between reviewers instead of read by one
     # (or two passes of one): the same groups and no extra passes as a large pull request, in groups of `large.MID_GROUP_CHARS`. 0: never.
     split_chars: int = 0
@@ -540,6 +548,9 @@ def review_stage(
             # 500k input budget stopped a large PR at 20 calls (each turn re-reads the growing history). Spend is
             # bounded by `max_cost_usd` and `max_turns`, so the token limits only need to be out of their way.
             max_tokens=REVIEW_MAX_OUTPUT_TOKENS,
+            compaction=engine.Compaction(trigger_chars=rt.compaction[0], keep_turns=rt.compaction[1])
+            if rt.compaction
+            else None,
             budgets=engine.RunBudgets(
                 max_turns=min(max_turns, followup.followup_turns(data)) if is_followup and turns is None else max_turns,
                 max_cost_usd=rt.max_cost_usd,
@@ -579,9 +590,15 @@ def review_stage(
             interdiff = follow_up_scope(ws.co, fu, full, fmt=rt.diff_format, fit=sc is None)
             if interdiff is not None and sc is not None and sc.paths is not None:
                 interdiff = large.subdiff(interdiff, sc.paths)
-        tools = review_tools(ws, interdiff=interdiff, reconcile_ids=reconcile_ids, carried=carried)
+        tools = review_tools(
+            ws, interdiff=interdiff, reconcile_ids=reconcile_ids, carried=carried, max_findings=rt.max_findings
+        )
         if sc is not None and sc.pages and len(sc.pages) > 1:
             tools.insert(-1, large.make_diff_page(sc.pages))  # before `Complete`, which stays last
+        if rt.compaction:
+            tools.insert(-1, make_read_tool())  # reads back a compacted result by its artifact ref
+        if sc is not None and rt.report_findings:
+            tools.insert(-1, make_report_findings(ws.diff, max_findings=rt.max_findings))
         status = rt.statuses.get((str(data["repo"]), int(data["number"]), str(data["head_sha"])))
         if status is not None:
             tools = watch_tools(tools, status)
@@ -606,6 +623,7 @@ def review_stage(
         build_tools=build_tools,
         skip=skip,
         tolerate=tolerate,
+        collect=reported.collect,
         start=start if name == "review" else None,
     )
 

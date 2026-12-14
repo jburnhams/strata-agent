@@ -35,11 +35,19 @@ class Matcher:
 
 def test_arms_follow_the_review_profiles() -> None:
     table = replay.arms("small")
-    assert set(table) == {"normal", "extended"}
+    assert {"normal", "extended"} <= set(table)
     assert table["normal"].passes == 1
     assert table["extended"].passes == 2
     assert table["extended"].max_comments is None
     assert table["normal"].config()["model"] == "small"
+    u = table["u-report"]
+    assert u.uncapped
+    assert u.max_comments is None
+    assert u.large_max_comments is None
+    assert u.report_findings
+    assert table["u-compact-mid"].compaction == (80_000, 4)
+    assert "uncapped" in u.config()
+    assert "uncapped" not in table["normal"].config()  # an earlier arm keeps its configuration
     assert table["normal"].config()["version"] == replay.ARM_VERSION
 
 

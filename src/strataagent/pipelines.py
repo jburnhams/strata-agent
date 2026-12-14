@@ -66,6 +66,8 @@ class AgentStage:
     # was down or erroring) is not such a result: it stops the pipeline like an untolerated stage, so it is carried on from there (`reopen_failed`)
     # and, past that, asked again as a whole, instead of the review posting with a reviewer's part of the diff silently unread.
     tolerate: bool = False
+    # Adds to a run's outcome what its tools recorded along the way (the findings `ReportFindings` kept), even when the run did not finish.
+    collect: Callable[[Session, AgentRun, dict[str, Any]], dict[str, Any]] | None = None
     # Starts the stage's run from an earlier conversation instead of the stage's `initial_user_message`: None (or a hook that returns None) is the usual start.
     start: Callable[[Session, dict[str, Any]], StageStart | None] | None = None
 
@@ -509,6 +511,8 @@ def advance_pipeline(
             s.commit()
             return pr
         outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
+        if stage.collect is not None:
+            outcome = stage.collect(s, run, outcome)
         if run.status != "done" and _schedule_retry(s, pr, pstate, stage, run, outcome):
             s.commit()
             if pr.status == "blocked":

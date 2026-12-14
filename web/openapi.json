@@ -3782,6 +3782,10 @@
       "title": "Retrospective Model",
       "type": "string"
      },
+     "review_compaction": {
+      "title": "Review Compaction",
+      "type": "string"
+     },
      "review_data_model": {
       "title": "Review Data Model",
       "type": "string"
@@ -3824,6 +3828,10 @@
      },
      "review_post": {
       "title": "Review Post",
+      "type": "string"
+     },
+     "review_report_findings": {
+      "title": "Review Report Findings",
       "type": "string"
      },
      "review_repos": {
@@ -3877,6 +3885,8 @@
      "review_max_comments",
      "review_large",
      "review_large_max_comments",
+     "review_report_findings",
+     "review_compaction",
      "review_split_chars",
      "review_post",
      "review_diff_format",

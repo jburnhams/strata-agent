@@ -2100,6 +2100,8 @@ export interface components {
             redraw_model: string;
             /** Retrospective Model */
             retrospective_model: string;
+            /** Review Compaction */
+            review_compaction: string;
             /** Review Data Model */
             review_data_model: string;
             /** Review Details Url */
@@ -2123,6 +2125,8 @@ export interface components {
             review_passes: string;
             /** Review Post */
             review_post: string;
+            /** Review Report Findings */
+            review_report_findings: string;
             /** Review Repos */
             review_repos: string[];
             /** Review Settle */

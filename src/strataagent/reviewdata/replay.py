@@ -38,6 +38,7 @@ from sqlalchemy.orm import Session
 
 from strataagent import llm
 from strataagent.models import RdReplay
+from strataagent.review import findings
 from strataagent.review.profiles import PROFILES
 from strataagent.reviewdata import archive
 from strataagent.reviewdata.golden import GoldFinding, PrLabels
@@ -59,6 +60,10 @@ class Arm:
     max_comments: int | None
     large_max_comments: int | None = None
     large_prs: bool = True
+    report_findings: bool = False
+    compaction: tuple[int, int] | None = None
+    max_tokens: int | None = None  # a carried-on review's output cap per turn, when the arm changes it (`resume.py`)
+    uncapped: bool = False  # no cap on a reviewer's findings or on the comments posted: what an eval of how many findings a reviewer makes needs
 
     def config(self) -> dict[str, Any]:
         return {
@@ -69,12 +74,42 @@ class Arm:
             "max_comments": self.max_comments,
             "large_max_comments": self.large_max_comments,
             "large_prs": self.large_prs,
+            **({"compaction": list(self.compaction)} if self.compaction else {}),
+            **({"uncapped": True} if self.uncapped else {}),
+            **({"max_tokens": self.max_tokens} if self.max_tokens else {}),
+            **(
+                {"report_findings": True} if self.report_findings else {}
+            ),  # absent when off, so earlier arms keep their configuration
         }
 
 
 def arms(model: str) -> dict[str, Arm]:
-    """The named arms: one per review profile (`review/profiles.py`), on `model` (the free `small` group while it is free)."""
-    return {n: Arm(n, model, p.passes, p.max_comments, p.large_max_comments) for n, p in PROFILES.items()}
+    """The named arms: one per review profile (`review/profiles.py`), on `model` (the free `small` group while it is free).
+
+    `u-*` arms are for measuring how many findings a reviewer makes: the `normal` profile with no cap on a reviewer's findings or on the comments
+    posted (`u-normal` the plain `Complete`, `u-report` with `ReportFindings`, `u-compact-*` with history compaction at three strengths: characters
+    before it starts, turns kept whole)."""
+    table = {n: Arm(n, model, p.passes, p.max_comments, p.large_max_comments) for n, p in PROFILES.items()}
+
+    def u(name: str, **over: Any) -> Arm:
+        return Arm(name, model, 1, None, None, uncapped=True, **over)
+
+    for arm in (
+        u("u-normal"),
+        u("u-report", report_findings=True),
+        u("u-compact-light", compaction=(160_000, 8)),
+        u("u-compact-mid", compaction=(80_000, 4)),
+        u("u-compact-full", compaction=(30_000, 2)),
+        u(
+            "r-plain"
+        ),  # `r-*`: a failed review carried on (`resume.py`), the same compaction strengths as above, `r-plain` with none
+        u("r-light", compaction=(160_000, 8)),
+        u("r-mid", compaction=(80_000, 4)),
+        u("r-full", compaction=(30_000, 2)),
+        u("r-big", max_tokens=65_536),  # no compaction, a four times higher output cap per turn
+    ):
+        table[arm.name] = arm
+    return table
 
 
 def clean_text(body: str) -> str:
@@ -312,6 +347,9 @@ def run_one(
                 max_comments=arm.max_comments,
                 large_prs=arm.large_prs,
                 large_max_comments=arm.large_max_comments,
+                report_findings=arm.report_findings,
+                compaction=arm.compaction,
+                max_findings=None if arm.uncapped else findings.MAX_FINDINGS,
             )
         row["findings"] = out.get("findings", [])
         row["usage"] = out.get("usage", {})

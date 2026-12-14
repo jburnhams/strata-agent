@@ -27,6 +27,11 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_split_chars  a pull request under the size limits whose diff is over this many characters is split between reviewers (as a large one
                       is) instead of read by one reviewer: 0 (default) is off, in every profile; 18000 is the size measured (docs/review.md, "Mid-size pull requests").
   review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default: no limit).
+  review_report_findings  `true` gives the reviewers of a large pull request a `ReportFindings` tool (a few findings per call, each with a ref) so a finding is
+                      kept as soon as it is made; `false` (default) ends with all findings in `Complete`. Off until measured (docs/review.md).
+  review_compaction   `off` (default), or `<characters>:<turns>` such as `120000:4`: once the review's messages hold that many characters, tool results older
+                      than that many turns become stubs the model can `Read` back (engine.Compaction). Off until measured. `context:<tokens>` is a safety net
+                      for a model of that context size: compaction starts at 60 % of it (about 4 characters a token), 4 turns kept.
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text).
 
@@ -102,6 +107,34 @@ def _max_comments(value: str) -> str:
     if not 1 <= n <= 100:
         raise ValueError(f"review_max_comments is a whole number from 1 to 100, or none, not {value!r}")
     return str(n)
+
+
+CONTEXT_FRACTION = 0.6  # of a model's context at which `review_compaction = context:<tokens>` starts compacting
+CONTEXT_KEEP_TURNS = 4
+
+
+def _compaction(value: str) -> str:
+    """`off`, or `<characters>:<turns>` (for example `120000:4`): see `engine.Compaction`."""
+    text = value.strip().lower()
+    if text == "off":
+        return text
+    if text.startswith("context:"):
+        try:
+            tokens = int(text.removeprefix("context:"))
+        except ValueError:
+            raise ValueError(f"review_compaction context:<tokens> needs a whole number, not {value!r}") from None
+        if tokens < 1000:
+            raise ValueError("review_compaction context:<tokens> needs at least 1000 tokens")
+        return f"{int(tokens * 4 * CONTEXT_FRACTION)}:{CONTEXT_KEEP_TURNS}"
+    try:
+        chars, turns = (int(x) for x in text.split(":"))
+    except ValueError:
+        raise ValueError(
+            f"review_compaction is `off` or <characters>:<turns kept>, such as 120000:4, not {value!r}"
+        ) from None
+    if chars < 1000 or turns < 1:
+        raise ValueError("review_compaction needs at least 1000 characters and 1 turn kept")
+    return f"{chars}:{turns}"
 
 
 def _large_max_comments(value: str) -> str:
@@ -180,6 +213,8 @@ SETTINGS = Settings(
         Setting("review_max_comments", default="15", normalise=_max_comments),
         Setting("review_large", default="true", normalise=boolean),
         Setting("review_large_max_comments", default="none", normalise=_large_max_comments),
+        Setting("review_report_findings", default="false", normalise=boolean),
+        Setting("review_compaction", default="off", normalise=_compaction),
         Setting("review_split_chars", default="0", normalise=_split_chars),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
@@ -245,6 +280,20 @@ def review_max_comments() -> int | None:
 def review_large() -> bool:
     """Whether a pull request over the size limits is reviewed (split between reviewers) rather than skipped."""
     return SETTINGS.get("review_large") == "true"
+
+
+def review_compaction() -> tuple[int, int] | None:
+    """The review's compaction as (characters, turns kept), or None when off."""
+    value = SETTINGS.get("review_compaction")
+    if value == "off":
+        return None
+    chars, turns = value.split(":")
+    return int(chars), int(turns)
+
+
+def review_report_findings() -> bool:
+    """Whether a large pull request's reviewers report findings as they go (`ReportFindings`) instead of all in `Complete`."""
+    return SETTINGS.get("review_report_findings") == "true"
 
 
 def review_large_max_comments() -> int | None:

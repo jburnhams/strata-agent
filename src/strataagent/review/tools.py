@@ -204,6 +204,7 @@ def make_review_complete(
     *,
     interdiff: ReviewDiff | None = None,
     reconcile_ids: tuple[str, ...] = (),
+    max_findings: int | None = findings.MAX_FINDINGS,
     carried: Mapping[int, dict[str, Any]] | None = None,
 ) -> ToolSpec:
     """Keel's `Complete` ending with the review's findings and the completion gate (`findings.gate` / `followup.gate_followup`)."""
@@ -215,11 +216,11 @@ def make_review_complete(
         if "findings" not in args:
             return ["`findings` is required: pass [] when the PR has nothing to report."]
         if is_followup:
-            return followup.gate_followup(diff, interdiff, reconcile_ids, args, carried)
-        return findings.gate(diff, args)
+            return followup.gate_followup(diff, interdiff, reconcile_ids, args, carried, max_findings=max_findings)
+        return findings.gate(diff, args, max_findings=max_findings)
 
     spec = make_complete_tool(check=check)
-    spec.parameters["properties"]["findings"] = findings.FINDINGS_SCHEMA
+    spec.parameters["properties"]["findings"] = findings.findings_schema(max_findings)
     if reconcile_ids or carried:
         spec.description = (
             "End the follow-up review. status='done' with `summary`, `findings` (new defects in <incremental_diff>, "
@@ -240,11 +241,46 @@ def make_review_complete(
     return spec
 
 
+def make_report_findings(diff: ReviewDiff, *, max_findings: int | None = None) -> ToolSpec:
+    """`ReportFindings`: record a few findings now, each with a ref, so a long review is not one giant `Complete` (review/reported.py)."""
+    from strataagent.review import reported
+
+    def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        text, refused = reported.report(ctx.session, ctx.run_id, diff, args, max_findings=max_findings)
+        return ToolResult(text=text, is_error=refused)
+
+    return ToolSpec(
+        name="ReportFindings",
+        description=(
+            f"Record findings as soon as you are sure of them: up to {reported.BATCH_MAX} in one call, so a large review takes a few calls, not one "
+            "for each finding. Each is checked on its own (anchored to a line of the diff, not a repeat) and given a ref (F1, F2, ...); the answer lists "
+            "the refs held so far, so you know what is already reported and need not repeat it. `withdraw` takes refs to drop. Findings recorded are "
+            "kept even if the review is cut short. End with Complete(status='done', summary, findings=[]): findings you pass there are added."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "findings": {
+                    **findings.findings_schema(max_findings),
+                    "description": f"Up to {reported.BATCH_MAX} findings to record now.",
+                },
+                "withdraw": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Refs of recorded findings to drop.",
+                },
+            },
+        },
+        handler=handle,
+    )
+
+
 def review_tools(
     ws: ReviewWorkspace,
     *,
     interdiff: ReviewDiff | None = None,
     reconcile_ids: tuple[str, ...] = (),
+    max_findings: int | None = findings.MAX_FINDINGS,
     carried: Mapping[int, dict[str, Any]] | None = None,
 ) -> list[ToolSpec]:
     tools = [
@@ -257,5 +293,9 @@ def review_tools(
     ]
     if ws.checks:
         tools.append(make_run_check(ws))
-    tools.append(make_review_complete(ws.diff, interdiff=interdiff, reconcile_ids=reconcile_ids, carried=carried))
+    tools.append(
+        make_review_complete(
+            ws.diff, interdiff=interdiff, reconcile_ids=reconcile_ids, carried=carried, max_findings=max_findings
+        )
+    )
     return tools
