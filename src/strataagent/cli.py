@@ -494,6 +494,70 @@ def cmd_vectorise(args: argparse.Namespace) -> int:
     return 0  # pragma: no cover
 
 
+def cmd_lesson_specs(a: argparse.Namespace) -> int:
+    """Write one lesson spec per factual or conceptual skill of a curriculum export, ready for `lesson`."""
+    from strata_python import lessonspec
+
+    try:
+        graph = lessonspec.load_curriculum(a.curriculum)
+        specs = (
+            [lessonspec.build_spec(graph, a.skill)] if a.skill else lessonspec.build_specs(graph, subjects=a.subject)
+        )
+    except (OSError, ValueError) as e:
+        sys.exit(str(e))
+    if a.band:
+        specs = [sp for sp in specs if sp.band in a.band]
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    for sp in specs:
+        (out / f"{sp.skill}.json").write_text(json.dumps(sp.to_dict(), ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"  wrote {len(specs)} lesson specs to {out}")
+    return 0
+
+
+def cmd_lesson(a: argparse.Namespace) -> int:
+    """Write a lesson for each spec: the author iterates until the code checks, the curriculum judge and the sanity reader pass."""
+    from strataagent.lessons import harness as lesson_harness
+
+    out = Path(a.out) if a.out else None
+    if out:
+        out.mkdir(parents=True, exist_ok=True)
+    approved = 0
+    for src in map(Path, a.specs):
+        if not src.is_file():
+            sys.exit(f"No such spec: {src}")
+        spec = json.loads(src.read_text(encoding="utf-8"))
+        with db.session() as s:
+            try:
+                res, lesson = lesson_harness.run_lesson(
+                    s,
+                    spec,
+                    model=a.model,
+                    judge_model=a.judge_model,
+                    sanity_model=a.sanity_model,
+                    priority=a.priority,
+                    max_turns=a.max_turns,
+                    max_cost_usd=a.max_cost,
+                )
+            except (KeyError, ValueError, RuntimeError) as e:
+                sys.exit(str(e))
+        if lesson is not None and out:
+            (out / f"{spec.get('skill', src.stem)}.json").write_text(
+                json.dumps(lesson, ensure_ascii=False, indent=1), encoding="utf-8"
+            )
+        approved += res.approved
+        if a.json:
+            print(res.model_dump_json(indent=1))
+        else:
+            print(
+                f"  {src.name}: run #{res.run.id} status={res.run.status} approved={res.approved} judgements={res.judgements} "
+                f"sanity={res.sanity_runs} unchecked={','.join(res.unchecked_claims) or '-'} cost=${res.run.cost_usd:.4f}"
+            )
+            for n in res.notes:
+                print(f"    {n}")
+    return 0 if approved == len(a.specs) else 1
+
+
 def cmd_story(a: argparse.Namespace) -> int:
     """Write a story to a spec: the author iterates until the code checks, a blind judge, a sanity reader and a structure reading all pass."""
     from strataagent.stories import harness as story_harness
@@ -1146,6 +1210,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     dr.add_argument("--corpus", help="the corpus folder, to assign each brief its difficulty tier")
     dr.add_argument("--out", help="also write the rows and summaries as JSON")
     dr.set_defaults(fn=cmd_diagram_report)
+    sp = sub.add_parser(
+        "lesson-specs", help="write a lesson spec for each factual or conceptual skill of a curriculum export"
+    )
+    sp.add_argument("curriculum", help="the curriculum folder (subjects/, mappings/), a learning-research style export")
+    sp.add_argument("--out", required=True, help="folder to write one <skill>.json spec into")
+    sp.add_argument("--skill", help="only this skill id")
+    sp.add_argument("--subject", action="append", default=[], help="only this subject folder (repeatable)")
+    sp.add_argument("--band", action="append", default=[], help="only this band, such as L0.3 (repeatable)")
+    sp.set_defaults(fn=cmd_lesson_specs)
+    sp = sub.add_parser("lesson", help="write a lesson for each spec, iterating until three separate checks pass")
+    sp.add_argument("specs", nargs="+", help="lesson spec files (from lesson-specs)")
+    sp.add_argument("--out", help="folder to write each passing lesson into as <skill>.json")
+    sp.add_argument("--model", help="author model id (default: lesson_model setting)")
+    sp.add_argument("--judge-model", help="curriculum judge model id (default: lesson_judge_model setting)")
+    sp.add_argument("--sanity-model", help="sanity checker model id (default: lesson_sanity_model setting)")
+    sp.add_argument("--priority", choices=["high"], default="high", help="a lesson run is synchronous: high only")
+    sp.add_argument("--max-turns", type=int, default=16)
+    sp.add_argument("--max-cost", type=float, default=1.0, help="USD budget for each run")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_lesson)
     sp = sub.add_parser("story", help="write a listening story to a spec, iterating until four separate checks pass")
     sp.add_argument("spec", help="the story spec (JSON), as the strata-models story roles take it")
     sp.add_argument("--out", help="write the passing story JSON here")

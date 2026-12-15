@@ -2100,6 +2100,12 @@ export interface components {
             diagram_model: string;
             /** Diagram Retrospective Model */
             diagram_retrospective_model: string;
+            /** Lesson Judge Model */
+            lesson_judge_model: string;
+            /** Lesson Model */
+            lesson_model: string;
+            /** Lesson Sanity Model */
+            lesson_sanity_model: string;
             /** Models Url */
             models_url: string;
             /** Redraw Judge Model */

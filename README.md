@@ -30,6 +30,7 @@ export GITHUB_TOKEN=...                       # read PRs; also needed to post (n
 ### Agentic vectorisation and still redraw
 
 - **Vectorisation of scanned illustrations** ([agentic-vectorisation-research-spec.md](agentic-vectorisation-research-spec.md)): a hybrid deterministic-controller + bounded-VLM harness pairing cheap vision-language models with geometric fitters and contour fallbacks. In the comparison gallery, Haiku runs open a review bound to the exact SVG digest; approve to record the artifact as pipeline output, or reject to block it (open reviews expire after seven days; API callers can request the same flow with `require_approval: true`).
+- **Lessons from the curriculum** ([docs/lessons.md](docs/lessons.md)): `strata-agent lesson-specs` turns a curriculum export into one spec per factual skill, and `strata-agent lesson` has an author model write each lesson until the code checks, a judge that reads each claim against the programme's own passages, and a sanity reader (three different models) all pass.
 - **Listening stories** ([docs/stories.md](docs/stories.md)): an author model writes a short read-aloud story to a spec and iterates until the code checks, a blind judge (another model) and a sanity reader (a third) all pass the exact text; `strata-agent story spec.json`.
 - **Code sandbox** (`sandbox.py`): any run can be given `run_python` (a persistent REPL: state survives between calls) and `get_python_docs`, running in a sandbox (Monty, else a bubblewrap subprocess; swappable behind `Runner`, setting `sandbox_runner`), with the output handed to the task. Diagrams use it first.
 - **Diagrams from a brief** ([docs/diagrams.md](docs/diagrams.md)): draws a picture from a written brief (elements, labels, palette, positions, requirements) with named shapes; code checks the render, a second model judges each step.
@@ -58,6 +59,7 @@ For hot-reload frontend development, run `./strata-agent serve` in one terminal 
 | [docs/review.md](docs/review.md) | Reviewing GitHub pull requests: the pipeline, the tools, the formats, posting, ReviewBench, what is not built. |
 | [docs/review-eval.md](docs/review-eval.md) | Review evaluation protocol: hypotheses, multi-provider labelling, blind scoring, dev/test split. |
 | [docs/review-prompt-changes.md](docs/review-prompt-changes.md) | Reviewer prompt version log, measured precision/recall, caveats, and open work. |
+| [docs/lessons.md](docs/lessons.md) | Writing a lesson from the curriculum: the spec, the three checks and the gate. |
 | [docs/stories.md](docs/stories.md) | Writing a listening story, checked three ways: the gate, the tools, the first live trials. |
 | [docs/diagrams.md](docs/diagrams.md) | Drawing a diagram from a written brief: render-based checks, a judge with no reference picture. |
 | [docs/still-redraw.md](docs/still-redraw.md) | Redrawing a colour still as a clean SVG with a second model judging each edit. |

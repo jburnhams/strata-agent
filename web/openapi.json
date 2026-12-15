@@ -3782,6 +3782,18 @@
       "title": "Diagram Retrospective Model",
       "type": "string"
      },
+     "lesson_judge_model": {
+      "title": "Lesson Judge Model",
+      "type": "string"
+     },
+     "lesson_model": {
+      "title": "Lesson Model",
+      "type": "string"
+     },
+     "lesson_sanity_model": {
+      "title": "Lesson Sanity Model",
+      "type": "string"
+     },
      "models_url": {
       "title": "Models Url",
       "type": "string"
@@ -3926,6 +3938,9 @@
      "story_model",
      "story_judge_model",
      "story_sanity_model",
+     "lesson_model",
+     "lesson_judge_model",
+     "lesson_sanity_model",
      "retrospective_model"
     ],
     "title": "StrataAgentSettings",

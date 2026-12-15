@@ -18,6 +18,7 @@ from strataagent import channels, clarify, engine, gates, llm, mcp_client, setti
 from strataagent.builtins import keel_builtin_tools, make_ask_user_tool
 from strataagent.continuations import statuses_for
 from strataagent.diagrams import harness as diagram_harness
+from strataagent.lessons import harness as lesson_harness
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.redraw import harness as redraw_harness
 from strataagent.stories import harness as story_harness
@@ -96,6 +97,10 @@ def default_tools_for_run(
         return group
     if spec.context.get("workload") == story_harness.WORKLOAD:
         group = story_harness.tools_for_run(run, root=artifact_root, llm_client=llm_client)
+        _attach_mcp_tools(group, spec, run)
+        return group
+    if spec.context.get("workload") == lesson_harness.WORKLOAD:
+        group = lesson_harness.tools_for_run(run, root=artifact_root, llm_client=llm_client)
         _attach_mcp_tools(group, spec, run)
         return group
     if spec.context.get("workload") == agent_harness.WORKLOAD:
