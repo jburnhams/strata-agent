@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-15 (`claude/lesson-quality`)
+
+**Lessons: no denial-only wrong versions, one idea per sentence**
+Asked for: better lessons from free models; Jonathan's look at the first batch found activity claims, two ideas in one sentence and wrong versions a child rejects without the fact.
+- `src/strataagent/lessons/harness.py`: author prompt rules (a claim is a fact, not an activity; a wrong version keeps the wording and changes one fact) and a code check `quality_problems` (a wrong version that only denies the claim, a `;` sentence), run with the other code checks.
+- `tests/unit/test_lessons_task.py`: the new check.
+
 ## 2026-12-15 (`claude/store-embeddings-hints`)
 
 **Embeddings, hint texts and analysis reports of the review studies are kept in the database**

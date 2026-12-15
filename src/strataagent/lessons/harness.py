@@ -71,6 +71,11 @@ The spec (first message) binds you:
 - One claim per sentence, each sentence a plain present-tense statement a child can hear once. Each claim has one or two wrong versions
   in `contrasts` (a plausible one, never also true) and at least one `example`: a new instance (a bean where the lesson spoke of a
   seed) that the lesson itself does not say; the rounds ask which claim the example shows, so it must fit that claim and no other.
+- A claim is a fact about the world, never an activity ('we draw pictures of plants', 'we record the weather'), never two ideas
+  joined by 'and', ';' or a comma list of unlike things, and never so vague a child could not be wrong about it ('seasons change').
+- A wrong version KEEPS the claim's wording and changes one fact: swap two things, or put in another thing of the same kind ('glass is
+  opaque, wood is clear'; 'a pull pushes a sled'; 'ears see'). Never a plain denial ('never', 'not', 'cannot', 'no'): a child can reject
+  a denial without knowing the fact, so it tests nothing.
 - Every sentence states a claim and every claim's `must_say` phrases appear in its sentences. Nothing needs a picture. British English.
 
 How to work, with few turns:
@@ -115,6 +120,32 @@ def code_problems(spec: Mapping[str, Any], lesson: Mapping[str, Any]) -> list[st
                 f"claim {c.id!r}: source {c.source!r} is none of the spec's ({', '.join(sorted(slugs)) or 'none'}); name one or say 'everyday-knowledge (unchecked)'"
             )
     out.extend(f"claim {k.claim!r}: {k.problem}" for k in sl.coverage(decoded) if k.problem)
+    out.extend(quality_problems(decoded))
+    return out
+
+
+_DENIAL = re.compile(
+    r"\b(never|not|cannot|can't|don't|doesn't|isn't|aren't|no|none|nothing|nobody)\b|n't\b", re.IGNORECASE
+)
+
+
+def quality_problems(lesson: sl.Lesson) -> list[str]:
+    """What makes a lesson teach little: a wrong version that only denies the claim (a child rejects it without knowing the
+    fact), and a sentence that holds two ideas. Both were seen in the first free-model lessons (2026-12-15)."""
+    out: list[str] = []
+    claims = {c.id: c for c in lesson.claims}
+    for k in lesson.contrasts:
+        c = claims.get(k.claim)
+        for w in k.wrong:
+            if _DENIAL.search(w) and not (c and _DENIAL.search(c.text)):
+                out.append(
+                    f"claim {k.claim!r}: wrong version {w!r} only denies the claim; change one fact of it instead (swap two things, or use another thing of the same kind)"
+                )
+    out.extend(
+        f"sentence {s.id!r} holds two ideas ('{s.text}'): one claim per sentence, so split it"
+        for s in lesson.sentences
+        if ";" in s.text
+    )
     return out
 
 

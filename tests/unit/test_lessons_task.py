@@ -500,3 +500,19 @@ def test_lesson_specs_then_lesson_commands(db_session: Session, tmp_path: Path, 
     )
     assert got.code == 0, got.out
     assert json.loads((done / "science.biology.animal_diets.json").read_text(encoding="utf-8"))["status"] == "draft"
+
+
+def test_quality_problems_refuse_denials_and_two_idea_sentences():
+    bad = {
+        **LESSON,
+        "sentences": [
+            {"id": "s1", "text": "A carnivore eats meat; a herbivore eats plants."},
+            *LESSON["sentences"][1:],
+        ],
+        "contrasts": [{"claim": "c1", "wrong": ["A carnivore never eats meat."]}, *LESSON["contrasts"][1:]],
+    }
+    found = " ".join(harness.code_problems(SPEC, bad))
+    assert "only denies the claim" in found
+    assert "holds two ideas" in found
+    swap = {**LESSON, "contrasts": [{"claim": "c1", "wrong": ["A carnivore eats plants."]}, *LESSON["contrasts"][1:]]}
+    assert "only denies" not in " ".join(harness.code_problems(SPEC, swap))
