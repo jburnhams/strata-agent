@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-15 (`claude/lesson-quality`)
+
+**Lessons: no denial-only wrong versions, one idea per sentence**
+Asked for: better lessons from free models; Jonathan's look at the first batch found activity claims, two ideas in one sentence and wrong versions a child rejects without the fact.
+- `src/strataagent/lessons/harness.py`: author prompt rules (a claim is a fact, not an activity; a wrong version keeps the wording and changes one fact) and a code check `quality_problems` (a wrong version that only denies the claim, a `;` sentence or claim, or two long clauses joined by 'and'; a denial counts only when the wrong version is the claim with its denials flipped, so a swap that also holds a 'not' passes), run with the other code checks.
+- `tests/unit/test_lessons_task.py`: the new check.
+- `src/strataagent/settings.py`, `tests/unit/test_server.py`: `lesson_judge_model` defaults to the `free` group, so `judge-lesson` goes to whichever free judge has room (strata-models routes by the role's needs since #351). Checked live: a judge reading through `free` passes. The author and sanity models stay named; a group judge may land on the same model as one of them by chance, which the three-different-models check cannot see.
+
 ## 2026-12-15 (`claude/review-post-retry`)
 
 **A GitHub App token with dots is renewed instead of refused (reviews no longer end in 401 Bad credentials)**
