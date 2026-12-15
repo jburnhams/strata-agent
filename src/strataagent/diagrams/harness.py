@@ -712,7 +712,14 @@ def rebuild_session(
         call = cast(dict[str, Any], json.loads(ev.payload_json))
         name = str(call.get("name"))
         res = results.get(str(call.get("id")))
-        if res is None or res.get("is_error") or name not in replayed_tools:
+        if res is None or name not in replayed_tools:
+            continue
+        # A program that ran but whose parts the drawing refused was an error to the author and still left its definitions
+        # in the session: later calls use them, so it is run again (and refused again) on replay.
+        kept_session = (
+            name == "run_python" and bool(res.get("is_error")) and svg_harness.SESSION_KEPT in str(res.get("text"))
+        )
+        if res.get("is_error") and not kept_session:
             continue
         if name == "judge":
             try:
@@ -733,6 +740,8 @@ def rebuild_session(
             continue
         # `show` only draws a picture of the result; a replay wants the state, not the pictures again.
         replayed = tools.execute(tctx, name, {**arguments, "show": False}, endings_only=False)
+        if kept_session:
+            continue
         if name == "run_python" and not replayed.is_error:
             was = json.loads(str(res.get("text") or "{}")).get("digest")
             now = json.loads(replayed.text).get("digest")

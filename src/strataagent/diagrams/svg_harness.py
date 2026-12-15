@@ -213,6 +213,9 @@ def _pairs(args: dict[str, Any], key: str) -> list[tuple[str, str]]:
     return out
 
 
+SESSION_KEPT = "Your definitions are kept; the drawing was not changed."
+
+
 def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
     """The SVG tools, the code check, the judge, and `Complete` with the frozen requirements and the judge's word."""
 
@@ -434,7 +437,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             if vs.version != started[0]:  # its calls to set_part and the like changed the drawing
                 return _changed(ctx, args, {**seen, "drawing_changed": True})
             return ToolResult(text=json.dumps({**seen, "drawing_changed": False, "version": vs.version}))
-        kept = "Your definitions are kept; the drawing was not changed."
+        kept = SESSION_KEPT
         try:
             holder = svgsource.parse(f'<svg xmlns="{svgsource.SVG_NS}">{"".join(emitted)}</svg>')
         except ValueError as e:

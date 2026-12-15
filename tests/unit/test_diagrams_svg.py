@@ -898,3 +898,28 @@ def test_every_change_answer_carries_the_brief_checks_so_check_is_not_needed_to_
     assert any("hen is left of barn" in p for p in first["brief_checks"]["positions_not_holding"])
     assert "brief_checks" in second
     assert "positions_not_holding" not in second["brief_checks"]
+
+
+def test_a_program_whose_parts_were_refused_still_counts_in_a_rebuilt_session(db_session: Session, tmp_path: Path):
+    from strataagent import sandbox
+
+    if not sandbox.RUNNERS["monty"].available():
+        pytest.skip("code needs the Monty sandbox")
+    refused = 'data = [1, 2, 3]\nemit(\'<rect id="barn" width="3" height="3" fill="#ff00ff"/>\')'
+    client = AuthorAndJudge(
+        [],
+        [
+            [_write(1)],
+            [call(2, "run_python", code=refused)],
+            [call(3, "run_python", code="sum(data)")],
+        ],
+    )
+    res = _run(db_session, tmp_path, client, max_turns=4)
+    texts = [str(r["text"]) for r in results(db_session, res.run.id)]
+    assert "not in the palette" in texts[1]
+    assert json.loads(texts[2])["value"] == "6"
+    row = db_session.get_one(AgentRun, res.run.id)
+    spec = engine.RunSpec.model_validate_json(row.spec_json)
+    rebuilt = harness.rebuild_session(db_session, row, spec, root=tmp_path, client=None)
+    assert isinstance(rebuilt, svg_harness.SvgSession)
+    assert rebuilt.version == 2
