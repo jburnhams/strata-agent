@@ -671,3 +671,9 @@ def test_followup_status_comment_shows_incremental_plan_zero_token_skip_and_larg
         f"Not running follow-up review of `{head4[:8]}` (since `{head3[:8]}`, automated): it is a draft"
         in _status_bodies(http_server)[-1]
     )
+
+
+def test_both_review_prompts_say_plain_text_stays_visible_on_later_turns() -> None:
+    """v7 (docs/review-prompt-changes.md): notes belong in plain text; without the line the model wrote them as comments in tool calls."""
+    for prompt in (envelope.SYSTEM_PROMPT, followup.FOLLOWUP_SYSTEM_PROMPT):
+        assert "Anything you write as plain text stays in the conversation" in prompt
