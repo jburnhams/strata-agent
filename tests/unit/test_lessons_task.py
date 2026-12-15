@@ -265,6 +265,26 @@ def test_unchecked_claims_survive_a_restart_even_when_the_ledger_clips_the_resul
     assert harness._recorded_detail('{"passed": true, "claims": []}') == {}  # pyright: ignore[reportPrivateUsage]
 
 
+def test_a_repeated_example_reading_is_not_a_pass():
+    full = _judge()
+    twice = {**full, "examples": [*full["examples"], {"id": "e1", "ok": False, "note": "later"}]}
+    ok, why = harness.judge_passes(twice, LESSON)
+    assert not ok
+    assert any("example e1 twice" in w for w in why)
+    assert any("example e1 is not" in w for w in why)  # a later fault is not masked by an earlier ok
+
+
+def test_recorded_judge_results_give_back_their_unchecked_claims_whole_clipped_or_old():
+    whole = '{"passed": true, "unchecked_claims": ["c1", "weird]id"], "stands_in_the_way": []}'
+    got = harness._recorded_detail(whole)  # pyright: ignore[reportPrivateUsage]
+    assert [c["id"] for c in got["claims"]] == ["c1", "weird]id"]
+    clipped = '{"passed": true, "unchecked_claims": ["c1", "c2", "c3'
+    assert [c["id"] for c in harness._recorded_detail(clipped)["claims"]] == ["c1", "c2"]  # pyright: ignore[reportPrivateUsage]
+    old = '{"passed": true, "stands_in_the_way": [], "claims": [{"id": "c4", "status": "unchecked", "passage": ""}, {"id": "c5", "status": "supported"}]}'
+    assert [c["id"] for c in harness._recorded_detail(old)["claims"]] == ["c4"]  # pyright: ignore[reportPrivateUsage]
+    assert harness._recorded_detail('{"passed": true, "claims": []}') == {}  # pyright: ignore[reportPrivateUsage]
+
+
 def test_a_judge_reading_that_leaves_something_out_is_not_a_pass():
     full = _judge()
     short = {**full, "claims": full["claims"][:2]}

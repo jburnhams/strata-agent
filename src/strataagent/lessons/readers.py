@@ -100,7 +100,9 @@ def parse(raw: Any, *, shape: str) -> dict[str, Any]:
 @contextlib.contextmanager
 def _models_url() -> Generator[None]:
     """models.ask reads the service address from the environment only: point it at the configured one for the call, then put back
-    what was there, so the readers reach the service the author does whatever else is set."""
+    what was there, so the readers reach the service the author does whatever else is set. The author's own client carries its URL
+    explicitly, so it is not affected; a different caller reading the variable in this process during a reader call (the worker running
+    two task kinds at once) could see the configured URL, which is the one the app means: strata-python has no per-call URL to use instead."""
     with _ENV_LOCK:
         had = os.environ.get("STRATA_MODELS_URL")
         os.environ["STRATA_MODELS_URL"] = settings.models_url()
