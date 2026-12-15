@@ -263,6 +263,8 @@ def judge_passes(reading: Mapping[str, Any], lesson: Mapping[str, Any] | None = 
             why.append(f"the wrong version of {k.get('claim')} has no verdict")
         elif k.get("really_wrong") is False:
             why.append(f"the wrong version of {k.get('claim')} could be true: {str(k.get('wrong', ''))[:120]}")
+        elif not isinstance(k.get("arguable"), bool) or not isinstance(k.get("silly"), bool):
+            why.append(f"the wrong version of {k.get('claim')} has no arguable or silly reading")
         elif (
             k.get("arguable") is True
         ):  # preset v2: a reasonable person could argue it right, which makes a round unfair

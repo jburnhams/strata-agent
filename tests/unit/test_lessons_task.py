@@ -94,9 +94,21 @@ def _judge(*, contradicted: bool = False, true_wrong: bool = False, verdict: str
             {"id": "c3", "status": "contradicted" if contradicted else "unchecked", "note": "no passage"},
         ],
         "contrasts": [
-            {"claim": "c1", "wrong": "A carnivore eats plants.", "really_wrong": not true_wrong},
-            {"claim": "c2", "wrong": "A herbivore eats meat.", "really_wrong": True},
-            {"claim": "c3", "wrong": "An omnivore eats only plants.", "really_wrong": True},
+            {
+                "claim": "c1",
+                "wrong": "A carnivore eats plants.",
+                "really_wrong": not true_wrong,
+                "arguable": False,
+                "silly": False,
+            },
+            {"claim": "c2", "wrong": "A herbivore eats meat.", "really_wrong": True, "arguable": False, "silly": False},
+            {
+                "claim": "c3",
+                "wrong": "An omnivore eats only plants.",
+                "really_wrong": True,
+                "arguable": False,
+                "silly": False,
+            },
         ],
         "examples": [{"id": f"e{i}", "ok": True, "note": ""} for i in (1, 2, 3)],
         "teaches_skill": True,
@@ -554,3 +566,18 @@ def test_an_arguable_wrong_version_or_all_silly_ones_do_not_pass():
     assert not ok
     assert any("is silly" in w for w in why)
     assert harness.judge_passes(_judge(), spec_lesson)[0]
+
+
+def test_one_silly_wrong_version_among_several_is_fine_and_a_missing_reading_is_not_a_pass():
+    reading = _judge()
+    reading["contrasts"][0] = {**reading["contrasts"][0], "silly": True}
+    reading["contrasts"].append(
+        {"claim": "c1", "wrong": "A carnivore eats leaves.", "really_wrong": True, "arguable": False, "silly": False}
+    )
+    lesson = json.loads(json.dumps(LESSON))
+    lesson["contrasts"][0]["wrong"].append("A carnivore eats leaves.")
+    assert harness.judge_passes(reading, lesson)[0]
+    del reading["contrasts"][1]["arguable"]
+    ok, why = harness.judge_passes(reading, lesson)
+    assert not ok
+    assert any("no arguable or silly reading" in w for w in why)
