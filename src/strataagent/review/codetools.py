@@ -27,7 +27,11 @@ need (the printed output is what you get back; keep it short).
 Files: the checkout is the current folder (/repo): open('path').read(), pathlib.Path('src').rglob('*.py'), os.walk('.'), os.listdir and glob(pattern)
 work, read-only (no writes, no symlinks, nothing outside the checkout). Only these modules import: re, json, csv, tomllib, math, itertools, collections,
 functools, fnmatch, pathlib, os, posixpath, hashlib, base64, datetime, random, bisect, statistics, copy, typing, dataclasses, unicodedata, decimal, time, sys.
-Not available: subprocess, ast, yaml, difflib, textwrap, struct, io, string, enum, glob (use glob(pattern) below).
+Not available: subprocess (nothing can be run: no node, go, git, tsc, tests; read the code instead), shutil, ast, yaml, difflib, textwrap, struct, io,
+string, enum, uuid, logging, xml, glob (use the helper glob(pattern) below, no import), __import__, yield/generators.
+Limits of the interpreter: open(p) and Path.read_text() take no keyword arguments (no encoding=, errors=); sort Paths with key=str; at most about 1000
+file operations (open, listdir, stat) per call, so to search many files use grep(), not a loop over open(); one statement per line (no `if x: y` or `for ...: ...`
+on one line). `print` what you need: only printed text comes back.
 Helpers (they return the text a tool of that name returns, with line numbers; an error is an exception you can catch):
   grep(pattern, paths=None, context=0, fixed=False, function=False, max_matches=200)  git grep: `path:line:text` (faster than walking files)
   read_file(path, start_line=None, end_line=None)     numbered lines of one file (open() gives the raw text, without numbers)
@@ -59,6 +63,20 @@ HINTS = (
         "no commands or network: use grep(...), glob(...) and open().",
     ),
     (r"No module named 'glob'", "use the helper glob(pattern) (no import)."),
+    (
+        r"read_text\(\) takes no keyword|'errors' argument|'encoding' argument",
+        "open(p).read() and read_text() take no keyword arguments (no encoding=, errors=).",
+    ),
+    (r"'<' not supported between instances of 'PosixPath'", "sort Paths with key=str: sorted(paths, key=str)."),
+    (
+        r"suspension limit",
+        "about 1000 file operations per call: search many files with grep(pattern, paths=[...]), or read fewer files.",
+    ),
+    (
+        r"Compound statements are not allowed|Expected a statement|yield expressions",
+        "write one statement per line (no `if x: y` on one line) and no generators.",
+    ),
+    (r"__import__", "use an ordinary import statement."),
     (
         r"No module named '(ast|yaml|difflib|textwrap|struct|io|string|enum)'",
         "that module is not available; re, json, tomllib, csv, pathlib and os are.",
@@ -152,8 +170,9 @@ def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
         docs=DOCS,
         functions=functions,
         description=(
-            "Run Python over the checkout: loops of grep/read_file/definition/outline/list_files calls, results parsed with re. "
-            "Use it for searches that would take many separate tool calls; print only what you need."
+            "Run Python over the checkout (read-only, no commands: no subprocess, no node/go/git/tests): loops of grep/read_file/definition/outline/list_files/diff "
+            "calls and open()/pathlib/os.walk on the files, results parsed with re. open()/read_text() take no keyword arguments; sort Paths with key=str; glob is "
+            "a helper, not a module. Use it for searches that would take many separate tool calls; print only what you need."
         ),
     )
     return [_with_hints(t) if t.name == "run_python" else t for t in made]
