@@ -17,6 +17,13 @@ Asked for: the post-stage failures found in the 2026-12-15 review summary (22 of
 - Cause: the token command's output is checked against a token pattern, and an installation token now has dots in it (about 380 characters). Renewal logged "the GitHub token command printed no token" 121 times on 12-14 and kept the old token, which expired after an hour into a long review.
 - `src/strataagent/review/github.py`: the pattern allows dots in `ghs_`/`github_pat_` tokens only (a dotted word such as `renewal.failed.retry` is still refused). `tests/unit/test_review_github.py`: a dotted token is accepted. Rate limits (403) and 401 were already marked `infra_failure` and retried by a later poll.
 
+## 2026-12-15 (`claude/review-notes-line`)
+
+**The reviewer is told that plain text stays visible on later turns**
+Asked for: a bug fix for the scratchpad use seen in the sandbox screen (cells holding only analysis in comments), not an experiment.
+- `src/strataagent/review/envelope.py`: one sentence in the turns paragraph of `SYSTEM_PROMPT` (and so of the follow-up prompt): notes go in plain text, not a tool call.
+- `docs/review-prompt-changes.md`: row v4.1 with what to check later (helper-free `run_python` cells, comment-only cells).
+
 ## 2026-12-15 (`claude/store-embeddings-hints`)
 
 **Embeddings, hint texts and analysis reports of the review studies are kept in the database**
