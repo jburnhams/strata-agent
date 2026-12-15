@@ -124,28 +124,76 @@ def code_problems(spec: Mapping[str, Any], lesson: Mapping[str, Any]) -> list[st
     return out
 
 
-_DENIAL = re.compile(
-    r"\b(never|not|cannot|can't|don't|doesn't|isn't|aren't|no|none|nothing|nobody)\b|n't\b", re.IGNORECASE
+_DENIAL_WORDS = frozenset(
+    {
+        "never",
+        "not",
+        "cannot",
+        "no",
+        "none",
+        "nothing",
+        "nobody",
+        "can't",
+        "don't",
+        "doesn't",
+        "isn't",
+        "aren't",
+        "won't",
+    }
 )
+_AUX = frozenset({"can", "do", "does", "is", "are", "was", "were", "will", "a", "an", "the"})
+
+
+def _tokens(text: str) -> list[str]:
+    return re.findall(r"[a-z']+", text.lower().replace("\u2019", "'"))
+
+
+def _denials(text: str) -> int:
+    return sum(1 for t in _tokens(text) if t in _DENIAL_WORDS or t.endswith("n't"))
+
+
+def _content(text: str) -> set[str]:
+    return {t.rstrip("s") for t in _tokens(text) if t not in _DENIAL_WORDS and not t.endswith("n't") and t not in _AUX}
+
+
+def only_denies(claim: str, wrong: str) -> bool:
+    """A wrong version that is the claim with a denial added or taken away: the same words (at least 70% of the claim's content
+    words kept, and nothing much added) and an odd number of denial words more or fewer. A swap that also holds a denial changes
+    other words, so it is not caught."""
+    if (_denials(claim) - _denials(wrong)) % 2 == 0:
+        return False
+    a, b = _content(claim), _content(wrong)
+    return bool(a and b) and len(a & b) / len(a | b) >= 0.7
+
+
+def _two_ideas(text: str) -> bool:
+    """A `;`, or two clauses of three words or more each joined by 'and'."""
+    if ";" in text:
+        return True
+    halves = re.split(r"\band\b", text, maxsplit=1)
+    return len(halves) == 2 and all(len(h.split()) >= 3 for h in halves)
 
 
 def quality_problems(lesson: sl.Lesson) -> list[str]:
     """What makes a lesson teach little: a wrong version that only denies the claim (a child rejects it without knowing the
-    fact), and a sentence that holds two ideas. Both were seen in the first free-model lessons (2026-12-15)."""
+    fact), and a sentence or claim that holds two ideas. Both were seen in the first free-model lessons (2026-12-15)."""
     out: list[str] = []
     claims = {c.id: c for c in lesson.claims}
     for k in lesson.contrasts:
         c = claims.get(k.claim)
-        for w in k.wrong:
-            if _DENIAL.search(w) and not (c and _DENIAL.search(c.text)):
-                out.append(
-                    f"claim {k.claim!r}: wrong version {w!r} only denies the claim; change one fact of it instead (swap two things, or use another thing of the same kind)"
-                )
+        if c is None:
+            continue
+        out.extend(
+            f"claim {k.claim!r}: wrong version {w!r} only denies the claim; change one fact of it instead (swap two things, or use another thing of the same kind)"
+            for w in k.wrong
+            if only_denies(c.text, w)
+        )
     out.extend(
         f"sentence {s.id!r} holds two ideas ('{s.text}'): one claim per sentence, so split it"
         for s in lesson.sentences
-        if ";" in s.text
+        if _two_ideas(s.text)
     )
+    out.extend(f"claim {c.id!r} holds two ideas ('{c.text}'): split it" for c in lesson.claims if _two_ideas(c.text))
     return out
 
 

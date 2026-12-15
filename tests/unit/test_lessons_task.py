@@ -516,3 +516,26 @@ def test_quality_problems_refuse_denials_and_two_idea_sentences():
     assert "holds two ideas" in found
     swap = {**LESSON, "contrasts": [{"claim": "c1", "wrong": ["A carnivore eats plants."]}, *LESSON["contrasts"][1:]]}
     assert "only denies" not in " ".join(harness.code_problems(SPEC, swap))
+
+
+@pytest.mark.parametrize(
+    ("claim", "wrong", "denies"),
+    [
+        ("A carnivore eats meat.", "A carnivore never eats meat.", True),
+        ("A carnivore eats meat.", "A carnivore can\u2019t eat meat.", True),
+        ("Bats are not birds.", "Bats are birds.", True),
+        ("Bats are not birds.", "Bats never fly.", False),
+        ("Glass is clear.", "Glass is not clear, wood is.", False),
+        ("Glass is clear, wood is opaque.", "Glass is opaque, wood is clear.", False),
+        ("A pull can start a sled moving.", "A pull pushes a sled away from you.", False),
+    ],
+)
+def test_only_denies(claim: str, wrong: str, denies: bool):
+    assert harness.only_denies(claim, wrong) is denies
+
+
+def test_two_ideas_in_a_claim_or_a_sentence():
+    assert harness._two_ideas("A carnivore eats meat and a herbivore eats plants.")  # pyright: ignore[reportPrivateUsage]
+    assert harness._two_ideas("Cats purr; dogs bark.")  # pyright: ignore[reportPrivateUsage]
+    assert not harness._two_ideas("Eyes see, ears hear and noses smell.")  # pyright: ignore[reportPrivateUsage]
+    assert not harness._two_ideas("An omnivore eats both plants and meat.")  # pyright: ignore[reportPrivateUsage]
