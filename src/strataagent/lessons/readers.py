@@ -3,7 +3,7 @@
 Both are models other than the author. The judge is the `judge-lesson` role; the sanity reader the `text` role with a JSON schema (the same way the
 story task's sanity reader is), so a verdict is data the completion gate can read, never prose.
 
-- **judge**: the strata-models role `judge-lesson` (preset `lesson-judge-v1`, which holds the prompt and the schema: it is compared
+- **judge**: the strata-models role `judge-lesson` (preset `lesson-judge-v2`, which holds the prompt and the schema: it is compared
   on evals there). Given the spec (the skill, its band, the passages where the programme speaks of it, the misconceptions that
   point at it) and the lesson, it says for each claim whether a passage supports it, whether it is true but stated by none
   (`unchecked`: everyday knowledge a person should look at) or whether it is false or contradicts a passage
@@ -22,7 +22,7 @@ from typing import Any, Literal, cast
 
 from strataagent import settings
 
-JUDGE_PRESET = "lesson-judge-v1"
+JUDGE_PRESET = "lesson-judge-v2"
 _ENV_LOCK = threading.Lock()
 READER_TIMEOUT_SECONDS = 900.0  # a low-priority job may wait behind the GPU's other work, but not for ever
 

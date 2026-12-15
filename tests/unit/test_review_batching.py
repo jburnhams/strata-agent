@@ -48,3 +48,36 @@ def test_a_batch_argument_is_in_the_schema_and_only_the_two_tools_have_one(ws: t
     assert specs["ReadFile"].parameters["required"] == []
     assert specs["Grep"].parameters["required"] == []
     assert "reads" not in specs["Outline"].parameters["properties"]
+
+
+def test_a_batch_stays_under_the_spill_limit_and_says_when_it_cut(
+    ws: tools.ReviewWorkspace, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert batching.MAX_BATCH_CHARS < 24_000
+    monkeypatch.setattr(batching, "MAX_BATCH_CHARS", 300)
+    specs = {t.name: t for t in tools.review_tools(ws)}
+    ctx = ToolContext(session=db_session, run_id=1)
+    out = specs["ReadFile"].handler(ctx, {"reads": [{"path": "uv.lock"}] * batching.MAX_BATCH})
+    assert len(out.text) < 300 + 3 * 60
+    assert out.truncated
+    assert "[cut:" in out.text or "[not run:" in out.text
+
+
+def test_reads_beside_top_level_paths_answers_the_windows(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    specs = {t.name: t for t in tools.review_tools(ws)}
+    ctx = ToolContext(session=db_session, run_id=1)
+    out = specs["ReadFile"].handler(
+        ctx, {"paths": ["uv.lock", "src/app.py"], "reads": [{"path": "src/app.py", "start_line": 4, "end_line": 5}]}
+    )
+    assert out.text.count("=== ") == 1
+    assert "out += item.price * item.qty" in out.text
+
+
+def test_a_batch_is_an_error_when_every_item_that_ran_failed_even_if_some_were_skipped(
+    ws: tools.ReviewWorkspace, db_session: Session
+) -> None:
+    specs = {t.name: t for t in tools.review_tools(ws)}
+    ctx = ToolContext(session=db_session, run_id=1)
+    out = specs["Grep"].handler(ctx, {"patterns": ["x"] * (batching.MAX_BATCH + 2), "paths": ["../etc"]})
+    assert out.is_error
+    assert out.text.count("[not run:") == 2

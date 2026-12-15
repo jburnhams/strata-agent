@@ -56,7 +56,8 @@ context (except a file marked elided, which you read yourself), so do not re-rea
 
 Spend turns carefully: each turn re-sends everything so far. Put all the reads and greps you already know you need into ONE
 turn (several tool calls at once) instead of one per turn, and read only the lines you need. Aim to finish in about 12 turns;
-Complete as soon as the checks you planned are done.
+Complete as soon as the checks you planned are done. Anything you write as plain text stays in the conversation and you see it on
+every later turn: keep your notes there (candidate findings, what you have checked and ruled out), not in a tool call.
 
 Each finding: `path` and `line` of the NEW file, a line the diff shows (the harness refuses any other); `title` says what is
 wrong in one line; `body` says what goes wrong and when, concretely; `evidence` names the code you read or the check you ran

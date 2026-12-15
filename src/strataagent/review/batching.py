@@ -11,7 +11,9 @@ from typing import Any, cast
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 MAX_BATCH = 8
-MAX_BATCH_CHARS = 30_000
+MAX_BATCH_CHARS = (
+    20_000  # under the 24,000 characters above which a result is stored and replaced by a preview (tools.ToolGroup)
+)
 
 
 def _batched(
@@ -19,6 +21,7 @@ def _batched(
     key: str,
     item_schema: dict[str, Any],
     describe: str,
+    cleared: tuple[str, ...],
     one: Callable[[Any], dict[str, Any]],
     label: Callable[[Any], str],
 ) -> ToolSpec:
@@ -31,20 +34,29 @@ def _batched(
         items = cast(list[Any], raw)
         parts: list[str] = []
         used = 0
-        failed = 0
+        failed = ran = 0
+        cut = False
         for n, item in enumerate(items):
+            head = f"=== {label(item)}\n"
             if n >= MAX_BATCH or used >= MAX_BATCH_CHARS:
+                cut = True
                 parts.append(
-                    f"=== {label(item)}\n[not run: at most {MAX_BATCH} per call and {MAX_BATCH_CHARS} characters; ask again]"
+                    f"{head}[not run: at most {MAX_BATCH} per call and {MAX_BATCH_CHARS} characters in all; ask for it on its own]"
                 )
                 continue
-            base = {k: v for k, v in args.items() if k != key}
+            # The item is answered alone: the other arguments that would take over from it (`paths` beside `reads`) are cleared.
+            base = {k: v for k, v in args.items() if k != key and k not in cleared}
             res = spec.handler(ctx, {**base, **one(item)})
+            ran += 1
             failed += int(res.is_error)
-            text = res.text[: max(0, MAX_BATCH_CHARS - used)]
-            used += len(text)
-            parts.append(f"=== {label(item)}\n{text}")
-        return ToolResult(text="\n\n".join(parts), is_error=failed == len(items))
+            room = max(0, MAX_BATCH_CHARS - used - len(head))
+            text = res.text
+            if len(text) > room:
+                text = text[:room] + "\n[cut: the call's size budget is used; ask for the rest on its own]"
+                cut = True
+            used += len(head) + len(text)
+            parts.append(head + text)
+        return ToolResult(text="\n\n".join(parts), is_error=ran > 0 and failed == ran, truncated=cut)
 
     props: dict[str, Any] = {
         **cast(dict[str, Any], spec.parameters["properties"]),
@@ -89,6 +101,7 @@ def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
                     "required": ["path"],
                 },
                 f"`reads`: up to {MAX_BATCH} {{path, start_line, end_line}} windows in one call (instead of `path`), answered in order.",
+                ("paths", "path"),
                 _read_item,
                 _read_label,
             )
@@ -98,6 +111,7 @@ def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
                 "patterns",
                 {"type": "string"},
                 f"`patterns`: up to {MAX_BATCH} patterns in one call (instead of `pattern`), each answered under its own heading with the same `paths`, `fixed`, `context`, `max_matches`.",
+                ("pattern",),
                 lambda p: {"pattern": str(p)},
                 lambda p: f"grep {p}",
             )
