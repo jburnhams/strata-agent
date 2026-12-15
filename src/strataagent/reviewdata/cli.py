@@ -16,7 +16,7 @@ from sqlalchemy import case, func, select
 from strataagent import db, llm, settings
 from strataagent.models import RdItem, RdPr, RdReviewRun
 from strataagent.review.github import ReviewGitHub
-from strataagent.reviewdata import archive, collect, enrich, golden, hints, replay, resume, router, triage
+from strataagent.reviewdata import archive, collect, enrich, golden, hints, replay, resume, router, studystore, triage
 from strataagent.reviewdata.features import as_dict
 
 # Left out of the default repository list: a repository whose pull requests are not ours to learn from.
@@ -441,6 +441,60 @@ def cmd_replay_hints(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_store_embeddings(a: argparse.Namespace) -> int:
+    """Embed the diff, the title and file list of every pull request in the targets file, and each high/medium gold finding,
+    and keep the vectors in `rd_embeddings` (`studystore.py`) so a later study does not have to embed them again."""
+    out, _ = _replay_dirs(a)
+    targets = replay.load_targets(out)
+    if not targets:
+        sys.exit(f"no targets under {out}: run `review-data replay --dry-run` first")
+    with db.session() as s:
+        inputs = hints.load_inputs(s, targets)
+    embedder = hints.strata_embedder(a.embed_model, settings.models_url())
+    print(f"embedding {len(targets)} pull requests with {a.embed_model}", flush=True)
+    emb = hints.build_embeddings(inputs, targets, embedder)
+    keys = sorted(k for k in targets if k in inputs)
+    texts = [studystore.intent_text(inputs[k][0], inputs[k][1]) for k in keys]
+    vecs = hints.embed(texts, embedder)
+    intents = {k: hints.unit(v) for k, v in zip(keys, vecs, strict=True)}
+    with db.session() as s:
+        n = studystore.save_embeddings(s, emb, intents, a.embed_model)
+        s.commit()
+    print(", ".join(f"{k}: {v} stored or changed" for k, v in n.items()))
+    return 0
+
+
+def cmd_store_hints(a: argparse.Namespace) -> int:
+    """Keep the hint files the hint arms read in `rd_hints`, next to the replays made with them."""
+    out, _ = _replay_dirs(a)
+    with db.session() as s:
+        n = studystore.save_hints(s, out)
+        s.commit()
+    print(", ".join(f"{k}: {v} stored or changed" for k, v in n.items()))
+    return 0
+
+
+def cmd_store_analysis(a: argparse.Namespace) -> int:
+    """Keep the report of an analysis (a router run, a feature audit, a repeat study) in `rd_analyses` under a new name."""
+    report = Path(os.path.expanduser(a.file)).read_text()
+    params: dict[str, Any] = {}
+    wanted: list[str] = a.param or []
+    for kv in wanted:
+        k, sep, v = kv.partition("=")
+        if not sep:
+            sys.exit(f"--param wants name=value, not {kv!r}")
+        params[k] = v
+    result = json.loads(Path(os.path.expanduser(a.result)).read_text()) if a.result else None
+    with db.session() as s:
+        try:
+            studystore.save_analysis(s, a.name, a.kind, report, params, result)
+        except ValueError as e:
+            sys.exit(str(e))
+        s.commit()
+    print(f"stored analysis {a.name} ({len(report)} characters)")
+    return 0
+
+
 def cmd_replay_one(a: argparse.Namespace) -> int:
     """One replay, in its own process and scratch database (called by `replay`)."""
     if os.environ.get("STRATA_DB_LIVE"):
@@ -721,6 +775,22 @@ def add_parser(sub: Any) -> None:
     rh.add_argument("--kind", action="append", choices=hints.KINDS, help="similar and/or themes (default: both)")
     rh.add_argument("--embed-model", default=hints.EMBED_MODEL)
     rh.set_defaults(fn=cmd_replay_hints)
+    se = rsub.add_parser(
+        "store-embeddings", help="embed the pull requests of the targets file and keep the vectors in the database"
+    )
+    replay_dirs(se)
+    se.add_argument("--embed-model", default=hints.EMBED_MODEL)
+    se.set_defaults(fn=cmd_store_embeddings)
+    sh = rsub.add_parser("store-hints", help="keep the hint files of the hint arms in the database")
+    replay_dirs(sh)
+    sh.set_defaults(fn=cmd_store_hints)
+    sa = rsub.add_parser("store-analysis", help="keep the report of an analysis in the database, under a new name")
+    sa.add_argument("name")
+    sa.add_argument("--kind", required=True, help="router, feature-audit, repeat-study, hints or other")
+    sa.add_argument("--file", required=True, help="the report the analysis printed")
+    sa.add_argument("--param", action="append", help="name=value of a parameter of the run (repeatable)")
+    sa.add_argument("--result", help="a JSON file with the analysis's numbers")
+    sa.set_defaults(fn=cmd_store_analysis)
     r1 = rsub.add_parser("replay-one", help="one replay in a scratch database (used by `replay`)")
     replay_dirs(r1)
     r1.add_argument("--arm", required=True)

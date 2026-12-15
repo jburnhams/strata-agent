@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-15 (`claude/store-embeddings-hints`)
+
+**Embeddings, hint texts and analysis reports of the review studies are kept in the database**
+Asked for: store all the data of the router, embedding and hint studies, to revisit the analysis another time.
+- `src/strataagent/models.py`, migration `14dde8626c28`: tables `rd_embeddings` (diff, title-and-files and gold-finding vectors, float32 bytes, per model), `rd_hints` (the text each hint arm showed, with its sha) and `rd_analyses` (report, parameters and numbers of an analysis, one row per name). Additions only.
+- `src/strataagent/reviewdata/studystore.py`: save and load of the three; `review-data store-embeddings`, `store-hints` and `store-analysis NAME --kind K --file REPORT`.
+- `tests/unit/test_review_studystore.py`: round trips, reruns changing nothing, a name never overwritten, the three commands.
+
 ## 2026-12-15 (`claude/lessons-judge-role`)
 
 **The lesson judge is strata-models' `judge-lesson` role, and four review gaps closed**
