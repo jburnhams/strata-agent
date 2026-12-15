@@ -430,7 +430,7 @@ def test_the_judge_is_the_judge_lesson_role_with_the_spec_and_lesson_as_context(
     got = readers.judge(SPEC, LESSON, model="m")
     assert got["verdict"] == "pass"
     assert seen["role"] == "judge-lesson"
-    assert seen["params"]["preset"] == "lesson-judge-v1"
+    assert seen["params"]["preset"] == "lesson-judge-v2"
     assert seen["params"]["context"]["lesson"]["id"] == LESSON["id"]
     assert seen["timeout"] == readers.READER_TIMEOUT_SECONDS
     assert seen["url"] == settings.models_url()  # the configured service for the call...
@@ -539,3 +539,18 @@ def test_two_ideas_in_a_claim_or_a_sentence():
     assert harness._two_ideas("Cats purr; dogs bark.")  # pyright: ignore[reportPrivateUsage]
     assert not harness._two_ideas("Eyes see, ears hear and noses smell.")  # pyright: ignore[reportPrivateUsage]
     assert not harness._two_ideas("An omnivore eats both plants and meat.")  # pyright: ignore[reportPrivateUsage]
+
+
+def test_an_arguable_wrong_version_or_all_silly_ones_do_not_pass():
+    spec_lesson = json.loads(json.dumps(LESSON))
+    reading = _judge()
+    reading["contrasts"][0] = {**reading["contrasts"][0], "arguable": True, "note": "a lamb needs milk"}
+    ok, why = harness.judge_passes(reading, spec_lesson)
+    assert not ok
+    assert any("arguable" in w for w in why)
+    reading = _judge()
+    reading["contrasts"][0] = {**reading["contrasts"][0], "silly": True}
+    ok, why = harness.judge_passes(reading, spec_lesson)
+    assert not ok
+    assert any("is silly" in w for w in why)
+    assert harness.judge_passes(_judge(), spec_lesson)[0]

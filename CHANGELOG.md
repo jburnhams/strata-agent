@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-15 (`claude/lesson-judge-v2`)
+
+**The lesson gate refuses arguable wrong versions and claims whose wrong versions are all silly**
+Asked for: the judge to fix lessons whose answers were arguable ("animals need milk", "plants need darkness") or all silly; one silly answer among several is fine.
+- `src/strataagent/lessons/readers.py`: judge preset `lesson-judge-v2` (strata-models PR 354).
+- `src/strataagent/lessons/harness.py`: the judge gate fails on a wrong version the judge marks `arguable`, and on a claim whose wrong versions are all `silly`; the author's prompt says the same.
+- `tests/unit/test_lessons_task.py`: both.
+
 ## 2026-12-15 (`claude/lesson-quality`)
 
 **Lessons: no denial-only wrong versions, one idea per sentence**

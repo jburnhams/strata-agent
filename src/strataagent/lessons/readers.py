@@ -22,7 +22,7 @@ from typing import Any, Literal, cast
 
 from strataagent import settings
 
-JUDGE_PRESET = "lesson-judge-v1"
+JUDGE_PRESET = "lesson-judge-v2"
 _ENV_LOCK = threading.Lock()
 READER_TIMEOUT_SECONDS = 900.0  # a low-priority job may wait behind the GPU's other work, but not for ever
 
