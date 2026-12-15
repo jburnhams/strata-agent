@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from strataagent.models import RdAnalysis, RdEmbedding, RdHint
 from strataagent.reviewdata import hints, replay
 
+ANALYSIS_KINDS = ("router", "feature-audit", "repeat-study", "hints", "other")
 INTENT_FILES = 120  # files named in a pull request's "intent" text (the title and the changed paths)
 
 
@@ -66,21 +67,39 @@ def save_embeddings(
     return n
 
 
-def load_embeddings(s: Session, model: str) -> tuple[hints.Embeddings, dict[tuple[str, int], np.ndarray]]:
-    """The stored vectors of `model` as `save_embeddings` was given them: the diff and finding vectors, and the intents.
-    The finding is the id and (when known) the text, severity and path in the targets; here only `item_id`."""
+def load_embeddings(
+    s: Session, model: str, targets: dict[tuple[str, int], dict[str, Any]]
+) -> tuple[hints.Embeddings, dict[tuple[str, int], np.ndarray]]:
+    """The stored vectors of `model` in the form `save_embeddings` was given them, for the pull requests in `targets`: the
+    diff vectors, the finding vectors paired with their gold row from `targets` (a stored vector whose finding is no longer
+    in the targets is left out) and the intent vectors. Ready for `hints.write_hints`."""
     prs: dict[tuple[str, int], np.ndarray] = {}
     intents: dict[tuple[str, int], np.ndarray] = {}
     gold: dict[tuple[str, int], list[tuple[dict[str, Any], np.ndarray]]] = {}
     for r in s.scalars(select(RdEmbedding).where(RdEmbedding.model == model)):
         key = (r.repo, r.number)
+        if key not in targets:
+            continue
         if r.kind == "diff":
             prs[key] = unpack(r.vector)
         elif r.kind == "intent":
             intents[key] = unpack(r.vector)
         else:
-            gold.setdefault(key, []).append(({"item_id": int(r.ref)}, unpack(r.vector)))
+            row = next((g for g in targets[key].get("gold", []) if str(g.get("item_id")) == r.ref), None)
+            if row is not None:
+                gold.setdefault(key, []).append((row, unpack(r.vector)))
     return hints.Embeddings(prs, gold), intents
+
+
+def load_hints(s: Session, kind: str | None = None) -> dict[tuple[str, int, str], str]:
+    """The stored hint texts by (repository, pull request, kind)."""
+    q = select(RdHint) if kind is None else select(RdHint).where(RdHint.kind == kind)
+    return {(r.repo, r.number, r.kind): r.text for r in s.scalars(q)}
+
+
+def load_analysis(s: Session, name: str) -> RdAnalysis | None:
+    """One stored analysis by name, or None."""
+    return s.scalars(select(RdAnalysis).where(RdAnalysis.name == name)).first()
 
 
 def save_hints(s: Session, out_dir: Path) -> dict[str, int]:
@@ -90,7 +109,9 @@ def save_hints(s: Session, out_dir: Path) -> dict[str, int]:
         folder = out_dir / "hints" / kind
         for p in sorted(folder.glob("*.txt")) if folder.is_dir() else []:
             repo_part, _, number = p.stem.rpartition("__")
-            repo = repo_part.replace("__", "/")
+            if not number.isdigit():
+                continue  # not a hint file (`hint_path` names them <owner>__<repo>__<number>.txt)
+            repo = repo_part.replace("__", "/", 1)  # only the owner separator: a repository name may hold "__"
             text = p.read_text()
             row = s.scalars(
                 select(RdHint).where(RdHint.repo == repo, RdHint.number == int(number), RdHint.kind == kind)
@@ -115,7 +136,7 @@ def save_analysis(
     now: datetime.datetime | None = None,
 ) -> RdAnalysis:
     """Add the report of one analysis under a new `name`; a name already used is refused (an analysis is never overwritten)."""
-    if s.scalars(select(RdAnalysis).where(RdAnalysis.name == name)).first() is not None:
+    if load_analysis(s, name) is not None:
         raise ValueError(f"an analysis called {name!r} is already stored: use another name")
     row = RdAnalysis(
         name=name,

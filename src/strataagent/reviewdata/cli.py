@@ -427,8 +427,18 @@ def cmd_replay_hints(a: argparse.Namespace) -> int:
     with db.session() as s:
         created = {(r.repo, r.number): r.created for r in s.scalars(select(RdPr))}
         inputs = hints.load_inputs(s, targets)
-    print(f"embedding the diffs and findings of {len(targets)} pull requests with {a.embed_model}", flush=True)
-    emb = hints.build_embeddings(inputs, targets, hints.strata_embedder(a.embed_model, settings.models_url()))
+    emb = None
+    if a.stored_embeddings:
+        with db.session() as s:
+            stored, _ = studystore.load_embeddings(s, a.embed_model, targets)
+        if all(k in stored.prs for k in targets if k in inputs):
+            emb = stored
+            print(f"using the {len(stored.prs)} stored diff vectors of {a.embed_model}", flush=True)
+        else:
+            print("the stored vectors do not cover every pull request: embedding them again", flush=True)
+    if emb is None:
+        print(f"embedding the diffs and findings of {len(targets)} pull requests with {a.embed_model}", flush=True)
+        emb = hints.build_embeddings(inputs, targets, hints.strata_embedder(a.embed_model, settings.models_url()))
     cache_file = (
         out / "hints" / "cache" / f"themes-rules-{re.sub(r'[^A-Za-z0-9._-]', '_', model)}.json"
     )  # not `hints/*.json`: `load_results` reads `<folder>/*.json`
@@ -470,6 +480,8 @@ def cmd_store_hints(a: argparse.Namespace) -> int:
     with db.session() as s:
         n = studystore.save_hints(s, out)
         s.commit()
+    if not any((out / "hints" / k).is_dir() for k in hints.KINDS):
+        sys.exit(f"no hint files under {out / 'hints'}: run `review-data replay-hints` first")
     print(", ".join(f"{k}: {v} stored or changed" for k, v in n.items()))
     return 0
 
@@ -774,6 +786,11 @@ def add_parser(sub: Any) -> None:
     replay_dirs(rh)
     rh.add_argument("--kind", action="append", choices=hints.KINDS, help="similar and/or themes (default: both)")
     rh.add_argument("--embed-model", default=hints.EMBED_MODEL)
+    rh.add_argument(
+        "--stored-embeddings",
+        action="store_true",
+        help="use the vectors `store-embeddings` kept instead of embedding the pull requests again",
+    )
     rh.set_defaults(fn=cmd_replay_hints)
     se = rsub.add_parser(
         "store-embeddings", help="embed the pull requests of the targets file and keep the vectors in the database"
@@ -786,7 +803,7 @@ def add_parser(sub: Any) -> None:
     sh.set_defaults(fn=cmd_store_hints)
     sa = rsub.add_parser("store-analysis", help="keep the report of an analysis in the database, under a new name")
     sa.add_argument("name")
-    sa.add_argument("--kind", required=True, help="router, feature-audit, repeat-study, hints or other")
+    sa.add_argument("--kind", required=True, choices=studystore.ANALYSIS_KINDS)
     sa.add_argument("--file", required=True, help="the report the analysis printed")
     sa.add_argument("--param", action="append", help="name=value of a parameter of the run (repeatable)")
     sa.add_argument("--result", help="a JSON file with the analysis's numbers")

@@ -529,7 +529,12 @@ def test_replay_hints_writes_the_hint_files_and_reports_how_many(
 
     monkeypatch.setattr(hints, "strata_embedder", fake_embedder)
     args = argparse.Namespace(
-        out_dir=str(tmp_path / "out"), repos_dir=None, model="small", kind=None, embed_model="bge-m3"
+        out_dir=str(tmp_path / "out"),
+        repos_dir=None,
+        model="small",
+        kind=None,
+        embed_model="bge-m3",
+        stored_embeddings=False,
     )
     assert cli.cmd_replay_hints(args) == 0
     assert seen == ["bge-m3"]
