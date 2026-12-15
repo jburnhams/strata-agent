@@ -15,6 +15,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     String,
     Text,
@@ -759,3 +760,54 @@ class RdRun(Base):
     updated: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     code_ref: Mapped[str] = mapped_column(String(40), default="")  # strata-agent commit that ran it, when known
     note: Mapped[str] = mapped_column(Text, default="")
+
+
+class RdEmbedding(Base):
+    """A vector kept from the review-technique studies (`reviewdata/hints.py`): the diff of a pull request (`kind` "diff": the
+    normalised mean of its chunk vectors), its title and file list ("intent") or one gold finding ("finding", `ref` the
+    `rd_items` id). Stored as little-endian float32 bytes so a later study reads them without asking the model service again."""
+
+    __tablename__ = "rd_embeddings"
+    __table_args__ = (UniqueConstraint("kind", "repo", "number", "ref", "model"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    kind: Mapped[str] = mapped_column(String(12))  # diff | intent | finding
+    repo: Mapped[str] = mapped_column(String(200), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    ref: Mapped[str] = mapped_column(String(40))  # "" for a pull request, the item id for a finding
+    model: Mapped[str] = mapped_column(String(60))
+    dim: Mapped[int] = mapped_column(Integer)
+    vector: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class RdHint(Base):
+    """The hint a replay arm showed the reviewer for one pull request (`reviewdata/hints.py`): what reviewers said on earlier
+    pull requests of the repository (`kind` "similar") or the rules written from their recurring findings ("themes"). Kept
+    with the replays so a result can be read next to the text it was made with; `sha` is the identity `rd_replays` records."""
+
+    __tablename__ = "rd_hints"
+    __table_args__ = (UniqueConstraint("repo", "number", "kind"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    repo: Mapped[str] = mapped_column(String(200), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(12))
+    sha: Mapped[str] = mapped_column(String(12))
+    text: Mapped[str] = mapped_column(Text)
+
+
+class RdAnalysis(Base):
+    """The output of one analysis of the review data (a router run, a feature audit, a repeat study, a paired comparison):
+    the command and its parameters, the report it printed and, when the analysis made one, its numbers as JSON. Added
+    to, never rewritten: a rerun is a new row (`name` is unique), so the studies stay comparable."""
+
+    __tablename__ = "rd_analyses"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    kind: Mapped[str] = mapped_column(String(24), index=True)  # router | feature-audit | repeat-study | hints | other
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    params_json: Mapped[str] = mapped_column(Text)
+    report: Mapped[str] = mapped_column(Text)
+    result_json: Mapped[str] = mapped_column(Text, default="")

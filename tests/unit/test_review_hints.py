@@ -10,7 +10,7 @@ D = datetime.datetime
 
 
 def v(*xs: float) -> np.ndarray:
-    return hints._unit(np.array(xs, dtype=np.float32))
+    return hints.unit(np.array(xs, dtype=np.float32))
 
 
 def gold(text: str, severity: str = "high", path: str = "a.py") -> dict[str, Any]:

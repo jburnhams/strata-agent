@@ -74,7 +74,7 @@ def read_hint(out_dir: Path, kind: str, repo: str, number: int) -> str:
     return p.read_text() if p.exists() else ""
 
 
-def _unit(v: np.ndarray) -> np.ndarray:
+def unit(v: np.ndarray) -> np.ndarray:
     norm = float((v * v).sum() ** 0.5)
     return v / (norm + 1e-12)
 
@@ -157,14 +157,14 @@ def build_embeddings(
     sums: dict[tuple[str, int], np.ndarray] = {}
     for k, v in zip(owner, vecs, strict=True):
         sums[k] = sums.get(k, 0) + v
-    prs = {k: _unit(v) for k, v in sums.items()}
+    prs = {k: unit(v) for k, v in sums.items()}
     items: list[tuple[tuple[str, int], dict[str, Any]]] = [
         (k, g) for k in sorted(targets) for g in targets[k].get("gold", []) if g.get("severity") in HIGH
     ]
     gvecs = embed([g["text"][: FINDING_CHARS * 2] for _, g in items], embedder)
     gold: dict[tuple[str, int], list[tuple[dict[str, Any], np.ndarray]]] = {}
     for (k, g), v in zip(items, gvecs, strict=True):
-        gold.setdefault(k, []).append((g, _unit(v)))
+        gold.setdefault(k, []).append((g, unit(v)))
     return Embeddings(prs, gold)
 
 
@@ -201,7 +201,7 @@ def cluster(vectors: np.ndarray, cos: float = CLUSTER_COS) -> list[list[int]]:
     for i, v in enumerate(vectors):
         best, best_c = -1, cos
         for j, c in enumerate(cents):
-            s = float(v @ _unit(c))
+            s = float(v @ unit(c))
             if s >= best_c:
                 best, best_c = j, s
         if best < 0:
