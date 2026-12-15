@@ -527,34 +527,39 @@ def find_files(ws: RepoView, pattern: str, raw: str) -> ToolResult:
     """Every file under `raw` (the whole repository when empty) at the head commit whose path, relative to `raw`, matches the glob `pattern`."""
     raw = raw.strip().strip("/")
     spec: list[str] = []
+    folder = ""
     if raw and raw != ".":
         got = safe_path(ws.co.path, raw)
         if isinstance(got, str):
             return err(got)
-        spec = ["--", got[1]]
+        folder = got[1]  # the cleaned spelling (`./src`, `src//` and the like are `src`)
+        spec = ["--", folder]
     try:
         rx = glob_regex(pattern.strip().lstrip("/"))
     except re.error as e:
         return err(f"pattern: {e}")
     rows: list[str] = []
-    for line in ws.co.git("ls-tree", "-r", "-l", "HEAD", *spec, check=False).split("\n"):
+    try:
+        listing = ws.co.git("ls-tree", "-r", "-l", "HEAD", *spec, check=False, timeout=30)
+    except CheckoutError as e:
+        return err(str(e))
+    for line in listing.split("\n"):
         meta, _, name = line.partition("\t")
         parts = meta.split()
-        rel = name.removeprefix(raw + "/") if spec else name
+        rel = name.removeprefix(folder + "/") if folder else name
         if len(parts) >= 4 and rx.match(rel):
             rows.append(f"{name}  ({parts[3]} bytes)")
     if not rows:
         return ToolResult(text=f"No file matches {pattern} at {ws.co.head_sha[:8]}.")
     more = len(rows) - MAX_FOUND
     text = "\n".join(rows[:MAX_FOUND])
-    return ToolResult(
-        text=text + (f"\n[{more} more files match: narrow the pattern or the folder]" if more > 0 else "")
-    )
+    note = f"\n[{more} more files match: narrow the pattern or the folder]" if more > 0 else ""
+    return ToolResult(text=text + note, truncated=more > 0)
 
 
 def make_list_files(ws: RepoView) -> ToolSpec:
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-        pattern = str(args.get("pattern") or "")
+        pattern = str(args.get("pattern") or "").strip()
         if pattern:
             return find_files(ws, pattern, str(args.get("path") or ""))
         return ListFilesImpl(ws, str(args.get("path") or ""))
