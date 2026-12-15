@@ -729,7 +729,7 @@ def cmd_diagram_report(a: argparse.Namespace) -> int:
     from strataagent.diagrams import arms
 
     with db.session() as s:
-        rows = arms.rows_from_db(s)
+        rows = arms.rows_from_db(s, experiment=a.experiment)
     tiers: dict[str, int] = {}
     for f in sorted(Path(a.corpus).glob("t*.json")) if a.corpus else []:
         tier = _tier_of(f)
@@ -804,6 +804,8 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             tier_of_title[briefs[-1].title] = tier
     chosen: list[str] = list(arms.LADDER) if a.ladder else (a.arms.split(",") if a.arms else ["shapes", "svg"])
     for arm in chosen:
+        if arms.specialist_model(arm) is not None:
+            continue
         try:
             arms.parse_arm(arm)
         except ValueError as e:
@@ -811,7 +813,11 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
     earlier: list[ArmRow] = []
     with db.session() as s, db.sessions() as session_factory:
         if a.resume:  # carry on: runs already in the database count, and only the missing ones run
-            earlier = [r for r in arms.rows_from_db(s) if not r.infra and r.brief in {b.title for b in briefs}]
+            earlier = [
+                r
+                for r in arms.rows_from_db(s, experiment=a.experiment)
+                if not r.infra and r.brief in {b.title for b in briefs}
+            ]
         rows = arms.compare(
             s,
             briefs,
@@ -829,6 +835,7 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             workers=a.parallel,
             session_factory=session_factory,
             skip={(r.brief, r.arm, r.repeat) for r in earlier},
+            experiment=a.experiment,
         )
     rows = [*earlier, *rows]
     for r in rows:
@@ -1209,6 +1216,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--look",
         help="draw every brief in this look (replaces the brief's own colours; see diagrams/looks.py); use a separate database per look",
     )
+    da.add_argument(
+        "--experiment",
+        help="a name for this comparison, kept on every run it makes (diagram-report --experiment NAME reads them back; "
+        "--resume carries on only that experiment's runs)",
+    )
     da.add_argument("--runs", type=int, default=1, help="runs per brief per arm")
     da.add_argument(
         "--resume",
@@ -1241,6 +1253,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "diagram-report",
         help="re-read the diagram runs in the database as quality and cost tables, per arm and per tier",
     )
+    dr.add_argument("--experiment", help="only the runs of the comparison made with this --experiment name")
     dr.add_argument("--corpus", help="the corpus folder, to assign each brief its difficulty tier")
     dr.add_argument("--out", help="also write the rows and summaries as JSON")
     dr.set_defaults(fn=cmd_diagram_report)
