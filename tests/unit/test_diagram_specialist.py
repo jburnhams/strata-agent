@@ -162,3 +162,79 @@ def test_a_failing_or_oversized_specialist_is_reported_not_raised(db_session: Se
     assert "could not draw 'hen': service down" in t[0]
     assert "Draw it yourself" in t[0]
     assert "more than the 6000 you can place" in t[1]
+
+
+ACTIVE = (
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 10 10" onload="x()">'
+    '<defs><linearGradient id="g1"><stop offset="0" stop-color="#b04030" onmouseover="y()"/></linearGradient>'
+    '<clipPath id="cp"><rect id="cr" width="5" height="5"/></clipPath></defs>'
+    '<a href="javascript:alert(1)"><rect id="a" width="4" height="4" fill="url(#g1)" onclick="z()"/></a>'
+    '<rect id="b" width="4" height="4" fill="url(#gone)" clip-path="url(#cp)"/>'
+    '<use id="u1" href="#a"/><use id="u2" xlink:href="https://evil.example/s.svg#a"/>'
+    '<script>alert(1)</script><image href="https://evil.example/x.png"/></svg>'
+)
+
+
+def test_fit_keeps_only_drawing_elements_and_attributes_and_remaps_references():
+    brief = make_brief()
+    xml, shapes = specialist.fit(ACTIVE, "hen", (0, 0, 100, 100), brief)
+    for bad in (
+        "onload",
+        "onclick",
+        "onmouseover",
+        "javascript",
+        "evil.example",
+        "<script",
+        "<image",
+        "<a ",
+        "xlink",
+        "u2",
+    ):
+        assert bad not in xml, bad
+    # the gradient and clip path keep working under their new names; a paint that points nowhere is dropped
+    import re
+
+    ids = set(re.findall(r'id="([^"]+)"', xml))
+    for ref in re.findall(r'url\(#([^)]+)\)|href="#([^"]+)"', xml):
+        assert (ref[0] or ref[1]) in ids
+    assert 'fill="url(#hen__d' in xml
+    assert "url(#gone)" not in xml
+    assert 'clip-path="url(#hen__d' in xml
+    assert shapes == 3  # the clip path's rect and rects a and b
+    assert 'href="#hen__2"' in xml  # the use of `a` follows its new id
+
+
+def test_a_drawing_with_a_doctype_or_entity_is_refused_before_it_is_parsed():
+    bomb = '<!DOCTYPE svg [<!ENTITY a "aaaa">]><svg viewBox="0 0 1 1"><rect width="1" height="1"/></svg>'
+    with pytest.raises(ValueError, match="DOCTYPE or ENTITY"):
+        specialist.fit(bomb, "hen", (0, 0, 10, 10), make_brief())
+
+
+def test_an_unknown_look_on_the_command_line_blames_the_look_not_a_brief(tmp_path: Path):
+    from strataagent import cli
+
+    brief = tmp_path / "b.json"
+    brief.write_text(make_brief().model_dump_json())
+    with pytest.raises(SystemExit, match=r"--look: unknown look 'gothic'"):
+        cli.main(["diagram-arms", str(brief), "--look", "gothic"])
+
+
+def test_text_colour_works_without_a_palette_and_asks_for_a_hex_there(db_session: Session, tmp_path: Path):
+    from strataagent import sandbox
+
+    if not sandbox.RUNNERS["monty"].available():
+        pytest.skip("host functions need the Monty sandbox")
+    client = AuthorAndJudge(
+        [],
+        [
+            [call(1, "run_python", code="[text_colour('#ffffff'), text_colour('#101010')]")],
+            [call(2, "run_python", code="text_colour('blue')")],
+        ],
+    )
+    res = run(
+        db_session, tmp_path, client, brief=make_brief(palette={}), arm="svg", profile="monty_specialist", max_turns=3
+    )
+    t = [str(r["text"]) for r in results(db_session, res.run.id)]
+    assert "#000000" in t[0]
+    assert "#ffffff" in t[0]
+    assert "no palette: give a hex colour" in t[1]

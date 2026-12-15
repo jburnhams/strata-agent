@@ -449,7 +449,12 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             raise ValueError(f"No palette role {name!r}. Roles: {', '.join(pal)}.")
 
         def text_colour(fill: str) -> str:
-            return looks.text_on(colour(fill), vs.brief.palette)
+            pal = vs.brief.palette
+            if not pal:  # no palette: black or white, whichever reads better on the hex given
+                if not HEX.match(fill.strip()):
+                    raise ValueError(f"The brief has no palette: give a hex colour, not {fill!r}.")
+                return looks.text_on(fill.strip(), {})
+            return looks.text_on(colour(fill), pal)
 
         everything: dict[str, tuple[str, Callable[..., Any]]] = {
             "palette": ("xml", palette),

@@ -22,7 +22,7 @@ ROLE = "svg-draw"
 SVG = "{http://www.w3.org/2000/svg}"
 MAX_XML = 6000  # what is handed back to the author: more than this is too much to read and place
 _COLOUR_ATTRS = ("fill", "stroke", "stop-color")
-_DROP = {"text", "tspan", "script", "style", "image", "foreignObject", "title", "desc", "metadata"}
+_UNSAFE_XML = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _NUM = r"-?\d+(?:\.\d+)?"
 
 
@@ -60,48 +60,114 @@ def _view(root: ET.Element) -> tuple[float, float, float, float]:
     return 0.0, 0.0, max(w, 1.0), max(h, 1.0)
 
 
-def _clean(el: ET.Element, brief: DiagramBrief, prefix: str, counter: list[int]) -> None:
+_TAGS = {
+    "g", "defs", "path", "rect", "circle", "ellipse", "polygon", "polyline", "line",
+    "linearGradient", "radialGradient", "stop", "clipPath", "use",
+}  # fmt: skip
+_SHAPES = {"path", "rect", "circle", "ellipse", "polygon", "polyline", "line"}
+_ATTRS = {
+    "id", "d", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "width", "height", "points", "transform", "offset",
+    "fx", "fy", "gradientUnits", "gradientTransform", "clipPathUnits", "spreadMethod", "clip-path", "clip-rule", "fill-rule",
+    "opacity", "fill-opacity", "stroke-opacity", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+    "stroke-dasharray", "stroke-dashoffset", "stop-opacity", *_COLOUR_ATTRS,
+}  # fmt: skip
+_LOCAL = re.compile(r"url\(\s*#([^)\s]+)\s*\)")
+
+
+def _drop_unsafe(el: ET.Element) -> None:
+    """Keep only drawing elements and the attributes that draw: anything else (event handlers, links outside the picture, scripts,
+    text, styles, titles) goes, so what is placed in the drawing is geometry and paint and nothing active."""
     for child in list(el):
-        if _local(child.tag) in _DROP:
+        if _local(child.tag) == "a":  # a link wrapper: what it wraps is drawing, the link is not
+            at = list(el).index(child)
+            el.remove(child)
+            for k, inner in enumerate(list(child)):
+                el.insert(at + k, inner)
+    for child in list(el):
+        if _local(child.tag) not in _TAGS:
             el.remove(child)
     for child in el:
-        _clean(child, brief, prefix, counter)
-    for attr in _COLOUR_ATTRS:
-        if attr in el.attrib:
-            el.attrib[attr] = _snap(el.attrib[attr], brief)
+        _drop_unsafe(child)
+    for attr in list(el.attrib):
+        name = _local(attr)
+        if name == "href" and el.attrib[attr].startswith("#") and _local(el.tag) == "use":
+            el.attrib["href"] = el.attrib.pop(attr)  # a reference inside the picture stays
+        elif attr not in _ATTRS and name != "style":
+            del el.attrib[attr]
+    if _local(el.tag) == "use" and not el.attrib.get("href", "").startswith("#"):
+        el.attrib["_gone"] = "1"
+
+
+def _prune(el: ET.Element) -> None:
+    for child in list(el):
+        if child.attrib.pop("_gone", None):
+            el.remove(child)
+        else:
+            _prune(child)
+
+
+def _rename(root: ET.Element, prefix: str) -> int:
+    """Every element's id is made from the brief element's (`hen__1`, `hen__d1`...), and the references to them (url(#id), href="#id")
+    follow, so a gradient or a use still finds its target; a reference to an id the picture does not have is dropped. Returns the
+    number of shapes."""
+    names: dict[str, str] = {}
+    shapes = 0
+    defs = 0
+    for el in root.iter():
+        if _local(el.tag) in _SHAPES:
+            shapes += 1
+            new = f"{prefix}__{shapes}"
+        else:
+            defs += 1
+            new = f"{prefix}__d{defs}"
+        old = el.attrib.pop("id", None)
+        if old is not None:
+            names[old] = new
+        if _local(el.tag) in _SHAPES or old is not None:
+            el.attrib["id"] = new
+    for el in root.iter():
+        for attr, value in list(el.attrib.items()):
+            if attr == "href":
+                target = names.get(value[1:])
+                if target is None:
+                    del el.attrib[attr]
+                else:
+                    el.attrib[attr] = "#" + target
+            elif "url(" in value:
+                missing = [m for m in _LOCAL.findall(value) if m not in names]
+                if missing:
+                    del el.attrib[
+                        attr
+                    ]  # a paint or clip that points nowhere would leave the part unpainted: take the default
+                else:
+                    el.attrib[attr] = _LOCAL.sub(lambda m: f"url(#{names[m.group(1)]})", value)
+    return shapes
+
+
+def _clean(el: ET.Element, brief: DiagramBrief) -> None:
+    for child in el:
+        _clean(child, brief)
     style = el.attrib.pop("style", "")
     for part in filter(None, (s.strip() for s in style.split(";"))):
         key, _, val = part.partition(":")
-        if key.strip() in _COLOUR_ATTRS:
-            el.attrib[key.strip()] = _snap(val, brief)
-        elif key.strip() in {
-            "stroke-width",
-            "opacity",
-            "fill-opacity",
-            "stroke-opacity",
-            "stroke-linecap",
-            "stroke-linejoin",
-        }:
+        if key.strip() in _ATTRS:
             el.attrib[key.strip()] = val.strip()
-    if (
-        _local(el.tag) in {"path", "rect", "circle", "ellipse", "polygon", "polyline", "line"}
-        and "fill" not in el.attrib
-    ):
+    for attr in _COLOUR_ATTRS:
+        if attr in el.attrib:
+            el.attrib[attr] = _snap(el.attrib[attr], brief)
+    if _local(el.tag) in _SHAPES and "fill" not in el.attrib and not el.attrib.get("clip-path", "").startswith("url("):
         # an SVG without a fill paints black: the model meant the shape to be solid, in the ink
         el.attrib["fill"] = _snap("#000000", brief)
-    el.attrib.pop("class", None)
-    el.attrib.pop("id", None)
-    if _local(el.tag) in {"path", "rect", "circle", "ellipse", "polygon", "polyline", "line"}:
-        counter[0] += 1
-        el.attrib["id"] = f"{prefix}__{counter[0]}"
 
 
 def fit(svg: str, element_id: str, box: tuple[float, float, float, float], brief: DiagramBrief) -> tuple[str, int]:
     """(xml, shapes): the model's drawing as one group `<g id=element_id>` scaled and centred into `box` (x, y, width, height), its
     colours the brief's, its text and anything active dropped, its shapes given ids `<id>__1`, `<id>__2`... Raises ValueError saying
     what cannot be used."""
+    if _UNSAFE_XML.search(svg):
+        raise ValueError("the specialist's drawing holds a DOCTYPE or ENTITY declaration, which is not allowed.")
     try:
-        root = ET.fromstring(svg)  # noqa: S314 - the runtime refused a DOCTYPE or ENTITY before handing this over
+        root = ET.fromstring(svg)  # noqa: S314 - DOCTYPE and ENTITY are refused just above
     except ET.ParseError as e:
         raise ValueError(f"the specialist's drawing is not well-formed XML ({e}).") from e
     vx, vy, vw, vh = _view(root)
@@ -114,16 +180,18 @@ def fit(svg: str, element_id: str, box: tuple[float, float, float, float], brief
     group = ET.Element("g")
     for child in list(root):
         group.append(child)
-    counter = [0]
-    _clean(group, brief, element_id, counter)
-    if counter[0] == 0:
+    _drop_unsafe(group)
+    _prune(group)
+    _clean(group, brief)
+    shapes = _rename(group, element_id)
+    if shapes == 0:
         raise ValueError("the specialist drew no shapes.")
     group.attrib["id"] = element_id
     group.attrib["transform"] = f"translate({tx:.2f} {ty:.2f}) scale({scale:.4f})"
     ET.register_namespace("", "http://www.w3.org/2000/svg")
     out = ET.tostring(group, encoding="unicode")
     out = re.sub(r' xmlns(?::\w+)?="[^"]*"', "", out)
-    return out, counter[0]
+    return out, shapes
 
 
 def ask(

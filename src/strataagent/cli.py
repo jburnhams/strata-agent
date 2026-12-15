@@ -720,6 +720,13 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             ]
         else:
             files.append(src)
+    if a.look:
+        from strataagent.diagrams import looks
+
+        try:
+            looks.resolve(a.look)
+        except ValueError as e:
+            sys.exit(f"--look: {e}")
     for src in files:
         if not src.is_file():
             sys.exit(f"No such brief: {src}")
