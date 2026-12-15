@@ -39,7 +39,7 @@ Helpers (they return the text a tool of that name returns, with line numbers; an
   definition(name)    where an identifier is defined          outline(path)    a file's functions and classes
   list_files(path='')  one folder                             glob(pattern)    paths matching a glob, e.g. glob('src/**/*.ts')
   diff(path=None, context=3)  this PR's change (all files, or one)       changed_files()  [{path, status, added, removed}] of the PR
-get_python_docs is a tool, not a function. Example, who calls the names this PR changes, and how many lines each changed file has:
+get_python_docs() returns this text again (it is also a tool). Example, who calls the names this PR changes, and how many lines each changed file has:
   for n in ['parse_findings', 'pool']:
       print(n, grep(r'\\b' + n + r'\\(', max_matches=30))
   for f in changed_files():
@@ -55,7 +55,7 @@ Helpers are async: call them with `await` (top-level await works; a function tha
   await definition(name)    where an identifier is defined          await outline(path)    a file's functions and classes
   await list_files(path='')  one folder                             await diff(path=None, context=3)  this PR's change (all files, or one)
   await changed_files()  [{path, status, added, removed}] of the PR     glob(pattern)  sorted file paths matching a glob, e.g. glob('src/**/*.ts')
-An error from a helper is an exception you can catch. get_python_docs is a tool, not a function. Example, who calls the names this PR changes, and how many lines each changed file has:
+An error from a helper is an exception you can catch. get_python_docs() returns this text again (it is also a tool). Example, who calls the names this PR changes, and how many lines each changed file has:
   for n in ['parse_findings', 'pool']:
       print(n, await grep(r'\\b' + n + r'\\(', max_matches=30))
   for f in await changed_files():
@@ -69,7 +69,7 @@ The functions are synchronous (no await) and return text or plain data; an error
   definition(name)         where an identifier is defined                     outline(path)      a file's functions and classes
   list_files(path)         one folder                                         glob(pattern)      array of file paths matching a glob, e.g. glob('src/**/*.ts')
   diff(path, context)      this PR's change (path optional)                   changed_files()    [{path, status, added, removed}] of the PR
-get_javascript_docs is a tool, not a function. Example, who calls the names this PR changes, and how many lines each changed file has:
+get_javascript_docs() returns this text again (it is also a tool). Example, who calls the names this PR changes, and how many lines each changed file has:
   for (const n of ['parseFindings', 'pool']) console.log(n, grep('\\b' + n + '\\(', {max_matches: 30}));
   for (const f of changed_files()) console.log(f.path, read_text(f.path).split('\\n').length)"""
 
@@ -125,7 +125,6 @@ HINTS = (
         r"No module named '(ast|yaml|difflib|textwrap|struct|io|string|enum)'",
         "that module is not available; re, json, tomllib, csv, pathlib and os are.",
     ),
-    (r"get_python_docs", "get_python_docs is a tool you call on its own, not a function in the code."),
     (
         r"name '(dir|globals|locals|vars|eval|exec|compile|__import__)' is not defined",
         "that built-in is not available; the helpers are listed by get_python_docs.",
@@ -141,6 +140,9 @@ MAX_HELPER_CALLS = 60
 
 def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
     """`run_python` and `get_python_docs` with the checkout's read tools as host functions (none when no sandbox can run here)."""
+    r = sandbox.runner()
+    language = r.language if r is not None else "python"
+    runner_name = r.name if r is not None else ""
     specs = {
         "read_file": make_read_file(ws),
         "grep": make_grep(ws),
@@ -198,7 +200,11 @@ def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
         def changed_files() -> list[dict[str, Any]]:
             return [{"path": f.path, "status": f.status, "added": f.added, "removed": f.removed} for f in ws.diff.files]
 
+        def get_python_docs() -> str:
+            return DOCS_ERYX if runner_name == "eryx" else DOCS
+
         return {
+            "get_python_docs": get_python_docs,
             "diff": diff,
             "changed_files": changed_files,
             "grep": grep,
@@ -208,9 +214,6 @@ def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
             "list_files": list_files,
         }
 
-    r = sandbox.runner()
-    language = r.language if r is not None else "python"
-    runner_name = r.name if r is not None else ""
     root = ws.co.path
 
     def js_functions(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Callable[..., Any]]:
@@ -245,6 +248,7 @@ def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
             "changed_files": py["changed_files"],
             "read_text": read_text,
             "glob": glob,
+            "get_javascript_docs": lambda: DOCS_JS,
         }
 
     session = sandbox.CodeSession(
