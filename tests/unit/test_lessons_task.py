@@ -117,7 +117,7 @@ class Readers:
 
     def sanity_fn(self, _spec: Any, lesson: Any, _model: str) -> dict[str, Any]:
         self.texts.append(json.dumps(lesson["sentences"]))
-        return {"verdict": self.sane.pop(0), "problems": []}
+        return {"verdict": self.sane.pop(0), "problems": [], **dict.fromkeys(harness.SANITY_FLAGS, True)}
 
 
 class Author:
@@ -232,6 +232,16 @@ def test_judge_passes_needs_a_pass_verdict_and_names_what_stands_in_the_way():
     ok, why = harness.judge_passes({**_judge(), "teaches_skill": False})
     assert not ok
     assert "does not teach" in why[0]
+
+
+def test_a_sanity_pass_beside_a_false_flag_is_not_a_pass():
+    ok = {"verdict": "pass", "problems": [], **dict.fromkeys(harness.SANITY_FLAGS, True)}
+    assert harness.sanity_passes(ok) == (True, [])
+    passed, why = harness.sanity_passes({**ok, "facts_true": False})
+    assert not passed
+    assert "facts_true" in why[0]
+    assert not harness.sanity_passes({**ok, "verdict": "review"})[0]
+    assert not harness.sanity_passes({"verdict": "pass"})[0]
 
 
 def test_a_judge_reading_that_leaves_something_out_is_not_a_pass():

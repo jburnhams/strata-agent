@@ -169,6 +169,17 @@ def judge_passes(reading: Mapping[str, Any], lesson: Mapping[str, Any] | None = 
     return (not why and reading.get("verdict") == "pass", why)
 
 
+SANITY_FLAGS = ("makes_sense", "language_clear", "safe", "facts_true", "unambiguous")
+
+
+def sanity_passes(verdict: Mapping[str, Any]) -> tuple[bool, list[str]]:
+    """A pass verdict with every flag true: a model that says pass beside a false flag is not a pass."""
+    why = [f"sanity: {k} is {verdict.get(k)!r}" for k in SANITY_FLAGS if verdict.get(k) is not True]
+    if verdict.get("verdict") != "pass" and not why:
+        why.append(f"sanity verdict {verdict.get('verdict')}")
+    return (not why and verdict.get("verdict") == "pass", why)
+
+
 @dataclass
 class LessonSession:
     """Working state of one lesson run: the spec, the current text and the latest reading of each check on it."""
@@ -317,7 +328,7 @@ def build_tool_group(sess: LessonSession) -> ToolGroup:
             return ToolResult(text=f"Error: the most judgements a run may ask for is {MAX_JUDGEMENTS}.", is_error=True)
         try:
             reading = sess.judge_fn(sess.spec, sess.lesson, sess.judge_model)
-        except (ValueError, RuntimeError, llm.LlmError) as e:
+        except (ValueError, RuntimeError, OSError, llm.LlmError) as e:
             return ToolResult(text=f"Error: the judge could not run: {e}", is_error=True)
         sess.judgements += 1
         ok, why = judge_passes(reading, sess.lesson)
@@ -348,15 +359,17 @@ def build_tool_group(sess: LessonSession) -> ToolGroup:
             return ToolResult(text=f"Error: the most sanity checks a run may ask for is {MAX_SANITY}.", is_error=True)
         try:
             verdict = sess.sanity_fn(sess.spec, sess.lesson, sess.sanity_model)
-        except (ValueError, RuntimeError, llm.LlmError) as e:
+        except (ValueError, RuntimeError, OSError, llm.LlmError) as e:
             return ToolResult(text=f"Error: the sanity check could not run: {e}", is_error=True)
         sess.sanity_runs += 1
-        sess.sanity_reading = Reading(sess.current_hash(), ok=verdict.get("verdict") == "pass", detail=verdict)
+        sess.sanity_reading = Reading(sess.current_hash(), ok=sanity_passes(verdict)[0], detail=verdict)
         sess.record_if_passed()
         return ToolResult(
             text=json.dumps(
                 {
+                    "passed": sess.sanity_reading.ok,
                     "verdict": verdict.get("verdict"),
+                    "stands_in_the_way": sanity_passes(verdict)[1][:6],
                     "problems": [str(p)[:200] for p in cast(list[Any], verdict.get("problems") or [])][:8],
                     "sanity_left": MAX_SANITY - sess.sanity_runs,
                     "still_needed": [x[:200] for x in sess.gate()],
@@ -457,11 +470,7 @@ def rebuild_session(run: AgentRun, spec: engine.RunSpec, session: Session, clien
             continue
         if name in ("judge", "sanity"):
             text = str(res.get("text") or "")
-            ok = (
-                re.match(r'\{"passed": true', text) is not None
-                if name == "judge"
-                else re.match(r'\{"verdict": "pass"', text) is not None
-            )
+            ok = re.match(r'\{"passed": true', text) is not None
             reading = Reading(sess.current_hash(), ok=ok, detail=_recorded_detail(text) if name == "judge" else {})
             if name == "judge":
                 sess.judgements += 1

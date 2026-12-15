@@ -13,8 +13,13 @@ story task's sanity reader is), so a verdict is data the completion gate can rea
   is it safe, is each statement true and said plainly enough that a learner could not take it two ways."""
 
 import json
+import os
 from collections.abc import Mapping
 from typing import Any, Literal, cast
+
+from strataagent import settings
+
+READER_TIMEOUT_SECONDS = 900.0  # a low-priority job may wait behind the GPU's other work, but not for ever
 
 Verdict = Literal["pass", "review", "fail"]
 
@@ -169,9 +174,11 @@ def parse(raw: Any, *, shape: str) -> dict[str, Any]:
 def _ask(prompt: str, schema: dict[str, Any], *, model: str, app: str, max_tokens: int) -> Any:
     from strata_python.clients import models
 
-    answer = models.ask(
-        prompt, app, role="text", model=model, priority="low", schema=schema, max_tokens=max_tokens, temperature=0
-    )
+    # models.ask reads the service address from the environment only; keep the configured one unless the caller set one.
+    os.environ.setdefault("STRATA_MODELS_URL", settings.models_url())
+    # `run` with a deadline, not `ask`: a job stuck in the queue must end the reader call (a tool error), not the run.
+    params = {"prompt": prompt, "schema": schema, "max_tokens": max_tokens, "temperature": 0}
+    answer = models.run("text", params, app, priority="low", model=model, timeout=READER_TIMEOUT_SECONDS)
     return answer.get("json") or answer.get("text")
 
 

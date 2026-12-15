@@ -11,6 +11,8 @@ Asked for: create lots of lessons automatically from the curriculum files, with 
 - `src/strataagent/cli.py`: `lesson-specs` (one spec per eligible skill of a curriculum export) and `lesson` (one run per spec, a folder of passing lessons). `worker.py`: the `lesson` workload rebuilds its tools. `settings.py`: `lesson_model`, `lesson_judge_model`, `lesson_sanity_model`.
 - `pyproject.toml`, `uv.lock`: strata-python `>=1.0.7,<2` (`lessonspec`, `lessons`, `readaloud`); the story task already works on plain dicts so nothing there changes.
 - `docs/lessons.md` (new), `tests/unit/test_lessons_task.py` (new), README and this file's layout line in AGENTS.md.
+- `src/strataagent/lessons/__init__.py` (new, empty); `src/strataagent/settings.py`: the three `lesson_*` model settings; `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`, `web/tests/integration/SettingsScreen.test.tsx`, `tests/unit/test_server.py`: the settings contract and its fixtures carry them.
+- Review fixes: the sanity reader passes only with every flag true; the reader calls use the configured models URL and end after 15 minutes instead of waiting for ever.
 
 ## 2026-12-14 (sharper diagram evaluation, on `main` after #116)
 
