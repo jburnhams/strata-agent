@@ -110,6 +110,95 @@ def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
     )
 
 
+MAX_BATCH = 8
+MAX_BATCH_CHARS = 30_000
+
+
+def _batched(
+    spec: ToolSpec,
+    key: str,
+    item_schema: dict[str, Any],
+    describe: str,
+    one: Callable[[Any], dict[str, Any]],
+    label: Callable[[Any], str],
+) -> ToolSpec:
+    """`spec` with one more optional list argument (`key`): each item answered as if asked alone, labelled, under one size budget."""
+
+    def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        items = args.get(key)
+        if not isinstance(items, list) or not items:
+            return spec.handler(ctx, args)
+        parts: list[str] = []
+        used = 0
+        failed = 0
+        for n, item in enumerate(items):
+            if n >= MAX_BATCH or used >= MAX_BATCH_CHARS:
+                parts.append(
+                    f"=== {label(item)}\n[not run: at most {MAX_BATCH} per call and {MAX_BATCH_CHARS} characters; ask again]"
+                )
+                continue
+            base = {k: v for k, v in args.items() if k != key}
+            res = spec.handler(ctx, {**base, **one(item)})
+            failed += int(res.is_error)
+            text = res.text[: max(0, MAX_BATCH_CHARS - used)]
+            used += len(text)
+            parts.append(f"=== {label(item)}\n{text}")
+        return ToolResult(text="\n\n".join(parts), is_error=failed == len(items))
+
+    props = {**spec.parameters["properties"], key: {"type": "array", "items": item_schema, "description": describe}}
+    params = {**spec.parameters, "properties": props, "required": []}
+    return ToolSpec(
+        name=spec.name,
+        description=spec.description + " " + describe,
+        parameters=params,
+        handler=handle,
+        read_only=spec.read_only,
+    )
+
+
+def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
+    """`ReadFile` and `Grep` with batch arguments: several line ranges (`reads`) or several patterns (`patterns`) in one call (the use the
+    reviewer made of `run_python` most: 3 to 6 greps and reads in one cell)."""
+    out: list[ToolSpec] = []
+    for t in tools:
+        if t.name == "ReadFile":
+            t = _batched(
+                t,
+                "reads",
+                {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "start_line": {"type": "integer"},
+                        "end_line": {"type": "integer"},
+                    },
+                    "required": ["path"],
+                },
+                f"`reads`: up to {MAX_BATCH} {{path, start_line, end_line}} windows in one call (instead of `path`), answered in order.",
+                lambda r: (
+                    {"path": str(r.get("path", "")), "start_line": r.get("start_line"), "end_line": r.get("end_line")}
+                    if isinstance(r, dict)
+                    else {}
+                ),
+                lambda r: (
+                    f"{r.get('path')} {r.get('start_line') or 1}-{r.get('end_line') or ''}"
+                    if isinstance(r, dict)
+                    else str(r)
+                ),
+            )
+        elif t.name == "Grep":
+            t = _batched(
+                t,
+                "patterns",
+                {"type": "string"},
+                f"`patterns`: up to {MAX_BATCH} patterns in one call (instead of `pattern`), each answered under its own heading with the same `paths`, `fixed`, `context`, `max_matches`.",
+                lambda p: {"pattern": str(p)},
+                lambda p: f"grep {p}",
+            )
+        out.append(t)
+    return out
+
+
 def wanted(rt_sandbox: bool) -> bool:
     return rt_sandbox and sandbox.available()
 
