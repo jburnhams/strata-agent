@@ -158,7 +158,8 @@ def test_runs_are_tagged_with_their_experiment_and_read_back_by_it(db_session: S
     only = arms.rows_from_db(db_session, root=tmp_path, experiment="specs-1")
     assert len(only) == 1
     assert only[0].arm == "specialist:om"
-    assert only[0].met is True
+    assert only[0].met is False  # no labels drawn: the brief asks for them
+    assert only[0].problems
     assert only[0].fidelity == pytest.approx(0.6)
     assert only[0].quality is not None
     assert only[0].seconds == 4.5
