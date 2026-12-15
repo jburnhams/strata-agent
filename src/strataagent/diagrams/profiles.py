@@ -125,4 +125,6 @@ def get(name: str | None) -> Profile:
 
 def offers(p: Profile, tool: str) -> bool:
     """Whether the author is given `tool` under profile `p`."""
+    if tool in SPECIALIST:  # needs a model of strata-models: only a profile that names it, never "every tool"
+        return p.tools is not None and tool in p.tools
     return p.tools is None or tool in p.tools
