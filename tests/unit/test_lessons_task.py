@@ -2,6 +2,7 @@
 and the rebuild after a restart."""
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +10,7 @@ import pytest
 from sqlalchemy.orm import Session
 from strata_python.testing import run_cli
 
-from strataagent import artifacts, cli, llm, worker
+from strataagent import artifacts, cli, llm, settings, worker
 from strataagent.lessons import harness, readers
 from strataagent.models import AgentRun
 
@@ -89,7 +90,7 @@ def _judge(*, contradicted: bool = False, true_wrong: bool = False, verdict: str
     return {
         "claims": [
             {"id": "c1", "status": "supported", "passage": "england-nc-science", "note": ""},
-            {"id": "c2", "status": "supported", "passage": "england-nc-science", "note": ""},
+            {"id": "c2", "status": "unchecked", "note": "the passage says less"},
             {"id": "c3", "status": "contradicted" if contradicted else "unchecked", "note": "no passage"},
         ],
         "contrasts": [
@@ -97,6 +98,7 @@ def _judge(*, contradicted: bool = False, true_wrong: bool = False, verdict: str
             {"claim": "c2", "wrong": "A herbivore eats meat.", "really_wrong": True},
             {"claim": "c3", "wrong": "An omnivore eats only plants.", "really_wrong": True},
         ],
+        "examples": [{"id": f"e{i}", "ok": True, "note": ""} for i in (1, 2, 3)],
         "teaches_skill": True,
         "problems": [],
         "verdict": verdict,
@@ -178,7 +180,7 @@ def test_a_lesson_that_passes_every_check_is_the_result_with_its_unchecked_claim
     assert res.approved
     assert lesson is not None
     assert lesson["status"] == "draft"  # a person signs a lesson off, never a reader
-    assert res.unchecked_claims == ["c3"]
+    assert res.unchecked_claims == ["c2", "c3"]
     assert res.lesson_sha256 is not None
     _, data = artifacts.read_bytes(db_session, res.lesson_sha256, root=tmp_path)
     assert json.loads(data)["claims"][0]["source"] == "england-nc-science"
@@ -242,6 +244,45 @@ def test_a_sanity_pass_beside_a_false_flag_is_not_a_pass():
     assert "facts_true" in why[0]
     assert not harness.sanity_passes({**ok, "verdict": "review"})[0]
     assert not harness.sanity_passes({"verdict": "pass"})[0]
+
+
+def test_a_judge_reading_that_repeats_an_entry_or_faults_an_example_is_not_a_pass():
+    full = _judge()
+    twice = {**full, "claims": [*full["claims"], full["claims"][0]]}
+    ok, why = harness.judge_passes(twice, LESSON)
+    assert not ok
+    assert any("twice" in w for w in why)
+    bad = {**full, "examples": [{"id": "e1", "ok": False, "note": "fits c2 too"}, *full["examples"][1:]]}
+    assert any("example e1" in w for w in harness.judge_passes(bad, LESSON)[1])
+    assert any("example e3" in w for w in harness.judge_passes({**full, "examples": full["examples"][:2]}, LESSON)[1])
+
+
+def test_unchecked_claims_survive_a_restart_even_when_the_ledger_clips_the_result():
+    text = json.dumps({"passed": True, "unchecked_claims": ["c1", "c2"], "stands_in_the_way": [], "claims": []})
+    assert harness._recorded_detail(text[:60] + "...") == {
+        "claims": [{"id": "c1", "status": "unchecked"}, {"id": "c2", "status": "unchecked"}]
+    }  # pyright: ignore[reportPrivateUsage]
+    assert harness._recorded_detail('{"passed": true, "claims": []}') == {}  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_repeated_example_reading_is_not_a_pass():
+    full = _judge()
+    twice = {**full, "examples": [*full["examples"], {"id": "e1", "ok": False, "note": "later"}]}
+    ok, why = harness.judge_passes(twice, LESSON)
+    assert not ok
+    assert any("example e1 twice" in w for w in why)
+    assert any("example e1 is not" in w for w in why)  # a later fault is not masked by an earlier ok
+
+
+def test_recorded_judge_results_give_back_their_unchecked_claims_whole_clipped_or_old():
+    whole = '{"passed": true, "unchecked_claims": ["c1", "weird]id"], "stands_in_the_way": []}'
+    got = harness._recorded_detail(whole)  # pyright: ignore[reportPrivateUsage]
+    assert [c["id"] for c in got["claims"]] == ["c1", "weird]id"]
+    clipped = '{"passed": true, "unchecked_claims": ["c1", "c2", "c3'
+    assert [c["id"] for c in harness._recorded_detail(clipped)["claims"]] == ["c1", "c2"]  # pyright: ignore[reportPrivateUsage]
+    old = '{"passed": true, "stands_in_the_way": [], "claims": [{"id": "c4", "status": "unchecked", "passage": ""}, {"id": "c5", "status": "supported"}]}'
+    assert [c["id"] for c in harness._recorded_detail(old)["claims"]] == ["c4"]  # pyright: ignore[reportPrivateUsage]
+    assert harness._recorded_detail('{"passed": true, "claims": []}') == {}  # pyright: ignore[reportPrivateUsage]
 
 
 def test_a_judge_reading_that_leaves_something_out_is_not_a_pass():
@@ -347,8 +388,9 @@ def test_a_restarted_worker_rebuilds_the_lesson_and_its_readings(db_session: Ses
     assert sess.gate() == []
     assert sess.passed is not None
     assert (sess.judgements, sess.sanity_runs) == (1, 1)
-    assert sess.unchecked() == ["c3"]  # the judge-found unchecked claim survives a restart
-    assert sess.passed_readings["unchecked"] == ["c3"]
+    # c2 cites a passage, so only the recorded judge result says it is unchecked: it survives the restart
+    assert sess.unchecked() == ["c2", "c3"]
+    assert sess.passed_readings["unchecked"] == ["c2", "c3"]
 
 
 def test_reader_answers_are_parsed_from_json_or_fenced_text_and_refused_otherwise():
@@ -364,20 +406,35 @@ def test_reader_answers_are_parsed_from_json_or_fenced_text_and_refused_otherwis
         readers.parse({"verdict": "pass", "problems": "x"}, shape="sanity")
 
 
-def test_the_readers_see_the_programmes_words_and_the_numbered_lesson():
-    prompt = readers.JUDGE_PROMPT.format(
-        skill=SPEC["skill"],
-        title=SPEC["title"],
-        band=SPEC["band"],
-        passages=readers.render_passages(SPEC),
-        misconceptions=readers.render_misconceptions(SPEC),
-        lesson=readers.render_lesson(LESSON),
-    )
-    assert "[england-nc-2013-ks1 | uk_ks1.y2] Identify that most living things live in habitats." in prompt
+def test_the_sanity_reader_sees_the_numbered_lesson_and_its_examples():
+    shown = readers.render_lesson(LESSON)
+    prompt = readers.SANITY_PROMPT.format(band=SPEC["band"], lesson=shown)
     assert "s1. A carnivore eats meat." in prompt
     assert "c3 [name] An omnivore eats both plants and meat." in prompt
     assert "c1: A carnivore eats plants." in prompt
     assert "e3 (of c3, held out): A pig is an omnivore." in prompt
+    assert "held out is not already said" in prompt
+
+
+def test_the_judge_is_the_judge_lesson_role_with_the_spec_and_lesson_as_context(monkeypatch: pytest.MonkeyPatch):
+    from strata_python.clients import models
+
+    seen: dict[str, Any] = {}
+
+    def run(role: str, params: Any, app: str, priority: str = "normal", model: Any = None, timeout: Any = None):
+        seen.update(role=role, params=params, model=model, timeout=timeout, url=os.environ.get("STRATA_MODELS_URL"))
+        return {"json": _judge()}
+
+    monkeypatch.setattr(models, "run", run)  # the models client is the true external here
+    monkeypatch.setenv("STRATA_MODELS_URL", "http://elsewhere.invalid")
+    got = readers.judge(SPEC, LESSON, model="m")
+    assert got["verdict"] == "pass"
+    assert seen["role"] == "judge-lesson"
+    assert seen["params"]["preset"] == "lesson-judge-v1"
+    assert seen["params"]["context"]["lesson"]["id"] == LESSON["id"]
+    assert seen["timeout"] == readers.READER_TIMEOUT_SECONDS
+    assert seen["url"] == settings.models_url()  # the configured service for the call...
+    assert os.environ["STRATA_MODELS_URL"] == "http://elsewhere.invalid"  # ...and the environment as it was after
 
 
 def test_lesson_specs_then_lesson_commands(db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

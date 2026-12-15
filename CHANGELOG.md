@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-15 (`claude/lessons-judge-role`)
+
+**The lesson judge is strata-models' `judge-lesson` role, and four review gaps closed**
+Asked for: the judge role, and a follow-up for what CodeRabbit raised after the lesson task merged.
+- `src/strataagent/lessons/readers.py`: `judge` calls role `judge-lesson` (preset `lesson-judge-v1`, context `{spec, lesson}`; needs strata-models with the role), so the judge's prompt and schema live there and evals can compare models; its own judge prompt, schema and passage renderers are gone. Reader calls point `STRATA_MODELS_URL` at the configured `models_url` for the call and restore it after. The sanity prompt asks that a held-out example is not already said.
+- `src/strataagent/lessons/harness.py`: a judge reading that repeats a claim or wrong version, skips or faults an example does not pass; the judge result carries `unchecked_claims` first, and a rebuild restores unchecked claims from it even when the ledger clips the text.
+- `tests/unit/test_lessons_task.py`, `docs/lessons.md`: the above.
+
 ## 2026-12-15 (`claude/lessons-task`)
 
 **The lesson task: lessons written from specs built out of the curriculum**

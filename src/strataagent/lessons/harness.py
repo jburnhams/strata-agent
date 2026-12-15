@@ -136,6 +136,13 @@ def judge_passes(reading: Mapping[str, Any], lesson: Mapping[str, Any] | None = 
     contrasts = [
         cast(Mapping[str, Any], k) for k in cast(list[Any], reading.get("contrasts") or []) if isinstance(k, dict)
     ]
+    for what, ids in (
+        ("claim", [str(c.get("id")) for c in claims]),
+        ("wrong version", [f"{k.get('claim')}: {str(k.get('wrong', '')).strip()}" for k in contrasts]),
+    ):
+        dup = sorted({i for i in ids if ids.count(i) > 1})
+        if dup:
+            why.append(f"the judge read a {what} twice: {'; '.join(d[:80] for d in dup)}")
     if lesson is not None:
         read = {str(c.get("id")) for c in claims}
         missing = [
@@ -150,6 +157,20 @@ def judge_passes(reading: Mapping[str, Any], lesson: Mapping[str, Any] | None = 
             for w in cast(list[Any], k.get("wrong") or []):
                 if (str(k.get("claim")), str(w).strip()) not in seen:
                     why.append(f"the judge did not read the wrong version of {k.get('claim')}: {str(w)[:80]}")
+    if lesson is not None:
+        examples = [
+            cast(Mapping[str, Any], e) for e in cast(list[Any], reading.get("examples") or []) if isinstance(e, dict)
+        ]
+        said: dict[str, Any] = {}
+        for e in examples:
+            if str(e.get("id")) in said:
+                why.append(f"the judge read example {e.get('id')} twice")
+            said[str(e.get("id"))] = e.get("ok") is True and said.get(str(e.get("id")), True) is True
+        for e in cast(list[Mapping[str, Any]], lesson.get("examples") or []):
+            if str(e.get("id")) not in said:
+                why.append(f"the judge did not read example {e.get('id')}")
+            elif said[str(e.get("id"))] is not True:
+                why.append(f"example {e.get('id')} is not a sound instance of its claim")
     for c in claims:
         if c.get("status") not in ("supported", "unchecked", "contradicted"):
             why.append(f"claim {c.get('id')} has no status")
@@ -339,6 +360,14 @@ def build_tool_group(sess: LessonSession) -> ToolGroup:
             text=json.dumps(
                 {
                     "passed": ok,
+                    # Early and whole: a rebuild restores which claims were unchecked from this, whatever the ledger clips later.
+                    "unchecked_claims": sorted(
+                        {
+                            str(c.get("id"))
+                            for c in cast(list[Mapping[str, Any]], reading.get("claims") or [])
+                            if c.get("status") == "unchecked"
+                        }
+                    ),
                     "stands_in_the_way": why[:8],
                     "claims": [
                         {"id": c.get("id"), "status": c.get("status"), "passage": str(c.get("passage", ""))[:80]}
@@ -427,17 +456,25 @@ def build_tool_group(sess: LessonSession) -> ToolGroup:
 
 
 def _recorded_detail(text: str) -> dict[str, Any]:
-    """The claim statuses a recorded judge result carries, so a restart keeps the claims the judge found unchecked."""
-    try:
-        data: Any = json.loads(text)
-        claims: Any = cast(dict[str, Any], data).get("claims") if isinstance(data, dict) else None
-        if isinstance(claims, list):
-            return {"claims": [c for c in cast(list[Any], claims) if isinstance(c, dict)]}
-    except json.JSONDecodeError:
-        pass
-    # The ledger keeps a bounded text, so a long result may be cut: read what statuses are whole.
-    found = re.findall(r'\{"id": "([^"]+)", "status": "(supported|unchecked|contradicted)"', text)
-    return {"claims": [{"id": i, "status": st} for i, st in found]}
+    """The claims a recorded judge result found unchecked, as claim entries. Read from `unchecked_claims`, which sits first in the result
+    so a clipped ledger text still holds most of it: decoded whole when it is whole, else every whole quoted id before the clip. A result
+    recorded before that field existed carries `{"id": ..., "status": "unchecked"` entries in its claim list, read the same way."""
+    ids: list[str] = []
+    key = '"unchecked_claims": '
+    at = text.find(key) if text.startswith('{"passed"') else -1
+    if at >= 0:
+        start = at + len(key)
+        try:
+            whole, _ = json.JSONDecoder().raw_decode(text, start)
+            ids = [str(i) for i in cast(list[Any], whole)]
+        except (json.JSONDecodeError, TypeError):
+            clipped = text[start + 1 :]
+            end = clipped.find("]")
+            body = clipped if end < 0 else clipped[:end]
+            ids = [json.loads(f'"{m}"') for m in re.findall(r'"((?:[^"\\]|\\.)*)"(?=,|\]|$)', body)]
+    if not ids:
+        ids = re.findall(r'\{"id": "([^"]+)", "status": "unchecked"', text)
+    return {"claims": [{"id": i, "status": "unchecked"} for i in sorted(set(ids))]} if ids else {}
 
 
 def rebuild_session(run: AgentRun, spec: engine.RunSpec, session: Session, client: Any = None) -> LessonSession:

@@ -23,7 +23,7 @@ It holds sources, never claims or wording: the author writes the claims and cite
 | Check | Who runs it | What it says |
 |---|---|---|
 | `check` (code) | `strata_python.lessons` (`problems`, `coverage`) and this module | The lesson is well formed; teaches the spec's skill at the spec's band within its limits; each claim cites a source slug the spec has or says it is unchecked; every claim is tested by two round types, one on an example the text never showed |
-| `judge` | `lessons/readers.py` on a model that is not the author, given the passages | Each claim is `supported` (a passage says it), `unchecked` (true but no passage states it: for a person) or `contradicted` (false, or wider than the passage); each wrong version is really wrong; the skill is taught. A contradicted claim or a true wrong version fails it whatever verdict the model gives, and so does a reading that skips a claim or a wrong version, or leaves out a flag; it also sees the examples and flags one that fits another claim |
+| `judge` | strata-models' `judge-lesson` role (preset `lesson-judge-v1`, context `{spec, lesson}`) on a model that is not the author, given the passages | Each claim is `supported` (a passage says it), `unchecked` (true but no passage states it: for a person) or `contradicted` (false, or wider than the passage); each wrong version is really wrong; the skill is taught. A contradicted claim or a true wrong version fails it whatever verdict the model gives, and so does a reading that skips or repeats a claim, a wrong version or an example, or faults an example (one that fits another claim, or a held-out one the lesson already says), or leaves out a flag or a wrong version, or leaves out a flag; it also sees the examples and flags one that fits another claim |
 | `sanity` | `lessons/readers.py` on a third model | Makes sense, wording clear for the band, safe, true, nothing can be taken two ways |
 
 `Complete(done)` is refused (the completion gate) unless all three hold on the author's **current** text; a change makes every reading stale. The result is the last text that passed, stored as a `lesson` artifact with `status: draft` always: a person signs a lesson off. The run also reports the **unchecked claims** (the judge's, and any the author marked), which are what that person has to look at.
@@ -46,6 +46,7 @@ A model asked "is this true?" answers from what it remembers, and agrees with a 
 ## Not built
 
 - The judge sees only the passages the spec carries: the programme's words where a mapped objective gives them, otherwise a reference. A lookup tool that returns the stored curriculum text for a source and section (the private `curricula/` folder) would let it read the section a reference names; it needs the folder's location as a setting.
-- A `judge-lesson` role in strata-models: the judge here is a prompt over the `text` role, as the story sanity reader is; a role would let it be evaluated with strata-models' evals.
+- A lesson eval for `judge-lesson` in strata-models (candidates compared on real lessons): the role's first pick, Sonnet 5.5, is unmeasured.
+- Reader spend does not count toward `--max-cost` (calls are capped by count).
 - No calibration of either reader against labelled lessons (the first lessons are checked claim by claim by hand instead).
 - Importing a passing lesson into an app's pack is the app's job (Flashtap reads `--out`).
