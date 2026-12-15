@@ -146,7 +146,9 @@ where edits is a list of [old, new] exact replacements (an XML diff), and remove
 XML helpers: find(tag=None, id=None, attr=None, value=None, under=None) lists matching elements as {id, tag, attrs, children, text}
 (`id` may be a glob like 'post_*'; `under` is an element id); attrs(id); set_attrs(id, **attributes) (None removes one);
 set_text(id, words); translate(ids, dx, dy) moves every part of those elements (it adds a transform, so it is right for paths and
-groups too); recolour({'#aa0000': '#00aa00'}, ids=None) replaces colours in fills, strokes and styles. A change the brief forbids
+groups too); recolour({'#aa0000': '#00aa00'}, ids=None) replaces colours in fills, strokes and styles. Colours: palette() is the brief's {role: hex};
+colour('blue-light') gives a role's hex (or the palette colour nearest to a hex you pass); text_colour(fill) the palette's ink or paper,
+whichever reads better on that fill. A change the brief forbids
 raises ValueError with the reason (catch it to try something else); if the call fails, every change it made is undone. Code can read
 the drawing, compute the change (move every hen 20px right, recolour all the posts) and apply it, all in one call."""
 

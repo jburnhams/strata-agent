@@ -21,8 +21,20 @@ from strata_python.svg import SvgValidationError, render
 
 from strataagent import llm, sandbox, xmlinspect
 from strataagent.builtins import keel_builtin_tools
-from strataagent.diagrams import checks, harness, judge, lint, profiles, script, sections, svgsource, universal
-from strataagent.diagrams.brief import DiagramBrief
+from strataagent.diagrams import (
+    checks,
+    harness,
+    judge,
+    lint,
+    looks,
+    profiles,
+    script,
+    sections,
+    specialist,
+    svgsource,
+    universal,
+)
+from strataagent.diagrams.brief import HEX, DiagramBrief
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
 MAX_GET_CHARS = 12_000
@@ -47,6 +59,7 @@ How to work. Turns are limited, so write early and do several things in one turn
    element, no images, no scripts. Coordinates are pixels, origin top-left; the picture's size, background and font are
    already set. Draw the sizes and places the brief asks for, with clear space between things. Labels are `<text>` with
    `x`, `y` (the baseline), `font-size` and `text-anchor` and only the listed words. Colours are hex, from the palette if it has one.
+   If the brief names a Look, follow its guidelines (line weight, rounding, text size, how many hues): the finished picture is scored against them.
 2. Look at the picture each change returns. Every change answer also carries `brief_checks`: code measures the drawing against
    the brief (every element and label present, positions, palette) and says exactly what is wrong. When `ok` is true there is
    nothing to fix there and you can go straight to `judge`; `check` gives the full detail (boxes, every position)."""
@@ -59,6 +72,11 @@ _PROMPT_SECTION = """
 _PROMPT_PYTHON = """
    For repeated or computed shapes (a row of posts, a ring of petals) use `run_python`: a persistent Python session, so a helper
    you define stays for later calls (see `get_python_docs`); `emit(...)` sends parts to the drawing, set like any part."""
+_PROMPT_SPECIALIST = """
+   `specialist_part` asks a specialist drawing model for ONE element (`id` of a brief element, `what` to draw in plain words, and the
+   box `x`, `y`, `w`, `h` it must fill). It returns an SVG group already scaled into the box, in the palette, with the element's id;
+   place it with `set_part` (nothing changes until you do). It draws a single object or creature well (a hen, a barn, a sun) and a
+   whole diagram badly: use it for the hard organic shapes, then position, label and connect them yourself."""
 _PROMPT_MID = """
 3. Change what is wrong with `set_part` (redraw one element) or `patch_svg` (exact replacements; `get_svg` shows the current
    text, one part with `id`). A change that drops a brief element, or breaks the rules above, is refused.
@@ -88,6 +106,7 @@ def system_prompt(profile: profiles.Profile | None = None) -> str:
         + (_PROMPT_RENDER if profiles.offers(p, "compare") else "")
         + (_PROMPT_SECTION if profiles.offers(p, "draw_section") else "")
         + (_PROMPT_PYTHON if p.python else "")
+        + (_PROMPT_SPECIALIST if profiles.offers(p, "specialist_part") else "")
         + _PROMPT_MID
         + _PROMPT_CHECKS
         + (_PROMPT_LINT if profiles.offers(p, "lint") else "")
@@ -413,7 +432,34 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
         def recolour(mapping: dict[str, str], ids: list[str] | None = None) -> dict[str, Any]:
             return tree(lambda: svgsource.recolour(vs.source, mapping, ids))
 
+        def palette() -> dict[str, str]:
+            return dict(vs.brief.palette)
+
+        def colour(name: str) -> str:
+            """A palette colour by role (case, spaces and underscores do not matter) or the nearest one to a hex."""
+            pal = vs.brief.palette
+            if not pal:
+                raise ValueError("The brief has no palette: use any hex colour.")
+            if HEX.match(name.strip()):
+                return looks.nearest(name.strip(), pal)[1]
+            wanted = name.strip().lower().replace(" ", "-").replace("_", "-")
+            for role, value in pal.items():
+                if role.lower() == wanted:
+                    return value
+            raise ValueError(f"No palette role {name!r}. Roles: {', '.join(pal)}.")
+
+        def text_colour(fill: str) -> str:
+            pal = vs.brief.palette
+            if not pal:  # no palette: black or white, whichever reads better on the hex given
+                if not HEX.match(fill.strip()):
+                    raise ValueError(f"The brief has no palette: give a hex colour, not {fill!r}.")
+                return looks.text_on(fill.strip(), {})
+            return looks.text_on(colour(fill), pal)
+
         everything: dict[str, tuple[str, Callable[..., Any]]] = {
+            "palette": ("xml", palette),
+            "colour": ("xml", colour),
+            "text_colour": ("xml", text_colour),
             "find": ("xml", find),
             "attrs": ("xml", attrs),
             "set_attrs": ("xml", set_attrs),
@@ -627,6 +673,44 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
         return ToolResult(
             text=json.dumps({"warnings": static + rep.warnings, "layout_problems": rep.problems, "version": vs.version})
         )
+
+    def handle_specialist(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        ids = {e.id: e for e in vs.brief.elements}
+        eid = str(args.get("id") or "")
+        if eid not in ids:
+            return ToolResult(
+                text=f"Error: id {eid!r} is not a brief element. Elements: {', '.join(ids) or '(none)'}.", is_error=True
+            )
+        try:
+            x, y, w, h = (float(args[k]) for k in ("x", "y", "w", "h"))
+        except (KeyError, TypeError, ValueError):
+            return ToolResult(
+                text="Error: give the box the element must fill as numbers x, y, w, h (pixels, origin top-left).",
+                is_error=True,
+            )
+        what = str(args.get("what") or ids[eid].what).strip()
+        try:
+            got = specialist.ask(what, model=cast("str | None", args.get("model")), run=specialist.runner())
+            xml, shapes = specialist.fit(str(got.get("svg") or ""), eid, (x, y, w, h), vs.brief)
+        except (ValueError, RuntimeError, TimeoutError) as e:
+            return ToolResult(
+                text=f"Error: the specialist could not draw {eid!r}: {e} Draw it yourself, or try other words.",
+                is_error=True,
+            )
+        if len(xml) > specialist.MAX_XML:
+            return ToolResult(
+                text=f"Error: the specialist's {eid!r} is {len(xml)} characters, more than the {specialist.MAX_XML} you can place. Ask for a simpler picture (`what`: fewer details).",
+                is_error=True,
+            )
+        answer = {
+            "id": eid,
+            "xml": xml,
+            "shapes": shapes,
+            "model": got.get("model"),
+            "seconds": got.get("seconds"),
+            "next": "place it with set_part (nothing has changed yet)",
+        }
+        return ToolResult(text=json.dumps(answer))
 
     def handle_measure(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         """Boxes of drawn parts, and the size text will take, so labels can be placed before they are drawn."""
@@ -987,6 +1071,32 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             ),
             parameters={"type": "object", "properties": {}},
             handler=handle_lint,
+            read_only=True,
+        ),
+        ToolSpec(
+            name="specialist_part",
+            description=(
+                "Ask a specialist drawing model for one brief element: `id`, what to draw (`what`, default the element's own words) "
+                "and the box `x`, `y`, `w`, `h` it must fill. Returns an SVG group in the palette, fitted to the box, to place with "
+                "`set_part`; it changes nothing itself."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "what": {"type": "string"},
+                    "x": {"type": "number"},
+                    "y": {"type": "number"},
+                    "w": {"type": "number"},
+                    "h": {"type": "number"},
+                    "model": {
+                        "type": "string",
+                        "description": "a strata-models model of the svg-draw role (default the role's own)",
+                    },
+                },
+                "required": ["id", "x", "y", "w", "h"],
+            },
+            handler=handle_specialist,
             read_only=True,
         ),
         ToolSpec(

@@ -191,7 +191,7 @@ def _drawn(el: ET.Element, parents: dict[ET.Element, ET.Element]) -> bool:
 
 def _colour_problems(root: ET.Element, brief: DiagramBrief) -> list[str]:
     out: list[str] = []
-    names = ", ".join(f"{k} {v}" for k, v in brief.palette.items())
+    names = brief.palette_text()
     allowed = brief.palette_values()
     parents = {c: p for p in root.iter() for c in p}
     for el in root.iter():
@@ -211,7 +211,7 @@ def _colour_problems(root: ET.Element, brief: DiagramBrief) -> list[str]:
             if not HEX.match(v):
                 out.append(f"{where} has {attr}={value!r}: colours are hex like #c8b89a (or none).")
             elif brief.palette and norm_colour(v) not in allowed:
-                out.append(f"{where} has {attr}={v}, which is not in the palette ({names}).")
+                out.append(f"{where} has {attr}={v}, which is not in the palette ({names}).{brief.nearest_hint(v)}")
     return out
 
 

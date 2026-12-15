@@ -784,11 +784,19 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             ]
         else:
             files.append(src)
+    if a.look:
+        from strataagent.diagrams import looks
+
+        try:
+            looks.resolve(a.look)
+        except ValueError as e:
+            sys.exit(f"--look: {e}")
     for src in files:
         if not src.is_file():
             sys.exit(f"No such brief: {src}")
         try:
-            briefs.append(DiagramBrief.model_validate_json(src.read_text()))
+            brief = DiagramBrief.model_validate_json(src.read_text())
+            briefs.append(brief.with_look(a.look) if a.look else brief)
         except ValueError as e:
             sys.exit(f"{src} is not a valid brief: {e}")
         tier = _tier_of(src)
@@ -1196,6 +1204,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     da.add_argument(
         "--tier", help="with a corpus folder: only these difficulty tiers, e.g. 3,4 (docs/diagram-briefs/corpus/)"
+    )
+    da.add_argument(
+        "--look",
+        help="draw every brief in this look (replaces the brief's own colours; see diagrams/looks.py); use a separate database per look",
     )
     da.add_argument("--runs", type=int, default=1, help="runs per brief per arm")
     da.add_argument(
