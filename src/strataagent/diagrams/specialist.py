@@ -20,6 +20,9 @@ from strataagent.diagrams.brief import HEX, DiagramBrief, norm_colour
 APP = "strata-agent"
 ROLE = "svg-draw"
 SVG = "{http://www.w3.org/2000/svg}"
+DRAFT_ID = (
+    "draft"  # the id of a whole-picture draft (a start for the author, or the specialist's own entry in a comparison)
+)
 MAX_XML = 6000  # what is handed back to the author: more than this is too much to read and place
 _COLOUR_ATTRS = ("fill", "stroke", "stop-color")
 _UNSAFE_XML = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
@@ -204,6 +207,24 @@ def ask(
     """One drawing from strata-models (`run` is `strata_python.clients.models.run`, or a fake)."""
     params: dict[str, Any] = {"prompt": what, "width": size[0], "height": size[1]}
     return run(ROLE, params, APP, priority="high", model=model, timeout=900)
+
+
+def brief_prompt(brief: DiagramBrief) -> str:
+    """The brief as words for a text-to-SVG model asked to draw the whole picture: what it is and what is in it. No labels (the
+    specialists draw text badly, and the brief's labels are checked on the finished drawing, not on theirs), no sizes."""
+    parts = [brief.title.strip().rstrip(".") + "."]
+    parts += [f"{e.what.strip().rstrip('.')}." for e in brief.elements]
+    if brief.look:
+        parts.append(looks.resolve(brief.look).summary)
+    return " ".join(parts)
+
+
+def draft(brief: DiagramBrief, *, model: str | None, run: Callable[..., dict[str, Any]]) -> tuple[str, dict[str, Any]]:
+    """(xml, answer): the specialist's drawing of the whole brief as one group `<g id="draft">` fitted to the canvas, in the brief's
+    colours. Raises ValueError (what cannot be used) or RuntimeError/TimeoutError (the service)."""
+    got = ask(brief_prompt(brief), model=model, run=run, size=(brief.width, brief.height))
+    xml, _shapes = fit(str(got.get("svg") or ""), DRAFT_ID, (0.0, 0.0, float(brief.width), float(brief.height)), brief)
+    return xml, got
 
 
 def runner() -> Callable[..., dict[str, Any]]:

@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-15 (`claude/review-batch-tools`)
+
+**`ReadFile` takes several windows and `Grep` several patterns in one call**
+Asked for: make the batching the reviewer did in sandbox cells (3 to 6 greps and reads per cell) a plain tool feature; check later that the tools are used.
+- `src/strataagent/review/batching.py`: `batch_tools` adds `reads` (up to 8 `{path, start_line, end_line}`) to `ReadFile` and `patterns` (up to 8) to `Grep`; each item is answered alone under its own heading and one budget of 20,000 characters (under the 24,000 spill limit), what is cut or not run is said and the result is `truncated`, an error only when every item that ran failed; `reads` beside `paths` answers the windows; without the new argument the tools are unchanged. `review/tools.py` applies it to the review tools.
+- `src/strataagent/review/envelope.py`: the Reading paragraph names the two arguments. `docs/review-prompt-changes.md` row v8 lists what to check.
+- `tests/unit/test_review_batching.py`.
+
 ## 2026-12-15 (`claude/lesson-judge-v2`)
 
 **The lesson gate refuses arguable wrong versions and claims whose wrong versions are all silly**
@@ -24,6 +32,12 @@ Asked for: better lessons from free models; Jonathan's look at the first batch f
 Asked for: the post-stage failures found in the 2026-12-15 review summary (22 of 84 failed reviews were `401 Bad credentials`, 4 more were installation rate limits).
 - Cause: the token command's output is checked against a token pattern, and an installation token now has dots in it (about 380 characters). Renewal logged "the GitHub token command printed no token" 121 times on 12-14 and kept the old token, which expired after an hour into a long review.
 - `src/strataagent/review/github.py`: the pattern allows dots in `ghs_`/`github_pat_` tokens only (a dotted word such as `renewal.failed.retry` is still refused). `tests/unit/test_review_github.py`: a dotted token is accepted. Rate limits (403) and 401 were already marked `infra_failure` and retried by a later poll.
+
+## 2026-12-15 (`claude/review-notes-fix`)
+
+**The notes sentence is version v7 in the prompt log and a test keeps it**
+Asked for: CodeRabbit's two findings on #126 (merged before they were answered).
+- `docs/review-prompt-changes.md`: the row is v7, after v6, and the Adopted line names v7. `tests/unit/test_review_followup.py`: both prompts carry the sentence.
 
 ## 2026-12-15 (`claude/review-notes-line`)
 

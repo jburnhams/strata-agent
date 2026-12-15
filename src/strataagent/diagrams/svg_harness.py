@@ -200,8 +200,13 @@ def new_session(
     judge_model: str,
     client: llm.LlmClient | None,
     profile: str | None = None,
+    start_xml: str | None = None,
 ) -> SvgSession:
+    """A session on the blank drawing, or on one that already holds `start_xml` (a part `draft`: a specialist model's first try,
+    which the author keeps, changes or removes like any part it wrote itself)."""
     blank = svgsource.empty_source(brief)
+    if start_xml:
+        blank = svgsource.set_parts(blank, [(specialist.DRAFT_ID, start_xml)])
     chosen = profiles.get(profile)
     s = SvgSession(
         brief=brief,
