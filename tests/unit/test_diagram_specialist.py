@@ -29,8 +29,13 @@ def test_fit_scales_centres_snaps_colours_and_drops_text_and_ids():
     xml, shapes = specialist.fit(RAW, "hen", (10, 20, 200, 200), brief)
     assert shapes == 3
     assert xml.startswith('<g id="hen" transform="translate(10.00 70.00) scale(2.0000)">')
-    assert "<text" not in xml and "<title" not in xml and "<style" not in xml and "class=" not in xml
-    assert 'id="hen__1"' in xml and 'id="hen__3"' in xml and 'id="body"' not in xml
+    assert "<text" not in xml
+    assert "<title" not in xml
+    assert "<style" not in xml
+    assert "class=" not in xml
+    assert 'id="hen__1"' in xml
+    assert 'id="hen__3"' in xml
+    assert 'id="body"' not in xml
     allowed = brief.palette_values()
     import re
 
@@ -45,7 +50,9 @@ def test_fit_leaves_colours_alone_when_the_brief_has_no_palette_and_reads_width_
     brief = make_brief(palette={})
     raw = '<svg width="40" height="20"><rect width="40" height="20" fill="#123456"/></svg>'
     xml, _ = specialist.fit(raw, "hen", (0, 0, 80, 80), brief)
-    assert 'fill="#123456"' in xml and "scale(2.0000)" in xml and "translate(0.00 20.00)" in xml
+    assert 'fill="#123456"' in xml
+    assert "scale(2.0000)" in xml
+    assert "translate(0.00 20.00)" in xml
 
 
 def test_fit_refuses_what_cannot_be_used_in_words():
@@ -92,7 +99,8 @@ def test_ask_sends_the_role_params_and_runner_is_the_models_client(monkeypatch):
 
 def test_the_specialist_profile_offers_the_tool_and_the_prompt_says_so():
     p = profiles.get("monty_specialist")
-    assert profiles.offers(p, "specialist_part") and not profiles.offers(profiles.get("monty_xml"), "specialist_part")
+    assert profiles.offers(p, "specialist_part")
+    assert not profiles.offers(profiles.get("monty_xml"), "specialist_part")
     assert "specialist_part" in svg_harness.system_prompt(p)
     assert "specialist_part" not in svg_harness.system_prompt(profiles.get("monty_xml"))
     assert "monty_specialist" not in profiles.LADDER
@@ -118,12 +126,17 @@ def test_the_tool_returns_a_fitted_part_and_refuses_in_words(db_session: Session
     res = run(db_session, tmp_path, client, arm="svg", profile="monty_specialist", max_turns=5)
     t = [str(r["text"]) for r in results(db_session, res.run.id)]
     ok = json.loads(t[0])
-    assert ok["id"] == "hen" and ok["xml"].startswith('<g id="hen"') and ok["shapes"] == 3 and ok["model"] == "m1"
+    assert ok["id"] == "hen"
+    assert ok["xml"].startswith('<g id="hen"')
+    assert ok["shapes"] == 3
+    assert ok["model"] == "m1"
     assert "set_part" in ok["next"]
     assert asked[0] == "a small cream hen"  # the element's own words by default
-    assert "not a brief element" in t[1] and "barn" in t[1]
+    assert "not a brief element" in t[1]
+    assert "barn" in t[1]
     assert "x, y, w, h" in t[2]
-    assert json.loads(t[3])["id"] == "hen" and asked[1] == "a hen"
+    assert json.loads(t[3])["id"] == "hen"
+    assert asked[1] == "a hen"
 
 
 def test_a_failing_or_oversized_specialist_is_reported_not_raised(db_session: Session, tmp_path: Path, monkeypatch):
@@ -146,5 +159,6 @@ def test_a_failing_or_oversized_specialist_is_reported_not_raised(db_session: Se
     )
     res = run(db_session, tmp_path, client, arm="svg", profile="monty_specialist", max_turns=3)
     t = [str(r["text"]) for r in results(db_session, res.run.id)]
-    assert "could not draw 'hen': service down" in t[0] and "Draw it yourself" in t[0]
+    assert "could not draw 'hen': service down" in t[0]
+    assert "Draw it yourself" in t[0]
     assert "more than the 6000 you can place" in t[1]
