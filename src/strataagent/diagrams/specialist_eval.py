@@ -61,20 +61,28 @@ def alone(
         row.error = f"the specialist's drawing: {e}"
         _close(s, parent, "failed", {"error": row.error})
         return row
-    report = svgsource.check_source(text, brief, fonts)
+    try:
+        report = svgsource.check_source(text, brief, fonts)
+        png = render.render_svg_to_png(text, font_files=fonts)
+        sha = artifacts.store_bytes(
+            s, png, kind="diagram_render", media_type="image/png", produced_by_run_id=parent.id, root=root
+        ).sha256
+        artifacts.store_text(
+            s, text, kind="diagram_svg", media_type="image/svg+xml", produced_by_run_id=parent.id, root=root
+        )
+    except (
+        Exception
+    ) as e:  # a drawing that cannot be checked or kept is this arm's failed row, not the end of the comparison
+        s.rollback()
+        row.error = f"the specialist's drawing could not be checked: {type(e).__name__}: {e}"
+        _close(s, parent, "failed", {"error": row.error})
+        return row
     row.problems = report.problems
     row.quality = universal.quality(report.findings)
     row.status = "done"
     row.met = not report.problems
     row.seconds = float(got.get("seconds") or 0.0)
     del root_el
-    png = render.render_svg_to_png(text, font_files=fonts)
-    sha = artifacts.store_bytes(
-        s, png, kind="diagram_render", media_type="image/png", produced_by_run_id=parent.id, root=root
-    ).sha256
-    artifacts.store_text(
-        s, text, kind="diagram_svg", media_type="image/svg+xml", produced_by_run_id=parent.id, root=root
-    )
     _close(
         s,
         parent,
@@ -106,12 +114,14 @@ def _close(s: Session, run: AgentRun, status: str, outcome: dict[str, Any]) -> N
     s.commit()
 
 
-def row_from_run(s: Session, run: AgentRun, spec: engine.RunSpec, brief: DiagramBrief) -> ArmRow:
+def row_from_run(s: Session, run: AgentRun, spec: engine.RunSpec, brief: DiagramBrief, repeat: int = 1) -> ArmRow:
     """The row of a specialist run read back from the database (what `alone` recorded, and its score)."""
     import json
 
     outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
-    row = ArmRow(brief=brief.title, arm=str(spec.context.get("arm") or ""), repeat=1, run_id=run.id, status=run.status)
+    row = ArmRow(
+        brief=brief.title, arm=str(spec.context.get("arm") or ""), repeat=repeat, run_id=run.id, status=run.status
+    )
     if run.status != "done":
         row.error = str(outcome.get("error") or "the specialist's drawing was not made")
         return row

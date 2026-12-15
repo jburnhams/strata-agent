@@ -313,3 +313,73 @@ GOOD = (
     '<text id="barn_label" x="190" y="140" font-size="14" fill="#202020">barn</text></svg>'
 )
 _ = LlmToolCall
+
+
+def test_repeats_read_back_numbered_and_an_unscored_specialist_run_can_be_scored_later(
+    db_session: Session, tmp_path: Path
+):
+    brief = make_brief(
+        spec={"intent": "A hen.", "checks": [{"id": "hen", "look_for": "a hen", "fail_if": "no hen", "weight": 1}]}
+    )
+    client = AuthorAndJudge([], [])
+    client.score = 6
+    arms.compare(
+        db_session,
+        [brief],
+        arms=["specialist:om"],
+        runs=2,
+        score=False,
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        specialist_run=FakeModels(),
+    )
+    rows = arms.rows_from_db(db_session, root=tmp_path)
+    assert sorted(r.repeat for r in rows) == [1, 2]
+    assert all(r.fidelity is None for r in rows)
+    done = arms.score_unscored(db_session, client=client, root=tmp_path)
+    assert len(done) == 2
+    assert all(err == "" and score is not None for _, score, err in done)
+    assert all(r.fidelity is not None for r in arms.rows_from_db(db_session, root=tmp_path))
+
+
+def test_a_specialist_whose_runner_cannot_start_or_whose_render_breaks_is_an_error_row(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    brief = make_brief()
+    client = AuthorAndJudge([], [])
+
+    def broken(*a, **k):
+        raise ConnectionError("models service is down")
+
+    rows = arms.compare(
+        db_session,
+        [brief],
+        arms=["specialist:om"],
+        score=False,
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        specialist_run=broken,
+    )
+    assert "down" in rows[0].error or rows[0].error
+
+    from strataagent.diagrams import specialist_eval
+
+    monkeypatch.setattr(
+        specialist_eval.render, "render_svg_to_png", lambda *a, **k: (_ for _ in ()).throw(OSError("no renderer"))
+    )
+    rows = arms.compare(
+        db_session,
+        [brief],
+        arms=["specialist:om"],
+        score=False,
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        specialist_run=FakeModels(),
+    )
+    assert "no renderer" in rows[0].error
+    run = db_session.get(AgentRun, rows[0].run_id)
+    assert run is not None
+    assert run.status == "failed"

@@ -257,18 +257,22 @@ def compare(
         if alone is not None:
             from strataagent.diagrams import specialist_eval  # imports ArmRow from here
 
-            return specialist_eval.alone(
-                db_session,
-                row,
-                by_title[row.brief],
-                model=alone or None,
-                run=specialist_run or specialist.runner(),
-                fonts=harness.resolve_fonts(by_title[row.brief], font_files),
-                score_model=(score_model or judge_model or settings.diagram_judge_model()) if score else None,
-                client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
-                root=root,
-                experiment=experiment,
-            )
+            try:
+                return specialist_eval.alone(
+                    db_session,
+                    row,
+                    by_title[row.brief],
+                    model=alone or None,
+                    run=specialist_run or specialist.runner(),
+                    fonts=harness.resolve_fonts(by_title[row.brief], font_files),
+                    score_model=(score_model or judge_model or settings.diagram_judge_model()) if score else None,
+                    client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
+                    root=root,
+                    experiment=experiment,
+                )
+            except (ValueError, RuntimeError, KeyError, TimeoutError, OSError, llm.LlmError) as e:
+                row.error = str(e)  # the arm could not start: a row with an error, not the end of the comparison
+                return row
         try:
             kind, profile = parse_arm(row.arm)
             if start_model is not None:
@@ -417,7 +421,11 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
             continue
         brief = str(spec.context.get("brief", {}).get("title", ""))
         if run.template_name == specialist_eval.TEMPLATE:
-            rows.append(specialist_eval.row_from_run(s, run, spec, DiagramBrief.model_validate(spec.context["brief"])))
+            arm_name = str(spec.context.get("arm") or "")
+            k = seen[(brief, arm_name)] = seen.get((brief, arm_name), 0) + 1
+            rows.append(
+                specialist_eval.row_from_run(s, run, spec, DiagramBrief.model_validate(spec.context["brief"]), k)
+            )
             continue
         profile = str(spec.context.get("profile") or "")
         arm = "shapes" if spec.context.get("arm") != svg_harness.ARM else (f"svg:{profile}" if profile else "svg")
@@ -471,7 +479,7 @@ def score_unscored(
     tables. `only` limits it to those run ids. The scorer must be on a free group unless `allow_paid`; a run whose brief cannot be read
     is reported as an error for that run and the rest go on."""
     from strataagent import engine
-    from strataagent.diagrams import svg_harness
+    from strataagent.diagrams import specialist_eval, svg_harness
 
     name = model or settings.diagram_judge_model()
     _require_free_scorer(name, allow_paid)
@@ -481,7 +489,7 @@ def score_unscored(
         select(AgentRun)
         .where(
             AgentRun.parent_run_id.is_(None),
-            AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE]),
+            AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE]),
             AgentRun.status.in_(["done", "budget_exhausted"]),
         )
         .order_by(AgentRun.id)
@@ -493,10 +501,13 @@ def score_unscored(
             brief = DiagramBrief.model_validate(engine.RunSpec.model_validate_json(run.spec_json).context["brief"])
             if fidelity.stored(s, run.id, brief) is not None:
                 continue
-            res = harness.finalize(s, run.id, root=root)
-            if res.render_sha256 is None:
+            if run.template_name == specialist_eval.TEMPLATE:
+                sha = json.loads(run.outcome_json or "{}").get("render_sha256")
+            else:
+                sha = harness.finalize(s, run.id, root=root).render_sha256
+            if sha is None:
                 continue
-            got = fidelity.score_run(s, run.id, brief, res.render_sha256, model=name, client=ask, root=root)
+            got = fidelity.score_run(s, run.id, brief, sha, model=name, client=ask, root=root)
         except (RuntimeError, ValueError, KeyError, llm.LlmError) as e:
             done.append((run.id, None, str(e)))
         else:
