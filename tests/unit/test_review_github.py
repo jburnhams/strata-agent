@@ -76,6 +76,18 @@ def test_a_checkout_reads_a_renewed_token_through_fresh_token(tmp_path: Path, mo
     assert gh.fresh_token() == "fresh-token-0123456789abcdef"
 
 
+def test_an_installation_token_with_dots_is_accepted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A GitHub App installation token is now about 380 characters with dots in it; the renewal once refused it as "no token" and the
+    review posted with an expired one (401 Bad credentials, 22 reviews between 2026-12-12 and 12-14)."""
+    token = "ghs_" + "A1b2C3d4" * 6 + ".eyJhbGciOiJ" + "x" * 300 + "." + "Z" * 40
+    clock = [0.0]
+    monkeypatch.setattr(github.time, "monotonic", lambda: clock[0])
+    monkeypatch.setenv("STRATA_AGENT_GITHUB_TOKEN_COMMAND", script(tmp_path, f"print('{token} review-app[bot]')"))
+    gh = ReviewGitHub("old-token")
+    clock[0] = github.TOKEN_MAX_AGE_S + 5
+    assert gh.fresh_token() == token
+
+
 @pytest.mark.parametrize("body", ["print('warning: no network')", "print()", "print('x')"])
 def test_a_command_that_prints_no_token_leaves_the_old_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str
