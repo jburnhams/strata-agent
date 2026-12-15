@@ -33,6 +33,7 @@ functions it used), the runtime and library versions, the execution parameters, 
 (`reproduce` re-runs the generator and compares hashes), cheap modification (edit the source and run it again), provenance and
 reusable generators. Monty's own snapshots are an optimisation for undoing a failed call, never the stored form."""
 
+import ast
 import contextlib
 import functools
 import hashlib
@@ -218,6 +219,9 @@ class Runner(Protocol):
 
     def available(self) -> bool: ...
 
+    @property
+    def language(self) -> str: ...
+
     def open(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> RunnerSession: ...
 
 
@@ -399,11 +403,175 @@ def _monty_available() -> bool:
     return True
 
 
+class _EryxSession:
+    """eryx (the `pyeryx` package): full CPython in WebAssembly. The mounts are read-only volumes (symlinks and `..` out of the
+    folder are refused, writes fail); no network, no processes, no shell. Host functions are async there, so code calls them with
+    `await name(...)` (top-level await works). A failed call is undone by restoring the state taken after the last good call."""
+
+    language = "python"
+
+    def __init__(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> None:
+        eryx: Any = importlib.import_module("eryx")
+        self._fns: dict[str, Callable[..., Any]] = {}
+        self._named: set[str] = set()
+        registry = eryx.CallbackRegistry()
+
+        @registry.callback(name="_host", description="Call a host function by name.")
+        def _host(name: str, args: list[Any], kwargs: dict[str, Any]) -> Any:
+            fn = self._fns.get(name)
+            if fn is None:
+                raise NameError(f"no host function {name!r}")
+            return fn(*args, **kwargs)
+
+        limits = eryx.ResourceLimits(
+            execution_timeout_ms=TIMEOUT_S * 1000, max_memory_bytes=512 << 20, max_callback_invocations=100_000
+        )
+        self._session: Any = eryx.Session(
+            volumes=[(m.host_path, m.virtual_path, True) for m in mounts] or None,
+            callbacks=registry,
+            resource_limits=limits,
+        )
+        first = mounts[0].virtual_path if mounts else None
+        self._run(("import os\nos.chdir(%r)\n" % first if first else "") + prelude)
+        self._snap: Any = self._session.snapshot_state()
+
+    def _run(self, code: str) -> str:
+        return str(self._session.execute(code).stdout.decode("utf-8", "replace"))
+
+    def close(self) -> None:
+        self._session = None
+
+    def _proxies(self, names: list[str]) -> str:
+        fresh = [n for n in names if n not in self._named]
+        self._named.update(fresh)
+        return "".join(f"async def {n}(*a, **k):\n    return await _host({n!r}, list(a), k)\n" for n in fresh)
+
+    def feed(self, code: str, functions: dict[str, Callable[..., Any]] | None = None) -> SandboxResult:
+        self._fns = dict(functions or {})
+        try:
+            proxies = self._proxies(list(self._fns))
+            if proxies:
+                self._run(proxies)
+            head, last = _split_last_expression(code)
+            out = self._run(head)
+            value = ""
+            if last is not None:
+                out += self._run("__eryx_value = " + last)
+                value = self._run("print(repr(__eryx_value), end='')")
+                if value == "None":
+                    value = ""
+        except Exception as e:  # noqa: BLE001 - the engine's errors are many types
+            self._session.restore_state(self._snap)
+            return SandboxResult(False, error=f"The code failed: {_clip(_eryx_error(e))}")
+        if len(out) > MAX_OUTPUT:
+            self._session.restore_state(self._snap)
+            return SandboxResult(False, error=f"The code printed {len(out)} characters; the most is {MAX_OUTPUT}.")
+        self._snap = self._session.snapshot_state()
+        return SandboxResult(True, output=out, value=value)
+
+
+def _eryx_error(e: Exception) -> str:
+    """The traceback's last lines: the user's frames and the exception, without the engine's own frames."""
+    text = str(e).strip()
+    lines = [ln for ln in text.splitlines() if "_eryx_exec" not in ln and 'File "<string>"' not in ln]
+    return "\n".join(lines[-12:]) or text
+
+
+def _split_last_expression(code: str) -> tuple[str, str | None]:
+    """(code without its last statement, that statement's source) when the last statement is an expression; else (code, None)."""
+    try:
+        tree = compile(code, "<code>", "exec", flags=ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+    except SyntaxError:
+        return code, None
+    if not isinstance(tree, ast.Module) or not tree.body or not isinstance(tree.body[-1], ast.Expr):
+        return code, None
+    node = tree.body[-1]
+    if node.col_offset != 0:  # `import x; f(x)` on one line: the statements before it would be lost
+        return code, None
+    lines = code.splitlines()
+    head = "\n".join(lines[: node.lineno - 1])
+    expr = ast.get_source_segment(code, node.value)
+    return (head, expr) if expr else (code, None)
+
+
+def _eryx_available() -> bool:
+    try:
+        importlib.import_module("eryx")
+    except ImportError:
+        return False
+    return True
+
+
+# JavaScript: console.log and print collect into one buffer; host functions are plain functions.
+_QJS_PRELUDE = """
+var __out = [];
+var __fmt = (a) => a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ');
+var console = { log: (...a) => { __out.push(__fmt(a)); }, error: (...a) => { __out.push(__fmt(a)); } };
+var print = console.log;
+"""
+
+
+class _QuickJSSession:
+    """quickjs-rs: JavaScript (QuickJS) in WebAssembly, driven from Python. No files, network, console or modules: the code reads
+    the checkout through the host functions only. Declarations (`var`, `let`, functions) stay between calls."""
+
+    language = "javascript"
+
+    def __init__(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> None:
+        self._qjs: Any = importlib.import_module("quickjs_rs")
+        self._runtime: Any = self._qjs.Runtime(memory_limit=256 << 20)
+        self._ctx: Any = self._runtime.new_context(timeout=float(TIMEOUT_S))
+        self._named: set[str] = set()
+        self._fns: dict[str, Callable[..., Any]] = {}
+        self._ctx.eval(_QJS_PRELUDE)
+        if prelude:
+            self._ctx.eval(prelude)
+
+    def close(self) -> None:
+        for h in (self._ctx, self._runtime):
+            with contextlib.suppress(Exception):
+                h.close()
+
+    def _install(self, name: str) -> None:
+        def call(*args: Any) -> Any:
+            return self._fns[name](*args)
+
+        call.__name__ = name
+        self._ctx.function(call)
+        self._named.add(name)
+
+    def feed(self, code: str, functions: dict[str, Callable[..., Any]] | None = None) -> SandboxResult:
+        self._fns = dict(functions or {})
+        for n in self._fns:
+            if n not in self._named:
+                self._install(n)
+        try:
+            self._ctx.eval("__out.length = 0;")
+            value = self._ctx.eval(code)
+            lines = self._ctx.eval("__out")
+            out = "".join(f"{ln}\n" for ln in lines)
+        except Exception as e:  # noqa: BLE001
+            return SandboxResult(False, error=f"The code failed: {_clip(str(e).strip())}")
+        if len(out) > MAX_OUTPUT:
+            return SandboxResult(False, error=f"The code printed {len(out)} characters; the most is {MAX_OUTPUT}.")
+        shown = "" if value is None or value is self._qjs.UNDEFINED else json.dumps(value, default=str)
+        return SandboxResult(True, output=out, value=shown)
+
+
+def _quickjs_available() -> bool:
+    try:
+        importlib.import_module("quickjs_rs")
+    except ImportError:
+        return False
+    return True
+
+
 @dataclass(frozen=True)
 class _Runner:
     name: str
     _available: Callable[[], bool]
     _open: Callable[..., RunnerSession]
+    language: str = "python"
 
     def available(self) -> bool:
         return self._available()
@@ -415,6 +583,8 @@ class _Runner:
 RUNNERS: dict[str, Runner] = {
     "monty": _Runner("monty", _monty_available, _MontySession),
     "subprocess": _Runner("subprocess", _subprocess_available, _SubprocessSession),
+    "eryx": _Runner("eryx", _eryx_available, _EryxSession),
+    "quickjs": _Runner("quickjs", _quickjs_available, _QuickJSSession, "javascript"),
 }
 _AUTO = ("monty", "subprocess")
 
@@ -443,6 +613,7 @@ class CodeSession:
     use and closed when the session is dropped, so a task that never runs code costs nothing."""
 
     def __init__(self, prelude: str = "", mounts: tuple[Mount, ...] = ()) -> None:
+        self._extra = prelude
         self.prelude = BASE_PRELUDE + prelude
         self.mounts = mounts
         self.calls = 0
@@ -458,7 +629,7 @@ class CodeSession:
             r = runner()
             if r is None:
                 raise RuntimeError("Code cannot be run on this machine: no sandbox can run here.")
-            self._inner = r.open(self.prelude, self.mounts)
+            self._inner = r.open(self.prelude if r.language == "python" else self._extra, self.mounts)
             self._finalizer = weakref.finalize(self, self._inner.close)
         return self._inner
 

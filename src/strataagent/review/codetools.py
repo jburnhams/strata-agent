@@ -8,6 +8,7 @@ that text as it is, so the code parses it itself (split lines, `re`)."""
 
 import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from strataagent import sandbox
@@ -44,6 +45,34 @@ get_python_docs is a tool, not a function. Example, who calls the names this PR 
   for f in changed_files():
       print(f['path'], len(open(f['path']).read().splitlines()))"""
 
+DOCS_ERYX = """Python for analysing the source code of the checkout (read-only, at the PR's head). This is not the project's development or execution environment: you cannot build, run, test or lint the project, install anything or run commands (no subprocess, no network, nothing written); you write Python that reads and analyses the files. Do a search that needs many tool calls as one loop, print only what you
+need (the printed output is what you get back; keep it short).
+This is full CPython 3.14 with its standard library (re, json, csv, tomllib, pathlib, os, glob, fnmatch, difflib, textwrap, struct, io, string, enum, ast, collections, itertools, functools, dataclasses, hashlib, datetime, ...; no third-party packages such as yaml).
+Files: the checkout is the current folder (/repo): open('path', encoding='utf-8', errors='replace').read(), pathlib.Path('src').rglob('*.py'), os.walk('.'), glob.glob(pattern, recursive=True), read-only (no writes, no symlinks, nothing outside the checkout).
+Helpers are async: call them with `await` (top-level await works; a function that calls them is `async def` and called with `await`):
+  await grep(pattern, paths=None, context=0, fixed=False, function=False, max_matches=200)   git grep: `path:line:text`
+  await read_file(path, start_line=None, end_line=None)     numbered lines of one file (open() gives the raw text, without numbers)
+  await definition(name)    where an identifier is defined          await outline(path)    a file's functions and classes
+  await list_files(path='')  one folder                             await diff(path=None, context=3)  this PR's change (all files, or one)
+  await changed_files()  [{path, status, added, removed}] of the PR     glob(pattern)  sorted file paths matching a glob, e.g. glob('src/**/*.ts')
+An error from a helper is an exception you can catch. get_python_docs is a tool, not a function. Example, who calls the names this PR changes, and how many lines each changed file has:
+  for n in ['parse_findings', 'pool']:
+      print(n, await grep(r'\\b' + n + r'\\(', max_matches=30))
+  for f in await changed_files():
+      print(f['path'], len(open(f['path'], errors='replace').read().splitlines()))"""
+
+DOCS_JS = """JavaScript for analysing the source code of the checkout (read-only, at the PR's head). This is not the project's development or execution environment: you cannot build, run, test or lint the project, install anything or run commands (no process, no network, no filesystem of its own); you write JavaScript that reads and analyses the files through the functions below. Do a search that needs many tool calls as one loop, and print only what you need with console.log (the printed output, and the value of the last expression, is what you get back; keep it short).
+This is QuickJS (modern ECMAScript: let/const, arrow functions, classes, regular expressions with lookbehind and named groups, JSON, Map/Set, template strings, destructuring, async is not needed). No require/import, no fs, no fetch, no timers. `var`, `let`, `const` and function declarations stay between calls.
+The functions are synchronous (no await) and return text or plain data; an error is a thrown exception you can catch:
+  grep(pattern, opts)      opts = {paths: [..], context: 0, fixed: false, function: false, max_matches: 200}; git grep: `path:line:text`
+  read_file(path, start_line, end_line)   numbered lines of one file          read_text(path)    the file's raw text (no line numbers; at most 2 MB)
+  definition(name)         where an identifier is defined                     outline(path)      a file's functions and classes
+  list_files(path)         one folder                                         glob(pattern)      array of file paths matching a glob, e.g. glob('src/**/*.ts')
+  diff(path, context)      this PR's change (path optional)                   changed_files()    [{path, status, added, removed}] of the PR
+get_javascript_docs is a tool, not a function. Example, who calls the names this PR changes, and how many lines each changed file has:
+  for (const n of ['parseFindings', 'pool']) console.log(n, grep('\\b' + n + '\\(', {max_matches: 30}));
+  for (const f of changed_files()) console.log(f.path, read_text(f.path).split('\\n').length)"""
+
 PRELUDE = """
 def glob(pattern, root='.'):
     import pathlib
@@ -56,11 +85,26 @@ outline, list_files, glob, diff and changed_files (see `get_python_docs`). Use i
 function, every use of a renamed key, the same rule over many files, a count or a comparison across files): write a loop, print only the lines that
 matter. For one or two lookups the ordinary tools are quicker. Findings still need the code you read, quoted with its file and line."""
 
+PROMPT_NOTE_ERYX = PROMPT_NOTE.replace(
+    "write and run Python that analyses the source code",
+    "write and run Python (full CPython with its standard library; the helpers are async, so you `await` them) that analyses the source code",
+)
+PROMPT_NOTE_JS = """
+
+You also have `run_javascript`: a place to write and run JavaScript that analyses the source code (it is not the project's development or execution environment: you cannot build, run or test the project or run commands; read the code instead). The functions grep, read_file, read_text, definition,
+outline, list_files, glob, diff and changed_files read the checkout (see `get_javascript_docs`). Use it when checking a change means many lookups (every caller of a changed
+function, every use of a renamed key, the same rule over many files, a count or a comparison across files): write a loop, print only the lines that
+matter with console.log. For one or two lookups the ordinary tools are quicker. Findings still need the code you read, quoted with its file and line."""
+
 # What the model tried that is not available, and what to do instead: appended to a failed call's error.
 HINTS = (
     (
         r"No module named '(subprocess|os\.system|shutil|socket|urllib|requests)'",
         "no commands or network: use grep(...), glob(...) and open().",
+    ),
+    (
+        r"does not support processes|networking not enabled|no attribute 'system'",
+        "nothing can be run and there is no network: use grep(...), open() and the other helpers to read the code.",
     ),
     (r"No module named 'glob'", "use the helper glob(pattern) (no import)."),
     (
@@ -164,18 +208,118 @@ def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
             "list_files": list_files,
         }
 
-    session = sandbox.CodeSession(PRELUDE, mounts=(sandbox.Mount(str(ws.co.path), "/repo"),))
+    r = sandbox.runner()
+    language = r.language if r is not None else "python"
+    runner_name = r.name if r is not None else ""
+    root = ws.co.path
+
+    def js_functions(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Callable[..., Any]]:
+        """The same helpers for JavaScript: positional arguments, options as one object, plus the raw text of a file and glob (no filesystem there)."""
+        py = functions(ctx, args)
+
+        def grep(pattern: str, opts: dict[str, Any] | None = None) -> str:
+            return py["grep"](pattern, **{k: v for k, v in (opts or {}).items() if k in _GREP_OPTIONS})
+
+        def read_text(path: str) -> str:
+            f = _inside(root, path)
+            if f.stat().st_size > MAX_TEXT_BYTES:
+                raise ValueError(
+                    f"{path} is larger than {MAX_TEXT_BYTES} bytes: read part of it with read_file(path, start_line, end_line)"
+                )
+            return f.read_text(encoding="utf-8", errors="replace")
+
+        def glob(pattern: str) -> list[str]:
+            return sorted(
+                str(f.relative_to(root))
+                for f in root.glob(pattern)
+                if f.is_file() and not f.is_symlink() and ".git" not in f.relative_to(root).parts
+            )[:MAX_GLOB]
+
+        return {
+            "grep": grep,
+            "read_file": lambda path, start=None, end=None: py["read_file"](path, start, end),
+            "definition": py["definition"],
+            "outline": py["outline"],
+            "list_files": lambda path="": py["list_files"](path),
+            "diff": lambda path=None, context=3: py["diff"](path, context),
+            "changed_files": py["changed_files"],
+            "read_text": read_text,
+            "glob": glob,
+        }
+
+    session = sandbox.CodeSession(
+        "" if language == "javascript" else PRELUDE, mounts=(sandbox.Mount(str(ws.co.path), "/repo"),)
+    )
+    if language == "javascript":
+        made = sandbox.code_tools(
+            session,
+            docs=DOCS_JS,
+            functions=js_functions,
+            description=(
+                "Write and run JavaScript that analyses the source files (a code-reading tool, not the project's dev or execution environment: nothing is built, run or tested, no commands): "
+                "loops of grep/read_file/read_text/definition/outline/list_files/glob/diff calls, results parsed with regular expressions. Use it for searches "
+                "that would take many separate tool calls; print only what you need with console.log."
+            ),
+        )
+        return [_renamed(t) for t in made]
     made = sandbox.code_tools(
         session,
-        docs=DOCS,
+        docs=DOCS_ERYX if runner_name == "eryx" else DOCS,
         functions=functions,
         description=(
             "Write and run Python that analyses the source files (a code-reading tool, not the project's dev or execution environment: nothing is built, run or tested, no commands, no subprocess): loops of grep/read_file/definition/outline/list_files/diff "
-            "calls and open()/pathlib/os.walk on the files, results parsed with re. open()/read_text() take no keyword arguments; sort Paths with key=str; glob is "
-            "a helper, not a module. Use it for searches that would take many separate tool calls; print only what you need."
+            "calls and open()/pathlib/os.walk on the files, results parsed with re. "
+            + (
+                "Full CPython with its standard library; the helpers are async: `await grep(...)`. "
+                if runner_name == "eryx"
+                else "open()/read_text() take no keyword arguments; sort Paths with key=str; glob is a helper, not a module. "
+            )
+            + "Use it for searches that would take many separate tool calls; print only what you need."
         ),
     )
     return [_with_hints(t) if t.name == "run_python" else t for t in made]
+
+
+_GREP_OPTIONS = {"paths", "context", "fixed", "function", "max_matches"}
+MAX_TEXT_BYTES = 2_000_000
+MAX_GLOB = 2000
+
+
+def _inside(root: Path, path: str) -> Path:
+    """A regular file inside the checkout: no `..`, no symlinks (not even a folder on the way), nothing else."""
+    rel = Path(path.lstrip("/"))
+    if ".." in rel.parts:
+        raise PermissionError(f"{path}: outside the checkout")
+    f = root / rel
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise PermissionError(f"{path}: a symlink")
+    if not f.is_file():
+        raise FileNotFoundError(f"{path}: no such file at this commit")
+    return f
+
+
+def _renamed(spec: ToolSpec) -> ToolSpec:
+    """The same tool under the language's name (`run_javascript`, `get_javascript_docs`)."""
+    names = {"run_python": "run_javascript", "get_python_docs": "get_javascript_docs"}
+    desc = spec.description.replace("get_python_docs", "get_javascript_docs").replace("run_python", "run_javascript")
+    return ToolSpec(
+        name=names.get(spec.name, spec.name),
+        description=desc,
+        parameters=spec.parameters,
+        handler=spec.handler,
+        read_only=spec.read_only,
+    )
+
+
+def prompt_note() -> str:
+    """The note about the code tool that goes at the end of the prompt, for the runner that will serve it."""
+    r = sandbox.runner()
+    if r is None:
+        return PROMPT_NOTE
+    return {"eryx": PROMPT_NOTE_ERYX, "quickjs": PROMPT_NOTE_JS}.get(r.name, PROMPT_NOTE)
 
 
 def _with_hints(spec: ToolSpec) -> ToolSpec:
@@ -291,4 +435,4 @@ def wanted(rt_sandbox: bool) -> bool:
     return rt_sandbox and sandbox.available()
 
 
-__all__ = ["DOCS", "make_run_python", "wanted"]
+__all__ = ["DOCS", "make_run_python", "prompt_note", "wanted"]

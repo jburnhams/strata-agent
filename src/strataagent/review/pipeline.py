@@ -550,7 +550,7 @@ def review_stage(
             max_turns = min(max_turns, followup.followup_turns(data))
         prompt = (system(data) if system else SYSTEM_PROMPT) + (followup.FOLLOWUP_RULES if is_followup else "")
         if codetools.wanted(rt.sandbox):
-            prompt += codetools.PROMPT_NOTE
+            prompt += codetools.prompt_note()
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
             model=rt.model,
