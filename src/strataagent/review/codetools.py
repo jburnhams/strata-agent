@@ -22,7 +22,7 @@ from strataagent.review.tools import (
 )
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
-DOCS = """Python for searching the checkout (read-only, at the PR's head). Do a search that needs many tool calls as one loop, print only what you
+DOCS = """Python for analysing the source code of the checkout (read-only, at the PR's head). This is not the project's development or execution environment: you cannot build, run, test or lint the project, install anything or run commands; you write Python that reads and analyses the files. Do a search that needs many tool calls as one loop, print only what you
 need (the printed output is what you get back; keep it short).
 Files: the checkout is the current folder (/repo): open('path').read(), pathlib.Path('src').rglob('*.py'), os.walk('.'), os.listdir and glob(pattern)
 work, read-only (no writes, no symlinks, nothing outside the checkout). Only these modules import: re, json, csv, tomllib, math, itertools, collections,
@@ -51,7 +51,7 @@ def glob(pattern, root='.'):
 """
 PROMPT_NOTE = """
 
-You also have `run_python`: Python in a sandbox with the checkout mounted read-only (open(), pathlib, os.walk) and helpers grep, read_file, definition,
+You also have `run_python`: a place to write and run Python that analyses the source code (it is not the project's development or execution environment: you cannot build, run or test the project or run commands; read the code instead). The checkout is mounted read-only (open(), pathlib, os.walk) and helpers grep, read_file, definition,
 outline, list_files, glob, diff and changed_files (see `get_python_docs`). Use it when checking a change means many lookups (every caller of a changed
 function, every use of a renamed key, the same rule over many files, a count or a comparison across files): write a loop, print only the lines that
 matter. For one or two lookups the ordinary tools are quicker. Findings still need the code you read, quoted with its file and line."""
@@ -170,7 +170,7 @@ def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
         docs=DOCS,
         functions=functions,
         description=(
-            "Run Python over the checkout (read-only, no commands: no subprocess, no node/go/git/tests): loops of grep/read_file/definition/outline/list_files/diff "
+            "Write and run Python that analyses the source files (a code-reading tool, not the project's dev or execution environment: nothing is built, run or tested, no commands, no subprocess): loops of grep/read_file/definition/outline/list_files/diff "
             "calls and open()/pathlib/os.walk on the files, results parsed with re. open()/read_text() take no keyword arguments; sort Paths with key=str; glob is "
             "a helper, not a module. Use it for searches that would take many separate tool calls; print only what you need."
         ),
