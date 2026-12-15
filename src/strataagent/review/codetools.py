@@ -6,6 +6,7 @@ the code prints enters the conversation. The code can read the checkout through 
 call, a limit on calls per run of code) and nothing else: no files, no network, nothing written. The tools return text; the helpers below return
 that text as it is, so the code parses it itself (split lines, `re`)."""
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -13,6 +14,7 @@ from strataagent import sandbox
 from strataagent.review.tools import (
     ReviewWorkspace,
     make_definition,
+    make_file_diff,
     make_grep,
     make_list_files,
     make_outline,
@@ -21,23 +23,57 @@ from strataagent.review.tools import (
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 DOCS = """Python for searching the checkout (read-only, at the PR's head). Do a search that needs many tool calls as one loop, print only what you
-need (the printed output is what you get back; keep it short). Helpers return the text a tool of that name returns, with line numbers:
-  grep(pattern, paths=None, context=0, fixed=False, function=False, max_matches=200)  matches as `path:line:text`
-  read_file(path, start_line=None, end_line=None)     numbered lines of one file
-  definition(name)                                     where an identifier is defined
-  outline(path)                                        a file's functions and classes
-  list_files(path='')                                  one folder
-An error is raised as an exception (catch it to go on). `re` and `json` can be imported. Example, the callers of every changed name:
-  names = ['parse_findings', 'pool']
-  for n in names:
-      print(n, grep(r'\\b' + n + r'\\(', max_matches=30))"""
+need (the printed output is what you get back; keep it short).
+Files: the checkout is the current folder (/repo): open('path').read(), pathlib.Path('src').rglob('*.py'), os.walk('.'), os.listdir and glob(pattern)
+work, read-only (no writes, no symlinks, nothing outside the checkout). Only these modules import: re, json, csv, tomllib, math, itertools, collections,
+functools, fnmatch, pathlib, os, posixpath, hashlib, base64, datetime, random, bisect, statistics, copy, typing, dataclasses, unicodedata, decimal, time, sys.
+Not available: subprocess, ast, yaml, difflib, textwrap, struct, io, string, enum, glob (use glob(pattern) below).
+Helpers (they return the text a tool of that name returns, with line numbers; an error is an exception you can catch):
+  grep(pattern, paths=None, context=0, fixed=False, function=False, max_matches=200)  git grep: `path:line:text` (faster than walking files)
+  read_file(path, start_line=None, end_line=None)     numbered lines of one file (open() gives the raw text, without numbers)
+  definition(name)    where an identifier is defined          outline(path)    a file's functions and classes
+  list_files(path='')  one folder                             glob(pattern)    paths matching a glob, e.g. glob('src/**/*.ts')
+  diff(path=None, context=3)  this PR's change (all files, or one)       changed_files()  [{path, status, added, removed}] of the PR
+get_python_docs is a tool, not a function. Example, who calls the names this PR changes, and how many lines each changed file has:
+  for n in ['parse_findings', 'pool']:
+      print(n, grep(r'\\b' + n + r'\\(', max_matches=30))
+  for f in changed_files():
+      print(f['path'], len(open(f['path']).read().splitlines()))"""
 
-PRELUDE = ""
+PRELUDE = """
+def glob(pattern, root='.'):
+    import pathlib
+    return sorted(str(p) for p in pathlib.Path(root).glob(pattern) if p.is_file())
+"""
 PROMPT_NOTE = """
 
-You also have `run_python`: Python in a sandbox with grep, read_file, definition, outline and list_files as functions (see `get_python_docs`). Use it when
-checking a change means many lookups (every caller of a changed function, every use of a renamed key, the same rule over many files): write a loop, print
-only the lines that matter. For one or two lookups the ordinary tools are quicker. Findings still need the code you read, quoted with its file and line."""
+You also have `run_python`: Python in a sandbox with the checkout mounted read-only (open(), pathlib, os.walk) and helpers grep, read_file, definition,
+outline, list_files, glob, diff and changed_files (see `get_python_docs`). Use it when checking a change means many lookups (every caller of a changed
+function, every use of a renamed key, the same rule over many files, a count or a comparison across files): write a loop, print only the lines that
+matter. For one or two lookups the ordinary tools are quicker. Findings still need the code you read, quoted with its file and line."""
+
+# What the model tried that is not available, and what to do instead: appended to a failed call's error.
+HINTS = (
+    (
+        r"No module named '(subprocess|os\.system|shutil|socket|urllib|requests)'",
+        "no commands or network: use grep(...), glob(...) and open().",
+    ),
+    (r"No module named 'glob'", "use the helper glob(pattern) (no import)."),
+    (
+        r"No module named '(ast|yaml|difflib|textwrap|struct|io|string|enum)'",
+        "that module is not available; re, json, tomllib, csv, pathlib and os are.",
+    ),
+    (r"get_python_docs", "get_python_docs is a tool you call on its own, not a function in the code."),
+    (
+        r"name '(dir|globals|locals|vars|eval|exec|compile|__import__)' is not defined",
+        "that built-in is not available; the helpers are listed by get_python_docs.",
+    ),
+    (
+        r"PermissionError",
+        "reads are inside the checkout only (relative paths from /repo), read-only; the path may be absent at this commit or a symlink.",
+    ),
+    (r"FileNotFoundError", "no such file at this commit: check with list_files(folder) or glob(pattern)."),
+)
 MAX_HELPER_CALLS = 60
 
 
@@ -49,6 +85,7 @@ def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
         "definition": make_definition(ws),
         "outline": make_outline(ws),
         "list_files": make_list_files(ws),
+        "file_diff": make_file_diff(ws),
     }
 
     def functions(ctx: ToolContext, _args: dict[str, Any]) -> dict[str, Callable[..., Any]]:
@@ -90,7 +127,18 @@ def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
         def list_files(path: str = "") -> str:
             return call("list_files", {"path": path})
 
+        def diff(path: str | None = None, context: int = 3) -> str:
+            """This PR's change: every file as the review shows it, or one file with `context` lines around each change."""
+            if path is None:
+                return ws.diff.render()
+            return call("file_diff", {"path": path, "context": context})
+
+        def changed_files() -> list[dict[str, Any]]:
+            return [{"path": f.path, "status": f.status, "added": f.added, "removed": f.removed} for f in ws.diff.files]
+
         return {
+            "diff": diff,
+            "changed_files": changed_files,
             "grep": grep,
             "read_file": read_file,
             "definition": definition,
@@ -98,8 +146,8 @@ def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
             "list_files": list_files,
         }
 
-    session = sandbox.CodeSession(PRELUDE)
-    return sandbox.code_tools(
+    session = sandbox.CodeSession(PRELUDE, mounts=(sandbox.Mount(str(ws.co.path), "/repo"),))
+    made = sandbox.code_tools(
         session,
         docs=DOCS,
         functions=functions,
@@ -107,6 +155,27 @@ def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
             "Run Python over the checkout: loops of grep/read_file/definition/outline/list_files calls, results parsed with re. "
             "Use it for searches that would take many separate tool calls; print only what you need."
         ),
+    )
+    return [_with_hints(t) if t.name == "run_python" else t for t in made]
+
+
+def _with_hints(spec: ToolSpec) -> ToolSpec:
+    """`run_python` whose failed call says what to do instead when the code reached for something the sandbox does not have."""
+
+    def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        res = spec.handler(ctx, args)
+        if res.is_error:
+            for pattern, hint in HINTS:
+                if re.search(pattern, res.text):
+                    return ToolResult(text=f"{res.text}\nHint: {hint}", is_error=True)
+        return res
+
+    return ToolSpec(
+        name=spec.name,
+        description=spec.description,
+        parameters=spec.parameters,
+        handler=handle,
+        read_only=spec.read_only,
     )
 
 

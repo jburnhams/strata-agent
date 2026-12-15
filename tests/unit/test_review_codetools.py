@@ -67,3 +67,32 @@ def test_batch_tools_answer_several_ranges_and_patterns_in_one_call(
     assert "=== grep qty" in grep.text
     one = specs["Grep"].handler(ctx, {"pattern": "price", "fixed": True})
     assert "src/app.py" in one.text  # without a batch argument it is the plain tool
+
+
+def test_code_reads_files_with_open_pathlib_and_walk_but_cannot_write(
+    ws: tools.ReviewWorkspace, db_session: Session
+) -> None:
+    specs = codetools.make_run_python(ws)
+    out = run(
+        specs,
+        db_session,
+        "import pathlib, os\nprint(open('src/app.py').read().count('item'))\n"
+        "print(sorted(str(p) for p in pathlib.Path('.').rglob('*.py'))[:2])\nprint(glob('src/*.py'))\nprint(len(list(os.walk('.'))) > 0)",
+    )
+    assert not out["error"], out["text"]
+    assert "src/app.py" in out["text"]
+    write = run(specs, db_session, "open('x.txt', 'w').write('x')")
+    assert write["error"]
+    assert "Hint: reads are inside the checkout only" in write["text"]
+
+
+def test_diff_and_changed_files_are_helpers_and_a_missing_module_gets_a_hint(
+    ws: tools.ReviewWorkspace, db_session: Session
+) -> None:
+    specs = codetools.make_run_python(ws)
+    out = run(specs, db_session, "print([f['path'] for f in changed_files()])\nprint(len(diff()) > 0)")
+    assert not out["error"], out["text"]
+    assert "src/app.py" in out["text"] or "uv.lock" in out["text"]
+    bad = run(specs, db_session, "import subprocess")
+    assert bad["error"]
+    assert "Hint: no commands or network" in bad["text"]

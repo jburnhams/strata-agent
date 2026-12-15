@@ -192,6 +192,15 @@ def _split_files(output: str) -> tuple[str, list[SandboxFile], list[str]]:
     return "\n".join(kept), files, dropped
 
 
+@dataclass(frozen=True)
+class Mount:
+    """A host folder the code can read, read-only, at `virtual_path` (symlinks, `..` and writes are refused by the engine). Monty only: the
+    subprocess runner ignores mounts, so code that needs one must not be offered there."""
+
+    host_path: str
+    virtual_path: str = "/repo"
+
+
 class RunnerSession(Protocol):
     def feed(self, code: str, functions: dict[str, Callable[..., Any]] | None = None) -> SandboxResult:
         """Run `code`. `functions` are host functions the code may call by name; a runner that cannot offer them (the
@@ -209,7 +218,7 @@ class Runner(Protocol):
 
     def available(self) -> bool: ...
 
-    def open(self, prelude: str) -> RunnerSession: ...
+    def open(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> RunnerSession: ...
 
 
 # --- the subprocess runner ---
@@ -263,7 +272,8 @@ def _clip(text: str) -> str:
 
 
 class _SubprocessSession:
-    def __init__(self, prelude: str) -> None:
+    def __init__(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> None:
+        del mounts
         self.cells: list[str] = [prelude]
 
     def close(self) -> None:
@@ -329,12 +339,17 @@ class _MontySession:
     state is dumped, and a failed call is undone by restoring the dump into a fresh session: a failed call has no effect,
     as with the subprocess runner. It also lets code call host functions (`feed(code, functions)`)."""
 
-    def __init__(self, prelude: str) -> None:
+    def __init__(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> None:
         self._monty: Any = importlib.import_module("pydantic_monty")
         self._stack: contextlib.ExitStack | None = None
         self._session: Any = None
+        # Read-only mounts of host folders (the first one is the working folder), so code reads files with open(), pathlib and os.walk.
+        self._mount: list[Any] = [
+            self._monty.MountDir(host_path=m.host_path, virtual_path=m.virtual_path, mode="read-only") for m in mounts
+        ]
+        self._fs: dict[str, Any] = {"mount": self._mount, "cwd": mounts[0].virtual_path} if mounts else {}
         self._open(None)
-        self._session.feed_run(prelude, print_callback=_mute)
+        self._session.feed_run(prelude, print_callback=_mute, **self._fs)
         self._snap: bytes = self._session.dump()
 
     def _open(self, state: bytes | None) -> None:
@@ -365,7 +380,7 @@ class _MontySession:
                 lines.append(text)
 
         try:
-            value = self._session.feed_run(code, print_callback=collect, external_lookup=functions or {})
+            value = self._session.feed_run(code, print_callback=collect, external_lookup=functions or {}, **self._fs)
         except self._monty.MontyError as e:
             self._open(self._snap)
             return SandboxResult(False, error=f"The code failed: {_clip(str(e).strip())}")
@@ -388,13 +403,13 @@ def _monty_available() -> bool:
 class _Runner:
     name: str
     _available: Callable[[], bool]
-    _open: Callable[[str], RunnerSession]
+    _open: Callable[..., RunnerSession]
 
     def available(self) -> bool:
         return self._available()
 
-    def open(self, prelude: str) -> RunnerSession:
-        return self._open(prelude)
+    def open(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> RunnerSession:
+        return self._open(prelude, mounts)
 
 
 RUNNERS: dict[str, Runner] = {
@@ -427,8 +442,9 @@ class CodeSession:
     """A persistent REPL scoped to one agent task: the prelude, then every call's code in one namespace. Opened on first
     use and closed when the session is dropped, so a task that never runs code costs nothing."""
 
-    def __init__(self, prelude: str = "") -> None:
+    def __init__(self, prelude: str = "", mounts: tuple[Mount, ...] = ()) -> None:
         self.prelude = BASE_PRELUDE + prelude
+        self.mounts = mounts
         self.calls = 0
         # The calls that succeeded since the last reset, in order: what a rebuild or a generator needs, because the last call
         # alone may depend on definitions from earlier ones.
@@ -442,7 +458,7 @@ class CodeSession:
             r = runner()
             if r is None:
                 raise RuntimeError("Code cannot be run on this machine: no sandbox can run here.")
-            self._inner = r.open(self.prelude)
+            self._inner = r.open(self.prelude, self.mounts)
             self._finalizer = weakref.finalize(self, self._inner.close)
         return self._inner
 
