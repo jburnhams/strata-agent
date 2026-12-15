@@ -201,6 +201,8 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
             if a.large_max_comments is None
             else (None if a.large_max_comments == 0 else a.large_max_comments),
             split_chars=chosen.split_chars if a.split_chars is None else a.split_chars,
+            sandbox=a.sandbox,
+            report_findings=a.report_findings,
         )
     Path(env["RB_OUT"]).write_text(json.dumps(out, indent=1))
     print(f"  {len(out['findings'])} finding(s) -> {env['RB_OUT']}")
@@ -1083,6 +1085,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--no-size-limit",
         action="store_true",
         help="review large diffs too (the product skips them): measures the reviewer alone",
+    )
+    rb.add_argument(
+        "--sandbox",
+        action="store_true",
+        help="give the reviewer `run_python`: Python in the sandbox with the repository tools as functions (review/codetools.py; experiment)",
+    )
+    rb.add_argument(
+        "--report-findings",
+        action="store_true",
+        help="give every reviewer `ReportFindings` (findings recorded as they are made, each with a timestamp in the run's events), not only a large pull request's",
     )
     rb.set_defaults(fn=cmd_review_bench)
     ri = rsub.add_parser("bench-import", help="store a judged ReviewBench run folder in the records")
