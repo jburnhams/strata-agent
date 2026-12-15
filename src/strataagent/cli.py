@@ -804,6 +804,8 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             tier_of_title[briefs[-1].title] = tier
     chosen: list[str] = list(arms.LADDER) if a.ladder else (a.arms.split(",") if a.arms else ["shapes", "svg"])
     for arm in chosen:
+        if arms.specialist_model(arm) is not None:
+            continue
         try:
             arms.parse_arm(arm)
         except ValueError as e:

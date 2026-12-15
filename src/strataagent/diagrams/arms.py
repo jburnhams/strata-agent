@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent import llm, settings
-from strataagent.diagrams import fidelity, harness, profiles
+from strataagent.diagrams import fidelity, harness, profiles, specialist
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun, RunEvent
 
@@ -29,16 +29,38 @@ from strataagent.models import AgentRun, RunEvent
 Arm = str
 
 
+def split_start(arm: str) -> tuple[str, str | None]:
+    """`svg:monty_xml@svgdraw-omnisvg-4b` is the arm `svg:monty_xml` whose author starts from a drawing by that specialist model
+    (`@` alone: the role's default model); an arm without `@` has no starting drawing."""
+    base, at, model = arm.partition("@")
+    return base, (model or "") if at else None
+
+
+SPECIALIST_PREFIX = "specialist:"
+
+
 def parse_arm(arm: str) -> tuple[Literal["shapes", "svg"], str | None]:
-    """The harness arm and the profile an arm label names. Raises ValueError for one that does not exist."""
-    if arm == "shapes":
+    """The harness arm and the profile an arm label names. Raises ValueError for one that does not exist. A specialist arm
+    (`specialist:<model>`: the model's own drawing, no author) is not a harness arm: see `specialist_model`."""
+    base, start = split_start(arm)
+    if base == "shapes":
+        if start is not None:
+            raise ValueError("A starting drawing is for the svg arms: the shapes arm draws from nothing.")
         return "shapes", None
-    if arm == "svg":
+    if base == "svg":
         return "svg", None
-    if arm.startswith("svg:"):
-        profiles.get(arm.removeprefix("svg:"))
-        return "svg", arm.removeprefix("svg:")
-    raise ValueError(f"There is no arm {arm!r}: use shapes, svg, or svg:<profile> ({', '.join(profiles.PROFILES)}).")
+    if base.startswith("svg:"):
+        profiles.get(base.removeprefix("svg:"))
+        return "svg", base.removeprefix("svg:")
+    raise ValueError(
+        f"There is no arm {arm!r}: use shapes, svg, svg:<profile> ({', '.join(profiles.PROFILES)}), svg:<profile>@<model> "
+        "(the author starts from that specialist model's drawing), or specialist:<model> (that model alone)."
+    )
+
+
+def specialist_model(arm: str) -> str | None:
+    """The model of a `specialist:<model>` arm (empty: the role's default), None for any other arm."""
+    return arm.removeprefix(SPECIALIST_PREFIX) if arm.startswith(SPECIALIST_PREFIX) else None
 
 
 LADDER: tuple[Arm, ...] = tuple(f"svg:{n}" for n in profiles.LADDER)
@@ -180,6 +202,7 @@ def compare(
     skip: Collection[tuple[str, str, int]] = (),
     score: bool = True,
     score_model: str | None = None,
+    specialist_run: Callable[..., dict[str, Any]] | None = None,
 ) -> list[ArmRow]:
     """Run every brief through every arm `runs` times. Arms alternate within a brief so a service that slows down or
     rate limits does not favour one arm. A run that cannot start or breaks is a row with `error` and `met` False (it
@@ -189,7 +212,11 @@ def compare(
     rows come back in the order the runs were listed, whatever order they finished in. `skip` is `(brief title, arm,
     repeat)` triples already done, left out of the plan (resuming). `score` has a strict vision model score each approved
     drawing against the brief's own checks afterwards (`fidelity.py`; `score_model` defaults to the judge model); a run
-    with no approved drawing scores 0."""
+    with no approved drawing scores 0.
+
+    A `specialist:<model>` arm is that specialist model's own drawing of the brief (no author, no judge), checked and scored like
+    the others; `svg:<profile>@<model>` has the author start from such a drawing. `specialist_run` asks the models (default: the
+    strata-models service)."""
     if score:
         _require_free_scorer(score_model or judge_model or settings.diagram_judge_model(), allow_paid)
     plan = [
@@ -202,6 +229,9 @@ def compare(
     by_title = {b.title: b for b in briefs}
 
     def one(row: ArmRow, db_session: Session) -> ArmRow:
+        start_xml: str | None = None
+        start_model = split_start(row.arm)[1]
+
         def _run(kind: Literal["shapes", "svg"], profile: str | None) -> harness.DiagramResult:
             return harness.run_diagram(
                 db_session,
@@ -217,17 +247,38 @@ def compare(
                 llm_client=llm_client,
                 root=root,
                 retrospect=retrospect,
+                start_xml=start_xml,
+                start_model=start_model or None,
             )
 
+        alone = specialist_model(row.arm)
+        if alone is not None:
+            from strataagent.diagrams import specialist_eval  # imports ArmRow from here
+
+            return specialist_eval.alone(
+                db_session,
+                row,
+                by_title[row.brief],
+                model=alone or None,
+                run=specialist_run or specialist.runner(),
+                fonts=harness.resolve_fonts(by_title[row.brief], font_files),
+                score_model=(score_model or judge_model or settings.diagram_judge_model()) if score else None,
+                client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
+                root=root,
+            )
         try:
             kind, profile = parse_arm(row.arm)
+            if start_model is not None:
+                start_xml, _ = specialist.draft(
+                    by_title[row.brief], model=start_model or None, run=specialist_run or specialist.runner()
+                )
             res = _run(kind, profile)
             for _ in range(INFRA_RETRIES):
                 if _infra_failure(res) is None:
                     break
                 row.run_id = res.run.id
                 res = _run(kind, profile)
-        except (ValueError, RuntimeError, KeyError, llm.LlmError) as e:
+        except (ValueError, RuntimeError, KeyError, TimeoutError, llm.LlmError) as e:
             row.error = str(e)
             return row
         down = _infra_failure(res)
@@ -362,6 +413,9 @@ def rows_from_db(s: Session, *, root: Path | None = None) -> list[ArmRow]:
         brief = str(spec.context.get("brief", {}).get("title", ""))
         profile = str(spec.context.get("profile") or "")
         arm = "shapes" if spec.context.get("arm") != svg_harness.ARM else (f"svg:{profile}" if profile else "svg")
+        started = spec.context.get("start")
+        if started:
+            arm += "@" + str(started.get("model") or "")
         n = seen[(brief, arm)] = seen.get((brief, arm), 0) + 1
         row = ArmRow(brief=brief, arm=arm, repeat=n, run_id=run.id, status=run.status)
         outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}

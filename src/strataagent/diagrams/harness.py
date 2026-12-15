@@ -637,6 +637,7 @@ def _context(
     retrospect: bool = True,
     arm: str = "shapes",
     profile: str | None = None,
+    start: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     return {
         "workload": WORKLOAD,
@@ -646,6 +647,7 @@ def _context(
         "judge_model": judge_model,
         "font_files": font_files,
         "retrospect": retrospect,
+        **({"start": start} if start else {}),
     }
 
 
@@ -691,6 +693,7 @@ def rebuild_session(
         judge_model=str(c.get("judge_model") or settings.diagram_judge_model()),
         client=client,
         **({"profile": str(c.get("profile") or "") or None} if svg_arm else {}),
+        **({"start_xml": str(c["start"]["xml"])} if svg_arm and c.get("start") else {}),
     )
     vs = made
     tools = (
@@ -787,8 +790,14 @@ def run_diagram(
     llm_client: llm.LlmClient | None = None,
     root: Path | None = None,
     retrospect: bool = True,
+    start_xml: str | None = None,
+    start_model: str | None = None,
 ) -> DiagramResult:
-    """Draw `brief` to the end (for `high` priority) and record the last approved drawing."""
+    """Draw `brief` to the end (for `high` priority) and record the last approved drawing. `start_xml` (svg arm only) is a first
+    drawing by a specialist model, `start_model`, placed as the part `draft` before the author's first turn: it is stored in the
+    run's context, so a replay starts from the same drawing."""
+    if start_xml and arm != "svg":
+        raise ValueError("A starting drawing is for the svg arm: the shapes arm draws from nothing.")
     fonts = resolve_fonts(brief, font_files)
     check_fonts(brief, fonts)
     judge_name = judge_model or settings.diagram_judge_model()
@@ -813,7 +822,7 @@ def run_diagram(
     client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
     if arm == "svg":
         svg_session = svg_harness.new_session(
-            brief, font_files=fonts, judge_model=judge_name, client=client, profile=profile
+            brief, font_files=fonts, judge_model=judge_name, client=client, profile=profile, start_xml=start_xml
         )
         tools = svg_harness.build_tool_group(svg_session)
     else:
@@ -825,6 +834,13 @@ def run_diagram(
         + "\n".join(f"- {c}" for c in brief.criteria())
         + f"\nYou have {max_turns} turns."
     )
+    if start_xml:
+        user += (
+            f"\nA first drawing by {start_model or 'a specialist drawing model'} is already in the picture as the part `draft` "
+            "(its colours are the brief's). It knows nothing of the labels or the exact positions the brief asks for: keep what is "
+            "right, change or replace what is not, add what is missing, and use remove_part on `draft` (or on its pieces) "
+            "if it is not worth keeping."
+        )
     spec = engine.RunSpec(
         template_name=svg_harness.TEMPLATE if arm == "svg" else TEMPLATE,
         system_prompt=svg_harness.system_prompt(profiles.get(profile)) if arm == "svg" else SYSTEM_PROMPT,
@@ -835,7 +851,15 @@ def run_diagram(
         budgets=engine.RunBudgets(max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=MAX_TOKENS_IN),
         criteria=brief.criteria(),
         inject_promoted_learnings=True,
-        context=_context(brief, judge_name, fonts, retrospect, arm, profile),
+        context=_context(
+            brief,
+            judge_name,
+            fonts,
+            retrospect,
+            arm,
+            profile,
+            {"xml": start_xml, "model": start_model or ""} if start_xml else None,
+        ),
     )
     run = engine.create_run(s, spec)
     t0 = time.monotonic()
