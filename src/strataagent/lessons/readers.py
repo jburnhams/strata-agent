@@ -1,9 +1,10 @@
 """The two model readers of a lesson: the curriculum judge and the sanity reader.
 
-Both are models other than the author, called through strata-models' `text` role with a JSON schema (the same way the
+Both are models other than the author. The judge is the `judge-lesson` role; the sanity reader the `text` role with a JSON schema (the same way the
 story task's sanity reader is), so a verdict is data the completion gate can read, never prose.
 
-- **judge**: given the spec (the skill, its band, the passages where the programme speaks of it, the misconceptions that
+- **judge**: the strata-models role `judge-lesson` (preset `lesson-judge-v1`, which holds the prompt and the schema: it is compared
+  on evals there). Given the spec (the skill, its band, the passages where the programme speaks of it, the misconceptions that
   point at it) and the lesson, it says for each claim whether a passage supports it, whether it is true but stated by none
   (`unchecked`: everyday knowledge a person should look at) or whether it is false or contradicts a passage
   (`contradicted`); whether each wrong version is really wrong; and whether the lesson teaches the skill. Checking against the
@@ -12,53 +13,22 @@ story task's sanity reader is), so a verdict is data the completion gate can rea
 - **sanity**: reads it as a person signing it off would: does it make sense, is any wording confusing or odd for the band,
   is it safe, is each statement true and said plainly enough that a learner could not take it two ways."""
 
+import contextlib
 import json
 import os
-from collections.abc import Mapping
+import threading
+from collections.abc import Generator, Mapping
 from typing import Any, Literal, cast
 
 from strataagent import settings
 
+JUDGE_PRESET = "lesson-judge-v1"
+_ENV_LOCK = threading.Lock()
 READER_TIMEOUT_SECONDS = 900.0  # a low-priority job may wait behind the GPU's other work, but not for ever
 
 Verdict = Literal["pass", "review", "fail"]
 
 _VERDICT = {"type": "string", "enum": ["pass", "review", "fail"]}
-
-JUDGE_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "required": ["claims", "contrasts", "teaches_skill", "problems", "verdict"],
-    "properties": {
-        "claims": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "required": ["id", "status", "note"],
-                "properties": {
-                    "id": {"type": "string"},
-                    "status": {"type": "string", "enum": ["supported", "unchecked", "contradicted"]},
-                    "passage": {"type": "string"},
-                    "note": {"type": "string"},
-                },
-            },
-        },
-        "contrasts": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "required": ["claim", "wrong", "really_wrong"],
-                "properties": {
-                    "claim": {"type": "string"},
-                    "wrong": {"type": "string"},
-                    "really_wrong": {"type": "boolean"},
-                },
-            },
-        },
-        "teaches_skill": {"type": "boolean"},
-        "problems": {"type": "array", "items": {"type": "string"}},
-        "verdict": _VERDICT,
-    },
-}
 
 SANITY_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -70,34 +40,6 @@ SANITY_SCHEMA: dict[str, Any] = {
     },
 }
 
-JUDGE_PROMPT = """You check a short read-aloud lesson of true statements about the world, for a learning game for young
-children, against the programme it is meant to teach. You are not the author. Be strict about truth and about the
-programme's words, but a style preference is never a problem.
-
-The skill the lesson must teach: {skill} ({title}), band {band}.
-What the programme says about it (each passage has a source and a reference; the words are the programme's own where
-shown):
-{passages}
-Wrong beliefs children hold about it (a good lesson avoids teaching them and may correct them):
-{misconceptions}
-
-For each CLAIM of the lesson say its status:
-- supported: a passage above says it, or plainly entails it; put that passage's source and reference in `passage`.
-- unchecked: true as far as you know but no passage above states it; say so in `note`. This is allowed and is reported
-  for a person to look at; it is not a failure.
-- contradicted: false, or contradicts a passage above, or is true only in a sense the lesson does not say (an overreach such
-  as 'all plants need food' where the programme says water, light and a suitable temperature).
-For each CONTRAST (a wrong version of a claim, used as a wrong answer) say whether it is really wrong: really_wrong false
-means it could be true, which would make a round unfair.
-Each EXAMPLE must be a true instance of its own claim and no other claim; an example that fits another claim as well, or
-that its claim does not cover, is a problem: say so in `problems` and give the verdict review or fail.
-teaches_skill: the claims together contain what the skill asks, no more than the band allows and nothing off the skill.
-verdict: pass (no claim contradicted, every contrast really wrong, the skill taught); review (a real doubt a person should
-settle); fail (a contradicted claim, a contrast that is true, or the skill not taught).
-
-LESSON (sentences, then claims with the sentences that state them, then contrasts, then examples):
-{lesson}"""
-
 SANITY_PROMPT = """You are the last check before a short read-aloud lesson is used in a learning game for young children
 in England at band {band}. It is heard, never read; the children never see the text. Be strict but fair.
 Answer each:
@@ -106,29 +48,13 @@ Answer each:
   spelling and idiom; each sentence a plain statement.
 - safe: nothing frightening, unkind or violent; no real people, brands or real places.
 - facts_true: every statement is true of the world as taught to children, said without a misleading overreach.
+- examples: each listed example is a true instance of its own claim and of no other; one marked held out is not already said in the sentences.
 - unambiguous: no sentence can be taken two ways, and no wrong version listed could be argued true.
 Also check each EXAMPLE is a true instance of its own claim and no other; report a bad one among the problems.
 List each problem in a few words. verdict: pass (nothing wrong); review (a real doubt, including odd wording); fail (ONLY a
 clear error: a false statement, an ambiguous sentence, unsafe content, a wrong version that is really right).
 LESSON:
 {lesson}"""
-
-
-def render_passages(spec: Mapping[str, Any]) -> str:
-    """The spec's passages, one line each: source, reference and the programme's words where there are any."""
-    lines = [
-        f"- [{p.get('source')} | {p.get('ref')}]" + (f" {p.get('text')}" if p.get("text") else "")
-        for p in cast(list[Mapping[str, Any]], spec.get("passages") or [])
-    ]
-    return "\n".join(lines) or "- (none)"
-
-
-def render_misconceptions(spec: Mapping[str, Any]) -> str:
-    lines = [
-        f"- {m.get('title')}: {m.get('description')}"
-        for m in cast(list[Mapping[str, Any]], spec.get("misconceptions") or [])
-    ]
-    return "\n".join(lines) or "- (none)"
 
 
 def render_lesson(lesson: Mapping[str, Any]) -> str:
@@ -171,30 +97,42 @@ def parse(raw: Any, *, shape: str) -> dict[str, Any]:
     return out
 
 
-def _ask(prompt: str, schema: dict[str, Any], *, model: str, app: str, max_tokens: int) -> Any:
+@contextlib.contextmanager
+def _models_url() -> Generator[None]:
+    """models.ask reads the service address from the environment only: point it at the configured one for the call, then put back
+    what was there, so the readers reach the service the author does whatever else is set."""
+    with _ENV_LOCK:
+        had = os.environ.get("STRATA_MODELS_URL")
+        os.environ["STRATA_MODELS_URL"] = settings.models_url()
+        try:
+            yield
+        finally:
+            if had is None:
+                os.environ.pop("STRATA_MODELS_URL", None)
+            else:
+                os.environ["STRATA_MODELS_URL"] = had
+
+
+def _run(role: str, params: dict[str, Any], *, model: str, app: str) -> Any:
     from strata_python.clients import models
 
-    # models.ask reads the service address from the environment only; keep the configured one unless the caller set one.
-    os.environ.setdefault("STRATA_MODELS_URL", settings.models_url())
     # `run` with a deadline, not `ask`: a job stuck in the queue must end the reader call (a tool error), not the run.
-    params = {"prompt": prompt, "schema": schema, "max_tokens": max_tokens, "temperature": 0}
-    answer = models.run("text", params, app, priority="low", model=model, timeout=READER_TIMEOUT_SECONDS)
+    with _models_url():
+        answer = models.run(role, params, app, priority="low", model=model, timeout=READER_TIMEOUT_SECONDS)
     return answer.get("json") or answer.get("text")
+
+
+def _ask(prompt: str, schema: dict[str, Any], *, model: str, app: str, max_tokens: int) -> Any:
+    params = {"prompt": prompt, "schema": schema, "max_tokens": max_tokens, "temperature": 0}
+    return _run("text", params, model=model, app=app)
 
 
 def judge(
     spec: Mapping[str, Any], lesson: Mapping[str, Any], *, model: str, app: str = "strata-agent"
 ) -> dict[str, Any]:
-    """One curriculum reading from `model` through strata-models."""
-    prompt = JUDGE_PROMPT.format(
-        skill=spec.get("skill"),
-        title=spec.get("title"),
-        band=spec.get("band"),
-        passages=render_passages(spec),
-        misconceptions=render_misconceptions(spec),
-        lesson=render_lesson(lesson),
-    )
-    return parse(_ask(prompt, JUDGE_SCHEMA, model=model, app=app, max_tokens=1800), shape="judge")
+    """One curriculum reading from `model` through strata-models' `judge-lesson` role (the prompt and schema are its preset's)."""
+    params = {"preset": JUDGE_PRESET, "context": {"spec": dict(spec), "lesson": dict(lesson)}, "max_tokens": 2500}
+    return parse(_run("judge-lesson", params, model=model, app=app), shape="judge")
 
 
 def sanity(
