@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-15 (`claude/review-batch-tools`)
+
+**`ReadFile` takes several windows and `Grep` several patterns in one call**
+Asked for: make the batching the reviewer did in sandbox cells (3 to 6 greps and reads per cell) a plain tool feature; check later that the tools are used.
+- `src/strataagent/review/batching.py`: `batch_tools` adds `reads` (up to 8 `{path, start_line, end_line}`) to `ReadFile` and `patterns` (up to 8) to `Grep`; each item is answered alone under its own heading and one budget of 20,000 characters (under the 24,000 spill limit), what is cut or not run is said and the result is `truncated`, an error only when every item that ran failed; `reads` beside `paths` answers the windows; without the new argument the tools are unchanged. `review/tools.py` applies it to the review tools.
+- `src/strataagent/review/envelope.py`: the Reading paragraph names the two arguments. `docs/review-prompt-changes.md` row v8 lists what to check.
+- `tests/unit/test_review_batching.py`.
+
 ## 2026-12-15 (`claude/lesson-judge-v2`)
 
 **The lesson gate refuses arguable wrong versions and claims whose wrong versions are all silly**
