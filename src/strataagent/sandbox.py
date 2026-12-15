@@ -649,6 +649,135 @@ def hosted() -> bool:
 # --- the session a task holds ---
 
 
+# --- await is optional -------------------------------------------------------------------------------------------------------
+# A host function is a plain call on Monty and an async one on eryx, and a model switches between the two styles without noticing
+# (`await rect(...)` on a plain helper, `list_parts()` on eryx). Where the intent is clear the call is made to work: the code is
+# rewritten before it runs so that exactly the host functions (and the functions the code defines that call them) are awaited on
+# eryx, and nothing is on the other engines. Line numbers in a traceback follow the rewritten text, so code is only rewritten when
+# something had to change.
+
+
+def _own_awaits(fn: ast.AST) -> bool:
+    """Whether `fn`'s own body (not a function nested in it) awaits something."""
+    stack = list(ast.iter_child_nodes(fn))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Await):
+            return True
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef):
+            continue
+        stack.extend(ast.iter_child_nodes(node))
+    return False
+
+
+class _AwaitFixer(ast.NodeTransformer):
+    def __init__(self, asyncs: set[str], *, keep: bool) -> None:
+        self.asyncs = asyncs  # names that are awaited: host functions and the async defs so far
+        self.keep = keep
+        self.changed = False
+
+    def visit_Await(self, node: ast.Await) -> ast.AST:
+        call = node.value
+        if isinstance(call, ast.Call):
+            self.generic_visit(call)  # its arguments, but the call itself is awaited (or not) here
+            plain = isinstance(call.func, ast.Name) and (not self.keep or call.func.id not in self.asyncs)
+            if plain:
+                self.changed = True  # awaiting a plain function: the await is dropped
+                return call
+            return node
+        if not self.keep:
+            self.changed = True
+            return self.visit(call)
+        return self.generic_visit(node)
+
+    def visit_Call(self, node: ast.Call) -> ast.AST:
+        self.generic_visit(node)
+        if self.keep and isinstance(node.func, ast.Name) and node.func.id in self.asyncs:
+            self.changed = True
+            return ast.copy_location(ast.Await(value=node), node)
+        return node
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
+        self.generic_visit(node)
+        if self.keep and node.name in self.asyncs:
+            self.changed = True
+            fn = ast.AsyncFunctionDef(
+                name=node.name,
+                args=node.args,
+                body=node.body,
+                decorator_list=node.decorator_list,
+                returns=node.returns,
+                type_comment=node.type_comment,
+            )
+            return ast.copy_location(fn, node)
+        return node
+
+
+def adapt_awaits(code: str, hosts: set[str], asyncs: set[str], *, keep: bool) -> str:
+    """`code` with `await` where the engine needs it (`keep`: eryx) and nowhere else. `asyncs` holds the names of the functions
+    the code defined earlier that await; it is updated with the ones this code defines."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return code
+    if keep:
+        # A function that calls an async one is async itself, and so are its callers: find them all before rewriting.
+        defs = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)]
+        grow = True
+        while grow:
+            grow = False
+            for fn in defs:
+                if fn.name in asyncs or fn.name in hosts:
+                    continue
+                called = {c.func.id for c in ast.walk(fn) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+                if _own_awaits(fn) or called & (hosts | asyncs):
+                    asyncs.add(fn.name)
+                    grow = True
+    fixer = _AwaitFixer(hosts | asyncs, keep=keep)
+    tree = fixer.visit(tree)
+    if not fixer.changed:
+        return code
+    return ast.unparse(ast.fix_missing_locations(tree))
+
+
+_HINTS = (
+    (
+        ("PermissionError", "FileNotFoundError", "Read-only file system", "Errno"),
+        "Files cannot be written or read here: return a file with save_artifact(name, content), or send SVG to the drawing with emit(...).",
+    ),
+    (
+        ("callable replacement",),
+        "re.sub takes a replacement string here, not a function: use a loop over re.finditer, or str methods.",
+    ),
+    (
+        (
+            "name 'globals' is not defined",
+            "name 'locals' is not defined",
+            "name 'eval' is not defined",
+            "name 'exec' is not defined",
+            "name 'open' is not defined",
+        ),
+        "That built-in is not available in the sandbox; keep what you need in plain variables.",
+    ),
+    (
+        ("emit() got an unexpected keyword",),
+        "emit takes SVG text only, each part with its own id: emit(g('hen', ...)), not keyword arguments.",
+    ),
+    (
+        ("timed out",),
+        "A call has a time limit: do less per call (fewer shapes, a smaller loop), or split the work over calls.",
+    ),
+)
+
+
+def _hint(error: str) -> str:
+    """One line of help for the failures models meet most (a sandbox limit, not their mistake), or ''."""
+    for needles, text in _HINTS:
+        if any(n in error for n in needles):
+            return text
+    return ""
+
+
 class CodeSession:
     """A persistent REPL scoped to one agent task: the prelude, then every call's code in one namespace. Opened on first
     use and closed when the session is dropped, so a task that never runs code costs nothing."""
@@ -663,6 +792,8 @@ class CodeSession:
         self.history: list[dict[str, Any]] = []
         self.inputs: list[str] = []
         self._inner: RunnerSession | None = None
+        self._engine = ""
+        self._asyncs: set[str] = set()  # functions the code defined that await (eryx)
         self._finalizer: weakref.finalize[..., Any] | None = None
 
     def _open(self) -> RunnerSession:
@@ -670,6 +801,7 @@ class CodeSession:
             r = runner()
             if r is None:
                 raise RuntimeError("Code cannot be run on this machine: no sandbox can run here.")
+            self._engine = r.name
             self._inner = r.open(self.prelude if r.language == "python" else self._extra, self.mounts)
             self._finalizer = weakref.finalize(self, self._inner.close)
         return self._inner
@@ -678,6 +810,7 @@ class CodeSession:
         if self._inner is not None:
             self._inner.close()
         self._inner = None
+        self._asyncs = set()
         self.calls = 0
         self.history = []
         self.inputs = []
@@ -723,10 +856,16 @@ class CodeSession:
 
         wrapped = {n: recorded(n, f) for n, f in (functions or {}).items()}
         try:
-            result = self._open().feed(code, wrapped)
+            inner = self._open()
+            ready = code
+            if self._engine in ("monty", "subprocess", "eryx"):
+                ready = adapt_awaits(code, set(wrapped), self._asyncs, keep=self._engine == "eryx")
+            result = inner.feed(ready, wrapped)
         except RuntimeError as e:
             return SandboxResult(False, error=str(e))
         self.calls += 1
+        if not result.ok and "The code failed" in result.error and (hint := _hint(result.error)):
+            result = SandboxResult(False, error=f"{result.error.rstrip()} {hint}")
         if result.ok:
             self.history.append({"code": code, "digest": result.digest, "host_calls": used})
         if result.ok and _ARTIFACT in result.output:

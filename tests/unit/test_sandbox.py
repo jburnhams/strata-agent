@@ -407,3 +407,48 @@ def test_the_subprocess_runner_is_not_hosted() -> None:
     assert not sandbox.RUNNERS["subprocess"].hosted
     assert sandbox.RUNNERS["monty"].hosted
     assert sandbox.RUNNERS["eryx"].hosted
+
+
+@pytest.mark.parametrize("name", ["monty", "eryx"])
+def test_await_is_optional_on_every_engine(name: str, monkeypatch: pytest.MonkeyPatch):
+    r = sandbox.RUNNERS[name]
+    if not r.available():
+        pytest.skip(f"the {name} runner cannot run here")
+    monkeypatch.setattr(sandbox, "runner", lambda: r)
+    session = sandbox.CodeSession("def plain(x):\n    return x + 1\n")
+    hosts = {"twice": lambda a: a * 2}
+    for code, expect in (
+        ("print(twice(2))", "4"),
+        ("print(await twice(2))", "4"),
+        ("print(await plain(1))", "2"),  # awaiting a plain function
+        ("def f(x):\n    return twice(x) + 1\nprint(f(3))", "7"),  # a function that calls a host function
+        ("print(f(4))", "9"),  # called in a later call
+        ("def h(x):\n    return f(x)\nprint(h(1))", "3"),  # and a function that calls that one
+        ("print(await f(5))", "11"),
+        ("print([twice(i) for i in range(3)])", "[0, 2, 4]"),
+        ("print(twice(twice(1)))", "4"),
+    ):
+        got = session.run(code, functions=hosts)
+        assert got.ok, (code, got.error)
+        assert got.output.strip().splitlines()[-1] == expect, code
+    session.close()
+
+
+def test_adapt_awaits_leaves_code_alone_when_nothing_needs_changing():
+    code = "x = 1\nprint(x)"
+    assert sandbox.adapt_awaits(code, {"twice"}, set(), keep=True) == code
+    assert sandbox.adapt_awaits(code, {"twice"}, set(), keep=False) == code
+    assert sandbox.adapt_awaits("not python (", {"twice"}, set(), keep=True) == "not python ("
+    assert sandbox.adapt_awaits("x = await y", set(), set(), keep=False) == "x = y"
+
+
+def test_a_failure_that_is_a_sandbox_limit_says_what_to_do_instead(monkeypatch: pytest.MonkeyPatch):
+    r = sandbox.RUNNERS["monty"]
+    if not r.available():
+        pytest.skip("the monty runner cannot run here")
+    monkeypatch.setattr(sandbox, "runner", lambda: r)
+    session = sandbox.CodeSession()
+    got = session.run("open('/tmp/x.svg', 'w').write('x')")
+    assert not got.ok
+    assert "save_artifact" in got.error
+    session.close()
