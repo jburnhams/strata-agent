@@ -923,3 +923,25 @@ def test_a_program_whose_parts_were_refused_still_counts_in_a_rebuilt_session(db
     rebuilt = harness.rebuild_session(db_session, row, spec, root=tmp_path, client=None)
     assert isinstance(rebuilt, svg_harness.SvgSession)
     assert rebuilt.version == 2
+
+
+def test_a_patch_written_with_the_authors_line_breaks_finds_the_compact_document():
+    doc = f'<svg {NS}><g id="a"><rect id="r" x="1" y="2" width="3" height="4"/></g><circle id="c" r="2"/></svg>'
+    old = '</g>\n   <circle id="c"\n r="2"/>'
+    out = svgsource.patch(doc, [(old, '</g><circle id="c" r="5"/>')])
+    assert 'r="5"' in out
+    assert 'r="2"' not in out
+
+
+def test_a_change_says_so_when_the_code_checks_could_not_run(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def broken(self: object, source: str | None = None) -> None:
+        raise ValueError("render failed")
+
+    client = AuthorAndJudge([], [[_write(1)]])
+    monkeypatch.setattr(svg_harness.SvgSession, "report", broken)
+    res = _run(db_session, tmp_path, client, max_turns=2)
+    first = json.loads(str(results(db_session, res.run.id)[0]["text"]))
+    assert first["brief_checks"] == {"ok": None, "unavailable": "render failed"}
+    assert "checks" not in first
