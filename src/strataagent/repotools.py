@@ -502,17 +502,77 @@ def ListFilesImpl(ws: RepoView, raw: str, note: str = "") -> ToolResult:
     return ToolResult(text=note + "\n".join(rows))
 
 
+MAX_FOUND = 200
+
+
+def glob_regex(pattern: str) -> re.Pattern[str]:
+    """A glob over repository paths: `*` and `?` stay inside one folder, `**` crosses folders (`src/**/*.ts`, `**/test_*.py`)."""
+    out, i = "", 0
+    while i < len(pattern):
+        c = pattern[i]
+        if pattern.startswith("**/", i):
+            out += "(?:.*/)?"
+            i += 3
+            continue
+        if pattern.startswith("**", i):
+            out += ".*"
+            i += 2
+            continue
+        out += "[^/]*" if c == "*" else "[^/]" if c == "?" else re.escape(c)
+        i += 1
+    return re.compile(out + r"\Z")
+
+
+def find_files(ws: RepoView, pattern: str, raw: str) -> ToolResult:
+    """Every file under `raw` (the whole repository when empty) at the head commit whose path, relative to `raw`, matches the glob `pattern`."""
+    raw = raw.strip().strip("/")
+    spec: list[str] = []
+    if raw and raw != ".":
+        got = safe_path(ws.co.path, raw)
+        if isinstance(got, str):
+            return err(got)
+        spec = ["--", got[1]]
+    try:
+        rx = glob_regex(pattern.strip().lstrip("/"))
+    except re.error as e:
+        return err(f"pattern: {e}")
+    rows: list[str] = []
+    for line in ws.co.git("ls-tree", "-r", "-l", "HEAD", *spec, check=False).split("\n"):
+        meta, _, name = line.partition("\t")
+        parts = meta.split()
+        rel = name.removeprefix(raw + "/") if spec else name
+        if len(parts) >= 4 and rx.match(rel):
+            rows.append(f"{name}  ({parts[3]} bytes)")
+    if not rows:
+        return ToolResult(text=f"No file matches {pattern} at {ws.co.head_sha[:8]}.")
+    more = len(rows) - MAX_FOUND
+    text = "\n".join(rows[:MAX_FOUND])
+    return ToolResult(
+        text=text + (f"\n[{more} more files match: narrow the pattern or the folder]" if more > 0 else "")
+    )
+
+
 def make_list_files(ws: RepoView) -> ToolSpec:
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        pattern = str(args.get("pattern") or "")
+        if pattern:
+            return find_files(ws, pattern, str(args.get("path") or ""))
         return ListFilesImpl(ws, str(args.get("path") or ""))
 
     return ToolSpec(
         name="ListFiles",
-        description="List one folder of the repository at the head commit (not recursive): files with sizes, folders with a slash.",
+        description=(
+            "List one folder of the repository at the head commit (not recursive): files with sizes, folders with a slash. "
+            "With `pattern` (a glob such as `src/**/*.ts` or `**/test_*.py`) it instead finds every matching file under `path`, in any folder."
+        ),
         parameters={
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "Folder, relative to the root; empty for the root."}
+                "path": {"type": "string", "description": "Folder, relative to the root; empty for the root."},
+                "pattern": {
+                    "type": "string",
+                    "description": "Glob of file paths to find in all folders under `path` (`*` stays in a folder, `**` crosses folders).",
+                },
             },
         },
         handler=handle,

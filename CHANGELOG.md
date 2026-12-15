@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-15 (`claude/review-findfiles`)
+
+**`ListFiles` finds files by glob in every folder**
+Asked for: look at what the reviewer did in sandbox cells and give it the tool it was missing. 30% of 897 `run_python` cells walked the whole tree (`rglob`, `os.walk`, `glob`) because `ListFiles` lists one folder only.
+- `src/strataagent/repotools.py`: `ListFiles` takes `pattern` (a glob such as `src/**/*.ts`, `**/test_*.py`, relative to `path`): every matching file at the head commit with its size, at most 200. Without `pattern` it is unchanged. Tool description only; no prompt change.
+- `tests/unit/test_review_tools.py`: patterns in every folder, relative to `path`, no match, confinement.
+- Not an arm: check later in live transcripts that `ListFiles` with `pattern` is used and sandbox-style tree walks stay rare.
+
 ## 2026-12-15 (`claude/review-batch-tools`)
 
 **`ReadFile` takes several windows and `Grep` several patterns in one call**

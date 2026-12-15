@@ -104,6 +104,19 @@ def test_grep_limits_matches_and_refuses_bad_paths(ws: tools.ReviewWorkspace, db
     assert call(tools.make_grep(ws), db_session, pattern="").is_error
 
 
+def test_list_files_with_a_pattern_finds_files_in_every_folder(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    spec = tools.make_list_files(ws)
+    everywhere = call(spec, db_session, pattern="**/*.py").text
+    assert "src/app.py  (" in everywhere
+    assert "README.md" not in everywhere
+    assert "src/app.py" in call(spec, db_session, pattern="src/*.py").text
+    assert "src/app.py" in call(spec, db_session, pattern="*.py", path="src").text
+    none = call(spec, db_session, pattern="**/*.nope")
+    assert not none.is_error
+    assert "No file matches" in none.text
+    assert call(spec, db_session, pattern="*", path="../x").is_error  # still confined
+
+
 def test_list_files_shows_the_tree_at_the_head(ws: tools.ReviewWorkspace, db_session: Session) -> None:
     root = call(tools.make_list_files(ws), db_session).text
     assert "src/" in root.splitlines()
