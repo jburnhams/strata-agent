@@ -92,7 +92,11 @@ def _judge(*, contradicted: bool = False, true_wrong: bool = False, verdict: str
             {"id": "c2", "status": "supported", "passage": "england-nc-science", "note": ""},
             {"id": "c3", "status": "contradicted" if contradicted else "unchecked", "note": "no passage"},
         ],
-        "contrasts": [{"claim": "c1", "wrong": "A carnivore eats plants.", "really_wrong": not true_wrong}],
+        "contrasts": [
+            {"claim": "c1", "wrong": "A carnivore eats plants.", "really_wrong": not true_wrong},
+            {"claim": "c2", "wrong": "A herbivore eats meat.", "really_wrong": True},
+            {"claim": "c3", "wrong": "An omnivore eats only plants.", "really_wrong": True},
+        ],
         "teaches_skill": True,
         "problems": [],
         "verdict": verdict,
@@ -218,7 +222,7 @@ def test_a_contradicted_claim_or_a_true_wrong_version_or_a_doubt_stops_completio
 
 
 def test_judge_passes_needs_a_pass_verdict_and_names_what_stands_in_the_way():
-    assert harness.judge_passes(_judge()) == (True, [])
+    assert harness.judge_passes(_judge(), LESSON) == (True, [])
     ok, why = harness.judge_passes(_judge(contradicted=True, verdict="pass"))
     assert not ok
     assert "c3 is contradicted" in why[0]
@@ -228,6 +232,33 @@ def test_judge_passes_needs_a_pass_verdict_and_names_what_stands_in_the_way():
     ok, why = harness.judge_passes({**_judge(), "teaches_skill": False})
     assert not ok
     assert "does not teach" in why[0]
+
+
+def test_a_judge_reading_that_leaves_something_out_is_not_a_pass():
+    full = _judge()
+    short = {**full, "claims": full["claims"][:2]}
+    ok, why = harness.judge_passes(short, LESSON)
+    assert not ok
+    assert any("claim c3" in w for w in why)
+    ok, why = harness.judge_passes({**full, "contrasts": full["contrasts"][:1]}, LESSON)
+    assert not ok
+    assert any("wrong version of c2" in w for w in why)
+    no_flag = {k: v for k, v in full.items() if k != "teaches_skill"}
+    assert not harness.judge_passes(no_flag, LESSON)[0]
+    bare = {**full, "contrasts": [{"claim": "c1", "wrong": "A carnivore eats plants."}, *full["contrasts"][1:]]}
+    assert not harness.judge_passes(bare, LESSON)[0]
+
+
+def test_code_problems_gather_the_lessons_own_and_the_specs_together():
+    bad = {**LESSON, "claims": [{**LESSON["claims"][0], "evidence": ["s9"]}, *LESSON["claims"][1:]]}
+    both = harness.code_problems({**SPEC, "band": "L0.2"}, bad)
+    assert any("level is" in p for p in both)
+    assert len(both) >= 2
+
+
+def test_the_title_and_level_are_part_of_what_a_reading_is_valid_for():
+    assert harness.text_hash(LESSON) != harness.text_hash({**LESSON, "title": "Other"})
+    assert harness.text_hash(LESSON) != harness.text_hash({**LESSON, "level": "L0.3"})
 
 
 def test_an_edit_makes_every_reading_stale(db_session: Session, tmp_path: Path):
@@ -306,6 +337,8 @@ def test_a_restarted_worker_rebuilds_the_lesson_and_its_readings(db_session: Ses
     assert sess.gate() == []
     assert sess.passed is not None
     assert (sess.judgements, sess.sanity_runs) == (1, 1)
+    assert sess.unchecked() == ["c3"]  # the judge-found unchecked claim survives a restart
+    assert sess.passed_readings["unchecked"] == ["c3"]
 
 
 def test_reader_answers_are_parsed_from_json_or_fenced_text_and_refused_otherwise():
@@ -334,6 +367,7 @@ def test_the_readers_see_the_programmes_words_and_the_numbered_lesson():
     assert "s1. A carnivore eats meat." in prompt
     assert "c3 [name] An omnivore eats both plants and meat." in prompt
     assert "c1: A carnivore eats plants." in prompt
+    assert "e3 (of c3, held out): A pig is an omnivore." in prompt
 
 
 def test_lesson_specs_then_lesson_commands(db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -378,6 +412,8 @@ def test_lesson_specs_then_lesson_commands(db_session: Session, tmp_path: Path, 
             sanity_fn=rd.sanity_fn,
             root=tmp_path,
         )
+        assert sp["skill"] == "science.biology.animal_diets"
+        assert sp["limits"]["max_claims"] == 4
         return real(s, SPEC, **kw)
 
     monkeypatch.setattr(harness, "run_lesson", fake)

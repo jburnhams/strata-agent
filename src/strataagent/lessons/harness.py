@@ -85,7 +85,7 @@ How to work, with few turns:
 
 def text_hash(lesson: Mapping[str, Any]) -> str:
     """A hash of the lesson as it reads: a reading is valid only for the hash it was made on."""
-    body = {k: lesson.get(k) for k in ("sentences", "claims", "contrasts", "examples", "skill")}
+    body = {k: lesson.get(k) for k in ("title", "level", "sentences", "claims", "contrasts", "examples", "skill")}
     return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
@@ -95,9 +95,7 @@ def code_problems(spec: Mapping[str, Any], lesson: Mapping[str, Any]) -> list[st
         decoded = readaloud.decode(sl.Lesson, lesson, "lesson")
     except readaloud.ReadAloudError as e:
         return [str(e)]
-    out = sl.problems(decoded)
-    if out:
-        return out
+    out = sl.problems(decoded)  # the lesson's own problems, then the spec's: every one in a single answer
     limits = cast(Mapping[str, int], spec.get("limits") or {})
     words = sum(len(s.text.split()) for s in decoded.sentences)
     if decoded.skill != spec.get("skill"):
@@ -129,17 +127,42 @@ class Reading:
     detail: dict[str, Any] = field(default_factory=lambda: {})
 
 
-def judge_passes(reading: Mapping[str, Any]) -> tuple[bool, list[str]]:
-    """Whether the judge's reading passes the lesson, and what stands in the way: it needs a pass verdict, no contradicted
-    claim, every wrong version really wrong and the skill taught (the model's verdict is not trusted on its own)."""
+def judge_passes(reading: Mapping[str, Any], lesson: Mapping[str, Any] | None = None) -> tuple[bool, list[str]]:
+    """Whether the judge's reading passes the lesson, and what stands in the way: it needs a pass verdict, a reading of
+    every claim and every wrong version, no contradicted claim, every wrong version really wrong and the skill taught (the
+    model's verdict is not trusted on its own, and a reading that leaves something out is not a pass)."""
     why: list[str] = []
-    for c in cast(list[Mapping[str, Any]], reading.get("claims") or []):
-        if c.get("status") == "contradicted":
+    claims = [cast(Mapping[str, Any], c) for c in cast(list[Any], reading.get("claims") or []) if isinstance(c, dict)]
+    contrasts = [
+        cast(Mapping[str, Any], k) for k in cast(list[Any], reading.get("contrasts") or []) if isinstance(k, dict)
+    ]
+    if lesson is not None:
+        read = {str(c.get("id")) for c in claims}
+        missing = [
+            str(c.get("id"))
+            for c in cast(list[Mapping[str, Any]], lesson.get("claims") or [])
+            if str(c.get("id")) not in read
+        ]
+        if missing:
+            why.append(f"the judge did not read claim {', '.join(missing)}")
+        seen = {(str(k.get("claim")), str(k.get("wrong", "")).strip()) for k in contrasts}
+        for k in cast(list[Mapping[str, Any]], lesson.get("contrasts") or []):
+            for w in cast(list[Any], k.get("wrong") or []):
+                if (str(k.get("claim")), str(w).strip()) not in seen:
+                    why.append(f"the judge did not read the wrong version of {k.get('claim')}: {str(w)[:80]}")
+    for c in claims:
+        if c.get("status") not in ("supported", "unchecked", "contradicted"):
+            why.append(f"claim {c.get('id')} has no status")
+        elif c.get("status") == "contradicted":
             why.append(f"claim {c.get('id')} is contradicted: {str(c.get('note', ''))[:160]}")
-    for k in cast(list[Mapping[str, Any]], reading.get("contrasts") or []):
-        if k.get("really_wrong") is False:
+    for k in contrasts:
+        if not isinstance(k.get("really_wrong"), bool):
+            why.append(f"the wrong version of {k.get('claim')} has no verdict")
+        elif k.get("really_wrong") is False:
             why.append(f"the wrong version of {k.get('claim')} could be true: {str(k.get('wrong', ''))[:120]}")
-    if reading.get("teaches_skill") is False:
+    if not isinstance(reading.get("teaches_skill"), bool):
+        why.append("the judge did not say whether the lesson teaches the skill")
+    elif reading.get("teaches_skill") is False:
         why.append("the lesson does not teach the skill")
     if reading.get("verdict") != "pass" and not why:
         why.append(f"verdict {reading.get('verdict')}")
@@ -297,7 +320,7 @@ def build_tool_group(sess: LessonSession) -> ToolGroup:
         except (ValueError, RuntimeError, llm.LlmError) as e:
             return ToolResult(text=f"Error: the judge could not run: {e}", is_error=True)
         sess.judgements += 1
-        ok, why = judge_passes(reading)
+        ok, why = judge_passes(reading, sess.lesson)
         sess.judge_reading = Reading(sess.current_hash(), ok=ok, detail=reading)
         sess.record_if_passed()
         # The verdict comes first and the text stays short: the ledger keeps a bounded text of each result, and a rebuild reads the verdict from it.
@@ -390,6 +413,20 @@ def build_tool_group(sess: LessonSession) -> ToolGroup:
     return ToolGroup([*specs, *keel_builtin_tools(), complete])
 
 
+def _recorded_detail(text: str) -> dict[str, Any]:
+    """The claim statuses a recorded judge result carries, so a restart keeps the claims the judge found unchecked."""
+    try:
+        data: Any = json.loads(text)
+        claims: Any = cast(dict[str, Any], data).get("claims") if isinstance(data, dict) else None
+        if isinstance(claims, list):
+            return {"claims": [c for c in cast(list[Any], claims) if isinstance(c, dict)]}
+    except json.JSONDecodeError:
+        pass
+    # The ledger keeps a bounded text, so a long result may be cut: read what statuses are whole.
+    found = re.findall(r'\{"id": "([^"]+)", "status": "(supported|unchecked|contradicted)"', text)
+    return {"claims": [{"id": i, "status": st} for i, st in found]}
+
+
 def rebuild_session(run: AgentRun, spec: engine.RunSpec, session: Session, client: Any = None) -> LessonSession:
     """Rebuild a run's lesson from its ledger: each write replayed in order, each reading applied from its record.
 
@@ -425,7 +462,7 @@ def rebuild_session(run: AgentRun, spec: engine.RunSpec, session: Session, clien
                 if name == "judge"
                 else re.match(r'\{"verdict": "pass"', text) is not None
             )
-            reading = Reading(sess.current_hash(), ok=ok)
+            reading = Reading(sess.current_hash(), ok=ok, detail=_recorded_detail(text) if name == "judge" else {})
             if name == "judge":
                 sess.judgements += 1
                 sess.judge_reading = reading
