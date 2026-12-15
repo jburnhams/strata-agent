@@ -128,14 +128,14 @@ def test_a_run_under_a_profile_records_it_and_is_rebuilt_with_it(db_session: Ses
     assert rebuilt.profile.name == "direct_xml"
 
 
-def test_the_corpus_is_valid_and_has_six_briefs_in_each_of_four_tiers():
+def test_the_corpus_is_valid_and_has_six_briefs_in_each_of_five_tiers():
     from collections import Counter
 
     from strataagent.diagrams.brief import DiagramBrief
 
     root = Path(__file__).resolve().parents[2] / "docs" / "diagram-briefs" / "corpus"
     index = json.loads((root / "index.json").read_text())
-    assert Counter(e["tier"] for e in index) == {1: 6, 2: 6, 3: 6, 4: 6}
+    assert Counter(e["tier"] for e in index) == {1: 6, 2: 6, 3: 6, 4: 6, 5: 6}
     for entry in index:
         brief = DiagramBrief.model_validate_json((root / entry["file"]).read_text())
         ids = {e.id for e in brief.elements}

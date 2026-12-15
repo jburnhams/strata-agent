@@ -9,7 +9,6 @@ exists, so every step is still a stored, replayable, revertible state and the ju
 
 Which arm draws better is not decided by argument: `scripts/diagram_arms.py` runs both on the same briefs."""
 
-import contextlib
 import io
 import json
 from collections.abc import Callable
@@ -48,8 +47,9 @@ How to work. Turns are limited, so write early and do several things in one turn
    element, no images, no scripts. Coordinates are pixels, origin top-left; the picture's size, background and font are
    already set. Draw the sizes and places the brief asks for, with clear space between things. Labels are `<text>` with
    `x`, `y` (the baseline), `font-size` and `text-anchor` and only the listed words. Colours are hex, from the palette if it has one.
-2. Look at the picture each change returns. Then call `check`: code measures the drawing against the brief (every element and
-   label present, positions, palette) and says exactly what is wrong. Fix those before you ask for a judgement."""
+2. Look at the picture each change returns. Every change answer also carries `brief_checks`: code measures the drawing against
+   the brief (every element and label present, positions, palette) and says exactly what is wrong. When `ok` is true there is
+   nothing to fix there and you can go straight to `judge`; `check` gives the full detail (boxes, every position)."""
 _PROMPT_RENDER = """
    `render` returns the picture's artifact ref: view it again, crop or zoom with `InspectImage` (full-resolution region crops), render
    an earlier `version`, and `compare` two versions (side by side with the changed pixels in red) to see what a change touched."""
@@ -212,6 +212,9 @@ def _pairs(args: dict[str, Any], key: str) -> list[tuple[str, str]]:
     return out
 
 
+SESSION_KEPT = "Your definitions are kept; the drawing was not changed."
+
+
 def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
     """The SVG tools, the code check, the judge, and `Complete` with the frozen requirements and the judge's word."""
 
@@ -221,8 +224,15 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
         if notes:
             answer = {**answer, "lint": notes}
         # The universal checks run on every change: hard failures to fix, graduated improvements to weigh.
-        with contextlib.suppress(ValueError, SvgValidationError):
-            answer = {**answer, "checks": universal.feedback(vs.report().findings)}
+        try:
+            rep = vs.report()
+        except (
+            ValueError,
+            SvgValidationError,
+        ) as e:  # say so: this is when the author most needs the verdict of the code
+            answer = {**answer, "brief_checks": {"ok": None, "unavailable": str(e)[:300]}}
+        else:
+            answer = {**answer, "checks": universal.feedback(rep.findings), "brief_checks": _brief_checks(rep)}
         if args.get("show") is False:
             return ToolResult(text=json.dumps({**answer, "version": vs.version}))
         try:
@@ -231,6 +241,18 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             return ToolResult(text=json.dumps({**answer, "version": vs.version, "not_shown": str(e)}))
         shown = {**answer, "version": vs.version, "render": f"artifact://{ref.sha256}"}
         return ToolResult(text=json.dumps(shown), artifacts=[ref], image_refs=[ref.sha256])
+
+    def _brief_checks(rep: checks.CheckReport) -> dict[str, Any]:
+        """What `check` would say, short: whether the drawing meets the brief as far as code can tell, and what is off."""
+        out: dict[str, Any] = {"ok": rep.ok}
+        if rep.problems:
+            out["problems"] = rep.problems[:6]
+        if rep.missing:
+            out["missing_elements"] = rep.missing
+        failing = [r.sentence + " (" + r.detail + ")" for r in rep.relations if not r.holds]
+        if failing:
+            out["positions_not_holding"] = failing[:6]
+        return out
 
     def _lint_notes() -> list[str]:
         """Warnings on the current source (cheap, static: no render), at most 8."""
@@ -420,7 +442,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             if vs.version != started[0]:  # its calls to set_part and the like changed the drawing
                 return _changed(ctx, args, {**seen, "drawing_changed": True})
             return ToolResult(text=json.dumps({**seen, "drawing_changed": False, "version": vs.version}))
-        kept = "Your definitions are kept; the drawing was not changed."
+        kept = SESSION_KEPT
         try:
             holder = svgsource.parse(f'<svg xmlns="{svgsource.SVG_NS}">{"".join(emitted)}</svg>')
         except ValueError as e:
