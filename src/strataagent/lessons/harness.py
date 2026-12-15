@@ -73,6 +73,9 @@ The spec (first message) binds you:
   seed) that the lesson itself does not say; the rounds ask which claim the example shows, so it must fit that claim and no other.
 - A claim is a fact about the world, never an activity ('we draw pictures of plants', 'we record the weather'), never two ideas
   joined by 'and', ';' or a comma list of unlike things, and never so vague a child could not be wrong about it ('seasons change').
+- A wrong version is never arguable: nobody could say it is right for some animal, plant, age or situation ('animals need milk' is
+  right for a lamb; 'plants need darkness' is right at night). At least one wrong version of each claim is one a child could believe;
+  one silly one among them is fine.
 - A wrong version KEEPS the claim's wording and changes one fact: swap two things, or put in another thing of the same kind ('glass is
   opaque, wood is clear'; 'a pull pushes a sled'; 'ears see'). Never a plain denial ('never', 'not', 'cannot', 'no'): a child can reject
   a denial without knowing the fact, so it tests nothing.
@@ -260,6 +263,22 @@ def judge_passes(reading: Mapping[str, Any], lesson: Mapping[str, Any] | None = 
             why.append(f"the wrong version of {k.get('claim')} has no verdict")
         elif k.get("really_wrong") is False:
             why.append(f"the wrong version of {k.get('claim')} could be true: {str(k.get('wrong', ''))[:120]}")
+        elif not isinstance(k.get("arguable"), bool) or not isinstance(k.get("silly"), bool):
+            why.append(f"the wrong version of {k.get('claim')} has no arguable or silly reading")
+        elif (
+            k.get("arguable") is True
+        ):  # preset v2: a reasonable person could argue it right, which makes a round unfair
+            why.append(
+                f"the wrong version of {k.get('claim')} is arguable ({str(k.get('note', ''))[:120]}): {str(k.get('wrong', ''))[:120]}"
+            )
+    by_claim: dict[str, list[bool]] = {}
+    for k in contrasts:
+        by_claim.setdefault(str(k.get("claim")), []).append(k.get("silly") is True)
+    why.extend(
+        f"every wrong version of claim {claim} is silly: add one a child could believe"
+        for claim, silly in by_claim.items()
+        if silly and all(silly)
+    )
     if not isinstance(reading.get("teaches_skill"), bool):
         why.append("the judge did not say whether the lesson teaches the skill")
     elif reading.get("teaches_skill") is False:
