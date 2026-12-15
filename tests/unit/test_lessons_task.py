@@ -94,9 +94,21 @@ def _judge(*, contradicted: bool = False, true_wrong: bool = False, verdict: str
             {"id": "c3", "status": "contradicted" if contradicted else "unchecked", "note": "no passage"},
         ],
         "contrasts": [
-            {"claim": "c1", "wrong": "A carnivore eats plants.", "really_wrong": not true_wrong},
-            {"claim": "c2", "wrong": "A herbivore eats meat.", "really_wrong": True},
-            {"claim": "c3", "wrong": "An omnivore eats only plants.", "really_wrong": True},
+            {
+                "claim": "c1",
+                "wrong": "A carnivore eats plants.",
+                "really_wrong": not true_wrong,
+                "arguable": False,
+                "silly": False,
+            },
+            {"claim": "c2", "wrong": "A herbivore eats meat.", "really_wrong": True, "arguable": False, "silly": False},
+            {
+                "claim": "c3",
+                "wrong": "An omnivore eats only plants.",
+                "really_wrong": True,
+                "arguable": False,
+                "silly": False,
+            },
         ],
         "examples": [{"id": f"e{i}", "ok": True, "note": ""} for i in (1, 2, 3)],
         "teaches_skill": True,
@@ -430,7 +442,7 @@ def test_the_judge_is_the_judge_lesson_role_with_the_spec_and_lesson_as_context(
     got = readers.judge(SPEC, LESSON, model="m")
     assert got["verdict"] == "pass"
     assert seen["role"] == "judge-lesson"
-    assert seen["params"]["preset"] == "lesson-judge-v1"
+    assert seen["params"]["preset"] == "lesson-judge-v2"
     assert seen["params"]["context"]["lesson"]["id"] == LESSON["id"]
     assert seen["timeout"] == readers.READER_TIMEOUT_SECONDS
     assert seen["url"] == settings.models_url()  # the configured service for the call...
@@ -500,3 +512,72 @@ def test_lesson_specs_then_lesson_commands(db_session: Session, tmp_path: Path, 
     )
     assert got.code == 0, got.out
     assert json.loads((done / "science.biology.animal_diets.json").read_text(encoding="utf-8"))["status"] == "draft"
+
+
+def test_quality_problems_refuse_denials_and_two_idea_sentences():
+    bad = {
+        **LESSON,
+        "sentences": [
+            {"id": "s1", "text": "A carnivore eats meat; a herbivore eats plants."},
+            *LESSON["sentences"][1:],
+        ],
+        "contrasts": [{"claim": "c1", "wrong": ["A carnivore never eats meat."]}, *LESSON["contrasts"][1:]],
+    }
+    found = " ".join(harness.code_problems(SPEC, bad))
+    assert "only denies the claim" in found
+    assert "holds two ideas" in found
+    swap = {**LESSON, "contrasts": [{"claim": "c1", "wrong": ["A carnivore eats plants."]}, *LESSON["contrasts"][1:]]}
+    assert "only denies" not in " ".join(harness.code_problems(SPEC, swap))
+
+
+@pytest.mark.parametrize(
+    ("claim", "wrong", "denies"),
+    [
+        ("A carnivore eats meat.", "A carnivore never eats meat.", True),
+        ("A carnivore eats meat.", "A carnivore can\u2019t eat meat.", True),
+        ("Bats are not birds.", "Bats are birds.", True),
+        ("Bats are not birds.", "Bats never fly.", False),
+        ("Glass is clear.", "Glass is not clear, wood is.", False),
+        ("Glass is clear, wood is opaque.", "Glass is opaque, wood is clear.", False),
+        ("A pull can start a sled moving.", "A pull pushes a sled away from you.", False),
+    ],
+)
+def test_only_denies(claim: str, wrong: str, denies: bool):
+    assert harness.only_denies(claim, wrong) is denies
+
+
+def test_two_ideas_in_a_claim_or_a_sentence():
+    assert harness._two_ideas("A carnivore eats meat and a herbivore eats plants.")  # pyright: ignore[reportPrivateUsage]
+    assert harness._two_ideas("Cats purr; dogs bark.")  # pyright: ignore[reportPrivateUsage]
+    assert not harness._two_ideas("Eyes see, ears hear and noses smell.")  # pyright: ignore[reportPrivateUsage]
+    assert not harness._two_ideas("An omnivore eats both plants and meat.")  # pyright: ignore[reportPrivateUsage]
+
+
+def test_an_arguable_wrong_version_or_all_silly_ones_do_not_pass():
+    spec_lesson = json.loads(json.dumps(LESSON))
+    reading = _judge()
+    reading["contrasts"][0] = {**reading["contrasts"][0], "arguable": True, "note": "a lamb needs milk"}
+    ok, why = harness.judge_passes(reading, spec_lesson)
+    assert not ok
+    assert any("arguable" in w for w in why)
+    reading = _judge()
+    reading["contrasts"][0] = {**reading["contrasts"][0], "silly": True}
+    ok, why = harness.judge_passes(reading, spec_lesson)
+    assert not ok
+    assert any("is silly" in w for w in why)
+    assert harness.judge_passes(_judge(), spec_lesson)[0]
+
+
+def test_one_silly_wrong_version_among_several_is_fine_and_a_missing_reading_is_not_a_pass():
+    reading = _judge()
+    reading["contrasts"][0] = {**reading["contrasts"][0], "silly": True}
+    reading["contrasts"].append(
+        {"claim": "c1", "wrong": "A carnivore eats leaves.", "really_wrong": True, "arguable": False, "silly": False}
+    )
+    lesson = json.loads(json.dumps(LESSON))
+    lesson["contrasts"][0]["wrong"].append("A carnivore eats leaves.")
+    assert harness.judge_passes(reading, lesson)[0]
+    del reading["contrasts"][1]["arguable"]
+    ok, why = harness.judge_passes(reading, lesson)
+    assert not ok
+    assert any("no arguable or silly reading" in w for w in why)

@@ -241,7 +241,7 @@ SETTINGS = Settings(
         Setting("story_judge_model", default="free:iceman-contributor-free-opencode-api", normalise=non_empty),
         Setting("story_sanity_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
         Setting("lesson_model", default="free:muse-ember-1.1-api", normalise=non_empty),
-        Setting("lesson_judge_model", default="free:iceman-contributor-free-opencode-api", normalise=non_empty),
+        Setting("lesson_judge_model", default="free", normalise=non_empty),
         Setting("lesson_sanity_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
         Setting("retrospective_model", default="gemini-3.8-flash-api", normalise=non_empty),
     ],

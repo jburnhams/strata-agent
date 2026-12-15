@@ -71,6 +71,14 @@ The spec (first message) binds you:
 - One claim per sentence, each sentence a plain present-tense statement a child can hear once. Each claim has one or two wrong versions
   in `contrasts` (a plausible one, never also true) and at least one `example`: a new instance (a bean where the lesson spoke of a
   seed) that the lesson itself does not say; the rounds ask which claim the example shows, so it must fit that claim and no other.
+- A claim is a fact about the world, never an activity ('we draw pictures of plants', 'we record the weather'), never two ideas
+  joined by 'and', ';' or a comma list of unlike things, and never so vague a child could not be wrong about it ('seasons change').
+- A wrong version is never arguable: nobody could say it is right for some animal, plant, age or situation ('animals need milk' is
+  right for a lamb; 'plants need darkness' is right at night). At least one wrong version of each claim is one a child could believe;
+  one silly one among them is fine.
+- A wrong version KEEPS the claim's wording and changes one fact: swap two things, or put in another thing of the same kind ('glass is
+  opaque, wood is clear'; 'a pull pushes a sled'; 'ears see'). Never a plain denial ('never', 'not', 'cannot', 'no'): a child can reject
+  a denial without knowing the fact, so it tests nothing.
 - Every sentence states a claim and every claim's `must_say` phrases appear in its sentences. Nothing needs a picture. British English.
 
 How to work, with few turns:
@@ -115,6 +123,80 @@ def code_problems(spec: Mapping[str, Any], lesson: Mapping[str, Any]) -> list[st
                 f"claim {c.id!r}: source {c.source!r} is none of the spec's ({', '.join(sorted(slugs)) or 'none'}); name one or say 'everyday-knowledge (unchecked)'"
             )
     out.extend(f"claim {k.claim!r}: {k.problem}" for k in sl.coverage(decoded) if k.problem)
+    out.extend(quality_problems(decoded))
+    return out
+
+
+_DENIAL_WORDS = frozenset(
+    {
+        "never",
+        "not",
+        "cannot",
+        "no",
+        "none",
+        "nothing",
+        "nobody",
+        "can't",
+        "don't",
+        "doesn't",
+        "isn't",
+        "aren't",
+        "won't",
+    }
+)
+_AUX = frozenset({"can", "do", "does", "is", "are", "was", "were", "will", "a", "an", "the"})
+
+
+def _tokens(text: str) -> list[str]:
+    return re.findall(r"[a-z']+", text.lower().replace("\u2019", "'"))
+
+
+def _denials(text: str) -> int:
+    return sum(1 for t in _tokens(text) if t in _DENIAL_WORDS or t.endswith("n't"))
+
+
+def _content(text: str) -> set[str]:
+    return {t.rstrip("s") for t in _tokens(text) if t not in _DENIAL_WORDS and not t.endswith("n't") and t not in _AUX}
+
+
+def only_denies(claim: str, wrong: str) -> bool:
+    """A wrong version that is the claim with a denial added or taken away: the same words (at least 70% of the claim's content
+    words kept, and nothing much added) and an odd number of denial words more or fewer. A swap that also holds a denial changes
+    other words, so it is not caught."""
+    if (_denials(claim) - _denials(wrong)) % 2 == 0:
+        return False
+    a, b = _content(claim), _content(wrong)
+    return bool(a and b) and len(a & b) / len(a | b) >= 0.7
+
+
+def _two_ideas(text: str) -> bool:
+    """A `;`, or two clauses of three words or more each joined by 'and'."""
+    if ";" in text:
+        return True
+    halves = re.split(r"\band\b", text, maxsplit=1)
+    return len(halves) == 2 and all(len(h.split()) >= 3 for h in halves)
+
+
+def quality_problems(lesson: sl.Lesson) -> list[str]:
+    """What makes a lesson teach little: a wrong version that only denies the claim (a child rejects it without knowing the
+    fact), and a sentence or claim that holds two ideas. Both were seen in the first free-model lessons (2026-12-15)."""
+    out: list[str] = []
+    claims = {c.id: c for c in lesson.claims}
+    for k in lesson.contrasts:
+        c = claims.get(k.claim)
+        if c is None:
+            continue
+        out.extend(
+            f"claim {k.claim!r}: wrong version {w!r} only denies the claim; change one fact of it instead (swap two things, or use another thing of the same kind)"
+            for w in k.wrong
+            if only_denies(c.text, w)
+        )
+    out.extend(
+        f"sentence {s.id!r} holds two ideas ('{s.text}'): one claim per sentence, so split it"
+        for s in lesson.sentences
+        if _two_ideas(s.text)
+    )
+    out.extend(f"claim {c.id!r} holds two ideas ('{c.text}'): split it" for c in lesson.claims if _two_ideas(c.text))
     return out
 
 
@@ -181,6 +263,22 @@ def judge_passes(reading: Mapping[str, Any], lesson: Mapping[str, Any] | None = 
             why.append(f"the wrong version of {k.get('claim')} has no verdict")
         elif k.get("really_wrong") is False:
             why.append(f"the wrong version of {k.get('claim')} could be true: {str(k.get('wrong', ''))[:120]}")
+        elif not isinstance(k.get("arguable"), bool) or not isinstance(k.get("silly"), bool):
+            why.append(f"the wrong version of {k.get('claim')} has no arguable or silly reading")
+        elif (
+            k.get("arguable") is True
+        ):  # preset v2: a reasonable person could argue it right, which makes a round unfair
+            why.append(
+                f"the wrong version of {k.get('claim')} is arguable ({str(k.get('note', ''))[:120]}): {str(k.get('wrong', ''))[:120]}"
+            )
+    by_claim: dict[str, list[bool]] = {}
+    for k in contrasts:
+        by_claim.setdefault(str(k.get("claim")), []).append(k.get("silly") is True)
+    why.extend(
+        f"every wrong version of claim {claim} is silly: add one a child could believe"
+        for claim, silly in by_claim.items()
+        if silly and all(silly)
+    )
     if not isinstance(reading.get("teaches_skill"), bool):
         why.append("the judge did not say whether the lesson teaches the skill")
     elif reading.get("teaches_skill") is False:
