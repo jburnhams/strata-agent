@@ -203,6 +203,7 @@ def compare(
     score: bool = True,
     score_model: str | None = None,
     specialist_run: Callable[..., dict[str, Any]] | None = None,
+    experiment: str | None = None,
 ) -> list[ArmRow]:
     """Run every brief through every arm `runs` times. Arms alternate within a brief so a service that slows down or
     rate limits does not favour one arm. A run that cannot start or breaks is a row with `error` and `met` False (it
@@ -216,7 +217,7 @@ def compare(
 
     A `specialist:<model>` arm is that specialist model's own drawing of the brief (no author, no judge), checked and scored like
     the others; `svg:<profile>@<model>` has the author start from such a drawing. `specialist_run` asks the models (default: the
-    strata-models service)."""
+    strata-models service). `experiment` tags every run with that name in its context (see `rows_from_db`)."""
     if score:
         _require_free_scorer(score_model or judge_model or settings.diagram_judge_model(), allow_paid)
     plan = [
@@ -249,6 +250,7 @@ def compare(
                 retrospect=retrospect,
                 start_xml=start_xml,
                 start_model=start_model or None,
+                experiment=experiment,
             )
 
         alone = specialist_model(row.arm)
@@ -265,6 +267,7 @@ def compare(
                 score_model=(score_model or judge_model or settings.diagram_judge_model()) if score else None,
                 client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
                 root=root,
+                experiment=experiment,
             )
         try:
             kind, profile = parse_arm(row.arm)
@@ -390,12 +393,12 @@ def mark_frontier(summaries: Sequence[ArmSummary]) -> None:
         )
 
 
-def rows_from_db(s: Session, *, root: Path | None = None) -> list[ArmRow]:
+def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None = None) -> list[ArmRow]:
     """The rows of every finished diagram run in the database, rebuilt from the runs themselves: for a comparison that was
     stopped before it wrote its file, or one to re-read with the cost measures. The arm and brief come from the run's own
-    context; `met` and `quality` from `finalize`, as in `compare`."""
+    context; `met` and `quality` from `finalize`, as in `compare`. `experiment` keeps only the runs tagged with that name."""
     from strataagent import engine
-    from strataagent.diagrams import svg_harness
+    from strataagent.diagrams import specialist_eval, svg_harness
 
     rows: list[ArmRow] = []
     seen: dict[tuple[str, str], int] = {}
@@ -403,14 +406,19 @@ def rows_from_db(s: Session, *, root: Path | None = None) -> list[ArmRow]:
         select(AgentRun)
         .where(
             AgentRun.parent_run_id.is_(None),
-            AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE]),
+            AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE]),
             AgentRun.status.in_(["done", "failed", "budget_exhausted"]),
         )
         .order_by(AgentRun.id)
     )
     for run in runs:
         spec = engine.RunSpec.model_validate_json(run.spec_json)
+        if experiment is not None and spec.context.get("experiment") != experiment:
+            continue
         brief = str(spec.context.get("brief", {}).get("title", ""))
+        if run.template_name == specialist_eval.TEMPLATE:
+            rows.append(specialist_eval.row_from_run(s, run, spec, DiagramBrief.model_validate(spec.context["brief"])))
+            continue
         profile = str(spec.context.get("profile") or "")
         arm = "shapes" if spec.context.get("arm") != svg_harness.ARM else (f"svg:{profile}" if profile else "svg")
         started = spec.context.get("start")

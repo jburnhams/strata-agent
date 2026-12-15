@@ -116,6 +116,92 @@ def test_a_specialist_arm_is_checked_and_scored_like_an_authors_drawing(db_sessi
     assert models.calls[0][2] == "svgdraw-omnisvg-4b"
 
 
+def test_runs_are_tagged_with_their_experiment_and_read_back_by_it(db_session: Session, tmp_path: Path):
+    client = AuthorAndJudge([], [])
+    client.score = 6
+    brief = make_brief(
+        spec={"intent": "A hen.", "checks": [{"id": "hen", "look_for": "a hen", "fail_if": "no hen", "weight": 1}]}
+    )
+    arms.compare(
+        db_session,
+        [brief],
+        arms=["specialist:om"],
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        specialist_run=FakeModels(),
+        experiment="specs-1",
+    )
+    arms.compare(
+        db_session,
+        [brief],
+        arms=["specialist:om"],
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        specialist_run=FakeModels(),
+        experiment="specs-2",
+    )
+    arms.compare(
+        db_session,
+        [brief],
+        arms=["specialist:om"],
+        score=False,
+        root=tmp_path,
+        font_files=[FONT],
+        specialist_run=FakeModels(),
+    )
+    run = db_session.query(AgentRun).filter(AgentRun.template_name == "diagram.specialist").first()
+    assert run is not None
+    assert json.loads(run.spec_json)["context"]["experiment"] == "specs-1"
+    assert len(arms.rows_from_db(db_session, root=tmp_path)) == 3
+    only = arms.rows_from_db(db_session, root=tmp_path, experiment="specs-1")
+    assert len(only) == 1
+    assert only[0].arm == "specialist:om"
+    assert only[0].met is True
+    assert only[0].fidelity == pytest.approx(0.6)
+    assert only[0].quality is not None
+    assert only[0].seconds == 4.5
+    assert arms.rows_from_db(db_session, root=tmp_path, experiment="nope") == []
+
+
+def test_a_specialist_run_that_failed_is_read_back_as_an_error_row(db_session: Session, tmp_path: Path):
+    arms.compare(
+        db_session,
+        [make_brief()],
+        arms=["specialist:om"],
+        score=False,
+        root=tmp_path,
+        font_files=[FONT],
+        specialist_run=FakeModels("<svg><rect></svg>"),
+        experiment="e",
+    )
+    row = arms.rows_from_db(db_session, root=tmp_path, experiment="e")[0]
+    assert "not well-formed" in row.error
+    assert not row.met
+
+
+def test_the_author_arm_keeps_the_experiment_in_its_context(db_session: Session, tmp_path: Path):
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")], [[call(1, "write_svg", svg=GOOD)], [call(2, "judge")], [complete()]]
+    )
+    rows = arms.compare(
+        db_session,
+        [make_brief()],
+        arms=["svg:direct_xml"],
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        retrospect=False,
+        score=False,
+        experiment="auth",
+    )
+    run = db_session.get(AgentRun, rows[0].run_id)
+    assert run is not None
+    assert json.loads(run.spec_json)["context"]["experiment"] == "auth"
+    assert len(arms.rows_from_db(db_session, root=tmp_path, experiment="auth")) == 1
+
+
 def test_a_specialist_that_cannot_draw_is_a_row_with_an_error_not_a_stop(db_session: Session, tmp_path: Path):
     def down(*a: Any, **k: Any) -> dict[str, Any]:
         raise TimeoutError("the service did not answer")

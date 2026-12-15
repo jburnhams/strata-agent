@@ -31,6 +31,7 @@ def alone(
     score_model: str | None,
     client: llm.LlmClient,
     root: Path | None = None,
+    experiment: str | None = None,
 ) -> ArmRow:
     """`row` filled in from `model`'s drawing of `brief`. A drawing that cannot be had or used is a row with `error` (the
     specialist's failure, counted against its arm like an author's that never finished)."""
@@ -41,7 +42,13 @@ def alone(
         priority="high",
         initial_user_message=specialist.brief_prompt(brief),
         budgets=engine.RunBudgets(max_turns=10, max_cost_usd=1.0),  # the scorer child is counted against its root
-        context={"workload": "diagram", "arm": row.arm, "brief": brief.model_dump(mode="json"), "font_files": fonts},
+        context={
+            "workload": "diagram",
+            "arm": row.arm,
+            "brief": brief.model_dump(mode="json"),
+            "font_files": fonts,
+            **({"experiment": experiment} if experiment else {}),
+        },
     )
     parent = engine.create_run(s, spec)
     row.run_id = parent.id
@@ -68,7 +75,19 @@ def alone(
     artifacts.store_text(
         s, text, kind="diagram_svg", media_type="image/svg+xml", produced_by_run_id=parent.id, root=root
     )
-    _close(s, parent, "done", {"model": got.get("model"), "render_sha256": sha})
+    _close(
+        s,
+        parent,
+        "done",
+        {
+            "model": got.get("model"),
+            "render_sha256": sha,
+            "quality": row.quality,
+            "met": row.met,
+            "problems": row.problems,
+            "seconds": row.seconds,
+        },
+    )
     if score_model is not None:
         try:
             row.fidelity = fidelity.score_run(
@@ -85,3 +104,21 @@ def _close(s: Session, run: AgentRun, status: str, outcome: dict[str, Any]) -> N
     run.status = status
     run.outcome_json = json.dumps(outcome)
     s.commit()
+
+
+def row_from_run(s: Session, run: AgentRun, spec: engine.RunSpec, brief: DiagramBrief) -> ArmRow:
+    """The row of a specialist run read back from the database (what `alone` recorded, and its score)."""
+    import json
+
+    outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
+    row = ArmRow(brief=brief.title, arm=str(spec.context.get("arm") or ""), repeat=1, run_id=run.id, status=run.status)
+    if run.status != "done":
+        row.error = str(outcome.get("error") or "the specialist's drawing was not made")
+        return row
+    row.quality = outcome.get("quality")
+    row.met = bool(outcome.get("met"))
+    row.problems = list(outcome.get("problems") or [])
+    row.seconds = float(outcome.get("seconds") or 0.0)
+    got = fidelity.stored(s, run.id, brief)
+    row.fidelity = got.score if got is not None else None
+    return row

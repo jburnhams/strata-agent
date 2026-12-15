@@ -638,6 +638,7 @@ def _context(
     arm: str = "shapes",
     profile: str | None = None,
     start: dict[str, str] | None = None,
+    experiment: str | None = None,
 ) -> dict[str, Any]:
     return {
         "workload": WORKLOAD,
@@ -648,6 +649,7 @@ def _context(
         "font_files": font_files,
         "retrospect": retrospect,
         **({"start": start} if start else {}),
+        **({"experiment": experiment} if experiment else {}),
     }
 
 
@@ -792,10 +794,12 @@ def run_diagram(
     retrospect: bool = True,
     start_xml: str | None = None,
     start_model: str | None = None,
+    experiment: str | None = None,
 ) -> DiagramResult:
     """Draw `brief` to the end (for `high` priority) and record the last approved drawing. `start_xml` (svg arm only) is a first
     drawing by a specialist model, `start_model`, placed as the part `draft` before the author's first turn: it is stored in the
-    run's context, so a replay starts from the same drawing."""
+    run's context, so a replay starts from the same drawing. `experiment` names the comparison the run belongs to (kept in the run's
+    context, so its runs are found, read back and told apart from product runs by that name)."""
     if start_xml and arm != "svg":
         raise ValueError("A starting drawing is for the svg arm: the shapes arm draws from nothing.")
     fonts = resolve_fonts(brief, font_files)
@@ -859,6 +863,7 @@ def run_diagram(
             arm,
             profile,
             {"xml": start_xml, "model": start_model or ""} if start_xml else None,
+            experiment,
         ),
     )
     run = engine.create_run(s, spec)
