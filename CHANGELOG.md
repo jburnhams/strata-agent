@@ -12,6 +12,15 @@ Asked for: create lots of lessons automatically from the curriculum files, with 
 - `pyproject.toml`, `uv.lock`: strata-python `>=1.0.7,<2` (`lessonspec`, `lessons`, `readaloud`); the story task already works on plain dicts so nothing there changes.
 - `docs/lessons.md` (new), `tests/unit/test_lessons_task.py` (new), README and this file's layout line in AGENTS.md.
 
+## 2026-12-14 (sharper diagram evaluation, on `main` after #116)
+
+**A strict absolute score, six tier-5 briefs, and three fixes from reading the transcripts** (branch `claude/diagram-eval-sharper`)
+Jonathan: the easy tiers do not tell the arms apart; add harder tasks or sharper criteria, and read the transcripts for confusion or steps a better tool would save.
+- `src/strataagent/diagrams/fidelity.py` (new): a vision model scores the approved drawing 0 to 10 on each of the brief's own weighted checks, each requirement and composition, style and polish, naming the main flaw; combined to 0 to 1. `arms.py`: `ArmRow.fidelity`, `ArmSummary.mean_fidelity`, the frontier uses it, `score_unscored`, `tree_cost` leaves the scorer out; `cli.py`: fidelity column, `diagram-arms --no-score --score-model`, `diagram-score`.
+- `docs/diagram-briefs/corpus/t5-*.json` (6 new), README, `index.json`: mitosis stages, the eye focusing light, the first twenty elements in their grid, a storybook panorama with depth, three plate boundaries, a twelve-organism food web.
+- `svgsource.py`: `patch_svg` falls back to a match ignoring quotes, spacing and `/>` (it missed on 9 of 18 calls); the brief's font is set on every element instead of refusing `sans-serif` (5 of 31 writes). `svg_harness.py`: every change answer carries `brief_checks`, so `check` is not a step of its own. `lint.py`: paint only in the background colour is a lint warning.
+- `docs/diagrams.md`, tests (`test_diagram_arms.py`, `test_diagrams_svg.py`, `test_diagram_profiles.py`).
+
 ## 2026-12-14 (stacked on the diagram task: `claude/diagram-svg-agent`)
 
 **The model client retries timeouts: connect by the standard policy, response once**
