@@ -1,3 +1,4 @@
+import subprocess
 import sys
 from pathlib import Path
 
@@ -74,6 +75,31 @@ def test_a_checkout_reads_a_renewed_token_through_fresh_token(tmp_path: Path, mo
     gh = ReviewGitHub("old-token")
     clock[0] = github.TOKEN_MAX_AGE_S + 5  # no API call since: only the checkout asks
     assert gh.fresh_token() == "fresh-token-0123456789abcdef"
+
+
+def test_an_installation_token_with_dots_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A GitHub App installation token is now about 380 characters with dots in it; the renewal once refused it as "no token" and the
+    review posted with an expired one (401 Bad credentials, 22 reviews between 2026-12-12 and 12-14)."""
+    token = "ghs_" + "A1b2C3d4" * 6 + ".eyJhbGciOiJ" + "x" * 300 + "." + "Z" * 40
+    clock = [0.0]
+    monkeypatch.setattr(github.time, "monotonic", lambda: clock[0])
+    monkeypatch.setenv("STRATA_AGENT_GITHUB_TOKEN_COMMAND", "token-command")
+    done = subprocess.CompletedProcess([], 0, stdout=f"{token} review-app[bot]\n")
+    monkeypatch.setattr(github.subprocess, "run", lambda *a, **k: done)
+    gh = ReviewGitHub("old-token")
+    clock[0] = github.TOKEN_MAX_AGE_S + 5
+    assert gh.fresh_token() == token
+
+
+def test_dotted_words_that_are_not_tokens_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [0.0]
+    monkeypatch.setattr(github.time, "monotonic", lambda: clock[0])
+    monkeypatch.setenv("STRATA_AGENT_GITHUB_TOKEN_COMMAND", "token-command")
+    done = subprocess.CompletedProcess([], 0, stdout="renewal.failed.retry.later x\n")
+    monkeypatch.setattr(github.subprocess, "run", lambda *a, **k: done)
+    gh = ReviewGitHub("old-token")
+    clock[0] = github.TOKEN_MAX_AGE_S + 5
+    assert gh.fresh_token() == "old-token"
 
 
 @pytest.mark.parametrize("body", ["print('warning: no network')", "print()", "print('x')"])
