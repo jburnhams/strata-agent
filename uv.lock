@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.12'",
@@ -1664,7 +1664,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.4.6" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "pydantic-monty", specifier = ">=1.7.0" },
-    { name = "strata-python", extras = ["db", "svg"], specifier = ">=0.7.26,<0.8" },
+    { name = "strata-python", extras = ["db", "svg"], specifier = ">=1.0.7,<2" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "vtracer", specifier = ">=0.6.15" },
     { name = "xmlschema", specifier = ">=4.3.2" },
@@ -1681,7 +1681,7 @@ learn = [{ name = "xgboost-cpu", marker = "sys_platform != 'darwin'", specifier 
 
 [[package]]
 name = "strata-python"
-version = "0.7.26"
+version = "1.0.7"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fastapi" },
@@ -1690,9 +1690,9 @@ dependencies = [
     { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "uvicorn" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/cb/cc/c234815803223e579a25a647ec436faee518150d468d4937fc2cd06ea26d/strata_python-0.7.26.tar.gz", hash = "sha256:132258b82223fbb0f55b51a790236947f8d46cb9e0c0b22951dd5e11e2e3c966", size = 799392, upload-time = "2026-12-14T14:02:30.627Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/93/2d/166f4a1e773582eea53a00df65b39764be9e4fb2cd04e3d2581069899f4d/strata_python-1.0.7.tar.gz", hash = "sha256:6fb2c9b30b364ac15b61c88ffd751efbf5de944101dbdd2f9476a110a8d4bc7a", size = 830178, upload-time = "2026-12-15T01:34:57.253Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d9/ad/894aa3c0bf19f2b73ca33023ca97efef629f6ce5ae34516c0d58804919f1/strata_python-0.7.26-py3-none-any.whl", hash = "sha256:bc1fe95d153b8a9987b7e9f4aee0a930bd2b17dde7fb20f767af14f6e117262b", size = 533285, upload-time = "2026-12-14T14:02:29.103Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/6b/0803c37aa8331d5f5c6203814f8c7965b02d3245ba5aeeae8b1060d36d00/strata_python-1.0.7-py3-none-any.whl", hash = "sha256:54e427944ca9378e441a600ec1d788f089ef043b6dccd70642ad64a12a7fe3f9", size = 552891, upload-time = "2026-12-15T01:34:55.906Z" },
 ]
 
 [package.optional-dependencies]

@@ -61,6 +61,7 @@ Stories (`strata-agent story`, see docs/stories.md; three different models, so n
   story_model         model that writes and edits (default: the free group, Muse Ember preferred).
   story_judge_model   model that reads the story blind through the `judge-story` role (default: the free group, Iceman preferred).
   story_sanity_model  model that does the last sense and wording check (default: the free group, Gemini Flash preferred).
+Lessons (`strata-agent lesson`, docs/lessons.md; the same three-model rule): lesson_model, lesson_judge_model, lesson_sanity_model, with the story task's defaults.
 
   retrospective_model  model that reads a finished run and files what got in its way (`strata-agent retrospective`)."""
 
@@ -239,6 +240,9 @@ SETTINGS = Settings(
         Setting("story_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("story_judge_model", default="free:iceman-contributor-free-opencode-api", normalise=non_empty),
         Setting("story_sanity_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
+        Setting("lesson_model", default="free:muse-ember-1.1-api", normalise=non_empty),
+        Setting("lesson_judge_model", default="free:iceman-contributor-free-opencode-api", normalise=non_empty),
+        Setting("lesson_sanity_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
         Setting("retrospective_model", default="gemini-3.8-flash-api", normalise=non_empty),
     ],
 )
@@ -397,6 +401,21 @@ def story_judge_model() -> str:
 def story_sanity_model() -> str:
     """Model that does the sanity check on a finished story."""
     return SETTINGS.get("story_sanity_model")
+
+
+def lesson_model() -> str:
+    """Model that writes a lesson."""
+    return SETTINGS.get("lesson_model")
+
+
+def lesson_judge_model() -> str:
+    """Model that checks a lesson's claims against the curriculum passages."""
+    return SETTINGS.get("lesson_judge_model")
+
+
+def lesson_sanity_model() -> str:
+    """Model that does the sanity check on a finished lesson."""
+    return SETTINGS.get("lesson_sanity_model")
 
 
 def retrospective_model() -> str:
