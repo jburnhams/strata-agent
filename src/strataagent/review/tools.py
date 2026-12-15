@@ -47,7 +47,7 @@ from strataagent.repotools import (
 from strataagent.repotools import (
     safe_path as safe_path,
 )
-from strataagent.review import findings
+from strataagent.review import batching, findings
 from strataagent.review.config import CheckSpec
 from strataagent.review.diff import ReviewDiff, number_lines
 from strataagent.tools import ToolContext, ToolResult, ToolSpec, make_complete_tool
@@ -283,14 +283,16 @@ def review_tools(
     max_findings: int | None = findings.MAX_FINDINGS,
     carried: Mapping[int, dict[str, Any]] | None = None,
 ) -> list[ToolSpec]:
-    tools = [
-        make_read_file(ws),
-        make_grep(ws),
-        make_definition(ws),
-        make_outline(ws),
-        make_list_files(ws),
-        make_file_diff(ws),
-    ]
+    tools = batching.batch_tools(
+        [
+            make_read_file(ws),
+            make_grep(ws),
+            make_definition(ws),
+            make_outline(ws),
+            make_list_files(ws),
+            make_file_diff(ws),
+        ]
+    )
     if ws.checks:
         tools.append(make_run_check(ws))
     tools.append(
