@@ -9,7 +9,6 @@ exists, so every step is still a stored, replayable, revertible state and the ju
 
 Which arm draws better is not decided by argument: `scripts/diagram_arms.py` runs both on the same briefs."""
 
-import contextlib
 import io
 import json
 from collections.abc import Callable
@@ -225,8 +224,14 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
         if notes:
             answer = {**answer, "lint": notes}
         # The universal checks run on every change: hard failures to fix, graduated improvements to weigh.
-        with contextlib.suppress(ValueError, SvgValidationError):
+        try:
             rep = vs.report()
+        except (
+            ValueError,
+            SvgValidationError,
+        ) as e:  # say so: this is when the author most needs the verdict of the code
+            answer = {**answer, "brief_checks": {"ok": None, "unavailable": str(e)[:300]}}
+        else:
             answer = {**answer, "checks": universal.feedback(rep.findings), "brief_checks": _brief_checks(rep)}
         if args.get("show") is False:
             return ToolResult(text=json.dumps({**answer, "version": vs.version}))

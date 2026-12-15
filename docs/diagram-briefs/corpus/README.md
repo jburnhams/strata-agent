@@ -1,6 +1,6 @@
 # Diagram corpus
 
-30 briefs for evals, 6 per tier, named `t<tier>-<slug>.json` (list and counts in `index.json`). Subjects mix science, education and children's-story illustrations.
+30 briefs for evals, 6 per tier (tiers 1 to 5), named `t<tier>-<slug>.json` (list and counts in `index.json`). Subjects mix science, education and children's-story illustrations.
 
 | Tier | Difficulty | What makes it so |
 | --- | --- | --- |
@@ -8,6 +8,7 @@
 | 2 | medium | 5 to 8 elements, labels with leader lines, an order to get right (planets, food chain, map path) |
 | 3 | hard | many labelled parts (heart, flower, rock cycle), directed arrows, exact counts (atom), correct angles |
 | 4 | very hard | anatomy with nine labels and no crossing leaders, a parallel circuit as one closed rectilinear loop, a six-stage cycle with changing body shapes, a mood scene with depth, molecule lattices with exact H2O shape, a strict tree |
+| 5 | extreme | 20+ elements with exact positions and many labels: five mitosis stages with chromosome arrangements, an eye cross-section with leader lines, the first 20 elements in a periodic grid, a castle village panorama with depth, three plate boundaries with arrows, an ocean food web with directed links |
 
 Run them (free groups only):
 

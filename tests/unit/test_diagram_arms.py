@@ -388,9 +388,7 @@ def test_a_score_that_cannot_be_read_says_what_is_missing(text: str, match: str)
         fidelity.parse(text, make_brief())
 
 
-def test_a_brief_without_a_spec_is_scored_on_its_requirements_and_looks_and_a_missing_drawing_scores_zero(
-    db_session: Session, tmp_path: Path
-):
+def test_a_brief_without_a_spec_is_scored_on_its_requirements_and_looks(db_session: Session, tmp_path: Path):
     from strataagent.diagrams import fidelity
 
     brief = make_brief()
@@ -429,3 +427,122 @@ def test_runs_with_no_score_are_scored_later_once_each(
     monkeypatch.setattr(llm, "StrataModelsClient", lambda **_: client)
     assert cli.main(["diagram-score"]) == 0
     assert "scored 0 of 0" in capsys.readouterr().out
+
+
+def _drawn_run(db_session: Session, tmp_path: Path) -> AuthorAndJudge:
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")], [[call(1, "add_shape", shapes=FIRST)], [call(2, "judge")], [complete()]]
+    )
+    client.score = 8
+    return client
+
+
+def test_a_run_with_no_approved_drawing_scores_zero_in_the_comparison_and_when_read_back(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from strataagent.diagrams import harness
+
+    original = harness.run_diagram
+
+    def without_drawing(*a: object, **kw: object) -> harness.DiagramResult:
+        return original(*a, **kw).model_copy(update={"render_sha256": None})  # type: ignore[arg-type]
+
+    monkeypatch.setattr(harness, "run_diagram", without_drawing)
+    rows = arms.compare(
+        db_session,
+        [make_brief()],
+        arms=["shapes"],
+        llm_client=_drawn_run(db_session, tmp_path),
+        root=tmp_path,
+        font_files=[FONT],
+    )
+    assert rows[0].fidelity == 0.0
+    assert arms.summarise(rows)[0].mean_fidelity == 0.0
+    real_finalize = harness.finalize
+    monkeypatch.setattr(
+        harness, "finalize", lambda *a, **kw: real_finalize(*a, **kw).model_copy(update={"render_sha256": None})
+    )
+    assert arms.rows_from_db(db_session, root=tmp_path)[0].fidelity == 0.0
+
+
+def test_a_scorer_that_fails_leaves_the_run_in_the_means_with_a_note(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from strataagent.diagrams import fidelity
+    from strataagent.redraw.judge import JudgeFailed
+
+    def broken(*a: object, **kw: object) -> fidelity.Fidelity:
+        raise JudgeFailed("scorer is down")
+
+    monkeypatch.setattr(fidelity, "score_run", broken)
+    rows = arms.compare(
+        db_session,
+        [make_brief()],
+        arms=["shapes"],
+        llm_client=_drawn_run(db_session, tmp_path),
+        root=tmp_path,
+        font_files=[FONT],
+    )
+    assert rows[0].error == ""
+    assert rows[0].score_error == "scorer is down"
+    assert rows[0].fidelity is None
+    summary = arms.summarise(rows)[0]
+    assert summary.failed_to_run == 0
+    assert summary.mean_list_cost_usd == pytest.approx(rows[0].list_cost_usd)
+    assert summary.mean_fidelity is None
+
+
+def test_the_scorer_must_be_on_a_free_group_unless_paid_is_allowed(
+    db_session: Session, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    client = _drawn_run(db_session, tmp_path)
+    with pytest.raises(ValueError, match="scoring model 'claude-opus' is not in a free group"):
+        arms.compare(
+            db_session, [make_brief()], arms=["shapes"], llm_client=client, score_model="claude-opus", font_files=[FONT]
+        )
+    with pytest.raises(ValueError, match="allow_paid / --allow-paid"):
+        arms.score_unscored(db_session, model="claude-opus", client=client)
+    assert arms.score_unscored(db_session, model="claude-opus", client=client, allow_paid=True) == []
+    with pytest.raises(SystemExit, match="not in a free group"):
+        cli.main(["diagram-score", "--model", "claude-opus"])
+
+
+def test_the_frontier_uses_fidelity_only_when_every_arm_was_scored():
+    def summary(arm: str, fid: float | None, quality: float) -> arms.ArmSummary:
+        return arms.ArmSummary(
+            arm=arm,
+            runs=2,
+            met=2,
+            met_share=1.0,
+            mean_cost_usd=0,
+            mean_turns=1,
+            mean_judgements=1,
+            mean_quality=quality,
+            mean_fidelity=fid,
+            mean_list_cost_usd=0.01,
+            failed_to_run=0,
+        )
+
+    scored = [summary("a", 0.5, 0.99), summary("b", 0.9, 0.80)]
+    arms.mark_frontier(scored)
+    assert [x.on_frontier for x in scored] == [False, True]  # fidelity decides, whatever the universal quality says
+    mixed = [summary("a", None, 0.99), summary("b", 0.9, 0.80)]
+    arms.mark_frontier(mixed)
+    assert [x.on_frontier for x in mixed] == [True, False]  # unscored arm present: quality for all, never mixed scales
+
+
+def test_a_run_whose_brief_cannot_be_read_does_not_stop_the_scoring_or_the_report(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from diagram_support import run
+
+    from strataagent.diagrams import fidelity, harness
+
+    res = run(db_session, tmp_path, _drawn_run(db_session, tmp_path))
+    boom = lambda *a, **kw: (_ for _ in ()).throw(KeyError("brief"))  # noqa: E731
+    monkeypatch.setattr(fidelity, "stored", boom)
+    assert arms.rows_from_db(db_session, root=tmp_path)[0].fidelity is None
+    got = arms.score_unscored(db_session, client=_drawn_run(db_session, tmp_path), root=tmp_path)
+    assert [(i, v) for i, v, _ in got] == [(res.run.id, None)]
+    assert "brief" in got[0][2]
+    del harness

@@ -18,11 +18,11 @@
  "elements": [
   {
    "id": "h",
-   "what": "box 1 H Hydrogen in the top left"
+   "what": "box 1 H in the top left"
   },
   {
    "id": "he",
-   "what": "box 2 He Helium in the top right"
+   "what": "box 2 He in the top right"
   },
   {
    "id": "li",
@@ -102,6 +102,26 @@
   }
  ],
  "labels": [
+  "1",
+  "2",
+  "3",
+  "4",
+  "5",
+  "6",
+  "7",
+  "8",
+  "9",
+  "10",
+  "11",
+  "12",
+  "13",
+  "14",
+  "15",
+  "16",
+  "17",
+  "18",
+  "19",
+  "20",
   "H",
   "He",
   "Li",

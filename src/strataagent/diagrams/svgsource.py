@@ -297,14 +297,14 @@ def remove_parts(source: str, ids: Sequence[str]) -> str:
 
 
 def _loose(old: str) -> re.Pattern[str]:
-    """A pattern for `old` that ignores how the document was written out: runs of spacing and newlines match any spacing,
+    """A pattern for `old` that ignores how the document was written out: runs of spacing and newlines match any spacing (or none: the stored document has none between tags),
     `/>` matches `/>` with or without a space before it, and either kind of quote matches either."""
     parts: list[str] = []
     for piece in re.split(r"(\s+|/>|[\"'])", old):
         if not piece:
             continue
         if piece.isspace():
-            parts.append(r"\s+")
+            parts.append(r"\s*")  # the document has no spacing between tags, however the author laid its text out
         elif piece == "/>":
             parts.append(r"\s*/>")
         elif piece in "\"'":

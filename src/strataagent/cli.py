@@ -693,7 +693,10 @@ def cmd_diagram_score(a: argparse.Namespace) -> int:
     from strataagent.diagrams import arms
 
     with db.session() as s:
-        got = arms.score_unscored(s, model=a.model)
+        try:
+            got = arms.score_unscored(s, model=a.model, allow_paid=a.allow_paid)
+        except ValueError as e:
+            sys.exit(str(e))
     for run_id, value, error in got:
         print(f"  run #{run_id}: " + (f"fidelity {value:.2f}" if value is not None else f"not scored: {error}"))
     print(f"scored {sum(1 for _, v, _ in got if v is not None)} of {len(got)}")
@@ -774,7 +777,7 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             "met"
             if r.met
             else ("error: " + r.error if r.error else f"not met ({r.status}; {len(r.problems)} code problems)")
-        )
+        ) + (f" (not scored: {r.score_error})" if r.score_error else "")
         print(f"  {r.brief[:40]:40} {r.arm:20} #{r.repeat} {mark}  turns={r.turns} cost=${r.cost_usd:.4f}")
     print()
     _print_arm_tables(rows)
@@ -1167,6 +1170,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     dr.set_defaults(fn=cmd_diagram_report)
     ds = sub.add_parser("diagram-score", help="score finished diagram runs that have no fidelity score yet")
     ds.add_argument("--model", help="the scoring model (default: the judge model)")
+    ds.add_argument("--allow-paid", action="store_true", help="allow a scoring model that is not on a free group")
     ds.set_defaults(fn=cmd_diagram_score)
 
     sp = sub.add_parser("story", help="write a listening story to a spec, iterating until four separate checks pass")

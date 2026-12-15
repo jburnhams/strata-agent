@@ -73,6 +73,9 @@ class ArmRow(ApiModel):
     # says nothing about the arm, so it is left out of the arm's denominators instead of counting as a miss.
     infra: bool = False
     error: str = ""
+    # The scorer could not score a run that did run: not the arm's failure, so it is not `error` (which leaves the run out of the
+    # arm's means); the run keeps its cost and quality and has no fidelity.
+    score_error: str = ""
 
 
 class ArmSummary(ApiModel):
@@ -97,6 +100,15 @@ class ArmSummary(ApiModel):
 
 
 INFRA_RETRIES = 2
+
+
+def _require_free_scorer(name: str, allow_paid: bool) -> None:
+    """The scorer spends one model call per run, so like the author and judge it must be on a free group unless paid is asked for."""
+    if not allow_paid and not harness.is_free_group(name):
+        raise ValueError(
+            f"The scoring model {name!r} is not in a free group: use a `free:<model>` id (or `free`, `free-small`...), "
+            "or pass allow_paid / --allow-paid to spend money on purpose."
+        )
 
 
 def _infra_failure(res: harness.DiagramResult) -> str | None:
@@ -178,6 +190,8 @@ def compare(
     repeat)` triples already done, left out of the plan (resuming). `score` has a strict vision model score each approved
     drawing against the brief's own checks afterwards (`fidelity.py`; `score_model` defaults to the judge model); a run
     with no approved drawing scores 0."""
+    if score:
+        _require_free_scorer(score_model or judge_model or settings.diagram_judge_model(), allow_paid)
     plan = [
         ArmRow(brief=brief.title, arm=arm, repeat=repeat)
         for brief in briefs
@@ -246,7 +260,7 @@ def compare(
                 db_session, res.run.id, by_title[row.brief], res.render_sha256, model=name, client=client, root=root
             ).score
         except (RuntimeError, ValueError, llm.LlmError) as e:  # the scorer failing is not the arm's fault
-            row.error = f"not scored: {e}"
+            row.score_error = str(e)
 
     if workers <= 1:
         return [one(row, s) for row in plan]
@@ -307,11 +321,14 @@ def summarise(rows: Sequence[ArmRow], *, tier: int | None = None) -> list[ArmSum
 
 def mark_frontier(summaries: Sequence[ArmSummary]) -> None:
     """Set `on_frontier`: an arm is off it when another is at least as good on met share and on mean fidelity (the strict
-    score; mean quality for arms that were not scored, an arm with neither counts as 0) and no dearer per run, and
+    score, when every arm was scored; else mean quality, an arm with neither counts as 0) and no dearer per run, and
     strictly better on one of the three."""
 
+    # Fidelity and quality are different scales: the fidelity axis is used only when every arm was scored, else quality for all.
+    scored = bool(summaries) and all(x.mean_fidelity is not None for x in summaries)
+
     def key(x: ArmSummary) -> tuple[float, float, float]:
-        better = x.mean_fidelity if x.mean_fidelity is not None else (x.mean_quality or 0.0)
+        better = (x.mean_fidelity or 0.0) if scored else (x.mean_quality or 0.0)
         return x.met_share, better, -x.mean_list_cost_usd
 
     for x in summaries:
@@ -363,7 +380,13 @@ def rows_from_db(s: Session, *, root: Path | None = None) -> list[ArmRow]:
             if res.render_sha256 is None:
                 row.fidelity = 0.0
             else:
-                got = fidelity.stored(s, run.id, DiagramBrief.model_validate(spec.context["brief"]))
+                try:
+                    got = fidelity.stored(s, run.id, DiagramBrief.model_validate(spec.context["brief"]))
+                except (
+                    KeyError,
+                    ValueError,
+                ):  # a run from before the brief was kept in its context: no score to read back
+                    got = None
                 row.fidelity = got.score if got is not None else None
         spent = tree_cost(s, run.id)
         row.list_cost_usd, row.tokens, row.seconds = spent.list_usd, spent.tokens, spent.seconds
@@ -379,14 +402,17 @@ def score_unscored(
     client: llm.LlmClient | None = None,
     root: Path | None = None,
     only: Collection[int] | None = None,
+    allow_paid: bool = False,
 ) -> list[tuple[int, float | None, str]]:
     """Score the finished diagram runs that have no fidelity yet (runs from before scoring, or whose scorer failed):
     `(run id, score, error)` for each one tried. A run with no approved drawing is not asked about, it scores 0 in the
-    tables. `only` limits it to those run ids."""
+    tables. `only` limits it to those run ids. The scorer must be on a free group unless `allow_paid`; a run whose brief cannot be read
+    is reported as an error for that run and the rest go on."""
     from strataagent import engine
     from strataagent.diagrams import svg_harness
 
     name = model or settings.diagram_judge_model()
+    _require_free_scorer(name, allow_paid)
     ask = client or llm.StrataModelsClient(base_url=settings.models_url())
     done: list[tuple[int, float | None, str]] = []
     runs = s.scalars(
@@ -401,10 +427,10 @@ def score_unscored(
     for run in runs:
         if only is not None and run.id not in only:
             continue
-        brief = DiagramBrief.model_validate(engine.RunSpec.model_validate_json(run.spec_json).context["brief"])
-        if fidelity.stored(s, run.id, brief) is not None:
-            continue
         try:
+            brief = DiagramBrief.model_validate(engine.RunSpec.model_validate_json(run.spec_json).context["brief"])
+            if fidelity.stored(s, run.id, brief) is not None:
+                continue
             res = harness.finalize(s, run.id, root=root)
             if res.render_sha256 is None:
                 continue
