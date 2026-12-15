@@ -22,8 +22,8 @@ from strata_python.svg import SvgValidationError, render
 
 from strataagent import llm, sandbox, xmlinspect
 from strataagent.builtins import keel_builtin_tools
-from strataagent.diagrams import checks, harness, judge, lint, profiles, script, sections, svgsource, universal
-from strataagent.diagrams.brief import DiagramBrief
+from strataagent.diagrams import checks, harness, judge, lint, looks, profiles, script, sections, svgsource, universal
+from strataagent.diagrams.brief import HEX, DiagramBrief
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
 MAX_GET_CHARS = 12_000
@@ -48,6 +48,7 @@ How to work. Turns are limited, so write early and do several things in one turn
    element, no images, no scripts. Coordinates are pixels, origin top-left; the picture's size, background and font are
    already set. Draw the sizes and places the brief asks for, with clear space between things. Labels are `<text>` with
    `x`, `y` (the baseline), `font-size` and `text-anchor` and only the listed words. Colours are hex, from the palette if it has one.
+   If the brief names a Look, follow its guidelines (line weight, rounding, text size, how many hues): the finished picture is scored against them.
 2. Look at the picture each change returns. Every change answer also carries `brief_checks`: code measures the drawing against
    the brief (every element and label present, positions, palette) and says exactly what is wrong. When `ok` is true there is
    nothing to fix there and you can go straight to `judge`; `check` gives the full detail (boxes, every position)."""
@@ -408,7 +409,29 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
         def recolour(mapping: dict[str, str], ids: list[str] | None = None) -> dict[str, Any]:
             return tree(lambda: svgsource.recolour(vs.source, mapping, ids))
 
+        def palette() -> dict[str, str]:
+            return dict(vs.brief.palette)
+
+        def colour(name: str) -> str:
+            """A palette colour by role (case, spaces and underscores do not matter) or the nearest one to a hex."""
+            pal = vs.brief.palette
+            if not pal:
+                raise ValueError("The brief has no palette: use any hex colour.")
+            if HEX.match(name.strip()):
+                return looks.nearest(name.strip(), pal)[1]
+            wanted = name.strip().lower().replace(" ", "-").replace("_", "-")
+            for role, value in pal.items():
+                if role.lower() == wanted:
+                    return value
+            raise ValueError(f"No palette role {name!r}. Roles: {', '.join(pal)}.")
+
+        def text_colour(fill: str) -> str:
+            return looks.text_on(colour(fill), vs.brief.palette)
+
         everything: dict[str, tuple[str, Callable[..., Any]]] = {
+            "palette": ("xml", palette),
+            "colour": ("xml", colour),
+            "text_colour": ("xml", text_colour),
             "find": ("xml", find),
             "attrs": ("xml", attrs),
             "set_attrs": ("xml", set_attrs),

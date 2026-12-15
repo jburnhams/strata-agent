@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent import engine, llm
+from strataagent.diagrams import looks
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun
 from strataagent.redraw.judge import JudgeFailed
@@ -37,6 +38,8 @@ Name the main flaw of each item in a few words (empty only for 9 or 10).
 Answer with one JSON object and nothing else, with a score and a flaw for every item asked:
 {"checks": {"<check id>": {"score": 0-10, "flaw": "..."}}, "requirements": [{"score": 0-10, "flaw": "..."}],
  "composition": {"score": 0-10, "flaw": "..."}, "style": {"score": 0-10, "flaw": "..."}, "polish": {"score": 0-10, "flaw": "..."}}
+If an item "look" is asked, score how well the picture matches that look as it is described there (its colours, line weight,
+corner rounding, text size and spirit), as strictly as the others.
 "polish" is how finished it looks: crisp alignment, even spacing, consistent line weights and text, nothing clumsy."""
 
 # How the parts weigh: the brief's own checks first, then its requirements, then the look of the whole.
@@ -69,6 +72,8 @@ def task_text(brief: DiagramBrief) -> str:
             lines.append(f"style: {brief.spec.style}")
         lines += [f"Common failure to look for: {f}" for f in brief.spec.common_failures]
     lines += [f"requirements[{n}]: {r}" for n, r in enumerate(brief.requirements)]
+    if brief.look:
+        lines.append(f'look: {looks.resolve(brief.look).score_item()} (also write "look": {{"score", "flaw"}})')
     if not brief.spec:
         lines.append("composition: where things sit and how the eye moves.")
         lines.append("style: clean and fit for the audience.")
@@ -114,7 +119,7 @@ def parse(text: str, brief: DiagramBrief) -> Fidelity:
     if len(reqs_in) != len(brief.requirements):
         raise ValueError(f"requirements needs {len(brief.requirements)} scores, one per requirement, in order")
     requirements = [take(r, f"requirement {n + 1}") for n, r in enumerate(reqs_in)]
-    look = {k: take(data.get(k), k) for k in ("composition", "style", "polish")}
+    look = {k: take(data.get(k), k) for k in ("composition", "style", "polish", *(("look",) if brief.look else ()))}
     look_mean = sum(look.values()) / len(look)
     if checks:
         total = sum(c.weight for c in spec_checks)

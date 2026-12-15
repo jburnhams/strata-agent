@@ -9,11 +9,12 @@ as `met` at completion and the judge is given it as its rubric. Elements, labels
 code (`checks.py`), because a number can say where a box is though only a model can say whether a hen looks like one."""
 
 import re
-from typing import Literal
+from typing import Any, Literal, cast
 
 from pydantic import Field, model_validator
 from strata_python.contracts import ApiModel
 
+from strataagent.diagrams import looks
 from strataagent.diagrams.fonts import DEFAULT_FAMILY
 
 ID = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")
@@ -111,6 +112,9 @@ class DiagramBrief(ApiModel):
     font_family: str = DEFAULT_FAMILY
     # Colour roles the picture may use: a shape's fill and stroke must be one of these values (or none).
     palette: dict[str, str] = Field(default_factory=lambda: {})
+    # A named look (`looks.LOOKS`): supplies the background and palette roles the brief does not set itself, and the style
+    # guidelines the author follows and the scorer marks. Written leniently ("kids", "Child Vivid"); stored as its name.
+    look: str = ""
     elements: list[Element] = Field(default_factory=lambda: [])
     # The words the picture prints, each as a `text` shape. No other word may be drawn; every label must be.
     labels: list[str] = Field(default_factory=lambda: [])
@@ -120,6 +124,23 @@ class DiagramBrief(ApiModel):
     spec: JudgeSpec | None = None
     # Set only on the brief of a section sub-agent: (x, y, width, height), the part of the picture its elements stay in.
     region: tuple[int, int, int, int] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _apply_look(cls, data: object) -> object:
+        """A named look fills in what the brief leaves open: its colours join the palette (the brief's own entries win)
+        and its ground is the background unless the brief sets one."""
+        if not isinstance(data, dict):
+            return data
+        given = cast(dict[str, Any], data)
+        if not given.get("look"):
+            return given
+        raw: dict[str, Any] = {**given}
+        look = looks.resolve(str(raw["look"]))
+        raw["look"] = look.name
+        raw["palette"] = {**look.palette, **cast(dict[str, str], raw.get("palette") or {})}
+        raw.setdefault("background", look.ground)
+        return raw
 
     @model_validator(mode="after")
     def _consistent(self) -> "DiagramBrief":
@@ -190,6 +211,26 @@ class DiagramBrief(ApiModel):
             }
         )
 
+    def with_look(self, name: str, *, replace_palette: bool = True) -> "DiagramBrief":
+        """This brief drawn in the look `name`: the look's background and (by default instead of the brief's own colours,
+        so the whole picture follows the look) its palette. Raises ValueError for an unknown look."""
+        look = looks.resolve(name)
+        palette = look.palette if replace_palette else {**look.palette, **self.palette}
+        return self.model_copy(update={"look": look.name, "background": look.ground, "palette": dict(palette)})
+
+    def palette_text(self) -> str:
+        """The palette as a refusal quotes it: roles and colours, or only the roles when there are many."""
+        if len(self.palette) > 12:
+            return "roles " + ", ".join(self.palette)
+        return ", ".join(f"{k} {v}" for k, v in self.palette.items())
+
+    def nearest_hint(self, colour: str) -> str:
+        """' Nearest palette colour: role #hex.' for a colour outside the palette (empty when there is no palette)."""
+        if not self.palette or not HEX.match(colour):
+            return ""
+        role, value = looks.nearest(colour, self.palette)
+        return f" Nearest palette colour: {role} {value}."
+
     def palette_values(self) -> set[str]:
         return {norm_colour(v) for v in self.palette.values()} | {norm_colour(self.background)}
 
@@ -207,6 +248,8 @@ class DiagramBrief(ApiModel):
         out += [self.sentence(r) for r in self.relations]
         if self.labels:
             out.append("The picture prints exactly these labels and no other words: " + "; ".join(self.labels))
+        if self.look:
+            out.append("Look to match: " + looks.resolve(self.look).score_item())
         if self.spec is not None:
             out += self.spec.lines()
         return out
@@ -217,6 +260,8 @@ class DiagramBrief(ApiModel):
     def to_text(self) -> str:
         """The brief as the author reads it."""
         lines = [f"Title: {self.title}", f"Size: {self.width}x{self.height} px, background {self.background}"]
+        if self.look:
+            lines += looks.resolve(self.look).lines()
         if self.palette:
             lines.append("Colours you may use: " + ", ".join(f"{k} {v}" for k, v in self.palette.items()))
         if self.elements:

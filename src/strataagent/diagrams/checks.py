@@ -134,12 +134,13 @@ def palette_problems(d: Drawing, brief: DiagramBrief) -> list[str]:
     if not brief.palette:
         return []
     allowed = brief.palette_values()
-    names = ", ".join(f"{k} {v}" for k, v in brief.palette.items())
+    names = brief.palette_text()
     out: list[str] = []
     for s in d.shapes:
         bad = sorted({norm_colour(c) for c in _colours(s)} - allowed)
         if bad:
-            out.append(f"{s.id} uses {', '.join(bad)}, which is not in the palette ({names}).")
+            hints = "".join(brief.nearest_hint(c) for c in bad[:2])
+            out.append(f"{s.id} uses {', '.join(bad)}, which is not in the palette ({names}).{hints}")
     return out
 
 
