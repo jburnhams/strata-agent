@@ -107,8 +107,6 @@ class ReviewRuntime:
     # The reviewer also gets `run_python` (review/codetools.py): Python in the sandbox with the repository tools as functions, for searches that
     # would take many calls. An experiment (`review bench --sandbox`); off elsewhere.
     sandbox: bool = False
-    # `ReadFile` takes several line ranges and `Grep` several patterns in one call (review/codetools.py `batch_tools`); an experiment.
-    batch_tools: bool = False
     # (characters, turns kept): compact a review's history as it grows (engine.Compaction); None keeps it whole.
     compaction: tuple[int, int] | None = None
     # The most findings one reviewer may report (`findings.MAX_FINDINGS`); None is no cap, for a benchmark that measures how many it finds.
@@ -610,8 +608,6 @@ def review_stage(
             tools.insert(-1, large.make_diff_page(sc.pages))  # before `Complete`, which stays last
         if rt.compaction:
             tools.insert(-1, make_read_tool())  # reads back a compacted result by its artifact ref
-        if rt.batch_tools:
-            tools[:] = codetools.batch_tools(tools)
         if rt.report_findings:
             tools.insert(-1, make_report_findings(ws.diff, max_findings=rt.max_findings))
         if codetools.wanted(rt.sandbox):

@@ -50,25 +50,6 @@ def test_a_refused_path_is_an_exception_the_code_can_catch(ws: tools.ReviewWorks
     assert "refused" in out["text"]
 
 
-def test_batch_tools_answer_several_ranges_and_patterns_in_one_call(
-    ws: tools.ReviewWorkspace, db_session: Session
-) -> None:
-    specs = {t.name: t for t in codetools.batch_tools(tools.review_tools(ws))}
-    ctx = ToolContext(session=db_session, run_id=1)
-    read = specs["ReadFile"].handler(
-        ctx, {"reads": [{"path": "src/app.py", "start_line": 4, "end_line": 5}, {"path": "nope.py"}]}
-    )
-    assert "=== src/app.py 4-5" in read.text
-    assert "out += item.price * item.qty" in read.text
-    assert "=== nope.py" in read.text
-    assert not read.is_error  # one of two answered
-    grep = specs["Grep"].handler(ctx, {"patterns": ["price", "qty"], "fixed": True})
-    assert "=== grep price" in grep.text
-    assert "=== grep qty" in grep.text
-    one = specs["Grep"].handler(ctx, {"pattern": "price", "fixed": True})
-    assert "src/app.py" in one.text  # without a batch argument it is the plain tool
-
-
 def test_code_reads_files_with_open_pathlib_and_walk_but_cannot_write(
     ws: tools.ReviewWorkspace, db_session: Session
 ) -> None:

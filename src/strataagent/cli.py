@@ -202,7 +202,6 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
             else (None if a.large_max_comments == 0 else a.large_max_comments),
             split_chars=chosen.split_chars if a.split_chars is None else a.split_chars,
             sandbox=a.sandbox,
-            batch_tools=a.batch_tools,
             report_findings=a.report_findings,
         )
     Path(env["RB_OUT"]).write_text(json.dumps(out, indent=1))
@@ -1098,11 +1097,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--sandbox",
         action="store_true",
         help="give the reviewer `run_python`: Python in the sandbox with the repository tools as functions (review/codetools.py; experiment)",
-    )
-    rb.add_argument(
-        "--batch-tools",
-        action="store_true",
-        help="ReadFile takes several line ranges and Grep several patterns in one call (review/codetools.py; experiment)",
     )
     rb.add_argument(
         "--report-findings",
