@@ -670,16 +670,32 @@ def _own_awaits(fn: ast.AST) -> bool:
     return False
 
 
+_AW = "__aw"  # awaits its argument when that is awaitable: a call through a parameter may be either kind
+_AW_SOURCE = f"async def {_AW}(x):\n    return (await x) if hasattr(x, '__await__') else x\n"
+
+
 class _AwaitFixer(ast.NodeTransformer):
-    def __init__(self, asyncs: set[str], *, keep: bool) -> None:
+    def __init__(self, asyncs: set[str], *, keep: bool, params: dict[str, set[str]]) -> None:
         self.asyncs = asyncs  # names that are awaited: host functions and the async defs so far
         self.keep = keep
+        self.params = params  # per function: the parameters it calls, which may be async functions passed in
+        self.scope: list[set[str]] = []
         self.changed = False
+
+    def _through_param(self, call: ast.Call) -> bool:
+        return bool(self.keep and self.scope and isinstance(call.func, ast.Name) and call.func.id in self.scope[-1])
+
+    def _maybe(self, call: ast.Call) -> ast.AST:
+        self.changed = True
+        helper = ast.Call(func=ast.Name(id=_AW, ctx=ast.Load()), args=[call], keywords=[])
+        return ast.copy_location(ast.Await(value=helper), call)
 
     def visit_Await(self, node: ast.Await) -> ast.AST:
         call = node.value
         if isinstance(call, ast.Call):
             self.generic_visit(call)  # its arguments, but the call itself is awaited (or not) here
+            if self._through_param(call):
+                return self._maybe(call)
             plain = isinstance(call.func, ast.Name) and (not self.keep or call.func.id not in self.asyncs)
             if plain:
                 self.changed = True  # awaiting a plain function: the await is dropped
@@ -692,13 +708,19 @@ class _AwaitFixer(ast.NodeTransformer):
 
     def visit_Call(self, node: ast.Call) -> ast.AST:
         self.generic_visit(node)
+        if self._through_param(node):
+            return self._maybe(node)
         if self.keep and isinstance(node.func, ast.Name) and node.func.id in self.asyncs:
             self.changed = True
             return ast.copy_location(ast.Await(value=node), node)
         return node
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
-        self.generic_visit(node)
+        self.scope.append(self.params.get(node.name, set()) if self.keep else set())
+        try:
+            self.generic_visit(node)
+        finally:
+            self.scope.pop()
         if self.keep and node.name in self.asyncs:
             self.changed = True
             fn = ast.AsyncFunctionDef(
@@ -713,66 +735,86 @@ class _AwaitFixer(ast.NodeTransformer):
         return node
 
 
+def _called_names(fn: ast.AST) -> set[str]:
+    return {c.func.id for c in ast.walk(fn) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+
+
 def adapt_awaits(code: str, hosts: set[str], asyncs: set[str], *, keep: bool) -> str:
     """`code` with `await` where the engine needs it (`keep`: eryx) and nowhere else. `asyncs` holds the names of the functions
-    the code defined earlier that await; it is updated with the ones this code defines."""
+    the code defined earlier that await, and the names bound to an async function; it is updated with the ones this code
+    defines. A function that calls one of its parameters, and is given an async function to call, awaits the result of that
+    call when it is awaitable."""
     try:
         tree = ast.parse(code)
     except SyntaxError:
         return code
+    params: dict[str, set[str]] = {}
     if keep:
-        # A function that calls an async one is async itself, and so are its callers: find them all before rewriting.
         defs = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)]
+        calls = [(c.func.id, c) for c in ast.walk(tree) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)]
+        aliases = [  # (new name, the name it is bound to)
+            (a.targets[0].id, a.value.id)
+            for a in ast.walk(tree)
+            if isinstance(a, ast.Assign)
+            and len(a.targets) == 1
+            and isinstance(a.targets[0], ast.Name)
+            and isinstance(a.value, ast.Name)
+        ]
+        # A function that calls an async one is async itself, and so are its callers, and so is a name bound to one:
+        # find them all before rewriting.
         grow = True
         while grow:
             grow = False
+            known = hosts | asyncs
+            for new, old in aliases:
+                if old in known and new not in asyncs:
+                    asyncs.add(new)
+                    grow = True
             for fn in defs:
                 if fn.name in asyncs or fn.name in hosts:
                     continue
-                called = {c.func.id for c in ast.walk(fn) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
-                if _own_awaits(fn) or called & (hosts | asyncs):
+                if _own_awaits(fn) or _called_names(fn) & known:
                     asyncs.add(fn.name)
                     grow = True
-    fixer = _AwaitFixer(hosts | asyncs, keep=keep)
+            # A function given an async function as an argument, which it calls: it awaits that call.
+            for fn in defs:
+                names = [a.arg for a in fn.args.posonlyargs + fn.args.args]
+                called = _called_names(fn)
+                for callee, c in calls:
+                    if callee != fn.name:
+                        continue
+                    given = {
+                        names[i]
+                        for i, a in enumerate(c.args)
+                        if i < len(names) and isinstance(a, ast.Name) and a.id in known
+                    }
+                    given |= {
+                        k.arg
+                        for k in c.keywords
+                        if k.arg in names and isinstance(k.value, ast.Name) and k.value.id in known
+                    }
+                    take = (given & called) - params.get(fn.name, set())
+                    if take:
+                        params.setdefault(fn.name, set()).update(take)
+                        asyncs.add(fn.name)
+                        grow = True
+    fixer = _AwaitFixer(hosts | asyncs, keep=keep, params=params)
     tree = fixer.visit(tree)
     if not fixer.changed:
         return code
-    return ast.unparse(ast.fix_missing_locations(tree))
+    out = ast.unparse(ast.fix_missing_locations(tree))
+    if keep and _AW in out and _AW not in asyncs:
+        asyncs.add(_AW)
+        out = _AW_SOURCE + out
+    return out
 
 
-_HINTS = (
-    (
-        ("PermissionError", "FileNotFoundError", "Read-only file system", "Errno"),
-        "Files cannot be written or read here: return a file with save_artifact(name, content), or send SVG to the drawing with emit(...).",
-    ),
-    (
-        ("callable replacement",),
-        "re.sub takes a replacement string here, not a function: use a loop over re.finditer, or str methods.",
-    ),
-    (
-        (
-            "name 'globals' is not defined",
-            "name 'locals' is not defined",
-            "name 'eval' is not defined",
-            "name 'exec' is not defined",
-            "name 'open' is not defined",
-        ),
-        "That built-in is not available in the sandbox; keep what you need in plain variables.",
-    ),
-    (
-        ("emit() got an unexpected keyword",),
-        "emit takes SVG text only, each part with its own id: emit(g('hen', ...)), not keyword arguments.",
-    ),
-    (
-        ("timed out",),
-        "A call has a time limit: do less per call (fewer shapes, a smaller loop), or split the work over calls.",
-    ),
-)
+Hints = tuple[tuple[tuple[str, ...], str], ...]  # (error substrings, one line of help): what a task tells its model
 
 
-def _hint(error: str) -> str:
+def _hint(error: str, hints: Hints) -> str:
     """One line of help for the failures models meet most (a sandbox limit, not their mistake), or ''."""
-    for needles, text in _HINTS:
+    for needles, text in hints:
         if any(n in error for n in needles):
             return text
     return ""
@@ -782,8 +824,9 @@ class CodeSession:
     """A persistent REPL scoped to one agent task: the prelude, then every call's code in one namespace. Opened on first
     use and closed when the session is dropped, so a task that never runs code costs nothing."""
 
-    def __init__(self, prelude: str = "", mounts: tuple[Mount, ...] = ()) -> None:
+    def __init__(self, prelude: str = "", mounts: tuple[Mount, ...] = (), hints: Hints = ()) -> None:
         self._extra = prelude
+        self.hints = hints  # what the task tells its model about the failures it meets
         self.prelude = BASE_PRELUDE + prelude
         self.mounts = mounts
         self.calls = 0
@@ -793,6 +836,7 @@ class CodeSession:
         self.inputs: list[str] = []
         self._inner: RunnerSession | None = None
         self._engine = ""
+        self._python = False  # whether the engine runs Python, so `await` can be adapted
         self._asyncs: set[str] = set()  # functions the code defined that await (eryx)
         self._finalizer: weakref.finalize[..., Any] | None = None
 
@@ -802,6 +846,7 @@ class CodeSession:
             if r is None:
                 raise RuntimeError("Code cannot be run on this machine: no sandbox can run here.")
             self._engine = r.name
+            self._python = r.language == "python"
             self._inner = r.open(self.prelude if r.language == "python" else self._extra, self.mounts)
             self._finalizer = weakref.finalize(self, self._inner.close)
         return self._inner
@@ -855,16 +900,20 @@ class CodeSession:
             return call
 
         wrapped = {n: recorded(n, f) for n, f in (functions or {}).items()}
+        before = set(self._asyncs)
         try:
             inner = self._open()
             ready = code
-            if self._engine in ("monty", "subprocess", "eryx"):
+            if self._python:
                 ready = adapt_awaits(code, set(wrapped), self._asyncs, keep=self._engine == "eryx")
             result = inner.feed(ready, wrapped)
         except RuntimeError as e:
+            self._asyncs = before
             return SandboxResult(False, error=str(e))
         self.calls += 1
-        if not result.ok and "The code failed" in result.error and (hint := _hint(result.error)):
+        if not result.ok:
+            self._asyncs = before  # the engine restores its state after a failed call, so the names go with it
+        if not result.ok and (hint := _hint(result.error, self.hints)):
             result = SandboxResult(False, error=f"{result.error.rstrip()} {hint}")
         if result.ok:
             self.history.append({"code": code, "digest": result.digest, "host_calls": used})
