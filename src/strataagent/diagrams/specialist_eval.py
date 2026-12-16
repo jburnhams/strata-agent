@@ -68,9 +68,9 @@ def alone(
         sha = artifacts.store_bytes(
             s, png, kind="diagram_render", media_type="image/png", produced_by_run_id=parent.id, root=root
         ).sha256
-        artifacts.store_text(
+        svg_sha = artifacts.store_text(
             s, text, kind="diagram_svg", media_type="image/svg+xml", produced_by_run_id=parent.id, root=root
-        )
+        ).sha256
     except (
         Exception
     ) as e:  # a drawing that cannot be checked or kept is this arm's failed row, not the end of the comparison
@@ -91,6 +91,7 @@ def alone(
         {
             "model": got.get("model"),
             "render_sha256": sha,
+            "svg_sha256": svg_sha,  # content-addressed: another run that drew the same SVG shares the one artifact row
             "quality": row.quality,
             "met": row.met,
             "problems": row.problems,
@@ -107,8 +108,26 @@ def alone(
     return row
 
 
-def stored_draft(s: Session, title: str, model: str, *, root: Path | None = None) -> str | None:
-    """The drawing `model` already made of the brief called `title`, as the fitted `<g id="draft">` an author is started from:
+def svg_shas(s: Session, run: AgentRun) -> list[str]:
+    """The stored SVG of a finished specialist run: the sha its outcome names (artifacts are content-addressed, so a run that drew what
+    another had drawn owns no artifact row), else the artifact rows it produced (runs from before the outcome named it)."""
+    import json
+
+    from sqlalchemy import select
+
+    named = json.loads(run.outcome_json or "{}").get("svg_sha256")
+    if named:
+        return [str(named)]
+    return [
+        a.sha256
+        for a in s.scalars(
+            select(Artifact).where(Artifact.produced_by_run_id == run.id, Artifact.kind == "diagram_svg")
+        )
+    ]
+
+
+def stored_draft(s: Session, brief: DiagramBrief, model: str, *, root: Path | None = None) -> str | None:
+    """The drawing `model` ('' for the role's default) already made of this very brief, as the fitted `<g id="draft">` an author is started from:
     the newest finished `diagram.specialist` run of that arm, read back from its stored SVG. None when there is none (the model
     is then asked again), so a drawing is made once and used by every arm that wants it."""
     from sqlalchemy import select
@@ -119,13 +138,12 @@ def stored_draft(s: Session, title: str, model: str, *, root: Path | None = None
         .order_by(AgentRun.id.desc())
     ):
         context = engine.RunSpec.model_validate_json(run.spec_json).context
-        if context.get("arm") != f"{SPECIALIST_PREFIX}{model}" or context.get("brief", {}).get("title") != title:
+        # the same brief, not only the same title: a drawing is fitted to its brief's canvas and palette
+        if context.get("arm") != f"{SPECIALIST_PREFIX}{model}" or context.get("brief") != brief.model_dump(mode="json"):
             continue
-        for art in s.scalars(
-            select(Artifact).where(Artifact.produced_by_run_id == run.id, Artifact.kind == "diagram_svg")
-        ):
+        for sha in svg_shas(s, run):
             try:
-                _, data = artifacts.read_bytes(s, art.sha256, root=root)
+                _, data = artifacts.read_bytes(s, sha, root=root)
                 node = svgsource.part_nodes(svgsource.parse(data.decode("utf-8")), specialist.DRAFT_ID)
             except (KeyError, ValueError, UnicodeDecodeError):
                 continue

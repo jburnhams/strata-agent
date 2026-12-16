@@ -278,9 +278,7 @@ def compare(
             if start_model is not None:
                 from strataagent.diagrams import specialist_eval  # imports ArmRow from here
 
-                start_xml = (
-                    specialist_eval.stored_draft(db_session, row.brief, start_model, root=root) if start_model else None
-                )
+                start_xml = specialist_eval.stored_draft(db_session, by_title[row.brief], start_model, root=root)
                 if start_xml is None:  # none stored yet: ask the model
                     db_session.commit()  # which may take minutes to load: no transaction held open meanwhile
                     start_xml, _ = specialist.draft(

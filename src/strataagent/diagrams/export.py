@@ -15,7 +15,7 @@ from strata_python.svg import render
 from strataagent import artifacts, engine
 from strataagent.diagrams import arms, fidelity, harness, specialist_eval, svg_harness
 from strataagent.diagrams.brief import DiagramBrief
-from strataagent.models import AgentRun, Artifact
+from strataagent.models import AgentRun
 
 
 def label(arm: str) -> str:
@@ -37,6 +37,8 @@ def _arm(spec: engine.RunSpec) -> str | None:
         return None
     if str(ctx.get("arm", "")).startswith(arms.SPECIALIST_PREFIX):
         return str(ctx["arm"])
+    if ctx.get("arm") != svg_harness.ARM:
+        return "shapes"
     profile = str(ctx.get("profile") or "")
     name = f"svg:{profile}" if profile else "svg"
     started = ctx.get("start")
@@ -47,14 +49,14 @@ def _drawing(s: Session, run: AgentRun, fonts: list[str], root: Path | None) -> 
     """(svg text, png) of a run's final drawing, or None when it has none: a specialist's stored drawing, or the last drawing an author's
     judge approved, rendered here (no replay of the run: it is only its picture that is wanted)."""
     if run.template_name == specialist_eval.TEMPLATE:
-        ref = s.scalars(
-            select(Artifact).where(Artifact.produced_by_run_id == run.id, Artifact.kind == "diagram_svg")
-        ).first()
+        shas = specialist_eval.svg_shas(s, run)
+        sha = shas[0] if shas else None
     else:
         ref = harness.latest_approved(s, run.id)
-    if ref is None:
+        sha = ref.sha256 if ref is not None else None
+    if sha is None:
         return None
-    text = artifacts.read_bytes(s, ref.sha256, root=root)[1].decode("utf-8")
+    text = artifacts.read_bytes(s, sha, root=root)[1].decode("utf-8")
     return text, render.render_svg_to_png(text, font_files=fonts)
 
 
@@ -66,27 +68,43 @@ def export(
     out.mkdir(parents=True, exist_ok=True)
     specs: dict[str, Any] = {}
     latest: dict[tuple[str, str], dict[str, Any]] = {}
-    runs = s.scalars(
-        select(AgentRun)
-        .where(
-            AgentRun.parent_run_id.is_(None),
-            AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE]),
-            AgentRun.status.in_(["done", "budget_exhausted"]),
+    # Plain values first: a commit below expires every loaded object, and each drawing renders with no transaction open.
+    todo = [
+        (r.id, r.template_name, r.spec_json)
+        for r in s.scalars(
+            select(AgentRun)
+            .where(
+                AgentRun.parent_run_id.is_(None),
+                AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE]),
+                AgentRun.status.in_(["done", "budget_exhausted"]),
+            )
+            .order_by(AgentRun.id)
         )
-        .order_by(AgentRun.id)
-    ).all()
-    for run in runs:
-        spec = engine.RunSpec.model_validate_json(run.spec_json)
+    ]
+    skipped: list[dict[str, Any]] = []
+    for run_id, _template, spec_json in todo:
+        spec = engine.RunSpec.model_validate_json(spec_json)
         name = spec.context.get("experiment")
         arm = _arm(spec)
         stem = briefs.get(str(spec.context.get("brief", {}).get("title", "")))
         if name not in experiments or arm is None or stem is None:
             continue
-        brief = DiagramBrief.model_validate(spec.context["brief"])
-        fonts = [str(f) for f in cast(list[Any], spec.context.get("font_files") or [])]
-        got = _drawing(s, run, fonts, root)
-        got_fidelity = fidelity.stored(s, run.id, brief)
-        spent = arms.tree_cost(s, run.id)
+        try:
+            brief = DiagramBrief.model_validate(spec.context["brief"])
+            fonts = [str(f) for f in cast(list[Any], spec.context.get("font_files") or [])]
+            run = s.get_one(AgentRun, run_id)
+            got = _drawing(s, run, fonts, root)
+            got_fidelity = fidelity.stored(s, run_id, brief)
+            spent = arms.tree_cost(s, run_id)
+        except (
+            KeyError,
+            ValueError,
+            OSError,
+            RuntimeError,
+        ) as e:  # one unreadable drawing is a line in the manifest, not the end of the export
+            skipped.append({"arm": label(arm), "brief": stem, "run_id": run_id, "error": str(e)})
+            s.rollback()
+            continue
         s.commit()  # nothing is held open while the next drawing renders
         if got is None:
             continue
@@ -99,12 +117,12 @@ def export(
         latest[(label(arm), stem)] = {  # the latest run of an arm on a brief wins
             "arm": label(arm),
             "brief": stem,
-            "run_id": run.id,
+            "run_id": run_id,
             "experiment": name,
             "fidelity": got_fidelity.score if got_fidelity is not None else None,
             "seconds": spent.seconds,
             "steps": spent.steps,
         }
-    manifest = {"briefs": specs, "drawings": [latest[k] for k in sorted(latest)]}
+    manifest = {"briefs": specs, "drawings": [latest[k] for k in sorted(latest)], "skipped": skipped}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     return manifest
