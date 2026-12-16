@@ -13,9 +13,9 @@ from strata_python.svg import render
 
 from strataagent import artifacts, engine, llm
 from strataagent.diagrams import fidelity, specialist, svgsource, universal
-from strataagent.diagrams.arms import ArmRow
+from strataagent.diagrams.arms import SPECIALIST_PREFIX, ArmRow
 from strataagent.diagrams.brief import DiagramBrief
-from strataagent.models import AgentRun
+from strataagent.models import AgentRun, Artifact
 
 TEMPLATE = "diagram.specialist"
 
@@ -105,6 +105,34 @@ def alone(
         except (RuntimeError, ValueError, llm.LlmError) as e:
             row.score_error = str(e)
     return row
+
+
+def stored_draft(s: Session, title: str, model: str, *, root: Path | None = None) -> str | None:
+    """The drawing `model` already made of the brief called `title`, as the fitted `<g id="draft">` an author is started from:
+    the newest finished `diagram.specialist` run of that arm, read back from its stored SVG. None when there is none (the model
+    is then asked again), so a drawing is made once and used by every arm that wants it."""
+    from sqlalchemy import select
+
+    for run in s.scalars(
+        select(AgentRun)
+        .where(AgentRun.template_name == TEMPLATE, AgentRun.status == "done", AgentRun.parent_run_id.is_(None))
+        .order_by(AgentRun.id.desc())
+    ):
+        context = engine.RunSpec.model_validate_json(run.spec_json).context
+        if context.get("arm") != f"{SPECIALIST_PREFIX}{model}" or context.get("brief", {}).get("title") != title:
+            continue
+        for art in s.scalars(
+            select(Artifact).where(Artifact.produced_by_run_id == run.id, Artifact.kind == "diagram_svg")
+        ):
+            try:
+                _, data = artifacts.read_bytes(s, art.sha256, root=root)
+                node = svgsource.part_nodes(svgsource.parse(data.decode("utf-8")), specialist.DRAFT_ID)
+            except (KeyError, ValueError, UnicodeDecodeError):
+                continue
+            group = next((n for n in node if n.attrib.get("id") == specialist.DRAFT_ID), None)
+            if group is not None:
+                return svgsource.dump(group)
+    return None
 
 
 def _close(s: Session, run: AgentRun, status: str, outcome: dict[str, Any]) -> None:

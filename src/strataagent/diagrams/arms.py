@@ -276,9 +276,15 @@ def compare(
         try:
             kind, profile = parse_arm(row.arm)
             if start_model is not None:
-                start_xml, _ = specialist.draft(
-                    by_title[row.brief], model=start_model or None, run=specialist_run or specialist.runner()
+                from strataagent.diagrams import specialist_eval  # imports ArmRow from here
+
+                start_xml = (
+                    specialist_eval.stored_draft(db_session, row.brief, start_model, root=root) if start_model else None
                 )
+                if start_xml is None:  # none stored yet: ask the model
+                    start_xml, _ = specialist.draft(
+                        by_title[row.brief], model=start_model or None, run=specialist_run or specialist.runner()
+                    )
             res = _run(kind, profile)
             for _ in range(INFRA_RETRIES):
                 if _infra_failure(res) is None:

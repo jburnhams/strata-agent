@@ -405,3 +405,53 @@ def test_the_database_is_not_held_in_a_transaction_while_a_model_draws(db_sessio
         specialist_run=slow,
     )
     assert seen == [False]
+
+
+def test_a_start_arm_reuses_the_drawing_a_specialist_already_made_and_draws_only_what_is_missing(
+    db_session: Session, tmp_path: Path
+):
+    brief = make_brief()
+    alone = FakeModels()
+    arms.compare(
+        db_session,
+        [brief],
+        arms=["specialist:om"],
+        score=False,
+        llm_client=AuthorAndJudge([], []),
+        root=tmp_path,
+        font_files=[FONT],
+        specialist_run=alone,
+    )
+    assert len(alone.calls) == 1
+    again = FakeModels()
+    client = AuthorAndJudge([("B", "yes")], [[call(2, "write_svg", svg=GOOD)], [call(3, "judge")], [complete()]])
+    rows = arms.compare(
+        db_session,
+        [brief],
+        arms=["svg:direct_xml@om"],
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        retrospect=False,
+        score=False,
+        specialist_run=again,
+    )
+    assert rows[0].error == ""
+    assert again.calls == []  # the stored drawing was used, the model was not asked
+    run = db_session.get(AgentRun, rows[0].run_id)
+    assert run is not None
+    assert 'id="draft"' in json.loads(run.spec_json)["context"]["start"]["xml"]
+    other = FakeModels()  # a model with nothing stored is asked
+    client2 = AuthorAndJudge([("B", "yes")], [[call(2, "write_svg", svg=GOOD)], [call(3, "judge")], [complete()]])
+    arms.compare(
+        db_session,
+        [brief],
+        arms=["svg:direct_xml@other"],
+        llm_client=client2,
+        root=tmp_path,
+        font_files=[FONT],
+        retrospect=False,
+        score=False,
+        specialist_run=other,
+    )
+    assert len(other.calls) == 1
