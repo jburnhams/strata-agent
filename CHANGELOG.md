@@ -58,6 +58,12 @@ Asked for: change the real review harness to the small model group and keep eval
 - `tests/unit/test_review_runtime.py` (default; paid and `small` refused by bench), `tests/unit/test_review_profiles.py` (bench passes `free` by default, a named free model, and a paid one only with `--allow-paid`), `tests/unit/test_server.py` (default in the settings answer), `docs/review.md` (Benchmark section). `is_free_group` moved from `src/strataagent/diagrams/harness.py` to `src/strataagent/settings.py` so the review bench does not import the diagram harness.
 - Not an arm.
 
+## 2026-12-16 (`claude/review-sandbox-record`)
+
+**Record the sandbox trial and the tools built from it**
+Asked for: results and changes written up (here, then in agent-design).
+- `docs/progress.md`: entry "What the reviewer does in a Python sandbox, and the tools that came from it": engines, baselines, what the sandbox was used for, the tools built, the results with them, the decisions. Documentation only.
+
 ## 2026-12-16 (`claude/round-review`)
 
 **`round-review`: a reviewer agent for Flashtap kinds of round**
