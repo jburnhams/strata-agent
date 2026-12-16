@@ -189,7 +189,7 @@ def _stub(status: str, outcome: dict[str, str] | None, run_id: int):
     from types import SimpleNamespace
 
     run = SimpleNamespace(id=run_id, status=status, outcome=outcome, turns=3, cost_usd=0.0)
-    return SimpleNamespace(run=run, problems=[], quality=0.9, judgements=1, approved=True)
+    return SimpleNamespace(run=run, problems=[], quality=0.9, judgements=1, approved=True, unapproved=False)
 
 
 def test_an_infrastructure_failure_is_retried_and_then_left_out_not_counted_as_a_miss(
