@@ -222,6 +222,11 @@ class Runner(Protocol):
     @property
     def language(self) -> str: ...
 
+    @property
+    def hosted(self) -> bool:
+        """Whether code can read mounts and call host functions (`feed(functions=...)`); the subprocess runner cannot."""
+        ...
+
     def open(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> RunnerSession: ...
 
 
@@ -434,6 +439,7 @@ class _EryxSession:
         first = mounts[0].virtual_path if mounts else None
         self._run((f"import os\nos.chdir({first!r})\n" if first else "") + prelude)
         self._snap: Any = self._session.snapshot_state()
+        self._snap_named: set[str] = set()  # the proxies the snapshot holds: a restore takes the others away
 
     def _run(self, code: str) -> str:
         return str(self._session.execute(code).stdout.decode("utf-8", "replace"))
@@ -462,11 +468,14 @@ class _EryxSession:
                     value = ""
         except Exception as e:
             self._session.restore_state(self._snap)
+            self._named = set(self._snap_named)
             return SandboxResult(False, error=f"The code failed: {_clip(_eryx_error(e))}")
         if len(out) > MAX_OUTPUT:
             self._session.restore_state(self._snap)
+            self._named = set(self._snap_named)
             return SandboxResult(False, error=f"The code printed {len(out)} characters; the most is {MAX_OUTPUT}.")
         self._snap = self._session.snapshot_state()
+        self._snap_named = set(self._named)
         return SandboxResult(True, output=out, value=value)
 
 
@@ -520,12 +529,34 @@ class _QuickJSSession:
     def __init__(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> None:
         self._qjs: Any = importlib.import_module("quickjs_rs")
         self._runtime: Any = self._qjs.Runtime(memory_limit=256 << 20)
-        self._ctx: Any = self._runtime.new_context(timeout=float(TIMEOUT_S))
+        self._prelude = prelude
+        self._cells: list[
+            str
+        ] = []  # the calls that succeeded: a failed call is undone by building the context again and running these
         self._named: set[str] = set()
         self._fns: dict[str, Callable[..., Any]] = {}
-        self._ctx.eval(_QJS_PRELUDE)
-        if prelude:
-            self._ctx.eval(prelude)
+        self._ctx: Any = self._fresh()
+
+    def _fresh(self) -> Any:
+        ctx = self._runtime.new_context(timeout=float(TIMEOUT_S))
+        ctx.eval(_QJS_PRELUDE)
+        if self._prelude:
+            ctx.eval(self._prelude)
+        return ctx
+
+    def _rollback(self) -> None:
+        """QuickJS has no snapshot: a call that failed (or printed too much) may have declared names (`const x`, so a retry would fail on the
+        redeclaration), so the context is built again from the calls that succeeded, as the other runners restore their last good state."""
+        with contextlib.suppress(Exception):
+            self._ctx.close()
+        self._ctx = self._fresh()
+        self._named = set()
+        for n in self._fns:
+            self._install(n)
+        for cell in self._cells:
+            with contextlib.suppress(Exception):
+                self._ctx.eval("__out.length = 0;")
+                self._ctx.eval(cell)
 
     def close(self) -> None:
         for h in (self._ctx, self._runtime):
@@ -551,9 +582,12 @@ class _QuickJSSession:
             lines = self._ctx.eval("__out")
             out = "".join(f"{ln}\n" for ln in lines)
         except Exception as e:
+            self._rollback()
             return SandboxResult(False, error=f"The code failed: {_clip(str(e).strip())}")
         if len(out) > MAX_OUTPUT:
+            self._rollback()
             return SandboxResult(False, error=f"The code printed {len(out)} characters; the most is {MAX_OUTPUT}.")
+        self._cells.append(code)
         shown = "" if value is None or value is self._qjs.UNDEFINED else json.dumps(value, default=str)
         return SandboxResult(True, output=out, value=shown)
 
@@ -572,6 +606,7 @@ class _Runner:
     _available: Callable[[], bool]
     _open: Callable[..., RunnerSession]
     language: str = "python"
+    hosted: bool = True
 
     def available(self) -> bool:
         return self._available()
@@ -582,7 +617,7 @@ class _Runner:
 
 RUNNERS: dict[str, Runner] = {
     "monty": _Runner("monty", _monty_available, _MontySession),
-    "subprocess": _Runner("subprocess", _subprocess_available, _SubprocessSession),
+    "subprocess": _Runner("subprocess", _subprocess_available, _SubprocessSession, hosted=False),
     "eryx": _Runner("eryx", _eryx_available, _EryxSession),
     "quickjs": _Runner("quickjs", _quickjs_available, _QuickJSSession, "javascript"),
 }
@@ -603,6 +638,12 @@ def runner() -> Runner | None:
 
 def available() -> bool:
     return runner() is not None
+
+
+def hosted() -> bool:
+    """Whether the runner that would serve code can read mounts and call host functions, as a code tool over a checkout needs."""
+    r = runner()
+    return r is not None and r.hosted
 
 
 # --- the session a task holds ---

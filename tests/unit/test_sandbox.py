@@ -374,3 +374,36 @@ def test_quickjs_runs_javascript_with_host_functions(monkeypatch: pytest.MonkeyP
     assert not s.run("missing.x").ok
     assert not s.run("require('fs')").ok
     s.close()
+
+
+def test_eryx_keeps_its_host_functions_after_a_failed_first_call(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(sandbox, "runner", lambda: sandbox.RUNNERS["eryx"])
+    if not sandbox.RUNNERS["eryx"].available():
+        pytest.skip("eryx is not installed")
+    s = sandbox.CodeSession("", mounts=(sandbox.Mount(str(tmp_path), "/repo"),))
+    fns = {"twice": lambda n: n * 2}
+    assert not s.run("await twice(1)\nraise ValueError('first call fails')", functions=fns).ok
+    again = s.run("await twice(4)", functions=fns)
+    assert again.ok
+    assert again.value == "8"
+    s.close()
+
+
+def test_quickjs_undoes_a_failed_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    s = _only("quickjs", monkeypatch)
+    assert s.run("var keep = 1; keep").ok
+    bad = s.run("const half = 2; var also = 3; missing.x")
+    assert not bad.ok
+    retry = s.run("const half = 5; half + keep")  # `const half` is not 'already declared'
+    assert retry.ok
+    assert retry.value == "6"
+    assert s.run("typeof also").value == '"undefined"'
+    s.close()
+
+
+def test_the_subprocess_runner_is_not_hosted() -> None:
+    assert not sandbox.RUNNERS["subprocess"].hosted
+    assert sandbox.RUNNERS["monty"].hosted
+    assert sandbox.RUNNERS["eryx"].hosted

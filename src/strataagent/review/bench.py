@@ -239,6 +239,7 @@ def run_bench_task(
         "large_prs": large_prs,
         "large_max_comments": large_max_comments,
         "report_findings": report_findings,
+        "sandbox": sandbox,
         "compaction": list(compaction) if compaction else None,
         "max_findings": max_findings,
         "split_chars": split_chars,

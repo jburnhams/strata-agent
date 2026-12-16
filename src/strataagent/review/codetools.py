@@ -241,10 +241,17 @@ def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
             return f.read_text(encoding="utf-8", errors="replace")
 
         def glob(pattern: str) -> list[str]:
+            rel = Path(pattern)
+            if rel.is_absolute() or ".." in rel.parts:
+                raise PermissionError(f"{pattern}: outside the checkout")
+            base = root.resolve()
             return sorted(
                 str(f.relative_to(root))
                 for f in root.glob(pattern)
-                if f.is_file() and not f.is_symlink() and ".git" not in f.relative_to(root).parts
+                if f.is_file()
+                and not f.is_symlink()
+                and ".git" not in f.relative_to(root).parts
+                and f.resolve().is_relative_to(base)
             )[:MAX_GLOB]
 
         return {
@@ -355,10 +362,6 @@ def _with_hints(spec: ToolSpec) -> ToolSpec:
     )
 
 
-def wanted(rt_sandbox: bool) -> bool:
-    return rt_sandbox and sandbox.available()
-
-
 def draw(data: dict[str, Any]) -> int:
     """A number from 0 to 99 that depends only on the pull request head, so the passes and groups of one review agree and a re-run decides the same."""
     key = f"{data.get('repo')}#{data.get('number')}@{data.get('head_sha')}:sandbox"
@@ -367,9 +370,9 @@ def draw(data: dict[str, Any]) -> int:
 
 def chosen(rt_sandbox: bool, percent: int, data: dict[str, Any]) -> bool:
     """Whether this review's reviewer gets `run_python`: always when the runtime asks for it (a benchmark arm), else for `percent` of pull request heads."""
-    if not sandbox.available():
+    if not sandbox.hosted():  # the subprocess runner has no mounts or host functions: the tool would be empty
         return False
     return rt_sandbox or draw(data) < percent
 
 
-__all__ = ["DOCS", "make_run_python", "prompt_note", "wanted"]
+__all__ = ["DOCS", "chosen", "make_run_python", "prompt_note"]

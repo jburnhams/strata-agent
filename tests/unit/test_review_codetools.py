@@ -97,3 +97,8 @@ def test_the_sandbox_share_is_drawn_once_per_head_and_follows_the_percent() -> N
     assert all(
         codetools.chosen(False, 10, h) <= codetools.chosen(False, 30, h) for h in heads
     )  # a larger share keeps every head a smaller one had
+
+
+def test_a_runner_that_cannot_reach_the_host_is_not_offered(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sandbox, "runner", lambda: sandbox.RUNNERS["subprocess"])
+    assert not codetools.chosen(True, 100, _head(1))

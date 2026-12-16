@@ -30,7 +30,7 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
                       use can be watched for tool ideas. The draw is made once per pull request head (a hash of repo, number and head sha), so every pass and group of one
                       review agrees, and a re-run of the same head decides the same way. The runs record `sandbox` in their context. Off by default (docs/review.md).
   review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default: no limit).
-  review_report_findings  `true` gives the reviewers of a large pull request a `ReportFindings` tool (a few findings per call, each with a ref) so a finding is
+  review_report_findings  `true` gives every reviewer (a single review, each pass, each group of a large one) a `ReportFindings` tool (a few findings per call, each with a ref) so a finding is
                       kept as soon as it is made; `false` (default) ends with all findings in `Complete`. Off until measured (docs/review.md).
   review_compaction   `off` (default), or `<characters>:<turns>` such as `120000:4`: once the review's messages hold that many characters, tool results older
                       than that many turns become stubs the model can `Read` back (engine.Compaction). Off until measured. `context:<tokens>` is a safety net
@@ -326,7 +326,7 @@ def review_compaction() -> tuple[int, int] | None:
 
 
 def review_report_findings() -> bool:
-    """Whether a large pull request's reviewers report findings as they go (`ReportFindings`) instead of all in `Complete`."""
+    """Whether every reviewer reports findings as they go (`ReportFindings`) instead of all in `Complete`."""
     return SETTINGS.get("review_report_findings") == "true"
 
 
