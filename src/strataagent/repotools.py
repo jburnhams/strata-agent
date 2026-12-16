@@ -15,7 +15,7 @@ from typing import Any, cast
 
 from strata_python.gitrepo import Checkout, CheckoutError
 
-from strataagent import repogit
+from strataagent import repogit, saferegex
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 MAX_FILE_BYTES = 2_000_000
@@ -147,12 +147,15 @@ def _window(args: dict[str, Any]) -> tuple[int, int | None]:
 
 
 def _matching_lines(
-    ws: RepoView, lines: list[str], rx: re.Pattern[str], first: int, last: int, around: int, head: str
+    ws: RepoView, lines: list[str], pattern: str, flags: int, first: int, last: int, around: int, head: str
 ) -> ToolResult:
     """Only the lines of `first..last` that match, with `around` lines of context, ranges merged and separated by `--`."""
-    hits = [n for n in range(first, last + 1) if rx.search(lines[n - 1])]
+    found = saferegex.lines(pattern, flags, "\n".join(lines[first - 1 : last]))
+    if isinstance(found, str):
+        return err(f"match: {found}")
+    hits = [first + n - 1 for n in found]
     if not hits:
-        return ToolResult(text=f"{head}: no line matches {rx.pattern!r} in lines {first}-{last}.")
+        return ToolResult(text=f"{head}: no line matches {pattern!r} in lines {first}-{last}.")
     spans: list[list[int]] = []
     for n in hits:
         lo, hi = max(first, n - around), min(last, n + around)
@@ -235,7 +238,7 @@ def make_read_file(ws: RepoView) -> ToolSpec:
         if isinstance(match, str) and match:
             flags = re.IGNORECASE if args.get("ignore_case") else 0
             try:
-                rx = re.compile(match, flags)
+                re.compile(match, flags)
             except re.error as e:
                 return err(f"match: not a valid regular expression ({e}).")
             around = max(0, min(int_arg(args, "context", 2), 10))
@@ -243,7 +246,7 @@ def make_read_file(ws: RepoView) -> ToolSpec:
             last = min(len(lines), end_arg or len(lines))
             if lines and first > len(lines):
                 return err(f"{rel} has {len(lines)} lines; the window starts at {first}.")
-            return _matching_lines(ws, lines, rx, first, last, around, f"{rel} @ {label}")
+            return _matching_lines(ws, lines, match, flags, first, last, around, f"{rel} @ {label}")
         end = min(len(lines), end_arg if end_arg is not None else start + DEFAULT_WINDOW - 1)
         if start > len(lines) and lines:
             return err(f"{rel} has {len(lines)} lines; start_line {start} is past the end.")
@@ -485,7 +488,7 @@ def make_definition(ws: RepoView) -> ToolSpec:
 _FILES_WORDS = {"files", "file", "names", "paths", "list", "files_with_matches", "filenames", "l"}
 _COUNT_WORDS = {"count", "counts", "number", "numbers", "c"}
 MAX_MULTILINE_FILES = 3000
-MAX_MULTILINE_BYTES = 500_000
+MAX_MULTILINE_BYTES = 500_000  # module-level so a test can lower it
 
 
 def _globs(value: Any, exclude: bool) -> list[str] | str:
@@ -507,72 +510,113 @@ def _git_grep(ws: RepoView, argv: list[str]) -> tuple[str, str | None]:
         return "", text.split(": ", 1)[-1].strip() or "git grep failed"
 
 
+def _path_filter(pathspec: list[str]) -> Callable[[str], bool]:
+    """A test for repository paths against the pathspecs `Grep` builds (`:(glob)x`, `:(exclude,glob)x`, or a plain path, folder or
+    wildcard where `*` crosses folders as in git): no pathspec lets everything in."""
+    include: list[re.Pattern[str]] = []
+    exclude: list[re.Pattern[str]] = []
+    for spec in pathspec:
+        if spec.startswith(":(exclude,glob)"):
+            exclude.append(glob_regex(spec.removeprefix(":(exclude,glob)")))
+        elif spec.startswith(":(glob)"):
+            include.append(glob_regex(spec.removeprefix(":(glob)")))
+        else:
+            base = spec.rstrip("/")
+            include.append(re.compile(r"(?:" + re.escape(base).replace(r"\*", ".*") + r")(?:/.*)?\Z"))
+
+    def keep(name: str) -> bool:
+        return (not include or any(r.match(name) for r in include)) and not any(r.match(name) for r in exclude)
+
+    return keep
+
+
 def _multiline_grep(
-    ws: RepoView, pattern: str, pathspec: list[str], rev: str, ignore: bool, mode: str, limit: int
+    ws: RepoView, pattern: str, pathspec: list[str], rev: str, opts: "_GrepOpts", mode: str, limit: int
 ) -> ToolResult:
-    """A pattern that spans lines (`foo(\\n  bar`), like ripgrep's `-U`: `.` does not cross a newline unless the pattern says `(?s)`; the
-    text of each match is shown with its first line number."""
+    """A pattern that spans lines (`foo(\\n  bar`), like ripgrep's `-U`: `.` does not cross a newline unless the pattern says `(?s)`; each match
+    is shown as whole lines from its first line number. The pattern runs in a child process with a time limit (saferegex)."""
+    pat = re.escape(pattern) if opts.fixed else pattern
+    if opts.word:
+        pat = rf"\b(?:{pat})\b"
+    flags = re.MULTILINE | (re.IGNORECASE if opts.ignore else 0)
     try:
-        rx = re.compile(pattern, re.MULTILINE | (re.IGNORECASE if ignore else 0))
+        re.compile(pat, flags)
     except re.error as e:
         return err(f"pattern: not a valid regular expression ({e}).")
     try:
-        if rev == "HEAD":
-            names = [n for n in ws.co.git("ls-files", "-z", "--", *pathspec, check=False, timeout=30).split("\0") if n]
-        else:
-            names = [
-                n
-                for n in ws.co.git(
-                    "ls-tree", "-r", "--name-only", "-z", rev, "--", *pathspec, check=False, timeout=30
-                ).split("\0")
-                if n
-            ]
+        listing = ws.co.git("ls-tree", "-r", "-l", "-z", rev, check=False, timeout=30)
     except CheckoutError as e:
         return err(str(e))
-    rows: list[str] = []
-    per_file: dict[str, int] = {}
-    for name in names[:MAX_MULTILINE_FILES]:
+    texts: dict[str, str] = {}
+    skipped = 0
+    wanted = _path_filter(pathspec)
+    for entry in listing.split("\0"):
+        meta, _, name = entry.partition("\t")
+        parts = meta.split()
+        if len(parts) < 4 or parts[1] != "blob" or not name or not wanted(name):
+            continue
+        size = int(parts[3]) if parts[3].isdigit() else 0
+        if size > MAX_MULTILINE_BYTES or len(texts) >= MAX_MULTILINE_FILES:
+            skipped += 1
+            continue
         try:
-            if rev == "HEAD":
+            if rev == ws.co.head_sha:
                 f = ws.co.path / name
-                if not f.is_file() or f.is_symlink() or f.stat().st_size > MAX_MULTILINE_BYTES:
+                if f.is_symlink() or not f.is_file():
                     continue
                 data = f.read_bytes()
             else:
                 data = repogit.show_blob(ws.co, rev, name, MAX_MULTILINE_BYTES)
         except (OSError, CheckoutError):
+            skipped += 1
             continue
         if b"\0" in data[:8000]:
             continue
-        text = data.decode("utf-8", errors="replace")
-        for m in rx.finditer(text):
-            per_file[name] = per_file.get(name, 0) + 1
-            if mode == "lines" and len(rows) < limit * 6:
-                line = text.count("\n", 0, m.start()) + 1
-                sol = (
-                    text.rfind("\n", 0, m.start()) + 1
-                )  # whole lines, from the first line's start to the last line's end
-                eol = text.find("\n", m.end())
-                shown = text[sol : len(text) if eol == -1 else eol].split("\n")
-                rows.append(f"{name}:{line}:{clip(shown[0])}")
-                rows += [f"{name}:{line + i}:{clip(t)}" for i, t in enumerate(shown[1:6], start=1)]
-                if len(shown) > 6:
-                    rows.append(f"{name}:{line + 6}:[+{len(shown) - 6} more lines in this match]")
-    if not per_file:
-        return ToolResult(text=f"No matches for {pattern!r} (multiline) at {rev[:8]}.")
-    if mode == "files":
-        names_out = sorted(per_file)
-        more = f"\n[{len(names_out) - limit} more files]" if len(names_out) > limit else ""
-        return ToolResult(text="\n".join(names_out[:limit]) + more, truncated=bool(more))
-    if mode == "count":
-        return ToolResult(text="\n".join(f"{n}:{c}" for n, c in sorted(per_file.items())[:limit]))
-    total = sum(per_file.values())
-    more = (
-        f"\n[{total} matches in {len(per_file)} files; showing the first ones: narrow `paths` or the pattern]"
-        if total > limit
+        texts[name] = data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    note = (
+        f"\n[{skipped} files not searched (over {MAX_MULTILINE_BYTES:,} bytes, unreadable or past the first {MAX_MULTILINE_FILES}): narrow `paths` or `glob`]"
+        if skipped
         else ""
     )
-    return ToolResult(text="\n".join(rows)[:MAX_RESULT_CHARS] + more, truncated=bool(more))
+    found = saferegex.spans(pat, flags, texts.items())
+    if isinstance(found, str):
+        return err(f"pattern: {found}")
+    per_file = {n: spans for n, spans in found.items() if spans}
+    if not per_file:
+        return ToolResult(text=f"No matches for {pattern!r} (multiline) at {rev[:8]}.{note}", truncated=bool(skipped))
+    if mode in ("files", "count"):
+        names = sorted(per_file)
+        text = "\n".join(n if mode == "files" else f"{n}:{len(per_file[n])}" for n in names[:limit])
+        more = f"\n[{len(names) - limit} more files: narrow `paths` or the pattern]" if len(names) > limit else ""
+        return ToolResult(text=text + more + note, truncated=bool(more) or bool(skipped))
+    rows: list[str] = []
+    total = 0
+    for name in sorted(per_file):
+        text = texts[name]
+        for start, end in per_file[name]:
+            total += 1
+            if total > limit:
+                continue
+            line = text.count("\n", 0, start) + 1
+            if opts.only:
+                rows.append(f"{name}:{line}:{clip(text[start:end].split(chr(10))[0])}")
+                continue
+            sol = text.rfind("\n", 0, start) + 1  # whole lines, from the first line's start to the last line's end
+            eol = text.find("\n", end)
+            shown = text[sol : len(text) if eol == -1 else eol].split("\n")
+            rows += [f"{name}:{line + i}:{clip(t)}" for i, t in enumerate(shown[:6])]
+            if len(shown) > 6:
+                rows.append(f"{name}:{line + 6}:[+{len(shown) - 6} more lines in this match]")
+    more = f"\n[{total - limit} more matches: narrow `paths` or the pattern]" if total > limit else ""
+    return ToolResult(text="\n".join(rows)[:MAX_RESULT_CHARS] + more + note, truncated=bool(more) or bool(skipped))
+
+
+@dataclass
+class _GrepOpts:
+    fixed: bool
+    ignore: bool
+    word: bool
+    only: bool
 
 
 def make_grep(ws: RepoView) -> ToolSpec:
@@ -612,7 +656,8 @@ def make_grep(ws: RepoView) -> ToolSpec:
         if args.get("files_with_matches") or args.get("files_only"):
             mode = "files"
         if args.get("multiline"):
-            return _multiline_grep(ws, pattern, pathspec, rev, ignore, mode, limit)
+            opts = _GrepOpts(bool(args.get("fixed")), ignore, bool(args.get("word")), bool(args.get("only_matching")))
+            return _multiline_grep(ws, pattern, pathspec, ws.co.head_sha if rev == "HEAD" else rev, opts, mode, limit)
         around = max(0, min(int_arg(args, "context", 0), 10))
         before = max(0, min(int_arg(args, "before", around), 10))
         after = max(0, min(int_arg(args, "after", around), 10))
@@ -747,8 +792,8 @@ def ListFilesImpl(ws: RepoView, raw: str, note: str = "", rev: str = "HEAD") -> 
         raw = str(PurePosixPath(raw).parent) if "/" in raw else ""
     if not out.strip():
         return err(f"{wanted or '.'} is not a folder of the repository at {ws.co.head_sha[:8]}.")
-    if raw != wanted and not note:
-        note = f"{wanted} is not a folder at {ws.co.head_sha[:8]}; the nearest folder that exists is {raw or '.'}:\n"
+    if raw != wanted:
+        note += f"{wanted} is not a folder at {rev[:8] if rev != 'HEAD' else ws.co.head_sha[:8]}; the nearest folder that exists is {raw or '.'}:\n"
     rows: list[str] = []
     for line in out.split("\n")[:300]:
         meta, _, name = line.partition("\t")

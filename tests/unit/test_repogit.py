@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy.orm import Session
 from strata_python.gitrepo import checkout
 
-from strataagent import repogit, repotools
+from strataagent import repogit, repotools, saferegex
 from strataagent.review import batching
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 from tests.utils.gitfixtures import Remote, make_remote
@@ -136,7 +136,7 @@ def test_grep_flags_the_way_ripgrep_has_them(view: repotools.RepoView, db_sessio
     around = call(grep, db_session, pattern="def first", before=1, after=0).text
     assert "src/app.py-7-" in around
     assert "src/app.py-8-" not in around
-    digits = call(grep, db_session, pattern="pkg\\d+ = 2$", output="count").text
+    digits = call(grep, db_session, pattern="pkg\\d+ = 2", output="count").text
     assert digits == "uv.lock:100"
     assert call(grep, db_session, pattern="[", fixed=False).is_error  # a bad pattern says so, not "no matches"
 
@@ -239,3 +239,86 @@ def test_ref_words(view: repotools.RepoView) -> None:
     assert repogit.to_posix(r"(?i)\d+\s\w")[0] == "[0-9]+[[:space:]][[:alnum:]_]"
     assert repogit.needs_pcre(r"\d+")
     assert not repogit.needs_pcre("a.*b|c")
+
+
+# --- limits and the edges the first review found ---
+
+
+def test_a_pattern_that_backtracks_for_ever_is_stopped(
+    view: repotools.RepoView, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(saferegex, "TIMEOUT_S", 1.0)
+    (view.co.path / "evil.txt").write_text("a" * 40 + "!\n")
+    read = repotools.make_read_file(view)
+    out = call(read, db_session, path="evil.txt", match="(a+)+$")
+    assert out.is_error
+    assert "took longer" in out.text
+    assert (
+        call(read, db_session, path="src/app.py", match="return").text.count("matching") == 1
+    )  # an ordinary pattern is not slowed
+    assert call(read, db_session, path="src/app.py", match="(?P<").is_error
+
+
+def test_multiline_honours_fixed_word_only_matching_and_says_what_it_skipped(
+    view: repotools.RepoView, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grep = repotools.make_grep(view)
+    assert (
+        call(grep, db_session, pattern="items[0]", fixed=True, multiline=True, glob="*.py").text
+        == "src/app.py:9:    return items[0]"
+    )
+    assert call(grep, db_session, pattern="tot", word=True, multiline=True, glob="*.py").text.startswith("No matches")
+    only = call(grep, db_session, pattern="return \\w+", only_matching=True, multiline=True, glob="src/*.py").text
+    assert only.splitlines()[0] == "src/app.py:5:return out"
+    capped = call(grep, db_session, pattern="def", multiline=True, output="count", max_matches=1)
+    assert capped.truncated
+    assert "more files" in capped.text
+    monkeypatch.setattr(repotools, "MAX_MULTILINE_BYTES", 10)
+    skipped = call(grep, db_session, pattern="def total", multiline=True, glob="*.py")
+    assert skipped.truncated
+    assert "files not searched" in skipped.text
+
+
+def test_list_files_at_base_for_a_missing_folder_keeps_the_nearest_folder_note(
+    view: repotools.RepoView, db_session: Session
+) -> None:
+    out = call(repotools.make_list_files(view), db_session, path="nope", at="base").text
+    assert out.startswith("At ")
+    assert "nearest folder that exists is ." in out
+
+
+def test_a_shared_at_or_match_stays_in_force_for_reads_that_do_not_override_it(
+    view: repotools.RepoView, db_session: Session
+) -> None:
+    spec = {t.name: t for t in batching.batch_tools([repotools.make_read_file(view)])}["ReadFile"]
+    out = call(
+        spec,
+        db_session,
+        at="base",
+        reads=[{"path": "src/app.py", "lines": "1-9"}, {"path": "src/app.py", "at": "head", "lines": "10-13"}],
+    ).text
+    first, second = out.split("=== ")[1:3]
+    assert f"@ {view.co.base_sha[:8]}" in first
+    assert f"@ {view.co.head_sha[:8]}" in second
+    filtered = call(spec, db_session, match="return", context=0, reads=[{"path": "src/app.py"}]).text
+    assert "matching" in filtered
+
+
+def test_history_message_search_is_literal_and_a_bad_code_pattern_is_an_error(
+    view: repotools.RepoView, db_session: Session
+) -> None:
+    hist = repogit.make_history(view)
+    assert "No commits" in call(hist, db_session, search="p.").text  # `.` is a dot, not "any character"
+    bad = call(hist, db_session, code="[", regex=True)
+    assert bad.is_error
+    assert "No commits" in call(hist, db_session, code="zzz-never-there").text
+
+
+def test_a_name_with_non_ascii_letters_is_found_at_base(view: repotools.RepoView, db_session: Session) -> None:
+    from tests.utils.gitfixtures import git
+
+    work = view.co.path
+    (work / "café.py").write_text("x = 1\n")
+    git(work, "add", ".")
+    git(work, "commit", "-q", "-m", "cafe")
+    assert repogit.tree_entry(view.co, "HEAD", "café.py") == ("blob", 6)

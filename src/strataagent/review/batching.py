@@ -80,8 +80,10 @@ def _read_item(r: Any) -> dict[str, Any]:
         "end_line": d.get("end_line"),
     }
     # A window, a match filter or another revision per item (`reads` of the same file at `head` and at `base`, say).
+    # (only the keys the item has: a shared `at` or `match` beside `reads` stays in force for the items that do not say otherwise.)
     for k in ("lines", "match", "context", "ignore_case", "at"):
-        out[k] = d.get(k)
+        if k in d and d[k] is not None:
+            out[k] = d[k]
     return out
 
 

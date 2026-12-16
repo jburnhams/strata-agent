@@ -70,10 +70,10 @@ def resolve_ref(co: Checkout, at: Any) -> tuple[str, str] | str:
 def tree_entry(co: Checkout, sha: str, rel: str) -> tuple[str, int] | None:
     """('blob'|'tree', size) of `rel` at commit `sha`, None when it is not there."""
     try:
-        out = co.git("ls-tree", "-l", sha, "--", rel, check=False, timeout=GIT_TIMEOUT_S)
+        out = co.git("ls-tree", "-l", "-z", sha, "--", rel, check=False, timeout=GIT_TIMEOUT_S)
     except CheckoutError:
         return None
-    for line in out.split("\n"):
+    for line in out.split("\0"):
         meta, _, name = line.partition("\t")
         parts = meta.split()
         if len(parts) >= 4 and name == rel:
@@ -224,14 +224,15 @@ def make_history(ws: Any) -> ToolSpec:
         flags = ["--no-color", "--date=short", f"-n{n}", "--format=%h %ad %an: %s"]
         search, code = _clean(args.get("search") or args.get("message")), _clean(args.get("code") or args.get("text"))
         if search:
-            flags += [f"--grep={search}", "-i"]
+            flags += [f"--grep={search}", "-i", "--fixed-strings"]
         if code:
             flags += [f"-G{code}" if args.get("regex") else f"-S{code}"]
         for key, flag in (("since", "--since"), ("until", "--until"), ("author", "--author")):
             val = _clean(args.get(key))
             if val:
                 flags.append(f"{flag}={val}")
-        if rel and "." in rel.split("/")[-1] and not args.get("regex") and not scope:
+        entry = tree_entry(co, sha, rel) if rel else None
+        if entry is not None and entry[0] == "blob" and not scope:
             flags.append("--follow")  # a file: follow it through renames
         if scope in ("pr", "this pr", "mine", "change", "changes"):
             rev = f"{co.base_sha}..{co.head_sha}" if is_head(at) else f"{co.base_sha}..{sha}"
@@ -241,7 +242,7 @@ def make_history(ws: Any) -> ToolSpec:
         else:
             rev, head_note = sha, f"history from {label}"
         try:
-            out = co.git("log", *flags, rev, *(["--", rel] if rel else []), check=False, timeout=GIT_TIMEOUT_S)
+            out = co.git("log", *flags, rev, *(["--", rel] if rel else []), check=True, timeout=GIT_TIMEOUT_S)
         except CheckoutError as e:
             return _timed_out(e)
         rows = [r for r in out.split("\n") if r]
