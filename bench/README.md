@@ -20,8 +20,9 @@ Run from this directory; everything the scripts make is under `runs/` and `work/
 1. `./arm2.sh SET NAME "EXTRA ARGS" PAR [CODE]` runs an arm: reviews every PR of the set that has no result in `runs/NAME` (`PAR` at a time), then judges it.
    `EXTRA` goes to `review bench` as given (`"--profile extended"`, `"--tool-shares History=50"`, `"--tool-reveal run_python=brief"`); `CODE` is the
    strata-agent checkout to run (default: this repository), so a frozen worktree gives an arm fixed code. The reviewer is `free:muse-ember-1.1-api`.
-2. `fill4.sh` is the review step on its own (resumable: it only does PRs with no `ok:` in their log); `judge-ember.sh NAME` and `rejudge8.sh NAME` judge
-   `runs/NAME-je` with Muse Ember (the second retries up to ten times, since a PR with many findings fails the matcher's JSON now and then).
+2. `fill4.sh SET NAME MODEL PAR [CODE]` reviews the PRs of the set that have no `ok:` in their log (so a stopped run resumes) and then judges the whole run again: it clears
+   `runs/NAME-je/scoring` first, so a finished run is judged again from scratch. `judge-ember.sh NAME` is the judge step alone and `rejudge8.sh NAME` the same with up to ten
+   tries (a PR with many findings fails the matcher's JSON now and then; a retry resumes from the checkpoint). Both judge with Muse Ember.
 3. `./score.py runs/NAME-je [...]` prints precision, recall, F1, turns, cost per PR, cache share and the composite score (quality 75 %, efficiency 25 %).
    `./paired.py BASE ARM [ARM...]` is the paired comparison by PR (mean difference and t); `./bysize.py` splits it by PR size, `./by_language.py` by language.
 

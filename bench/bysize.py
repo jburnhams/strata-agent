@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Large-PR results by PR size. Usage: bysize.py BASE_RUN ARM_RUN [...]  (each a -je folder). Size = diff characters and changed files of the PR."""
+"""Results by PR size. Usage: bysize.py BASE_RUN ARM_RUN [...]  (each a -je folder). Size = diff characters and changed files of the PR, which `review bench` writes into each findings file (`diff_chars`, `files`) since 2026-12-16; runs made before then have no sizes and give no rows."""
 import glob, json, os, sys
 from statistics import mean, stdev
 import math
@@ -35,6 +35,9 @@ names = [f"<= {edges[0]//1000}k", f"{edges[0]//1000}-{edges[1]//1000}k", f"{edge
 print("PRs", len(keys), "diff chars quartile edges", edges)
 for b in range(4):
     ks = [k for k in keys if bucket(base[k][1][0]) == b]
+    if not ks:
+        print(f"{names[b]:>9s} n= 0 (no PRs in this bucket)")
+        continue
     files = mean(base[k][1][1] for k in ks)
     tp = mean(base[k][0]['tp'] for k in ks)
     line = f"{names[b]:>9s} n={len(ks):2d} files~{files:4.0f} known issues~{tp:4.1f} |"

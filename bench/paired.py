@@ -11,6 +11,9 @@ import math
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from score import list_cost
+
 RB = os.environ.get("REVIEWBENCH", os.path.expanduser("~/code/reviewbench"))
 from statistics import mean, stdev
 
@@ -35,9 +38,7 @@ def per_pr(run):
         u = json.load(open(f)).get("usage", {})
         if "skipped" in u or not u.get("prompt_tokens"):
             continue
-        cost = u["cost_usd"]
-        if cost == 0:
-            cost = ((u["prompt_tokens"] - u["cached_tokens"]) * 0.07 + u["cached_tokens"] * 0.002 + u["completion_tokens"] * 0.35) / 1e6
+        cost = list_cost(u)
         key = next((k for k in out if base.startswith(k) or k.startswith(base)), None)
         if key:
             out[key].update(turns=u["turns"], cost=cost, ptok=u["prompt_tokens"], ctok=u["cached_tokens"], otok=u["completion_tokens"])

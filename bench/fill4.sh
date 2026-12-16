@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: fill.sh SET NAME MODEL PAR [CODE]  -- review only the PRs of the set that have no ok result in runs/NAME, then judge with Ember
+# Usage: fill4.sh SET NAME MODEL PAR [CODE]  -- review only the PRs of the set that have no ok result in runs/NAME, then judge with Ember
 set -uo pipefail
 set_="$1"; name="$2"; model="$3"; par="$4"
 here="$(cd "$(dirname "$0")" && pwd)"; code="${5:-$(cd "$here/.." && pwd)}"; run="$here/runs/$name"

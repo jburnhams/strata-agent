@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Composite review score. Usage: score.py RUN_DIR [REF_RUN_DIR]. See README.md for the definition."""
+"""Composite review score. Usage: score.py RUN_DIR [RUN_DIR ...]: one line per judged run (a -je folder). The score is F1 x (0.75 + 0.25 x efficiency); see README.md."""
 import json, glob, sys, os
 from statistics import mean
 REF = dict(cost=0.02, turns=8.0, req=20000.0)   # value at which that efficiency term scores 0.5
 W = dict(cost=0.10, turns=0.06, req=0.04, cache=0.05)  # sums to 0.25; quality share is 0.75
+def list_cost(u):
+    """A run's cost at list price: a free-for-now model (cost 0) is scored at Muse Ember's list price so runs compare by what they will cost."""
+    if u['cost_usd'] == 0 and u['prompt_tokens']:
+        return ((u['prompt_tokens'] - u['cached_tokens']) * 0.07 + u['cached_tokens'] * 0.002 + u['completion_tokens'] * 0.35) / 1e6
+    return u['cost_usd']
 def eff(x, ref): return 1 / (1 + x / ref)
 def load(run):
     res = json.load(open(f'{run}/scoring/results.json'))['macro']['overall']
@@ -14,8 +19,7 @@ def load(run):
         if os.path.basename(f).startswith('results'): continue
         u = json.load(open(f))['usage']
         if 'skipped' in u: continue
-        if u['cost_usd'] == 0 and u['prompt_tokens']:  # Ember is free until 12-15: score it at its list price
-            u = dict(u, cost_usd=((u['prompt_tokens'] - u['cached_tokens']) * 0.07 + u['cached_tokens'] * 0.002 + u['completion_tokens'] * 0.35) / 1e6)
+        u = dict(u, cost_usd=list_cost(u))
         rows.append(u)
     n = len(rows)
     turns = mean(u['turns'] for u in rows); cost = mean(u['cost_usd'] for u in rows)

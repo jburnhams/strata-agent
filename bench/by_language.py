@@ -15,9 +15,9 @@ def stats(run):
     return prs, tp, got, cand, good
 runs = [(r, stats(r)) for r in sys.argv[1:]]
 langs = sorted({l for _, s in runs for l in s[0]})
-print('language'.ljust(18), 'PRs', *[r.rstrip('/').split('/')[-1][:14].ljust(24) for r, _ in runs])
+print('language'.ljust(18), *[('PRs ' + r.rstrip('/').split('/')[-1][:20]).ljust(28) for r, _ in runs])
 for l in langs:
-    row = [l.ljust(18), str(runs[0][1][0].get(l, 0)).rjust(3)]
+    row = [l.ljust(18)]
     for r, (prs, tp, got, cand, good) in runs:
-        row.append(f"R {got[l]:>2}/{tp[l]:<3}={100*got[l]/max(tp[l],1):4.0f}%  P {100*good[l]/max(cand[l],1):3.0f}% n{cand[l]:<3}".ljust(24))
+        row.append(f"{prs.get(l, 0):>3} R {got[l]:>2}/{tp[l]:<3}={100*got[l]/max(tp[l],1):4.0f}%  P {100*good[l]/max(cand[l],1):3.0f}% n{cand[l]:<3}".ljust(28))
     print(*row)

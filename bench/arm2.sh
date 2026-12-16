@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: arm2.sh SET NAME "EXTRA ARGS" PAR CODE  -- like arm.sh, but EXTRA is passed to `review bench` as given (e.g. "--profile extended"); judged by Ember.
+# Usage: arm2.sh SET NAME "EXTRA ARGS" PAR [CODE]  -- review the set's PRs into runs/NAME (fill4.sh), judge with Ember (rejudge8.sh) and score. EXTRA is passed to `review bench` as given (e.g. "--profile extended").
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 set_="$1"; name="$2"; extra="$3"; par="${4:-8}"; code="${5:-$(cd "$here/.." && pwd)}"

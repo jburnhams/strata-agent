@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Like rejudge.sh with up to 10 tries: a PR with many findings fails the matcher's JSON now and then, and a retry resumes from the checkpoint.
+# Usage: rejudge8.sh NAME -- judge runs/NAME-je again with up to 10 tries: a PR with many findings fails the matcher's JSON now and then, and a retry resumes from the checkpoint.
 here="$(cd "$(dirname "$0")" && pwd)"; r="$here/runs/$1-je"
 for t in 1 2 3 4 5 6 7 8 9 10; do
   [ -s "$r/scoring/results.json" ] && break
