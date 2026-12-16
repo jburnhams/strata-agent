@@ -206,6 +206,7 @@ def resume_one(
             large_prs=arm.large_prs,
             large_max_comments=arm.large_max_comments,
             report_findings=arm.report_findings,
+            tool_shares=dict(arm.tool_shares),
             compaction=arm.compaction,
             max_findings=None,
             resume_failed=True,
