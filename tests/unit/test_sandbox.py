@@ -335,21 +335,22 @@ def test_code_that_runs_too_long_in_the_subprocess_runner_is_stopped(monkeypatch
 # --- the other engines (optional: the `engines` extra) ---
 
 
+NEEDS_ERYX = pytest.mark.skipif(sys.version_info < (3, 12), reason="pyeryx has no wheel for Python 3.11")
+
+
 def _only(name: str, monkeypatch: pytest.MonkeyPatch) -> sandbox.CodeSession:
     r = sandbox.RUNNERS[name]
-    if not r.available():
-        pytest.skip(f"{name} is not installed")
+    assert r.available(), f"{name} is not installed: `uv sync --extra engines`"
     monkeypatch.setattr(sandbox, "runner", lambda: r)
     return sandbox.CodeSession("")
 
 
+@NEEDS_ERYX
 def test_eryx_reads_the_mount_read_only_and_calls_host_functions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "a.txt").write_text("hello")
     monkeypatch.setattr(sandbox, "runner", lambda: sandbox.RUNNERS["eryx"])
-    if not sandbox.RUNNERS["eryx"].available():
-        pytest.skip("eryx is not installed")
     s = sandbox.CodeSession("", mounts=(sandbox.Mount(str(tmp_path), "/repo"),))
     assert s.run("print(open('a.txt', encoding='utf-8', errors='replace').read(), end='')").output == "hello"
     assert not s.run("open('new', 'w')").ok
@@ -376,12 +377,11 @@ def test_quickjs_runs_javascript_with_host_functions(monkeypatch: pytest.MonkeyP
     s.close()
 
 
+@NEEDS_ERYX
 def test_eryx_keeps_its_host_functions_after_a_failed_first_call(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(sandbox, "runner", lambda: sandbox.RUNNERS["eryx"])
-    if not sandbox.RUNNERS["eryx"].available():
-        pytest.skip("eryx is not installed")
     s = sandbox.CodeSession("", mounts=(sandbox.Mount(str(tmp_path), "/repo"),))
     fns = {"twice": lambda n: n * 2}
     assert not s.run("await twice(1)\nraise ValueError('first call fails')", functions=fns).ok

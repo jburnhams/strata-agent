@@ -408,7 +408,7 @@ def _monty_available() -> bool:
     return True
 
 
-class _EryxSession:
+class _EryxSession:  # pragma: no cover - needs pyeryx (Python 3.12+); its tests run there
     """eryx (the `pyeryx` package): full CPython in WebAssembly. The mounts are read-only volumes (symlinks and `..` out of the
     folder are refused, writes fail); no network, no processes, no shell. Host functions are async there, so code calls them with
     `await name(...)` (top-level await works). A failed call is undone by restoring the state taken after the last good call."""
@@ -479,14 +479,14 @@ class _EryxSession:
         return SandboxResult(True, output=out, value=value)
 
 
-def _eryx_error(e: Exception) -> str:
+def _eryx_error(e: Exception) -> str:  # pragma: no cover - see _EryxSession
     """The traceback's last lines: the user's frames and the exception, without the engine's own frames."""
     text = str(e).strip()
     lines = [ln for ln in text.splitlines() if "_eryx_exec" not in ln and 'File "<string>"' not in ln]
     return "\n".join(lines[-12:]) or text
 
 
-def _split_last_expression(code: str) -> tuple[str, str | None]:
+def _split_last_expression(code: str) -> tuple[str, str | None]:  # pragma: no cover - see _EryxSession
     """(code without its last statement, that statement's source) when the last statement is an expression; else (code, None)."""
     try:
         tree = compile(code, "<code>", "exec", flags=ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
