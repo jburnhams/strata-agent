@@ -37,6 +37,7 @@ from strataagent.builtins import keel_builtin_tools
 from strataagent.diagrams import checks, fonts, judge, profiles, sections, svg_harness, universal
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun, RunEvent
+from strataagent.settings import is_free_group
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
 WORKLOAD = "diagram"
@@ -158,13 +159,6 @@ def new_session(
     )
     s.snapshots[1] = blank.model_copy(deep=True)
     return s
-
-
-def is_free_group(model: str) -> bool:
-    """Whether a model id asks for one of strata-models' free groups: `free`, `free-small`..., or `free:<model key>` /
-    `free-medium:<model key>` (the named model first, any other free model after it)."""
-    group = model.split(":", 1)[0]
-    return group == "free" or group.startswith("free-")
 
 
 def resolve_fonts(brief: DiagramBrief, given: list[str] | None) -> list[str]:

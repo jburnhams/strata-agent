@@ -18,6 +18,7 @@ from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, Te
 from strataagent.review import dispatcher as review_dispatcher
 from strataagent.review import queue as review_queue
 from strataagent.review import runtime as review_runtime
+from strataagent.review import shares
 from strataagent.reviewdata import cli as review_data_cli
 from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
@@ -181,11 +182,10 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
     missing = [k for k in ("RB_PR_JSON", "RB_REPO", "RB_OUT") if not env.get(k)]
     if missing:
         sys.exit(f"review bench needs {', '.join(missing)} (see ReviewBench's AGENT_CONTRACT.md)")
-    from strataagent.diagrams.harness import is_free_group
     from strataagent.review.profiles import profile
 
     model = a.model or "free"
-    if not a.allow_paid and not is_free_group(model):
+    if not a.allow_paid and not settings.is_free_group(model):
         sys.exit(
             f"review bench runs evals on a free group only, not {model!r}: use `free`, `free-small`, `free:<model>` "
             "or pass --allow-paid to spend money on purpose."
@@ -209,6 +209,7 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
             else (None if a.large_max_comments == 0 else a.large_max_comments),
             split_chars=chosen.split_chars if a.split_chars is None else a.split_chars,
             sandbox=a.sandbox,
+            tool_shares=settings.review_tool_shares() if a.tool_shares is None else shares.parse(a.tool_shares),
             report_findings=a.report_findings,
         )
     Path(env["RB_OUT"]).write_text(json.dumps(out, indent=1))
@@ -1143,6 +1144,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--sandbox",
         action="store_true",
         help="give the reviewer `run_python`: Python in the sandbox with the repository tools as functions (review/codetools.py; experiment)",
+    )
+    rb.add_argument(
+        "--tool-shares",
+        metavar="NAME=PERCENT,...",
+        help="offer each named tool to this share of pull request heads, drawn per head (review/shares.py), e.g. History=50; default: the review_tool_shares setting",
     )
     rb.add_argument(
         "--report-findings",

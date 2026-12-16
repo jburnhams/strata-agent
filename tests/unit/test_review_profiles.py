@@ -104,4 +104,9 @@ def test_the_bench_command_takes_a_profile(
     assert seen["large_max_comments"] is None
     assert cli.main(["review", "bench", "--profile", "extended", "--passes", "1", "--max-comments", "20"]) == 0
     assert (seen["passes"], seen["max_comments"]) == (1, 20)
+    assert seen["model"] == "free"  # evals run on the free group, not the review_model setting
+    assert cli.main(["review", "bench", "--model", "free:muse-ember-1.1-api"]) == 0
+    assert seen["model"] == "free:muse-ember-1.1-api"
+    assert cli.main(["review", "bench", "--model", "claude-haiku-5-5-api", "--allow-paid"]) == 0
+    assert seen["model"] == "claude-haiku-5-5-api"  # a paid model only when asked for
     assert json.loads((tmp_path / "out.json").read_text()) == {"findings": []}

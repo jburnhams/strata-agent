@@ -81,29 +81,9 @@ def test_diff_and_changed_files_are_helpers_and_a_missing_module_gets_a_hint(
     assert "Hint: no commands or network" in bad["text"]
 
 
-# --- a share of reviews gets the tool (`review_sandbox_percent`) ---
-
-
-def _head(n: int) -> dict:  # type: ignore[type-arg]
-    return {"repo": "o/r", "number": n, "head_sha": f"{n:040x}"}
-
-
-def test_the_sandbox_share_is_drawn_once_per_head_and_follows_the_percent() -> None:
-    heads = [_head(n) for n in range(1, 401)]
-    assert not any(codetools.chosen(False, 0, h) for h in heads)
-    assert all(codetools.chosen(False, 100, h) for h in heads)
-    assert all(codetools.chosen(True, 0, h) for h in heads)  # a benchmark arm asks for it outright
-    got = sum(codetools.chosen(False, 25, h) for h in heads)
-    assert 70 <= got <= 130  # about a quarter of 400
-    assert [codetools.chosen(False, 25, h) for h in heads] == [codetools.chosen(False, 25, h) for h in heads]
-    assert all(
-        codetools.chosen(False, 10, h) <= codetools.chosen(False, 30, h) for h in heads
-    )  # a larger share keeps every head a smaller one had
-
-
 def test_a_runner_that_cannot_reach_the_host_is_not_offered(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sandbox, "runner", lambda: sandbox.RUNNERS["subprocess"])
-    assert not codetools.chosen(True, 100, _head(1))
+    assert not codetools.chosen({"run_python": 100}, {"repo": "o/r", "number": 1, "head_sha": "a"})
 
 
 # --- the other engines: JavaScript (QuickJS) and eryx ---

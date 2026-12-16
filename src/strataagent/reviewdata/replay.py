@@ -66,6 +66,9 @@ class Arm:
     max_tokens: int | None = None  # a carried-on review's output cap per turn, when the arm changes it (`resume.py`)
     uncapped: bool = False  # no cap on a reviewer's findings or on the comments posted: what an eval of how many findings a reviewer makes needs
     hints: str = ""  # a kind of `hints.KINDS`: the pull request's hint file is shown to the reviewer as the repository's conventions
+    tool_shares: tuple[
+        tuple[str, int], ...
+    ] = ()  # review/shares.py: tools the arm offers to a share of heads (a withheld tool stays withheld on a resume)
 
     def config(self) -> dict[str, Any]:
         cfg: dict[str, Any] = {
@@ -83,6 +86,8 @@ class Arm:
                 {"report_findings": True} if self.report_findings else {}
             ),  # absent when off, so earlier arms keep their configuration
         }
+        if self.tool_shares:
+            cfg["tool_shares"] = dict(self.tool_shares)  # left out when empty, so earlier arms keep their configuration
         if self.hints:
             cfg["hints"] = self.hints  # left out when empty: the results of the arms without hints stay as they were
         return cfg
@@ -379,6 +384,7 @@ def run_one(
                 large_prs=arm.large_prs,
                 large_max_comments=arm.large_max_comments,
                 report_findings=arm.report_findings,
+                tool_shares=dict(arm.tool_shares),
                 compaction=arm.compaction,
                 max_findings=None if arm.uncapped else findings.MAX_FINDINGS,
                 conventions=hint,
