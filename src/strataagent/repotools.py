@@ -15,6 +15,7 @@ from typing import Any, cast
 
 from strata_python.gitrepo import Checkout, CheckoutError
 
+from strataagent import repogit
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 MAX_FILE_BYTES = 2_000_000
@@ -105,7 +106,7 @@ def _many(args: dict[str, Any], key: str, one: Callable[[dict[str, Any]], ToolRe
         if n >= MAX_MULTI_ITEMS or used >= MAX_MULTI_CHARS:
             skipped.append(item)
             continue
-        res = one({**args, singular: item, key: None, "start_line": None, "end_line": None})
+        res = one({**args, singular: item, key: None, "start_line": None, "end_line": None, "lines": None})
         failed += int(res.is_error)
         text = res.text
         if used + len(text) > MAX_MULTI_CHARS:
@@ -126,41 +127,130 @@ def _many(args: dict[str, Any], key: str, one: Callable[[dict[str, Any]], ToolRe
     )
 
 
+_LINES_RE = re.compile(r"\s*L?(\d+)\s*(?:(?:-|:|,|\.\.|\u2013|to)\s*L?(\d+)?)?\s*", re.IGNORECASE)
+
+
+def _window(args: dict[str, Any]) -> tuple[int, int | None]:
+    """(start, end or None) of the lines asked for: `lines` in any of `120-160`, `120:160`, `L120-L160`, `120-` or `120`, else start_line/end_line."""
+    raw = args.get("lines")
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return max(1, raw), None
+    if isinstance(raw, str):
+        m = _LINES_RE.fullmatch(raw)
+        if m:
+            end = int(m.group(2)) if m.group(2) else None
+            return max(1, int(m.group(1))), end
+    end_arg = args.get("end_line")
+    return max(1, int_arg(args, "start_line", 1)), end_arg if isinstance(end_arg, int) and not isinstance(
+        end_arg, bool
+    ) else None
+
+
+def _matching_lines(
+    ws: RepoView, lines: list[str], rx: re.Pattern[str], first: int, last: int, around: int, head: str
+) -> ToolResult:
+    """Only the lines of `first..last` that match, with `around` lines of context, ranges merged and separated by `--`."""
+    hits = [n for n in range(first, last + 1) if rx.search(lines[n - 1])]
+    if not hits:
+        return ToolResult(text=f"{head}: no line matches {rx.pattern!r} in lines {first}-{last}.")
+    spans: list[list[int]] = []
+    for n in hits:
+        lo, hi = max(first, n - around), min(last, n + around)
+        if spans and lo <= spans[-1][1] + 1:
+            spans[-1][1] = hi
+        else:
+            spans.append([lo, hi])
+    marked = set(hits)
+    out: list[str] = []
+    shown = 0
+    for lo, hi in spans:
+        if out:
+            out.append("--")
+        for n in range(lo, hi + 1):
+            sign = ":" if n in marked else "-"
+            out.append(f"{n:>6}{sign} {clip(lines[n - 1])}" if ws.numbered else clip(lines[n - 1]))
+        shown += 1
+        if sum(len(r) for r in out) > MAX_RESULT_CHARS:
+            break
+    cut = shown < len(spans)
+    more = f"\n[{len(spans) - shown} more groups of matches: narrow `lines` or the pattern]" if cut else ""
+    return ToolResult(
+        text=f"{head}: {len(hits)} matching line{'' if len(hits) == 1 else 's'} of {last - first + 1}\n"
+        + "\n".join(out)
+        + more,
+        truncated=cut,
+    )
+
+
 def make_read_file(ws: RepoView) -> ToolSpec:
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         many = _many(args, "paths", lambda a: handle(_ctx, a))
         if many is not None:
             return many
-        got = safe_path(ws.co.path, str(args.get("path") or ""))
+        raw_path = str(args.get("path") or args.get("file") or "")
+        got = safe_path(ws.co.path, raw_path)
         if isinstance(got, str):
             return err(got)
         full, rel = got
-        if full.is_dir():  # the intent is clear: show what is there
-            return ListFilesImpl(ws, rel, note=f"{rel} is a folder, not a file; its entries:\n")
-        if not full.is_file():
-            hint = _suggest_paths(ws, rel)
-            return err(
-                f"{rel} is not a file at {ws.co.head_sha[:8]}."
-                + (f" Did you mean: {', '.join(hint)}?" if hint else " Use ListFiles or Grep to find it.")
-            )
-        if full.stat().st_size > MAX_FILE_BYTES:
-            return err(
-                f"{rel} is {full.stat().st_size:,} bytes, over the {MAX_FILE_BYTES:,}-byte read limit; use Grep."
-            )
-        data = full.read_bytes()
+        at = args.get("at") or args.get("ref")
+        old = not repogit.is_head(at)
+        if old:  # another revision of the file: the PR's base, a commit, a tag
+            ref = repogit.resolve_ref(ws.co, at)
+            if isinstance(ref, str):
+                return err(ref)
+            sha, label = ref
+            entry = repogit.tree_entry(ws.co, sha, rel)
+            if entry is None:
+                return err(f"{rel} does not exist at {label}.")
+            if entry[0] == "tree":
+                return ListFilesImpl(ws, rel, note=f"{rel} is a folder at {label}, not a file; its entries:\n", rev=sha)
+            if entry[1] > MAX_FILE_BYTES:
+                return err(
+                    f"{rel} is {entry[1]:,} bytes at {label}, over the {MAX_FILE_BYTES:,}-byte read limit; use Grep."
+                )
+            data = repogit.show_blob(ws.co, sha, rel, MAX_FILE_BYTES)
+        else:
+            label = ws.co.head_sha[:8]
+            if full.is_dir():  # the intent is clear: show what is there
+                return ListFilesImpl(ws, rel, note=f"{rel} is a folder, not a file; its entries:\n")
+            if not full.is_file():
+                hint = _suggest_paths(ws, rel)
+                return err(
+                    f"{rel} is not a file at {ws.co.head_sha[:8]}."
+                    + (f" Did you mean: {', '.join(hint)}?" if hint else " Use ListFiles or Grep to find it.")
+                )
+            if full.stat().st_size > MAX_FILE_BYTES:
+                return err(
+                    f"{rel} is {full.stat().st_size:,} bytes, over the {MAX_FILE_BYTES:,}-byte read limit; use Grep."
+                )
+            data = full.read_bytes()
         if b"\0" in data[:8000]:
             return err(f"{rel} is a binary file.")
         lines = data.decode("utf-8", errors="replace").split("\n")
         if lines and lines[-1] == "":
             lines.pop()
-        start = max(1, int_arg(args, "start_line", 1))
-        end = min(len(lines), int_arg(args, "end_line", start + DEFAULT_WINDOW - 1))
+        start, end_arg = _window(args)
+        windowed = "lines" in args or "start_line" in args or "end_line" in args
+        match = args.get("match") or args.get("grep")
+        if isinstance(match, str) and match:
+            flags = re.IGNORECASE if args.get("ignore_case") else 0
+            try:
+                rx = re.compile(match, flags)
+            except re.error as e:
+                return err(f"match: not a valid regular expression ({e}).")
+            around = max(0, min(int_arg(args, "context", 2), 10))
+            first = start if windowed else 1
+            last = min(len(lines), end_arg or len(lines))
+            if lines and first > len(lines):
+                return err(f"{rel} has {len(lines)} lines; the window starts at {first}.")
+            return _matching_lines(ws, lines, rx, first, last, around, f"{rel} @ {label}")
+        end = min(len(lines), end_arg if end_arg is not None else start + DEFAULT_WINDOW - 1)
         if start > len(lines) and lines:
             return err(f"{rel} has {len(lines)} lines; start_line {start} is past the end.")
         shown = lines[start - 1 : end]
         body = "\n".join(f"{n:>6}  {clip(t)}" if ws.numbered else clip(t) for n, t in enumerate(shown, start=start))
         more = f"\n[{len(lines) - end} more lines: pass start_line={end + 1}]" if end < len(lines) else ""
-        head = f"{rel} @ {ws.co.head_sha[:8]}, lines {start}-{start + len(shown) - 1} of {len(lines)}"
+        head = f"{rel} @ {label}, lines {start}-{start + len(shown) - 1} of {len(lines)}"
         text = f"{head}\n{body}{more}"
         return ToolResult(text=text, truncated=bool(more))
 
@@ -168,7 +258,9 @@ def make_read_file(ws: RepoView) -> ToolSpec:
         name="ReadFile",
         description=(
             "Read a text file of the repository exactly as it is at the head commit under review, with line numbers. "
-            f"Shows up to {DEFAULT_WINDOW} lines from `start_line`; pass `end_line` for a different window."
+            f"Shows up to {DEFAULT_WINDOW} lines from `start_line`; pass `end_line` for a different window, or `lines` (`120-160`). "
+            "`match` (a regular expression) shows only the lines that match, with `context` lines around each (default 2), instead of the "
+            "whole window. `at` reads another revision of the file: `base` is the file before this PR, or give a commit, tag or branch."
         ),
         parameters={
             "type": "object",
@@ -181,6 +273,20 @@ def make_read_file(ws: RepoView) -> ToolSpec:
                 },
                 "start_line": {"type": "integer"},
                 "end_line": {"type": "integer"},
+                "lines": {
+                    "type": "string",
+                    "description": "A window as one value: `120-160`, `120:160`, `L120-L160`, `120-` (to the window's end) or `120`.",
+                },
+                "match": {
+                    "type": "string",
+                    "description": "Show only lines matching this regular expression (with context), within `lines` or the whole file.",
+                },
+                "context": {"type": "integer", "description": "Lines around each `match`, 0 to 10 (default 2)."},
+                "ignore_case": {"type": "boolean", "description": "Make `match` case-insensitive."},
+                "at": {
+                    "type": "string",
+                    "description": "Revision to read: `head` (default, the code under review), `base` (before this PR), or a commit sha, tag or branch.",
+                },
             },
             "required": [],
         },
@@ -376,12 +482,107 @@ def make_definition(ws: RepoView) -> ToolSpec:
     )
 
 
+_FILES_WORDS = {"files", "file", "names", "paths", "list", "files_with_matches", "filenames", "l"}
+_COUNT_WORDS = {"count", "counts", "number", "numbers", "c"}
+MAX_MULTILINE_FILES = 3000
+MAX_MULTILINE_BYTES = 500_000
+
+
+def _globs(value: Any, exclude: bool) -> list[str] | str:
+    """pathspecs for `glob`/`exclude` arguments (a string or a list; `!x` in `glob` excludes)."""
+    if isinstance(value, str):
+        value = [value]
+    items = [i for i in cast(list[Any], value) if isinstance(i, str)] if isinstance(value, list) else []
+    return repogit.glob_pathspecs([("!" + i.lstrip("!")) if exclude else i for i in items])
+
+
+def _git_grep(ws: RepoView, argv: list[str]) -> tuple[str, str | None]:
+    """(output, error): `git grep` with its exit status read properly (1 is no match, anything else is a message for the caller)."""
+    try:
+        return ws.co.git("grep", *argv, check=True, timeout=30), None
+    except CheckoutError as e:
+        text = str(e)
+        if "failed (1)" in text:
+            return "", None
+        return "", text.split(": ", 1)[-1].strip() or "git grep failed"
+
+
+def _multiline_grep(
+    ws: RepoView, pattern: str, pathspec: list[str], rev: str, ignore: bool, mode: str, limit: int
+) -> ToolResult:
+    """A pattern that spans lines (`foo(\\n  bar`), like ripgrep's `-U`: `.` does not cross a newline unless the pattern says `(?s)`; the
+    text of each match is shown with its first line number."""
+    try:
+        rx = re.compile(pattern, re.MULTILINE | (re.IGNORECASE if ignore else 0))
+    except re.error as e:
+        return err(f"pattern: not a valid regular expression ({e}).")
+    try:
+        if rev == "HEAD":
+            names = [n for n in ws.co.git("ls-files", "-z", "--", *pathspec, check=False, timeout=30).split("\0") if n]
+        else:
+            names = [
+                n
+                for n in ws.co.git(
+                    "ls-tree", "-r", "--name-only", "-z", rev, "--", *pathspec, check=False, timeout=30
+                ).split("\0")
+                if n
+            ]
+    except CheckoutError as e:
+        return err(str(e))
+    rows: list[str] = []
+    per_file: dict[str, int] = {}
+    for name in names[:MAX_MULTILINE_FILES]:
+        try:
+            if rev == "HEAD":
+                f = ws.co.path / name
+                if not f.is_file() or f.is_symlink() or f.stat().st_size > MAX_MULTILINE_BYTES:
+                    continue
+                data = f.read_bytes()
+            else:
+                data = repogit.show_blob(ws.co, rev, name, MAX_MULTILINE_BYTES)
+        except (OSError, CheckoutError):
+            continue
+        if b"\0" in data[:8000]:
+            continue
+        text = data.decode("utf-8", errors="replace")
+        for m in rx.finditer(text):
+            per_file[name] = per_file.get(name, 0) + 1
+            if mode == "lines" and len(rows) < limit * 6:
+                line = text.count("\n", 0, m.start()) + 1
+                sol = (
+                    text.rfind("\n", 0, m.start()) + 1
+                )  # whole lines, from the first line's start to the last line's end
+                eol = text.find("\n", m.end())
+                shown = text[sol : len(text) if eol == -1 else eol].split("\n")
+                rows.append(f"{name}:{line}:{clip(shown[0])}")
+                rows += [f"{name}:{line + i}:{clip(t)}" for i, t in enumerate(shown[1:6], start=1)]
+                if len(shown) > 6:
+                    rows.append(f"{name}:{line + 6}:[+{len(shown) - 6} more lines in this match]")
+    if not per_file:
+        return ToolResult(text=f"No matches for {pattern!r} (multiline) at {rev[:8]}.")
+    if mode == "files":
+        names_out = sorted(per_file)
+        more = f"\n[{len(names_out) - limit} more files]" if len(names_out) > limit else ""
+        return ToolResult(text="\n".join(names_out[:limit]) + more, truncated=bool(more))
+    if mode == "count":
+        return ToolResult(text="\n".join(f"{n}:{c}" for n, c in sorted(per_file.items())[:limit]))
+    total = sum(per_file.values())
+    more = (
+        f"\n[{total} matches in {len(per_file)} files; showing the first ones: narrow `paths` or the pattern]"
+        if total > limit
+        else ""
+    )
+    return ToolResult(text="\n".join(rows)[:MAX_RESULT_CHARS] + more, truncated=bool(more))
+
+
 def make_grep(ws: RepoView) -> ToolSpec:
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         pattern = str(args.get("pattern") or "")
         if not pattern:
             return err("pattern is required.")
         raw_paths = args.get("paths")
+        if isinstance(raw_paths, str):
+            raw_paths = [raw_paths]
         pathspec: list[str] = []
         for item in cast(list[Any], raw_paths) if isinstance(raw_paths, list) else []:
             if not isinstance(item, str):
@@ -392,31 +593,62 @@ def make_grep(ws: RepoView) -> ToolSpec:
             if isinstance(bad, str):
                 return err(f"paths: {bad}")
             pathspec.append(item)
+        for key, negate in (("glob", False), ("include", False), ("exclude", True)):
+            if args.get(key):
+                more_specs = _globs(args[key], negate)
+                if isinstance(more_specs, str):
+                    return err(more_specs)
+                pathspec += more_specs
+        rev, label = "HEAD", ws.co.head_sha[:8]
+        if not repogit.is_head(args.get("at") or args.get("ref")):
+            ref = repogit.resolve_ref(ws.co, args.get("at") or args.get("ref"))
+            if isinstance(ref, str):
+                return err(ref)
+            rev, label = ref
         limit = max(1, min(int_arg(args, "max_matches", 50), 200))
-        flag = "-F" if args.get("fixed") else "-E"
+        ignore = bool(args.get("ignore_case")) or args.get("case_sensitive") is False
+        mode_word = str(args.get("output") or args.get("mode") or "lines").strip().lower()
+        mode = "files" if mode_word in _FILES_WORDS else "count" if mode_word in _COUNT_WORDS else "lines"
+        if args.get("files_with_matches") or args.get("files_only"):
+            mode = "files"
+        if args.get("multiline"):
+            return _multiline_grep(ws, pattern, pathspec, rev, ignore, mode, limit)
         around = max(0, min(int_arg(args, "context", 0), 10))
-        whole = bool(args.get("function"))
-        try:
-            out = ws.co.git(
-                "grep",
-                "-n",
-                "-I",
-                "--no-color",
-                *(["-W"] if whole else [f"-C{around}"] if around else []),
-                flag,
-                "-e",
-                pattern,
-                "--",
-                *pathspec,
-                check=False,
-                timeout=30,
-            )
-        except CheckoutError as e:
-            return err(str(e))
+        before = max(0, min(int_arg(args, "before", around), 10))
+        after = max(0, min(int_arg(args, "after", around), 10))
+        whole = bool(args.get("function")) and mode == "lines"
+        only = bool(args.get("only_matching")) and mode == "lines"
+        if args.get("fixed"):
+            kind, pat = "-F", pattern
+        elif repogit.needs_pcre(pattern):
+            kind, pat = "-P", pattern
+        else:
+            kind, pat = "-E", pattern
+        base = ["-I", "--no-color"]
+        base += ["-l"] if mode == "files" else ["-c"] if mode == "count" else ["-n"]
+        if mode == "lines":
+            base += ["-W"] if whole else [] if only else [f"-B{before}"] * bool(before) + [f"-A{after}"] * bool(after)
+            base += ["-o"] if only else []
+        base += ["-i"] * ignore + ["-w"] * bool(args.get("word"))
+        tail = [*([rev] if rev != "HEAD" else []), "--", *pathspec]
+        out, problem = _git_grep(ws, [*base, kind, "-e", pat, *tail])
+        if (
+            problem and kind == "-P"
+        ):  # git built without PCRE: turn the common escapes into classes and use extended syntax
+            posix, ci = repogit.to_posix(pattern)
+            out, problem = _git_grep(ws, [*base, *(["-i"] if ci and not ignore else []), "-E", "-e", posix, *tail])
+        if problem:
+            return err(f"pattern: {problem}")
         rows = [r for r in out.split("\n") if r]
+        if rev != "HEAD":
+            rows = [r[len(rev) + 1 :] if r.startswith(rev + ":") else r for r in rows]
         if not rows:
-            return ToolResult(text=f"No matches for {pattern!r} at {ws.co.head_sha[:8]}.")
-        if around or whole:
+            return ToolResult(text=f"No matches for {pattern!r} at {label}.")
+        if mode in ("files", "count"):
+            rows.sort()
+            more = f"\n[{len(rows) - limit} more files: narrow `paths` or the pattern]" if len(rows) > limit else ""
+            return ToolResult(text="\n".join(rows[:limit]) + more, truncated=bool(more))
+        if before or after or whole:
             # Context or function output is groups of rows (git separates them with `--`): the limit counts matches, not rows, so a
             # group is never cut in the middle and the footer counts what is left.
             groups: list[list[str]] = [[]]
@@ -439,9 +671,12 @@ def make_grep(ws: RepoView) -> ToolSpec:
     return ToolSpec(
         name="Grep",
         description=(
-            "Search the repository at the head commit with a regular expression (extended syntax; `fixed: true` for a "
-            "literal). Returns `path:line:text`. Use it to find callers, definitions and other uses before calling a change "
-            "wrong."
+            "Search the repository at the head commit with a regular expression (`\\d`, `\\w`, `(?i)` and lookahead work; `fixed: true` for "
+            "a literal). Returns `path:line:text`. Use it to find callers, definitions and other uses before calling a change wrong. "
+            "Narrow with `glob` (`*.py`, `src/**/*.ts`; `!tests/**` leaves out) or `paths`; `ignore_case`, `word`; `output: files` lists "
+            "only the files that match and `output: count` counts per file; `only_matching` prints just the matched text; `multiline: true` "
+            "lets a pattern span lines; `before`/`after`/`context` show surrounding lines; `at` searches another revision (`base` is "
+            "before this PR, or a commit, tag or branch)."
         ),
         parameters={
             "type": "object",
@@ -452,15 +687,37 @@ def make_grep(ws: RepoView) -> ToolSpec:
                     "items": {"type": "string"},
                     "description": "Limit to these paths or globs.",
                 },
+                "glob": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "File globs to search, at any depth when there is no slash (`*.py`, `src/**/*.ts`); a leading `!` leaves matches out (`!**/test_*`).",
+                },
                 "fixed": {"type": "boolean"},
+                "ignore_case": {"type": "boolean"},
+                "word": {"type": "boolean", "description": "Match whole words only."},
+                "output": {
+                    "type": "string",
+                    "description": "`lines` (default), `files` (names of the files that match) or `count` (matches per file).",
+                },
+                "only_matching": {"type": "boolean", "description": "Print only the matched text, not the whole line."},
+                "multiline": {
+                    "type": "boolean",
+                    "description": "Let the pattern match across line breaks (`.` still stops at a newline unless `(?s)`).",
+                },
                 "max_matches": {"type": "integer"},
                 "context": {
                     "type": "integer",
                     "description": "Lines of context around each match, 0 to 10 (default 0).",
                 },
+                "before": {"type": "integer", "description": "Lines before each match (overrides `context`)."},
+                "after": {"type": "integer", "description": "Lines after each match (overrides `context`)."},
                 "function": {
                     "type": "boolean",
                     "description": "Show the whole function or block around each match (git grep -W) instead of one line; use max_matches to keep it short.",
+                },
+                "at": {
+                    "type": "string",
+                    "description": "Revision to search: `head` (default), `base` (before this PR), or a commit sha, tag or branch.",
                 },
             },
             "required": ["pattern"],
@@ -470,7 +727,7 @@ def make_grep(ws: RepoView) -> ToolSpec:
     )
 
 
-def ListFilesImpl(ws: RepoView, raw: str, note: str = "") -> ToolResult:
+def ListFilesImpl(ws: RepoView, raw: str, note: str = "", rev: str = "HEAD") -> ToolResult:
     """One folder at the head commit. A folder that does not exist answers with its nearest folder that does (the intent is
     clear: the model is looking for something around there), saying so."""
     raw = raw.strip().strip("/")
@@ -478,13 +735,13 @@ def ListFilesImpl(ws: RepoView, raw: str, note: str = "") -> ToolResult:
         raw = ""
     wanted, out = raw, ""
     while True:
-        rev = "HEAD"
+        tree = rev
         if raw:
             got = safe_path(ws.co.path, raw)
             if isinstance(got, str):
                 return err(got)
-            rev = f"HEAD:{got[1]}"
-        out = ws.co.git("ls-tree", "-l", rev, check=False)
+            tree = f"{rev}:{got[1]}"
+        out = ws.co.git("ls-tree", "-l", tree, check=False)
         if out.strip() or not raw:
             break
         raw = str(PurePosixPath(raw).parent) if "/" in raw else ""
@@ -523,7 +780,7 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
     return re.compile(out + r"\Z")
 
 
-def find_files(ws: RepoView, pattern: str, raw: str) -> ToolResult:
+def find_files(ws: RepoView, pattern: str, raw: str, rev: str = "HEAD") -> ToolResult:
     """Every file under `raw` (the whole repository when empty) at the head commit whose path, relative to `raw`, matches the glob `pattern`."""
     raw = raw.strip().strip("/")
     spec: list[str] = []
@@ -540,7 +797,7 @@ def find_files(ws: RepoView, pattern: str, raw: str) -> ToolResult:
         return err(f"pattern: {e}")
     rows: list[str] = []
     try:
-        listing = ws.co.git("ls-tree", "-r", "-l", "HEAD", *spec, check=False, timeout=30)
+        listing = ws.co.git("ls-tree", "-r", "-l", rev, *spec, check=False, timeout=30)
     except CheckoutError as e:
         return err(str(e))
     for line in listing.split("\n"):
@@ -560,9 +817,16 @@ def find_files(ws: RepoView, pattern: str, raw: str) -> ToolResult:
 def make_list_files(ws: RepoView) -> ToolSpec:
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         pattern = str(args.get("pattern") or "").strip()
+        rev, label = "HEAD", ws.co.head_sha[:8]
+        if not repogit.is_head(args.get("at") or args.get("ref")):
+            ref = repogit.resolve_ref(ws.co, args.get("at") or args.get("ref"))
+            if isinstance(ref, str):
+                return err(ref)
+            rev, label = ref
         if pattern:
-            return find_files(ws, pattern, str(args.get("path") or ""))
-        return ListFilesImpl(ws, str(args.get("path") or ""))
+            return find_files(ws, pattern, str(args.get("path") or ""), rev)
+        note = f"At {label}:\n" if rev != "HEAD" else ""
+        return ListFilesImpl(ws, str(args.get("path") or ""), note=note, rev=rev)
 
     return ToolSpec(
         name="ListFiles",
@@ -578,6 +842,10 @@ def make_list_files(ws: RepoView) -> ToolSpec:
                     "type": "string",
                     "description": "Glob of file paths to find in all folders under `path` (`*` stays in a folder, `**` crosses folders).",
                 },
+                "at": {
+                    "type": "string",
+                    "description": "Revision to list: `head` (default), `base` (before this PR), or a commit, tag or branch.",
+                },
             },
         },
         handler=handle,
@@ -586,5 +854,12 @@ def make_list_files(ws: RepoView) -> ToolSpec:
 
 
 def repo_tools(view: RepoView) -> list[ToolSpec]:
-    """The tools of this module over `view`: ReadFile, Grep, Definition, Outline, ListFiles."""
-    return [make_read_file(view), make_grep(view), make_definition(view), make_outline(view), make_list_files(view)]
+    """The tools of this module over `view`: ReadFile, Grep, Definition, Outline, ListFiles, History."""
+    return [
+        make_read_file(view),
+        make_grep(view),
+        make_definition(view),
+        make_outline(view),
+        make_list_files(view),
+        repogit.make_history(view),
+    ]

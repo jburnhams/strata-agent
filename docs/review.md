@@ -30,9 +30,10 @@ strata-agent review list                      # what was reviewed, how it ended
 
 | Tool | Does | Limits |
 | --- | --- | --- |
-| `ReadFile(path, start_line, end_line)` | the file at the head commit, every line numbered | confined to the checkout (no `..`, no `.git`, no symlink out); 400-line window; 2 MB; binary refused |
-| `Grep(pattern, paths, fixed, max_matches)` | `git grep` over the tree, `path:line:text` | no pathspec magic; 50 matches by default, 200 at most; 400 characters a line |
-| `ListFiles(path)` | one folder, files with sizes | not recursive; 300 entries |
+| `ReadFile(path, start_line, end_line, lines, match, context, at)` | the file at the head commit (`at: base` or a commit, tag or branch for another revision), every line numbered; `match` shows only matching lines with context; `reads` takes several windows | confined to the checkout (no `..`, no `.git`, no symlink out); 400-line window; 2 MB; binary refused |
+| `Grep(pattern, paths, glob, exclude, fixed, ignore_case, word, output, only_matching, multiline, before, after, context, function, at)` | `git grep` over the tree (Perl-style escapes such as `\d` work), `path:line:text`; `output: files` or `count`; `at` searches another revision; `patterns` takes several searches | no pathspec magic; 50 matches by default, 200 at most; 400 characters a line |
+| `ListFiles(path, pattern, at)` | one folder, files with sizes; with `pattern` (a glob) every matching file in all folders | 300 entries; 200 matches |
+| `History(path, lines, sha, search, code, scope, at, since, author, limit)` | commits of the repository or of a path (following renames); blame of `lines`; one commit (`sha`); search by message or by added/removed text; `scope: pr` for this PR's own commits | blobless clone: blame and `code` fetch contents on demand, 30 s limit; 12,000 characters |
 | `FileDiff(path, context)` | the PR's change to one file with up to 60 lines of context | 14,000 characters |
 | `RunCheck(name)` | a named compile, type check or test run on a scratch copy of the tree | only checks named in `review.json`; see below |
 | `Complete(status, summary, findings)` | ends the review | refused until every finding is anchored (the gate) |
