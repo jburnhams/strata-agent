@@ -12,6 +12,22 @@ Asked for: a round review agent, similar to code review but for rounds / kinds, 
 - **Round reviews page** (asked: store just these reviews, explore the pack and run, show all images, play all audio, ideally in the transcript so every agent benefits): `roundreview/saved.py` (**new**) keeps the kit, each screenshot and clip and the review as artifacts at the end of a run; `GET /api/round-reviews` and `/{run_id}`; `RoundReviewsScreen.tsx` and `RoundReviewScreen.tsx` (**new**, nav "Round reviews"). `ToolResult.audio_refs` (**new**, `tools.py`, `engine.py` ledger field, `mcp_client.py` stores MCP `audio` blocks): audio plays in the run transcript (`RunDetailScreen.tsx`), as pictures already showed. `Listen` keeps the clips it transcribed. Tests: `test_round_review.py`, `test_mcp_client.py`, `RoundReviewsScreen.test.tsx`.
 - Review fixes: Listen is credited to the gate only once a before-answer line's clip was really heard (not on a failure, a missing file, a cap, or an after-answer line); a rate-limited or failed solver or speech model (`sm.Unavailable`, `sm.JobFailed`) now waives or errors as intended; `Complete(done)` requires the `findings` argument (`[]` for none); a round with no screenshot file counts as unseen; the place judge takes each piece once; saved transcripts are kept for clips whose file is missing.
 - First real runs recorded in the doc: counting (no findings), sounds (a /t/ clip heard as "Let's go.", and three more).
+
+## 2026-12-16 (`claude/review-sandbox-share`)
+
+**A share of reviews gets the Python sandbox, so its use can keep being watched**
+Asked for: allow the sandbox on a proportion of reviews to keep finding tool ideas; a probability set in configuration.
+- `src/strataagent/settings.py`: `review_sandbox_percent` (0 to 100, default 0, `10%` accepted).
+- `src/strataagent/review/codetools.py`: `draw` (hash of repo, number and head sha) and `chosen` (a benchmark arm asks outright, else the draw is under the percent and a sandbox can run here); `run_python` host functions and notes per engine (Monty, eryx, QuickJS).
+- `src/strataagent/review/pipeline.py`: `ReviewRuntime.sandbox_percent`; the tool and the prompt note follow `chosen`; the run context records `sandbox`. `src/strataagent/review/runtime.py` passes the setting.
+- `src/strataagent/sandbox.py`: the `eryx` runner (read-only volumes, async host functions, state kept between calls) and the `quickjs` runner; `pyproject.toml` / `uv.lock`: optional extra `engines`.
+- `tests/unit/test_review_codetools.py`, `tests/unit/test_review_sandbox_percent.py` (new), `tests/unit/test_sandbox.py`; `docs/review.md` (section "Python sandbox for a share of reviews").
+- Review fixes: a runner without host functions (subprocess) is never offered (`Runner.hosted`, `sandbox.hosted()`); eryx re-creates its host proxies after a failed call; QuickJS undoes a failed call by rebuilding its context from the calls that succeeded; the JavaScript `glob` refuses `..` and absolute patterns; bench results record `sandbox`; the `review_report_findings` text says every reviewer; unused `wanted()` removed. `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`, `web/tests/integration/SettingsScreen.test.tsx`: the new setting.
+- `.github/workflows/unit.yml`: `uv sync --locked --extra engines`, so the eryx and QuickJS tests run in CI (without them the coverage gate fell to 94.3%). `tests/unit/test_server.py`: the settings round trip lists the new setting.
+- `pyproject.toml`/`uv.lock`: `pyeryx` only on Python 3.12 and up (it has no 3.11 wheel); `src/strataagent/sandbox.py`: the eryx code is excluded from coverage (`# pragma: no cover`), `tests/unit/test_sandbox.py`: its tests carry a Python-version marker and the others fail, not skip, when `engines` is missing.
+- `tests/unit/test_review_codetools.py`: the JavaScript tool (read, `read_text`, glob and its refusals, diff, docs) and the eryx tool (await, docs, hints) run through the review's own functions.
+- Off until `review_sandbox_percent` is set. Check later what the runs with `sandbox: true` still use it for.
+
 ## 2026-12-16 (`claude/review-readfile`)
 
 **`ReadFile` reads a block between two patterns, and as plain text**

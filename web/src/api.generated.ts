@@ -2310,6 +2310,8 @@ export interface components {
             review_report_findings: string;
             /** Review Repos */
             review_repos: string[];
+            /** Review Sandbox Percent */
+            review_sandbox_percent: string;
             /** Review Settle */
             review_settle: string;
             /** Review Since */
@@ -2326,7 +2328,7 @@ export interface components {
              * Sandbox Runner
              * @enum {string}
              */
-            sandbox_runner: "auto" | "monty" | "subprocess";
+            sandbox_runner: "auto" | "monty" | "subprocess" | "eryx" | "quickjs";
             /** Story Judge Model */
             story_judge_model: string;
             /** Story Model */

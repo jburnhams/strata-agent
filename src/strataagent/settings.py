@@ -26,8 +26,11 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
                       its share in pages; `false` skips it, as before 2026-12-11 (docs/review.md, "Large pull requests").
   review_split_chars  a pull request under the size limits whose diff is over this many characters is split between reviewers (as a large one
                       is) instead of read by one reviewer: 0 (default) is off, in every profile; 18000 is the size measured (docs/review.md, "Mid-size pull requests").
+  review_sandbox_percent  the share of reviews (0 to 100, default 0) whose reviewer also gets `run_python`, Python in a sandbox over the repository tools, so its
+                      use can be watched for tool ideas. The draw is made once per pull request head (a hash of repo, number and head sha), so every pass and group of one
+                      review agrees, and a re-run of the same head decides the same way. The runs record `sandbox` in their context. Off by default (docs/review.md).
   review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default: no limit).
-  review_report_findings  `true` gives the reviewers of a large pull request a `ReportFindings` tool (a few findings per call, each with a ref) so a finding is
+  review_report_findings  `true` gives every reviewer (a single review, each pass, each group of a large one) a `ReportFindings` tool (a few findings per call, each with a ref) so a finding is
                       kept as soon as it is made; `false` (default) ends with all findings in `Complete`. Off until measured (docs/review.md).
   review_compaction   `off` (default), or `<characters>:<turns>` such as `120000:4`: once the review's messages hold that many characters, tool results older
                       than that many turns become stubs the model can `Read` back (engine.Compaction). Off until measured. `context:<tokens>` is a safety net
@@ -52,7 +55,7 @@ Diagrams (`strata-agent diagram`, see docs/diagrams.md; a picture drawn to a wri
   diagram_judge_model model that judges each step, a different one from the author (default `free:nemotron-3.5-super-vl-free-opencode`, free, takes pictures).
   diagram_retrospective_model  model that reads a finished diagram run (default: the free group, Muse Ember preferred).
                       A diagram run only uses the free groups (`free`, `free:<model>`, `free-small`...); a paid model is refused unless `--allow-paid`.
-  sandbox_runner  sandbox agents' code tools run Python in: auto (Monty, else a subprocess), monty or subprocess
+  sandbox_runner  sandbox agents' code tools run Python in: auto (Monty, else a subprocess), monty, subprocess, eryx or quickjs
   diagram_font        path of a .ttf or .otf file the renderer draws labels in, instead of the bundled font for the brief's family (Instrument
                       Sans, flashtap's face, the default; or Geist, strata-react's). The renderer never uses system fonts. `--font` overrides it.
 
@@ -156,6 +159,17 @@ def _large_max_comments(value: str) -> str:
         raise ValueError(f"review_large_max_comments is a whole number from 1 to 100, or none, not {value!r}") from None
 
 
+def _percent(value: str) -> str:
+    """A whole number from 0 to 100, with an optional `%` (`10`, `10%`)."""
+    try:
+        n = int(value.strip().removesuffix("%").strip())
+    except ValueError:
+        raise ValueError(f"review_sandbox_percent is a whole number from 0 to 100, not {value!r}") from None
+    if not 0 <= n <= 100:
+        raise ValueError(f"review_sandbox_percent is a whole number from 0 to 100, not {value!r}")
+    return str(n)
+
+
 def _split_chars(value: str) -> str:
     try:
         n = int(value.strip())
@@ -226,6 +240,7 @@ SETTINGS = Settings(
         Setting("review_large", default="true", normalise=boolean),
         Setting("review_large_max_comments", default="none", normalise=_large_max_comments),
         Setting("review_report_findings", default="false", normalise=boolean),
+        Setting("review_sandbox_percent", default="0", normalise=_percent),
         Setting("review_compaction", default="off", normalise=_compaction),
         Setting("review_split_chars", default="0", normalise=_split_chars),
         Setting("review_post", default="false", normalise=boolean),
@@ -237,7 +252,7 @@ SETTINGS = Settings(
         Setting("diagram_judge_model", default="free:nemotron-3.5-super-vl-free-opencode", normalise=non_empty),
         Setting("diagram_retrospective_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("diagram_font", default=""),
-        Setting("sandbox_runner", default="auto", choices=["auto", "monty", "subprocess"]),
+        Setting("sandbox_runner", default="auto", choices=["auto", "monty", "subprocess", "eryx", "quickjs"]),
         Setting("story_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("story_judge_model", default="free:iceman-contributor-free-opencode-api", normalise=non_empty),
         Setting("story_sanity_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
@@ -314,7 +329,7 @@ def review_compaction() -> tuple[int, int] | None:
 
 
 def review_report_findings() -> bool:
-    """Whether a large pull request's reviewers report findings as they go (`ReportFindings`) instead of all in `Complete`."""
+    """Whether every reviewer reports findings as they go (`ReportFindings`) instead of all in `Complete`."""
     return SETTINGS.get("review_report_findings") == "true"
 
 
@@ -322,6 +337,11 @@ def review_large_max_comments() -> int | None:
     """Comments a large pull request posts at most; None is no limit."""
     value = SETTINGS.get("review_large_max_comments")
     return None if value == "none" else int(value)
+
+
+def review_sandbox_percent() -> int:
+    """The share of reviews (0 to 100) whose reviewer also gets `run_python`."""
+    return int(SETTINGS.get("review_sandbox_percent"))
 
 
 def review_split_chars() -> int:

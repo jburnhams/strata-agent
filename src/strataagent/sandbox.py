@@ -33,6 +33,7 @@ functions it used), the runtime and library versions, the execution parameters, 
 (`reproduce` re-runs the generator and compares hashes), cheap modification (edit the source and run it again), provenance and
 reusable generators. Monty's own snapshots are an optimisation for undoing a failed call, never the stored form."""
 
+import ast
 import contextlib
 import functools
 import hashlib
@@ -192,6 +193,15 @@ def _split_files(output: str) -> tuple[str, list[SandboxFile], list[str]]:
     return "\n".join(kept), files, dropped
 
 
+@dataclass(frozen=True)
+class Mount:
+    """A host folder the code can read, read-only, at `virtual_path` (symlinks, `..` and writes are refused by the engine). Monty only: the
+    subprocess runner ignores mounts, so code that needs one must not be offered there."""
+
+    host_path: str
+    virtual_path: str = "/repo"
+
+
 class RunnerSession(Protocol):
     def feed(self, code: str, functions: dict[str, Callable[..., Any]] | None = None) -> SandboxResult:
         """Run `code`. `functions` are host functions the code may call by name; a runner that cannot offer them (the
@@ -209,7 +219,15 @@ class Runner(Protocol):
 
     def available(self) -> bool: ...
 
-    def open(self, prelude: str) -> RunnerSession: ...
+    @property
+    def language(self) -> str: ...
+
+    @property
+    def hosted(self) -> bool:
+        """Whether code can read mounts and call host functions (`feed(functions=...)`); the subprocess runner cannot."""
+        ...
+
+    def open(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> RunnerSession: ...
 
 
 # --- the subprocess runner ---
@@ -263,7 +281,8 @@ def _clip(text: str) -> str:
 
 
 class _SubprocessSession:
-    def __init__(self, prelude: str) -> None:
+    def __init__(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> None:
+        del mounts
         self.cells: list[str] = [prelude]
 
     def close(self) -> None:
@@ -329,12 +348,17 @@ class _MontySession:
     state is dumped, and a failed call is undone by restoring the dump into a fresh session: a failed call has no effect,
     as with the subprocess runner. It also lets code call host functions (`feed(code, functions)`)."""
 
-    def __init__(self, prelude: str) -> None:
+    def __init__(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> None:
         self._monty: Any = importlib.import_module("pydantic_monty")
         self._stack: contextlib.ExitStack | None = None
         self._session: Any = None
+        # Read-only mounts of host folders (the first one is the working folder), so code reads files with open(), pathlib and os.walk.
+        self._mount: list[Any] = [
+            self._monty.MountDir(host_path=m.host_path, virtual_path=m.virtual_path, mode="read-only") for m in mounts
+        ]
+        self._fs: dict[str, Any] = {"mount": self._mount, "cwd": mounts[0].virtual_path} if mounts else {}
         self._open(None)
-        self._session.feed_run(prelude, print_callback=_mute)
+        self._session.feed_run(prelude, print_callback=_mute, **self._fs)
         self._snap: bytes = self._session.dump()
 
     def _open(self, state: bytes | None) -> None:
@@ -365,7 +389,7 @@ class _MontySession:
                 lines.append(text)
 
         try:
-            value = self._session.feed_run(code, print_callback=collect, external_lookup=functions or {})
+            value = self._session.feed_run(code, print_callback=collect, external_lookup=functions or {}, **self._fs)
         except self._monty.MontyError as e:
             self._open(self._snap)
             return SandboxResult(False, error=f"The code failed: {_clip(str(e).strip())}")
@@ -384,22 +408,218 @@ def _monty_available() -> bool:
     return True
 
 
+class _EryxSession:  # pragma: no cover - needs pyeryx (Python 3.12+); its tests run there
+    """eryx (the `pyeryx` package): full CPython in WebAssembly. The mounts are read-only volumes (symlinks and `..` out of the
+    folder are refused, writes fail); no network, no processes, no shell. Host functions are async there, so code calls them with
+    `await name(...)` (top-level await works). A failed call is undone by restoring the state taken after the last good call."""
+
+    language = "python"
+
+    def __init__(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> None:
+        eryx: Any = importlib.import_module("eryx")
+        self._fns: dict[str, Callable[..., Any]] = {}
+        self._named: set[str] = set()
+        registry = eryx.CallbackRegistry()
+
+        @registry.callback(name="_host", description="Call a host function by name.")
+        def _host(name: str, args: list[Any], kwargs: dict[str, Any]) -> Any:
+            fn = self._fns.get(name)
+            if fn is None:
+                raise NameError(f"no host function {name!r}")
+            return fn(*args, **kwargs)
+
+        limits = eryx.ResourceLimits(
+            execution_timeout_ms=TIMEOUT_S * 1000, max_memory_bytes=512 << 20, max_callback_invocations=100_000
+        )
+        self._session: Any = eryx.Session(
+            volumes=[(m.host_path, m.virtual_path, True) for m in mounts] or None,
+            callbacks=registry,
+            resource_limits=limits,
+        )
+        first = mounts[0].virtual_path if mounts else None
+        self._run((f"import os\nos.chdir({first!r})\n" if first else "") + prelude)
+        self._snap: Any = self._session.snapshot_state()
+        self._snap_named: set[str] = set()  # the proxies the snapshot holds: a restore takes the others away
+
+    def _run(self, code: str) -> str:
+        return str(self._session.execute(code).stdout.decode("utf-8", "replace"))
+
+    def close(self) -> None:
+        self._session = None
+
+    def _proxies(self, names: list[str]) -> str:
+        fresh = [n for n in names if n not in self._named]
+        self._named.update(fresh)
+        return "".join(f"async def {n}(*a, **k):\n    return await _host({n!r}, list(a), k)\n" for n in fresh)
+
+    def feed(self, code: str, functions: dict[str, Callable[..., Any]] | None = None) -> SandboxResult:
+        self._fns = dict(functions or {})
+        try:
+            proxies = self._proxies(list(self._fns))
+            if proxies:
+                self._run(proxies)
+            head, last = _split_last_expression(code)
+            out = self._run(head)
+            value = ""
+            if last is not None:
+                out += self._run("__eryx_value = " + last)
+                value = self._run("print(repr(__eryx_value), end='')")
+                if value == "None":
+                    value = ""
+        except Exception as e:
+            self._session.restore_state(self._snap)
+            self._named = set(self._snap_named)
+            return SandboxResult(False, error=f"The code failed: {_clip(_eryx_error(e))}")
+        if len(out) > MAX_OUTPUT:
+            self._session.restore_state(self._snap)
+            self._named = set(self._snap_named)
+            return SandboxResult(False, error=f"The code printed {len(out)} characters; the most is {MAX_OUTPUT}.")
+        self._snap = self._session.snapshot_state()
+        self._snap_named = set(self._named)
+        return SandboxResult(True, output=out, value=value)
+
+
+def _eryx_error(e: Exception) -> str:  # pragma: no cover - see _EryxSession
+    """The traceback's last lines: the user's frames and the exception, without the engine's own frames."""
+    text = str(e).strip()
+    lines = [ln for ln in text.splitlines() if "_eryx_exec" not in ln and 'File "<string>"' not in ln]
+    return "\n".join(lines[-12:]) or text
+
+
+def _split_last_expression(code: str) -> tuple[str, str | None]:  # pragma: no cover - see _EryxSession
+    """(code without its last statement, that statement's source) when the last statement is an expression; else (code, None)."""
+    try:
+        tree = compile(code, "<code>", "exec", flags=ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+    except SyntaxError:
+        return code, None
+    if not isinstance(tree, ast.Module) or not tree.body or not isinstance(tree.body[-1], ast.Expr):
+        return code, None
+    node = tree.body[-1]
+    if node.col_offset != 0:  # `import x; f(x)` on one line: the statements before it would be lost
+        return code, None
+    lines = code.splitlines()
+    head = "\n".join(lines[: node.lineno - 1])
+    expr = ast.get_source_segment(code, node.value)
+    return (head, expr) if expr else (code, None)
+
+
+def _eryx_available() -> bool:
+    try:
+        importlib.import_module("eryx")
+    except ImportError:
+        return False
+    return True
+
+
+# JavaScript: console.log and print collect into one buffer; host functions are plain functions.
+_QJS_PRELUDE = """
+var __out = [];
+var __fmt = (a) => a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ');
+var console = { log: (...a) => { __out.push(__fmt(a)); }, error: (...a) => { __out.push(__fmt(a)); } };
+var print = console.log;
+"""
+
+
+class _QuickJSSession:
+    """quickjs-rs: JavaScript (QuickJS) in WebAssembly, driven from Python. No files, network, console or modules: the code reads
+    the checkout through the host functions only. Declarations (`var`, `let`, functions) stay between calls."""
+
+    language = "javascript"
+
+    def __init__(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> None:
+        self._qjs: Any = importlib.import_module("quickjs_rs")
+        self._runtime: Any = self._qjs.Runtime(memory_limit=256 << 20)
+        self._prelude = prelude
+        self._cells: list[
+            str
+        ] = []  # the calls that succeeded: a failed call is undone by building the context again and running these
+        self._named: set[str] = set()
+        self._fns: dict[str, Callable[..., Any]] = {}
+        self._ctx: Any = self._fresh()
+
+    def _fresh(self) -> Any:
+        ctx = self._runtime.new_context(timeout=float(TIMEOUT_S))
+        ctx.eval(_QJS_PRELUDE)
+        if self._prelude:
+            ctx.eval(self._prelude)
+        return ctx
+
+    def _rollback(self) -> None:
+        """QuickJS has no snapshot: a call that failed (or printed too much) may have declared names (`const x`, so a retry would fail on the
+        redeclaration), so the context is built again from the calls that succeeded, as the other runners restore their last good state."""
+        with contextlib.suppress(Exception):
+            self._ctx.close()
+        self._ctx = self._fresh()
+        self._named = set()
+        for n in self._fns:
+            self._install(n)
+        for cell in self._cells:
+            with contextlib.suppress(Exception):
+                self._ctx.eval("__out.length = 0;")
+                self._ctx.eval(cell)
+
+    def close(self) -> None:
+        for h in (self._ctx, self._runtime):
+            with contextlib.suppress(Exception):
+                h.close()
+
+    def _install(self, name: str) -> None:
+        def call(*args: Any) -> Any:
+            return self._fns[name](*args)
+
+        call.__name__ = name
+        self._ctx.function(call)
+        self._named.add(name)
+
+    def feed(self, code: str, functions: dict[str, Callable[..., Any]] | None = None) -> SandboxResult:
+        self._fns = dict(functions or {})
+        for n in self._fns:
+            if n not in self._named:
+                self._install(n)
+        try:
+            self._ctx.eval("__out.length = 0;")
+            value = self._ctx.eval(code)
+            lines = self._ctx.eval("__out")
+            out = "".join(f"{ln}\n" for ln in lines)
+        except Exception as e:
+            self._rollback()
+            return SandboxResult(False, error=f"The code failed: {_clip(str(e).strip())}")
+        if len(out) > MAX_OUTPUT:
+            self._rollback()
+            return SandboxResult(False, error=f"The code printed {len(out)} characters; the most is {MAX_OUTPUT}.")
+        self._cells.append(code)
+        shown = "" if value is None or value is self._qjs.UNDEFINED else json.dumps(value, default=str)
+        return SandboxResult(True, output=out, value=shown)
+
+
+def _quickjs_available() -> bool:
+    try:
+        importlib.import_module("quickjs_rs")
+    except ImportError:
+        return False
+    return True
+
+
 @dataclass(frozen=True)
 class _Runner:
     name: str
     _available: Callable[[], bool]
-    _open: Callable[[str], RunnerSession]
+    _open: Callable[..., RunnerSession]
+    language: str = "python"
+    hosted: bool = True
 
     def available(self) -> bool:
         return self._available()
 
-    def open(self, prelude: str) -> RunnerSession:
-        return self._open(prelude)
+    def open(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> RunnerSession:
+        return self._open(prelude, mounts)
 
 
 RUNNERS: dict[str, Runner] = {
     "monty": _Runner("monty", _monty_available, _MontySession),
-    "subprocess": _Runner("subprocess", _subprocess_available, _SubprocessSession),
+    "subprocess": _Runner("subprocess", _subprocess_available, _SubprocessSession, hosted=False),
+    "eryx": _Runner("eryx", _eryx_available, _EryxSession),
+    "quickjs": _Runner("quickjs", _quickjs_available, _QuickJSSession, "javascript"),
 }
 _AUTO = ("monty", "subprocess")
 
@@ -420,6 +640,12 @@ def available() -> bool:
     return runner() is not None
 
 
+def hosted() -> bool:
+    """Whether the runner that would serve code can read mounts and call host functions, as a code tool over a checkout needs."""
+    r = runner()
+    return r is not None and r.hosted
+
+
 # --- the session a task holds ---
 
 
@@ -427,8 +653,10 @@ class CodeSession:
     """A persistent REPL scoped to one agent task: the prelude, then every call's code in one namespace. Opened on first
     use and closed when the session is dropped, so a task that never runs code costs nothing."""
 
-    def __init__(self, prelude: str = "") -> None:
+    def __init__(self, prelude: str = "", mounts: tuple[Mount, ...] = ()) -> None:
+        self._extra = prelude
         self.prelude = BASE_PRELUDE + prelude
+        self.mounts = mounts
         self.calls = 0
         # The calls that succeeded since the last reset, in order: what a rebuild or a generator needs, because the last call
         # alone may depend on definitions from earlier ones.
@@ -442,7 +670,7 @@ class CodeSession:
             r = runner()
             if r is None:
                 raise RuntimeError("Code cannot be run on this machine: no sandbox can run here.")
-            self._inner = r.open(self.prelude)
+            self._inner = r.open(self.prelude if r.language == "python" else self._extra, self.mounts)
             self._finalizer = weakref.finalize(self, self._inner.close)
         return self._inner
 

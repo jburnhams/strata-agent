@@ -330,3 +330,80 @@ def test_code_that_runs_too_long_in_the_subprocess_runner_is_stopped(monkeypatch
     got = s.feed("while True:\n    pass")
     assert not got.ok
     assert "longer than 1 s" in got.error or "stopped" in got.error or "time" in got.error.lower()
+
+
+# --- the other engines (optional: the `engines` extra) ---
+
+
+NEEDS_ERYX = pytest.mark.skipif(sys.version_info < (3, 12), reason="pyeryx has no wheel for Python 3.11")
+
+
+def _only(name: str, monkeypatch: pytest.MonkeyPatch) -> sandbox.CodeSession:
+    r = sandbox.RUNNERS[name]
+    assert r.available(), f"{name} is not installed: `uv sync --extra engines`"
+    monkeypatch.setattr(sandbox, "runner", lambda: r)
+    return sandbox.CodeSession("")
+
+
+@NEEDS_ERYX
+def test_eryx_reads_the_mount_read_only_and_calls_host_functions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a.txt").write_text("hello")
+    monkeypatch.setattr(sandbox, "runner", lambda: sandbox.RUNNERS["eryx"])
+    s = sandbox.CodeSession("", mounts=(sandbox.Mount(str(tmp_path), "/repo"),))
+    assert s.run("print(open('a.txt', encoding='utf-8', errors='replace').read(), end='')").output == "hello"
+    assert not s.run("open('new', 'w')").ok
+    r = s.run("x = await twice(4)\nx + 1", functions={"twice": lambda n: n * 2})
+    assert r.ok
+    assert r.value == "9"
+    assert s.run("x").value == "8"  # state stays
+    bad = s.run("import subprocess\nsubprocess.run(['ls'])")
+    assert not bad.ok
+    assert "does not support processes" in (bad.error or "")
+    assert s.run("x").value == "8"  # a failed call changes nothing
+    s.close()
+
+
+def test_quickjs_runs_javascript_with_host_functions(monkeypatch: pytest.MonkeyPatch) -> None:
+    s = _only("quickjs", monkeypatch)
+    r = s.run("var n = 3; console.log('a', {b: 1}); host(n)", functions={"host": lambda n: n + 1})
+    assert r.ok
+    assert r.output == 'a {"b":1}\n'
+    assert r.value == "4"
+    assert s.run("n * 2").value == "6"
+    assert not s.run("missing.x").ok
+    assert not s.run("require('fs')").ok
+    s.close()
+
+
+@NEEDS_ERYX
+def test_eryx_keeps_its_host_functions_after_a_failed_first_call(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(sandbox, "runner", lambda: sandbox.RUNNERS["eryx"])
+    s = sandbox.CodeSession("", mounts=(sandbox.Mount(str(tmp_path), "/repo"),))
+    fns = {"twice": lambda n: n * 2}
+    assert not s.run("await twice(1)\nraise ValueError('first call fails')", functions=fns).ok
+    again = s.run("await twice(4)", functions=fns)
+    assert again.ok
+    assert again.value == "8"
+    s.close()
+
+
+def test_quickjs_undoes_a_failed_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    s = _only("quickjs", monkeypatch)
+    assert s.run("var keep = 1; keep").ok
+    bad = s.run("const half = 2; var also = 3; missing.x")
+    assert not bad.ok
+    retry = s.run("const half = 5; half + keep")  # `const half` is not 'already declared'
+    assert retry.ok
+    assert retry.value == "6"
+    assert s.run("typeof also").value == '"undefined"'
+    s.close()
+
+
+def test_the_subprocess_runner_is_not_hosted() -> None:
+    assert not sandbox.RUNNERS["subprocess"].hosted
+    assert sandbox.RUNNERS["monty"].hosted
+    assert sandbox.RUNNERS["eryx"].hosted
