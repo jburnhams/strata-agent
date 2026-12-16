@@ -2,6 +2,7 @@
 and deterministic pre-completion gates (including the frozen acceptance-criteria check)."""
 
 import copy
+import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -87,6 +88,9 @@ class ToolResult:
     normalisations: int = 0
     # Optional per-call override for read-only classification (e.g. deferred MCP CallMcpTool forwarding readOnlyHint).
     read_only: bool | None = None
+    # Tools this call makes visible from the next turn (`ToolGroup.reveal`): a tool that only makes sense once something exists
+    # (the artifact reader after an artifact is made) is deferred until the tool that makes it asks for it here.
+    reveal: list[str] = field(default_factory=_empty_strs)
 
 
 # How long a parked task waits before its result is fetched again after a local storage failure.
@@ -123,6 +127,9 @@ class ToolSpec:
     # Budget admission point this tool is checked at, when it is not an ordinary tool start (`sub_agent_spawn` for
     # SpawnSubagent). The engine records a refusal under this name, so the event says which point refused.
     admission: str | None = None
+    # A short entry shown as the tool's description until it is first used: the first result then carries the full `description`
+    # (progressive disclosure, so a tool that is rarely used costs a line of context, not its whole manual).
+    brief: str | None = None
 
 
 @dataclass
@@ -189,6 +196,7 @@ class ToolGroup:
         self._overrides: dict[str, ToolOverride] = dict(overrides or {})
         self._by_public_name: dict[str, tuple[ToolSpec, ToolOverride]] = {}
         self.max_result_chars = max_result_chars
+        self._expanded: set[str] = set()  # tools with a `brief` whose full description has been given
         # Keyed by a server's key: polls an acknowledged task on that server by its saved identity, for a run whose
         # new catalog no longer exposes the tool the task was started with.
         self.task_pollers: dict[str, Callable[[ToolContext, dict[str, Any]], ToolResult]] = {}
@@ -201,6 +209,29 @@ class ToolGroup:
         if public in self._by_public_name:
             raise ValueError(f"Duplicate tool name in ToolGroup: {public}")
         self._by_public_name[public] = (spec, ov)
+
+    def reveal(self, names: list[str]) -> list[str]:
+        """Make the named `deferred` tools visible from the next turn; returns the ones that were deferred (the rest are left alone)."""
+        done: list[str] = []
+        for name in names:
+            entry = self._by_public_name.get(name)
+            if entry is not None and entry[1].visibility == "deferred":
+                entry[1].visibility = "loaded"
+                done.append(name)
+        return done
+
+    def deferred(self) -> dict[str, str]:
+        """The tools not yet visible, each with its short entry (its `brief`, else the first line of its description)."""
+        return {
+            name: spec.brief or spec.description.splitlines()[0]
+            for name, (spec, ov) in self._by_public_name.items()
+            if ov.visibility == "deferred"
+        }
+
+    def describe(self, name: str) -> str:
+        """A tool's full description and parameters, as a model would be shown them."""
+        spec, ov = self._by_public_name[name]
+        return f"{name}: {ov.description or spec.description}\nParameters: {json.dumps(spec.parameters)}"
 
     def ending_names(self) -> set[str]:
         """Names of granted tools allowed to end a run (`use` in `finish` | `both`)."""
@@ -266,7 +297,8 @@ class ToolGroup:
                     "type": "function",
                     "function": {
                         "name": public,
-                        "description": ov.description or spec.description,
+                        "description": ov.description
+                        or (spec.brief if spec.brief and public not in self._expanded else spec.description),
                         "parameters": params,
                     },
                 }
@@ -294,6 +326,13 @@ class ToolGroup:
         spec, ov = entry
         if ov.visibility == "hidden":
             return ToolResult(text=f"Error: tool '{name}' is not available.", is_error=True)
+        if ov.visibility == "deferred":
+            # Asked for before it was shown: it is shown now (from the next turn), with what the call needed to be right.
+            self.reveal([name])
+            return ToolResult(
+                text=f"'{name}' was not loaded yet and is now. Call it again as described:\n{self.describe(name)}",
+                is_error=True,
+            )
         if (
             endings_only
             and spec.use not in ("finish", "both")
@@ -331,6 +370,8 @@ class ToolGroup:
             return ToolResult(text=f"Error executing '{name}': {e}", is_error=True, normalisations=norm_count)
 
         result.normalisations += norm_count
+        if result.reveal:
+            self.reveal(result.reveal)
         if len(result.text) > self.max_result_chars and result.ending_status is None and not spec.no_spill:
             total_lines = len(result.text.splitlines())
             ref = store_text(
@@ -344,7 +385,50 @@ class ToolGroup:
             )
             result.artifacts.append(ref)
             result.text = format_stub(ref, preview_text(result.text), total_lines=total_lines)
+        if spec.brief and name not in self._expanded and not result.is_error:
+            # After the spill above, so a long result's stub still carries the description instead of storing it away with the text.
+            self._expanded.add(name)
+            result.text += f"\n\n[{name}: full description, shown once]\n{spec.description}"
         return result
+
+
+def make_reveal_tool(group: ToolGroup, *, name: str = "RevealTools") -> ToolSpec | None:
+    """The tool a model uses to ask for the `deferred` tools in `group` (each listed with its short entry); None when nothing is deferred.
+    Asking returns the tool's full description and parameters, and it is advertised from the next turn."""
+    entries = group.deferred()
+    if not entries:
+        return None
+
+    def _handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        raw = args.get("names", args.get("name"))
+        wanted = (
+            [raw] if isinstance(raw, str) else [str(n) for n in cast(list[Any], raw)] if isinstance(raw, list) else []
+        )
+        wanted = [w.strip() for w in wanted if w.strip()]
+        if not wanted:
+            return ToolResult(text="Error: give `names`: " + ", ".join(sorted(group.deferred())) + ".", is_error=True)
+        known = set(group.deferred())
+        got = group.reveal([w for w in wanted if w in known])
+        lines = [group.describe(g) for g in got]
+        lines += [f"{w}: already available or unknown." for w in wanted if w not in got]
+        return ToolResult(
+            text="Now available from the next turn:\n\n" + "\n\n".join(lines) if got else "\n".join(lines)
+        )
+
+    listing = "; ".join(f"{n}: {b}" for n, b in sorted(entries.items()))
+    return ToolSpec(
+        name=name,
+        description=f"Ask for tools that are not loaded yet. Available on request: {listing}.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "names": {"type": "array", "items": {"type": "string"}, "description": "Tool names to load."},
+            },
+            "required": ["names"],
+        },
+        handler=_handle,
+        read_only=True,
+    )
 
 
 def make_complete_tool(
