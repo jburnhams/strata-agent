@@ -876,6 +876,7 @@ def cmd_diagram_search(a: argparse.Namespace) -> int:
             probe=a.probe,
             top_up=a.top_up,
             margin=a.margin,
+            cost_weight=a.cost_weight,
             t0=a.temperature,
             cooling=a.cooling,
             seed=a.seed,
@@ -886,10 +887,10 @@ def cmd_diagram_search(a: argparse.Namespace) -> int:
         sys.exit(str(e))
     print()
     print("ranking (reference fidelity; own = the combination's scorer's gap to the reference):")
-    for r in search.ranking(records):
+    for r in search.ranking(records, cost_weight=a.cost_weight):
         gap = r.agreement()
         print(
-            f"  {r.mean:.3f} on {r.n:2}  {r.combo.label}  cost ${r.cost:.3f}"
+            f"  {r.mean:.3f} on {r.n:2}  {r.combo.label}  ${r.cost_per_run or 0:.4f}/run (total ${r.cost:.3f}, measuring ${r.ref_cost:.3f})"
             + (f"  own gap {gap:.3f}" if gap is not None else "")
         )
     if a.out:
@@ -905,11 +906,14 @@ def cmd_diagram_search(a: argparse.Namespace) -> int:
                             mean=r.mean,
                             n=r.n,
                             cost=r.cost,
+                            ref_cost=r.ref_cost,
+                            cost_per_run=r.cost_per_run,
+                            value=r.value(a.cost_weight),
                             fidelity=r.fidelity,
                             own=r.own,
                             agreement=r.agreement(),
                         )
-                        for r in search.ranking(records, min_n=0)
+                        for r in search.ranking(records, min_n=0, cost_weight=a.cost_weight)
                     ],
                     "steps": [
                         {
@@ -1408,6 +1412,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     ds_.add_argument("--top-up", type=int, default=8, help="more briefs given to one that is not clearly behind")
     ds_.add_argument(
         "--margin", type=float, default=0.10, help="how far behind the best a probe may be and still get more briefs"
+    )
+    ds_.add_argument(
+        "--cost-weight",
+        type=float,
+        default=0.0,
+        help="fidelity given up per USD of list cost per run: the search maximises mean fidelity less this times the cost of a run (0: fidelity only; cost is reported either way)",
     )
     ds_.add_argument("--temperature", type=float, default=0.10, help="starting temperature, in fidelity units")
     ds_.add_argument("--cooling", type=float, default=0.85, help="temperature multiplier per step")

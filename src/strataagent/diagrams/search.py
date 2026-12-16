@@ -74,7 +74,10 @@ class Result:
 
     fidelity: dict[str, float | None]
     own: dict[str, float | None] = dataclasses.field(default_factory=lambda: {})
-    cost: float = 0.0
+    cost: float = (
+        0.0  # the combination's own runs (author, judge, scorer, sub-agents) at list price: what using it costs
+    )
+    ref_cost: float = 0.0  # the reference scorer's calls: the price of measuring, not of the combination
 
 
 @dataclasses.dataclass
@@ -85,6 +88,18 @@ class Record:
     fidelity: dict[str, float] = dataclasses.field(default_factory=lambda: {})
     own: dict[str, float] = dataclasses.field(default_factory=lambda: {})
     cost: float = 0.0
+    ref_cost: float = 0.0
+    runs: int = 0  # runs the cost covers (lost runs cost money too, so they count here but not in n)
+
+    @property
+    def cost_per_run(self) -> float | None:
+        return self.cost / self.runs if self.runs else None
+
+    def value(self, cost_weight: float = 0.0) -> float | None:
+        """What the search maximises: the mean reference fidelity less `cost_weight` times the list cost of a run (USD)."""
+        if self.mean is None:
+            return None
+        return self.mean - cost_weight * (self.cost_per_run or 0.0)
 
     @property
     def n(self) -> int:
@@ -105,6 +120,8 @@ class Record:
                 self.fidelity[title] = v
         self.own.update({t: v for t, v in r.own.items() if v is not None})
         self.cost += r.cost
+        self.ref_cost += r.ref_cost
+        self.runs += len(r.fidelity)
 
 
 @dataclasses.dataclass
@@ -130,6 +147,7 @@ def anneal(
     probe: int = 4,
     top_up: int = 8,
     margin: float = 0.10,
+    cost_weight: float = 0.0,
     t0: float = 0.10,
     cooling: float = 0.85,
     seed: int = 0,
@@ -160,10 +178,10 @@ def anneal(
         if todo:
             r = evaluate(c, todo)
             rec.add(r)
-            spend += r.cost
+            spend += r.cost + r.ref_cost
 
     def best_mean() -> float | None:
-        ms = [r.mean for r in records.values() if r.mean is not None]
+        ms = [v for r in records.values() if (v := r.value(cost_weight)) is not None]
         return max(ms) if ms else None
 
     for i in range(steps):
@@ -178,9 +196,9 @@ def anneal(
         lead = best_mean()
         # a combination clearly behind the best so far is dropped after its probe, and stays dropped when the walk comes back to it; one still
         # in the running gets more briefs each visit (it firms up the estimate the search stands on)
-        if rec.mean is not None and (lead is None or rec.mean >= lead - margin):
+        if (v := rec.value(cost_weight)) is not None and (lead is None or v >= lead - margin):
             ensure(cand, rec.n + top_up if have else probe + top_up)
-        m = rec.mean
+        m = rec.value(cost_weight)
         if i == 0:
             accepted = True
         elif m is None:
@@ -191,7 +209,9 @@ def anneal(
             accepted = rng.random() < math.exp((m - current_mean) / temp)
         if accepted:
             current, current_mean = cand, m
-        best = max((r for r in records.values() if r.mean is not None), key=lambda r: r.mean or 0.0, default=None)
+        best = max(
+            (r for r in records.values() if r.mean is not None), key=lambda r: r.value(cost_weight) or 0.0, default=None
+        )
         trail.append(Step(i, cand, order[: rec.n], m, accepted, temp, best.combo if best else None))
         log(
             f"step {i + 1}/{steps}: {cand.label} "
@@ -202,11 +222,11 @@ def anneal(
     return records, trail
 
 
-def ranking(records: dict[Combo, Record], *, min_n: int = 1) -> list[Record]:
-    """The combinations with at least `min_n` scored briefs, best mean first (more briefs first on a tie)."""
+def ranking(records: dict[Combo, Record], *, min_n: int = 1, cost_weight: float = 0.0) -> list[Record]:
+    """The combinations with at least `min_n` scored briefs, best value first (more briefs first on a tie)."""
     return sorted(
         (r for r in records.values() if r.n >= min_n and r.mean is not None),
-        key=lambda r: (-(r.mean or 0.0), -r.n),
+        key=lambda r: (-(r.value(cost_weight) or 0.0), -r.n),
     )
 
 
@@ -254,7 +274,7 @@ def evaluator(
             ask = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
             out = Result(fidelity={})
             for row in rows:
-                out.cost += row.cost_usd
+                out.cost += row.list_cost_usd
                 out.own[row.brief] = row.fidelity
                 if row.infra or (row.run_id is None and not row.error):
                     out.fidelity[row.brief] = None
@@ -273,7 +293,7 @@ def evaluator(
                     got = fidelity.score_run(
                         s, row.run_id, by_title[row.brief], sha, model=reference, client=ask, root=root
                     )
-                    out.cost += got.cost_usd
+                    out.ref_cost += got.cost_usd
                     out.fidelity[row.brief] = got.score
                 except (RuntimeError, ValueError, KeyError, llm.LlmError):
                     out.fidelity[row.brief] = None

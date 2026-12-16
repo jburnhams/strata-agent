@@ -186,3 +186,20 @@ def test_the_command_searches_with_the_real_evaluator_and_a_reference_scorer(db_
         cli.main(
             ["diagram-search", str(corpus), "--experiment", "t", "--authors", "a", "--judges", "a", "--reference", "r"]
         )
+
+
+def test_a_cost_weight_makes_a_cheaper_slightly_worse_combination_win():
+    cheap, dear = S.Combo("a1", "j1", "s1"), S.Combo("a2", "j1", "s1")
+    space = S.Space(("a1", "a2"), ("j1",), ("s1",))
+
+    def evaluate(c, titles):
+        return S.Result(
+            dict.fromkeys(titles, 0.8 if c == cheap else 0.85), cost=(0.001 if c == cheap else 0.05) * len(titles)
+        )
+
+    for weight, winner in ((0.0, dear), (2.0, cheap)):
+        records, _ = S.anneal(space, TITLES, evaluate, steps=6, cost_weight=weight, seed=0)
+        top = S.ranking(records, cost_weight=weight)[0]
+        assert top.combo == winner
+    assert records[dear].cost_per_run == pytest.approx(0.05)
+    assert records[dear].value(2.0) == pytest.approx(0.85 - 0.1)
