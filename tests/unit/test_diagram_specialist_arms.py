@@ -455,3 +455,48 @@ def test_a_start_arm_reuses_the_drawing_a_specialist_already_made_and_draws_only
         specialist_run=other,
     )
     assert len(other.calls) == 1
+
+
+def test_labels_name_the_arms_for_judging_and_an_export_writes_each_drawing_with_the_spec(
+    db_session: Session, tmp_path: Path
+):
+    from strataagent.diagrams import export
+
+    assert export.label("svg:monty_xml") == "agent"
+    assert export.label("svg:monty_xml@svgdraw-omnisvg-4b") == "agent+omnisvg-4b"
+    assert export.label("specialist:svgdraw-svgthinker-7b") == "specialist-svgthinker-7b"
+    assert export.label("svg:direct_xml") == "svg-direct-xml"
+    brief = make_brief()
+    client = AuthorAndJudge([], [])
+    arms.compare(
+        db_session,
+        [brief],
+        arms=["specialist:svgdraw-om"],
+        score=False,
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        specialist_run=FakeModels(),
+        experiment="blind",
+    )
+    arms.compare(
+        db_session,
+        [brief],
+        arms=["specialist:svgdraw-om"],
+        score=False,
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        specialist_run=FakeModels(),
+        experiment="other",
+    )
+    out = tmp_path / "export"
+    manifest = export.export(db_session, ["blind"], out, {brief.title: "t1-hen"}, root=tmp_path)
+    assert [d["arm"] for d in manifest["drawings"]] == ["specialist-om"]
+    assert (out / "specialist-om" / "t1-hen.svg").read_text().startswith("<svg")
+    assert (out / "specialist-om" / "t1-hen.png").read_bytes().startswith(b"\x89PNG")
+    assert manifest["briefs"]["t1-hen"]["title"] == brief.title
+    assert json.loads((out / "manifest.json").read_text())["drawings"][0]["experiment"] == "blind"
+    assert (
+        export.export(db_session, ["none"], tmp_path / "e2", {brief.title: "t1-hen"}, root=tmp_path)["drawings"] == []
+    )

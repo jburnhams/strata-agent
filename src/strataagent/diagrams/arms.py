@@ -282,6 +282,7 @@ def compare(
                     specialist_eval.stored_draft(db_session, row.brief, start_model, root=root) if start_model else None
                 )
                 if start_xml is None:  # none stored yet: ask the model
+                    db_session.commit()  # which may take minutes to load: no transaction held open meanwhile
                     start_xml, _ = specialist.draft(
                         by_title[row.brief], model=start_model or None, run=specialist_run or specialist.runner()
                     )
