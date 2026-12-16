@@ -27,7 +27,18 @@ from strata_python.http import HttpError
 
 from strataagent import engine, pipelines
 from strataagent.builtins import make_read_tool
-from strataagent.review import codetools, followup, interrupt, large, passes, post, reported, shares, toolnotes
+from strataagent.review import (
+    codetools,
+    followup,
+    interrupt,
+    large,
+    modelshare,
+    passes,
+    post,
+    reported,
+    shares,
+    toolnotes,
+)
 from strataagent.review import findings as findings_mod
 from strataagent.review.config import ReviewConfig
 from strataagent.review.diff import (
@@ -558,7 +569,7 @@ def review_stage(
         prompt += toolnotes.text(now, data)  # the notes of the tools this review is offered (run_python, History)
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
-            model=rt.model,
+            model=modelshare.pick(rt.model, data),
             priority="high",
             system_prompt=prompt,
             initial_user_message=message(data) if message else str(data["envelope"]),
@@ -641,7 +652,7 @@ def review_stage(
         run_id = fu.get("resume_run_id") if fu is not None else None
         if not run_id:
             return None
-        return followup.resume_start(s, int(run_id), str(data["envelope"]), model=rt.model)
+        return followup.resume_start(s, int(run_id), str(data["envelope"]), model=modelshare.pick(rt.model, data))
 
     return pipelines.AgentStage(
         name=name,
@@ -954,7 +965,7 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             report,
             [] if pinned else rt.gh.review_comments(repo, number),
             head_sha=head,
-            model=rt.model,
+            model=modelshare.pick(rt.model, data),
             mention_allow=rt.cfg.mention_allow,
             min_confidence=rt.min_confidence,
             max_comments=rt.large_max_comments if _is_large(data) else rt.max_comments,

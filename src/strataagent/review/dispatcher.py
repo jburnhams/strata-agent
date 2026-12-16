@@ -27,7 +27,7 @@ from strata_python.github import PullRequest
 
 from strataagent import llm, pipelines
 from strataagent.models import AgentRun, PipelineRun, PrReview
-from strataagent.review import followup, queue
+from strataagent.review import followup, modelshare, queue
 from strataagent.review.pipeline import (
     HeadMoved,
     ReviewRuntime,
@@ -315,7 +315,14 @@ def review_pr(
         if (
             row is not None
             and said
-            and ReviewStatus(rt.gh, repo, number, head, rt.model, prior_head_sha=prior_sha).not_reviewing(reason)
+            and ReviewStatus(
+                rt.gh,
+                repo,
+                number,
+                head,
+                modelshare.pick(rt.model, {"repo": repo, "number": number}),
+                prior_head_sha=prior_sha,
+            ).not_reviewing(reason)
         ):
             row.noted_at = _now()
             s.commit()
@@ -401,7 +408,7 @@ def _run_review(
             repo,
             number,
             head,
-            rt.model,
+            modelshare.pick(rt.model, {"repo": repo, "number": number}),
             prior_head_sha=prior.last_head_sha if prior is not None else "",
             details_base=rt.details_url,
         )
@@ -693,9 +700,14 @@ def _backfill_notes(
         said += 1
         prior = followup.find_prior_session(s, repo, pr.number, pr.head_sha)
         prior_sha = prior.last_head_sha if prior is not None else ""
-        if ReviewStatus(rt.gh, repo, pr.number, pr.head_sha, rt.model, prior_head_sha=prior_sha).not_reviewing(
-            row.detail
-        ):
+        if ReviewStatus(
+            rt.gh,
+            repo,
+            pr.number,
+            pr.head_sha,
+            modelshare.pick(rt.model, {"repo": repo, "number": pr.number}),
+            prior_head_sha=prior_sha,
+        ).not_reviewing(row.detail):
             row.noted_at = _now()
             s.commit()
 
@@ -910,7 +922,14 @@ def enqueue_pass(
                     ahead = queue.ahead_of(s, repo, pr.number)
                     prior = followup.find_prior_session(s, repo, pr.number, pr.head_sha)
                     prior_sha = prior.last_head_sha if prior is not None else ""
-                    ReviewStatus(rt.gh, repo, pr.number, pr.head_sha, rt.model, prior_head_sha=prior_sha).queued(ahead)
+                    ReviewStatus(
+                        rt.gh,
+                        repo,
+                        pr.number,
+                        pr.head_sha,
+                        modelshare.pick(rt.model, {"repo": repo, "number": pr.number}),
+                        prior_head_sha=prior_sha,
+                    ).queued(ahead)
                 except Exception as e:  # the comment is a courtesy: the PR is queued whether or not it is said
                     log.warning("could not say that %s#%s is queued: %s", repo, pr.number, e)
     if rt.post_reviews:

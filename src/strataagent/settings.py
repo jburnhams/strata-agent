@@ -16,7 +16,7 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_details_url  base address of this app as a reader reaches it (`https://omarchy.example/strata-agent`): a finished review's check run and
                       status comment link to `<base>/runs/<run id>`, the run's transcript, tokens and events. Empty (default): no link.
   review_model        model for the real review harness (the poller, `review run`, @mentions, follow-ups): default the `small` group, so it follows whichever small
-                      model strata-models puts first. `review bench` (evals) does not use it: it runs on the `free` group only (docs/review.md).
+                      model strata-models puts first. Weighted ids (`small=50,glm-5.3-opencode-go-api=50`) split the pull requests between models, drawn once per PR (review/modelshare.py). `review bench` (evals) does not use it: it runs on the `free` group only (docs/review.md).
   review_llm_timeout  seconds one model call may take in a review (default 1800).
   review_settle       seconds a pull request must stay unchanged before its head is reviewed (default 120).
   review_workers      how many heads `review poll` reviews at once (default 12, the 12 calls Ember allows at once; a review mostly waits for the model).
@@ -154,6 +154,12 @@ def _compaction(value: str) -> str:
     return f"{chars}:{turns}"
 
 
+def _review_model(value: str) -> str:
+    from strataagent.review import modelshare  # local: review imports settings
+
+    return modelshare.canonical(value.strip())
+
+
 def _large_max_comments(value: str) -> str:
     try:
         return _max_comments(value)
@@ -229,7 +235,7 @@ SETTINGS = Settings(
         ListSetting("review_repos", sep=","),
         Setting("review_since", default="", normalise=_since),
         Setting("review_details_url", default="", normalise=_base_url),
-        Setting("review_model", default="small", normalise=non_empty),
+        Setting("review_model", default="small", normalise=_review_model),
         Setting("review_llm_timeout", default="1800", normalise=_timeout_seconds),
         Setting("review_settle", default="120", normalise=_settle_seconds),
         Setting("review_workers", default="12", normalise=_workers),
