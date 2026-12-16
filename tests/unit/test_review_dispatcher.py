@@ -351,14 +351,14 @@ def test_poll_leaves_heads_committed_before_since_alone_and_records_them(
     assert "before the review start" in kept[0].detail
 
 
-def test_a_rename_of_source_into_documentation_is_still_reviewed(
+def test_a_rename_of_source_into_a_dependency_file_is_still_reviewed(
     http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
 ) -> None:
     script_pr(http_server, remote)
     http_server.route(
         "GET",
         f"/repos/{REPO}/pulls/7/files",
-        [{"filename": "docs/notes.md", "previous_filename": "src/app.py", "status": "renamed"}],
+        [{"filename": "pyproject.toml", "previous_filename": "src/app.py", "status": "renamed"}],
     )
     rt = runtime(http_server, remote, tmp_path)
     row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])))
