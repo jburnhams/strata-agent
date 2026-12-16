@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-16 (`claude/review-model-split`)
+
+**`review_model` can split the live reviews between models**
+Asked for (owner): try the non-free GLM 5.3 through the OpenCode API on live reviews as well. Read as an A/B on a share of pull requests next to the `small` group, not a replacement; the live setting is unchanged until the owner says.
+- `src/strataagent/review/modelshare.py` (**new**): `parse`, `canonical`, `pick`. `review_model` is one id (as before) or ids separated by `|` (`small|glm-5.3-opencode-go-api`), drawn with equal chance once per pull request by `review/choice.py` (a hash of the repository and number), so its passes, follow-ups and resumed reviews agree and a re-run decides the same way.
+- `src/strataagent/review/pipeline.py`, `dispatcher.py`, `mentions.py`: the model is picked per pull request where `rt.model` was read (the agent run, the resume check, the posted review's model, the status comments, @mention answers). `src/strataagent/settings.py`: the setting validates and normalises weighted values. `src/strataagent/reviewdata/live.py`: the recorded configuration (and its `config_id`) carries the model the pull request drew, and the drawn tool shares and staging for a split, so the arms of any split are told apart in `rd_review_runs` (review finding).
+- `tests/unit/test_review_modelshare.py`; `docs/review.md`.
+- Recurrence check: compare findings and cost by the model each run recorded (`rd_review_runs.config_json`), over many real reviews; no evaluation runs. GLM 5.3's review quality is unmeasured.
+
 ## 2026-12-16 (`claude/review-reveal`)
 
 **Tools can be shown in stages: revealed by a condition, on request, or expanded at first use**
