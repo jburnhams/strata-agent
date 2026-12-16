@@ -130,7 +130,7 @@ def _many(args: dict[str, Any], key: str, one: Callable[[dict[str, Any]], ToolRe
 _LINES_RE = re.compile(r"\s*L?(\d+)\s*(?:(?:-|:|,|\.\.|\u2013|to)\s*L?(\d+)?)?\s*", re.IGNORECASE)
 
 
-def _window(args: dict[str, Any]) -> tuple[int, int | None]:
+def _window(args: dict[str, Any]) -> tuple[int, int | None] | str:
     """(start, end or None) of the lines asked for: `lines` in any of `120-160`, `120:160`, `L120-L160`, `120-` or `120`, else start_line/end_line."""
     raw = args.get("lines")
     if isinstance(raw, int) and not isinstance(raw, bool):
@@ -140,6 +140,8 @@ def _window(args: dict[str, Any]) -> tuple[int, int | None]:
         if m:
             end = int(m.group(2)) if m.group(2) else None
             return max(1, int(m.group(1))), end
+        if raw.strip():
+            return f"lines: {raw!r} is not a window: use `120-160`, `120:160`, `L120-L160`, `120-` or `120`."
     end_arg = args.get("end_line")
     return max(1, int_arg(args, "start_line", 1)), end_arg if isinstance(end_arg, int) and not isinstance(
         end_arg, bool
@@ -166,15 +168,18 @@ def _matching_lines(
     marked = set(hits)
     out: list[str] = []
     shown = 0
+    used = 0
     for lo, hi in spans:
-        if out:
-            out.append("--")
-        for n in range(lo, hi + 1):
-            sign = ":" if n in marked else "-"
-            out.append(f"{n:>6}{sign} {clip(lines[n - 1])}" if ws.numbered else clip(lines[n - 1]))
+        group = [
+            f"{n:>6}{':' if n in marked else '-'} {clip(lines[n - 1])}" if ws.numbered else clip(lines[n - 1])
+            for n in range(lo, hi + 1)
+        ]
+        size = sum(len(r) + 1 for r in group)
+        if shown and used + size > MAX_RESULT_CHARS:
+            break  # whole groups only: the footer says how many are left
+        out += (["--"] if out else []) + group
+        used += size
         shown += 1
-        if sum(len(r) for r in out) > MAX_RESULT_CHARS:
-            break
     cut = shown < len(spans)
     more = f"\n[{len(spans) - shown} more groups of matches: narrow `lines` or the pattern]" if cut else ""
     return ToolResult(
@@ -232,7 +237,10 @@ def make_read_file(ws: RepoView) -> ToolSpec:
         lines = data.decode("utf-8", errors="replace").split("\n")
         if lines and lines[-1] == "":
             lines.pop()
-        start, end_arg = _window(args)
+        win = _window(args)
+        if isinstance(win, str):
+            return err(win)
+        start, end_arg = win
         windowed = "lines" in args or "start_line" in args or "end_line" in args
         match = args.get("match") or args.get("grep")
         if isinstance(match, str) and match:
@@ -243,7 +251,7 @@ def make_read_file(ws: RepoView) -> ToolSpec:
                 return err(f"match: not a valid regular expression ({e}).")
             around = max(0, min(int_arg(args, "context", 2), 10))
             first = start if windowed else 1
-            last = min(len(lines), end_arg or len(lines))
+            last = min(len(lines), end_arg or (start + DEFAULT_WINDOW - 1 if windowed else len(lines)))
             if lines and first > len(lines):
                 return err(f"{rel} has {len(lines)} lines; the window starts at {first}.")
             return _matching_lines(ws, lines, match, flags, first, last, around, f"{rel} @ {label}")
@@ -737,6 +745,11 @@ def make_grep(ws: RepoView) -> ToolSpec:
                     "items": {"type": "string"},
                     "description": "File globs to search, at any depth when there is no slash (`*.py`, `src/**/*.ts`); a leading `!` leaves matches out (`!**/test_*`).",
                 },
+                "exclude": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "File globs to leave out (`**/test_*`, `docs/**`); the same as a `!` glob.",
+                },
                 "fixed": {"type": "boolean"},
                 "ignore_case": {"type": "boolean"},
                 "word": {"type": "boolean", "description": "Match whole words only."},
@@ -791,7 +804,9 @@ def ListFilesImpl(ws: RepoView, raw: str, note: str = "", rev: str = "HEAD") -> 
             break
         raw = str(PurePosixPath(raw).parent) if "/" in raw else ""
     if not out.strip():
-        return err(f"{wanted or '.'} is not a folder of the repository at {ws.co.head_sha[:8]}.")
+        return err(
+            f"{wanted or '.'} is not a folder of the repository at {rev[:8] if rev != 'HEAD' else ws.co.head_sha[:8]}."
+        )
     if raw != wanted:
         note += f"{wanted} is not a folder at {rev[:8] if rev != 'HEAD' else ws.co.head_sha[:8]}; the nearest folder that exists is {raw or '.'}:\n"
     rows: list[str] = []
@@ -852,7 +867,7 @@ def find_files(ws: RepoView, pattern: str, raw: str, rev: str = "HEAD") -> ToolR
         if len(parts) >= 4 and rx.match(rel):
             rows.append(f"{name}  ({parts[3]} bytes)")
     if not rows:
-        return ToolResult(text=f"No file matches {pattern} at {ws.co.head_sha[:8]}.")
+        return ToolResult(text=f"No file matches {pattern} at {rev[:8] if rev != 'HEAD' else ws.co.head_sha[:8]}.")
     more = len(rows) - MAX_FOUND
     text = "\n".join(rows[:MAX_FOUND])
     note = f"\n[{more} more files match: narrow the pattern or the folder]" if more > 0 else ""

@@ -322,3 +322,26 @@ def test_a_name_with_non_ascii_letters_is_found_at_base(view: repotools.RepoView
     git(work, "add", ".")
     git(work, "commit", "-q", "-m", "cafe")
     assert repogit.tree_entry(view.co, "HEAD", "café.py") == ("blob", 6)
+
+
+def test_match_edges_bad_window_default_cap_and_whole_groups_only(
+    view: repotools.RepoView, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = repotools.make_read_file(view)
+    bad = call(read, db_session, path="src/app.py", match="return", lines="abc")
+    assert bad.is_error
+    assert "not a window" in bad.text
+    (view.co.path / "big.txt").write_text("x\n" * 600)
+    capped = call(read, db_session, path="big.txt", match="x", context=0, lines="1-")
+    assert "400 matching lines of 400" in capped.text  # the same window a plain read has
+    (view.co.path / "spread.txt").write_text(("hit\n" + "pad\n" * 20) * 30)
+    monkeypatch.setattr(repotools, "MAX_RESULT_CHARS", 200)
+    cut = call(read, db_session, path="spread.txt", match="hit", context=0)
+    assert cut.truncated
+    assert "more groups of matches" in cut.text
+
+
+def test_a_missing_pattern_match_names_the_revision_it_searched(view: repotools.RepoView, db_session: Session) -> None:
+    out = call(repotools.make_list_files(view), db_session, pattern="**/*.nope", at="base").text
+    assert view.co.base_sha[:8] in out
+    assert "exclude" in repotools.make_grep(view).parameters["properties"]
