@@ -2,6 +2,16 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-16 (`claude/review-tool-shares`)
+
+**Any review tool can be offered to a share of reviews (A/B testing tools on live reviews)**
+Asked for: make the sandbox share a general per-tool percentage, so any new tool can be A/B tested.
+- `src/strataagent/review/shares.py` (**new**): `review_tool_shares` pairs (`History=50,run_python=10`), the per-head, per-tool hash draw, `apply` (withholds tools, never `Complete`), `draws` (what the run records), aliases (`run_javascript`, the docs functions follow `run_python`), a warning for a name that matches no tool.
+- `src/strataagent/settings.py`: `review_tool_shares` replaces `review_sandbox_percent` (merged earlier the same day, never deployed). `src/strataagent/review/runtime.py`: passes it. `src/strataagent/review/pipeline.py`: `ReviewRuntime.tool_shares`; the tool list goes through `shares.apply`; the run context records `tool_draws` instead of `sandbox`; the sandbox note and `run_python` follow the share (a benchmark `--sandbox` forces it).
+- `src/strataagent/review/codetools.py`: `chosen(shares, data)` replaces the sandbox-only draw. `src/strataagent/review/bench.py`, `src/strataagent/cli.py`: `review bench --tool-shares`; the results record the shares.
+- `tests/unit/test_review_shares.py` (**new**), `tests/unit/test_review_pipeline.py` (a withheld tool is not in the request), `tests/unit/test_review_codetools.py`, `tests/unit/test_server.py`, `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`, `web/tests/integration/SettingsScreen.test.tsx`; `docs/review.md` (section "Per-tool shares").
+- Not an arm. Check later that runs record `tool_draws` and a share on a new tool splits the live reviews as set.
+
 ## 2026-12-16 (`claude/round-review`)
 
 **`round-review`: a reviewer agent for Flashtap kinds of round**

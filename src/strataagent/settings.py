@@ -26,9 +26,10 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
                       its share in pages; `false` skips it, as before 2026-12-11 (docs/review.md, "Large pull requests").
   review_split_chars  a pull request under the size limits whose diff is over this many characters is split between reviewers (as a large one
                       is) instead of read by one reviewer: 0 (default) is off, in every profile; 18000 is the size measured (docs/review.md, "Mid-size pull requests").
-  review_sandbox_percent  the share of reviews (0 to 100, default 0) whose reviewer also gets `run_python`, Python in a sandbox over the repository tools, so its
-                      use can be watched for tool ideas. The draw is made once per pull request head (a hash of repo, number and head sha), so every pass and group of one
-                      review agrees, and a re-run of the same head decides the same way. The runs record `sandbox` in their context. Off by default (docs/review.md).
+  review_tool_shares  `name=percent` pairs (`History=50,run_python=10`): the share of pull request heads whose reviewer is offered each named tool, so a new tool can
+                      be A/B tested on live reviews. A tool with no share is always offered; `run_python` (Python in a sandbox over the checkout, read-only) is off
+                      until given one. The draw is a hash of the head and the tool, so every pass and group of one review agrees, a re-run of the same head decides
+                      the same way, tools are drawn independently and raising a share only adds heads. Runs record `tool_draws` in their context (docs/review.md).
   review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default: no limit).
   review_report_findings  `true` gives every reviewer (a single review, each pass, each group of a large one) a `ReportFindings` tool (a few findings per call, each with a ref) so a finding is
                       kept as soon as it is made; `false` (default) ends with all findings in `Complete`. Off until measured (docs/review.md).
@@ -159,15 +160,11 @@ def _large_max_comments(value: str) -> str:
         raise ValueError(f"review_large_max_comments is a whole number from 1 to 100, or none, not {value!r}") from None
 
 
-def _percent(value: str) -> str:
-    """A whole number from 0 to 100, with an optional `%` (`10`, `10%`)."""
-    try:
-        n = int(value.strip().removesuffix("%").strip())
-    except ValueError:
-        raise ValueError(f"review_sandbox_percent is a whole number from 0 to 100, not {value!r}") from None
-    if not 0 <= n <= 100:
-        raise ValueError(f"review_sandbox_percent is a whole number from 0 to 100, not {value!r}")
-    return str(n)
+def _tool_shares(value: str) -> str:
+    """`name=percent` pairs, as the setting keeps them (review/shares.py)."""
+    from strataagent.review import shares
+
+    return shares.canonical(value)
 
 
 def _split_chars(value: str) -> str:
@@ -240,7 +237,7 @@ SETTINGS = Settings(
         Setting("review_large", default="true", normalise=boolean),
         Setting("review_large_max_comments", default="none", normalise=_large_max_comments),
         Setting("review_report_findings", default="false", normalise=boolean),
-        Setting("review_sandbox_percent", default="0", normalise=_percent),
+        Setting("review_tool_shares", default="", normalise=_tool_shares),
         Setting("review_compaction", default="off", normalise=_compaction),
         Setting("review_split_chars", default="0", normalise=_split_chars),
         Setting("review_post", default="false", normalise=boolean),
@@ -339,9 +336,11 @@ def review_large_max_comments() -> int | None:
     return None if value == "none" else int(value)
 
 
-def review_sandbox_percent() -> int:
-    """The share of reviews (0 to 100) whose reviewer also gets `run_python`."""
-    return int(SETTINGS.get("review_sandbox_percent"))
+def review_tool_shares() -> dict[str, int]:
+    """The share of pull request heads offered each named review tool (review/shares.py)."""
+    from strataagent.review import shares
+
+    return shares.parse(SETTINGS.get("review_tool_shares"))
 
 
 def review_split_chars() -> int:

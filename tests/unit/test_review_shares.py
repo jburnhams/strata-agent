@@ -1,0 +1,68 @@
+"""Per-tool availability (`review_tool_shares`, review/shares.py): the setting, the draw, and the tools a review is offered."""
+
+import pytest
+
+from strataagent import settings
+from strataagent.review import shares
+from strataagent.tools import ToolSpec
+
+
+def _head(n: int) -> dict[str, object]:
+    return {"repo": "o/r", "number": n, "head_sha": f"{n:040x}"}
+
+
+def _tool(name: str) -> ToolSpec:
+    return ToolSpec(name=name, description="", parameters={}, handler=lambda _c, _a: None)  # type: ignore[arg-type,return-value]
+
+
+def test_the_setting_is_name_percent_pairs() -> None:
+    assert shares.parse("") == {}
+    assert shares.parse("History=50, run_python=10%;Grep = 0") == {"History": 50, "run_python": 10, "Grep": 0}
+    assert shares.canonical("run_python=10,History=50") == "History=50,run_python=10"
+    assert settings.SETTINGS.get("review_tool_shares") == ""
+    for bad in ("History", "History=", "History=101", "History=-1", "History=ten", "=5", "Hi story=5", "History=2.5"):
+        with pytest.raises(ValueError, match="review_tool_shares"):
+            shares.parse(bad)
+
+
+def test_the_draw_is_per_head_and_tool_and_a_larger_share_keeps_every_head_of_a_smaller_one() -> None:
+    heads = [_head(n) for n in range(1, 401)]
+    assert not any(shares.on("History", {"History": 0}, h) for h in heads)
+    assert all(shares.on("History", {"History": 100}, h) for h in heads)
+    got = sum(shares.on("History", {"History": 25}, h) for h in heads)
+    assert 70 <= got <= 130  # about a quarter of 400
+    assert [shares.on("History", {"History": 25}, h) for h in heads] == [
+        shares.on("History", {"History": 25}, h) for h in heads
+    ]
+    assert all(shares.on("History", {"History": 10}, h) <= shares.on("History", {"History": 30}, h) for h in heads)
+    both = [(shares.on("History", {"History": 50}, h), shares.on("Grep", {"Grep": 50}, h)) for h in heads]
+    assert len(set(both)) == 4  # two tools are drawn independently
+    assert shares.draw("ReadFile", heads[0]) == shares.draw("read_file", heads[0])  # spellings of one name
+
+
+def test_tools_without_a_share_are_always_offered_and_complete_never_withheld() -> None:
+    names = ["ReadFile", "Grep", "History", "run_python", "get_python_docs", "Complete"]
+    tools = [_tool(n) for n in names]
+    head = _head(1)
+    default = shares.effective({})
+    assert [t.name for t in shares.apply(tools, default, head)] == [
+        "ReadFile",
+        "Grep",
+        "History",
+        "Complete",
+    ]  # run_python is off unless given a share
+    forced = shares.effective({}, force=["run_python"])
+    assert [t.name for t in shares.apply(tools, forced, head)] == names
+    none = shares.effective({"History": 0, "Complete": 0, "Grep": 100})
+    assert [t.name for t in shares.apply(tools, none, head)] == ["ReadFile", "Grep", "Complete"]
+    assert shares.draws({"History": 0, "Grep": 100}, head) == {"Grep": True, "History": False}
+    alias = {"run_python": 100}
+    assert [t.name for t in shares.apply([_tool("run_javascript"), _tool("get_javascript_docs")], alias, head)] == [
+        "run_javascript",
+        "get_javascript_docs",
+    ]
+
+
+def test_a_share_that_names_no_tool_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    shares.apply([_tool("ReadFile")], {"Histroy": 50}, _head(1))
+    assert "Histroy" in caplog.text
