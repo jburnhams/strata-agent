@@ -542,7 +542,14 @@ def cmd_round_review(a: argparse.Namespace) -> int:
         with db.session() as s:
             try:
                 res = rr.run_round_review(
-                    s, kit, model=a.model, solver_model=a.solver_model, max_turns=a.max_turns, max_cost_usd=a.max_cost
+                    s,
+                    kit,
+                    model=a.model,
+                    solver_model=a.solver_model,
+                    max_turns=a.max_turns,
+                    max_cost_usd=a.max_cost,
+                    audio=a.audio,
+                    extra_notes=[*a.note, *(Path(f).read_text(encoding="utf-8").strip() for f in a.note_file)],
                 )
             except (KeyError, ValueError, RuntimeError) as e:
                 sys.exit(str(e))
@@ -1536,6 +1543,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     sp.add_argument("--max-turns", type=int, default=80)
     sp.add_argument("--max-cost", type=float, default=2.0, help="USD budget for each review")
     sp.add_argument("--json", action="store_true")
+    sp.add_argument(
+        "--audio",
+        action="store_true",
+        help="also review the audio (Listen): off by default, what matters is what a round is told to say; "
+        "for a kind that would benefit. Pre-recorded sounds and clips under half a second are never listened to",
+    )
+    sp.add_argument("--note", action="append", default=[], help="an instruction to the reviewer (repeatable)")
+    sp.add_argument(
+        "--note-file", action="append", default=[], help="a file of instructions to the reviewer (repeatable)"
+    )
     sp.set_defaults(fn=cmd_round_review)
     sp = sub.add_parser("lesson", help="write a lesson for each spec, iterating until three separate checks pass")
     sp.add_argument("specs", nargs="+", help="lesson spec files (from lesson-specs)")
