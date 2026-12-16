@@ -345,3 +345,96 @@ def test_a_missing_pattern_match_names_the_revision_it_searched(view: repotools.
     out = call(repotools.make_list_files(view), db_session, pattern="**/*.nope", at="base").text
     assert view.co.base_sha[:8] in out
     assert "exclude" in repotools.make_grep(view).parameters["properties"]
+
+
+# --- ReadFile: a block between two patterns, and plain text ---
+
+
+def test_read_file_reads_a_block_from_one_pattern_to_the_next(view: repotools.RepoView, db_session: Session) -> None:
+    read = repotools.make_read_file(view)
+    block = call(read, db_session, path="src/app.py", **{"from": "^def total", "to": "return out"}).text
+    assert block.splitlines()[0].endswith("lines 1-5 of 13")
+    assert "     5      return out" in block
+    assert "def first" not in block
+    assert (
+        call(read, db_session, path="src/app.py", **{"from": "def first"})
+        .text.splitlines()[0]
+        .endswith("lines 8-13 of 13")
+    )  # no `to`: the usual window
+    nothing = call(read, db_session, path="src/app.py", **{"from": "def nothing"})
+    assert nothing.is_error
+    assert "no line matches" in nothing.text
+    unended = call(read, db_session, path="src/app.py", **{"from": "def first", "to": "zzz"}).text
+    assert "no line after line 8 matches `to`" in unended
+    assert (
+        call(read, db_session, path="src/app.py", **{"from": "DEF AVERAGE", "ignore_case": True})
+        .text.splitlines()[0]
+        .endswith("lines 12-13 of 13")
+    )
+    assert call(read, db_session, path="src/app.py", **{"from": "def total", "to": "("}).is_error  # a bad `to`
+    bounded = call(read, db_session, path="src/app.py", lines="1-3", **{"from": "def total", "to": "return out"}).text
+    assert "no line after line 1 matches `to`" in bounded  # the block stays inside the window asked for
+    assert "lines 1-3 of 13" in bounded
+    noted = call(read, db_session, path="src/app.py", match="def", **{"from": "def first", "to": "zzz"}).text
+    assert "no line after line 8 matches `to`" in noted  # the note is not lost beside `match`
+    assert call(read, db_session, path="src/app.py", **{"from": "(", "to": "x"}).is_error  # a bad pattern is a message
+    both = call(read, db_session, path="src/app.py", **{"from": "def first", "match": "return", "context": 0}).text
+    assert "return items[0]" in both
+    assert "return out" not in both  # the match runs inside the block's window
+
+
+def test_read_file_raw_has_no_line_numbers(view: repotools.RepoView, db_session: Session) -> None:
+    read = repotools.make_read_file(view)
+    plain = call(read, db_session, path="src/app.py", lines="1-2", raw=True).text.splitlines()
+    assert plain[1:3] == ["def total(items):", "    out = 0"]
+    assert plain[0].endswith("lines 1-2 of 13")
+    assert call(read, db_session, path="src/app.py", lines="1-2").text.splitlines()[1].startswith("     1  def total")
+    spec = {t.name: t for t in batching.batch_tools([read])}["ReadFile"]
+    out = call(spec, db_session, reads=[{"path": "src/app.py", "lines": "1-1", "raw": True}]).text
+    assert "\ndef total(items):" in out
+
+
+def test_read_file_raw_with_match_has_no_line_numbers(view: repotools.RepoView, db_session: Session) -> None:
+    read = repotools.make_read_file(view)
+    out = call(read, db_session, path="src/app.py", match="def total", context=0, raw=True).text.splitlines()
+    assert out[1] == "def total(items):"
+
+
+def test_batched_reads_advertise_from_to_raw_and_run_them(view: repotools.RepoView, db_session: Session) -> None:
+    spec = {t.name: t for t in batching.batch_tools([repotools.make_read_file(view)])}["ReadFile"]
+    item = spec.parameters["properties"]["reads"]["items"]["properties"]
+    assert {"from", "to", "raw"} <= set(item)
+    out = call(spec, db_session, reads=[{"path": "src/app.py", "from": "def first", "to": "return"}]).text
+    assert "lines 8-9 of 13" in out
+
+
+# --- ReadFile: a glob in `path` or `paths` reads every file it matches ---
+
+
+def test_read_file_path_may_be_a_glob(view: repotools.RepoView, db_session: Session) -> None:
+    read = repotools.make_read_file(view)
+    out = call(read, db_session, path="**/*.md").text
+    assert "=== docs/new.md" in out
+    assert "=== README.md" in out
+    assert "=== src/app.py" not in out
+    mixed = call(
+        read, db_session, paths=["src/*.py", "README.md", "docs/*.md"], match="def|Old|sentence", context=0
+    ).text
+    assert mixed.index("=== src/app.py") < mixed.index("=== README.md") < mixed.index("=== docs/new.md")
+    assert "no line matches" in mixed  # README has neither
+    none = call(read, db_session, path="src/*.nope")
+    assert none.is_error
+    assert "No file matches" in none.text
+
+
+def test_read_file_glob_reads_another_revision_and_is_capped(
+    view: repotools.RepoView, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = repotools.make_read_file(view)
+    before = call(read, db_session, path="src/*.py", at="base").text
+    assert "def average" not in before
+    assert view.co.base_sha[:8] in before
+    monkeypatch.setattr(repotools, "MAX_MULTI_ITEMS", 2)
+    many = call(read, db_session, path="**/*", raw=True)
+    assert many.truncated
+    assert "not read in this call" in many.text

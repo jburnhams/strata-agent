@@ -2,6 +2,17 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-16 (`claude/review-readfile`)
+
+**`ReadFile` reads a block between two patterns, and as plain text**
+Asked for: the two things the sandbox was still used for when reading (a block from one pattern to the next, and text without line numbers), without making `ReadFile` heavier.
+- `src/strataagent/repotools.py`: `ReadFile` takes `from` and `to` (regular expressions): from the first line matching `from` to the next line matching `to` (no `to`: the usual window; no match for `to`: a note and the usual window; a bad pattern is an error). `raw: true` leaves out line numbers.
+- `src/strataagent/review/batching.py`: `reads` items take `from`, `to`, `raw`.
+- `tests/unit/test_repogit.py`: block, from only, missing `to`, missing `from`, bad pattern, `raw`, `reads`.
+- `ReadFile` `path` and `paths` entries may be globs (`src/**/*.py`, `docs/*.md`): every file matched at the revision read, through the existing `paths` limits (12 files, one shared size budget, the rest named). `at` applies. Reads in `reads` items too.
+- `from` keeps an explicit window end; `raw` and the missing-`to` note also apply with `match`; the `reads` item schema lists `from`, `to`, `raw` (CodeRabbit and own review).
+- `docs/review.md` (tool table). No prompt change. Not an arm: check later that sandbox cells reading blocks by regex stay rare.
+
 ## 2026-12-16 (`claude/review-tools2`)
 
 **Read, search and history tools the reviewer kept building in the sandbox**
