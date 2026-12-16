@@ -2,6 +2,12 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-16 (`claude/review-sandbox-record`)
+
+**Record the sandbox trial and the tools built from it**
+Asked for: results and changes written up (here, then in agent-design).
+- `docs/progress.md`: entry "What the reviewer does in a Python sandbox, and the tools that came from it": engines, baselines, what the sandbox was used for, the tools built, the results with them, the decisions. Documentation only.
+
 ## 2026-12-16 (`claude/round-review`)
 
 **`round-review`: a reviewer agent for Flashtap kinds of round**
