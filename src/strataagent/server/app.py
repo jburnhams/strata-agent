@@ -26,6 +26,8 @@ error answers ({detail, payload}), and the web app's pages. Keel Core routes:
     POST   /api/gates/{id}/replies        answer one (an approval names the digest it approves)
     POST   /api/gates/{id}:cancel         close one; the run it parked ends failed
     GET    /api/runs/{id}/transcript      every turn in one text: requests, answers, tokens, cache, tool calls and results
+    GET    /api/round-reviews             saved round reviews (docs/round-review.md)
+    GET    /api/round-reviews/{run_id}    one review with its kit, pictures and clips
     GET    /api/artifacts/{sha256}        artifact metadata
     GET    /api/artifacts/{sha256}/raw    raw artifact bytes with media_type
     GET    /api/bench/runs                imported ReviewBench runs, the latest first
@@ -58,6 +60,7 @@ from strataagent import (
 )
 from strataagent.review import bench_results
 from strataagent.review import listing as review_listing
+from strataagent.roundreview import saved as round_saved
 from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
 from strataagent.vectorise import sweep as vec_sweep
@@ -172,6 +175,14 @@ def create_app() -> FastAPI:
     def get_artifact_raw(sha256: str, s: DbSession) -> Response:
         ref, data = artifacts.read_bytes(s, sha256)
         return Response(content=data, media_type=ref.media_type)
+
+    @app.get("/api/round-reviews")
+    def get_round_reviews(s: DbSession) -> list[round_saved.RoundReviewRow]:
+        return round_saved.list_reviews(s)
+
+    @app.get("/api/round-reviews/{run_id}")
+    def get_round_review(run_id: int, s: DbSession) -> round_saved.RoundReviewDoc:
+        return round_saved.get_review(s, run_id)
 
     @app.get("/api/vectorise/backends")
     def get_vectorise_backends() -> list[vec_backends.BackendInfo]:

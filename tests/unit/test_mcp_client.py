@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
-from strataagent import engine, llm, mcp_client, worker
+from strataagent import artifacts, engine, llm, mcp_client, worker
 from strataagent.tools import ToolContext, ToolGroup
 
 # Valid 1x1 white PNG
@@ -340,6 +340,22 @@ def test_mcp_client_discovers_calls_images_sse_errors_and_worker_integration(db_
     assert '<artifact id="artifact://abc"' in res_rl.text
     assert "invalid base64" in res_rl.text
     assert '"value": 1' in res_rl.text
+
+    # Audio is kept for the transcript to play, and the model is told so rather than given the bytes.
+    res_au = mcp_client._mcp_result_to_tool_result(
+        ctx,
+        {
+            "content": [
+                {"type": "audio", "mimeType": "audio/wav", "data": base64.b64encode(b"RIFFxxxx").decode()},
+                {"type": "audio", "data": "!!!not-base64!!!"},
+            ]
+        },
+    )
+    assert len(res_au.audio_refs) == 1
+    assert not res_au.image_refs
+    assert 'kind="audio"' in res_au.text
+    assert "invalid base64 audio" in res_au.text
+    assert artifacts.read_bytes(db_session, res_au.audio_refs[0], root=tmp_path)[0].media_type == "audio/wav"
 
     res_sc = mcp_client._mcp_result_to_tool_result(ctx, {"structuredContent": {"nodes": 12}})
     assert '"nodes": 12' in res_sc.text

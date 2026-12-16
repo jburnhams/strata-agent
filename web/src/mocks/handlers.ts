@@ -21,6 +21,8 @@ import {
   benchRun,
   defaultSettings,
   initialEvents,
+  roundReviewDoc,
+  roundReviewRow,
   initialLearnings,
   initialProblems,
   initialReviews,
@@ -268,6 +270,8 @@ export const paths = {
   vectorAgent: '/api/vectorise/items/:id/agent',
   problems: '/api/problems',
   problem: '/api/problems/:id',
+  roundReviews: '/api/round-reviews',
+  roundReview: '/api/round-reviews/:id',
   learnings: '/api/learnings',
   learning: '/api/learnings/:id',
   reviews: '/api/reviews',
@@ -733,6 +737,12 @@ export const handlers = [
     mock.problems = mock.problems.map(p => (p.id === id ? updated : p))
     return HttpResponse.json(updated)
   }),
+  http.get(at(paths.roundReviews), () => HttpResponse.json([roundReviewRow])),
+  http.get(at(paths.roundReview), ({ params }) =>
+    Number(params.id) === roundReviewRow.run_id
+      ? HttpResponse.json(roundReviewDoc)
+      : HttpResponse.json({ detail: 'run has no saved round review' }, { status: 404 }),
+  ),
   http.get(at(paths.learnings), ({ request }) => {
     const url = new URL(request.url)
     const runIdParam = url.searchParams.get('run_id')

@@ -938,6 +938,7 @@ def _apply_tool_calls(
                 "normalisations": res.normalisations,
                 "artifacts": [a.sha256 for a in res.artifacts],
                 "image_refs": all_images,
+                **({"audio_refs": list(res.audio_refs)} if res.audio_refs else {}),
                 "ending_status": res.ending_status,
                 "text_chars": len(res.text),
                 # What the model was told, clipped: without it the ledger shows that a tool ran but not what it
