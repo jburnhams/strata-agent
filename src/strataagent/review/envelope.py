@@ -52,7 +52,7 @@ Reading. Every result stays in the conversation and is re-sent each turn, so rea
 file's functions, classes and types with their signatures and line ranges; Definition finds a name's definition and its first lines
 in one call; Grep takes `context` for lines around a match and `patterns` for several searches in one call; ReadFile takes ranges, and `reads` for
 several windows (of one file or several) in one call, `match` for just the matching lines, and `at: base` (also on Grep and ListFiles) for the code
-before this PR; History gives the commits, blame and earlier versions behind a line. The diff already shows the changed lines with
+before this PR. The diff already shows the changed lines with
 context (except a file marked elided, which you read yourself), so do not re-read those lines.
 
 Spend turns carefully: each turn re-sends everything so far. Put all the reads and greps you already know you need into ONE

@@ -27,7 +27,7 @@ from strata_python.http import HttpError
 
 from strataagent import engine, pipelines
 from strataagent.builtins import make_read_tool
-from strataagent.review import codetools, followup, interrupt, large, passes, post, reported, shares
+from strataagent.review import codetools, followup, interrupt, large, passes, post, reported, shares, toolnotes
 from strataagent.review import findings as findings_mod
 from strataagent.review.config import ReviewConfig
 from strataagent.review.diff import (
@@ -131,11 +131,8 @@ class ReviewRuntime:
 
 
 def offered(now: dict[str, int], data: dict[str, Any]) -> dict[str, bool]:
-    """What each tool with a share was offered for this head: the draw, and for `run_python` also a runner that can reach the checkout."""
-    out = shares.draws(now, data)
-    if "run_python" in out:
-        out["run_python"] = codetools.chosen(now, data)
-    return out
+    """What each tool with a share was offered for this head (`toolnotes.is_offered`: the draw, and for `run_python` also a runner that can reach the checkout)."""
+    return {name: toolnotes.is_offered(name, now, data) for name in sorted(now)}
 
 
 def workdir_for(rt: ReviewRuntime, repo: str, number: int, head_sha: str, attempt: int = 0) -> Path:
@@ -558,8 +555,7 @@ def review_stage(
             max_turns = min(max_turns, followup.followup_turns(data))
         prompt = (system(data) if system else SYSTEM_PROMPT) + (followup.FOLLOWUP_RULES if is_followup else "")
         now = shares.effective(rt.tool_shares, force=["run_python"] if rt.sandbox else [])
-        if codetools.chosen(now, data):
-            prompt += codetools.prompt_note()
+        prompt += toolnotes.text(now, data)  # the notes of the tools this review is offered (run_python, History)
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
             model=rt.model,

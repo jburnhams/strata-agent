@@ -6,8 +6,8 @@ name, so it is made once per head (every pass and group of one review agrees, a 
 independent between tools, and raising a share only adds heads. The runs record what was drawn (`tool_draws` in their context), which is how
 the two groups are told apart afterwards. Tools that are off unless asked for (`DEFAULT_SHARES`) stay off until given a share.
 
-A tool the prompt describes should also keep its prompt text in a note that is added only when the tool is offered (`codetools.prompt_note`),
-or a reviewer without the tool is told about it."""
+A tool the prompt describes keeps that text in a note that is added only when the tool is offered (`review/toolnotes.py`), so a reviewer without
+the tool is not told about it."""
 
 import hashlib
 import logging

@@ -469,3 +469,4 @@ def test_a_tool_with_no_share_is_withheld_and_the_run_records_the_draw(
     assert "History" not in names
     assert {"ReadFile", "Grep", "Complete"} <= set(names)
     assert names[-1] == "Complete"
+    assert "History gives" not in fake.requests[0].system  # a withheld tool's note is not in the prompt

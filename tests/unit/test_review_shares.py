@@ -95,3 +95,18 @@ def test_replay_arms_carry_their_tool_shares() -> None:
     shared = Arm(name="a", model="m", passes=1, max_comments=15, tool_shares=(("History", 0),))
     assert "tool_shares" not in plain.config()  # earlier arms keep their configuration
     assert shared.config()["tool_shares"] == {"History": 0}
+
+
+def test_a_tool_note_is_in_the_prompt_only_when_the_tool_is_offered() -> None:
+    from strataagent.review import toolnotes
+    from strataagent.review.envelope import SYSTEM_PROMPT
+
+    assert "History gives" not in SYSTEM_PROMPT
+    head = _head(1)
+    on = toolnotes.text(shares.effective({}), head)
+    assert "History gives" in on
+    assert "run_python" not in on  # off unless given a share
+    off = toolnotes.text(shares.effective({"History": 0}), head)
+    assert "History gives" not in off
+    assert toolnotes.is_offered("History", shares.effective({}), head)
+    assert not toolnotes.is_offered("history", shares.effective({"History": 0}), head)
