@@ -329,6 +329,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/round-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Round Reviews */
+        get: operations["get_round_reviews_api_round_reviews_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/round-reviews/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Round Review */
+        get: operations["get_round_review_api_round_reviews__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs": {
         parameters: {
             query?: never;
@@ -1287,6 +1321,41 @@ export interface components {
             /** Seq */
             seq: number;
         };
+        /** Finding */
+        Finding: {
+            /** Body */
+            body: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "wrong_answer" | "ambiguous" | "gives_away" | "level" | "skill" | "aids" | "speech" | "visual" | "content" | "feedback" | "distractors" | "variety" | "other";
+            /**
+             * Confidence
+             * @default medium
+             * @enum {string}
+             */
+            confidence: "low" | "medium" | "high";
+            /** Evidence */
+            evidence: string;
+            /**
+             * Round
+             * @description A round id, or 'kind' for the kind as a whole.
+             */
+            round: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "blocker" | "major" | "minor";
+            /**
+             * Suggestion
+             * @default
+             */
+            suggestion: string;
+            /** Title */
+            title: string;
+        };
         /**
          * Folder
          * @description A folder the app uses, and the disk it is on (None when the folder does not exist yet).
@@ -1751,6 +1820,91 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** RoundReviewDoc */
+        RoundReviewDoc: {
+            /** Blocker */
+            blocker: number;
+            /** Created */
+            created: string;
+            /** Dossier */
+            dossier: {
+                [key: string]: unknown;
+            };
+            /** Finding List */
+            finding_list: components["schemas"]["Finding"][];
+            /** Findings */
+            findings: number;
+            /** Guide */
+            guide: string;
+            /** Kind */
+            kind: string;
+            /** Major */
+            major: number;
+            /** Minor */
+            minor: number;
+            /** Model */
+            model: string;
+            /** Name */
+            name: string;
+            /** Round List */
+            round_list: components["schemas"]["RoundView"][];
+            /** Rounds */
+            rounds: number;
+            /** Run Id */
+            run_id: number;
+            /** Summary */
+            summary: string;
+        };
+        /** RoundReviewRow */
+        RoundReviewRow: {
+            /** Blocker */
+            blocker: number;
+            /** Created */
+            created: string;
+            /** Findings */
+            findings: number;
+            /** Kind */
+            kind: string;
+            /** Major */
+            major: number;
+            /** Minor */
+            minor: number;
+            /** Model */
+            model: string;
+            /** Name */
+            name: string;
+            /** Rounds */
+            rounds: number;
+            /** Run Id */
+            run_id: number;
+            /** Summary */
+            summary: string;
+        };
+        /** RoundView */
+        RoundView: {
+            /** Heading */
+            heading: string;
+            /** Id */
+            id: string;
+            /** Key */
+            key: string;
+            /** Level */
+            level: number | null;
+            /** Mechanic */
+            mechanic: string;
+            /** Said */
+            said: components["schemas"]["SaidView"][];
+            /** Seen */
+            seen: string;
+            /** Shot */
+            shot: string | null;
+            /** Solver */
+            solver: {
+                [key: string]: unknown;
+            } | null;
+            /** Tried Right */
+            tried_right: boolean | null;
+        };
         /**
          * RunBudgets
          * @description Hard bounds for a single run.
@@ -1955,6 +2109,19 @@ export interface components {
              */
             updated: string;
         };
+        /** SaidView */
+        SaidView: {
+            /** Before Answer */
+            before_answer: boolean;
+            /** Clips */
+            clips: string[];
+            /** Heard */
+            heard: string | null;
+            /** Line */
+            line: string;
+            /** Seconds */
+            seconds: number | null;
+        };
         /**
          * ServiceStatus
          * @description Another strata service this app calls, as its health endpoint answered just now.
@@ -2151,6 +2318,10 @@ export interface components {
             review_split_chars: string;
             /** Review Workers */
             review_workers: string;
+            /** Round Review Model */
+            round_review_model: string;
+            /** Round Review Solver Model */
+            round_review_solver_model: string;
             /**
              * Sandbox Runner
              * @enum {string}
@@ -3080,6 +3251,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_round_reviews_api_round_reviews_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundReviewRow"][];
+                };
+            };
+        };
+    };
+    get_round_review_api_round_reviews__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundReviewDoc"];
                 };
             };
             /** @description Validation Error */

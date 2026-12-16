@@ -1,0 +1,51 @@
+# Reviewing a kind of Flashtap round
+
+Status: **built and run on real kinds** (`src/strataagent/roundreview/`, `strata-agent round-review`). The sibling of the pull-request review ([review.md](review.md)) for rounds: where a code review reads a diff and returns findings anchored to lines, this reads a **kind** of Flashtap round and returns findings anchored to the sampled rounds that show them. It is a first pass for the person who signs a kind off (Flashtap's draft and live status); it changes nothing in Flashtap.
+
+## What it is given
+
+A **review kit** made by Flashtap (`flashtap kinds kit`, its `docs/round-review.md`): a folder with `kit.json`, `audio/` and `shots/`. This repo never imports Flashtap, so the kit is the whole contract (`roundreview/kit.py` reads it). The first message holds the **guide** (how rounds work, aids, what a good round is) and the kind's **dossier**: what it is, the skills it is credited with and their role, what the programmes say of each (descriptions, stage labels, curriculum objectives, what a skill needs and leads to, misconceptions), where it sits on the pathway and what it waits on, and every step of difficulty with its choices, number range, exposure and aids.
+
+```bash
+flashtap kinds kit sounds order --out kits && node web/scripts/review-shots.mjs <server url> kits/sounds kits/order   # in the Flashtap repo
+strata-agent round-review kits/sounds kits/order --out reviews [--model ...] [--solver-model ...] [--max-turns 80] [--max-cost 2]
+```
+
+Output: `<kind>.json` (summary and findings) and `<kind>.md` per kind, and the findings as a `round-review` artifact of the run.
+
+## Tools (all read-only)
+
+| Tool | Does |
+| --- | --- |
+| `ListRounds` | every sampled round (a kind's steps at several seeds): id, step, heading, whether tried and its screenshot seen |
+| `ShowRound` | the round as a learner meets it, in words: heading, what is said, the big picture, tiles or pieces and places, drawn things, aids, the step. **No answer, no feedback.** |
+| `Screenshot` | the board as drawn, as an image the reviewer sees |
+| `Listen` | what a speech model (strata-models `transcribe`) hears in the clip of each line said before any answer, or one line; a clip that does not say its line shows |
+| `Attempt` | answer a round (a tile id, or place id to piece ids) and be told right or wrong and what that tap says. The first attempt is kept as evidence |
+| `ShowKey` | only after an attempt: the keyed answer, every tile's feedback and the generator that made each wrong tile |
+| `Solve` | a **different** model solves the round blind from the text as a learner at the step might (strata-models `text` role with a schema): its answer, whether it was sure, what else seemed right, whether it agrees with the key. A disagreement or an unsure solver marks an ambiguous round |
+| `Complete` | ends with the summary and findings |
+
+## The gate
+
+`Complete(done)` is refused until every round has been **tried** (before its key), every round's **screenshot** was looked at, the speech was listened to (at least three rounds, or all there are, when the kit has clips), and a third of the rounds were put to the solver (waived if the solver cannot run, a rate limit say). Every finding must name a round of the kit or `kind`, with a severity (blocker, major, minor), a category (wrong answer, ambiguous, gives away, level, skill, aids, speech, visual, content, feedback, distractors, variety, other), what a learner would meet, and the evidence. The reviewer and the solver must be different models. Judgement stays with the reviewer: the gate only makes sure it looked.
+
+## The Round reviews page
+
+`/round-reviews` lists every saved review (kind, rounds, findings by severity, summary, reviewer, run); `/round-reviews/<run id>` shows the findings (each linking to its round), the dossier and guide the reviewer was given, then **every round of the sample**: the board as a screenshot, the round in words, each line it says with a player for its clip (and, where the reviewer listened, what the speech model heard), the reviewer's first attempt, the blind solver's verdict, and the key. At the end of a run `roundreview/saved.py` keeps the kit, every screenshot and clip as artifacts and the review itself (`round-review` artifact), so the page needs nothing from Flashtap or the machine that made the kit (`GET /api/round-reviews`, `/api/round-reviews/{run_id}`). Runs made before this keep their findings only in `--out`.
+
+**Audio and images in every transcript.** A tool result can carry `audio_refs` (artifact sha256s) beside `image_refs`: the ledger keeps them, the model is not given them, and the run page plays them in place (`ListenFn` clips here; an MCP `audio` block is stored and listed the same way). Pictures already showed there. EventLog has no audio slot, so the player is a stand-in in `RunDetailScreen.tsx` until strata-react takes one (issue raised there).
+
+## Settings
+
+`round_review_model` (default `free:muse-ember-1.1-api`: takes pictures and tools) and `round_review_solver_model` (default `free:gemini-3.8-flash-api`). Free groups are preferred, but the free windows (20 calls a minute, 900 a day) and the Gemini monthly cap both ran out during the first runs; a review makes about 20 turns with a dozen tool calls each, so use `--model` with a paid model when the free window is closed (a counting review on Haiku cost $0.02).
+
+## First runs (2026-12-16)
+
+On Haiku 5.5 as the reviewer and a free vision model as solver: **counting** (15 rounds): no findings, two design remarks. **sounds** (12 rounds): a real speech fault (the target /t/ was heard as "Let's go." in every /t/ round, 0.16 s), the stated digraph and trigraph range never the right answer, the same sound keyed to `tt` or `t` by the example word, and a distractor `dd` that is not a taught grapheme. Whether the speech model's transcript of a bare consonant is right or a limit of the model is for a person to listen to.
+
+## Not built
+
+- No calibration: how many of a person's own findings it finds, and its false alarms, are unmeasured (a set of kinds with known faults would do, as ReviewBench does for code).
+- A review of every kind at once (`flashtap kinds kit all` makes the kits; a batch run is a loop over them).
+- Posting findings into Flashtap's kinds review screen: findings are files for now. The screen is built in the stories and auto-approve thread; a `round_findings` table keyed by kind and kit version is the likely join.

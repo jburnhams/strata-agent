@@ -101,6 +101,7 @@ def _mcp_result_to_tool_result(ctx: ToolContext, res: dict[str, Any]) -> ToolRes
     text_parts: list[str] = []
     out_artifacts: list[artifacts.ArtifactRef] = []
     image_refs: list[str] = []
+    audio_refs: list[str] = []
 
     if isinstance(content, list):
         for block in cast(list[Any], content):
@@ -134,6 +135,30 @@ def _mcp_result_to_tool_result(ctx: ToolContext, res: dict[str, Any]) -> ToolRes
                     f"! Attached for one turn. Use InspectImage(id='artifact://{ref.sha256}', region=...) to zoom or pin=true to keep.\n"
                     f"</artifact>"
                 )
+            elif btype == "audio":
+                # Audio an MCP tool returned: kept as an artifact and listed for the run's transcript to play. A model
+                # that cannot hear gets a stub saying so, never the bytes.
+                mime = str(b.get("mimeType") or "audio/wav")
+                try:
+                    audio_bytes = base64.b64decode(str(b.get("data") or ""))
+                except ValueError:
+                    text_parts.append("! MCP returned an invalid base64 audio block.")
+                    continue
+                ref = artifacts.store_bytes(
+                    ctx.session,
+                    audio_bytes,
+                    kind="mcp_audio",
+                    media_type=mime,
+                    produced_by_run_id=ctx.run_id,
+                    root=ctx.artifact_root,
+                    commit=ctx.pending_mcp is None,
+                )
+                out_artifacts.append(ref)
+                audio_refs.append(ref.sha256)
+                text_parts.append(
+                    f'<artifact id="artifact://{ref.sha256}" kind="audio" mime="{mime}" bytes="{len(audio_bytes)}">\n'
+                    f"! Audio is kept for the transcript; this model is not given it.\n</artifact>"
+                )
             elif btype == "resource_link":
                 uri = str(b.get("uri") or "")
                 rname = str(b.get("name") or uri)
@@ -153,6 +178,7 @@ def _mcp_result_to_tool_result(ctx: ToolContext, res: dict[str, Any]) -> ToolRes
         text=text,
         artifacts=out_artifacts,
         image_refs=image_refs,
+        audio_refs=audio_refs,
         is_error=is_error,
         input_cancelled=input_cancelled,
     )

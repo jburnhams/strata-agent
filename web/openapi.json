@@ -1537,6 +1537,86 @@
     "title": "EventRecord",
     "type": "object"
    },
+   "Finding": {
+    "properties": {
+     "body": {
+      "minLength": 10,
+      "title": "Body",
+      "type": "string"
+     },
+     "category": {
+      "enum": [
+       "wrong_answer",
+       "ambiguous",
+       "gives_away",
+       "level",
+       "skill",
+       "aids",
+       "speech",
+       "visual",
+       "content",
+       "feedback",
+       "distractors",
+       "variety",
+       "other"
+      ],
+      "title": "Category",
+      "type": "string"
+     },
+     "confidence": {
+      "default": "medium",
+      "enum": [
+       "low",
+       "medium",
+       "high"
+      ],
+      "title": "Confidence",
+      "type": "string"
+     },
+     "evidence": {
+      "minLength": 5,
+      "title": "Evidence",
+      "type": "string"
+     },
+     "round": {
+      "description": "A round id, or 'kind' for the kind as a whole.",
+      "title": "Round",
+      "type": "string"
+     },
+     "severity": {
+      "enum": [
+       "blocker",
+       "major",
+       "minor"
+      ],
+      "title": "Severity",
+      "type": "string"
+     },
+     "suggestion": {
+      "default": "",
+      "title": "Suggestion",
+      "type": "string"
+     },
+     "title": {
+      "maxLength": 140,
+      "minLength": 3,
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "round",
+     "severity",
+     "category",
+     "title",
+     "body",
+     "evidence",
+     "confidence",
+     "suggestion"
+    ],
+    "title": "Finding",
+    "type": "object"
+   },
    "Folder": {
     "description": "A folder the app uses, and the disk it is on (None when the folder does not exist yet).",
     "properties": {
@@ -2853,6 +2933,249 @@
     "title": "ReviewSummary",
     "type": "object"
    },
+   "RoundReviewDoc": {
+    "properties": {
+     "blocker": {
+      "title": "Blocker",
+      "type": "integer"
+     },
+     "created": {
+      "title": "Created",
+      "type": "string"
+     },
+     "dossier": {
+      "additionalProperties": true,
+      "title": "Dossier",
+      "type": "object"
+     },
+     "finding_list": {
+      "items": {
+       "$ref": "#/components/schemas/Finding"
+      },
+      "title": "Finding List",
+      "type": "array"
+     },
+     "findings": {
+      "title": "Findings",
+      "type": "integer"
+     },
+     "guide": {
+      "title": "Guide",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "major": {
+      "title": "Major",
+      "type": "integer"
+     },
+     "minor": {
+      "title": "Minor",
+      "type": "integer"
+     },
+     "model": {
+      "title": "Model",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "round_list": {
+      "items": {
+       "$ref": "#/components/schemas/RoundView"
+      },
+      "title": "Round List",
+      "type": "array"
+     },
+     "rounds": {
+      "title": "Rounds",
+      "type": "integer"
+     },
+     "run_id": {
+      "title": "Run Id",
+      "type": "integer"
+     },
+     "summary": {
+      "title": "Summary",
+      "type": "string"
+     }
+    },
+    "required": [
+     "run_id",
+     "kind",
+     "name",
+     "rounds",
+     "findings",
+     "blocker",
+     "major",
+     "minor",
+     "summary",
+     "model",
+     "created",
+     "guide",
+     "dossier",
+     "finding_list",
+     "round_list"
+    ],
+    "title": "RoundReviewDoc",
+    "type": "object"
+   },
+   "RoundReviewRow": {
+    "properties": {
+     "blocker": {
+      "title": "Blocker",
+      "type": "integer"
+     },
+     "created": {
+      "title": "Created",
+      "type": "string"
+     },
+     "findings": {
+      "title": "Findings",
+      "type": "integer"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "major": {
+      "title": "Major",
+      "type": "integer"
+     },
+     "minor": {
+      "title": "Minor",
+      "type": "integer"
+     },
+     "model": {
+      "title": "Model",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "rounds": {
+      "title": "Rounds",
+      "type": "integer"
+     },
+     "run_id": {
+      "title": "Run Id",
+      "type": "integer"
+     },
+     "summary": {
+      "title": "Summary",
+      "type": "string"
+     }
+    },
+    "required": [
+     "run_id",
+     "kind",
+     "name",
+     "rounds",
+     "findings",
+     "blocker",
+     "major",
+     "minor",
+     "summary",
+     "model",
+     "created"
+    ],
+    "title": "RoundReviewRow",
+    "type": "object"
+   },
+   "RoundView": {
+    "properties": {
+     "heading": {
+      "title": "Heading",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "key": {
+      "title": "Key",
+      "type": "string"
+     },
+     "level": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Level"
+     },
+     "mechanic": {
+      "title": "Mechanic",
+      "type": "string"
+     },
+     "said": {
+      "items": {
+       "$ref": "#/components/schemas/SaidView"
+      },
+      "title": "Said",
+      "type": "array"
+     },
+     "seen": {
+      "title": "Seen",
+      "type": "string"
+     },
+     "shot": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Shot"
+     },
+     "solver": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Solver"
+     },
+     "tried_right": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tried Right"
+     }
+    },
+    "required": [
+     "id",
+     "level",
+     "mechanic",
+     "heading",
+     "seen",
+     "key",
+     "shot",
+     "said",
+     "tried_right",
+     "solver"
+    ],
+    "title": "RoundView",
+    "type": "object"
+   },
    "RunBudgets": {
     "description": "Hard bounds for a single run.",
     "properties": {
@@ -3377,6 +3700,56 @@
     "title": "RunSummary",
     "type": "object"
    },
+   "SaidView": {
+    "properties": {
+     "before_answer": {
+      "title": "Before Answer",
+      "type": "boolean"
+     },
+     "clips": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Clips",
+      "type": "array"
+     },
+     "heard": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Heard"
+     },
+     "line": {
+      "title": "Line",
+      "type": "string"
+     },
+     "seconds": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Seconds"
+     }
+    },
+    "required": [
+     "line",
+     "before_answer",
+     "clips",
+     "seconds",
+     "heard"
+    ],
+    "title": "SaidView",
+    "type": "object"
+   },
    "ServiceStatus": {
     "description": "Another strata service this app calls, as its health endpoint answered just now.",
     "properties": {
@@ -3885,6 +4258,14 @@
       "title": "Review Workers",
       "type": "string"
      },
+     "round_review_model": {
+      "title": "Round Review Model",
+      "type": "string"
+     },
+     "round_review_solver_model": {
+      "title": "Round Review Solver Model",
+      "type": "string"
+     },
      "sandbox_runner": {
       "enum": [
        "auto",
@@ -3941,6 +4322,8 @@
      "lesson_model",
      "lesson_judge_model",
      "lesson_sanity_model",
+     "round_review_model",
+     "round_review_solver_model",
      "retrospective_model"
     ],
     "title": "StrataAgentSettings",
@@ -5908,6 +6291,67 @@
      }
     },
     "summary": "Post Review Retry"
+   }
+  },
+  "/api/round-reviews": {
+   "get": {
+    "operationId": "get_round_reviews_api_round_reviews_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/RoundReviewRow"
+         },
+         "title": "Response Get Round Reviews Api Round Reviews Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Round Reviews"
+   }
+  },
+  "/api/round-reviews/{run_id}": {
+   "get": {
+    "operationId": "get_round_review_api_round_reviews__run_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "title": "Run Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RoundReviewDoc"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Round Review"
    }
   },
   "/api/runs": {

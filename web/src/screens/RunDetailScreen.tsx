@@ -203,6 +203,7 @@ export function RunDetailScreen() {
             <EventLog
               label="Run events"
               entries={events.map(ev => {
+                const audioRefs = Array.isArray(ev.payload.audio_refs) ? (ev.payload.audio_refs as string[]) : []
                 const imageRefs = Array.isArray(ev.payload.image_refs) ? (ev.payload.image_refs as string[]) : []
                 // A tool step reads as its name and, for a failure, a status word; the rest stays in the payload.
                 const name = typeof ev.payload.name === 'string' ? ev.payload.name : undefined
@@ -218,7 +219,22 @@ export function RunDetailScreen() {
                   summary: name,
                   status: unknown ? 'Outcome unknown' : cancelled ? 'cancelled' : failed ? 'error' : undefined,
                   tone: unknown || cancelled ? 'warning' : failed ? 'danger' : undefined,
-                  detail: cancelled ? <InputRequestNotice tool={name ?? 'tool'} outcome="cancelled" /> : undefined,
+                  // Audio the agent heard plays in place, as its pictures show (a stand-in until strata-react's EventLog takes audio).
+                  detail: cancelled ? (
+                    <InputRequestNotice tool={name ?? 'tool'} outcome="cancelled" />
+                  ) : audioRefs.length > 0 ? (
+                    <div className="grid gap-1">
+                      {audioRefs.map(sha => (
+                        <audio
+                          key={sha}
+                          controls
+                          preload="none"
+                          src={api.url(`/api/artifacts/${sha}/raw`)}
+                          aria-label={`Audio ${sha.slice(0, 8)}`}
+                        />
+                      ))}
+                    </div>
+                  ) : undefined,
                   at: ev.created,
                   payload: ev.payload,
                   images: imageRefs.map(sha => ({

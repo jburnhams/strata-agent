@@ -31,6 +31,9 @@ export type BenchGroup = Schema<'BenchGroup'>
 export type Folder = Schema<'Folder'>
 export type ReviewItem = Schema<'ReviewItem'>
 export type ReviewSummary = Schema<'ReviewSummary'>
+export type RoundReviewRow = Schema<'RoundReviewRow'>
+export type RoundReviewDoc = Schema<'RoundReviewDoc'>
+export type RoundView = Schema<'RoundView'>
 export type SystemStatus = Schema<'StrataAgentSystemInfo'>
 
 export const api = createTypedApi<paths>()
@@ -52,6 +55,8 @@ export const keys = {
   reviews: ['reviews'] as const,
   reviewsList: (filters: object) => ['reviews', 'list', filters] as const,
   reviewsSummary: (repo: string, q: string, number: string) => ['reviews', 'summary', repo, q, number] as const,
+  roundReviews: ['round-reviews'] as const,
+  roundReview: (runId: number) => ['round-reviews', runId] as const,
   bench: ['bench'] as const,
   benchRun: (id: number) => ['bench', id] as const,
   vectoriseBackends: ['vectorise', 'backends'],

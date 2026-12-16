@@ -1,4 +1,6 @@
 import type {
+  RoundReviewDoc,
+  RoundReviewRow,
   BackendInfo,
   BenchRunDetail,
   EventRecord,
@@ -31,6 +33,8 @@ export const defaultSettings: Settings = {
   lesson_model: 'ember',
   lesson_judge_model: 'iceman',
   lesson_sanity_model: 'gemini-flash',
+  round_review_model: 'muse-ember',
+  round_review_solver_model: 'gemini-flash',
   retrospective_model: 'gemini-3.8-flash-api',
   review_model: 'claude-haiku',
   review_llm_timeout: '1800',
@@ -596,4 +600,73 @@ function review(id: number, repo: string, number: number, status: string, o: Par
     noted_at: null,
     ...rest,
   }
+}
+
+const SHOT = 'd'.repeat(64)
+const CLIP = 'e'.repeat(64)
+export const roundReviewRow: RoundReviewRow = {
+  run_id: 21,
+  kind: 'sounds',
+  name: 'Sounds',
+  rounds: 2,
+  findings: 2,
+  blocker: 0,
+  major: 1,
+  minor: 1,
+  summary: 'A well-built kind with one speech fault.',
+  model: 'claude-haiku',
+  created: '2026-12-16T01:00:00Z',
+}
+export const roundReviewDoc: RoundReviewDoc = {
+  ...roundReviewRow,
+  guide: 'How rounds work.',
+  dossier: { mode: 'sounds', name: 'Sounds' },
+  finding_list: [
+    {
+      round: 'sounds-L0-s11',
+      severity: 'major',
+      category: 'speech',
+      title: 'The target is said as another word',
+      body: 'The /t/ clip is heard as another word, so the sound is never said.',
+      evidence: 'Listen returned "Let’s go."',
+      confidence: 'medium',
+      suggestion: 'Remake the clip.',
+    },
+    {
+      round: 'kind',
+      severity: 'minor',
+      category: 'variety',
+      title: 'Only one digraph is ever the answer',
+      body: 'Every sampled round keys a single letter.',
+      evidence: 'ShowKey on all rounds',
+      confidence: 'medium',
+      suggestion: '',
+    },
+  ],
+  round_list: [
+    {
+      id: 'sounds-L0-s11',
+      level: 0,
+      mechanic: 'audio_respond',
+      heading: 'Find the sound',
+      seen: 'ROUND sounds-L0-s11\nHeading shown: Find the sound',
+      key: 'Right answer: g_t',
+      shot: SHOT,
+      said: [{ line: '/t/', before_answer: true, clips: [CLIP], seconds: 0.16, heard: 'Let’s go.' }],
+      tried_right: true,
+      solver: { answer: 'g_t', sure: true, also_possible: [], reason: 'matches', agrees_with_key: true },
+    },
+    {
+      id: 'sounds-L1-s11',
+      level: 1,
+      mechanic: 'audio_respond',
+      heading: 'Find the sound',
+      seen: 'ROUND sounds-L1-s11',
+      key: 'Right answer: g_z',
+      shot: null,
+      said: [{ line: 'Yes!', before_answer: false, clips: [], seconds: null, heard: null }],
+      tried_right: false,
+      solver: null,
+    },
+  ],
 }

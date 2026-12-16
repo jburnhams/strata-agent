@@ -63,6 +63,7 @@ Stories (`strata-agent story`, see docs/stories.md; three different models, so n
   story_sanity_model  model that does the last sense and wording check (default: the free group, Gemini Flash preferred).
 Lessons (`strata-agent lesson`, docs/lessons.md; the same three-model rule): lesson_model, lesson_judge_model, lesson_sanity_model, with the story task's defaults.
 
+Round review (`strata-agent round-review`, docs/round-review.md): round_review_model (the reviewer: default the free group, Muse Ember preferred, which takes pictures and tools) and round_review_solver_model (the second opinion that solves each round blind: default `free:gemini-3.8-flash-api`); the two must differ.
   retrospective_model  model that reads a finished run and files what got in its way (`strata-agent retrospective`)."""
 
 import datetime
@@ -243,6 +244,8 @@ SETTINGS = Settings(
         Setting("lesson_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("lesson_judge_model", default="free", normalise=non_empty),
         Setting("lesson_sanity_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
+        Setting("round_review_model", default="free:muse-ember-1.1-api", normalise=non_empty),
+        Setting("round_review_solver_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
         Setting("retrospective_model", default="gemini-3.8-flash-api", normalise=non_empty),
     ],
 )
@@ -361,6 +364,14 @@ def redraw_model() -> str:
 def diagram_model() -> str:
     """Model that draws in a diagram run."""
     return SETTINGS.get("diagram_model")
+
+
+def round_review_model() -> str:
+    return SETTINGS.get("round_review_model")
+
+
+def round_review_solver_model() -> str:
+    return SETTINGS.get("round_review_solver_model")
 
 
 def diagram_judge_model() -> str:

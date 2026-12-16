@@ -70,6 +70,9 @@ class ToolResult:
     artifacts: list[ArtifactRef] = field(default_factory=_empty_refs)
     image_refs: list[str] = field(default_factory=_empty_strs)
     pinned_image_refs: list[str] = field(default_factory=_empty_strs)
+    # Audio the tool made or played (artifact sha256s, audio/*): never sent to the model, kept in the ledger so the run's
+    # transcript can play what the agent heard (the same way image_refs show what it saw).
+    audio_refs: list[str] = field(default_factory=_empty_strs)
     is_error: bool = False
     pending_mcp: PendingMcpTask | None = None
     outcome: Literal["unknown"] | None = None
