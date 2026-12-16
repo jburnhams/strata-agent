@@ -81,7 +81,7 @@ def _read_item(r: Any) -> dict[str, Any]:
     }
     # A window, a match filter or another revision per item (`reads` of the same file at `head` and at `base`, say).
     # (only the keys the item has: a shared `at` or `match` beside `reads` stays in force for the items that do not say otherwise.)
-    for k in ("lines", "match", "context", "ignore_case", "at"):
+    for k in ("lines", "match", "context", "ignore_case", "at", "from", "to", "raw"):
         if k in d and d[k] is not None:
             out[k] = d[k]
     return out
@@ -114,6 +114,12 @@ def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
                             "type": "string",
                             "description": "Only the lines matching this regular expression, with context.",
                         },
+                        "from": {
+                            "type": "string",
+                            "description": "Start at the first line matching this regular expression.",
+                        },
+                        "to": {"type": "string", "description": "With `from`: end at the next line matching this one."},
+                        "raw": {"type": "boolean", "description": "Plain text, without line numbers."},
                         "at": {
                             "type": "string",
                             "description": "`base` or a commit, tag or branch instead of the head.",
@@ -121,7 +127,7 @@ def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
                     },
                     "required": ["path"],
                 },
-                f"`reads`: up to {MAX_BATCH} {{path, start_line, end_line}} windows in one call (instead of `path`), answered in order.",
+                f"`reads`: up to {MAX_BATCH} {{path, lines, match, from, to, raw, at}} reads in one call (instead of `path`; `path` may be a glob), answered in order.",
                 ("paths", "path"),
                 _read_item,
                 _read_label,

@@ -149,7 +149,16 @@ def _window(args: dict[str, Any]) -> tuple[int, int | None] | str:
 
 
 def _matching_lines(
-    ws: RepoView, lines: list[str], pattern: str, flags: int, first: int, last: int, around: int, head: str
+    ws: RepoView,
+    lines: list[str],
+    pattern: str,
+    flags: int,
+    first: int,
+    last: int,
+    around: int,
+    head: str,
+    raw: bool = False,
+    note: str = "",
 ) -> ToolResult:
     """Only the lines of `first..last` that match, with `around` lines of context, ranges merged and separated by `--`."""
     found = saferegex.lines(pattern, flags, "\n".join(lines[first - 1 : last]))
@@ -171,7 +180,9 @@ def _matching_lines(
     used = 0
     for lo, hi in spans:
         group = [
-            f"{n:>6}{':' if n in marked else '-'} {clip(lines[n - 1])}" if ws.numbered else clip(lines[n - 1])
+            f"{n:>6}{':' if n in marked else '-'} {clip(lines[n - 1])}"
+            if ws.numbered and not raw
+            else clip(lines[n - 1])
             for n in range(lo, hi + 1)
         ]
         size = sum(len(r) + 1 for r in group)
@@ -185,13 +196,72 @@ def _matching_lines(
     return ToolResult(
         text=f"{head}: {len(hits)} matching line{'' if len(hits) == 1 else 's'} of {last - first + 1}\n"
         + "\n".join(out)
-        + more,
+        + more
+        + note,
         truncated=cut,
     )
 
 
+def _block(lines: list[str], frm: str, to: Any, start: int, ignore_case: bool) -> tuple[int, int | None, str] | str:
+    """(first line, last line or None, note) of the block from the first line at or after `start` that matches `frm` to the next line
+    that matches `to` (that line included); a sentence when `frm` matches nothing or a pattern is invalid."""
+    flags = re.IGNORECASE if ignore_case else 0
+    found = saferegex.lines(frm, flags, "\n".join(lines[start - 1 :]))
+    if isinstance(found, str):
+        return f"from: {found}"
+    if not found:
+        return f"from: no line matches {frm!r} (from line {start})."
+    first = start + found[0] - 1
+    if not isinstance(to, str) or not to.strip():
+        return first, None, ""
+    later = saferegex.lines(to, flags, "\n".join(lines[first:]))
+    if isinstance(later, str):
+        return f"to: {later}"
+    if not later:
+        return first, None, f"\n[no line after line {first} matches `to` {to!r}: showing the window]"
+    return first, first + later[0], ""
+
+
+def _expand_globs(ws: RepoView, args: dict[str, Any]) -> dict[str, Any] | ToolResult | None:
+    """`path` or `paths` entries with `*` or `?` (`src/**/*.py`, `docs/*.md`) become the files they match at the revision read, as `paths`
+    (read by `_many`, which caps the count and the size). None when no entry is a glob."""
+    listed = args.get("paths")
+    names = [n for n in cast(list[Any], listed) if isinstance(n, str)] if isinstance(listed, list) else []
+    if not names:
+        names = [str(args.get("path") or args.get("file") or "")]
+    if not any("*" in n or "?" in n for n in names):
+        return None
+    rev = "HEAD"
+    if not repogit.is_head(args.get("at") or args.get("ref")):
+        ref = repogit.resolve_ref(ws.co, args.get("at") or args.get("ref"))
+        if isinstance(ref, str):
+            return err(ref)
+        rev = ref[0]
+    try:
+        files = [
+            f for f in ws.co.git("ls-tree", "-r", "-z", "--name-only", rev, check=False, timeout=30).split("\0") if f
+        ]
+    except CheckoutError as e:
+        return err(str(e))
+    out: list[str] = []
+    for n in names:
+        if "*" not in n and "?" not in n:
+            out.append(n)
+            continue
+        rx = glob_regex(n.strip().lstrip("/"))
+        out += [f for f in files if rx.match(f) and f not in out]
+    if not out:
+        return err(f"No file matches {', '.join(names)}.")
+    return {**args, "paths": out, "path": None, "file": None}
+
+
 def make_read_file(ws: RepoView) -> ToolSpec:
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        expanded = _expand_globs(ws, args)
+        if isinstance(expanded, ToolResult):
+            return expanded
+        if expanded is not None:
+            args = expanded
         many = _many(args, "paths", lambda a: handle(_ctx, a))
         if many is not None:
             return many
@@ -242,6 +312,21 @@ def make_read_file(ws: RepoView) -> ToolSpec:
             return err(win)
         start, end_arg = win
         windowed = "lines" in args or "start_line" in args or "end_line" in args
+        note = ""
+        starts = args.get("from")
+        if (
+            isinstance(starts, str) and starts.strip()
+        ):  # a block: from the first line matching `from` to the next matching `to`
+            block = _block(
+                lines[:end_arg] if end_arg else lines, starts, args.get("to"), start, bool(args.get("ignore_case"))
+            )
+            if isinstance(block, str):
+                return err(block)
+            start, block_end, note = block
+            end_arg = (
+                block_end if block_end is not None else end_arg
+            )  # no `to`: the window asked for, else the usual one
+            windowed = True
         match = args.get("match") or args.get("grep")
         if isinstance(match, str) and match:
             flags = re.IGNORECASE if args.get("ignore_case") else 0
@@ -254,24 +339,30 @@ def make_read_file(ws: RepoView) -> ToolSpec:
             last = min(len(lines), end_arg or (start + DEFAULT_WINDOW - 1 if windowed else len(lines)))
             if lines and first > len(lines):
                 return err(f"{rel} has {len(lines)} lines; the window starts at {first}.")
-            return _matching_lines(ws, lines, match, flags, first, last, around, f"{rel} @ {label}")
+            return _matching_lines(
+                ws, lines, match, flags, first, last, around, f"{rel} @ {label}", bool(args.get("raw")), note
+            )
         end = min(len(lines), end_arg if end_arg is not None else start + DEFAULT_WINDOW - 1)
         if start > len(lines) and lines:
             return err(f"{rel} has {len(lines)} lines; start_line {start} is past the end.")
         shown = lines[start - 1 : end]
-        body = "\n".join(f"{n:>6}  {clip(t)}" if ws.numbered else clip(t) for n, t in enumerate(shown, start=start))
+        plain = bool(args.get("raw")) or not ws.numbered
+        body = "\n".join(clip(t) if plain else f"{n:>6}  {clip(t)}" for n, t in enumerate(shown, start=start))
         more = f"\n[{len(lines) - end} more lines: pass start_line={end + 1}]" if end < len(lines) else ""
         head = f"{rel} @ {label}, lines {start}-{start + len(shown) - 1} of {len(lines)}"
-        text = f"{head}\n{body}{more}"
+        text = f"{head}\n{body}{more}{note}"
         return ToolResult(text=text, truncated=bool(more))
 
     return ToolSpec(
         name="ReadFile",
         description=(
             "Read a text file of the repository exactly as it is at the head commit under review, with line numbers. "
+            "`path` may be a glob (`src/**/*.py`) to read every file it matches, within a size budget. "
             f"Shows up to {DEFAULT_WINDOW} lines from `start_line`; pass `end_line` for a different window, or `lines` (`120-160`). "
             "`match` (a regular expression) shows only the lines that match, with `context` lines around each (default 2), instead of the "
-            "whole window. `at` reads another revision of the file: `base` is the file before this PR, or give a commit, tag or branch."
+            "whole window. `from` and `to` (regular expressions) read a block: from the first line matching `from` to the next line matching `to`. "
+            "`raw: true` leaves out the line numbers. `at` reads another revision of the file: `base` is the file before this PR, or give a "
+            "commit, tag or branch."
         ),
         parameters={
             "type": "object",
@@ -280,7 +371,7 @@ def make_read_file(ws: RepoView) -> ToolSpec:
                 "paths": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Several files in one call (instead of `path`): each is read from its first line, in order.",
+                    "description": "Several files in one call (instead of `path`), read in order. Names may be globs (`src/**/*.py`); at most 12 files, one shared size budget.",
                 },
                 "start_line": {"type": "integer"},
                 "end_line": {"type": "integer"},
@@ -293,6 +384,15 @@ def make_read_file(ws: RepoView) -> ToolSpec:
                     "description": "Show only lines matching this regular expression (with context), within `lines` or the whole file.",
                 },
                 "context": {"type": "integer", "description": "Lines around each `match`, 0 to 10 (default 2)."},
+                "from": {
+                    "type": "string",
+                    "description": "Start at the first line matching this regular expression (instead of `start_line`).",
+                },
+                "to": {
+                    "type": "string",
+                    "description": "With `from`: end at the next line matching this one, e.g. `^}` for a function.",
+                },
+                "raw": {"type": "boolean", "description": "Plain text, without line numbers."},
                 "ignore_case": {"type": "boolean", "description": "Make `match` case-insensitive."},
                 "at": {
                     "type": "string",
