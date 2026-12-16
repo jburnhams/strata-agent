@@ -74,12 +74,24 @@ def _batched(
 
 def _read_item(r: Any) -> dict[str, Any]:
     d = cast(dict[str, Any], r) if isinstance(r, dict) else {}
-    return {"path": str(d.get("path", "")), "start_line": d.get("start_line"), "end_line": d.get("end_line")}
+    out: dict[str, Any] = {
+        "path": str(d.get("path", "")),
+        "start_line": d.get("start_line"),
+        "end_line": d.get("end_line"),
+    }
+    # A window, a match filter or another revision per item (`reads` of the same file at `head` and at `base`, say).
+    # (only the keys the item has: a shared `at` or `match` beside `reads` stays in force for the items that do not say otherwise.)
+    for k in ("lines", "match", "context", "ignore_case", "at"):
+        if k in d and d[k] is not None:
+            out[k] = d[k]
+    return out
 
 
 def _read_label(r: Any) -> str:
     d = cast(dict[str, Any], r) if isinstance(r, dict) else {}
-    return f"{d.get('path')} {d.get('start_line') or 1}-{d.get('end_line') or ''}"
+    at = f" @{d.get('at')}" if d.get("at") else ""
+    win = d.get("lines") or f"{d.get('start_line') or 1}-{d.get('end_line') or ''}"
+    return f"{d.get('path')} {win}{at}"
 
 
 def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
@@ -97,6 +109,15 @@ def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
                         "path": {"type": "string"},
                         "start_line": {"type": "integer"},
                         "end_line": {"type": "integer"},
+                        "lines": {"type": "string", "description": "`120-160` instead of start_line and end_line."},
+                        "match": {
+                            "type": "string",
+                            "description": "Only the lines matching this regular expression, with context.",
+                        },
+                        "at": {
+                            "type": "string",
+                            "description": "`base` or a commit, tag or branch instead of the head.",
+                        },
                     },
                     "required": ["path"],
                 },
