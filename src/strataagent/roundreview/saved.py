@@ -141,15 +141,17 @@ def list_reviews(s: Session, *, root: Path | None = None) -> list[RoundReviewRow
     out: list[RoundReviewRow] = []
     for a in _rows(s):
         body = _body(s, a, root)
+        if "kit" not in body:  # a review kept before the kit was (findings only): nothing to explore
+            continue
         out.append(_row(s, a, body, _kit(s, body, root)))
     return out
 
 
 def get_review(s: Session, run_id: int, *, root: Path | None = None) -> RoundReviewDoc:
     a = next((x for x in _rows(s) if x.produced_by_run_id == run_id), None)
-    if a is None:
+    body = _body(s, a, root) if a is not None else {}
+    if a is None or "kit" not in body:
         raise KeyError(f"run {run_id} has no saved round review")
-    body = _body(s, a, root)
     doc = _kit(s, body, root)
     kit = kitlib.Kit(root=Path("."), doc=doc)
     files = cast(dict[str, str], body["files"])

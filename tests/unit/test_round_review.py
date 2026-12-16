@@ -311,6 +311,13 @@ def test_a_review_is_refused_until_the_gate_passes_then_ends_with_its_findings(
     assert "Right answer: n3" in first.key
     with pytest.raises(KeyError, match="no saved round review"):
         saved.get_review(db_session, 99999, root=tmp_path)
+    # a review kept before kits were (findings only) is skipped, not an error
+    old = artifacts.store_text(
+        db_session, json.dumps({"summary": "old", "findings": []}), kind="round-review",
+        media_type="application/json", produced_by_run_id=res.run.id, root=tmp_path,
+    )  # fmt: skip
+    assert old.sha256
+    assert [r.run_id for r in saved.list_reviews(db_session, root=tmp_path)] == [res.run.id]
 
 
 def test_the_reviewer_and_the_solver_must_differ(kit_dir: Path, db_session: Session, tmp_path: Path) -> None:
