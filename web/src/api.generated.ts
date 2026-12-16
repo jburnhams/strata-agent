@@ -2316,6 +2316,8 @@ export interface components {
             review_since: string;
             /** Review Split Chars */
             review_split_chars: string;
+            /** Review Tool Reveal */
+            review_tool_reveal: string;
             /** Review Tool Shares */
             review_tool_shares: string;
             /** Review Workers */
