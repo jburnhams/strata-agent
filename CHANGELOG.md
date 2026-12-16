@@ -9,6 +9,7 @@ Asked for: a round review agent, similar to code review but for rounds / kinds, 
 - `src/strataagent/roundreview/` (**new**): `kit.py` (reads a Flashtap review kit; the blind view, the key, judging an attempt for choose and place rounds), `findings.py` (the finding schema and the completion gate), `harness.py` (the tools `ListRounds`, `ShowRound`, `Screenshot`, `Listen`, `Attempt`, `ShowKey`, `Solve`, the gate, `run_round_review`, markdown report).
 - `cli.py`: `strata-agent round-review <kit>... --out DIR`. `settings.py`: `round_review_model`, `round_review_solver_model`.
 - `docs/round-review.md` (**new**), `tests/unit/test_round_review.py` (**new**).
+- **Round reviews page** (asked: store just these reviews, explore the pack and run, show all images, play all audio, ideally in the transcript so every agent benefits): `roundreview/saved.py` (**new**) keeps the kit, each screenshot and clip and the review as artifacts at the end of a run; `GET /api/round-reviews` and `/{run_id}`; `RoundReviewsScreen.tsx` and `RoundReviewScreen.tsx` (**new**, nav "Round reviews"). `ToolResult.audio_refs` (**new**, `tools.py`, `engine.py` ledger field, `mcp_client.py` stores MCP `audio` blocks): audio plays in the run transcript (`RunDetailScreen.tsx`), as pictures already showed. `Listen` keeps the clips it transcribed. Tests: `test_round_review.py`, `test_mcp_client.py`, `RoundReviewsScreen.test.tsx`.
 - First real runs recorded in the doc: counting (no findings), sounds (a /t/ clip heard as "Let's go.", and three more).
 
 ## 2026-12-15 (`claude/review-findfiles`)

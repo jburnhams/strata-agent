@@ -22,6 +22,7 @@ from strataagent import artifacts, engine, llm, settings, store
 from strataagent.builtins import keel_builtin_tools
 from strataagent.roundreview import findings as fnd
 from strataagent.roundreview import kit as kitlib
+from strataagent.roundreview import saved
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
 WORKLOAD = "round-review"
@@ -202,7 +203,7 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
         sess.seen.add(str(r["id"]))
         return ToolResult(text=f"Screenshot of {r['id']}.", artifacts=[ref], image_refs=[ref.sha256])
 
-    def listen(_c: ToolContext, args: dict[str, Any]) -> ToolResult:
+    def listen(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         r = pick(args)
         if isinstance(r, ToolResult):
             return r
@@ -215,6 +216,7 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
             return _err(f"no line of this round contains {want!r}. Its lines: {have}")
         sess.listened.add(str(r["id"]))
         out: list[kitlib.Json] = []
+        played: list[str] = []  # the clips heard, kept so the transcript can play them
         for s in lines:
             if not s["clips"]:
                 out.append(
@@ -236,8 +238,18 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                         return _err(f"the speech model could not listen: {e}")
                     sess.listens += 1
                 heard.append(sess.transcripts[rel])
+                played.append(
+                    artifacts.store_bytes(
+                        ctx.session,
+                        p.read_bytes(),
+                        kind="round-audio",
+                        media_type="audio/wav",
+                        produced_by_run_id=ctx.run_id,
+                        root=ctx.artifact_root,
+                    ).sha256
+                )
             out.append({"line": s["line"], "heard": " ".join(heard), "seconds": s["seconds"]})
-        return ToolResult(text=json.dumps(out, ensure_ascii=False))
+        return ToolResult(text=json.dumps(out, ensure_ascii=False), audio_refs=played)
 
     def attempt(_c: ToolContext, args: dict[str, Any]) -> ToolResult:
         r = pick(args)
@@ -391,10 +403,16 @@ def run_round_review(
     if sess.done is None:
         notes.append("The reviewer did not complete, so there are no findings.")
     else:
-        artifacts.store_text(
-            s, sess.done.model_dump_json(indent=1), kind="round-review", media_type="application/json",
-            produced_by_run_id=row.id, root=root,
-        )  # fmt: skip
+        saved.save(
+            s,
+            kit,
+            sess.done,
+            run_id=row.id,
+            tried=sess.tried,
+            solves=sess.solves,
+            transcripts=sess.transcripts,
+            root=root,
+        )
     return RoundReviewResult(
         run=summary,
         kind=str(kit.kind["mode"]),

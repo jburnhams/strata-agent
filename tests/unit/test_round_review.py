@@ -9,8 +9,8 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 
-from strataagent import llm
-from strataagent.roundreview import findings, harness
+from strataagent import artifacts, llm
+from strataagent.roundreview import findings, harness, saved
 from strataagent.roundreview import kit as kitlib
 
 PNG = base64.b64decode(
@@ -283,6 +283,35 @@ def test_a_review_is_refused_until_the_gate_passes_then_ends_with_its_findings(
     assert "Step 1 barely harder" in harness.to_markdown(res)
     assert "[minor]" in harness.to_markdown(res)
 
+    # what the reviewer heard is in the ledger to play, as what it saw is
+    from strataagent import engine
+
+    heard = [e.payload["audio_refs"] for e in engine.list_events(db_session, res.run.id) if e.payload.get("audio_refs")]
+    assert len(heard) == 2
+    assert all(len(refs) == 1 for refs in heard)
+
+    # the review is kept with its kit, every board and every clip, for the Round reviews page
+    rows = saved.list_reviews(db_session, root=tmp_path)
+    assert [(r.kind, r.rounds, r.findings, r.minor) for r in rows] == [("counting", 3, 1, 1)]
+    doc = saved.get_review(db_session, res.run.id, root=tmp_path)
+    assert doc.finding_list[0].title == "Step 1 barely harder"
+    assert doc.dossier["mode"] == "counting"
+    first = doc.round_list[0]
+    assert first.shot
+    assert first.tried_right is True
+    assert first.solver
+    assert first.solver["agrees_with_key"] is True
+    said = first.said[0]
+    assert said.before_answer
+    assert said.heard == "how many foxes are there"
+    assert len(said.clips) == 1
+    _, wav = artifacts.read_bytes(db_session, said.clips[0], root=tmp_path)
+    assert wav == b"RIFF"
+    assert "Yes!" not in first.seen
+    assert "Right answer: n3" in first.key
+    with pytest.raises(KeyError, match="no saved round review"):
+        saved.get_review(db_session, 99999, root=tmp_path)
+
 
 def test_the_reviewer_and_the_solver_must_differ(kit_dir: Path, db_session: Session, tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="different models"):
@@ -404,3 +433,8 @@ def test_the_cli_reviews_a_kit_and_writes_json_and_markdown(
     assert json.loads((out / "counting.json").read_text(encoding="utf-8"))["summary"] == "Fine."
     assert (out / "counting.md").read_text(encoding="utf-8").startswith("# Round review: counting")
     assert run_cli(cli.main, "round-review", str(tmp_path / "nokit"), check=False).code != 0
+
+
+def test_the_round_reviews_routes_list_nothing_and_refuse_an_unknown_run(client: Any) -> None:
+    assert client.get("/api/round-reviews").json() == []
+    assert client.get("/api/round-reviews/12345").status_code == 404
