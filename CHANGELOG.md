@@ -2,6 +2,18 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-16 (`claude/review-tools2`)
+
+**Read, search and history tools the reviewer kept building in the sandbox**
+Asked for: a few tools that each do a lot with flexible, lenient parameters; all the git work the sandbox did, as one tool; `ReadFile` extended; a better `Grep` (ripgrep features).
+- `src/strataagent/repogit.py` (new): `History` (commits of the repository or a path following renames; blame with `lines`; one commit with `sha`; `search` by message, `code` by added or removed text, `scope: pr|before`, `since`, `until`, `author`, `at`), revision resolving (`base`/`before`/`old`, `head`, a sha, tag or branch; never an option), and the glob and regex helpers for `Grep`.
+- `src/strataagent/repotools.py`: `ReadFile` takes `lines` (`120-160`, `120:160`, `L120-L160`), `match` with `context` and `ignore_case` (only matching lines), and `at`. `Grep` takes `glob`/`exclude`, `ignore_case`, `word`, `output` (`files`, `count`), `only_matching`, `multiline`, `before`/`after`, `at`; `\d`, `\w` and `(?i)` work (PCRE, or translated when git has none); a bad pattern is an error, not "no matches". `ListFiles` takes `at`.
+- `src/strataagent/review/batching.py`: `reads` items take `lines`, `match`, `at`. `review/tools.py`: `History` in the review tools. `review/envelope.py`: one clause in the Reading paragraph (prompt v9, `docs/review-prompt-changes.md`).
+- `src/strataagent/saferegex.py` (new): a pattern the model writes (`ReadFile match`, `Grep multiline`) runs in a child interpreter with an 8 s limit, so a pattern such as `(a+)+$` cannot hang the review.
+- `tests/unit/test_repogit.py` (new): revisions, windows, `match`, globs, output modes, flags, multiline (fixed, word, only matching, skipped files), blame, pickaxe, literal message search, refusals, a backtracking pattern, non-ASCII names, shared options in `reads`. `tests/unit/test_repotools.py`, `tests/unit/test_review_tools.py`, `tests/unit/test_review_pipeline.py`: the tool lists now include `History`.
+- `docs/review.md` (tool table), `docs/review-prompt-changes.md` (row v9 and the Adopted line).
+- Not an arm. Check later in live transcripts that `History` and `at` are used and sandbox-style git digging stays rare.
+
 ## 2026-12-15 (`claude/review-findfiles`)
 
 **`ListFiles` finds files by glob in every folder**

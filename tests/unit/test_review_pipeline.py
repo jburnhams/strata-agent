@@ -56,6 +56,7 @@ def test_a_review_is_posted_on_the_head_it_read(
         "Definition",
         "Outline",
         "ListFiles",
+        "History",
         "FileDiff",
         "Complete",
     ]

@@ -24,6 +24,7 @@ from typing import Any, cast
 
 from strata_python import oslib
 
+from strataagent import repogit
 from strataagent.repotools import (
     DEFAULT_WINDOW as DEFAULT_WINDOW,
 )
@@ -290,6 +291,7 @@ def review_tools(
             make_definition(ws),
             make_outline(ws),
             make_list_files(ws),
+            repogit.make_history(ws),
             make_file_diff(ws),
         ]
     )
