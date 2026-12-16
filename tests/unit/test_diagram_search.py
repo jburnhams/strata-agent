@@ -87,7 +87,7 @@ def test_the_command_searches_with_the_real_evaluator_and_a_reference_scorer(
     # the reference scored the drawings (0.8); the run lost to infrastructure is left out; the one that could not start counts 0
     assert set(top["fidelity"].values()) <= {0.8, 0.0}
     assert "Brief 2" not in top["fidelity"]
-    assert top["fidelity"].get("Brief 3", 0.0) == 0.0
+    assert top["fidelity"]["Brief 3"] == 0.0
     assert top["gap"] == pytest.approx(
         0.1
     )  # its own scorer said 0.9, the reference 0.8: a drawing the run never made is not compared
