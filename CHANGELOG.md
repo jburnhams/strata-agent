@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-16 (`claude/review-docs-only`)
+
+**Documentation-only pull requests are reviewed**
+Asked for (owner): docs often contain bugs too.
+- `src/strataagent/review/dispatcher.py`: `files_reason` skips only dependency-manifest and lockfile changes; the documentation file list is gone. `tests/unit/test_review_dispatcher.py`, `docs/review.md`.
+- Recurrence check: how many docs-only PRs now get findings, and whether the findings are real; a docs-only review costs about a small PR's.
+
 ## 2026-12-16 (`claude/review-tool-notes`)
 
 **Prompt text that belongs to one tool is added only when the tool is offered**

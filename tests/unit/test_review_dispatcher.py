@@ -288,14 +288,14 @@ def test_a_back_test_does_not_supersede_the_current_heads_unfinished_review(
     [
         (["package.json", "package-lock.json"], "only dependency files changed"),
         (["web/pnpm-lock.yaml", "uv.lock", "requirements-dev.txt"], "only dependency files changed"),
-        (["README.md", "docs/design/overview.png"], "only documentation changed"),
-        (["uv.lock", "CHANGELOG.md"], "only dependency and documentation files changed"),
+        (["README.md", "docs/design/overview.png"], None),  # documentation is reviewed
+        (["uv.lock", "CHANGELOG.md"], None),
         (["src/app.py", "README.md"], None),
         (["package.json", "src/app.js"], None),
         ([], None),
     ],
 )
-def test_files_reason_skips_dependency_only_and_documentation_only_changes(
+def test_files_reason_skips_dependency_only_changes_and_reviews_documentation(
     paths: list[str], reason: str | None
 ) -> None:
     assert dispatcher.files_reason(paths) == reason
