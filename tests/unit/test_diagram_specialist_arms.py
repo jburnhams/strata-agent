@@ -9,7 +9,7 @@ import pytest
 from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief
 from sqlalchemy.orm import Session
 
-from strataagent import cli
+from strataagent import cli, engine
 from strataagent.diagrams import arms, fidelity, harness, specialist, svg_harness
 from strataagent.llm import LlmToolCall
 from strataagent.models import AgentRun
@@ -383,3 +383,179 @@ def test_a_specialist_whose_runner_cannot_start_or_whose_render_breaks_is_an_err
     run = db_session.get(AgentRun, rows[0].run_id)
     assert run is not None
     assert run.status == "failed"
+
+
+def test_the_database_is_not_held_in_a_transaction_while_a_model_draws(db_session: Session, tmp_path: Path):
+    brief = make_brief()
+    models = FakeModels()
+    seen: list[bool] = []
+
+    def slow(*args, **kwargs):
+        seen.append(db_session.in_transaction())  # a model that takes minutes must not hold the connection idle
+        return models(*args, **kwargs)
+
+    arms.compare(
+        db_session,
+        [brief],
+        arms=["specialist:om"],
+        score=False,
+        llm_client=AuthorAndJudge([], []),
+        root=tmp_path,
+        font_files=[FONT],
+        specialist_run=slow,
+    )
+    assert seen == [False]
+
+
+def test_a_start_arm_reuses_the_drawing_a_specialist_already_made_and_draws_only_what_is_missing(
+    db_session: Session, tmp_path: Path
+):
+    brief = make_brief()
+    alone = FakeModels()
+    arms.compare(
+        db_session,
+        [brief],
+        arms=["specialist:om"],
+        score=False,
+        llm_client=AuthorAndJudge([], []),
+        root=tmp_path,
+        font_files=[FONT],
+        specialist_run=alone,
+    )
+    assert len(alone.calls) == 1
+    again = FakeModels()
+    client = AuthorAndJudge([("B", "yes")], [[call(2, "write_svg", svg=GOOD)], [call(3, "judge")], [complete()]])
+    rows = arms.compare(
+        db_session,
+        [brief],
+        arms=["svg:direct_xml@om"],
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        retrospect=False,
+        score=False,
+        specialist_run=again,
+    )
+    assert rows[0].error == ""
+    assert again.calls == []  # the stored drawing was used, the model was not asked
+    run = db_session.get(AgentRun, rows[0].run_id)
+    assert run is not None
+    assert 'id="draft"' in json.loads(run.spec_json)["context"]["start"]["xml"]
+    other = FakeModels()  # a model with nothing stored is asked
+    client2 = AuthorAndJudge([("B", "yes")], [[call(2, "write_svg", svg=GOOD)], [call(3, "judge")], [complete()]])
+    arms.compare(
+        db_session,
+        [brief],
+        arms=["svg:direct_xml@other"],
+        llm_client=client2,
+        root=tmp_path,
+        font_files=[FONT],
+        retrospect=False,
+        score=False,
+        specialist_run=other,
+    )
+    assert len(other.calls) == 1
+
+
+def test_a_drawing_is_reused_only_for_the_same_brief_and_the_default_model_reuses_its_own(
+    db_session: Session, tmp_path: Path
+):
+    from strataagent.diagrams import specialist_eval
+
+    brief = make_brief()
+    for arm in ("specialist:om", "specialist:"):
+        arms.compare(
+            db_session,
+            [brief],
+            arms=[arm],
+            score=False,
+            llm_client=AuthorAndJudge([], []),
+            root=tmp_path,
+            font_files=[FONT],
+            specialist_run=FakeModels(),
+        )
+    assert 'id="draft"' in (specialist_eval.stored_draft(db_session, brief, "om", root=tmp_path) or "")
+    assert 'id="draft"' in (specialist_eval.stored_draft(db_session, brief, "", root=tmp_path) or "")
+    edited = brief.model_copy(update={"width": brief.width + 40})  # same title, another canvas: not its drawing
+    assert specialist_eval.stored_draft(db_session, edited, "om", root=tmp_path) is None
+
+
+def test_labels_name_the_arms_for_judging_and_an_export_writes_each_drawing_with_the_spec(
+    db_session: Session, tmp_path: Path
+):
+    from strataagent.diagrams import export
+
+    assert export.label("svg:monty_xml") == "agent"
+    assert export.label("svg:monty_xml@svgdraw-omnisvg-4b") == "agent+omnisvg-4b"
+    assert export.label("specialist:svgdraw-svgthinker-7b") == "specialist-svgthinker-7b"
+    assert export.label("svg:direct_xml") == "svg-direct-xml"
+    brief = make_brief()
+    client = AuthorAndJudge([], [])
+    arms.compare(
+        db_session,
+        [brief],
+        arms=["specialist:svgdraw-om"],
+        score=False,
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        specialist_run=FakeModels(),
+        experiment="blind",
+    )
+    arms.compare(
+        db_session,
+        [brief],
+        arms=["specialist:svgdraw-om"],
+        score=False,
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        specialist_run=FakeModels(),
+        experiment="other",
+    )
+    out = tmp_path / "export"
+    manifest = export.export(db_session, ["blind"], out, {brief.title: "t1-hen"}, root=tmp_path)
+    assert [d["arm"] for d in manifest["drawings"]] == ["specialist-om"]
+    assert (out / "specialist-om" / "t1-hen.svg").read_text().startswith("<svg")
+    assert (out / "specialist-om" / "t1-hen.png").read_bytes().startswith(b"\x89PNG")
+    assert manifest["briefs"]["t1-hen"]["title"] == brief.title
+    assert json.loads((out / "manifest.json").read_text())["drawings"][0]["experiment"] == "blind"
+    assert (
+        export.export(db_session, ["none"], tmp_path / "e2", {brief.title: "t1-hen"}, root=tmp_path)["drawings"] == []
+    )
+
+
+def test_an_export_labels_shapes_runs_as_shapes_and_skips_a_drawing_it_cannot_read(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from strataagent.diagrams import export
+
+    brief = make_brief()
+    arms.compare(
+        db_session,
+        [brief],
+        arms=["specialist:om", "specialist:om2"],
+        score=False,
+        llm_client=AuthorAndJudge([], []),
+        root=tmp_path,
+        font_files=[FONT],
+        specialist_run=FakeModels(),
+        experiment="e",
+    )
+    real = export._drawing
+
+    def broken(s, run, fonts, root):
+        if "om2" in run.spec_json:
+            raise KeyError("missing artifact")
+        return real(s, run, fonts, root)
+
+    monkeypatch.setattr(export, "_drawing", broken)
+    manifest = export.export(db_session, ["e"], tmp_path / "x", {brief.title: "t1-hen"}, root=tmp_path)
+    assert [d["arm"] for d in manifest["drawings"]] == ["specialist-om"]
+    assert [d["arm"] for d in manifest["skipped"]] == ["specialist-om2"]
+    assert "missing artifact" in manifest["skipped"][0]["error"]
+    spec = engine.RunSpec(
+        template_name="x", system_prompt="s", model="m", context={"workload": "diagram", "arm": "shapes"}
+    )
+    assert export._arm(spec) == "shapes"
+    assert export.label("shapes") == "shapes"

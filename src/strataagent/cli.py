@@ -767,6 +767,21 @@ def _print_arm_tables(rows: "list[ArmRow]") -> None:
         table(f"Tier {tier}", arms.summarise(rows, tier=tier))
 
 
+def cmd_diagram_export(a: argparse.Namespace) -> int:
+    """Write the final drawing of every run of the named experiments, one folder per arm (see `diagrams/export.py`)."""
+    from strataagent.diagrams import export
+
+    briefs = {
+        json.loads(f.read_text())["title"]: f.stem
+        for f in sorted(Path(a.corpus).rglob("*.json"))
+        if f.name != "index.json"
+    }
+    with db.session() as s:
+        manifest = export.export(s, a.experiment, Path(a.out), briefs)
+    print(f"{len(manifest['drawings'])} drawings of {len(manifest['briefs'])} briefs in {a.out}")
+    return 0
+
+
 def cmd_diagram_report(a: argparse.Namespace) -> int:
     """Re-read the diagram runs in the database (or a result file) as quality and cost tables, per arm and per tier."""
     from strataagent.diagrams import arms
@@ -1321,6 +1336,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     dr.add_argument("--corpus", help="the corpus folder, to assign each brief its difficulty tier")
     dr.add_argument("--out", help="also write the rows and summaries as JSON")
     dr.set_defaults(fn=cmd_diagram_report)
+    dx = sub.add_parser(
+        "diagram-export",
+        help="write the drawings of experiments' diagram runs as files (SVG, PNG, manifest) for blind judging elsewhere",
+    )
+    dx.add_argument("--experiment", action="append", required=True, help="an experiment name (repeatable)")
+    dx.add_argument("--corpus", required=True, help="the corpus folder: briefs are named by their file")
+    dx.add_argument("--out", required=True, help="the folder to write one folder per arm and manifest.json into")
+    dx.set_defaults(fn=cmd_diagram_export)
     ds = sub.add_parser("diagram-score", help="score finished diagram runs that have no fidelity score yet")
     ds.add_argument("--model", help="the scoring model (default: the judge model)")
     ds.add_argument("--allow-paid", action="store_true", help="allow a scoring model that is not on a free group")
