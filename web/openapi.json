@@ -4242,10 +4242,6 @@
       "title": "Review Repos",
       "type": "array"
      },
-     "review_sandbox_percent": {
-      "title": "Review Sandbox Percent",
-      "type": "string"
-     },
      "review_settle": {
       "title": "Review Settle",
       "type": "string"
@@ -4256,6 +4252,10 @@
      },
      "review_split_chars": {
       "title": "Review Split Chars",
+      "type": "string"
+     },
+     "review_tool_shares": {
+      "title": "Review Tool Shares",
       "type": "string"
      },
      "review_workers": {
@@ -4310,7 +4310,7 @@
      "review_large",
      "review_large_max_comments",
      "review_report_findings",
-     "review_sandbox_percent",
+     "review_tool_shares",
      "review_compaction",
      "review_split_chars",
      "review_post",

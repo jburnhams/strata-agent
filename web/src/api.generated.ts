@@ -2310,14 +2310,14 @@ export interface components {
             review_report_findings: string;
             /** Review Repos */
             review_repos: string[];
-            /** Review Sandbox Percent */
-            review_sandbox_percent: string;
             /** Review Settle */
             review_settle: string;
             /** Review Since */
             review_since: string;
             /** Review Split Chars */
             review_split_chars: string;
+            /** Review Tool Shares */
+            review_tool_shares: string;
             /** Review Workers */
             review_workers: string;
             /** Round Review Model */

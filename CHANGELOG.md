@@ -2,6 +2,36 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-16 (`claude/review-tool-notes`)
+
+**Prompt text that belongs to one tool is added only when the tool is offered**
+Asked for (owner): tool-specific optional additions to a prompt, at role level; tool descriptions stay the first place a tool is explained.
+- `src/strataagent/review/toolnotes.py` (**new**): `NOTES` (tool name to text or a function), `is_offered`, `text`; today `History` and `run_python`.
+- `src/strataagent/review/envelope.py`: the `History` clause leaves the Reading paragraph (prompt v10, `docs/review-prompt-changes.md`). `src/strataagent/review/pipeline.py`: the prompt gets `toolnotes.text`; `tool_draws` uses `toolnotes.is_offered`. `src/strataagent/review/shares.py`: doc.
+- `tests/unit/test_review_shares.py`, `tests/unit/test_review_pipeline.py`; `docs/review.md` (per-tool shares section), `docs/review-prompt-changes.md` (row v10).
+- The draw follows the pull request, not its head: a follow-up that resumes an earlier review keeps that review's saved prompt, so the tools it is offered must not change between the two (CodeRabbit). `src/strataagent/review/shares.py`, `src/strataagent/settings.py`, `docs/review.md`.
+- Not an arm: a cleanup with a recurrence check (`History` calls per review).
+
+## 2026-12-16 (`claude/review-tool-shares`)
+
+**Any review tool can be offered to a share of reviews (A/B testing tools on live reviews)**
+Asked for: make the sandbox share a general per-tool percentage, so any new tool can be A/B tested.
+- `src/strataagent/review/shares.py` (**new**): `review_tool_shares` pairs (`History=50,run_python=10`), the per-head, per-tool hash draw, `apply` (withholds tools, never `Complete`), `draws` (what the run records), aliases (`run_javascript`, the docs functions follow `run_python`), a warning for a name that matches no tool.
+- `src/strataagent/settings.py`: `review_tool_shares` replaces `review_sandbox_percent` (merged earlier the same day, never deployed). `src/strataagent/review/runtime.py`: passes it. `src/strataagent/review/pipeline.py`: `ReviewRuntime.tool_shares`; the tool list goes through `shares.apply`; the run context records `tool_draws` instead of `sandbox`; the sandbox note and `run_python` follow the share (a benchmark `--sandbox` forces it).
+- `src/strataagent/review/codetools.py`: `chosen(shares, data)` replaces the sandbox-only draw. `src/strataagent/review/bench.py`, `src/strataagent/cli.py`: `review bench --tool-shares`; the results record the shares.
+- `tests/unit/test_review_shares.py` (**new**), `tests/unit/test_review_pipeline.py` (a withheld tool is not in the request), `tests/unit/test_review_codetools.py`, `tests/unit/test_server.py`, `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`, `web/tests/integration/SettingsScreen.test.tsx`; `docs/review.md` (section "Per-tool shares").
+- Review fixes: a spelling of a default tool (`RunPython`, `run_javascript`) replaces its default share; `tool_draws` says `run_python` was offered only when a runner could reach the checkout; replay and resume arms carry `tool_shares` (`src/strataagent/reviewdata/replay.py`, `src/strataagent/reviewdata/resume.py`); the docs name the real command (`strata-agent set`).
+- Not an arm. Check later that runs record `tool_draws` and a share on a new tool splits the live reviews as set.
+
+## 2026-12-16 (`claude/review-small-group`)
+
+**The real review harness runs on the `small` group; evals stay on free models**
+Asked for: change the real review harness to the small model group and keep evals on free only.
+- `src/strataagent/settings.py`: `review_model` defaults to `small` (was `claude-haiku-5-5-api`; the live settings file already said `small`). The text says `review bench` does not use it.
+- `src/strataagent/cli.py`: `review bench --model` defaults to `free` and refuses a model not on a free group unless `--allow-paid`.
+- `tests/unit/test_review_runtime.py` (default; paid and `small` refused by bench), `tests/unit/test_review_profiles.py` (bench passes `free` by default, a named free model, and a paid one only with `--allow-paid`), `tests/unit/test_server.py` (default in the settings answer), `docs/review.md` (Benchmark section). `is_free_group` moved from `src/strataagent/diagrams/harness.py` to `src/strataagent/settings.py` so the review bench does not import the diagram harness.
+- Not an arm.
+
 ## 2026-12-16 (`claude/review-sandbox-record`)
 
 **Record the sandbox trial and the tools built from it**

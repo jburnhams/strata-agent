@@ -27,7 +27,7 @@ from strata_python.http import HttpError
 
 from strataagent import engine, pipelines
 from strataagent.builtins import make_read_tool
-from strataagent.review import codetools, followup, interrupt, large, passes, post, reported
+from strataagent.review import codetools, followup, interrupt, large, passes, post, reported, shares, toolnotes
 from strataagent.review import findings as findings_mod
 from strataagent.review.config import ReviewConfig
 from strataagent.review.diff import (
@@ -107,8 +107,8 @@ class ReviewRuntime:
     # The reviewer also gets `run_python` (review/codetools.py): Python in the sandbox with the repository tools as functions, for searches that
     # would take many calls. An experiment (`review bench --sandbox`); off elsewhere.
     sandbox: bool = False
-    # Instead of every review: this share (0 to 100) of pull request heads, drawn once per head (`codetools.chosen`), so the use of the tool can be watched.
-    sandbox_percent: int = 0
+    # The share (0 to 100) of pull request heads that are offered each named tool, drawn once per head and tool (review/shares.py); a tool not named is always offered.
+    tool_shares: dict[str, int] = field(default_factory=dict[str, int])
     # (characters, turns kept): compact a review's history as it grows (engine.Compaction); None keeps it whole.
     compaction: tuple[int, int] | None = None
     # The most findings one reviewer may report (`findings.MAX_FINDINGS`); None is no cap, for a benchmark that measures how many it finds.
@@ -128,6 +128,11 @@ class ReviewRuntime:
     statuses: dict[tuple[str, int, str], ReviewStatus] = field(
         default_factory=lambda: dict[tuple[str, int, str], ReviewStatus]()
     )
+
+
+def offered(now: dict[str, int], data: dict[str, Any]) -> dict[str, bool]:
+    """What each tool with a share was offered for this head (`toolnotes.is_offered`: the draw, and for `run_python` also a runner that can reach the checkout)."""
+    return {name: toolnotes.is_offered(name, now, data) for name in sorted(now)}
 
 
 def workdir_for(rt: ReviewRuntime, repo: str, number: int, head_sha: str, attempt: int = 0) -> Path:
@@ -549,9 +554,8 @@ def review_stage(
         if is_followup and turns is None:
             max_turns = min(max_turns, followup.followup_turns(data))
         prompt = (system(data) if system else SYSTEM_PROMPT) + (followup.FOLLOWUP_RULES if is_followup else "")
-        use_sandbox = codetools.chosen(rt.sandbox, rt.sandbox_percent, data)
-        if use_sandbox:
-            prompt += codetools.prompt_note()
+        now = shares.effective(rt.tool_shares, force=["run_python"] if rt.sandbox else [])
+        prompt += toolnotes.text(now, data)  # the notes of the tools this review is offered (run_python, History)
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
             model=rt.model,
@@ -577,7 +581,9 @@ def review_stage(
                 "number": data["number"],
                 "head_sha": data["head_sha"],
                 "followup": is_followup,
-                "sandbox": use_sandbox,
+                "tool_draws": offered(
+                    now, data
+                ),  # which tools this review was offered, for the runs to be told apart afterwards
             },
         )
 
@@ -614,9 +620,11 @@ def review_stage(
             tools.insert(-1, make_read_tool())  # reads back a compacted result by its artifact ref
         if rt.report_findings:
             tools.insert(-1, make_report_findings(ws.diff, max_findings=rt.max_findings))
-        if codetools.chosen(rt.sandbox, rt.sandbox_percent, data):
+        now = shares.effective(rt.tool_shares, force=["run_python"] if rt.sandbox else [])
+        if codetools.chosen(now, data):
             for spec in reversed(codetools.make_run_python(ws)):
                 tools.insert(-1, spec)  # before `Complete`, which stays last
+        tools = shares.apply(tools, now, data)
         status = rt.statuses.get((str(data["repo"]), int(data["number"]), str(data["head_sha"])))
         if status is not None:
             tools = watch_tools(tools, status)

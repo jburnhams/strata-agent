@@ -40,7 +40,7 @@ def make_runtime(
         report_findings=settings.review_report_findings(),
         compaction=settings.review_compaction(),
         split_chars=settings.review_split_chars(),
-        sandbox_percent=settings.review_sandbox_percent(),
+        tool_shares=settings.review_tool_shares(),
     )
 
 

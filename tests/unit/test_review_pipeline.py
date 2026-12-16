@@ -456,3 +456,17 @@ def test_the_details_link_is_the_review_agents_run_page_in_the_check_and_the_com
     assert f"({url})" in comments[-1]
     rt.details_url = ""
     assert dispatcher._details_url(db_session, rt, row) == ""  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_tool_with_no_share_is_withheld_and_the_run_records_the_draw(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    rt = runtime(http_server, remote, tmp_path, post_reviews=False, tool_shares={"History": 0, "Grep": 100})
+    fake = FakeLlm(read_then_complete([FINDING]))
+    assert dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake) is not None
+    names = [t["function"]["name"] for t in fake.requests[0].tools]
+    assert "History" not in names
+    assert {"ReadFile", "Grep", "Complete"} <= set(names)
+    assert names[-1] == "Complete"
+    assert "History gives" not in fake.requests[0].system  # a withheld tool's note is not in the prompt
