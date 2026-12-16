@@ -3869,6 +3869,10 @@
       "title": "Review Repos",
       "type": "array"
      },
+     "review_sandbox_percent": {
+      "title": "Review Sandbox Percent",
+      "type": "string"
+     },
      "review_settle": {
       "title": "Review Settle",
       "type": "string"
@@ -3889,7 +3893,9 @@
       "enum": [
        "auto",
        "monty",
-       "subprocess"
+       "subprocess",
+       "eryx",
+       "quickjs"
       ],
       "title": "Sandbox Runner",
       "type": "string"
@@ -3923,6 +3929,7 @@
      "review_large",
      "review_large_max_comments",
      "review_report_findings",
+     "review_sandbox_percent",
      "review_compaction",
      "review_split_chars",
      "review_post",
