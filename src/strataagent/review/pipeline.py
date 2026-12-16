@@ -130,6 +130,14 @@ class ReviewRuntime:
     )
 
 
+def offered(now: dict[str, int], data: dict[str, Any]) -> dict[str, bool]:
+    """What each tool with a share was offered for this head: the draw, and for `run_python` also a runner that can reach the checkout."""
+    out = shares.draws(now, data)
+    if "run_python" in out:
+        out["run_python"] = codetools.chosen(now, data)
+    return out
+
+
 def workdir_for(rt: ReviewRuntime, repo: str, number: int, head_sha: str, attempt: int = 0) -> Path:
     """One directory per attempt: a forced re-review of a head that is still running must not share (and then delete)
     the first attempt's checkout."""
@@ -577,7 +585,7 @@ def review_stage(
                 "number": data["number"],
                 "head_sha": data["head_sha"],
                 "followup": is_followup,
-                "tool_draws": shares.draws(
+                "tool_draws": offered(
                     now, data
                 ),  # which tools this review was offered, for the runs to be told apart afterwards
             },

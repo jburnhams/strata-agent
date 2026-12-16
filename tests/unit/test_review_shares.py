@@ -66,3 +66,32 @@ def test_tools_without_a_share_are_always_offered_and_complete_never_withheld() 
 def test_a_share_that_names_no_tool_is_logged(caplog: pytest.LogCaptureFixture) -> None:
     shares.apply([_tool("ReadFile")], {"Histroy": 50}, _head(1))
     assert "Histroy" in caplog.text
+
+
+def test_a_spelling_of_a_default_tool_replaces_the_default() -> None:
+    assert shares.on("run_python", shares.effective({"run_javascript": 100}), _head(1))
+    assert shares.on("run_python", shares.effective({"RunPython": 100}), _head(1))
+    assert not shares.on("run_python", shares.effective({}), _head(1))
+    assert len(shares.effective({"RunPython": 100, "run_python": 0})) == 1
+
+
+def test_the_run_records_run_python_as_offered_only_when_a_runner_can_reach_the_checkout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from strataagent import sandbox
+    from strataagent.review import pipeline
+
+    now = shares.effective({"run_python": 100, "History": 100})
+    monkeypatch.setattr(sandbox, "hosted", lambda: False)
+    assert pipeline.offered(now, _head(1)) == {"History": True, "run_python": False}
+    monkeypatch.setattr(sandbox, "hosted", lambda: True)
+    assert pipeline.offered(now, _head(1)) == {"History": True, "run_python": True}
+
+
+def test_replay_arms_carry_their_tool_shares() -> None:
+    from strataagent.reviewdata.replay import Arm
+
+    plain = Arm(name="a", model="m", passes=1, max_comments=15)
+    shared = Arm(name="a", model="m", passes=1, max_comments=15, tool_shares=(("History", 0),))
+    assert "tool_shares" not in plain.config()  # earlier arms keep their configuration
+    assert shared.config()["tool_shares"] == {"History": 0}

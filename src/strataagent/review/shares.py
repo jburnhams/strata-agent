@@ -67,11 +67,12 @@ def canonical(value: str) -> str:
 
 def effective(configured: Mapping[str, int], force: Iterable[str] = ()) -> dict[str, int]:
     """The defaults, then the configured shares; the tools in `force` (a benchmark arm that asks for one outright) at 100."""
-    shares = dict(DEFAULT_SHARES)
-    shares.update(configured)
+    merged: dict[str, tuple[str, int]] = {key(n): (n, p) for n, p in DEFAULT_SHARES.items()}
+    for name, pct in configured.items():
+        merged[key(name)] = (name, pct)  # `RunPython=100` or `run_javascript=100` replaces the default for `run_python`
     for name in force:
-        shares[name] = 100
-    return shares
+        merged[key(name)] = (name, 100)
+    return dict(merged.values())
 
 
 def draw(tool: str, data: Mapping[str, Any]) -> int:
