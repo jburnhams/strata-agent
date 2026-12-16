@@ -3,7 +3,7 @@
 // board is shown and every line the round says can be played, with what the speech model heard beside it.
 import { useParams } from 'react-router'
 import { ButtonLink, DataView, EmptyState, format, Metric, MetricStrip, PageHeader, Skeleton, Status, useLoad } from 'strata-react'
-import { api, keys, type RoundReviewDoc, type RoundView, statusTone } from '../api'
+import { api, keys, type RoundReviewDoc, type RoundView } from '../api'
 
 type Finding = RoundReviewDoc['finding_list'][number]
 const tones = { blocker: 'danger', major: 'warning', minor: 'neutral' } as const
