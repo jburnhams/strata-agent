@@ -160,7 +160,7 @@ def _is_overflow(detail: str) -> bool:
 # A job that failed because the provider (or strata-models) answered 429 or a 5xx, after the client's own waits for an overloaded provider: an
 # outage, not a result of the call. The engine records it as `infra_failure`, so a retry policy, a tolerated stage and the review poller treat it as
 # one (carried on and asked again) and not as a reviewer that gave up. A 4xx other than 429 (a bad request) stays a plain `LlmError`.
-_PROVIDER_TROUBLE = re.compile(r"(?:HTTP|answered) (?:429|5\d\d)\b")
+_PROVIDER_TROUBLE = re.compile(r"(?:HTTP|API|answered) (?:429|5\d\d)\b")
 
 
 def _failure(e: sm.JobFailed) -> LlmError:

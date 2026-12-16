@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from strata_python.clients import models as sm
 from strata_python.http_server import ScriptedServer
@@ -178,7 +180,7 @@ def test_the_client_waits_out_an_overloaded_provider_only(
     monkeypatch.setattr(sm, "chat", refuse)  # the provider is the external here
     waits: list[float] = []
     client = llm.StrataModelsClient(sleep=waits.append)
-    with pytest.raises(llm.LlmError, match="HTTP") as raised:
+    with pytest.raises(llm.LlmError, match=re.escape(message)) as raised:
         client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
     assert len(waits) == waited
     # An exhausted outage is infrastructure (the engine records `infra_failure`, so a tolerated reviewer stops the review and is carried on).
