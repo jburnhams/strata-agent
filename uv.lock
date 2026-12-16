@@ -1691,7 +1691,7 @@ dependencies = [
 
 [package.optional-dependencies]
 engines = [
-    { name = "pyeryx" },
+    { name = "pyeryx", marker = "python_full_version >= '3.12'" },
     { name = "quickjs-rs" },
 ]
 
@@ -1713,7 +1713,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.4.6" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "pydantic-monty", specifier = ">=1.7.0" },
-    { name = "pyeryx", marker = "extra == 'engines'", specifier = ">=0.17.1" },
+    { name = "pyeryx", marker = "python_full_version >= '3.12' and extra == 'engines'", specifier = ">=0.17.1" },
     { name = "quickjs-rs", marker = "extra == 'engines'", specifier = ">=0.4.0" },
     { name = "strata-python", extras = ["db", "svg"], specifier = ">=1.0.7,<2" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },

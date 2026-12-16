@@ -24,7 +24,7 @@ dependencies = [
 [project.optional-dependencies]
 # Other engines for the code-running tools (`sandbox_runner` setting: eryx, quickjs); Monty is the default and needs nothing here.
 engines = [
-    "pyeryx>=0.17.1",       # eryx: full CPython in WebAssembly (the import name is `eryx`; PyPI's plain `eryx` is another project)
+    "pyeryx>=0.17.1; python_version >= '3.12'",  # no wheel for 3.11; eryx: full CPython in WebAssembly (the import name is `eryx`; PyPI's plain `eryx` is another project)
     "quickjs-rs>=0.4.0",    # QuickJS in WebAssembly, driven from Python: the model writes JavaScript
 ]
 
