@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from strataagent import artifacts, engine, sandbox
+from strataagent.diagrams import script
 from strataagent.tools import ToolContext
 
 RUNNERS = ["monty", "subprocess"]
@@ -407,3 +408,94 @@ def test_the_subprocess_runner_is_not_hosted() -> None:
     assert not sandbox.RUNNERS["subprocess"].hosted
     assert sandbox.RUNNERS["monty"].hosted
     assert sandbox.RUNNERS["eryx"].hosted
+
+
+@pytest.mark.parametrize("name", ["monty", pytest.param("eryx", marks=NEEDS_ERYX)])
+def test_await_is_optional_on_every_engine(name: str, monkeypatch: pytest.MonkeyPatch):
+    r = sandbox.RUNNERS[name]
+    assert r.available(), f"{name} is not installed: `uv sync --extra engines`"
+    monkeypatch.setattr(sandbox, "runner", lambda: r)
+    session = sandbox.CodeSession("def plain(x):\n    return x + 1\n")
+    hosts = {"twice": lambda a: a * 2}
+    for code, expect in (
+        ("print(twice(2))", "4"),
+        ("print(await twice(2))", "4"),
+        ("print(await plain(1))", "2"),  # awaiting a plain function
+        ("def f(x):\n    return twice(x) + 1\nprint(f(3))", "7"),  # a function that calls a host function
+        ("print(f(4))", "9"),  # called in a later call
+        ("def h(x):\n    return f(x)\nprint(h(1))", "3"),  # and a function that calls that one
+        ("print(await f(5))", "11"),
+        ("print([twice(i) for i in range(3)])", "[0, 2, 4]"),
+        ("print(twice(twice(1)))", "4"),
+        ("g = twice\nprint(g(5))", "10"),  # a name bound to a host function
+        ("def run(fn, v):\n    return fn(v)\nprint(run(twice, 3))", "6"),  # one handed to a function that calls it
+        ("print(run(plain, 3))", "4"),  # the same function with a plain one
+    ):
+        got = session.run(code, functions=hosts)
+        assert got.ok, (code, got.error)
+        assert got.output.strip().splitlines()[-1] == expect, code
+    session.close()
+
+
+def test_adapt_awaits_leaves_code_alone_when_nothing_needs_changing():
+    code = "x = 1\nprint(x)"
+    assert sandbox.adapt_awaits(code, {"twice"}, set(), keep=True) == code
+    assert sandbox.adapt_awaits(code, {"twice"}, set(), keep=False) == code
+    assert sandbox.adapt_awaits("not python (", {"twice"}, set(), keep=True) == "not python ("
+    assert sandbox.adapt_awaits("x = await y", set(), set(), keep=False) == "x = y"
+
+
+def test_a_failure_that_is_a_sandbox_limit_says_what_to_do_instead(monkeypatch: pytest.MonkeyPatch):
+    r = sandbox.RUNNERS["monty"]
+    if not r.available():
+        pytest.skip("the monty runner cannot run here")
+    monkeypatch.setattr(sandbox, "runner", lambda: r)
+    session = sandbox.CodeSession(hints=script.HINTS)
+    got = session.run("open('/tmp/x.svg', 'w').write('x')")
+    assert not got.ok
+    assert "save_artifact" in got.error
+    session.close()
+
+
+def test_the_subprocess_runner_takes_await_on_plain_functions(monkeypatch: pytest.MonkeyPatch):
+    r = sandbox.RUNNERS["subprocess"]
+    if not r.available():
+        pytest.skip("the subprocess runner needs bubblewrap or unshare")
+    monkeypatch.setattr(sandbox, "runner", lambda: r)
+    s = sandbox.CodeSession("")
+    got = s.run("def f(x):\n    return x + 1\nprint(await f(1))")
+    s.close()
+    assert got.ok, got.error
+    assert got.output.strip() == "2"
+
+
+@NEEDS_ERYX
+def test_names_of_a_failed_call_are_forgotten(monkeypatch: pytest.MonkeyPatch):
+    r = sandbox.RUNNERS["eryx"]
+    assert r.available(), "eryx is not installed: `uv sync --extra engines`"
+    monkeypatch.setattr(sandbox, "runner", lambda: r)
+    s = sandbox.CodeSession("")
+    hosts = {"twice": lambda a: a * 2}
+    assert not s.run("def f():\n    return twice(1)\nraise ValueError('x')", functions=hosts).ok
+    got = s.run("def f():\n    return 7\nprint(f())", functions=hosts)
+    s.close()
+    assert got.ok, got.error
+    assert got.output.strip() == "7"
+
+
+def test_hints_come_from_the_task_and_cover_every_runner_message(monkeypatch: pytest.MonkeyPatch):
+    hints: sandbox.Hints = ((("ran longer than", "the time or memory limit"), "do less per call"),)
+    plain = sandbox.CodeSession("")
+    tasked = sandbox.CodeSession("", hints=hints)
+    r = sandbox.RUNNERS["subprocess"]
+    if not r.available():
+        pytest.skip("the subprocess runner needs bubblewrap or unshare")
+    monkeypatch.setattr(sandbox, "runner", lambda: r)
+    monkeypatch.setattr(sandbox, "TIMEOUT_S", 1)
+    got = tasked.run("while True:\n    pass")
+    nothing = plain.run("while True:\n    pass")
+    tasked.close()
+    plain.close()
+    assert not got.ok
+    assert got.error.endswith("do less per call")
+    assert "do less per call" not in nothing.error
