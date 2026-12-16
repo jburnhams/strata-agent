@@ -190,6 +190,26 @@ def _matching_lines(
     )
 
 
+def _block(lines: list[str], frm: str, to: Any, start: int, ignore_case: bool) -> tuple[int, int | None, str] | str:
+    """(first line, last line or None, note) of the block from the first line at or after `start` that matches `frm` to the next line
+    that matches `to` (that line included); a sentence when `frm` matches nothing or a pattern is invalid."""
+    flags = re.IGNORECASE if ignore_case else 0
+    found = saferegex.lines(frm, flags, "\n".join(lines[start - 1 :]))
+    if isinstance(found, str):
+        return f"from: {found}"
+    if not found:
+        return f"from: no line matches {frm!r} (from line {start})."
+    first = start + found[0] - 1
+    if not isinstance(to, str) or not to.strip():
+        return first, None, ""
+    later = saferegex.lines(to, flags, "\n".join(lines[first:]))
+    if isinstance(later, str):
+        return f"to: {later}"
+    if not later:
+        return first, None, f"\n[no line after line {first} matches `to` {to!r}: showing the usual window]"
+    return first, first + later[0], ""
+
+
 def make_read_file(ws: RepoView) -> ToolSpec:
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         many = _many(args, "paths", lambda a: handle(_ctx, a))
@@ -242,6 +262,16 @@ def make_read_file(ws: RepoView) -> ToolSpec:
             return err(win)
         start, end_arg = win
         windowed = "lines" in args or "start_line" in args or "end_line" in args
+        note = ""
+        starts = args.get("from")
+        if (
+            isinstance(starts, str) and starts.strip()
+        ):  # a block: from the first line matching `from` to the next matching `to`
+            block = _block(lines, starts, args.get("to"), start, bool(args.get("ignore_case")))
+            if isinstance(block, str):
+                return err(block)
+            start, end_arg, note = block
+            windowed = True
         match = args.get("match") or args.get("grep")
         if isinstance(match, str) and match:
             flags = re.IGNORECASE if args.get("ignore_case") else 0
@@ -259,10 +289,11 @@ def make_read_file(ws: RepoView) -> ToolSpec:
         if start > len(lines) and lines:
             return err(f"{rel} has {len(lines)} lines; start_line {start} is past the end.")
         shown = lines[start - 1 : end]
-        body = "\n".join(f"{n:>6}  {clip(t)}" if ws.numbered else clip(t) for n, t in enumerate(shown, start=start))
+        plain = bool(args.get("raw")) or not ws.numbered
+        body = "\n".join(clip(t) if plain else f"{n:>6}  {clip(t)}" for n, t in enumerate(shown, start=start))
         more = f"\n[{len(lines) - end} more lines: pass start_line={end + 1}]" if end < len(lines) else ""
         head = f"{rel} @ {label}, lines {start}-{start + len(shown) - 1} of {len(lines)}"
-        text = f"{head}\n{body}{more}"
+        text = f"{head}\n{body}{more}{note}"
         return ToolResult(text=text, truncated=bool(more))
 
     return ToolSpec(
@@ -271,7 +302,9 @@ def make_read_file(ws: RepoView) -> ToolSpec:
             "Read a text file of the repository exactly as it is at the head commit under review, with line numbers. "
             f"Shows up to {DEFAULT_WINDOW} lines from `start_line`; pass `end_line` for a different window, or `lines` (`120-160`). "
             "`match` (a regular expression) shows only the lines that match, with `context` lines around each (default 2), instead of the "
-            "whole window. `at` reads another revision of the file: `base` is the file before this PR, or give a commit, tag or branch."
+            "whole window. `from` and `to` (regular expressions) read a block: from the first line matching `from` to the next line matching `to`. "
+            "`raw: true` leaves out the line numbers. `at` reads another revision of the file: `base` is the file before this PR, or give a "
+            "commit, tag or branch."
         ),
         parameters={
             "type": "object",
@@ -293,6 +326,15 @@ def make_read_file(ws: RepoView) -> ToolSpec:
                     "description": "Show only lines matching this regular expression (with context), within `lines` or the whole file.",
                 },
                 "context": {"type": "integer", "description": "Lines around each `match`, 0 to 10 (default 2)."},
+                "from": {
+                    "type": "string",
+                    "description": "Start at the first line matching this regular expression (instead of `start_line`).",
+                },
+                "to": {
+                    "type": "string",
+                    "description": "With `from`: end at the next line matching this one, e.g. `^}` for a function.",
+                },
+                "raw": {"type": "boolean", "description": "Plain text, without line numbers."},
                 "ignore_case": {"type": "boolean", "description": "Make `match` case-insensitive."},
                 "at": {
                     "type": "string",

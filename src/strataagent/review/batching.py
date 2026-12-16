@@ -81,7 +81,7 @@ def _read_item(r: Any) -> dict[str, Any]:
     }
     # A window, a match filter or another revision per item (`reads` of the same file at `head` and at `base`, say).
     # (only the keys the item has: a shared `at` or `match` beside `reads` stays in force for the items that do not say otherwise.)
-    for k in ("lines", "match", "context", "ignore_case", "at"):
+    for k in ("lines", "match", "context", "ignore_case", "at", "from", "to", "raw"):
         if k in d and d[k] is not None:
             out[k] = d[k]
     return out
