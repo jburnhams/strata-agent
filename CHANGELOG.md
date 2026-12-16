@@ -12,6 +12,13 @@ Asked for (owner): trial reveal, in two kinds: tools that appear only once somet
 - **Any option can be alternatives** (owner, same day: no more eval runs, options are tried on real pull requests and compared afterwards): `a|b|c` in `review_tool_shares` and `review_tool_reveal`, each pull request drawing one with equal chance, once, from a hash of the repository, number and option (`src/strataagent/review/choice.py`, `pipeline.shares_for/reveal_for`, `settings.review_tool_*_options`, `runtime.py`); an empty alternative is the option's default (`run_python=brief|` is half staged, half not). The runs record `tool_shares` and `tool_reveal` as drawn. `tests/unit/test_review_choice.py`.
 - Cost: a revealed tool changes the tool list once, so the prompt cache misses once. Trial next: `run_python=brief` and `History=deferred` on ReviewBench, free group, against no staging.
 
+## 2026-12-16 (`claude/review-docs-only`)
+
+**Documentation-only pull requests are reviewed**
+Asked for (owner): docs often contain bugs too.
+- `src/strataagent/review/dispatcher.py`: `files_reason` skips only dependency-manifest and lockfile changes; the documentation file list is gone. `tests/unit/test_review_dispatcher.py`, `docs/review.md`.
+- Recurrence check: how many docs-only PRs now get findings, and whether the findings are real; a docs-only review costs about a small PR's.
+
 ## 2026-12-16 (`claude/review-tool-notes`)
 
 **Prompt text that belongs to one tool is added only when the tool is offered**
