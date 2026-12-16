@@ -184,13 +184,19 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
         sys.exit(f"review bench needs {', '.join(missing)} (see ReviewBench's AGENT_CONTRACT.md)")
     from strataagent.review.profiles import profile
 
+    model = a.model or "free"
+    if not a.allow_paid and not settings.is_free_group(model):
+        sys.exit(
+            f"review bench runs evals on a free group only, not {model!r}: use `free`, `free-small`, `free:<model>` "
+            "or pass --allow-paid to spend money on purpose."
+        )
     chosen = profile(a.profile)
     client: llm.LlmClient = llm.StrataModelsClient(settings.models_url(), timeout=settings.review_llm_timeout())
     with db.session() as s:
         out = bench.run_bench_task(
             s,
             env=env,
-            model=a.model or settings.review_model(),
+            model=model,
             llm_client=client,
             enforce_size=not a.no_size_limit,
             passes=a.passes or chosen.passes,
@@ -1090,7 +1096,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     rb = rsub.add_parser(
         "bench", help="review one ReviewBench task (RB_* variables, AGENT_CONTRACT.md) and write its findings file"
     )
-    rb.add_argument("--model", help="override the review_model setting")
+    rb.add_argument(
+        "--model",
+        help="reviewer model for the eval: a free group only (`free`, `free-small`, `free:<model>`); default `free`. Not the review_model setting, which is the real harness",
+    )
+    rb.add_argument(
+        "--allow-paid", action="store_true", help="let the eval use a model that is not on a free group (spends money)"
+    )
     rb.add_argument(
         "--profile",
         choices=["normal", "extended"],

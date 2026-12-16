@@ -13,6 +13,15 @@ Asked for: make the sandbox share a general per-tool percentage, so any new tool
 - Review fixes: a spelling of a default tool (`RunPython`, `run_javascript`) replaces its default share; `tool_draws` says `run_python` was offered only when a runner could reach the checkout; replay and resume arms carry `tool_shares` (`src/strataagent/reviewdata/replay.py`, `src/strataagent/reviewdata/resume.py`); the docs name the real command (`strata-agent set`).
 - Not an arm. Check later that runs record `tool_draws` and a share on a new tool splits the live reviews as set.
 
+## 2026-12-16 (`claude/review-small-group`)
+
+**The real review harness runs on the `small` group; evals stay on free models**
+Asked for: change the real review harness to the small model group and keep evals on free only.
+- `src/strataagent/settings.py`: `review_model` defaults to `small` (was `claude-haiku-5-5-api`; the live settings file already said `small`). The text says `review bench` does not use it.
+- `src/strataagent/cli.py`: `review bench --model` defaults to `free` and refuses a model not on a free group unless `--allow-paid`.
+- `tests/unit/test_review_runtime.py` (default; paid and `small` refused by bench), `tests/unit/test_review_profiles.py` (bench passes `free` by default, a named free model, and a paid one only with `--allow-paid`), `tests/unit/test_server.py` (default in the settings answer), `docs/review.md` (Benchmark section). `is_free_group` moved from `src/strataagent/diagrams/harness.py` to `src/strataagent/settings.py` so the review bench does not import the diagram harness.
+- Not an arm.
+
 ## 2026-12-16 (`claude/round-review`)
 
 **`round-review`: a reviewer agent for Flashtap kinds of round**
