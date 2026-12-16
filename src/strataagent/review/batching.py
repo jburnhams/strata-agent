@@ -114,6 +114,12 @@ def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
                             "type": "string",
                             "description": "Only the lines matching this regular expression, with context.",
                         },
+                        "from": {
+                            "type": "string",
+                            "description": "Start at the first line matching this regular expression.",
+                        },
+                        "to": {"type": "string", "description": "With `from`: end at the next line matching this one."},
+                        "raw": {"type": "boolean", "description": "Plain text, without line numbers."},
                         "at": {
                             "type": "string",
                             "description": "`base` or a commit, tag or branch instead of the head.",
@@ -121,7 +127,7 @@ def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
                     },
                     "required": ["path"],
                 },
-                f"`reads`: up to {MAX_BATCH} {{path, start_line, end_line}} windows in one call (instead of `path`), answered in order.",
+                f"`reads`: up to {MAX_BATCH} {{path, lines, match, from, to, raw, at}} reads in one call (instead of `path`; `path` may be a glob), answered in order.",
                 ("paths", "path"),
                 _read_item,
                 _read_label,
