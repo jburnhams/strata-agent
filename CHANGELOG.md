@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-16 (`claude/bench-scripts`)
+
+**The ReviewBench driver scripts live in the repository**
+Asked for (owner): the scripts that ran the review experiments belong in strata-agent with a how-to.
+- `bench/` (**new**): `arm2.sh`, `fill4.sh`, `rejudge8.sh`, `judge-ember.sh`, `score.py`, `paired.py`, `bysize.py`, `by_language.py`, the set index files and `README.md`; paths come from `REVIEWBENCH` (default `~/code/reviewbench`) and the code under test defaults to this repository. `docs/review.md`.
+- Evaluation runs are off for now (no free tokens): options are tried on real reviews with `a|b` alternatives.
+
 ## 2026-12-16 (`claude/review-model-split`)
 
 **`review_model` can split the live reviews between models**
