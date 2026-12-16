@@ -6,6 +6,7 @@ the code prints enters the conversation. The code can read the checkout through 
 call, a limit on calls per run of code) and nothing else: no files, no network, nothing written. The tools return text; the helpers below return
 that text as it is, so the code parses it itself (split lines, `re`)."""
 
+import hashlib
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -248,11 +249,11 @@ def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
 
         return {
             "grep": grep,
-            "read_file": lambda path, start=None, end=None: py["read_file"](path, start, end),
+            "read_file": lambda path, start=None, end=None: py["read_file"](path, start, end),  # pyright: ignore[reportUnknownLambdaType]
             "definition": py["definition"],
             "outline": py["outline"],
-            "list_files": lambda path="": py["list_files"](path),
-            "diff": lambda path=None, context=3: py["diff"](path, context),
+            "list_files": lambda path="": py["list_files"](path),  # pyright: ignore[reportUnknownLambdaType]
+            "diff": lambda path=None, context=3: py["diff"](path, context),  # pyright: ignore[reportUnknownLambdaType]
             "changed_files": py["changed_files"],
             "read_text": read_text,
             "glob": glob,
@@ -356,6 +357,19 @@ def _with_hints(spec: ToolSpec) -> ToolSpec:
 
 def wanted(rt_sandbox: bool) -> bool:
     return rt_sandbox and sandbox.available()
+
+
+def draw(data: dict[str, Any]) -> int:
+    """A number from 0 to 99 that depends only on the pull request head, so the passes and groups of one review agree and a re-run decides the same."""
+    key = f"{data.get('repo')}#{data.get('number')}@{data.get('head_sha')}:sandbox"
+    return int.from_bytes(hashlib.sha256(key.encode()).digest()[:4], "big") % 100
+
+
+def chosen(rt_sandbox: bool, percent: int, data: dict[str, Any]) -> bool:
+    """Whether this review's reviewer gets `run_python`: always when the runtime asks for it (a benchmark arm), else for `percent` of pull request heads."""
+    if not sandbox.available():
+        return False
+    return rt_sandbox or draw(data) < percent
 
 
 __all__ = ["DOCS", "make_run_python", "prompt_note", "wanted"]

@@ -107,6 +107,8 @@ class ReviewRuntime:
     # The reviewer also gets `run_python` (review/codetools.py): Python in the sandbox with the repository tools as functions, for searches that
     # would take many calls. An experiment (`review bench --sandbox`); off elsewhere.
     sandbox: bool = False
+    # Instead of every review: this share (0 to 100) of pull request heads, drawn once per head (`codetools.chosen`), so the use of the tool can be watched.
+    sandbox_percent: int = 0
     # (characters, turns kept): compact a review's history as it grows (engine.Compaction); None keeps it whole.
     compaction: tuple[int, int] | None = None
     # The most findings one reviewer may report (`findings.MAX_FINDINGS`); None is no cap, for a benchmark that measures how many it finds.
@@ -547,7 +549,8 @@ def review_stage(
         if is_followup and turns is None:
             max_turns = min(max_turns, followup.followup_turns(data))
         prompt = (system(data) if system else SYSTEM_PROMPT) + (followup.FOLLOWUP_RULES if is_followup else "")
-        if codetools.wanted(rt.sandbox):
+        use_sandbox = codetools.chosen(rt.sandbox, rt.sandbox_percent, data)
+        if use_sandbox:
             prompt += codetools.prompt_note()
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
@@ -574,6 +577,7 @@ def review_stage(
                 "number": data["number"],
                 "head_sha": data["head_sha"],
                 "followup": is_followup,
+                "sandbox": use_sandbox,
             },
         )
 
@@ -610,7 +614,7 @@ def review_stage(
             tools.insert(-1, make_read_tool())  # reads back a compacted result by its artifact ref
         if rt.report_findings:
             tools.insert(-1, make_report_findings(ws.diff, max_findings=rt.max_findings))
-        if codetools.wanted(rt.sandbox):
+        if codetools.chosen(rt.sandbox, rt.sandbox_percent, data):
             for spec in reversed(codetools.make_run_python(ws)):
                 tools.insert(-1, spec)  # before `Complete`, which stays last
         status = rt.statuses.get((str(data["repo"]), int(data["number"]), str(data["head_sha"])))

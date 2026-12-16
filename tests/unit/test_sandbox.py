@@ -354,10 +354,12 @@ def test_eryx_reads_the_mount_read_only_and_calls_host_functions(
     assert s.run("print(open('a.txt', encoding='utf-8', errors='replace').read(), end='')").output == "hello"
     assert not s.run("open('new', 'w')").ok
     r = s.run("x = await twice(4)\nx + 1", functions={"twice": lambda n: n * 2})
-    assert r.ok and r.value == "9"
+    assert r.ok
+    assert r.value == "9"
     assert s.run("x").value == "8"  # state stays
     bad = s.run("import subprocess\nsubprocess.run(['ls'])")
-    assert not bad.ok and "does not support processes" in (bad.error or "")
+    assert not bad.ok
+    assert "does not support processes" in (bad.error or "")
     assert s.run("x").value == "8"  # a failed call changes nothing
     s.close()
 
@@ -365,7 +367,9 @@ def test_eryx_reads_the_mount_read_only_and_calls_host_functions(
 def test_quickjs_runs_javascript_with_host_functions(monkeypatch: pytest.MonkeyPatch) -> None:
     s = _only("quickjs", monkeypatch)
     r = s.run("var n = 3; console.log('a', {b: 1}); host(n)", functions={"host": lambda n: n + 1})
-    assert r.ok and r.output == 'a {"b":1}\n' and r.value == "4"
+    assert r.ok
+    assert r.output == 'a {"b":1}\n'
+    assert r.value == "4"
     assert s.run("n * 2").value == "6"
     assert not s.run("missing.x").ok
     assert not s.run("require('fs')").ok

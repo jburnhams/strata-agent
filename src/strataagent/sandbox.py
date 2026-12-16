@@ -432,7 +432,7 @@ class _EryxSession:
             resource_limits=limits,
         )
         first = mounts[0].virtual_path if mounts else None
-        self._run(("import os\nos.chdir(%r)\n" % first if first else "") + prelude)
+        self._run((f"import os\nos.chdir({first!r})\n" if first else "") + prelude)
         self._snap: Any = self._session.snapshot_state()
 
     def _run(self, code: str) -> str:
@@ -460,7 +460,7 @@ class _EryxSession:
                 value = self._run("print(repr(__eryx_value), end='')")
                 if value == "None":
                     value = ""
-        except Exception as e:  # noqa: BLE001 - the engine's errors are many types
+        except Exception as e:
             self._session.restore_state(self._snap)
             return SandboxResult(False, error=f"The code failed: {_clip(_eryx_error(e))}")
         if len(out) > MAX_OUTPUT:
@@ -550,7 +550,7 @@ class _QuickJSSession:
             value = self._ctx.eval(code)
             lines = self._ctx.eval("__out")
             out = "".join(f"{ln}\n" for ln in lines)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             return SandboxResult(False, error=f"The code failed: {_clip(str(e).strip())}")
         if len(out) > MAX_OUTPUT:
             return SandboxResult(False, error=f"The code printed {len(out)} characters; the most is {MAX_OUTPUT}.")

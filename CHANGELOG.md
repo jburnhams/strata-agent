@@ -2,6 +2,17 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-16 (`claude/review-sandbox-share`)
+
+**A share of reviews gets the Python sandbox, so its use can keep being watched**
+Asked for: allow the sandbox on a proportion of reviews to keep finding tool ideas; a probability set in configuration.
+- `src/strataagent/settings.py`: `review_sandbox_percent` (0 to 100, default 0, `10%` accepted).
+- `src/strataagent/review/codetools.py`: `draw` (hash of repo, number and head sha) and `chosen` (a benchmark arm asks outright, else the draw is under the percent and a sandbox can run here); `run_python` host functions and notes per engine (Monty, eryx, QuickJS).
+- `src/strataagent/review/pipeline.py`: `ReviewRuntime.sandbox_percent`; the tool and the prompt note follow `chosen`; the run context records `sandbox`. `src/strataagent/review/runtime.py` passes the setting.
+- `src/strataagent/sandbox.py`: the `eryx` runner (read-only volumes, async host functions, state kept between calls) and the `quickjs` runner; `pyproject.toml` / `uv.lock`: optional extra `engines`.
+- `tests/unit/test_review_codetools.py`, `tests/unit/test_review_sandbox_percent.py` (new), `tests/unit/test_sandbox.py`; `docs/review.md` (section "Python sandbox for a share of reviews").
+- Off until `review_sandbox_percent` is set. Check later what the runs with `sandbox: true` still use it for.
+
 ## 2026-12-16 (`claude/review-readfile`)
 
 **`ReadFile` reads a block between two patterns, and as plain text**
