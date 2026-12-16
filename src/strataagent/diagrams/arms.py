@@ -216,7 +216,7 @@ def compare(
     rows come back in the order the runs were listed, whatever order they finished in. `skip` is `(brief title, arm,
     repeat)` triples already done, left out of the plan (resuming). `score` has a strict vision model score each approved
     drawing against the brief's own checks afterwards (`fidelity.py`; `score_model` defaults to the judge model); a run
-    with no approved drawing scores 0.
+    with no drawing at all scores 0 (one the judge approved nothing in is scored on its best-checking version, flagged `unapproved`).
 
     A `specialist:<model>` arm is that specialist model's own drawing of the brief (no author, no judge), checked and scored like
     the others; `svg:<profile>@<model>` has the author start from such a drawing. `specialist_run` asks the models (default: the
@@ -485,8 +485,8 @@ def score_unscored(
     allow_paid: bool = False,
 ) -> list[tuple[int, float | None, str]]:
     """Score the finished diagram runs that have no fidelity yet (runs from before scoring, or whose scorer failed):
-    `(run id, score, error)` for each one tried. A run with no approved drawing is not asked about, it scores 0 in the
-    tables. `only` limits it to those run ids. The scorer must be on a free group unless `allow_paid`; a run whose brief cannot be read
+    `(run id, score, error)` for each one tried. A run with no drawing at all is not asked about, it scores 0 in the tables; one the judge
+    approved nothing in is scored on its unapproved fallback drawing. `only` limits it to those run ids. The scorer must be on a free group unless `allow_paid`; a run whose brief cannot be read
     is reported as an error for that run and the rest go on."""
     from strataagent import engine
     from strataagent.diagrams import specialist_eval, svg_harness

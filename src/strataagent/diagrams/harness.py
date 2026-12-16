@@ -6,7 +6,8 @@ and judge pattern and drops everything that compares with a reference image. Not
 
 Rules this module enforces so a prompt does not have to:
 - the run's result is the **last judge-approved drawing**; a budget stop records that and never a step the judge
-  rejected;
+  rejected. A run the judge approved nothing in falls back to the drawn version the code checks like best, flagged
+  `unapproved` (`best_unapproved`): a result to compare, never one the judge accepted;
 - the model draws with tools that make named shapes whose ids are the brief's element ids; every change is checked
   before it is made (colours inside the brief's palette, no word that is not a listed label) so a step that breaks the
   brief never exists to be judged;
@@ -34,9 +35,9 @@ from strata_python.svg import guard as svg_guard
 
 from strataagent import artifacts, engine, llm, retrospective, settings, store
 from strataagent.builtins import keel_builtin_tools
-from strataagent.diagrams import checks, fonts, judge, profiles, sections, svg_harness, universal
+from strataagent.diagrams import checks, fonts, judge, profiles, sections, svg_harness, svgsource, universal
 from strataagent.diagrams.brief import DiagramBrief
-from strataagent.models import AgentRun, Artifact, RunEvent
+from strataagent.models import AgentRun, RunEvent
 from strataagent.settings import is_free_group
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
@@ -768,22 +769,48 @@ def tools_for_run(run: AgentRun, *, root: Path | None = None, llm_client: llm.Ll
 
 
 UNAPPROVED_KIND = "diagram_svg_unapproved"
+_UNAPPROVED = (
+    "unapproved"  # the key in a run's outcome that records its fallback drawing: not the artifact's kind, because an
+)
+# artifact is stored once for all runs, and an identical drawing from another run would keep that run's kind
+
+
+class Unapproved(ApiModel):
+    """The drawing a run falls back to when the judge approved nothing, with what the code checks said about it."""
+
+    sha256: str
+    problems: list[str] = Field(default_factory=lambda: [])
+    quality: float | None = None
 
 
 def best_unapproved(
     s: Session, run: AgentRun, spec: engine.RunSpec, *, root: Path | None
-) -> tuple[artifacts.ArtifactRef, checks.CheckReport] | None:
+) -> tuple[artifacts.ArtifactRef, Unapproved] | None:
     """For a run the judge approved nothing in: of the versions it drew, the one the code checks find least wrong (problems
-    plus missing elements; the latest wins a tie), stored as `diagram_svg_unapproved` so it can be shown and scored but is never
-    mistaken for an approved drawing. None when it drew nothing that fits the brief at all."""
-    vs = rebuild_session(s, run, spec, root=root, client=None)
+    plus missing elements; the latest wins a tie), stored and recorded in the run's outcome so it is worked out once, can be
+    shown and scored, and is never mistaken for an approved drawing. None when it drew nothing that fits the brief, or the
+    run cannot be rebuilt."""
+    outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
+    if _UNAPPROVED in outcome:
+        known = Unapproved.model_validate(outcome[_UNAPPROVED])
+        try:
+            return artifacts.get_meta(s, known.sha256), known
+        except KeyError:
+            pass
+    try:
+        vs = rebuild_session(s, run, spec, root=root, client=None)
+    except (ValueError, KeyError, RuntimeError):
+        return None  # a replay that diverged is no reason to lose the run's result
     candidates: list[tuple[int, str, checks.CheckReport]] = []  # (version, svg text, code checks)
     try:
         if isinstance(vs, DiagramSession):
-            drawings = {**vs.snapshots, vs.version: vs.drawing}
+            drawings = {
+                v: d for v, d in {**vs.snapshots, vs.version: vs.drawing}.items() if d.shapes
+            }  # not a blank page
             candidates = [(v, d.to_svg(), vs.report(d)) for v, d in sorted(drawings.items())]
         else:
-            sources = {**vs.snapshots, vs.version: vs.source}
+            blank = svgsource.empty_source(vs.brief)
+            sources = {v: t for v, t in {**vs.snapshots, vs.version: vs.source}.items() if t != blank}
             candidates = [(v, t, vs.report(t)) for v, t in sorted(sources.items())]
     except (ValueError, KeyError, RuntimeError, svg_guard.SvgValidationError):
         return None
@@ -794,26 +821,35 @@ def best_unapproved(
         except (ValueError, svg_guard.SvgValidationError):
             continue
         if vs.brief.elements and len(report.missing) >= len(vs.brief.elements):
-            continue  # nothing of the brief is in it: a blank page is not a result
+            continue  # nothing of the brief is in it: not a result
         wrong = len(report.problems) + len(report.missing)
         if best is None or wrong <= best[0]:
             best = (wrong, version, text, report)
     if best is None:
         return None
+    report = best[3]
     ref = artifacts.store_bytes(
         s, best[2].encode(), kind=UNAPPROVED_KIND, media_type="image/svg+xml", produced_by_run_id=run.id, root=root
     )
-    return ref, best[3]
+    quality = universal.quality(report.findings) if spec.context.get("arm") == svg_harness.ARM else None
+    got = Unapproved(sha256=ref.sha256, problems=list(report.problems), quality=quality)
+    run.outcome_json = json.dumps({**outcome, _UNAPPROVED: got.model_dump(mode="json")})
+    s.flush()
+    return ref, got
 
 
 def latest_unapproved(s: Session, run_id: int) -> artifacts.ArtifactRef | None:
-    """The fallback drawing `finalize` stored for a run that had no approved one, or None."""
-    sha = s.scalar(
-        select(Artifact.sha256)
-        .where(Artifact.produced_by_run_id == run_id, Artifact.kind == UNAPPROVED_KIND)
-        .order_by(Artifact.created.desc())
-    )
-    return artifacts.get_meta(s, sha) if sha else None
+    """The fallback drawing recorded for a run that had no approved one, or None."""
+    row = s.get(AgentRun, run_id)
+    if row is None or not row.outcome_json:
+        return None
+    known = cast(dict[str, Any], json.loads(row.outcome_json)).get(_UNAPPROVED)
+    if known is None:
+        return None
+    try:
+        return artifacts.get_meta(s, Unapproved.model_validate(known).sha256)
+    except KeyError:
+        return None
 
 
 def latest_approved(s: Session, run_id: int) -> artifacts.ArtifactRef | None:
@@ -944,14 +980,13 @@ def finalize(s: Session, run_id: int, *, root: Path | None = None, seconds: floa
         if picked is None:
             notes.append("No drawing was approved by the judge, and none was drawn, so there is no result.")
         else:
-            svg, report = picked
+            svg, got = picked
             unapproved = True
             notes.append(
                 "UNAPPROVED: the judge approved no drawing, so the result is the drawn version the code checks find least wrong."
             )
-            problems = report.problems
-            if spec.context.get("arm") == svg_harness.ARM:
-                quality = universal.quality(report.findings)
+            problems = got.problems
+            quality = got.quality
     if svg is not None:
         _, data = artifacts.read_bytes(s, svg.sha256, root=root)
         text = data.decode()
@@ -968,7 +1003,11 @@ def finalize(s: Session, run_id: int, *, root: Path | None = None, seconds: floa
             if spec.context.get("arm") == svg_harness.ARM:
                 quality = universal.quality(approved.findings)
     if summary.status == "budget_exhausted":
-        notes.append("The run stopped on its budget; the result is the last drawing the judge approved.")
+        notes.append(
+            "The run stopped on its budget before the judge approved anything."
+            if unapproved
+            else "The run stopped on its budget; the result is the last drawing the judge approved."
+        )
     results = [
         cast(dict[str, Any], json.loads(e.payload_json))
         for e in s.scalars(select(RunEvent).where(RunEvent.run_id == run_id, RunEvent.kind == "tool_result"))
