@@ -825,6 +825,126 @@ def cmd_diagram_score(a: argparse.Namespace) -> int:
     return 0 if all(v is not None for _, v, _ in got) else 1
 
 
+def cmd_diagram_search(a: argparse.Namespace) -> int:
+    """Find which author, judge and scorer models do best together by simulated annealing (diagrams/search.py), not by running every combination."""
+    from strataagent.diagrams import harness, search
+    from strataagent.diagrams.brief import DiagramBrief
+
+    files: list[Path] = []
+    tiers: set[str] = {t.strip() for t in str(a.tier).split(",")} if a.tier else set()
+    for name in a.briefs:
+        src = Path(name)
+        files += (
+            [f for f in sorted(src.glob("*.json")) if f.name != "index.json" and (not tiers or f.name[1:2] in tiers)]
+            if src.is_dir()
+            else [src]
+        )
+    briefs: list[DiagramBrief] = []
+    for src in files:
+        try:
+            briefs.append(DiagramBrief.model_validate_json(src.read_text()))
+        except (OSError, ValueError) as e:
+            sys.exit(f"{src} is not a valid brief: {e}")
+    if not briefs:
+        sys.exit("No briefs.")
+
+    def models(v: str) -> tuple[str, ...]:
+        return tuple(m.strip() for m in v.split(",") if m.strip())
+
+    from strata_python import search as shared
+
+    scorers = models(a.scorers or a.judges)
+    space = search.space(models(a.authors), models(a.judges), scorers)
+    if a.reference in scorers:
+        print(
+            f"note: the reference scorer {a.reference} is also one of the scorers searched; its own scores are used as they are"
+        )
+    if not a.allow_paid and not harness.is_free_group(
+        a.reference
+    ):  # the reference spends a call per drawing like any scorer
+        sys.exit(
+            f"The reference model {a.reference!r} is not in a free group: use a free model, or pass --allow-paid to spend money on purpose."
+        )
+    ev = search.evaluator(
+        briefs,
+        reference=a.reference,
+        experiment=a.experiment,
+        allow_paid=a.allow_paid,
+        workers=a.parallel,
+        max_turns=a.max_turns,
+        max_cost_usd=a.run_cost,
+        arm=a.arm,
+    )
+    try:
+        records, trail = shared.anneal(
+            space,
+            [b.title for b in briefs],
+            ev,
+            steps=a.steps,
+            probe=a.probe,
+            top_up=a.top_up,
+            margin=a.margin,
+            cost_weight=a.cost_weight,
+            t0=a.temperature,
+            cooling=a.cooling,
+            seed=a.seed,
+            max_cost=a.max_cost,
+            log=print,
+        )
+    except ValueError as e:
+        sys.exit(str(e))
+    ranked = shared.ranking(records, cost_weight=a.cost_weight)
+    print()
+    print("ranking (reference fidelity; own gap = the combination's scorer's distance from the reference):")
+    for r in ranked:
+        gap = r.gap()
+        print(
+            f"  {r.mean or 0:.3f} on {r.n:2}  {search.label(r.point)}  ${r.cost_per_run or 0:.4f}/run (total ${r.cost:.3f}, measuring ${r.overhead:.3f})"
+            + (f"  own gap {gap:.3f}" if gap is not None else "")
+        )
+    if a.out:
+        Path(a.out).write_text(
+            json.dumps(
+                {
+                    "experiment": a.experiment,
+                    "reference": a.reference,
+                    "seed": a.seed,
+                    "combos": [
+                        {
+                            "author": r.point[0],
+                            "judge": r.point[1],
+                            "scorer": r.point[2],
+                            "mean": r.mean,
+                            "n": r.n,
+                            "cost": r.cost,
+                            "measuring_cost": r.overhead,
+                            "cost_per_run": r.cost_per_run,
+                            "value": r.value(a.cost_weight),
+                            "fidelity": r.values,
+                            "own": r.aux,
+                            "gap": r.gap(),
+                        }
+                        for r in shared.ranking(records, min_n=0, cost_weight=a.cost_weight)
+                    ],
+                    "steps": [
+                        {
+                            "index": t.index,
+                            "combo": search.label(t.point),
+                            "briefs": t.items,
+                            "value": t.value,
+                            "accepted": t.accepted,
+                            "temperature": t.temperature,
+                            "best": search.label(t.best) if t.best else None,
+                        }
+                        for t in trail
+                    ],
+                },
+                indent=1,
+            )
+        )
+    return 0
+
+
 def cmd_diagram_arms(a: argparse.Namespace) -> int:
     """Run the same briefs through the chosen arms (default shapes and svg; `--ladder` for the five-step ladder) and say which met them more often."""
     from strataagent.diagrams import arms
@@ -1282,6 +1402,44 @@ def main(argv: Sequence[str] | None = None) -> int:
     dg.add_argument("--json", action="store_true")
     dg.add_argument("--no-retrospective", action="store_true", help="skip the after-run analysis")
     dg.set_defaults(fn=cmd_diagram)
+    ds_ = sub.add_parser(
+        "diagram-search",
+        help="find the best author, judge and scorer models by simulated annealing over random combinations, not a full grid",
+    )
+    ds_.add_argument("briefs", nargs="+", help="diagram brief files, or a corpus folder")
+    ds_.add_argument("--tier", help="with a corpus folder: only these difficulty tiers, e.g. 3,4")
+    ds_.add_argument("--experiment", required=True, help="name kept on every run (as NAME/author+judge+scorer)")
+    ds_.add_argument("--authors", required=True, help="comma-separated author model ids")
+    ds_.add_argument("--judges", required=True, help="comma-separated judge model ids (a vision model, not the author)")
+    ds_.add_argument("--scorers", help="comma-separated scorer model ids (default: the judges)")
+    ds_.add_argument(
+        "--reference", required=True, help="the one fixed vision model that scores every combination's drawings alike"
+    )
+    ds_.add_argument(
+        "--arm", default="svg:monty_xml", help="the arm every combination draws with (default svg:monty_xml)"
+    )
+    ds_.add_argument("--steps", type=int, default=12, help="annealing steps (each evaluates one combination)")
+    ds_.add_argument("--probe", type=int, default=4, help="briefs a new combination is first tried on")
+    ds_.add_argument("--top-up", type=int, default=8, help="more briefs given to one that is not clearly behind")
+    ds_.add_argument(
+        "--margin", type=float, default=0.10, help="how far behind the best a probe may be and still get more briefs"
+    )
+    ds_.add_argument(
+        "--cost-weight",
+        type=float,
+        default=0.0,
+        help="fidelity given up per USD of list cost per run: the search maximises mean fidelity less this times the cost of a run (0: fidelity only; cost is reported either way)",
+    )
+    ds_.add_argument("--temperature", type=float, default=0.10, help="starting temperature, in fidelity units")
+    ds_.add_argument("--cooling", type=float, default=0.85, help="temperature multiplier per step")
+    ds_.add_argument("--seed", type=int, default=0)
+    ds_.add_argument("--parallel", type=int, default=3, help="how many runs at once")
+    ds_.add_argument("--max-turns", type=int, default=30)
+    ds_.add_argument("--run-cost", type=float, default=1.0, help="most one run may spend, USD")
+    ds_.add_argument("--max-cost", type=float, help="stop the search when this much has been spent, USD")
+    ds_.add_argument("--allow-paid", action="store_true")
+    ds_.add_argument("--out", help="write the ranking and the steps here (JSON)")
+    ds_.set_defaults(fn=cmd_diagram_search)
     da = sub.add_parser(
         "diagram-arms", help="run the same briefs through both diagram arms (shape tools, written SVG) and compare"
     )
