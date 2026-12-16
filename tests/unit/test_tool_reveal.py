@@ -102,17 +102,18 @@ def test_parse_and_apply() -> None:
 def test_a_long_first_result_still_carries_the_full_description(
     db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(
-        tools_mod,
-        "store_text",
-        lambda *_a, **_k: ArtifactRef(
-            sha256="0" * 64,
-            kind="tool_output",
-            media_type="text/plain",
-            size_bytes=100,
-            created=datetime.datetime.now(datetime.UTC),
-        ),
+    ref = ArtifactRef(
+        sha256="0" * 64,
+        kind="tool_output",
+        media_type="text/plain",
+        size_bytes=100,
+        created=datetime.datetime.now(datetime.UTC),
     )
+
+    def fake_store(*_a: Any, **_k: Any) -> ArtifactRef:
+        return ref
+
+    monkeypatch.setattr(tools_mod, "store_text", fake_store)
     long = ToolSpec(
         name="L",
         description="Full text of L.",
