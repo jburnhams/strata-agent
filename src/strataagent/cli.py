@@ -17,8 +17,8 @@ from strataagent import __version__, db, engine, llm, settings, store, worker
 from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, TeamRule
 from strataagent.review import dispatcher as review_dispatcher
 from strataagent.review import queue as review_queue
+from strataagent.review import reveal, shares
 from strataagent.review import runtime as review_runtime
-from strataagent.review import shares
 from strataagent.reviewdata import cli as review_data_cli
 from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
@@ -209,7 +209,12 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
             else (None if a.large_max_comments == 0 else a.large_max_comments),
             split_chars=chosen.split_chars if a.split_chars is None else a.split_chars,
             sandbox=a.sandbox,
-            tool_shares=settings.review_tool_shares() if a.tool_shares is None else shares.parse(a.tool_shares),
+            tool_shares=settings.review_tool_shares_options()[0]
+            if a.tool_shares is None
+            else shares.parse(a.tool_shares),
+            tool_reveal=settings.review_tool_reveal_options()[0]
+            if a.tool_reveal is None
+            else reveal.parse(a.tool_reveal),
             report_findings=a.report_findings,
         )
     Path(env["RB_OUT"]).write_text(json.dumps(out, indent=1))
@@ -1284,6 +1289,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--tool-shares",
         metavar="NAME=PERCENT,...",
         help="offer each named tool to this share of pull request heads, drawn per head (review/shares.py), e.g. History=50; default: the review_tool_shares setting",
+    )
+    rb.add_argument(
+        "--tool-reveal",
+        metavar="NAME=brief|deferred,...",
+        help="show each named tool in stages (review/reveal.py): `brief` is a one-line description until first use, `deferred` loads it on request; default: the review_tool_reveal setting",
     )
     rb.add_argument(
         "--report-findings",
