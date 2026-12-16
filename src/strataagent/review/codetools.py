@@ -246,7 +246,7 @@ def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
                 raise PermissionError(f"{pattern}: outside the checkout")
             base = root.resolve()
             return sorted(
-                str(f.relative_to(root))
+                f.relative_to(root).as_posix()
                 for f in root.glob(pattern)
                 if f.is_file()
                 and not f.is_symlink()
