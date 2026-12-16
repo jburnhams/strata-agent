@@ -98,11 +98,31 @@ class LlmResponse(ApiModel):
     batch_id: str | None = None
 
 
+FALLBACK_SEP = ">"
+# A refusal that is the model's own quota, not a fault of the call: strata-models never moves a named model to another, so it says so.
+_QUOTA_REFUSAL = re.compile(r"the reserve is|the call is not made|use another model", re.IGNORECASE)
+
+
+def with_fallback(model: str, fallback: str) -> str:
+    """`glm-5.3-opencode-go-api>free`: a model that is asked for by name, and the group (or model) asked instead when it refuses for quota or
+    is out of service. Without it a named model is never moved, so a review waits for the quota reset."""
+    return f"{model}{FALLBACK_SEP}{fallback}" if fallback else model
+
+
+def split_fallback(model: str) -> tuple[str, str]:
+    primary, _, fallback = model.partition(FALLBACK_SEP)
+    return primary.strip(), fallback.strip()
+
+
 def preferring(model: str, served_by: str) -> str:
     """`model` as a request that prefers the model which answered before: `free:muse-ember-1.1-api` for a group (the service tries that
     model first while the group still has it, and falls back to the rest of the group when it does not). `served_by` is only ever set by an
     answer to a group request (`strata.group` in the answer), so a named model is sent as it is. A conversation stays on one model where it
     can: the provider's prompt cache is kept, and a model is not handed another model's tool calls."""
+    _primary, fallback = split_fallback(model)
+    if fallback:
+        # `served_by` is only set once the fallback group answered: the run stays with the model that did.
+        return f"{fallback}:{served_by}" if served_by else model
     return f"{model}:{served_by}" if served_by else model
 
 
@@ -310,6 +330,19 @@ class StrataModelsClient:
     RESUBMITS = 2
 
     def complete(self, req: LlmRequest) -> LlmResponse:
+        primary, fallback = split_fallback(req.model)
+        if not fallback:
+            return self._complete_resubmitting(req)
+        try:
+            return self._complete_resubmitting(req.model_copy(update={"model": primary}))
+        except LlmInfrastructureError:
+            pass
+        except LlmError as e:
+            if not _QUOTA_REFUSAL.search(str(e)):
+                raise
+        return self._complete_resubmitting(req.model_copy(update={"model": fallback}))
+
+    def _complete_resubmitting(self, req: LlmRequest) -> LlmResponse:
         first = time.monotonic()
         for attempt in range(self.RESUBMITS + 1):
             try:

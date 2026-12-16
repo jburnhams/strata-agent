@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-16 (`claude/model-fallback`)
+
+**A named model can carry a fallback (`glm-5.3-opencode-go-api>free`): when it refuses for quota, or is out of service, the call is asked again of the fallback group**
+GLM reviews failed for hours with "OpenCode quota is at its reserve" because strata-models never moves a named model, and `medium:glm` could reach a paid model.
+- `src/strataagent/llm.py`: `with_fallback`/`split_fallback`; `StrataModelsClient.complete` retries once on the fallback after a quota refusal or an infrastructure failure (other failures are raised); `preferring` keeps later turns on the fallback's model once it has answered.
+- `docs/review.md`, `tests/unit/test_llm.py`.
+
 ## 2026-12-16 (`claude/replay-fidelity`)
 
 **A run is rebuilt from its ledger even when its model reuses call ids or a result was cut short; a run that failed before its first turn is infrastructure, not a miss**
