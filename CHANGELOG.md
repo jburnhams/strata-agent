@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-16 (`claude/unapproved-fallback`)
+
+**A diagram run the judge approved nothing in now returns its best-checking drawing, flagged unapproved**
+Asked for (owner): when the author stops blocked, failed or out of budget, still use its best result, and flag it as unapproved. (A run with approved drawings already returns the last approved one, which the judge only moves forward on an improvement.)
+- `src/strataagent/diagrams/harness.py`: `best_unapproved` picks, of the versions the run drew, the one the code checks find least wrong (problems plus missing elements; the latest wins a tie; a page with none of the brief's elements is no result) and stores it as `diagram_svg_unapproved`; `finalize` uses it when nothing was approved (`DiagramResult.unapproved`, a note starting "UNAPPROVED", `approved` stays false), `latest_unapproved` reads it back.
+- `src/strataagent/diagrams/arms.py`: `ArmRow.unapproved`; blocked runs are rebuilt and scored like the others (a row with an unapproved drawing is never `met`). `src/strataagent/diagrams/export.py`: blocked and failed runs are exported, the manifest marks each drawing `unapproved`.
+- `tests/unit/test_diagrams_svg.py`.
+
 ## 2026-12-16 (`claude/review-model-split`)
 
 **`review_model` can split the live reviews between models**

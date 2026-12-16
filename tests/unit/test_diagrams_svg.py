@@ -945,3 +945,43 @@ def test_a_change_says_so_when_the_code_checks_could_not_run(
     first = json.loads(str(results(db_session, res.run.id)[0]["text"]))
     assert first["brief_checks"] == {"ok": None, "unavailable": "render failed"}
     assert "checks" not in first
+
+
+def test_a_run_the_judge_approved_nothing_in_returns_its_best_checking_version_flagged_unapproved(
+    db_session: Session, tmp_path: Path
+):
+    stop = call(
+        9,
+        "Complete",
+        status="blocked",
+        summary="the judge never approved it",
+        criteria=[{"criterion": r, "status": "unmet", "evidence": "none"} for r in BRIEF.criteria()],
+    )
+    client = AuthorAndJudge([("A", "no")], [[_write(1)], [call(2, "judge")], [stop]])
+    res = _run(db_session, tmp_path, client)
+    assert res.run.status == "blocked", res
+    assert not res.approved
+    assert res.unapproved
+    assert res.svg_sha256 is not None
+    assert res.render_sha256 is not None
+    assert any("UNAPPROVED" in n for n in res.notes)
+    _, svg = artifacts.read_bytes(db_session, res.svg_sha256, root=tmp_path)
+    assert b'id="hen"' in svg
+    assert harness.latest_approved(db_session, res.run.id) is None
+    stored = harness.latest_unapproved(db_session, res.run.id)
+    assert stored is not None
+    assert stored.sha256 == res.svg_sha256
+
+
+def test_a_run_that_drew_nothing_has_no_result_at_all(db_session: Session, tmp_path: Path):
+    stop = call(
+        9,
+        "Complete",
+        status="blocked",
+        summary="nothing drawn",
+        criteria=[{"criterion": r, "status": "unmet", "evidence": "none"} for r in BRIEF.criteria()],
+    )
+    res = _run(db_session, tmp_path, AuthorAndJudge([], [[stop]]))
+    assert not res.approved
+    assert not res.unapproved
+    assert res.svg_sha256 is None

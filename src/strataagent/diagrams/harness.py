@@ -36,7 +36,7 @@ from strataagent import artifacts, engine, llm, retrospective, settings, store
 from strataagent.builtins import keel_builtin_tools
 from strataagent.diagrams import checks, fonts, judge, profiles, sections, svg_harness, universal
 from strataagent.diagrams.brief import DiagramBrief
-from strataagent.models import AgentRun, RunEvent
+from strataagent.models import AgentRun, Artifact, RunEvent
 from strataagent.settings import is_free_group
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
@@ -98,6 +98,9 @@ class DiagramResult(ApiModel):
     judgements: int = 0
     judge_cost_usd: float = 0.0
     approved: bool = False
+    # No drawing was approved, so `svg_sha256` is the version the code checks like best (see `best_unapproved`): a result to
+    # compare, never one the judge accepted.
+    unapproved: bool = False
     # What the code checks still find wrong on the approved drawing: empty when it meets the brief as far as code can tell.
     problems: list[str] = Field(default_factory=lambda: [])
     # The universal-checks quality of the approved drawing, 0 to 1 (svg arm only; see `universal.py`).
@@ -764,6 +767,55 @@ def tools_for_run(run: AgentRun, *, root: Path | None = None, llm_client: llm.Ll
     return build_tool_group(rebuilt)
 
 
+UNAPPROVED_KIND = "diagram_svg_unapproved"
+
+
+def best_unapproved(
+    s: Session, run: AgentRun, spec: engine.RunSpec, *, root: Path | None
+) -> tuple[artifacts.ArtifactRef, checks.CheckReport] | None:
+    """For a run the judge approved nothing in: of the versions it drew, the one the code checks find least wrong (problems
+    plus missing elements; the latest wins a tie), stored as `diagram_svg_unapproved` so it can be shown and scored but is never
+    mistaken for an approved drawing. None when it drew nothing that fits the brief at all."""
+    vs = rebuild_session(s, run, spec, root=root, client=None)
+    candidates: list[tuple[int, str, checks.CheckReport]] = []  # (version, svg text, code checks)
+    try:
+        if isinstance(vs, DiagramSession):
+            drawings = {**vs.snapshots, vs.version: vs.drawing}
+            candidates = [(v, d.to_svg(), vs.report(d)) for v, d in sorted(drawings.items())]
+        else:
+            sources = {**vs.snapshots, vs.version: vs.source}
+            candidates = [(v, t, vs.report(t)) for v, t in sorted(sources.items())]
+    except (ValueError, KeyError, RuntimeError, svg_guard.SvgValidationError):
+        return None
+    best: tuple[int, int, str, checks.CheckReport] | None = None
+    for version, text, report in candidates:
+        try:
+            svg_guard.validate_and_measure_svg(text, pure_vector=True)
+        except (ValueError, svg_guard.SvgValidationError):
+            continue
+        if vs.brief.elements and len(report.missing) >= len(vs.brief.elements):
+            continue  # nothing of the brief is in it: a blank page is not a result
+        wrong = len(report.problems) + len(report.missing)
+        if best is None or wrong <= best[0]:
+            best = (wrong, version, text, report)
+    if best is None:
+        return None
+    ref = artifacts.store_bytes(
+        s, best[2].encode(), kind=UNAPPROVED_KIND, media_type="image/svg+xml", produced_by_run_id=run.id, root=root
+    )
+    return ref, best[3]
+
+
+def latest_unapproved(s: Session, run_id: int) -> artifacts.ArtifactRef | None:
+    """The fallback drawing `finalize` stored for a run that had no approved one, or None."""
+    sha = s.scalar(
+        select(Artifact.sha256)
+        .where(Artifact.produced_by_run_id == run_id, Artifact.kind == UNAPPROVED_KIND)
+        .order_by(Artifact.created.desc())
+    )
+    return artifacts.get_meta(s, sha) if sha else None
+
+
 def latest_approved(s: Session, run_id: int) -> artifacts.ArtifactRef | None:
     """The last drawing the judge approved, as stored (`diagram_svg`), or None if none was."""
     accepted = store.accepted_drawings(s, run_id)
@@ -886,9 +938,21 @@ def finalize(s: Session, run_id: int, *, root: Path | None = None, seconds: floa
     problems: list[str] = []
     quality: float | None = None
     render_sha: str | None = None
+    unapproved = False
     if svg is None:
-        notes.append("No drawing was approved by the judge, so there is no result.")
-    else:
+        picked = best_unapproved(s, row, spec, root=root)
+        if picked is None:
+            notes.append("No drawing was approved by the judge, and none was drawn, so there is no result.")
+        else:
+            svg, report = picked
+            unapproved = True
+            notes.append(
+                "UNAPPROVED: the judge approved no drawing, so the result is the drawn version the code checks find least wrong."
+            )
+            problems = report.problems
+            if spec.context.get("arm") == svg_harness.ARM:
+                quality = universal.quality(report.findings)
+    if svg is not None:
         _, data = artifacts.read_bytes(s, svg.sha256, root=root)
         text = data.decode()
         svg_guard.validate_and_measure_svg(text, pure_vector=True)
@@ -897,11 +961,12 @@ def finalize(s: Session, run_id: int, *, root: Path | None = None, seconds: floa
         render_sha = artifacts.store_bytes(
             s, rendered, kind="diagram_render", media_type="image/png", produced_by_run_id=run_id, root=root
         ).sha256
-        vs = rebuild_session(s, row, spec, root=root, client=None)
-        approved = vs.approved_report()
-        problems = approved.problems
-        if spec.context.get("arm") == svg_harness.ARM:
-            quality = universal.quality(approved.findings)
+        if not unapproved:
+            vs = rebuild_session(s, row, spec, root=root, client=None)
+            approved = vs.approved_report()
+            problems = approved.problems
+            if spec.context.get("arm") == svg_harness.ARM:
+                quality = universal.quality(approved.findings)
     if summary.status == "budget_exhausted":
         notes.append("The run stopped on its budget; the result is the last drawing the judge approved.")
     results = [
@@ -920,7 +985,8 @@ def finalize(s: Session, run_id: int, *, root: Path | None = None, seconds: floa
         render_sha256=render_sha,
         judgements=len(judged),
         judge_cost_usd=judge.spend_note(s, run_id, judge.JUDGE_TEMPLATE),
-        approved=svg is not None,
+        approved=svg is not None and not unapproved,
+        unapproved=unapproved,
         problems=problems,
         quality=quality,
         notes=notes,

@@ -98,6 +98,9 @@ class ArmRow(ApiModel):
     # The scorer could not score a run that did run: not the arm's failure, so it is not `error` (which leaves the run out of the
     # arm's means); the run keeps its cost and quality and has no fidelity.
     score_error: str = ""
+    # The judge approved no drawing: the row is the drawn version the code checks like best, so it is a result to compare and
+    # never a met brief.
+    unapproved: bool = False
 
 
 class ArmSummary(ApiModel):
@@ -308,6 +311,7 @@ def compare(
         row.list_cost_usd, row.tokens, row.seconds = spent.list_usd, spent.tokens, spent.seconds
         row.steps, row.tool_calls = spent.steps, spent.tool_calls
         row.met = res.run.status == "done" and res.approved and not res.problems
+        row.unapproved = res.unapproved
         if score:
             _score(row, res, db_session)
         return row
@@ -416,7 +420,7 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
         .where(
             AgentRun.parent_run_id.is_(None),
             AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE]),
-            AgentRun.status.in_(["done", "failed", "budget_exhausted"]),
+            AgentRun.status.in_(["done", "failed", "budget_exhausted", "blocked"]),
         )
         .order_by(AgentRun.id)
     )
@@ -452,6 +456,7 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
             row.problems, row.quality, row.judgements = res.problems, res.quality, res.judgements
             row.turns, row.cost_usd = res.run.turns, res.run.cost_usd
             row.met = res.run.status == "done" and res.approved and not res.problems
+            row.unapproved = res.unapproved
             if res.render_sha256 is None:
                 row.fidelity = 0.0
             else:
@@ -495,7 +500,7 @@ def score_unscored(
         .where(
             AgentRun.parent_run_id.is_(None),
             AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE]),
-            AgentRun.status.in_(["done", "budget_exhausted"]),
+            AgentRun.status.in_(["done", "budget_exhausted", "blocked", "failed"]),
         )
         .order_by(AgentRun.id)
     )
