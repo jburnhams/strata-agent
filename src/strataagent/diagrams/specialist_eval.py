@@ -52,6 +52,7 @@ def alone(
     )
     parent = engine.create_run(s, spec)
     row.run_id = parent.id
+    s.commit()  # a model can take minutes to load and draw: the connection must not sit idle in a transaction meanwhile
     try:
         xml, got = specialist.draft(brief, model=model, run=run)
         text, root_el = svgsource.normalise(

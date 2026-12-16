@@ -383,3 +383,25 @@ def test_a_specialist_whose_runner_cannot_start_or_whose_render_breaks_is_an_err
     run = db_session.get(AgentRun, rows[0].run_id)
     assert run is not None
     assert run.status == "failed"
+
+
+def test_the_database_is_not_held_in_a_transaction_while_a_model_draws(db_session: Session, tmp_path: Path):
+    brief = make_brief()
+    models = FakeModels()
+    seen: list[bool] = []
+
+    def slow(*args, **kwargs):
+        seen.append(db_session.in_transaction())  # a model that takes minutes must not hold the connection idle
+        return models(*args, **kwargs)
+
+    arms.compare(
+        db_session,
+        [brief],
+        arms=["specialist:om"],
+        score=False,
+        llm_client=AuthorAndJudge([], []),
+        root=tmp_path,
+        font_files=[FONT],
+        specialist_run=slow,
+    )
+    assert seen == [False]
