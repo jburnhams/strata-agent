@@ -2,7 +2,6 @@
 Keel Core commands: `run` (queue a run), `runs` (list runs), `trace` (export traces.jsonl), and `templates`."""
 
 import argparse
-import dataclasses
 import json
 import os
 import sys
@@ -828,7 +827,7 @@ def cmd_diagram_score(a: argparse.Namespace) -> int:
 
 def cmd_diagram_search(a: argparse.Namespace) -> int:
     """Find which author, judge and scorer models do best together by simulated annealing (diagrams/search.py), not by running every combination."""
-    from strataagent.diagrams import search
+    from strataagent.diagrams import harness, search
     from strataagent.diagrams.brief import DiagramBrief
 
     files: list[Path] = []
@@ -852,10 +851,19 @@ def cmd_diagram_search(a: argparse.Namespace) -> int:
     def models(v: str) -> tuple[str, ...]:
         return tuple(m.strip() for m in v.split(",") if m.strip())
 
-    space = search.Space(models(a.authors), models(a.judges), models(a.scorers or a.judges))
-    if a.reference in space.scorers:
+    from strata_python import search as shared
+
+    scorers = models(a.scorers or a.judges)
+    space = search.space(models(a.authors), models(a.judges), scorers)
+    if a.reference in scorers:
         print(
             f"note: the reference scorer {a.reference} is also one of the scorers searched; its own scores are used as they are"
+        )
+    if not a.allow_paid and not harness.is_free_group(
+        a.reference
+    ):  # the reference spends a call per drawing like any scorer
+        sys.exit(
+            f"The reference model {a.reference!r} is not in a free group: use a free model, or pass --allow-paid to spend money on purpose."
         )
     ev = search.evaluator(
         briefs,
@@ -868,7 +876,7 @@ def cmd_diagram_search(a: argparse.Namespace) -> int:
         arm=a.arm,
     )
     try:
-        records, trail = search.anneal(
+        records, trail = shared.anneal(
             space,
             [b.title for b in briefs],
             ev,
@@ -885,12 +893,13 @@ def cmd_diagram_search(a: argparse.Namespace) -> int:
         )
     except ValueError as e:
         sys.exit(str(e))
+    ranked = shared.ranking(records, cost_weight=a.cost_weight)
     print()
-    print("ranking (reference fidelity; own = the combination's scorer's gap to the reference):")
-    for r in search.ranking(records, cost_weight=a.cost_weight):
-        gap = r.agreement()
+    print("ranking (reference fidelity; own gap = the combination's scorer's distance from the reference):")
+    for r in ranked:
+        gap = r.gap()
         print(
-            f"  {r.mean:.3f} on {r.n:2}  {r.combo.label}  ${r.cost_per_run or 0:.4f}/run (total ${r.cost:.3f}, measuring ${r.ref_cost:.3f})"
+            f"  {r.mean or 0:.3f} on {r.n:2}  {search.label(r.point)}  ${r.cost_per_run or 0:.4f}/run (total ${r.cost:.3f}, measuring ${r.overhead:.3f})"
             + (f"  own gap {gap:.3f}" if gap is not None else "")
         )
     if a.out:
@@ -901,29 +910,31 @@ def cmd_diagram_search(a: argparse.Namespace) -> int:
                     "reference": a.reference,
                     "seed": a.seed,
                     "combos": [
-                        dict(
-                            **dataclasses.asdict(r.combo),
-                            mean=r.mean,
-                            n=r.n,
-                            cost=r.cost,
-                            ref_cost=r.ref_cost,
-                            cost_per_run=r.cost_per_run,
-                            value=r.value(a.cost_weight),
-                            fidelity=r.fidelity,
-                            own=r.own,
-                            agreement=r.agreement(),
-                        )
-                        for r in search.ranking(records, min_n=0, cost_weight=a.cost_weight)
+                        {
+                            "author": r.point[0],
+                            "judge": r.point[1],
+                            "scorer": r.point[2],
+                            "mean": r.mean,
+                            "n": r.n,
+                            "cost": r.cost,
+                            "measuring_cost": r.overhead,
+                            "cost_per_run": r.cost_per_run,
+                            "value": r.value(a.cost_weight),
+                            "fidelity": r.values,
+                            "own": r.aux,
+                            "gap": r.gap(),
+                        }
+                        for r in shared.ranking(records, min_n=0, cost_weight=a.cost_weight)
                     ],
                     "steps": [
                         {
                             "index": t.index,
-                            "combo": dataclasses.asdict(t.combo),
-                            "n": len(t.briefs),
-                            "mean": t.mean,
+                            "combo": search.label(t.point),
+                            "briefs": t.items,
+                            "value": t.value,
                             "accepted": t.accepted,
                             "temperature": t.temperature,
-                            "best": dataclasses.asdict(t.best) if t.best else None,
+                            "best": search.label(t.best) if t.best else None,
                         }
                         for t in trail
                     ],
