@@ -15,7 +15,7 @@ dependencies = [
     # It brings FastAPI, uvicorn and pydantic at the versions it was tested with; [db] adds SQLAlchemy, Alembic and psycopg; [svg] adds the SVG drawing model, guard and renderer (resvg-py, pillow).
     # While 0.x a minor release may break, so cap below the next minor; dependabot moves the lock inside the range.
     "pydantic-monty>=1.7.0",
-    "strata-python[db,svg]>=1.0.7,<2",
+    "strata-python[db,svg]>=1.0.9,<2",
     "tzdata; sys_platform == 'win32'",   # IANA timezone database, needed on Windows for zoneinfo
     "vtracer>=0.6.15",
     "xmlschema>=4.3.2",
