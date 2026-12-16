@@ -110,3 +110,12 @@ def test_a_tool_note_is_in_the_prompt_only_when_the_tool_is_offered() -> None:
     assert "History gives" not in off
     assert toolnotes.is_offered("History", shares.effective({}), head)
     assert not toolnotes.is_offered("history", shares.effective({"History": 0}), head)
+
+
+def test_the_draw_follows_the_pull_request_not_its_head() -> None:
+    a = {"repo": "o/r", "number": 7, "head_sha": "a" * 40}
+    b = {"repo": "o/r", "number": 7, "head_sha": "b" * 40}  # a follow-up on a later push
+    assert shares.draw("History", a) == shares.draw("History", b)
+    assert (
+        len({shares.draw("History", {**a, "number": n}) for n in range(1, 40)}) > 5
+    )  # other pull requests draw differently
