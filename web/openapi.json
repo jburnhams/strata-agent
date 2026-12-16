@@ -4254,6 +4254,10 @@
       "title": "Review Split Chars",
       "type": "string"
      },
+     "review_tool_reveal": {
+      "title": "Review Tool Reveal",
+      "type": "string"
+     },
      "review_tool_shares": {
       "title": "Review Tool Shares",
       "type": "string"
@@ -4311,6 +4315,7 @@
      "review_large_max_comments",
      "review_report_findings",
      "review_tool_shares",
+     "review_tool_reveal",
      "review_compaction",
      "review_split_chars",
      "review_post",

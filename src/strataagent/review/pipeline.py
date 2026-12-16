@@ -27,7 +27,7 @@ from strata_python.http import HttpError
 
 from strataagent import engine, pipelines
 from strataagent.builtins import make_read_tool
-from strataagent.review import codetools, followup, interrupt, large, passes, post, reported, shares, toolnotes
+from strataagent.review import codetools, followup, interrupt, large, passes, post, reported, reveal, shares, toolnotes
 from strataagent.review import findings as findings_mod
 from strataagent.review.config import ReviewConfig
 from strataagent.review.diff import (
@@ -109,6 +109,8 @@ class ReviewRuntime:
     sandbox: bool = False
     # The share (0 to 100) of pull request heads that are offered each named tool, drawn once per head and tool (review/shares.py); a tool not named is always offered.
     tool_shares: dict[str, int] = field(default_factory=dict[str, int])
+    # Tools shown in stages (review/reveal.py): `brief` gives a one-line description until first use, `deferred` loads the tool on request; named tools only.
+    tool_reveal: dict[str, str] = field(default_factory=dict[str, str])
     # (characters, turns kept): compact a review's history as it grows (engine.Compaction); None keeps it whole.
     compaction: tuple[int, int] | None = None
     # The most findings one reviewer may report (`findings.MAX_FINDINGS`); None is no cap, for a benchmark that measures how many it finds.
@@ -584,6 +586,7 @@ def review_stage(
                 "tool_draws": offered(
                     now, data
                 ),  # which tools this review was offered, for the runs to be told apart afterwards
+                "tool_reveal": dict(rt.tool_reveal),
             },
         )
 
@@ -634,7 +637,7 @@ def review_stage(
             tools = interrupt.watch_head(
                 tools, rt.gh, str(data["repo"]), int(data["number"]), str(data["head_sha"]), every_s=rt.watch_head_s
             )
-        return ToolGroup(tools)
+        return reveal.apply(tools, rt.tool_reveal) if rt.tool_reveal else ToolGroup(tools)
 
     def start(s: Session, data: dict[str, Any]) -> pipelines.StageStart | None:
         fu = cast(dict[str, Any] | None, data.get("followup"))

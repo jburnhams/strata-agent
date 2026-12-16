@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-16 (`claude/review-reveal`)
+
+**Tools can be shown in stages: revealed by a condition, on request, or expanded at first use**
+Asked for (owner): trial reveal, in two kinds: tools that appear only once something exists (an artifact reader once an artifact is present), and ones the agent asks for or that have a short entry expanded on request or first use.
+- `src/strataagent/tools.py`: `ToolSpec.brief` (one-line description until first use; the first result carries the full one), `ToolResult.reveal` (a call reveals named tools: the conditional kind), `ToolGroup.reveal/deferred/describe`, the `deferred` visibility now works (a call to a deferred tool loads it and answers with how to call it), `make_reveal_tool` (`RevealTools`, lists the deferred tools with their entries and loads those asked for).
+- `src/strataagent/review/reveal.py` (**new**), `pipeline.py`, `runtime.py`, `bench.py`, `cli.py` (`review bench --tool-reveal`), `settings.py` (`review_tool_reveal`, `name=brief|deferred` pairs, default none): the review trial; runs record `tool_reveal` in their context. Web openapi/types/fixtures.
+- `tests/unit/test_tool_reveal.py`.
+- Cost: a revealed tool changes the tool list once, so the prompt cache misses once. Trial next: `run_python=brief` and `History=deferred` on ReviewBench, free group, against no staging.
+
 ## 2026-12-16 (`claude/review-tool-notes`)
 
 **Prompt text that belongs to one tool is added only when the tool is offered**

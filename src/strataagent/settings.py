@@ -31,6 +31,9 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
                       be A/B tested on live reviews. A tool with no share is always offered; `run_python` (Python in a sandbox over the checkout, read-only) is off
                       until given one. The draw is a hash of the pull request and the tool, so every pass, group and follow-up review of it agrees, a re-run decides
                       the same way, tools are drawn independently and raising a share only adds pull requests. Runs record `tool_draws` in their context (docs/review.md).
+  review_tool_reveal  `name=brief` or `name=deferred` pairs (`run_python=brief,History=deferred`): tools shown in stages. `brief` offers the tool with a one-line
+                      description and gives the full one with its first result; `deferred` hides it until the reviewer asks (`RevealTools`) or calls it. Default none
+                      (review/reveal.py). Runs record `tool_reveal` in their context.
   review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default: no limit).
   review_report_findings  `true` gives every reviewer (a single review, each pass, each group of a large one) a `ReportFindings` tool (a few findings per call, each with a ref) so a finding is
                       kept as soon as it is made; `false` (default) ends with all findings in `Complete`. Off until measured (docs/review.md).
@@ -161,6 +164,13 @@ def _large_max_comments(value: str) -> str:
         raise ValueError(f"review_large_max_comments is a whole number from 1 to 100, or none, not {value!r}") from None
 
 
+def _tool_reveal(value: str) -> str:
+    """`name=brief|deferred` pairs, as the setting keeps them (review/reveal.py)."""
+    from strataagent.review import reveal
+
+    return reveal.canonical(value)
+
+
 def _tool_shares(value: str) -> str:
     """`name=percent` pairs, as the setting keeps them (review/shares.py)."""
     from strataagent.review import shares
@@ -239,6 +249,7 @@ SETTINGS = Settings(
         Setting("review_large_max_comments", default="none", normalise=_large_max_comments),
         Setting("review_report_findings", default="false", normalise=boolean),
         Setting("review_tool_shares", default="", normalise=_tool_shares),
+        Setting("review_tool_reveal", default="", normalise=_tool_reveal),
         Setting("review_compaction", default="off", normalise=_compaction),
         Setting("review_split_chars", default="0", normalise=_split_chars),
         Setting("review_post", default="false", normalise=boolean),
@@ -335,6 +346,13 @@ def review_large_max_comments() -> int | None:
     """Comments a large pull request posts at most; None is no limit."""
     value = SETTINGS.get("review_large_max_comments")
     return None if value == "none" else int(value)
+
+
+def review_tool_reveal() -> dict[str, str]:
+    """The review tools shown in stages (review/reveal.py)."""
+    from strataagent.review import reveal
+
+    return reveal.parse(SETTINGS.get("review_tool_reveal"))
 
 
 def review_tool_shares() -> dict[str, int]:

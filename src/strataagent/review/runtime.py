@@ -41,6 +41,7 @@ def make_runtime(
         compaction=settings.review_compaction(),
         split_chars=settings.review_split_chars(),
         tool_shares=settings.review_tool_shares(),
+        tool_reveal=settings.review_tool_reveal(),
     )
 
 
