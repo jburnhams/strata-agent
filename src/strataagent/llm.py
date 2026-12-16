@@ -287,7 +287,8 @@ class StrataModelsClient:
                 # billed). Any other error answer would only be repeated.
                 gone = isinstance(e, sm.Unavailable) and "not reachable" in str(e)
                 # The provider's 503 arrives inside a failed job; the service's own as an error answer.
-                busy = "HTTP 503" in str(e) or "answered 503" in str(e)
+                # OpenCode's API words it "OpenCode API 503: ... Inference admission is unavailable" (a burst of these failed reviews on 2026-12-16).
+                busy = any(w in str(e) for w in ("HTTP 503", "answered 503", "API 503"))
                 # A call lost to a restart ("Remote end closed connection", "reset") ran for a long time before it was cut, and says nothing about
                 # a timeout: the service that held it is gone, so asking again after it is back cannot pay for the call twice.
                 dropped = gone and any(

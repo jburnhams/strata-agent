@@ -2,6 +2,12 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-16 (`claude/retry-api-503`)
+
+**A provider's "API 503" is waited out like "HTTP 503"**
+GLM 5.3 reviews failed in a burst on 2026-12-16 with `OpenCode API 503: Inference admission is unavailable` and were recorded failed with no wait, because only "HTTP 503" and "answered 503" counted as the provider being busy.
+- `src/strataagent/llm.py`: "API 503" counts too. `tests/unit/test_llm.py`.
+
 ## 2026-12-16 (`claude/unapproved-fallback`)
 
 **A diagram run the judge approved nothing in now returns its best-checking drawing, flagged unapproved**

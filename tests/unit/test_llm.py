@@ -159,6 +159,7 @@ def test_the_client_waits_out_an_unreachable_service_but_not_an_error_answer():
     ("message", "waited", "outage"),
     [
         ("HTTP 503: overloaded", len(llm.StrataModelsClient.RETRY_WAITS_S), True),  # waited out, then an outage
+        ("OpenCode API 503: Inference admission is unavailable", len(llm.StrataModelsClient.RETRY_WAITS_S), True),
         (
             "HTTP 500: internal error",
             0,
