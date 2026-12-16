@@ -10,6 +10,15 @@ Asked for (owner): the scripts that ran the review experiments belong in strata-
 - `src/strataagent/review/bench.py`: the findings file also carries `diff_chars` and `files` (the pull request's size) for `bench/bysize.py`; review findings fixed in the scripts (headers, the duplicated list-price formula, per-run PR counts, an empty size bucket, the README's account of `fill4.sh`). `tests/unit/test_review_bench.py`.
 - Evaluation runs are off for now (no free tokens): options are tried on real reviews with `a|b` alternatives.
 
+## 2026-12-16 (`claude/unapproved-fallback`)
+
+**A diagram run the judge approved nothing in now returns its best-checking drawing, flagged unapproved**
+Asked for (owner): when the author stops blocked, failed or out of budget, still use its best result, and flag it as unapproved. (A run with approved drawings already returns the last approved one, which the judge only moves forward on an improvement.)
+- `src/strataagent/diagrams/harness.py`: `best_unapproved` picks, of the versions the run drew, the one the code checks find least wrong (problems plus missing elements; the latest wins a tie; a page with none of the brief's elements is no result) and stores it as `diagram_svg_unapproved`; `finalize` uses it when nothing was approved (`DiagramResult.unapproved`, a note starting "UNAPPROVED", `approved` stays false), `latest_unapproved` reads it back.
+- `src/strataagent/diagrams/arms.py`: `ArmRow.unapproved`; blocked runs are rebuilt and scored like the others (a row with an unapproved drawing is never `met`). `src/strataagent/diagrams/export.py`: blocked and failed runs are exported, the manifest marks each drawing `unapproved`.
+- Review fixes: a replay that diverges no longer loses the result (no fallback instead); the fallback is recorded in the run's outcome (not by artifact kind, which an identical drawing from another run would keep) and worked out once; a blank page is no result even for a brief with no elements; the budget note no longer claims an approved drawing; docstrings and `docs/diagrams.md` updated.
+- `tests/unit/test_diagrams_svg.py`: the fallback, the drew-nothing case, rows, rebuilt rows and the export flag, and a run that cannot be replayed.
+
 ## 2026-12-16 (`claude/review-model-split`)
 
 **`review_model` can split the live reviews between models**
