@@ -23,10 +23,14 @@ from strataagent.reviewdata import collect, enrich, methods
 PROMPT_VERSION = "v3r"
 
 
-def config_of(rt: Any) -> dict[str, Any]:
-    """The configuration a `ReviewRuntime` runs: everything that decides how a review reads and what it may post."""
-    return {
-        "model": rt.model,
+def config_of(rt: Any, repo: str = "", number: int = 0) -> dict[str, Any]:
+    """The configuration a `ReviewRuntime` runs: everything that decides how a review reads and what it may post.
+    For a pull request (`repo`, `number`) the options that are alternatives (review/choice.py) are the ones it drew, so the arms of a split are told apart."""
+    from strataagent.review import modelshare, pipeline
+
+    data = {"repo": repo, "number": number}
+    cfg: dict[str, Any] = {
+        "model": modelshare.pick(rt.model, data),
         "prompt": PROMPT_VERSION,
         "passes": rt.passes,
         "max_comments": rt.max_comments,
@@ -40,6 +44,10 @@ def config_of(rt: Any) -> dict[str, Any]:
         "post_clean": rt.post_clean,
         "methods": methods.active_methods(rt),
     }
+    if getattr(rt, "tool_shares_alts", None) or getattr(rt, "tool_reveal_alts", None):
+        cfg["tool_shares"] = pipeline.shares_for(rt, data)  # only for a split, so earlier configurations keep their ids
+        cfg["tool_reveal"] = pipeline.reveal_for(rt, data)
+    return cfg
 
 
 def config_id(cfg: dict[str, Any]) -> str:
@@ -86,7 +94,7 @@ def record_review(
         return None
     if s.scalars(select(RdReviewRun).where(RdReviewRun.pr_review_id == row.id)).first() is not None:
         return None
-    cfg = config_of(rt)
+    cfg = config_of(rt, row.repo, row.number)
     cfg["resolved_models"] = getattr(usage, "models", "") if usage is not None else ""
     try:
         feat = features_for(s, rt.gh, row.repo, row.number, row.head_sha)

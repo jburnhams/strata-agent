@@ -16,7 +16,7 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_details_url  base address of this app as a reader reaches it (`https://omarchy.example/strata-agent`): a finished review's check run and
                       status comment link to `<base>/runs/<run id>`, the run's transcript, tokens and events. Empty (default): no link.
   review_model        model for the real review harness (the poller, `review run`, @mentions, follow-ups): default the `small` group, so it follows whichever small
-                      model strata-models puts first. Weighted ids (`small=50,glm-5.3-opencode-go-api=50`) split the pull requests between models, drawn once per PR (review/modelshare.py). `review bench` (evals) does not use it: it runs on the `free` group only (docs/review.md).
+                      model strata-models puts first. Ids separated by `|` (`small|glm-5.3-opencode-go-api`) split the pull requests between models with equal chance, drawn once per PR (review/modelshare.py, review/choice.py). `review bench` (evals) does not use it: it runs on the `free` group only (docs/review.md).
   review_llm_timeout  seconds one model call may take in a review (default 1800).
   review_settle       seconds a pull request must stay unchanged before its head is reviewed (default 120).
   review_workers      how many heads `review poll` reviews at once (default 12, the 12 calls Ember allows at once; a review mostly waits for the model).
@@ -27,10 +27,15 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
                       its share in pages; `false` skips it, as before 2026-12-11 (docs/review.md, "Large pull requests").
   review_split_chars  a pull request under the size limits whose diff is over this many characters is split between reviewers (as a large one
                       is) instead of read by one reviewer: 0 (default) is off, in every profile; 18000 is the size measured (docs/review.md, "Mid-size pull requests").
+  (Any of the three below may be alternatives separated by `|`, e.g. `History=100|`: each pull request uses one, chosen with equal chance, so options are tried on
+  real reviews over time and compared afterwards; review/choice.py.)
   review_tool_shares  `name=percent` pairs (`History=50,run_python=10`): the share of pull requests whose reviewer is offered each named tool, so a new tool can
                       be A/B tested on live reviews. A tool with no share is always offered; `run_python` (Python in a sandbox over the checkout, read-only) is off
                       until given one. The draw is a hash of the pull request and the tool, so every pass, group and follow-up review of it agrees, a re-run decides
                       the same way, tools are drawn independently and raising a share only adds pull requests. Runs record `tool_draws` in their context (docs/review.md).
+  review_tool_reveal  `name=brief` or `name=deferred` pairs (`run_python=brief,History=deferred`): tools shown in stages. `brief` offers the tool with a one-line
+                      description and gives the full one with its first result; `deferred` hides it until the reviewer asks (`RevealTools`) or calls it. Default none
+                      (review/reveal.py). Runs record `tool_reveal` in their context.
   review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default: no limit).
   review_report_findings  `true` gives every reviewer (a single review, each pass, each group of a large one) a `ReportFindings` tool (a few findings per call, each with a ref) so a finding is
                       kept as soon as it is made; `false` (default) ends with all findings in `Complete`. Off until measured (docs/review.md).
@@ -167,11 +172,18 @@ def _large_max_comments(value: str) -> str:
         raise ValueError(f"review_large_max_comments is a whole number from 1 to 100, or none, not {value!r}") from None
 
 
-def _tool_shares(value: str) -> str:
-    """`name=percent` pairs, as the setting keeps them (review/shares.py)."""
-    from strataagent.review import shares
+def _tool_reveal(value: str) -> str:
+    """`name=brief|deferred` pairs, as the setting keeps them, or alternatives of them separated by `|` (review/reveal.py, review/choice.py)."""
+    from strataagent.review import choice, reveal
 
-    return shares.canonical(value)
+    return choice.canonical(value, reveal.canonical)
+
+
+def _tool_shares(value: str) -> str:
+    """`name=percent` pairs, as the setting keeps them, or alternatives of them separated by `|` (review/shares.py, review/choice.py)."""
+    from strataagent.review import choice, shares
+
+    return choice.canonical(value, shares.canonical)
 
 
 def _split_chars(value: str) -> str:
@@ -245,6 +257,7 @@ SETTINGS = Settings(
         Setting("review_large_max_comments", default="none", normalise=_large_max_comments),
         Setting("review_report_findings", default="false", normalise=boolean),
         Setting("review_tool_shares", default="", normalise=_tool_shares),
+        Setting("review_tool_reveal", default="", normalise=_tool_reveal),
         Setting("review_compaction", default="off", normalise=_compaction),
         Setting("review_split_chars", default="0", normalise=_split_chars),
         Setting("review_post", default="false", normalise=boolean),
@@ -343,11 +356,18 @@ def review_large_max_comments() -> int | None:
     return None if value == "none" else int(value)
 
 
-def review_tool_shares() -> dict[str, int]:
-    """The share of pull requests offered each named review tool (review/shares.py)."""
-    from strataagent.review import shares
+def review_tool_reveal_options() -> list[dict[str, str]]:
+    """The alternatives of the staging setting, one per `|` (review/choice.py); one when it has none."""
+    from strataagent.review import choice, reveal
 
-    return shares.parse(SETTINGS.get("review_tool_shares"))
+    return [reveal.parse(a) for a in choice.split(SETTINGS.get("review_tool_reveal"))]
+
+
+def review_tool_shares_options() -> list[dict[str, int]]:
+    """The alternatives of the shares setting, one per `|` (review/choice.py); one when it has none."""
+    from strataagent.review import choice, shares
+
+    return [shares.parse(a) for a in choice.split(SETTINGS.get("review_tool_shares"))]
 
 
 def review_split_chars() -> int:
