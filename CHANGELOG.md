@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-16 (`claude/replay-fidelity`)
+
+**A run is rebuilt from its ledger even when its model reuses call ids or a result was cut short; a run that failed before its first turn is infrastructure, not a miss**
+Found in the model search: every drawing a Gemini author made scored 0 and the GLM runs (a model id with no chat role) scored 0 too.
+- `src/strataagent/diagrams/harness.py` (`rebuild_session`): a call takes the next result recorded under its id, in order, instead of the last one, so a model that numbers its calls from the start each turn no longer gets an earlier call's refused write replayed against a later call's success ("write_svg failed on replay"); a `run_python` result the ledger kept cut short has no digest to compare, so the check is skipped instead of failing the rebuild.
+- `src/strataagent/diagrams/arms.py`: a run that failed with no turns is infrastructure (`_infra_failure`, rows rebuilt from the database), left out of its arm's means and the search's scores instead of counting as 0.
+- `tests/unit/test_diagrams_svg.py`, `tests/unit/test_diagram_arms.py`.
+
 ## 2026-12-16 (`claude/unapproved-fallback`)
 
 **A diagram run the judge approved nothing in now returns its best-checking drawing, flagged unapproved**

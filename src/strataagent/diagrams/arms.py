@@ -137,9 +137,10 @@ def _require_free_scorer(name: str, allow_paid: bool) -> None:
 
 
 def _infra_failure(res: harness.DiagramResult) -> str | None:
-    """The error of a run that failed on infrastructure, else None."""
+    """The error of a run that failed on infrastructure, or before the author took a single turn (a model that cannot be used
+    for the role, a tool group that cannot be built): nothing was drawn, so it says nothing about the arm. Else None."""
     outcome: dict[str, Any] = res.run.outcome or {}
-    if res.run.status == "failed" and outcome.get("failure_kind") == "infra_failure":
+    if res.run.status == "failed" and (outcome.get("failure_kind") == "infra_failure" or res.run.turns == 0):
         return str(outcome.get("error") or "infrastructure failure")
     return None
 
@@ -444,7 +445,7 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
         n = seen[(brief, arm)] = seen.get((brief, arm), 0) + 1
         row = ArmRow(brief=brief, arm=arm, repeat=n, run_id=run.id, status=run.status)
         outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
-        if run.status == "failed" and outcome.get("failure_kind") == "infra_failure":
+        if run.status == "failed" and (outcome.get("failure_kind") == "infra_failure" or run.turns == 0):
             row.infra, row.error = True, str(outcome.get("error") or "infrastructure failure")
             rows.append(row)
             continue
