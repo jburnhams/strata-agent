@@ -27,10 +27,10 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
                       its share in pages; `false` skips it, as before 2026-12-11 (docs/review.md, "Large pull requests").
   review_split_chars  a pull request under the size limits whose diff is over this many characters is split between reviewers (as a large one
                       is) instead of read by one reviewer: 0 (default) is off, in every profile; 18000 is the size measured (docs/review.md, "Mid-size pull requests").
-  review_tool_shares  `name=percent` pairs (`History=50,run_python=10`): the share of pull request heads whose reviewer is offered each named tool, so a new tool can
+  review_tool_shares  `name=percent` pairs (`History=50,run_python=10`): the share of pull requests whose reviewer is offered each named tool, so a new tool can
                       be A/B tested on live reviews. A tool with no share is always offered; `run_python` (Python in a sandbox over the checkout, read-only) is off
-                      until given one. The draw is a hash of the head and the tool, so every pass and group of one review agrees, a re-run of the same head decides
-                      the same way, tools are drawn independently and raising a share only adds heads. Runs record `tool_draws` in their context (docs/review.md).
+                      until given one. The draw is a hash of the pull request and the tool, so every pass, group and follow-up review of it agrees, a re-run decides
+                      the same way, tools are drawn independently and raising a share only adds pull requests. Runs record `tool_draws` in their context (docs/review.md).
   review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default: no limit).
   review_report_findings  `true` gives every reviewer (a single review, each pass, each group of a large one) a `ReportFindings` tool (a few findings per call, each with a ref) so a finding is
                       kept as soon as it is made; `false` (default) ends with all findings in `Complete`. Off until measured (docs/review.md).
@@ -338,7 +338,7 @@ def review_large_max_comments() -> int | None:
 
 
 def review_tool_shares() -> dict[str, int]:
-    """The share of pull request heads offered each named review tool (review/shares.py)."""
+    """The share of pull requests offered each named review tool (review/shares.py)."""
     from strataagent.review import shares
 
     return shares.parse(SETTINGS.get("review_tool_shares"))

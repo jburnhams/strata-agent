@@ -2,6 +2,16 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-16 (`claude/review-tool-notes`)
+
+**Prompt text that belongs to one tool is added only when the tool is offered**
+Asked for (owner): tool-specific optional additions to a prompt, at role level; tool descriptions stay the first place a tool is explained.
+- `src/strataagent/review/toolnotes.py` (**new**): `NOTES` (tool name to text or a function), `is_offered`, `text`; today `History` and `run_python`.
+- `src/strataagent/review/envelope.py`: the `History` clause leaves the Reading paragraph (prompt v10, `docs/review-prompt-changes.md`). `src/strataagent/review/pipeline.py`: the prompt gets `toolnotes.text`; `tool_draws` uses `toolnotes.is_offered`. `src/strataagent/review/shares.py`: doc.
+- `tests/unit/test_review_shares.py`, `tests/unit/test_review_pipeline.py`; `docs/review.md` (per-tool shares section), `docs/review-prompt-changes.md` (row v10).
+- The draw follows the pull request, not its head: a follow-up that resumes an earlier review keeps that review's saved prompt, so the tools it is offered must not change between the two (CodeRabbit). `src/strataagent/review/shares.py`, `src/strataagent/settings.py`, `docs/review.md`.
+- Not an arm: a cleanup with a recurrence check (`History` calls per review).
+
 ## 2026-12-16 (`claude/review-tool-shares`)
 
 **Any review tool can be offered to a share of reviews (A/B testing tools on live reviews)**

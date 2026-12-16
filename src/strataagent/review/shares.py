@@ -1,13 +1,13 @@
 """Per-tool availability: a share of reviews whose reviewer gets a tool, so any new tool can be A/B tested on live reviews.
 
 `review_tool_shares` (settings) is `name=percent` pairs: `History=50,run_python=10`. A tool with a share is offered to that percent of pull
-request heads and withheld from the rest; a tool with no share is always offered. The draw is a hash of the pull request head and the tool's
-name, so it is made once per head (every pass and group of one review agrees, a re-run of the same head decides the same way), it is
-independent between tools, and raising a share only adds heads. The runs record what was drawn (`tool_draws` in their context), which is how
+pull requests and withheld from the rest; a tool with no share is always offered. The draw is a hash of the pull request and the tool's
+name, so it is made once per pull request (every pass, group and follow-up review of it agrees, which also keeps a resumed review's prompt and tools
+together; a re-run decides the same way), it is independent between tools, and raising a share only adds pull requests. The runs record what was drawn (`tool_draws` in their context), which is how
 the two groups are told apart afterwards. Tools that are off unless asked for (`DEFAULT_SHARES`) stay off until given a share.
 
-A tool the prompt describes should also keep its prompt text in a note that is added only when the tool is offered (`codetools.prompt_note`),
-or a reviewer without the tool is told about it."""
+A tool the prompt describes keeps that text in a note that is added only when the tool is offered (`review/toolnotes.py`), so a reviewer without
+the tool is not told about it."""
 
 import hashlib
 import logging
@@ -76,8 +76,8 @@ def effective(configured: Mapping[str, int], force: Iterable[str] = ()) -> dict[
 
 
 def draw(tool: str, data: Mapping[str, Any]) -> int:
-    """A number from 0 to 99 that depends only on the pull request head and the tool."""
-    text = f"{data.get('repo')}#{data.get('number')}@{data.get('head_sha')}:{key(tool)}"
+    """A number from 0 to 99 that depends only on the pull request and the tool (not its head: a follow-up that resumes an earlier review keeps that review's prompt)."""
+    text = f"{data.get('repo')}#{data.get('number')}:{key(tool)}"
     return int.from_bytes(hashlib.sha256(text.encode()).digest()[:4], "big") % 100
 
 
@@ -92,13 +92,13 @@ def _share(tool: str, shares: Mapping[str, int]) -> int | None:
 
 
 def on(tool: str, shares: Mapping[str, int], data: Mapping[str, Any]) -> bool:
-    """Whether this review's reviewer is offered `tool`: always without a share, else when the head's draw is under it."""
+    """Whether this review's reviewer is offered `tool`: always without a share, else when the pull request's draw is under it."""
     pct = _share(tool, shares)
     return True if pct is None else draw(tool, data) < pct
 
 
 def draws(shares: Mapping[str, int], data: Mapping[str, Any]) -> dict[str, bool]:
-    """What each tool with a share drew for this head (recorded in the run's context)."""
+    """What each tool with a share drew for this pull request (recorded in the run's context)."""
     return {name: on(name, shares, data) for name in sorted(shares)}
 
 
