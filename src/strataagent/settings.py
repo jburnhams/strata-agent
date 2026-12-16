@@ -27,6 +27,8 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
                       its share in pages; `false` skips it, as before 2026-12-11 (docs/review.md, "Large pull requests").
   review_split_chars  a pull request under the size limits whose diff is over this many characters is split between reviewers (as a large one
                       is) instead of read by one reviewer: 0 (default) is off, in every profile; 18000 is the size measured (docs/review.md, "Mid-size pull requests").
+  (Any of the three below may be alternatives separated by `|`, e.g. `History=100|`: each pull request uses one, chosen with equal chance, so options are tried on
+  real reviews over time and compared afterwards; review/choice.py.)
   review_tool_shares  `name=percent` pairs (`History=50,run_python=10`): the share of pull requests whose reviewer is offered each named tool, so a new tool can
                       be A/B tested on live reviews. A tool with no share is always offered; `run_python` (Python in a sandbox over the checkout, read-only) is off
                       until given one. The draw is a hash of the pull request and the tool, so every pass, group and follow-up review of it agrees, a re-run decides
@@ -165,17 +167,17 @@ def _large_max_comments(value: str) -> str:
 
 
 def _tool_reveal(value: str) -> str:
-    """`name=brief|deferred` pairs, as the setting keeps them (review/reveal.py)."""
-    from strataagent.review import reveal
+    """`name=brief|deferred` pairs, as the setting keeps them, or alternatives of them separated by `|` (review/reveal.py, review/choice.py)."""
+    from strataagent.review import choice, reveal
 
-    return reveal.canonical(value)
+    return choice.canonical(value, reveal.canonical)
 
 
 def _tool_shares(value: str) -> str:
-    """`name=percent` pairs, as the setting keeps them (review/shares.py)."""
-    from strataagent.review import shares
+    """`name=percent` pairs, as the setting keeps them, or alternatives of them separated by `|` (review/shares.py, review/choice.py)."""
+    from strataagent.review import choice, shares
 
-    return shares.canonical(value)
+    return choice.canonical(value, shares.canonical)
 
 
 def _split_chars(value: str) -> str:
@@ -348,18 +350,18 @@ def review_large_max_comments() -> int | None:
     return None if value == "none" else int(value)
 
 
-def review_tool_reveal() -> dict[str, str]:
-    """The review tools shown in stages (review/reveal.py)."""
-    from strataagent.review import reveal
+def review_tool_reveal_options() -> list[dict[str, str]]:
+    """The alternatives of the staging setting, one per `|` (review/choice.py); one when it has none."""
+    from strataagent.review import choice, reveal
 
-    return reveal.parse(SETTINGS.get("review_tool_reveal"))
+    return [reveal.parse(a) for a in choice.split(SETTINGS.get("review_tool_reveal"))]
 
 
-def review_tool_shares() -> dict[str, int]:
-    """The share of pull requests offered each named review tool (review/shares.py)."""
-    from strataagent.review import shares
+def review_tool_shares_options() -> list[dict[str, int]]:
+    """The alternatives of the shares setting, one per `|` (review/choice.py); one when it has none."""
+    from strataagent.review import choice, shares
 
-    return shares.parse(SETTINGS.get("review_tool_shares"))
+    return [shares.parse(a) for a in choice.split(SETTINGS.get("review_tool_shares"))]
 
 
 def review_split_chars() -> int:

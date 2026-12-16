@@ -27,7 +27,19 @@ from strata_python.http import HttpError
 
 from strataagent import engine, pipelines
 from strataagent.builtins import make_read_tool
-from strataagent.review import codetools, followup, interrupt, large, passes, post, reported, reveal, shares, toolnotes
+from strataagent.review import (
+    choice,
+    codetools,
+    followup,
+    interrupt,
+    large,
+    passes,
+    post,
+    reported,
+    reveal,
+    shares,
+    toolnotes,
+)
 from strataagent.review import findings as findings_mod
 from strataagent.review.config import ReviewConfig
 from strataagent.review.diff import (
@@ -111,6 +123,9 @@ class ReviewRuntime:
     tool_shares: dict[str, int] = field(default_factory=dict[str, int])
     # Tools shown in stages (review/reveal.py): `brief` gives a one-line description until first use, `deferred` loads the tool on request; named tools only.
     tool_reveal: dict[str, str] = field(default_factory=dict[str, str])
+    # Alternatives for the two above when a setting gives several (`a|b`, review/choice.py): each pull request uses one, drawn per pull request; empty means `tool_shares` / `tool_reveal` as they are.
+    tool_shares_alts: list[dict[str, int]] = field(default_factory=list[dict[str, int]])
+    tool_reveal_alts: list[dict[str, str]] = field(default_factory=list[dict[str, str]])
     # (characters, turns kept): compact a review's history as it grows (engine.Compaction); None keeps it whole.
     compaction: tuple[int, int] | None = None
     # The most findings one reviewer may report (`findings.MAX_FINDINGS`); None is no cap, for a benchmark that measures how many it finds.
@@ -130,6 +145,16 @@ class ReviewRuntime:
     statuses: dict[tuple[str, int, str], ReviewStatus] = field(
         default_factory=lambda: dict[tuple[str, int, str], ReviewStatus]()
     )
+
+
+def shares_for(rt: ReviewRuntime, data: dict[str, Any]) -> dict[str, int]:
+    """The tool shares this pull request's reviews use: its draw among the alternatives, else the one setting."""
+    return choice.pick(rt.tool_shares_alts, data, "tool_shares") if rt.tool_shares_alts else rt.tool_shares
+
+
+def reveal_for(rt: ReviewRuntime, data: dict[str, Any]) -> dict[str, str]:
+    """The tool staging this pull request's reviews use: its draw among the alternatives, else the one setting."""
+    return choice.pick(rt.tool_reveal_alts, data, "tool_reveal") if rt.tool_reveal_alts else rt.tool_reveal
 
 
 def offered(now: dict[str, int], data: dict[str, Any]) -> dict[str, bool]:
@@ -556,7 +581,7 @@ def review_stage(
         if is_followup and turns is None:
             max_turns = min(max_turns, followup.followup_turns(data))
         prompt = (system(data) if system else SYSTEM_PROMPT) + (followup.FOLLOWUP_RULES if is_followup else "")
-        now = shares.effective(rt.tool_shares, force=["run_python"] if rt.sandbox else [])
+        now = shares.effective(shares_for(rt, data), force=["run_python"] if rt.sandbox else [])
         prompt += toolnotes.text(now, data)  # the notes of the tools this review is offered (run_python, History)
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
@@ -586,7 +611,8 @@ def review_stage(
                 "tool_draws": offered(
                     now, data
                 ),  # which tools this review was offered, for the runs to be told apart afterwards
-                "tool_reveal": dict(rt.tool_reveal),
+                "tool_shares": shares_for(rt, data),
+                "tool_reveal": reveal_for(rt, data),
             },
         )
 
@@ -623,7 +649,7 @@ def review_stage(
             tools.insert(-1, make_read_tool())  # reads back a compacted result by its artifact ref
         if rt.report_findings:
             tools.insert(-1, make_report_findings(ws.diff, max_findings=rt.max_findings))
-        now = shares.effective(rt.tool_shares, force=["run_python"] if rt.sandbox else [])
+        now = shares.effective(shares_for(rt, data), force=["run_python"] if rt.sandbox else [])
         if codetools.chosen(now, data):
             for spec in reversed(codetools.make_run_python(ws)):
                 tools.insert(-1, spec)  # before `Complete`, which stays last
@@ -637,7 +663,8 @@ def review_stage(
             tools = interrupt.watch_head(
                 tools, rt.gh, str(data["repo"]), int(data["number"]), str(data["head_sha"]), every_s=rt.watch_head_s
             )
-        return reveal.apply(tools, rt.tool_reveal) if rt.tool_reveal else ToolGroup(tools)
+        staged = reveal_for(rt, data)
+        return reveal.apply(tools, staged) if staged else ToolGroup(tools)
 
     def start(s: Session, data: dict[str, Any]) -> pipelines.StageStart | None:
         fu = cast(dict[str, Any] | None, data.get("followup"))

@@ -209,8 +209,12 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
             else (None if a.large_max_comments == 0 else a.large_max_comments),
             split_chars=chosen.split_chars if a.split_chars is None else a.split_chars,
             sandbox=a.sandbox,
-            tool_shares=settings.review_tool_shares() if a.tool_shares is None else shares.parse(a.tool_shares),
-            tool_reveal=settings.review_tool_reveal() if a.tool_reveal is None else reveal.parse(a.tool_reveal),
+            tool_shares=settings.review_tool_shares_options()[0]
+            if a.tool_shares is None
+            else shares.parse(a.tool_shares),
+            tool_reveal=settings.review_tool_reveal_options()[0]
+            if a.tool_reveal is None
+            else reveal.parse(a.tool_reveal),
             report_findings=a.report_findings,
         )
     Path(env["RB_OUT"]).write_text(json.dumps(out, indent=1))
