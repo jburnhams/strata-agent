@@ -372,9 +372,6 @@ class ToolGroup:
         result.normalisations += norm_count
         if result.reveal:
             self.reveal(result.reveal)
-        if spec.brief and name not in self._expanded and not result.is_error:
-            self._expanded.add(name)
-            result.text += f"\n\n[{name}: full description, shown once]\n{spec.description}"
         if len(result.text) > self.max_result_chars and result.ending_status is None and not spec.no_spill:
             total_lines = len(result.text.splitlines())
             ref = store_text(
@@ -388,6 +385,10 @@ class ToolGroup:
             )
             result.artifacts.append(ref)
             result.text = format_stub(ref, preview_text(result.text), total_lines=total_lines)
+        if spec.brief and name not in self._expanded and not result.is_error:
+            # After the spill above, so a long result's stub still carries the description instead of storing it away with the text.
+            self._expanded.add(name)
+            result.text += f"\n\n[{name}: full description, shown once]\n{spec.description}"
         return result
 
 

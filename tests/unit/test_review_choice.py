@@ -3,6 +3,7 @@ import pytest
 from strataagent import settings
 from strataagent.review import choice, pipeline, shares
 from strataagent.review.pipeline import ReviewRuntime
+from strataagent.tools import ToolResult, ToolSpec
 
 
 def test_split_and_canonical() -> None:
@@ -51,3 +52,22 @@ def test_runtime_uses_the_drawn_alternative() -> None:
     rt.tool_reveal_alts = []
     assert pipeline.shares_for(rt, {"repo": "o/r", "number": 1}) == {"a": 1}
     assert pipeline.reveal_for(rt, {"repo": "o/r", "number": 1}) == {}
+
+
+def test_the_review_stage_group_applies_the_drawn_staging() -> None:
+    def spec(name: str) -> ToolSpec:
+        return ToolSpec(
+            name=name,
+            description="Does a thing. More.",
+            parameters={"type": "object", "properties": {}},
+            handler=lambda _c, _a: ToolResult(text="ok"),
+        )
+
+    rt = ReviewRuntime.__new__(ReviewRuntime)
+    rt.tool_reveal = {}
+    rt.tool_reveal_alts = [{}, {"History": "deferred"}]
+    seen: set[tuple[str, ...]] = set()
+    for n in range(100):
+        group = pipeline.group_of(rt, [spec("ReadFile"), spec("History")], {"repo": "o/r", "number": n})
+        seen.add(tuple(s["function"]["name"] for s in group.advertised_schemas()))
+    assert seen == {("ReadFile", "History"), ("ReadFile", "RevealTools")}

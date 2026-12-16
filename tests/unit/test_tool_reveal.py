@@ -1,8 +1,11 @@
+import datetime
 from typing import Any
 
 import pytest
 from sqlalchemy.orm import Session
 
+from strataagent import tools as tools_mod
+from strataagent.artifacts import ArtifactRef
 from strataagent.review import reveal
 from strataagent.tools import ToolContext, ToolGroup, ToolOverride, ToolResult, ToolSpec, make_reveal_tool
 
@@ -94,3 +97,30 @@ def test_parse_and_apply() -> None:
     assert _names(g) == ["ReadFile", "run_python", "Complete", "RevealTools"]
     assert reveal.brief_of(_spec("Z", "x" * 300)).endswith("...")
     assert reveal.brief_of(_spec("Z")) == "Does a thing."
+
+
+def test_a_long_first_result_still_carries_the_full_description(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        tools_mod,
+        "store_text",
+        lambda *_a, **_k: ArtifactRef(
+            sha256="0" * 64,
+            kind="tool_output",
+            media_type="text/plain",
+            size_bytes=100,
+            created=datetime.datetime.now(datetime.UTC),
+        ),
+    )
+    long = ToolSpec(
+        name="L",
+        description="Full text of L.",
+        parameters={"type": "object", "properties": {}},
+        handler=lambda _c, _a: ToolResult(text="x\n" * 50),
+        brief="short L",
+    )
+    g = ToolGroup([long], max_result_chars=20)
+    out = g.execute(_ctx(db_session), "L", {})
+    assert out.artifacts
+    assert "Full text of L." in out.text

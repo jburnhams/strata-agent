@@ -55,7 +55,7 @@ from strataagent.review.github import ReviewGitHub
 from strataagent.review.outbound import rewrite_outbound
 from strataagent.review.status import MARKER, ReviewStatus, annotation_level, watch_tools
 from strataagent.review.tools import ReviewWorkspace, make_report_findings, review_tools
-from strataagent.tools import ToolGroup
+from strataagent.tools import ToolGroup, ToolSpec
 
 log = logging.getLogger(__name__)
 
@@ -155,6 +155,12 @@ def shares_for(rt: ReviewRuntime, data: dict[str, Any]) -> dict[str, int]:
 def reveal_for(rt: ReviewRuntime, data: dict[str, Any]) -> dict[str, str]:
     """The tool staging this pull request's reviews use: its draw among the alternatives, else the one setting."""
     return choice.pick(rt.tool_reveal_alts, data, "tool_reveal") if rt.tool_reveal_alts else rt.tool_reveal
+
+
+def group_of(rt: ReviewRuntime, tools: list[ToolSpec], data: dict[str, Any]) -> ToolGroup:
+    """The reviewer's tools as a group, with the staging this pull request drew (review/reveal.py) applied, if any."""
+    staged = reveal_for(rt, data)
+    return reveal.apply(tools, staged) if staged else ToolGroup(tools)
 
 
 def offered(now: dict[str, int], data: dict[str, Any]) -> dict[str, bool]:
@@ -663,8 +669,7 @@ def review_stage(
             tools = interrupt.watch_head(
                 tools, rt.gh, str(data["repo"]), int(data["number"]), str(data["head_sha"]), every_s=rt.watch_head_s
             )
-        staged = reveal_for(rt, data)
-        return reveal.apply(tools, staged) if staged else ToolGroup(tools)
+        return group_of(rt, tools, data)
 
     def start(s: Session, data: dict[str, Any]) -> pipelines.StageStart | None:
         fu = cast(dict[str, Any] | None, data.get("followup"))
