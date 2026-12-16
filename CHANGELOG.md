@@ -10,7 +10,7 @@ Asked for (owner): trial reveal, in two kinds: tools that appear only once somet
 - `src/strataagent/review/reveal.py` (**new**), `pipeline.py`, `runtime.py`, `bench.py`, `cli.py` (`review bench --tool-reveal`), `settings.py` (`review_tool_reveal`, `name=brief|deferred` pairs, default none): the review trial; runs record `tool_reveal` in their context. Web openapi/types/fixtures.
 - `tests/unit/test_tool_reveal.py`.
 - **Any option can be alternatives** (owner, same day: no more eval runs, options are tried on real pull requests and compared afterwards): `a|b|c` in `review_tool_shares` and `review_tool_reveal`, each pull request drawing one with equal chance, once, from a hash of the repository, number and option (`src/strataagent/review/choice.py`, `pipeline.shares_for/reveal_for`, `settings.review_tool_*_options`, `runtime.py`); an empty alternative is the option's default (`run_python=brief|` is half staged, half not). The runs record `tool_shares` and `tool_reveal` as drawn. `tests/unit/test_review_choice.py`.
-- Cost: a revealed tool changes the tool list once, so the prompt cache misses once. Trial next: `run_python=brief` and `History=deferred` on ReviewBench, free group, against no staging.
+- Cost: a revealed tool changes the tool list once, so the prompt cache misses once. Tried on real pull requests with alternatives (below), not in evaluation runs.
 
 ## 2026-12-16 (`claude/review-docs-only`)
 
