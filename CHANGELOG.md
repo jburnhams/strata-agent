@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-16 (`claude/round-review`)
+
+**`round-review`: a reviewer agent for Flashtap kinds of round**
+Asked for: a round review agent, similar to code review but for rounds / kinds, given all the metadata about the game, ways to see a round (shown, said, answers, screenshots, audio clips) and to try it, the curriculum and level descriptions, returning findings.
+- `src/strataagent/roundreview/` (**new**): `kit.py` (reads a Flashtap review kit; the blind view, the key, judging an attempt for choose and place rounds), `findings.py` (the finding schema and the completion gate), `harness.py` (the tools `ListRounds`, `ShowRound`, `Screenshot`, `Listen`, `Attempt`, `ShowKey`, `Solve`, the gate, `run_round_review`, markdown report).
+- `cli.py`: `strata-agent round-review <kit>... --out DIR`. `settings.py`: `round_review_model`, `round_review_solver_model`.
+- `docs/round-review.md` (**new**), `tests/unit/test_round_review.py` (**new**).
+- First real runs recorded in the doc: counting (no findings), sounds (a /t/ clip heard as "Let's go.", and three more).
+
 ## 2026-12-15 (`claude/review-findfiles`)
 
 **`ListFiles` finds files by glob in every folder**

@@ -1,0 +1,168 @@
+"""A Flashtap review kit as the reviewer sees it (`flashtap kinds kit`, Flashtap's `docs/round-review.md`).
+
+The kit folder is the whole contract between the two apps: `kit.json` plus `audio/` and `shots/`. This module reads it,
+renders a round as a learner meets it (the `blind` view: nothing that gives the answer), and judges an attempt from the
+`key`, so the reviewer can try a round before it is shown what is right. It never imports Flashtap."""
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, cast
+
+KIT_VERSIONS = (1,)
+Json = dict[str, Any]
+
+# Pictured things a round may carry besides `show` and its tiles: the board draws each; the screenshot is the true look,
+# the JSON is what it is made from.
+PICTURED = (
+    "clock",
+    "until",
+    "fraction",
+    "drawing",
+    "map",
+    "ring",
+    "chart",
+    "grid",
+    "stamps",
+    "mixer",
+    "experiment",
+    "beat",
+    "ladder",
+    "sequencer",
+)
+
+
+@dataclass
+class Kit:
+    root: Path
+    doc: Json
+    attempts: dict[str, list[Any]] = field(default_factory=lambda: {})
+
+    @property
+    def kind(self) -> Json:
+        return cast(Json, self.doc["kind"])
+
+    @property
+    def rounds(self) -> list[Json]:
+        return cast(list[Json], self.doc["rounds"])
+
+    def round(self, rid: str) -> Json | None:
+        return next((r for r in self.rounds if r["id"] == rid), None)
+
+    def file(self, rel: str) -> Path | None:
+        """A file of the kit by its relative name, only inside the kit folder and only if it exists."""
+        p = (self.root / rel).resolve()
+        try:
+            p.relative_to(self.root.resolve())
+        except ValueError:
+            return None
+        return p if p.is_file() else None
+
+
+def load(folder: str | Path) -> Kit:
+    root = Path(folder)
+    try:
+        doc = cast(Json, json.loads((root / "kit.json").read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        raise ValueError(
+            f"{root} holds no kit.json: make one with `flashtap kinds kit <kind> --out <folder>`"
+        ) from None
+    if doc.get("kit_version") not in KIT_VERSIONS:
+        raise ValueError(f"kit version {doc.get('kit_version')!r} is not one this reviewer reads ({KIT_VERSIONS})")
+    return Kit(root=root, doc=doc)
+
+
+def dossier(kit: Kit) -> str:
+    """The kind as the first message gives it: what it is, its skills with what the programmes say, its steps and aids."""
+    return json.dumps(kit.kind, ensure_ascii=False, indent=1)
+
+
+def render_blind(kit: Kit, r: Mapping[str, Any]) -> str:
+    """A round as a learner meets it, in words: no answer, no feedback, nothing said only after a tap."""
+    b = cast(Json, r["blind"])
+    level = r.get("level")
+    steps = cast(list[Json], kit.kind.get("levels") or [])
+    out = [f"ROUND {r['id']}  ({kit.kind['name']}, mechanic {r['mechanic']})"]
+    if level is not None and 0 <= int(level) < len(steps):
+        s = steps[int(level)]
+        aids = [k for k in ("heard", "unaided") if s.get(k)]
+        out.append(f"Step {level}: {s['says']}" + (f"  [aids taken away: {', '.join(aids)}]" if aids else ""))
+    out.append(f"Heading shown: {b.get('prompt')!r}")
+    if b.get("say") != b.get("prompt"):
+        out.append(f"Said aloud (differs from the heading): {b.get('say')!r}")
+    else:
+        out.append("Said aloud: the heading")
+    if b.get("lead"):
+        out.append("Premise shown and said in steps before the choices appear: " + " | ".join(map(str, b["lead"])))
+    if b.get("show"):
+        out.append(f"Big picture or word above the answer: {b['show']}")
+    if b.get("run"):
+        out.append("Read a part at a time, each lit as said ('?' is the gap, said 'missing'): " + " ".join(b["run"]))
+    if b.get("hear"):
+        out.append(f"Tapping the big picture says: {b['hear']!r}")
+    if b.get("exposure_ms"):
+        out.append(f"The big picture hides after {b['exposure_ms']} ms; {b.get('peeks', 0)} looks again allowed")
+    if b.get("read_aloud"):
+        out.append("Each tile's word is read aloud in turn after the heading")
+    if b.get("say_on_hover"):
+        out.append("A tile says its word when hovered")
+    for k in PICTURED:
+        if b.get(k):
+            out.append(f"Drawn ({k}): {json.dumps(b[k], ensure_ascii=False)}")
+    if b.get("options"):
+        out.append("Tiles (order as laid out; `word` is for a screen reader and never printed on the tile):")
+        for o in b["options"]:
+            extra = "".join(f"  {k}={json.dumps(o[k], ensure_ascii=False)}" for k in ("caption", *PICTURED) if o.get(k))
+            out.append(f"  {o['id']}: picture={o['picture']!r} word={o['word']!r}{extra}")
+    if b.get("pieces"):
+        out.append("Pieces to place:")
+        out.extend(f"  {p['id']}: picture={p['picture']!r} word={p['word']!r}" for p in b["pieces"])
+    if b.get("places"):
+        out.append("Places:")
+        out.extend(f"  {p['id']}: picture={p.get('picture')!r} word={p['word']!r}" for p in b["places"])
+    if b.get("tries"):
+        out.append(f"Tries allowed: {b['tries']}")
+    asked = [s["line"] for s in cast(list[Json], r["said"]) if s.get("before_answer")]
+    out.append("Lines said before any answer: " + (" | ".join(repr(x) for x in asked) or "none"))
+    return "\n".join(out)
+
+
+def render_key(r: Mapping[str, Any]) -> str:
+    """What is right and what every tap says, for after a first attempt."""
+    k = cast(Json, r["key"])
+    if k["kind"] == "choose":
+        out = [f"Right answer: {k['answer']}"]
+        out.extend(
+            f"  {o['id']}: {'RIGHT' if o['correct'] else 'wrong'}"
+            + (f" (made by distractor {o['distractor']!r})" if o["distractor"] else "")
+            + f"; says {o['feedback']!r}"
+            + (f"; if missed it says {o['reveal']!r}" if o["reveal"] else "")
+            for o in k["options"]
+        )
+    else:
+        out = ["Right arrangement:"]
+        out.extend(f"  {p['id']} ({p['word']}) holds {p['holds']} of {p['takes']}" for p in k["places"])
+    if k.get("done_feedback"):
+        out.append(f"When done it says: {k['done_feedback']!r}")
+    return "\n".join(out)
+
+
+def judge(r: Mapping[str, Any], answer: Any) -> tuple[bool, str]:
+    """Whether `answer` is right for the round, and what a learner would hear: an option id for a choose round, a mapping
+    of place id to piece ids for a place round."""
+    k = cast(Json, r["key"])
+    if k["kind"] == "choose":
+        opt = next((o for o in k["options"] if o["id"] == str(answer)), None)
+        if opt is None:
+            ids = ", ".join(o["id"] for o in k["options"])
+            raise ValueError(f"{answer!r} is not one of this round's tiles ({ids})")
+        return bool(opt["correct"]), str(opt["feedback"])
+    if not isinstance(answer, dict):
+        raise ValueError("a place round takes {place id: [piece ids]}")
+    placed = cast(dict[str, Any], answer)
+    for p in cast(list[Json], k["places"]):
+        got = [str(x) for x in cast(list[Any], placed.get(p["id"]) or [])]
+        if len(got) != p["holds"] or not set(got) <= set(p["takes"]):
+            return False, "Not yet."
+    return True, str(k.get("done_feedback") or "")

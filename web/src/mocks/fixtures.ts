@@ -31,6 +31,8 @@ export const defaultSettings: Settings = {
   lesson_model: 'ember',
   lesson_judge_model: 'iceman',
   lesson_sanity_model: 'gemini-flash',
+  round_review_model: 'muse-ember',
+  round_review_solver_model: 'gemini-flash',
   retrospective_model: 'gemini-3.8-flash-api',
   review_model: 'claude-haiku',
   review_llm_timeout: '1800',

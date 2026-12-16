@@ -515,6 +515,39 @@ def cmd_lesson_specs(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_round_review(a: argparse.Namespace) -> int:
+    """Review each kit of a kind of Flashtap round: findings, written to --out as <kind>.json and <kind>.md."""
+    from strataagent.roundreview import harness as rr
+
+    out = Path(a.out) if a.out else None
+    if out:
+        out.mkdir(parents=True, exist_ok=True)
+    bad = 0
+    for kit in map(Path, a.kits):
+        with db.session() as s:
+            try:
+                res = rr.run_round_review(
+                    s, kit, model=a.model, solver_model=a.solver_model, max_turns=a.max_turns, max_cost_usd=a.max_cost
+                )
+            except (KeyError, ValueError, RuntimeError) as e:
+                sys.exit(str(e))
+        if out and res.summary:
+            (out / f"{res.kind}.json").write_text(res.model_dump_json(indent=1), encoding="utf-8")
+            (out / f"{res.kind}.md").write_text(rr.to_markdown(res), encoding="utf-8")
+        bad += not res.summary
+        if a.json:
+            print(res.model_dump_json(indent=1))
+        else:
+            by = {sev: sum(1 for f in res.findings if f.severity == sev) for sev in ("blocker", "major", "minor")}
+            print(
+                f"  {res.kind}: run #{res.run.id} status={res.run.status} findings={len(res.findings)} "
+                f"(blocker {by['blocker']}, major {by['major']}, minor {by['minor']}) cost=${res.run.cost_usd:.4f}"
+            )
+            for n in res.notes:
+                print(f"    {n}")
+    return 1 if bad else 0
+
+
 def cmd_lesson(a: argparse.Namespace) -> int:
     """Write a lesson for each spec: the author iterates until the code checks, the curriculum judge and the sanity reader pass."""
     from strataagent.lessons import harness as lesson_harness
@@ -1271,6 +1304,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     sp.add_argument("--subject", action="append", default=[], help="only this subject folder (repeatable)")
     sp.add_argument("--band", action="append", default=[], help="only this band, such as L0.3 (repeatable)")
     sp.set_defaults(fn=cmd_lesson_specs)
+    sp = sub.add_parser(
+        "round-review", help="review a kind of Flashtap round from its kit (`flashtap kinds kit`): findings per kind"
+    )
+    sp.add_argument("kits", nargs="+", help="kit folders, each holding kit.json")
+    sp.add_argument("--out", help="folder to write <kind>.json and <kind>.md into")
+    sp.add_argument("--model", help="reviewer model id (default: round_review_model setting)")
+    sp.add_argument("--solver-model", help="solver model id (default: round_review_solver_model setting)")
+    sp.add_argument("--max-turns", type=int, default=80)
+    sp.add_argument("--max-cost", type=float, default=2.0, help="USD budget for each review")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_round_review)
     sp = sub.add_parser("lesson", help="write a lesson for each spec, iterating until three separate checks pass")
     sp.add_argument("specs", nargs="+", help="lesson spec files (from lesson-specs)")
     sp.add_argument("--out", help="folder to write each passing lesson into as <skill>.json")

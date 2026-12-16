@@ -3885,6 +3885,14 @@
       "title": "Review Workers",
       "type": "string"
      },
+     "round_review_model": {
+      "title": "Round Review Model",
+      "type": "string"
+     },
+     "round_review_solver_model": {
+      "title": "Round Review Solver Model",
+      "type": "string"
+     },
      "sandbox_runner": {
       "enum": [
        "auto",
@@ -3941,6 +3949,8 @@
      "lesson_model",
      "lesson_judge_model",
      "lesson_sanity_model",
+     "round_review_model",
+     "round_review_solver_model",
      "retrospective_model"
     ],
     "title": "StrataAgentSettings",

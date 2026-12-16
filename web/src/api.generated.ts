@@ -2151,6 +2151,10 @@ export interface components {
             review_split_chars: string;
             /** Review Workers */
             review_workers: string;
+            /** Round Review Model */
+            round_review_model: string;
+            /** Round Review Solver Model */
+            round_review_solver_model: string;
             /**
              * Sandbox Runner
              * @enum {string}
