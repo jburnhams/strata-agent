@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy.orm import Session
+from strata_python.clients import models as sm
 
 from strataagent import artifacts, llm
 from strataagent.roundreview import findings, harness, saved
@@ -445,3 +446,49 @@ def test_the_cli_reviews_a_kit_and_writes_json_and_markdown(
 def test_the_round_reviews_routes_list_nothing_and_refuse_an_unknown_run(client: Any) -> None:
     assert client.get("/api/round-reviews").json() == []
     assert client.get("/api/round-reviews/12345").status_code == 404
+
+
+def test_listening_is_credited_only_for_a_question_line_that_was_really_heard(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    failing = _session(kit_dir, listen=lambda p: (_ for _ in ()).throw(sm.Unavailable("rate limit")))
+    assert "could not listen" in _run(failing, "Listen", db_session, tmp_path, round="counting-L0-s11").text
+    assert not failing.listened  # the speech model never answered
+    sess = _session(kit_dir)
+    _run(sess, "Listen", db_session, tmp_path, round="counting-L0-s11", line="yes")  # after the answer, no clip
+    assert not sess.listened
+    (kit_dir / "audio" / "q2.wav").unlink()
+    _run(sess, "Listen", db_session, tmp_path, round="counting-L1-s11")  # the file is gone
+    assert not sess.listened
+    _run(sess, "Listen", db_session, tmp_path, round="counting-L0-s11")
+    assert sess.listened == {"counting-L0-s11"}
+
+
+def test_a_solver_that_is_rate_limited_waives_the_second_opinion(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    sess = _session(kit_dir, solve=lambda p, m: (_ for _ in ()).throw(sm.JobFailed("503")))
+    assert "solver could not run" in _run(sess, "Solve", db_session, tmp_path, round="counting-L0-s11").text
+    assert sess.solve_failed
+    assert not any("Solve" in w for w in sess.more())
+
+
+def test_done_needs_the_findings_argument_even_when_empty_and_a_shotless_round_is_unseen(
+    kit_dir: Path,
+) -> None:
+    sess = _session(kit_dir)
+    ids = {r["id"] for r in sess.kit.rounds}
+    why = findings.gate({}, round_ids=ids, untried=[], unseen=[])
+    assert any("`findings` is required" in w for w in why)
+    assert not findings.gate({"findings": []}, round_ids=ids, untried=[], unseen=[])
+    (kit_dir / "shots" / "counting-L1-s11.png").unlink()
+    assert "counting-L1-s11" in sess.unseen()
+
+
+def test_a_place_round_takes_each_piece_once() -> None:
+    r = _place_round()
+    assert kitlib.judge(r, {"a": ["p1"], "b": ["p2"]})[0] is True
+    assert kitlib.judge(r, {"a": ["p1"], "b": ["p1"]})[0] is False
+    r["key"]["places"][0]["holds"] = 2
+    r["key"]["places"][0]["takes"] = ["p1", "p2"]
+    assert kitlib.judge(r, {"a": ["p1", "p1"], "b": ["p2"]})[0] is False

@@ -161,8 +161,10 @@ def judge(r: Mapping[str, Any], answer: Any) -> tuple[bool, str]:
     if not isinstance(answer, dict):
         raise ValueError("a place round takes {place id: [piece ids]}")
     placed = cast(dict[str, Any], answer)
+    used: set[str] = set()  # a piece is one thing: it sits in one place, once
     for p in cast(list[Json], k["places"]):
         got = [str(x) for x in cast(list[Any], placed.get(p["id"]) or [])]
-        if len(got) != p["holds"] or not set(got) <= set(p["takes"]):
+        if len(got) != p["holds"] or len(set(got)) != len(got) or not set(got) <= set(p["takes"]) or used & set(got):
             return False, "Not yet."
+        used.update(got)
     return True, str(k.get("done_feedback") or "")

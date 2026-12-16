@@ -16,6 +16,7 @@ from typing import Any, cast
 
 from pydantic import Field
 from sqlalchemy.orm import Session
+from strata_python.clients import models as sm
 from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, engine, llm, settings, store
@@ -155,7 +156,9 @@ class ReviewSession:
         return out
 
     def unseen(self) -> list[str]:
-        return [r["id"] for r in self.kit.rounds if r["id"] not in self.seen and self.kit.file(r["shot"]) is not None]
+        """Rounds whose screenshot was not looked at, a round with no screenshot file included: a kit made without them
+        (or one whose shot failed) cannot be signed off as seen."""
+        return [r["id"] for r in self.kit.rounds if r["id"] not in self.seen]
 
 
 def _err(text: str) -> ToolResult:
@@ -214,8 +217,8 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
         if not lines:
             have = " | ".join(repr(s["line"]) for s in said)
             return _err(f"no line of this round contains {want!r}. Its lines: {have}")
-        sess.listened.add(str(r["id"]))
         out: list[kitlib.Json] = []
+        credited = False  # only a before-answer line whose clip was really heard counts toward the speech gate
         played: list[str] = []  # the clips heard, kept so the transcript can play them
         for s in lines:
             if not s["clips"]:
@@ -234,10 +237,11 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                 if rel not in sess.transcripts:
                     try:
                         sess.transcripts[rel] = sess.listen_fn(p)
-                    except (ValueError, RuntimeError, OSError) as e:
+                    except (ValueError, RuntimeError, OSError, sm.Unavailable, sm.JobFailed) as e:
                         return _err(f"the speech model could not listen: {e}")
                     sess.listens += 1
                 heard.append(sess.transcripts[rel])
+                credited = credited or bool(s.get("before_answer"))
                 played.append(
                     artifacts.store_bytes(
                         ctx.session,
@@ -249,6 +253,8 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                     ).sha256
                 )
             out.append({"line": s["line"], "heard": " ".join(heard), "seconds": s["seconds"]})
+        if credited:
+            sess.listened.add(str(r["id"]))
         return ToolResult(text=json.dumps(out, ensure_ascii=False), audio_refs=played)
 
     def attempt(_c: ToolContext, args: dict[str, Any]) -> ToolResult:
@@ -285,7 +291,7 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
         if rid not in sess.solves:
             try:
                 got = sess.solve_fn(SOLVER_PROMPT.format(round=kitlib.render_blind(kit, r)), sess.solver_model)
-            except (ValueError, RuntimeError, OSError, llm.LlmError) as e:
+            except (ValueError, RuntimeError, OSError, llm.LlmError, sm.Unavailable, sm.JobFailed) as e:
                 sess.solve_failed = True
                 return _err(f"the solver could not run: {e}")
             try:

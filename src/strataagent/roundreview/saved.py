@@ -96,7 +96,7 @@ def save(
         "files": files,
         "tried": tried,
         "solves": solves,
-        "transcripts": {rel: files.get(rel) and text for rel, text in transcripts.items()},
+        "transcripts": dict(transcripts),
     }
     ref = artifacts.store_text(
         s, json.dumps(body, ensure_ascii=False, indent=1), kind=REVIEW_KIND, media_type="application/json",

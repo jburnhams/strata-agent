@@ -93,6 +93,8 @@ def gate(
     """Problems that stop `Complete(done)`: every round must have been tried blind and every screenshot looked at, and every
     finding must name a real round."""
     found, problems = parse(args.get("findings"))
+    if "findings" not in args:
+        problems.append("`findings` is required: pass [] when the kind has nothing to report.")
     if untried:
         problems.append(
             f"You have not tried every round: Attempt {', '.join(untried[:6])}{' ...' if len(untried) > 6 else ''}."
