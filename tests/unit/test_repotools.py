@@ -20,7 +20,14 @@ def call(spec: ToolSpec, db_session: Session, **args: object) -> ToolResult:
 
 
 def test_the_tool_set_is_not_tied_to_reviews(view: repotools.RepoView) -> None:
-    assert [t.name for t in repotools.repo_tools(view)] == ["ReadFile", "Grep", "Definition", "Outline", "ListFiles"]
+    assert [t.name for t in repotools.repo_tools(view)] == [
+        "ReadFile",
+        "Grep",
+        "Definition",
+        "Outline",
+        "ListFiles",
+        "History",
+    ]
 
 
 def test_read_file_takes_several_paths_in_one_call(view: repotools.RepoView, db_session: Session) -> None:
