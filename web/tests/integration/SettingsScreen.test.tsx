@@ -53,6 +53,7 @@ describe('Settings', () => {
       review_large: 'true',
       review_large_max_comments: 'none',
       review_report_findings: 'false',
+      review_tool_reveal: '',
       review_tool_shares: '',
       review_compaction: 'off',
       review_split_chars: '0',
