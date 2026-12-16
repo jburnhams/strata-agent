@@ -410,7 +410,7 @@ def test_the_subprocess_runner_is_not_hosted() -> None:
     assert sandbox.RUNNERS["eryx"].hosted
 
 
-@pytest.mark.parametrize("name", ["monty", "eryx"])
+@pytest.mark.parametrize("name", ["monty", pytest.param("eryx", marks=NEEDS_ERYX)])
 def test_await_is_optional_on_every_engine(name: str, monkeypatch: pytest.MonkeyPatch):
     r = sandbox.RUNNERS[name]
     assert r.available(), f"{name} is not installed: `uv sync --extra engines`"
@@ -459,7 +459,8 @@ def test_a_failure_that_is_a_sandbox_limit_says_what_to_do_instead(monkeypatch: 
 
 def test_the_subprocess_runner_takes_await_on_plain_functions(monkeypatch: pytest.MonkeyPatch):
     r = sandbox.RUNNERS["subprocess"]
-    assert r.available(), "the subprocess runner needs bubblewrap or unshare"
+    if not r.available():
+        pytest.skip("the subprocess runner needs bubblewrap or unshare")
     monkeypatch.setattr(sandbox, "runner", lambda: r)
     s = sandbox.CodeSession("")
     got = s.run("def f(x):\n    return x + 1\nprint(await f(1))")
@@ -468,6 +469,7 @@ def test_the_subprocess_runner_takes_await_on_plain_functions(monkeypatch: pytes
     assert got.output.strip() == "2"
 
 
+@NEEDS_ERYX
 def test_names_of_a_failed_call_are_forgotten(monkeypatch: pytest.MonkeyPatch):
     r = sandbox.RUNNERS["eryx"]
     assert r.available(), "eryx is not installed: `uv sync --extra engines`"
@@ -486,7 +488,8 @@ def test_hints_come_from_the_task_and_cover_every_runner_message(monkeypatch: py
     plain = sandbox.CodeSession("")
     tasked = sandbox.CodeSession("", hints=hints)
     r = sandbox.RUNNERS["subprocess"]
-    assert r.available()
+    if not r.available():
+        pytest.skip("the subprocess runner needs bubblewrap or unshare")
     monkeypatch.setattr(sandbox, "runner", lambda: r)
     monkeypatch.setattr(sandbox, "TIMEOUT_S", 1)
     got = tasked.run("while True:\n    pass")
