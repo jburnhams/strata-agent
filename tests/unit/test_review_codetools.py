@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from strataagent.review.diff import build_diff
 from strataagent.tools import ToolContext
 from tests.utils.gitfixtures import make_remote
 
+NEEDS_ERYX = pytest.mark.skipif(sys.version_info < (3, 12), reason="pyeryx has no wheel for Python 3.11")
 pytestmark = pytest.mark.skipif(not sandbox.available(), reason="no sandbox can run here")
 
 
@@ -102,3 +104,59 @@ def test_the_sandbox_share_is_drawn_once_per_head_and_follows_the_percent() -> N
 def test_a_runner_that_cannot_reach_the_host_is_not_offered(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sandbox, "runner", lambda: sandbox.RUNNERS["subprocess"])
     assert not codetools.chosen(True, 100, _head(1))
+
+
+# --- the other engines: JavaScript (QuickJS) and eryx ---
+
+
+def _use(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    r = sandbox.RUNNERS[name]
+    assert r.available(), f"{name} is not installed: `uv sync --extra engines`"
+    monkeypatch.setattr(sandbox, "runner", lambda: r)
+
+
+def _run_named(specs: list, db_session: Session, tool: str, code: str) -> dict:  # type: ignore[type-arg]
+    spec = next(t for t in specs if t.name == tool)
+    out = spec.handler(ToolContext(session=db_session, run_id=1), {"code": code})
+    return {"error": out.is_error, "text": out.text}
+
+
+def test_javascript_reads_the_checkout_through_the_same_tools(
+    ws: tools.ReviewWorkspace, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _use("quickjs", monkeypatch)
+    specs = codetools.make_run_python(ws)
+    assert {t.name for t in specs} == {"run_javascript", "get_javascript_docs"}
+
+    def js(code: str) -> dict:  # type: ignore[type-arg]
+        return _run_named(specs, db_session, "run_javascript", code)
+
+    assert "item.price * item.qty" in js("console.log(read_file('src/app.py', 4, 5))")["text"]
+    assert "def total" in js("console.log(read_text('src/app.py'))")["text"]
+    assert "src/app.py" in js("console.log(glob('src/*.py').join(','))")["text"]
+    assert "price" in js("console.log(grep('price', {fixed: true, ignored: 1}))")["text"]
+    assert "src/app.py" in js("console.log(changed_files().map(f => f.path).join(','))")["text"]
+    assert "qty" in js("console.log(diff('src/app.py'))")["text"]
+    assert js("console.log(list_files('src'))")["text"]
+    assert "console.log" in js("console.log(get_javascript_docs())")["text"]
+    for bad in ("read_text('../x')", "glob('../*')", "glob('/etc/*')", "read_text('src')", "read_text('nope.py')"):
+        assert js(f"try {{ {bad}; console.log('read') }} catch (e) {{ console.log('refused') }}")["text"].count(
+            "refused"
+        )
+    assert codetools.prompt_note() == codetools.PROMPT_NOTE_JS
+
+
+@NEEDS_ERYX
+def test_eryx_calls_the_tools_with_await_and_explains_what_it_lacks(
+    ws: tools.ReviewWorkspace, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _use("eryx", monkeypatch)
+    specs = codetools.make_run_python(ws)
+    out = run(specs, db_session, "print(await read_file('src/app.py', start_line=4, end_line=5))")
+    assert "item.price * item.qty" in out["text"]
+    docs = run(specs, db_session, "print(await get_python_docs())")
+    assert "await" in docs["text"]
+    failed = run(specs, db_session, "import subprocess\nsubprocess.run(['git', 'log'])")
+    assert failed["error"]
+    assert "Hint" in failed["text"]
+    assert codetools.prompt_note() == codetools.PROMPT_NOTE_ERYX

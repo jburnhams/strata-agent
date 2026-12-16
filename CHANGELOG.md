@@ -14,6 +14,7 @@ Asked for: allow the sandbox on a proportion of reviews to keep finding tool ide
 - Review fixes: a runner without host functions (subprocess) is never offered (`Runner.hosted`, `sandbox.hosted()`); eryx re-creates its host proxies after a failed call; QuickJS undoes a failed call by rebuilding its context from the calls that succeeded; the JavaScript `glob` refuses `..` and absolute patterns; bench results record `sandbox`; the `review_report_findings` text says every reviewer; unused `wanted()` removed. `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`, `web/tests/integration/SettingsScreen.test.tsx`: the new setting.
 - `.github/workflows/unit.yml`: `uv sync --locked --extra engines`, so the eryx and QuickJS tests run in CI (without them the coverage gate fell to 94.3%). `tests/unit/test_server.py`: the settings round trip lists the new setting.
 - `pyproject.toml`/`uv.lock`: `pyeryx` only on Python 3.12 and up (it has no 3.11 wheel); `src/strataagent/sandbox.py`: the eryx code is excluded from coverage (`# pragma: no cover`), `tests/unit/test_sandbox.py`: its tests carry a Python-version marker and the others fail, not skip, when `engines` is missing.
+- `tests/unit/test_review_codetools.py`: the JavaScript tool (read, `read_text`, glob and its refusals, diff, docs) and the eryx tool (await, docs, hints) run through the review's own functions.
 - Off until `review_sandbox_percent` is set. Check later what the runs with `sandbox: true` still use it for.
 
 ## 2026-12-16 (`claude/review-readfile`)
