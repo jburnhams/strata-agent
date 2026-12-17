@@ -32,8 +32,21 @@ def arm_of(config_json: str) -> tuple[str, str, str]:
     except ValueError:
         return ("?", "?", "")
     served = cfg.get("resolved_models")
-    extras = [f"{k}={cfg[k]}" for k in ("tool_shares", "tool_reveal") if cfg.get(k)]
+    extras = [f"{k}={_label(cfg[k])}" for k in ("tool_shares", "tool_reveal") if cfg.get(k)]
     return (str(cfg.get("model", "?")), str(served) if served else "?", " ".join(extras))
+
+
+def _label(value: Any) -> str:
+    """A stored tool option as one short label: a dictionary of shares is `History:100,Grep:50`, anything else as it is."""
+    if isinstance(value, dict):
+        return ",".join(f"{k}:{v}" for k, v in sorted(cast(dict[str, Any], value).items()))
+    return str(value)
+
+
+def parse_since(raw: str) -> datetime:
+    """An ISO date or time as UTC: a time with an offset is converted, one without is taken as UTC."""
+    when = datetime.fromisoformat(raw)
+    return when.replace(tzinfo=UTC) if when.tzinfo is None else when.astimezone(UTC)
 
 
 @dataclass
@@ -106,7 +119,7 @@ def build(
     prs = {(p.repo, p.number): p for p in s.scalars(select(RdPr))}
     pr_ids = {p.id: key for key, p in prs.items()}
     items: dict[tuple[str, int, str], list[RdItem]] = defaultdict(list)
-    for it in s.scalars(select(RdItem).where(RdItem.cls == "finding")):
+    for it in s.scalars(select(RdItem).where(RdItem.cls == "finding", RdItem.kind == "inline")):
         key = pr_ids.get(it.pr_id)
         if key is not None:
             items[(key[0], key[1], it.commit_sha)].append(it)
@@ -192,7 +205,7 @@ def _round(x: float | None, n: int) -> float | None:
 
 def render(table: list[dict[str, Any]]) -> str:
     head = (
-        f"{'model asked':<32}{'served by':<24}{'tools':<18}{'size':<10}{'rev':>4}{'PRs':>4}{'fail':>5}{'stale':>6}{'err':>4}{'retry':>6}"
+        f"{'model asked':<32}{'served by':<24}{'tools':<26}{'size':<10}{'rev':>4}{'PRs':>4}{'fail':>5}{'stale':>6}{'err':>4}{'retry':>6}"
         f"{'min':>6}{'turns':>6}{'$list':>7}{'found':>6}{'posted':>7}{'3rd':>6}{'resolved':>9}{'lines':>7}"
     )
     lines = [head]
@@ -204,7 +217,7 @@ def render(table: list[dict[str, Any]]) -> str:
 
     for r in table:
         lines.append(
-            f"{r['model'][:31]:<32}{r['served_by'][:23]:<24}{r['tools'][:17]:<18}{r['size'][:9]:<10}{r['reviews']:>4}{r['prs']:>4}"
+            f"{r['model'][:31]:<32}{r['served_by'][:23]:<24}{r['tools'][:25]:<26}{r['size'][:9]:<10}{r['reviews']:>4}{r['prs']:>4}"
             f"{r['failed']:>5}{r['stale']:>6}{r['errors']:>4}{r['retried']:>6}"
             f"{f(r['median_minutes'], 6)}{f(r['turns'], 6)}{f(r['list_usd'], 7)}{f(r['found'], 6)}{f(r['posted'], 7)}"
             f"{f(r['third_party'], 6)}{f(r['resolved_share'], 9, True)}{f(r['changed_lines'], 7)}"
@@ -212,7 +225,7 @@ def render(table: list[dict[str, Any]]) -> str:
     lines.append(
         "fail = reviews that ended failed; stale = the head moved first; err = agent runs that ended in an error; retry = errors a later "
         "attempt recovered. min = median minutes; turns/$list/found/posted/3rd are means per finished review; 3rd = findings others left "
-        "on the same head (inline threads only); resolved = share of our inline findings the author resolved; lines = mean added+deleted."
+        "on the same head (inline threads only); resolved = share of our inline findings the author resolved; lines = mean added+deleted of the pull request as last collected."
     )
     return "\n".join(lines)
 

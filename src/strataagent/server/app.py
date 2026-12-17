@@ -78,7 +78,7 @@ def _since(raw: str | None) -> datetime.datetime:
     if not raw:
         return review_compare.since_default()
     try:
-        return datetime.datetime.fromisoformat(raw).replace(tzinfo=datetime.UTC)
+        return review_compare.parse_since(raw)
     except ValueError:
         raise HTTPException(status_code=400, detail=f"since is an ISO date or time, not {raw!r}") from None
 

@@ -1,7 +1,6 @@
 """`strata-agent review-data`: collect, screen and judge reviews of our pull requests; show what the store holds."""
 
 import argparse
-import datetime
 import json
 import os
 import re
@@ -261,9 +260,7 @@ def cmd_stats(a: argparse.Namespace) -> int:
 
 def cmd_compare(a: argparse.Namespace) -> int:
     """The review configurations used on real pull requests, side by side (`compare.py`): replaces a benchmark run."""
-    since = (
-        datetime.datetime.fromisoformat(a.since).replace(tzinfo=datetime.UTC) if a.since else compare.since_default()
-    )
+    since = compare.parse_since(a.since) if a.since else compare.since_default()
     with db.session() as s:
         table = compare.rows(
             compare.build(s, since=since, ours=a.ours, third=set(a.third) if a.third else None, by_size=a.by_size)

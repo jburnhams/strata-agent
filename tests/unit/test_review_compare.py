@@ -1,11 +1,14 @@
 """`review-data compare`: the arms of the reviews on real pull requests and the table that shows them."""
 
 import argparse
+import datetime
 import json
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from strataagent.models import AgentRun, PipelineRun, PrReview, RdItem, RdPr, RdReviewRun
 from strataagent.reviewdata import cli, compare
 
 
@@ -69,3 +72,139 @@ def test_the_command_prints_json_for_an_empty_store(db_session: Session, capsys:
 )
 def test_error_kinds(outcome: str | None, kind: str) -> None:
     assert compare.error_kind(outcome) == kind
+
+
+NOW = datetime.datetime(2026, 12, 17, 9, 0, tzinfo=datetime.UTC)
+SINCE = datetime.datetime(2026, 12, 17, 0, 0, tzinfo=datetime.UTC)
+
+
+def seed(s: Session) -> dict[str, int]:
+    """Three reviews: GLM on a small PR (an outage first, then done, with a third-party finding and one of ours resolved), GLM on a big PR
+    that ended failed on a quota refusal, and Savant on the small PR's other head that went stale."""
+    ids: dict[str, int] = {}
+    pr_small = RdPr(
+        repo="me/app", number=1, title="t", author="a", author_is_bot=False, state="OPEN", draft=False, created=NOW,
+        head_sha="a" * 40, base_ref="main", additions=30, deletions=10, changed_files=1, commits=1, body_chars=0,
+        labels_json="[]", features_json="{}", features_version="f2", github_updated=NOW, collected=NOW,
+    )  # fmt: skip
+    pr_big = RdPr(
+        repo="me/app", number=2, title="t", author="a", author_is_bot=False, state="OPEN", draft=False, created=NOW,
+        head_sha="b" * 40, base_ref="main", additions=2500, deletions=0, changed_files=9, commits=1, body_chars=0,
+        labels_json="[]", features_json="{}", features_version="f2", github_updated=NOW, collected=NOW,
+    )  # fmt: skip
+    s.add_all([pr_small, pr_big])
+    s.commit()
+
+    def review(number: int, head: str, status: str, model: str, served: str, *, errors: list[str]) -> RdReviewRun:
+        pipe = PipelineRun(
+            pipeline_name="review", status="done", current_stage=0, state_json="{}", input_json="{}", output_json="{}",
+            created=NOW, updated=NOW,
+        )  # fmt: skip
+        s.add(pipe)
+        s.commit()
+        for outcome in errors:
+            s.add(
+                AgentRun(
+                    template_name="t", template_version=1, status="failed", priority="high", model=model, spec_json="{}",
+                    state_json="{}", pipeline_run_id=pipe.id, outcome_json=outcome, resolved_model=None,
+                    pending_llm_job_id=None, parent_run_id=None, stage_name=None,
+                )
+            )  # fmt: skip
+        pr = PrReview(
+            repo="me/app",
+            number=number,
+            head_sha=head,
+            status=status,
+            created=NOW,
+            updated=NOW,
+            pipeline_run_id=pipe.id,
+        )
+        s.add(pr)
+        s.commit()
+        run = RdReviewRun(
+            pr_review_id=pr.id, repo="me/app", number=number, head_sha=head, config_id="c", created=NOW,
+            config_json=json.dumps({"model": model, "resolved_models": served}), features_json="{}", features_version="f2",
+            status=status, findings_total=3, findings_posted=2, tokens_in=1, tokens_out=1, cache_read=0, turns=10,
+            cost_usd=0.0, list_cost_usd=0.5, seconds=600.0,
+        )  # fmt: skip
+        s.add(run)
+        s.commit()
+        ids[f"{number}{status}"] = pr.id
+        return run
+
+    review(1, "a" * 40, "done", "glm", "glm-5.3", errors=['{"error": "OpenCode API 503: down"}'])
+    review(2, "b" * 40, "failed", "glm", "glm-5.3", errors=['{"error": "the reserve is 10%: the call is not made"}'])
+    review(1, "c" * 40, "stale", "small", "savant", errors=[])
+    for who, resolved, kind in (
+        ("coderabbitai", False, "inline"),
+        ("strata-agent", True, "inline"),
+        ("coderabbitai", False, "review"),
+    ):
+        s.add(
+            RdItem(
+                pr_id=pr_small.id, kind=kind, github_id=len(who) + int(resolved) + len(kind), reviewer=who,
+                reviewer_is_bot=True, created=NOW, body="x", commit_sha="a" * 40, resolved=resolved, cls="finding",
+            )
+        )  # fmt: skip
+    s.commit()
+    return ids
+
+
+def test_build_counts_failures_errors_and_retries_and_the_others_findings_on_the_same_head(db_session: Session) -> None:
+    seed(db_session)
+    table = {(r["model"], r["size"]): r for r in compare.rows(compare.build(db_session, since=SINCE, by_size=True))}
+    small = table[("glm", "<100 lines")]
+    assert (small["reviews"], small["failed"], small["errors"], small["retried"]) == (
+        1,
+        0,
+        1,
+        1,
+    )  # recovered after an outage
+    assert small["error_kinds"] == {"outage": 1}
+    assert small["third_party"] == 1  # the inline CodeRabbit finding; its review-body finding is not counted
+    assert small["resolved_share"] == 1
+    big = table[("glm", "2000+")]
+    assert (big["failed"], big["errors"], big["retried"], big["error_kinds"]) == (1, 1, 0, {"quota": 1})
+    assert big["median_minutes"] is None
+    stale = table[("small", "<100 lines")]
+    assert (stale["stale"], stale["failed"], stale["finished"]) == (1, 0, 0)
+    joined = {(r["model"]): r for r in compare.rows(compare.build(db_session, since=SINCE))}
+    assert (joined["glm"]["reviews"], joined["glm"]["size"]) == (2, "")
+    assert compare.build(db_session, since=SINCE + datetime.timedelta(days=1)) == []  # a later window leaves nothing
+
+
+def test_review_ids_pick_the_reviews_of_one_arm_and_size(db_session: Session) -> None:
+    ids = seed(db_session)
+    glm = compare.review_ids(db_session, since=SINCE, model="glm", served_by="glm-5.3")
+    assert glm == {ids["1done"], ids["2failed"]}
+    assert compare.review_ids(db_session, since=SINCE, model="glm", served_by="glm-5.3", size="2000+") == {
+        ids["2failed"]
+    }
+    assert compare.review_ids(db_session, since=SINCE, model="glm", served_by="glm-5.3", size="?") == set()
+    assert compare.review_ids(db_session, since=SINCE, model="glm", served_by="other") == set()
+
+
+def test_since_converts_an_offset_time_to_utc() -> None:
+    assert compare.parse_since("2026-12-17T02:00:00+02:00") == datetime.datetime(
+        2026, 12, 17, 0, 0, tzinfo=datetime.UTC
+    )
+    assert compare.parse_since("2026-12-17") == SINCE
+
+
+def test_a_tool_option_that_is_a_dictionary_keeps_every_share_in_its_label() -> None:
+    cfg = {"model": "m", "tool_shares": {"History": 100, "Grep": 50}, "tool_reveal": "x=brief"}
+    assert compare.arm_of(json.dumps(cfg))[2] == "tool_shares=Grep:50,History:100 tool_reveal=x=brief"
+
+
+def test_the_api_serves_the_arms_and_filters_the_reviews_to_one(client: TestClient) -> None:
+    from strata_python.db.web import database
+
+    with Session(database(client.app).engine()) as own:
+        ids = seed(own)
+    arms = client.get("/api/reviews/arms", params={"since": "2026-12-17", "by_size": "true"}).json()
+    assert {(a["model"], a["size"]) for a in arms} == {("glm", "<100 lines"), ("glm", "2000+"), ("small", "<100 lines")}
+    params = {"model": "glm", "served_by": "glm-5.3", "since": "2026-12-17"}
+    page = client.get("/api/reviews", params={**params, "status": "failed"}).json()
+    assert [i["id"] for i in page["items"]] == [ids["2failed"]]
+    assert client.get("/api/reviews/summary", params={**params, "size": "2000+"}).json()["total"] == 1
+    assert client.get("/api/reviews/arms", params={"since": "yesterday"}).status_code == 400
