@@ -487,6 +487,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run Plan */
+        get: operations["get_run_plan_api_runs__run_id__plan_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{run_id}/questions": {
         parameters: {
             query?: never;
@@ -1750,6 +1767,32 @@ export interface components {
             /** Total Items */
             total_items: number;
         };
+        /**
+         * PlanPart
+         * @description One element drawn on its own by an agent run of its own.
+         */
+        PlanPart: {
+            /** Element */
+            element: string;
+            /** Run Id */
+            run_id: number;
+            /** Sha256 */
+            sha256: string | null;
+        };
+        /**
+         * PlanStep
+         * @description One step before the author's first turn: what a model was sent and what it answered.
+         */
+        PlanStep: {
+            /** Answer */
+            answer: string;
+            /** Model */
+            model: string;
+            /** Role */
+            role: string;
+            /** Sent */
+            sent: string;
+        };
         /** PrincipalRef */
         PrincipalRef: {
             /** Id */
@@ -2127,6 +2170,23 @@ export interface components {
             label: string;
             /** Sha256 */
             sha256: string;
+        };
+        /**
+         * RunPlan
+         * @description The starting picture, the steps before the author's first turn and the parts of one diagram run (all empty for a run that started blank).
+         */
+        RunPlan: {
+            /** Parts */
+            parts: components["schemas"]["PlanPart"][];
+            /**
+             * Start Model
+             * @default
+             */
+            start_model: string;
+            /** Start Sha256 */
+            start_sha256: string | null;
+            /** Steps */
+            steps: components["schemas"]["PlanStep"][];
         };
         /**
          * RunSummary
@@ -3668,6 +3728,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunPicture"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_plan_api_runs__run_id__plan_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPlan"];
                 };
             };
             /** @description Validation Error */

@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-17 (`claude/run-plan-page`)
+
+**The run page shows what a diagram run started from: the starting picture, the steps before its first turn, and the parts**
+Jonathan: the agent page should show the intermediate steps and the images and descriptions used.
+- `GET /api/runs/{id}/plan` (`diagrams/plan.py`): the starting drawing (the part `draft` the author began from, rendered on the brief's canvas and stored once), the steps before the first turn (the layout a planner wrote, the descriptions of the parts, the overview, or the description a one-go drawing came from: what each model was sent and answered) and the parts drawn by agents of their own (their final drawing and a link to each run). Empty for a run that started blank. The steps are found through the runs linked to the author's run, or, for runs made before they were linked, by the brief and the experiment.
+- The run page has a section "Plan before the first turn" (hidden when there is nothing); `diagram-export` takes its starting picture and steps from the same code, and its manifest `before` now also covers the parts and gold arms.
+
 ## 2026-12-17 (`claude/gold-start`)
 
 **Gold start: a description of the finished picture drawn once, as the author's starting drawing** (arm `svg@gold:<model>`)

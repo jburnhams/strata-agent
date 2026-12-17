@@ -121,6 +121,30 @@ describe('Runs and Run Detail', () => {
     expect(screen.getByRole('img', { name: 'Original' })).toBeInTheDocument()
   })
 
+  it('shows what a diagram run was started from: the starting drawing, the steps before its first turn and its parts', async () => {
+    mock.plans = {
+      1: {
+        start_sha256: 'c'.repeat(64),
+        start_model: 'layout:planner',
+        steps: [{ role: 'layout', model: 'planner', sent: 'Picture: a hen', answer: '{"blocks": []}' }],
+        parts: [{ element: 'hen', run_id: 99, sha256: 'd'.repeat(64) }],
+      },
+    }
+    openApp('/runs/1')
+    expect(await screen.findByRole('heading', { name: 'Plan before the first turn' })).toBeInTheDocument()
+    expect(await screen.findByRole('img', { name: 'Starting drawing' })).toBeInTheDocument()
+    expect(screen.getByText('Picture: a hen')).toBeInTheDocument()
+    expect(screen.getByText('{"blocks": []}')).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Part: hen' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '#99' })).toHaveAttribute('href', '/runs/99')
+  })
+
+  it('has no plan section for a run that started blank', async () => {
+    openApp('/runs/1')
+    await screen.findByRole('heading', { level: 1, name: 'Run #1' })
+    expect(screen.queryByRole('heading', { name: 'Plan before the first turn' })).not.toBeInTheDocument()
+  })
+
   it('says so when the pictures cannot be loaded', async () => {
     server.use(http.get('*/api/runs/:id/pictures', () => HttpResponse.json({ detail: 'Pictures are gone.' }, { status: 503 })))
     openApp('/runs/1')

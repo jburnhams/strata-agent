@@ -42,10 +42,18 @@ const TINY_PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd
   c.charCodeAt(0),
 )
 
+type RunPlanMock = {
+  start_sha256: string | null
+  start_model: string
+  steps: { role: string; model: string; sent: string; answer: string }[]
+  parts: { element: string; run_id: number; sha256: string | null }[]
+}
+
 export const mock = {
   settings: { ...defaultSettings } as Settings,
   runs: [...initialRuns] as RunSummary[],
   pictures: {} as Record<number, { sha256: string; label: string }[]>,
+  plans: {} as Record<number, RunPlanMock>,
   templates: [...initialTemplates] as TemplateRecord[],
   events: { ...initialEvents } as Record<number, EventRecord[]>,
   problems: [...initialProblems] as ProblemReportOut[],
@@ -63,6 +71,7 @@ export function resetMock() {
   mock.settings = { ...defaultSettings }
   mock.runs = [...initialRuns]
   mock.pictures = {}
+  mock.plans = {}
   mock.templates = [...initialTemplates]
   mock.pictures = {}
   mock.events = { ...initialEvents }
@@ -260,6 +269,7 @@ export const paths = {
   runEvents: '/api/runs/:id/events',
   runChildren: '/api/runs/:id/children',
   runPictures: '/api/runs/:id/pictures',
+  runPlan: '/api/runs/:id/plan',
   runQuestions: '/api/runs/:id/questions',
   runSpinoffs: '/api/runs/:id/spinoffs',
   questionReply: '/api/questions/:id/replies',
@@ -462,6 +472,11 @@ export const handlers = [
     const id = Number(params.id)
     if (!mock.runs.some(r => r.id === id)) return refused(`There is no run ${String(params.id)}.`, 404)
     return HttpResponse.json(mock.pictures[id] ?? [])
+  }),
+  http.get(at(paths.runPlan), ({ params }) => {
+    const id = Number(params.id)
+    if (!mock.runs.some(r => r.id === id)) return refused(`There is no run ${String(params.id)}.`, 404)
+    return HttpResponse.json(mock.plans[id] ?? { start_sha256: null, start_model: '', steps: [], parts: [] })
   }),
   http.get(at(paths.runQuestions), ({ params }) => {
     const id = Number(params.id)
