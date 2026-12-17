@@ -626,3 +626,23 @@ def test_a_clip_with_no_recorded_duration_is_still_listened_to_and_the_solver_ne
     _run(sess, "Solve", db_session, tmp_path, round="counting-L0-s11")
     assert "meant to be right" not in seen[0]
     assert "deliberately easy" not in seen[0]
+
+
+def test_no_transaction_is_held_open_while_the_solver_or_the_speech_model_runs(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    """A slow model call inside an open transaction is ended by the server's idle-in-transaction timeout."""
+    open_during: list[str] = []
+
+    def solve(prompt: str, model: str) -> dict[str, Any]:
+        open_during.append(f"solve:{db_session.in_transaction()}")
+        return {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"}
+
+    def listen(p: Path) -> str:
+        open_during.append(f"listen:{db_session.in_transaction()}")
+        return "how many foxes are there"
+
+    sess = _session(kit_dir, solve=solve, listen=listen)
+    _run(sess, "Listen", db_session, tmp_path, round="counting-L0-s11")
+    _run(sess, "Solve", db_session, tmp_path, round="counting-L0-s11")
+    assert open_during == ["listen:False", "solve:False"]

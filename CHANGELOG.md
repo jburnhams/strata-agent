@@ -7,6 +7,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 **Round review: a place answer may name a lone piece without a list**
 Asked for (owner): more round reviews. Solvers answered an Order round with `{"first": "n0", ...}`; the judge read the string as a list of characters, so every blind solve of every place round "disagreed with the key".
 - `roundreview/kit.py` `judge`: a string for a place counts as that one piece.
+- `roundreview/harness.py`: Solve and Listen commit before their slow model call. Slow reviewers and solvers (Muse Ember, Gemini) held the step's transaction open past the 120 s idle-in-transaction timeout, so the server ended the session and the run stayed `running`.
 
 ## 2026-12-17 (`claude/context-routing`)
 
