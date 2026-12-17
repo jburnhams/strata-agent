@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-17 (`claude/components`)
+
+**The picture built from its parts: each element described and drawn on its own, the author assembles** (arms `svg@parts:<planner>[+<specialist>]`, `svg@partsfull:...`)
+Jonathan: break each spec into component parts, a specialist for each (or a full agent each, from a generated sub-spec), pass the outputs to the agent to assemble, combined with a layout.
+- `diagrams/components.py`: the planner places each element in a box (`layout.py`); one stored `diagram.components` run writes a self-contained description of every element (no neighbours, background or words); each element is drawn alone, by the specialist after `+` (fitted into its box as `draft__<id>`) or, with no specialist, by a full agent run of its own on a one-element brief that stays in the box (the arm's author and judge, 8 turns); the parts become the group `draft` the author starts from and is told to assemble. An element that cannot be drawn is left to the author.
+- `parts:` writes the descriptions from the brief the author reads; `partsfull:` from the whole brief, the judge's specification included (the answer key: an upper bound, not a method).
+- Every layout, description and part-agent run is linked to the author's run, so the arm's cost, seconds and steps include them.
+
 ## 2026-12-17 (`claude/layout-start`)
 
 **An overview in the brief, written with the spec or backwards from a drawing, and an export that keeps the intermediate pictures**
