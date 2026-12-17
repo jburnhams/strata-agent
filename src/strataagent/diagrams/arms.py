@@ -281,10 +281,13 @@ def compare(
             kind, profile = parse_arm(row.arm)
             if start_model is not None and start_model.startswith(layout.PREFIX):
                 db_session.commit()  # the model may take a while: no transaction held open meanwhile
+                planner, _, drawer = start_model.removeprefix(layout.PREFIX).partition(layout.SPLIT)
                 start_xml, _ = layout.draft(
                     db_session,
                     by_title[row.brief],
-                    model=start_model.removeprefix(layout.PREFIX),
+                    model=planner,
+                    specialist_model=drawer or None,
+                    run=specialist_run or (specialist.runner() if drawer else None),
                     client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
                     root=root,
                     experiment=experiment,

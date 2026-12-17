@@ -29,6 +29,7 @@ GLM 5.3 reviews failed in a burst on 2026-12-16 with `OpenCode API 503: Inferenc
 Asked for (owner): specialist drawings are poor alone yet the agent does better starting from one than from a blank page, so try the arrangement alone: one model call turns the brief into where each element goes, in simple shapes, and the author refines that.
 - `src/strataagent/diagrams/layout.py` (**new**): `task_text` (the brief as the author reads it, never the judge's specification), `parse` (lenient JSON, one block per element id), `to_svg`, `draft` (one `diagram.layout` run per attempt, one retry, fitted to the canvas at its own scale as the part `draft`).
 - `src/strataagent/diagrams/arms.py`: an arm `svg@layout:<model>` (or `svg:<profile>@layout:<model>`) starts from that model's layout; `src/strataagent/diagrams/harness.py` words the author's first message for a sketch rather than a specialist's picture.
+- `svg@layout:<model>+<specialist>`: the layout is turned into words (each element, how big, where) and that specialist draws the picture from them; the author starts from that drawing.
 - `tests/unit/test_diagram_layout.py`.
 
 ## 2026-12-16 (`claude/replay-fidelity`)

@@ -100,3 +100,36 @@ def test_an_author_started_from_a_layout_sees_it_as_the_draft(db_session: Sessio
     row = db_session.get_one(AgentRun, rows[0].run_id or 0)
     assert "rough layout sketch" in row.spec_json
     assert "draft" in row.spec_json
+
+
+def test_the_layout_described_in_words_names_each_element_where_it_sits_and_how_big():
+    b = make_brief()
+    text = layout.description(b, layout.parse(json.dumps(ANSWER), b))
+    assert text.startswith("A hen beside a barn.")
+    assert "a red barn, large, halfway down, on the right." in text
+    assert "a small cream hen, medium, halfway down, on the left." in text
+
+
+def test_a_specialist_can_draw_from_the_layout_and_the_author_starts_from_that(db_session: Session, tmp_path: Path):
+    asked: list[dict[str, object]] = []
+
+    def run(role: str, params: dict[str, object], app: str, **kw: object) -> dict[str, object]:
+        asked.append({"role": role, **params, **kw})
+        return {
+            "svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="5" height="5" fill="#b04030"/></svg>'
+        }
+
+    xml, answer = layout.draft(
+        db_session,
+        make_brief(),
+        model="m",
+        client=WithLayout(json.dumps(ANSWER), [], []),
+        root=tmp_path,
+        specialist_model="svgdraw-x",
+        run=run,
+    )
+    assert xml.startswith('<g id="draft"')
+    assert asked[0]["role"] == "svg-draw"
+    assert asked[0]["model"] == "svgdraw-x"
+    assert "a red barn, large, halfway down, on the right." in str(asked[0]["prompt"])
+    assert [b["id"] for b in answer["blocks"]] == ["barn", "hen"]

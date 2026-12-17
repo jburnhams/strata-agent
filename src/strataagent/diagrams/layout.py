@@ -10,6 +10,7 @@ The model sees only what the author sees (the brief's elements, labels, relation
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -24,7 +25,9 @@ from strataagent.models import AgentRun
 from strataagent.tools import ToolGroup
 
 TEMPLATE = "diagram.layout"
-PREFIX = "layout:"  # an arm `svg:monty_xml@layout:<model>` starts from this model's layout sketch
+PREFIX = "layout:"  # an arm `svg:monty_xml@layout:<model>` starts from this model's layout sketch; `layout:<model>+<specialist>`:
+# the specialist draws the picture from the layout's description, and the author starts from that
+SPLIT = "+"
 SHAPES = ("rect", "ellipse", "triangle", "line")
 
 SYSTEM = """You plan where things go in a picture, before anyone draws it. You are given a brief: the canvas, the things the picture \
@@ -140,6 +143,24 @@ def to_svg(brief: DiagramBrief, blocks: list[Block]) -> str:
     )
 
 
+def _where(brief: DiagramBrief, b: Block) -> str:
+    cx, cy = (b.x + b.w / 2) / brief.width, (b.y + b.h / 2) / brief.height
+    across = "on the left" if cx < 0.34 else "on the right" if cx > 0.66 else "in the middle"
+    down = "at the top" if cy < 0.34 else "at the bottom" if cy > 0.66 else "halfway down"
+    return f"{down}, {across}"
+
+
+def description(brief: DiagramBrief, blocks: list[Block]) -> str:
+    """The layout as words for a text-to-SVG model: each element with where it sits and how big it is, nothing about labels or detail."""
+    what = {e.id: e.what.strip().rstrip(".") for e in brief.elements}
+    area = brief.width * brief.height
+    parts = [brief.title.strip().rstrip(".") + "."]
+    for b in blocks:
+        size = "large" if abs(b.w * b.h) > 0.12 * area else "small" if abs(b.w * b.h) < 0.02 * area else "medium"
+        parts.append(f"{what[b.id]}, {size}, {_where(brief, b)}.")
+    return " ".join(parts)
+
+
 def draft(
     s: Session,
     brief: DiagramBrief,
@@ -148,8 +169,10 @@ def draft(
     client: llm.LlmClient,
     root: Path | None = None,
     experiment: str | None = None,
+    specialist_model: str | None = None,
+    run: Callable[..., dict[str, Any]] | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """(xml, answer): `model`'s layout of the whole brief as the group `<g id="draft">` at the canvas's own scale, from one run of the
+    """(xml, answer): with `specialist_model`, that model's drawing from the layout's description (`run` asks it), else `model`'s layout of the whole brief as the group `<g id="draft">` at the canvas's own scale, from one run of the
     layout template (a standard run, so its cost and answer are kept), one retry on an answer that cannot be read. Raises ValueError
     (what cannot be used) or RuntimeError (the model could not be asked)."""
     spec = engine.RunSpec(
@@ -164,9 +187,9 @@ def draft(
     )
     problem = "no answer"
     for _attempt in range(2):
-        run = engine.create_run(s, spec)
-        finished = engine.drive_or_yield(s, run.id, llm_client=client, tools=ToolGroup([]), artifact_root=root)
-        row: AgentRun = finished or s.get_one(AgentRun, run.id)
+        made = engine.create_run(s, spec)
+        finished = engine.drive_or_yield(s, made.id, llm_client=client, tools=ToolGroup([]), artifact_root=root)
+        row: AgentRun = finished or s.get_one(AgentRun, made.id)
         outcome = cast(dict[str, Any], json.loads(row.outcome_json or "{}"))
         if row.status != "done":
             raise RuntimeError(str(outcome.get("error") or f"the layout run ended {row.status}"))
@@ -176,8 +199,16 @@ def draft(
         except ValueError as e:
             problem = str(e)
             continue
-        xml, _shapes = specialist.fit(
-            to_svg(brief, blocks), specialist.DRAFT_ID, (0.0, 0.0, float(brief.width), float(brief.height)), brief
-        )
+        box = (0.0, 0.0, float(brief.width), float(brief.height))
+        if specialist_model is not None:
+            got = specialist.ask(
+                description(brief, blocks),
+                model=specialist_model or None,
+                run=run or specialist.runner(),
+                size=(brief.width, brief.height),
+            )
+            xml, _shapes = specialist.fit(str(got.get("svg") or ""), specialist.DRAFT_ID, box, brief)
+        else:
+            xml, _shapes = specialist.fit(to_svg(brief, blocks), specialist.DRAFT_ID, box, brief)
         return xml, {"blocks": [b.model_dump() for b in blocks], "run_id": row.id}
     raise ValueError(problem)
