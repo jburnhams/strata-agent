@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-17 (`claude/review-compare`)
+
+**`strata-agent review-data compare`: the review configurations used on real pull requests, side by side**
+Asked for (owner): with evals off, judge options from real reviews: which combinations were used and their time, cost, findings count and third-party findings.
+- `src/strataagent/reviewdata/compare.py`, `cli.py`: one row per arm (model asked for, model that served it, tool shares/reveal drawn): reviews, pull requests, failed, median minutes, mean turns, list cost, findings found and posted, third-party inline findings on the same head, share of ours resolved, mean changed lines; `--by-size` splits by changed lines; `--json`, `--since`, `--third`.
+- Failure columns: failed (ended failed), stale (the head moved), errors (agent runs that ended in an error, by kind: quota refusal, outage, empty answer, context, other), retried (errors a later attempt recovered).
+- Web: a Review configurations page (`/reviews/arms`, `GET /api/reviews/arms`) with the same columns; a row links to the Reviews page filtered to that arm (`model`, `served_by`, `tools`, `size`, `since` on `GET /api/reviews` and `/summary`), and the failed count to its failed reviews.
+- `docs/review-data.md`, `tests/unit/test_review_compare.py`, `web/tests/integration/ArmsScreen.test.tsx`.
+
 ## 2026-12-16 (`claude/round-review-audio-optin`)
 
 **Round review: audio is opt-in, and notes at every level.** Jonathan: pre-recorded sounds like /t/ are known correct and tiny clips are mishard, so the model should not listen to them; sounds should not go to the model by default (a voice fault is a separate concern, what matters is what the round is told to say); where a kind would benefit audio can be included; and the prompt should take optional instructions at different levels.

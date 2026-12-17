@@ -33,6 +33,7 @@ error answers ({detail, payload}), and the web app's pages. Keel Core routes:
     GET    /api/bench/runs                imported ReviewBench runs, the latest first
     GET    /api/bench/runs/{id}           one run: breakdowns, findings and what was missed"""
 
+import datetime
 import os
 from collections.abc import Sequence
 from typing import Annotated
@@ -60,6 +61,7 @@ from strataagent import (
 )
 from strataagent.review import bench_results
 from strataagent.review import listing as review_listing
+from strataagent.reviewdata import compare as review_compare
 from strataagent.roundreview import saved as round_saved
 from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
@@ -69,6 +71,25 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
 LANDING = os.path.join(HERE, "landing.html")
 COMMIT = web.source_commit(__file__)  # None when installed from a wheel
+
+
+def _since(raw: str | None) -> datetime.datetime:
+    """An ISO date or time (UTC) from a query string; the day the review_model split went live when there is none."""
+    if not raw:
+        return review_compare.since_default()
+    try:
+        return review_compare.parse_since(raw)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"since is an ISO date or time, not {raw!r}") from None
+
+
+def _arm_ids(
+    s: Session, *, model: str | None, served_by: str, tools: str, size: str, since: str | None
+) -> set[int] | None:
+    """The reviews of one configuration (a row of the Arms page) when `model` is named; else None, which filters nothing."""
+    if not model:
+        return None
+    return review_compare.review_ids(s, since=_since(since), model=model, served_by=served_by, tools=tools, size=size)
 
 
 def create_app() -> FastAPI:
@@ -238,10 +259,24 @@ def create_app() -> FastAPI:
         order: review_listing.Order = "desc",
         after: str | None = None,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        model: str | None = None,
+        served_by: str = "?",
+        tools: str = "",
+        size: str = "",
+        since: str | None = None,
     ) -> Page[review_listing.ReviewItem]:
+        ids = _arm_ids(s, model=model, served_by=served_by, tools=tools, size=size, since=since)
         return review_listing.list_reviews(  # a cursor this list did not give out is a ValueError: the app's handler answers 400
-            s, repo=repo, status=status, number=number, q=q, sort=sort, order=order, after=after, limit=limit
+            s, repo=repo, status=status, number=number, q=q, sort=sort, order=order, after=after, limit=limit, ids=ids
         )
+
+    @app.get("/api/reviews/arms")
+    def get_review_arms(s: DbSession, since: str | None = None, by_size: bool = False) -> list[review_compare.ArmRow]:
+        """The review configurations used on real pull requests since `since` (default: the day the model split went live), one row each."""
+        return [
+            review_compare.ArmRow(**row)
+            for row in review_compare.rows(review_compare.build(s, since=_since(since), by_size=by_size))
+        ]
 
     @app.post("/api/reviews/{review_id}/retry")
     def post_review_retry(review_id: int, s: DbSession) -> review_listing.ReviewItem:
@@ -255,9 +290,18 @@ def create_app() -> FastAPI:
 
     @app.get("/api/reviews/summary")
     def get_reviews_summary(
-        s: DbSession, repo: str | None = None, number: int | None = None, q: str | None = None
+        s: DbSession,
+        repo: str | None = None,
+        number: int | None = None,
+        q: str | None = None,
+        model: str | None = None,
+        served_by: str = "?",
+        tools: str = "",
+        size: str = "",
+        since: str | None = None,
     ) -> review_listing.ReviewSummary:
-        return review_listing.summarise(s, repo=repo, number=number, q=q)
+        ids = _arm_ids(s, model=model, served_by=served_by, tools=tools, size=size, since=since)
+        return review_listing.summarise(s, repo=repo, number=number, q=q, ids=ids)
 
     @app.get("/api/gates")
     def get_gates(

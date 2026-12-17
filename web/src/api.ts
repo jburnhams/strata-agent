@@ -31,6 +31,7 @@ export type BenchGroup = Schema<'BenchGroup'>
 export type Folder = Schema<'Folder'>
 export type ReviewItem = Schema<'ReviewItem'>
 export type ReviewSummary = Schema<'ReviewSummary'>
+export type ArmRow = Schema<'ArmRow'>
 export type RoundReviewRow = Schema<'RoundReviewRow'>
 export type RoundReviewDoc = Schema<'RoundReviewDoc'>
 export type RoundView = Schema<'RoundView'>
@@ -54,7 +55,8 @@ export const keys = {
   templates: ['templates'],
   reviews: ['reviews'] as const,
   reviewsList: (filters: object) => ['reviews', 'list', filters] as const,
-  reviewsSummary: (repo: string, q: string, number: string) => ['reviews', 'summary', repo, q, number] as const,
+  reviewsSummary: (repo: string, q: string, number: string, arm: object) => ['reviews', 'summary', repo, q, number, arm] as const,
+  reviewArms: (since: string, bySize: boolean) => ['reviews', 'arms', since, bySize] as const,
   roundReviews: ['round-reviews'] as const,
   roundReview: (runId: number) => ['round-reviews', runId] as const,
   bench: ['bench'] as const,
