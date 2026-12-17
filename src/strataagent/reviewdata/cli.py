@@ -1,6 +1,7 @@
 """`strata-agent review-data`: collect, screen and judge reviews of our pull requests; show what the store holds."""
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -16,7 +17,19 @@ from sqlalchemy import case, func, select
 from strataagent import db, llm, settings
 from strataagent.models import RdItem, RdPr, RdReviewRun
 from strataagent.review.github import ReviewGitHub
-from strataagent.reviewdata import archive, collect, enrich, golden, hints, replay, resume, router, studystore, triage
+from strataagent.reviewdata import (
+    archive,
+    collect,
+    compare,
+    enrich,
+    golden,
+    hints,
+    replay,
+    resume,
+    router,
+    studystore,
+    triage,
+)
 from strataagent.reviewdata.features import as_dict
 
 # Left out of the default repository list: a repository whose pull requests are not ours to learn from.
@@ -243,6 +256,22 @@ def cmd_stats(a: argparse.Namespace) -> int:
     print("findings by reviewer:")
     for r in reviewers:
         print(f"  {r['reviewer']:<34}{r['findings']:>6}  valid={r['valid_yes']}  resolved={r['resolved']}")
+    return 0
+
+
+def cmd_compare(a: argparse.Namespace) -> int:
+    """The review configurations used on real pull requests, side by side (`compare.py`): replaces a benchmark run."""
+    since = (
+        datetime.datetime.fromisoformat(a.since).replace(tzinfo=datetime.UTC) if a.since else compare.since_default()
+    )
+    with db.session() as s:
+        table = compare.rows(
+            compare.build(s, since=since, ours=a.ours, third=set(a.third) if a.third else None, by_size=a.by_size)
+        )
+    if a.json:
+        print(json.dumps(table, indent=1))
+    else:
+        print(compare.render(table))
     return 0
 
 
@@ -876,6 +905,25 @@ def add_parser(sub: Any) -> None:
     ro.add_argument("--boot", type=int, default=1000)
     ro.add_argument("--json", action="store_true")
     ro.set_defaults(fn=cmd_router)
+    cp = rsub.add_parser(
+        "compare", help="our review configurations on real pull requests: time, cost, findings, third-party findings"
+    )
+    cp.add_argument(
+        "--since", help="ISO date or time (UTC) to start from; default the day the review_model split went live"
+    )
+    cp.add_argument("--ours", default=compare.OURS, help="the login our reviews are posted under")
+    cp.add_argument(
+        "--third",
+        action="append",
+        help="count only this third-party reviewer's findings (repeatable); default all others",
+    )
+    cp.add_argument(
+        "--by-size",
+        action="store_true",
+        help="split every arm by the pull request's changed lines (<100, 100-499, 500-1999, 2000+)",
+    )
+    cp.add_argument("--json", action="store_true")
+    cp.set_defaults(fn=cmd_compare)
     st = rsub.add_parser("stats", help="what the store holds")
     st.add_argument("--top", type=int, default=25)
     st.add_argument("--json", action="store_true")
