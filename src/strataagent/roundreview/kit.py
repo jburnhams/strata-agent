@@ -5,7 +5,7 @@ renders a round as a learner meets it (the `blind` view: nothing that gives the 
 `key`, so the reviewer can try a round before it is shown what is right. It never imports Flashtap."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -78,8 +78,21 @@ def dossier(kit: Kit) -> str:
     return json.dumps(kit.kind, ensure_ascii=False, indent=1)
 
 
-def render_blind(kit: Kit, r: Mapping[str, Any]) -> str:
-    """A round as a learner meets it, in words: no answer, no feedback, nothing said only after a tap."""
+def notes_block(kit: Kit, extra: Sequence[str] = ()) -> str:
+    """Instructions to the reviewer at every level, as text for the first message: those the caller gave this run (`--note`),
+    those the kit carries for the whole kind (`notes` in kit.json), then each step's (`levels[n].notes`, also shown by
+    ShowRound for a round of that step) and any round's own (`notes` on the round, also shown by ShowRound)."""
+    parts = [f"- {n}" for n in (*extra, *cast(list[str], kit.doc.get("notes") or []))]
+    for n, step in enumerate(cast(list[Json], kit.kind.get("levels") or [])):
+        parts += [f"- Step {n}: {t}" for t in cast(list[str], step.get("notes") or [])]
+    for r in kit.rounds:
+        parts += [f"- Round {r['id']}: {t}" for t in cast(list[str], r.get("notes") or [])]
+    return ("NOTES FOR THIS REVIEW\n" + "\n".join(parts) + "\n\n") if parts else ""
+
+
+def render_blind(kit: Kit, r: Mapping[str, Any], *, notes: bool = True) -> str:
+    """A round as a learner meets it, in words: no answer, no feedback, nothing said only after a tap. `notes` adds the
+    instructions to the reviewer for the round and its step: never given to the blind solver, which answers as a learner."""
     b = cast(Json, r["blind"])
     level = r.get("level")
     steps = cast(list[Json], kit.kind.get("levels") or [])
@@ -123,8 +136,16 @@ def render_blind(kit: Kit, r: Mapping[str, Any]) -> str:
         out.extend(f"  {p['id']}: picture={p.get('picture')!r} word={p['word']!r}" for p in b["places"])
     if b.get("tries"):
         out.append(f"Tries allowed: {b['tries']}")
-    asked = [s["line"] for s in cast(list[Json], r["said"]) if s.get("before_answer")]
-    out.append("Lines said before any answer: " + (" | ".join(repr(x) for x in asked) or "none"))
+    asked = [
+        repr(s["line"]) + (" [pre-recorded: known correct]" if s.get("source") == "recorded" else "")
+        for s in cast(list[Json], r["said"])
+        if s.get("before_answer")
+    ]
+    out.append("Lines said before any answer: " + (" | ".join(asked) or "none"))
+    if notes:
+        out += [f"Note: {t}" for t in cast(list[str], r.get("notes") or [])]
+        if level is not None and 0 <= int(level) < len(steps):
+            out += [f"Step note: {t}" for t in cast(list[str], steps[int(level)].get("notes") or [])]
     return "\n".join(out)
 
 
