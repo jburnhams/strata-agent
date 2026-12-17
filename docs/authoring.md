@@ -1,6 +1,6 @@
 # One authoring engine, a kind for each artifact
 
-Status: **design, nothing built yet** (2026-12-17). The pattern is adopted in agent-design `spec/keel/tools-and-agents.md` §4j ([agent-design #61](https://github.com/jburnhams/agent-design/pull/61)); this note says how `strata-agent` gets there. Asked by Jonathan while planning agents that create, edit and judge Flashtap round specs: stories, lessons, redraw and diagrams already do the same job, so build the engine once and hand each artifact a kind.
+Status: **engine v1 built** (`src/strataagent/authoring/`, 2026-12-17: session, tools, runner, candidates and tables, tested with fake kinds; no real kind yet; the Round spec kind is next). The pattern is adopted in agent-design `spec/keel/tools-and-agents.md` §4j ([agent-design #61](https://github.com/jburnhams/agent-design/pull/61)); this note says how `strata-agent` gets there. Asked by Jonathan while planning agents that create, edit and judge Flashtap round specs: stories, lessons, redraw and diagrams already do the same job, so build the engine once and hand each artifact a kind.
 
 ## What is the same today, and what is copied
 
