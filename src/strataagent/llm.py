@@ -266,7 +266,7 @@ class StrataModelsClient:
             return "response"
         return None
 
-    def _while_unreachable(self, call: Callable[[], _T]) -> _T:
+    def _while_unreachable(self, call: Callable[[], _T], *, retry_failed: bool = True) -> _T:
         first = time.monotonic()
         response_retried = False
         for n, wait in enumerate(self.RETRY_WAITS_S):
@@ -288,7 +288,10 @@ class StrataModelsClient:
                 gone = isinstance(e, sm.Unavailable) and "not reachable" in str(e)
                 # The provider's 503 arrives inside a failed job; the service's own as an error answer.
                 # OpenCode's API words it "OpenCode API 503: ... Inference admission is unavailable" (a burst of these failed reviews on 2026-12-16).
-                busy = any(w in str(e) for w in ("HTTP 503", "answered 503", "API 503"))
+                # A followed job that has failed stays failed: asking about it again returns the same answer (`retry_failed=False`).
+                busy = any(w in str(e) for w in ("HTTP 503", "answered 503", "API 503")) and (
+                    retry_failed or not isinstance(e, sm.JobFailed)
+                )
                 # A call lost to a restart ("Remote end closed connection", "reset") ran for a long time before it was cut, and says nothing about
                 # a timeout: the service that held it is gone, so asking again after it is back cannot pay for the call twice.
                 dropped = gone and any(
@@ -372,7 +375,9 @@ class StrataModelsClient:
         followed for five minutes, strata-models restarted, and the first refused poll failed the whole review). Back again, the job is gone:
         a restart ends a running job as failed ("the service restarted while this ran"), which is `_JobLost`, so the call is sent again."""
         try:
-            raw = self._while_unreachable(lambda: sm.poll(job_id, base_url=self.base_url, timeout=timeout))
+            raw = self._while_unreachable(
+                lambda: sm.poll(job_id, base_url=self.base_url, timeout=timeout), retry_failed=False
+            )
         except sm.JobFailed as e:
             if _RESTARTED.search(str(e)):
                 raise _JobLost(str(e)) from e
