@@ -546,3 +546,11 @@ def test_a_run_whose_brief_cannot_be_read_does_not_stop_the_scoring_or_the_repor
     assert [(i, v) for i, v, _ in got] == [(res.run.id, None)]
     assert "brief" in got[0][2]
     del harness
+
+
+def test_a_run_that_failed_before_its_first_turn_is_infrastructure_not_a_miss():
+    failed = _stub("failed", {"error": "model 'x' does not have the chat role"}, 7)
+    failed.run.turns = 0
+    assert arms._infra_failure(failed) is not None  # type: ignore[arg-type]
+    failed.run.turns = 5
+    assert arms._infra_failure(failed) is None  # type: ignore[arg-type]

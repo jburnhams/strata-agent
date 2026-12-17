@@ -1047,3 +1047,17 @@ def test_a_run_that_cannot_be_replayed_still_has_a_result_without_the_fallback(
     again = harness.finalize(db_session, res.run.id, root=tmp_path)
     assert not again.unapproved
     assert again.svg_sha256 is None
+
+
+def test_a_run_whose_calls_reuse_an_id_is_rebuilt_with_each_calls_own_result(db_session: Session, tmp_path: Path):
+    refused = GOOD.replace("#b04030", "#123456")  # outside the palette: refused, an error result
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")], [[_write(1, refused)], [_write(1)], [call(3, "judge")], [complete()]]
+    )
+    res = _run(db_session, tmp_path, client)
+    assert res.run.status == "done", res
+    row = db_session.get_one(AgentRun, res.run.id)
+    spec = engine.RunSpec.model_validate_json(row.spec_json)
+    rebuilt = harness.rebuild_session(db_session, row, spec, root=tmp_path, client=None)
+    assert isinstance(rebuilt, svg_harness.SvgSession)
+    assert 'id="hen"' in rebuilt.approved
