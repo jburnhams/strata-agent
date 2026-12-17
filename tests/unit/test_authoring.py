@@ -6,13 +6,20 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from strataagent import llm, worker
 from strataagent.authoring import candidates, runner
 from strataagent.authoring.kind import Kind, Reader, Verdict, register
-from strataagent.models import AgentRun, AuthoringCandidate, AuthoringChoice, AuthoringReading, AuthoringRun
+from strataagent.models import (
+    AgentRun,
+    AuthoringCandidate,
+    AuthoringChoice,
+    AuthoringReading,
+    AuthoringRun,
+    AuthoringScore,
+)
 
 
 def _words(a: Any) -> list[str]:
@@ -163,7 +170,6 @@ def test_an_artifact_every_reader_passed_is_the_result_and_every_candidate_is_ke
     row = db_session.get_one(AuthoringRun, res.authoring_run_id)
     assert (row.kind, row.judgement_mode, row.passed_candidate_id) == ("fake_gate", "gate", res.passed_candidate_id)
     assert json.loads(row.models_json) == MODELS  # models are kept with the run, not shown to the models
-    assert "never shown" not in json.dumps([r.messages for r in []])
 
 
 def _cands(db: Session, res: runner.AuthoringResult) -> list[AuthoringCandidate]:
@@ -390,3 +396,79 @@ def test_a_reader_is_asked_with_no_transaction_held_open(db_session: Session, tm
         max_turns=4,
     )
     assert seen == [False]
+
+
+SCORED = register(
+    Kind(
+        name="fake_scored",
+        system_prompt="Write a short line.",
+        criteria=["The line is short and the judge passed it."],
+        shape_problems=lambda a: [] if isinstance(a, dict) and "text" in a else ["needs a text"],
+        apply_patch=_apply,
+        code_checks=_code,
+        readers=(Reader("judge", "A judge.", _read, _pass, model_key="judge", max_calls=4),),
+        score=lambda _b, a, _r: {"brevity": (1.0 / max(1, len(_words(a))), "computed")},
+    )
+)
+
+
+def test_the_proposal_is_the_passing_candidate_with_the_best_total_not_the_best_scoring_one(
+    db_session: Session, tmp_path: Path
+):
+    rd = Readers(judge=[OK, OK, BAD])
+    res, art = _run(
+        db_session,
+        tmp_path,
+        SCORED,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat on a mat"})],
+            [_call(2, "judge")],
+            [_call(3, "edit", patch={"before": "the cat sat on a mat", "after": "the cat sat"})],
+            [_call(4, "judge")],
+            [_call(5, "edit", patch={"before": "the cat sat", "after": "cat"})],
+            [_call(6, "judge")],
+            [_complete(SCORED, "failed")],
+        ],
+        rd,
+    )
+    cands = {c.version: c for c in _cands(db_session, res)}
+    assert [c.passed for c in cands.values()] == [True, True, False]
+    # version 3 scores highest (one word) but did not pass; version 2 beats version 1 (three words against six)
+    assert res.passed_candidate_id == cands[2].id
+    assert art == {"text": "the cat sat"}
+    scores = {c.version: _score(db_session, c) for c in cands.values()}
+    assert scores[3] > scores[2] > scores[1]
+    assert db_session.scalars(select(AuthoringChoice)).one().proposed_candidate_id == cands[2].id
+
+
+def _score(db: Session, c: AuthoringCandidate) -> float:
+    return sum(x.value for x in db.scalars(select(AuthoringScore).where(AuthoringScore.candidate_id == c.id)))
+
+
+def test_a_run_a_restarted_worker_finished_is_kept_by_finalize_and_only_once(db_session: Session, tmp_path: Path):
+    rd = Readers(judge=[OK], sanity=[OK])
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        GATE,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_call(2, "judge"), _call(3, "sanity")],
+            [_complete(GATE)],
+        ],
+        rd,
+    )
+    run = db_session.get_one(AgentRun, res.run.id)
+    assert runner.finalize_run(db_session, run, root=tmp_path) is None  # run_authoring already kept it
+    db_session.execute(delete(AuthoringReading))
+    db_session.execute(delete(AuthoringScore))
+    db_session.execute(delete(AuthoringChoice))
+    db_session.execute(delete(AuthoringCandidate))
+    db_session.execute(delete(AuthoringRun))
+    db_session.commit()
+    kept = runner.finalize_run(db_session, run, root=tmp_path)
+    assert kept is not None
+    assert kept.passed_candidate_id is not None
+    assert runner.finalize_run(db_session, run, root=tmp_path) is None
+    judge = db_session.scalars(select(AuthoringReading).where(AuthoringReading.reader == "judge")).one()
+    assert json.loads(judge.detail_json)["passed"] is True  # the recorded summary, not the whole verdict

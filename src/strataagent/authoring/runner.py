@@ -22,7 +22,7 @@ from strataagent.authoring import candidates
 from strataagent.authoring.kind import KINDS, Kind, ReaderFn
 from strataagent.authoring.session import Reading, Session
 from strataagent.authoring.tools import REPLAYED_TOOLS, build_tool_group
-from strataagent.models import AgentRun, RunEvent
+from strataagent.models import AgentRun, AuthoringRun, RunEvent
 from strataagent.tools import ToolContext, ToolGroup
 
 WORKLOAD = "authoring"
@@ -92,7 +92,8 @@ def rebuild_session(run: AgentRun, spec: engine.RunSpec, session: DbSession, cli
             m = re.match(r'\{"passed": (true|false), "done": (true|false)', str(res.get("text") or ""))
             ok, done = (m.group(1) == "true", m.group(2) == "true") if m else (False, False)
             sess.calls[name] = sess.calls.get(name, 0) + 1
-            sess.readings[name] = Reading(sess.current_hash(), ok)
+            # What the ledger kept of the verdict (its summary, which is clipped for a long one), not the whole verdict.
+            sess.readings[name] = Reading(sess.current_hash(), ok, _recorded_detail(str(res.get("text") or "")))
             cand = sess.current_candidate()
             if cand is not None:
                 cand.readings[name] = sess.readings[name]
@@ -104,6 +105,37 @@ def rebuild_session(run: AgentRun, spec: engine.RunSpec, session: DbSession, cli
         if replayed.is_error:
             raise RuntimeError(f"Could not rebuild the {kind.name} run: {name} failed on replay: {replayed.text}")
     return sess
+
+
+def _recorded_detail(text: str) -> dict[str, Any]:
+    try:
+        got = json.loads(text)
+    except ValueError:
+        return {}
+    return cast(dict[str, Any], got) if isinstance(got, dict) else {}
+
+
+def finalize_run(s: DbSession, run: AgentRun, *, root: Path | None = None) -> AuthoringRun | None:
+    """Keep the candidates and the draft result of a finished authoring run that no one saved (a worker resumed it after
+    a restart, so `run_authoring` never saw it end). Does nothing for another workload or a run already kept."""
+    spec = engine.RunSpec.model_validate_json(run.spec_json)
+    if spec.context.get("workload") != WORKLOAD or run.status not in engine.TERMINAL_STATUSES:
+        return None
+    if s.scalars(select(AuthoringRun).where(AuthoringRun.run_id == run.id)).first() is not None:
+        return None
+    importlib.import_module("strataagent.authoring.kinds")
+    sess = rebuild_session(run, spec, s)
+    if sess.passed is not None:
+        artifacts.store_text(
+            s,
+            json.dumps(sess.passed, ensure_ascii=False, indent=1),
+            kind=sess.kind.name,
+            media_type="application/json",
+            produced_by_run_id=run.id,
+            root=root,
+        )
+    saved, _ids = candidates.save_run(s, sess, run_id=run.id, status=run.status, models=sess.models)
+    return saved
 
 
 def tools_for_run(run: AgentRun, *, root: Path | None = None, llm_client: llm.LlmClient | None = None) -> ToolGroup:

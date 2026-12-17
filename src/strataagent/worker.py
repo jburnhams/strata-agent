@@ -172,6 +172,7 @@ def _finish(
     """Summarise `run`, first recording a finished workload run's result (a vectorisation candidate) when it has one."""
     if run.status in engine.TERMINAL_STATUSES and not _superseded(s, run):
         agent_harness.finalize_run(s, run, root=artifact_root)
+        authoring_runner.finalize_run(s, run, root=artifact_root)
         if llm_client is not None:
             try:
                 redraw_harness.analyse_once(s, run, client=llm_client, root=artifact_root)
