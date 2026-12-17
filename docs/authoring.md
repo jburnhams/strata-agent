@@ -1,0 +1,82 @@
+# One authoring engine, a kind for each artifact
+
+Status: **design, nothing built yet** (2026-12-17). The pattern is adopted in agent-design `spec/keel/tools-and-agents.md` §4j ([agent-design #61](https://github.com/jburnhams/agent-design/pull/61)); this note says how `strata-agent` gets there. Asked by Jonathan while planning agents that create, edit and judge Flashtap round specs: stories, lessons, redraw and diagrams already do the same job, so build the engine once and hand each artifact a kind.
+
+## What is the same today, and what is copied
+
+`stories/harness.py` (637 lines) and `lessons/harness.py` (713) have the same skeleton, written twice:
+
+- a **session** holding the spec, the current artifact, a version counter, the latest `Reading` (a hash, `ok`, detail) of each check and the last text that passed;
+- `text_hash`, `gate()` (what still stands in the way of `done`, with the rule "a reading counts only for the hash it was made on"), `record_if_passed()`;
+- a **tool group**: write the whole artifact, patch it by exact replacement, `check`, `judge`, `sanity`, capped counts, the Keel built-ins, `Complete` behind the gate;
+- `rebuild_session` from the ledger (changes replayed, readings put back against the text they were made on);
+- `run_*`: three-different-models rule, a high-priority synchronous run, the result stored as an artifact when something passed;
+- a CLI command that loops specs.
+
+`redraw/` and `diagrams/` add images to the judge and a different patch form (shapes or SVG source), nothing else the skeleton lacks.
+
+What really differs, and so belongs in a kind: the spec, the artifact and its patch, the code checks, each reader's rubric and evidence, extra layers (a story's structure reading), the limits on calls, and adoption.
+
+## The engine
+
+```
+strataagent/authoring/
+  kind.py       the Kind protocol and the readers' shapes
+  session.py    the generic session: artifact, hash, readings, gate, passed
+  tools.py      the generic tool group built from a Kind
+  runner.py     run_authoring(kind, brief): models rule, engine run, result, candidates
+  candidates.py the candidate table and its queries
+  kinds/        round_spec.py first; story.py, lesson.py, diagram.py later
+```
+
+A **Kind** supplies (all plain functions or small dataclasses; the harness never imports a kind by name):
+
+| Part | What it is |
+|---|---|
+| `name`, `system_prompt`, `template` | what the author is told, the template name for the ledger |
+| `brief_schema` | pydantic model of what a run starts from; `public(brief)` drops keys that start `_` (hidden from every model) |
+| `artifact` | `empty()`, `canonical(artifact) -> str` (the text a hash is made of), `parse(text)`, `shape_problems(artifact)` |
+| `patch` | how a change applies: `apply(artifact, change) -> artifact` or an error; exact replacement for text kinds, shape/part operations for drawings |
+| `code_checks(brief, artifact)` | the computed layer: `[(where, message)]` |
+| `readers` | an ordered list of `Reader(name, model_setting, run(brief, artifact, model) -> Verdict, passes(verdict) -> (bool, [reasons]), max_calls)`; `judge` and `sanity` are readers, `structure` is another. A reader may show images: `render(artifact)` is the harness's job, the same renderer for every version |
+| `score(brief, artifact, readings)` | the numbers a candidate is ranked by: a computed half and a judged half; the best total is a proposal only |
+| `adopt(artifact, result)` | what a person's yes does (open a PR, add a row, write a file); never run by the agent |
+
+The engine enforces what is not a kind's choice: `author`, `judge` and every other reader are different resolved models (agent-design §4h rule 3, `run_authoring` refuses otherwise); `Complete(done)` is refused unless the code checks find nothing and every reader has read the exact current hash and passed it; the result is the last text that passed, stored as a draft artifact; a restarted run rebuilds from the ledger and does not ask a reader twice; the author may use a **scripted edit loop** instead of free tool use (`best_of_n`: one draft, at most N edits, each from the best candidate, told its weakest score categories), which writes the same candidate rows.
+
+## Candidates
+
+A table the story work already has the shape of (`stories`, `story_candidates`, `story_scores`, `story_runs`), made kind-neutral:
+
+- `authoring_runs`: id, kind, brief hash and brief, models, status, cost, started and finished.
+- `authoring_candidates`: id, run, parent candidate, version, artifact (JSON), artifact hash, the patch that made it, `produced_by` (author write, author patch, scripted edit), created.
+- `authoring_readings`: candidate, reader name, ok, detail JSON, model, cost. A rescore reuses a stored reading.
+- `authoring_scores`: candidate, category, value, computed or judged.
+- `authoring_choice`: run, the proposed candidate (best total), the one a person chose, who, when, and what adopting did.
+
+Existing `stories` tables stay as they are until the Story kind exists and reproduces their results.
+
+## First kind: a round spec
+
+The brief says what the round is for (skill, level range, what a child does) and which pool and board it may use (`flashtap.specs`: pools, `pick_picture` shape); the artifact is one `specs/<mode>.toml`; the patch is exact replacement on that file. It cannot invent a pool or a board: when the brief needs one, the author says so and the run ends `needs_code`.
+
+- **Code checks.** The file loads (`specs.PickSpec`), the pool, shape and distractor exist, every template names only fields the pool gives, and a sweep of 1000 seeds at every step finds exactly one right tile, no wrong tile that also fits the question (the same content check the first-sound kinds use), a spread of answers, and wording that fits the step. The sweep is Flashtap's code, run by `flashtap kinds check <spec>`, called by the kind.
+- **Judge.** The round review: Flashtap makes a kit from the candidate (`flashtap kinds kit`), screenshots it, and the Haiku reviewer (see `docs/round-review.md`) reads rounds, attempts them and has a second model solve them blind. Its findings are the reading.
+- **Sanity.** A third model reads the prompts and feedback lines for a five-year-old: clear, kind, no hint of the answer in the printed prompt, wrong-tap lines that teach.
+- **Adoption.** A pull request in Flashtap: the file, a template version bump, a re-recorded parity fixture and a changelog line. A person merges it.
+
+The kind needs a way to run Flashtap's code on a candidate that is not yet in the repo: `flashtap kinds check --spec FILE` and `flashtap kinds kit --spec FILE`, which load a spec from a path. That is a small Flashtap change, and the only Flashtap change the engine needs.
+
+## Build order
+
+1. **This note, and agent-design §4j.** (here)
+2. `authoring/` with `session`, `tools`, `runner`, `candidates` and a fake kind in tests; the existing harnesses untouched. Migration for the five tables.
+3. The Round spec kind, with `flashtap kinds check/kit --spec`; one live run on an existing spec (start from Matching with a deliberately damaged file and see whether the edit loop repairs it), then a brief for a new kind built from existing pools.
+4. A page in the strata-agent UI beside `/round-reviews`: candidates, readings, scores, the proposed one and the choose button.
+5. Port **Story**, then **Lesson**, one at a time, each with a test that the old and new harness give the same gate decisions on recorded runs, and only then retire the old harness. Diagrams and redraw last (they add the render step).
+
+## Not decided
+
+- Whether `story_*` tables migrate into `authoring_*` or stay behind a view: decided when Story is ported.
+- Whether the scripted edit loop is the default for a kind or an arm to compare (the story work has the fixed loop and the agent; the round-spec runs can measure both, with the candidate table as the record).
+- A calibration set for the round-spec judge (agent-design `eval.md` rule 3): the round reviews of 2026-12-17 and the faults they found are a start.
