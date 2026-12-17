@@ -271,3 +271,19 @@ def test_review_context_is_read_from_the_runs(db_session: Session) -> None:
     assert got == {"model": "glm>free", "cope": "switch", "peak": 123_456, "compactions": 2, "switches": 1}
     assert live.context_of_review(db_session, pr.id + 99)["model"] is None
     assert live._find([{"a": 1}, {"b": {"c": 2}}], "c") == 2
+
+
+def test_a_continued_or_retried_run_keeps_the_model_it_moved_to_but_not_the_old_compaction_turns() -> None:
+    old = {
+        "model_now": "big",
+        "limit_now": 400_000,
+        "ctx_peak": 9,
+        "ctx_last": 8,
+        "switches": [{"to": "big"}],
+        "compact_turns": [5, 6],
+    }
+    new: dict[str, Any] = {}
+    engine.carry_context(old, new)
+    assert new["model_now"] == "big"
+    assert new["switches"] == [{"to": "big"}]
+    assert "compact_turns" not in new

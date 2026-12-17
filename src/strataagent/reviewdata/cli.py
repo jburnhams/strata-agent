@@ -1,6 +1,7 @@
 """`strata-agent review-data`: collect, screen and judge reviews of our pull requests; show what the store holds."""
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import case, func, select
+from sqlalchemy.orm import Session
 
 from strataagent import db, llm, settings
 from strataagent.models import RdItem, RdPr, RdReviewRun
@@ -272,28 +274,31 @@ def cmd_compare(a: argparse.Namespace) -> int:
     return 0
 
 
+def peak_rows(s: Session, since: datetime.datetime) -> list[tuple[int, int, bool, int]]:
+    """`(lines, files, glm, peak)` of each finished review since `since` that recorded its peak context: what `context.fit` fits."""
+    prs = {(p.repo, p.number): p for p in s.scalars(select(RdPr))}
+    data: list[tuple[int, int, bool, int]] = []
+    for r in s.scalars(select(RdReviewRun).where(RdReviewRun.created >= since, RdReviewRun.status == "done")):
+        pr = prs.get((r.repo, r.number))
+        if pr is not None and r.peak_context:
+            data.append(
+                (
+                    pr.additions + pr.deletions,
+                    pr.changed_files,
+                    "glm" in compare.arm_of(r.config_json)[0],
+                    r.peak_context,
+                )
+            )
+    return data
+
+
 def cmd_peak_fit(a: argparse.Namespace) -> int:
     """Refit the peak-context predictor (`review/context.py`) on the finished reviews that recorded a peak, and print it beside the one in use."""
-    from sqlalchemy import select
-
-    from strataagent.models import RdPr, RdReviewRun
     from strataagent.review import context
 
     since = compare.parse_since(a.since) if a.since else compare.since_default()
     with db.session() as s:
-        prs = {(p.repo, p.number): p for p in s.scalars(select(RdPr))}
-        data: list[tuple[int, int, bool, int]] = []
-        for r in s.scalars(select(RdReviewRun).where(RdReviewRun.created >= since, RdReviewRun.status == "done")):
-            pr = prs.get((r.repo, r.number))
-            if pr is not None and r.peak_context:
-                data.append(
-                    (
-                        pr.additions + pr.deletions,
-                        pr.changed_files,
-                        "glm" in compare.arm_of(r.config_json)[0],
-                        r.peak_context,
-                    )
-                )
+        data = peak_rows(s, since)
     result = context.fit(data)
     current = {"version": context.VERSION, "coef": context.COEF, "shift": context.SHIFT, "sigma": context.SIGMA}
     if a.json:

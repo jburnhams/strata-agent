@@ -233,25 +233,32 @@ def test_peak_fit_prints_the_fit_or_says_there_are_too_few(
     assert out["current"]["version"]
 
 
-def test_peak_fit_reports_a_fit_beside_the_one_in_use(
-    db_session: Session, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from strataagent.review import context
-
-    ids = seed(db_session)
-    assert ids
+def test_peak_rows_are_the_size_model_and_peak_of_each_finished_review_that_recorded_one(db_session: Session) -> None:
     from sqlalchemy import update
 
     from strataagent.models import RdReviewRun
 
+    seed(db_session)
+    assert cli.peak_rows(db_session, SINCE) == []  # no peak recorded yet
     db_session.execute(update(RdReviewRun).values(peak_context=90_000))
     db_session.commit()
+    # the one finished review is the GLM review of the 40-line, one-file pull request; the failed and stale ones are left out
+    assert cli.peak_rows(db_session, SINCE) == [(40, 1, True, 90_000)]
+    assert cli.peak_rows(db_session, NOW + datetime.timedelta(days=1)) == []
+
+
+def test_peak_fit_reports_a_fit_beside_the_one_in_use(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from strataagent.review import context
+
+    monkeypatch.setattr(cli, "peak_rows", lambda s, since: [(1, 1, False, 100)])
     monkeypatch.setattr(
         context,
         "fit",
         lambda rows: {"n": len(rows), "r2": 0.2, "sigma": 0.5, "coef": {"const": 1.0}, "shift": {"glm": 0.3}},
     )
-    assert cli.cmd_peak_fit(argparse.Namespace(since=None, json=False)) == 0
+    assert cli.cmd_peak_fit(argparse.Namespace(since="2000-01-01", json=False)) == 0
     out = capsys.readouterr().out
-    assert "fitted on" in out
+    assert "fitted on 1 reviews" in out
     assert "in use" in out

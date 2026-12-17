@@ -88,8 +88,8 @@ class ContextPolicy(ApiModel):
     `compact`: once a request reaches `compact_at` of the limit, old tool results become stubs (`compact_history`, the model can read any back).
     `switch`: once a request reaches `switch_at` of the limit, the rest of the run is asked of the next model of `ladder` (larger limit), the
     conversation carried over as it is. `compact+switch`: compact first; switch when compaction has already run `repeat_compactions` times within
-    `repeat_window` turns (it is not keeping up) or the context is still over `switch_at` after it. With no larger model on the ladder a run can
-    only compact."""
+    `repeat_window` turns (it is not keeping up) or the context is still over `switch_at` after it. A run on the top model of the ladder cannot switch: `switch` then does
+    nothing and the other two methods still compact."""
 
     cope: CopeName
     limit: int = Field(ge=1_000)
@@ -439,7 +439,20 @@ def _stub_trailing_tool_batch(
 
 
 # What a run's context policy keeps in its state; a continued run (after an infrastructure failure) keeps it too, so it carries on with the model it had.
-CONTEXT_STATE_KEYS = ("model_now", "limit_now", "compact_turns", "ctx_peak", "ctx_last", "switches")
+CONTEXT_STATE_KEYS = (
+    "model_now",
+    "limit_now",
+    "ctx_peak",
+    "ctx_last",
+    "switches",
+)  # not `compact_turns`: turn numbers restart in a new run
+
+
+def carry_context(old: dict[str, Any], state: dict[str, Any]) -> None:
+    """Copy what a run's context policy keeps (`CONTEXT_STATE_KEYS`) from the state of the run it continues or retries into the new run's state."""
+    for key in CONTEXT_STATE_KEYS:
+        if key in old:
+            state[key] = old[key]
 
 
 def context_of(usage: llm.LlmUsage) -> int:
@@ -765,9 +778,10 @@ def continue_run(s: Session, previous: AgentRun, *, commit: bool = True) -> Agen
         commit=False,
     )
     state: dict[str, Any] = json.loads(run.state_json)
-    for key in ("final_turn_steered", "unread", "served_by", *CONTEXT_STATE_KEYS):
+    for key in ("final_turn_steered", "unread", "served_by"):
         if key in old:
             state[key] = old[key]
+    carry_context(old, state)
     state["continued_from"] = previous.id
     _emit(s, run, state, "run_continued", {"from_run": previous.id, "turns_before": previous.turns})
     run.state_json = json.dumps(state)
