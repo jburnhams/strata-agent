@@ -797,6 +797,8 @@ def cmd_diagram_export(a: argparse.Namespace) -> int:
         for item in cast(list[str], a.rename or []):
             key, _, new = item.partition("=")
             experiment, _, arm = key.partition(":")
+            if not (experiment and arm and new):
+                raise SystemExit(f"--rename {item!r}: give EXPERIMENT:ARM=NEW, each part non-empty.")
             renames[(experiment, arm)] = new
         manifest = export.export(s, a.experiment, Path(a.out), briefs, rename=renames)
     print(f"{len(manifest['drawings'])} drawings of {len(manifest['briefs'])} briefs in {a.out}")

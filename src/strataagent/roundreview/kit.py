@@ -184,7 +184,10 @@ def judge(r: Mapping[str, Any], answer: Any) -> tuple[bool, str]:
     placed = cast(dict[str, Any], answer)
     used: set[str] = set()  # a piece is one thing: it sits in one place, once
     for p in cast(list[Json], k["places"]):
-        got = [str(x) for x in cast(list[Any], placed.get(p["id"]) or [])]
+        want: Any = placed.get(p["id"]) or []
+        if isinstance(want, str):  # one piece named by itself ("n0"), not in a list: the intent is clear
+            want = [want]
+        got = [str(x) for x in cast(list[Any], want)]
         if len(got) != p["holds"] or len(set(got)) != len(got) or not set(got) <= set(p["takes"]) or used & set(got):
             return False, "Not yet."
         used.update(got)

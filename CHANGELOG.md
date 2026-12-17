@@ -11,6 +11,13 @@ Jonathan: try writing a simple layout overview with the spec as part of the brie
 - Review fixes (layout arms): the layout calls are linked to the author's run so `tree_cost` counts them in the arm's cost, seconds and steps; a `layout:<planner>+<specialist>` arm tells the author the draft is that specialist's drawing (not a block sketch); a line block may run left or up; a shape outside `SHAPES` is a box; an unknown fill is the ink (as the specialist path does).
 - `diagram-export --rename EXPERIMENT:ARM=NEW`; the export writes `<brief>.start.svg/.png` for an arm that began from a picture (a specialist's or a layout sketch), and each drawing's manifest entry has `start` and `before` (the layout the planner wrote and the words a specialist drew from, or the overview and what wrote it); a brief's `overview` is left out of the exported spec.
 
+## 2026-12-17 (`claude/round-review-judge-scalar`)
+
+**Round review: a place answer may name a lone piece without a list**
+Asked for (owner): more round reviews. Solvers answered an Order round with `{"first": "n0", ...}`; the judge read the string as a list of characters, so every blind solve of every place round "disagreed with the key".
+- `roundreview/kit.py` `judge`: a string for a place counts as that one piece.
+- `roundreview/harness.py`: Solve and Listen commit before their slow model call. Slow reviewers and solvers (Muse Ember, Gemini) held the step's transaction open past the 120 s idle-in-transaction timeout, so the server ended the session and the run stayed `running`.
+
 ## 2026-12-17 (`claude/context-routing`)
 
 **Context-aware reviews: limits per model, size-weighted routing, and compact / switch / compact then switch**

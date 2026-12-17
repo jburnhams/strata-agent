@@ -110,6 +110,13 @@ SOLVER_SCHEMA: dict[str, Any] = {
     },
 }
 
+
+def _release(ctx: ToolContext) -> None:
+    """Commit what the step has written before a slow model call. A tool that waits minutes on another model would
+    otherwise leave the connection idle in a transaction, and the server ends such a session (120 s), losing the run."""
+    ctx.session.commit()
+
+
 ListenFn = Callable[[Path], str]
 SolveFn = Callable[[str, str], dict[str, Any]]
 
@@ -277,6 +284,7 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                     heard.append("[file missing]")
                     continue
                 if rel not in sess.transcripts:
+                    _release(ctx)
                     try:
                         sess.transcripts[rel] = sess.listen_fn(p)
                     except (ValueError, RuntimeError, OSError, sm.Unavailable, sm.JobFailed) as e:
@@ -331,6 +339,7 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
         if len(sess.solves) >= MAX_SOLVES and rid not in sess.solves:
             return _err(f"the most solves a run may ask for is {MAX_SOLVES}.")
         if rid not in sess.solves:
+            _release(_c)
             try:
                 got = sess.solve_fn(
                     SOLVER_PROMPT.format(round=kitlib.render_blind(kit, r, notes=False)), sess.solver_model

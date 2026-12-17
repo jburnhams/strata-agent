@@ -202,3 +202,20 @@ def test_a_layout_with_a_specialist_is_worded_as_that_drawing_and_every_layout_c
     layout_runs = db_session.query(AgentRun).filter(AgentRun.template_name == layout.TEMPLATE).all()
     assert len(layout_runs) == 2
     assert {r.parent_run_id for r in layout_runs} == {row.id}  # both calls are the arm's cost
+
+
+def test_an_arm_with_an_empty_specialist_is_a_block_sketch_like_one_with_none(db_session: Session, tmp_path: Path):
+    client = WithLayout(json.dumps(ANSWER), [("B", "yes"), ("A", "yes")], [[call(1, "judge")], [complete()]])
+    rows = arms.compare(
+        db_session,
+        [make_brief()],
+        arms=["svg@layout:p+"],
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        retrospect=False,
+        score=False,
+        experiment="e",
+    )
+    assert rows[0].error == "", rows[0].error
+    assert "rough layout sketch" in db_session.get_one(AgentRun, rows[0].run_id or 0).spec_json

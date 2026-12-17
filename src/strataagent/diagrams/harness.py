@@ -928,7 +928,7 @@ def run_diagram(
     )
     if start_xml:
         # `layout:<planner>` is a sketch of simple shapes; `layout:<planner>+<specialist>` is that specialist's drawing from the layout's words
-        sketch = (start_model or "").startswith("layout:") and "+" not in (start_model or "")
+        sketch = (start_model or "").startswith("layout:") and not (start_model or "").partition("+")[2]
         drawer = (start_model or "").partition("+")[2] if (start_model or "").startswith("layout:") else start_model
         user += (
             "\nA rough layout sketch is already in the picture as the part `draft`: one simple shape per element at the position planned "
