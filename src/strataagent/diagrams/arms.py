@@ -98,6 +98,9 @@ class ArmRow(ApiModel):
     # The scorer could not score a run that did run: not the arm's failure, so it is not `error` (which leaves the run out of the
     # arm's means); the run keeps its cost and quality and has no fidelity.
     score_error: str = ""
+    # The judge approved no drawing: the row is the drawn version the code checks like best, so it is a result to compare and
+    # never a met brief.
+    unapproved: bool = False
 
 
 class ArmSummary(ApiModel):
@@ -134,9 +137,10 @@ def _require_free_scorer(name: str, allow_paid: bool) -> None:
 
 
 def _infra_failure(res: harness.DiagramResult) -> str | None:
-    """The error of a run that failed on infrastructure, else None."""
+    """The error of a run that failed on infrastructure, or before the author took a single turn (a model that cannot be used
+    for the role, a tool group that cannot be built): nothing was drawn, so it says nothing about the arm. Else None."""
     outcome: dict[str, Any] = res.run.outcome or {}
-    if res.run.status == "failed" and outcome.get("failure_kind") == "infra_failure":
+    if res.run.status == "failed" and (outcome.get("failure_kind") == "infra_failure" or res.run.turns == 0):
         return str(outcome.get("error") or "infrastructure failure")
     return None
 
@@ -213,7 +217,7 @@ def compare(
     rows come back in the order the runs were listed, whatever order they finished in. `skip` is `(brief title, arm,
     repeat)` triples already done, left out of the plan (resuming). `score` has a strict vision model score each approved
     drawing against the brief's own checks afterwards (`fidelity.py`; `score_model` defaults to the judge model); a run
-    with no approved drawing scores 0.
+    with no drawing at all scores 0 (one the judge approved nothing in is scored on its best-checking version, flagged `unapproved`).
 
     A `specialist:<model>` arm is that specialist model's own drawing of the brief (no author, no judge), checked and scored like
     the others; `svg:<profile>@<model>` has the author start from such a drawing. `specialist_run` asks the models (default: the
@@ -308,6 +312,7 @@ def compare(
         row.list_cost_usd, row.tokens, row.seconds = spent.list_usd, spent.tokens, spent.seconds
         row.steps, row.tool_calls = spent.steps, spent.tool_calls
         row.met = res.run.status == "done" and res.approved and not res.problems
+        row.unapproved = res.unapproved
         if score:
             _score(row, res, db_session)
         return row
@@ -416,7 +421,7 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
         .where(
             AgentRun.parent_run_id.is_(None),
             AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE]),
-            AgentRun.status.in_(["done", "failed", "budget_exhausted"]),
+            AgentRun.status.in_(["done", "failed", "budget_exhausted", "blocked"]),
         )
         .order_by(AgentRun.id)
     )
@@ -440,7 +445,7 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
         n = seen[(brief, arm)] = seen.get((brief, arm), 0) + 1
         row = ArmRow(brief=brief, arm=arm, repeat=n, run_id=run.id, status=run.status)
         outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
-        if run.status == "failed" and outcome.get("failure_kind") == "infra_failure":
+        if run.status == "failed" and (outcome.get("failure_kind") == "infra_failure" or run.turns == 0):
             row.infra, row.error = True, str(outcome.get("error") or "infrastructure failure")
             rows.append(row)
             continue
@@ -452,6 +457,7 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
             row.problems, row.quality, row.judgements = res.problems, res.quality, res.judgements
             row.turns, row.cost_usd = res.run.turns, res.run.cost_usd
             row.met = res.run.status == "done" and res.approved and not res.problems
+            row.unapproved = res.unapproved
             if res.render_sha256 is None:
                 row.fidelity = 0.0
             else:
@@ -480,8 +486,8 @@ def score_unscored(
     allow_paid: bool = False,
 ) -> list[tuple[int, float | None, str]]:
     """Score the finished diagram runs that have no fidelity yet (runs from before scoring, or whose scorer failed):
-    `(run id, score, error)` for each one tried. A run with no approved drawing is not asked about, it scores 0 in the
-    tables. `only` limits it to those run ids. The scorer must be on a free group unless `allow_paid`; a run whose brief cannot be read
+    `(run id, score, error)` for each one tried. A run with no drawing at all is not asked about, it scores 0 in the tables; one the judge
+    approved nothing in is scored on its unapproved fallback drawing. `only` limits it to those run ids. The scorer must be on a free group unless `allow_paid`; a run whose brief cannot be read
     is reported as an error for that run and the rest go on."""
     from strataagent import engine
     from strataagent.diagrams import specialist_eval, svg_harness
@@ -495,7 +501,7 @@ def score_unscored(
         .where(
             AgentRun.parent_run_id.is_(None),
             AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE]),
-            AgentRun.status.in_(["done", "budget_exhausted"]),
+            AgentRun.status.in_(["done", "budget_exhausted", "blocked", "failed"]),
         )
         .order_by(AgentRun.id)
     )

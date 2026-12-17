@@ -8,6 +8,43 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - `roundreview/harness.py`: `audio` (default off) removes the `Listen` tool, its gate and its prompt text (`system_prompt(audio)`); with it, `Listen` skips `source: recorded` lines and clips under `MIN_LISTEN_SECONDS` (0.5 s), and neither is demanded by the gate (`_listenable`).
 - `roundreview/kit.py`: `notes_block` (run, kit, step notes into the first message), round and step notes and "pre-recorded: known correct" in `render_blind`. `cli.py`: `--audio`, `--note`, `--note-file`.
 - `docs/round-review.md`; `tests/unit/test_round_review.py` (3 new). Flashtap's kit adds `source` (flashtap #207).
+## 2026-12-16 (`claude/model-fallback`)
+
+**A named model can carry a fallback (`glm-5.3-opencode-go-api>free`): when it refuses for quota, or is out of service, the call is asked again of the fallback group**
+GLM reviews failed for hours with "OpenCode quota is at its reserve" because strata-models never moves a named model, and `medium:glm` could reach a paid model.
+- `src/strataagent/llm.py`: `with_fallback`/`split_fallback`; `StrataModelsClient.complete` retries once on the fallback after a quota refusal or an infrastructure failure (other failures are raised); `preferring` keeps later turns on the fallback's model once it has answered.
+- `docs/review.md`, `tests/unit/test_llm.py`.
+
+## 2026-12-16 (`claude/bench-scripts`)
+
+**The ReviewBench driver scripts live in the repository**
+Asked for (owner): the scripts that ran the review experiments belong in strata-agent with a how-to.
+- `bench/` (**new**): `arm2.sh`, `fill4.sh`, `rejudge8.sh`, `judge-ember.sh`, `score.py`, `paired.py`, `bysize.py`, `by_language.py`, the set index files and `README.md`; paths come from `REVIEWBENCH` (default `~/code/reviewbench`) and the code under test defaults to this repository. `docs/review.md`.
+- `src/strataagent/review/bench.py`: the findings file also carries `diff_chars` and `files` (the pull request's size) for `bench/bysize.py`; review findings fixed in the scripts (headers, the duplicated list-price formula, per-run PR counts, an empty size bucket, the README's account of `fill4.sh`). `tests/unit/test_review_bench.py`.
+- Evaluation runs are off for now (no free tokens): options are tried on real reviews with `a|b` alternatives.
+
+## 2026-12-16 (`claude/retry-api-503`)
+
+**A provider's "API 503" is waited out like "HTTP 503"**
+GLM 5.3 reviews failed in a burst on 2026-12-16 with `OpenCode API 503: Inference admission is unavailable` and were recorded failed with no wait, because only "HTTP 503" and "answered 503" counted as the provider being busy.
+- `src/strataagent/llm.py`: "API 503" counts too, and so does a provider's "API 429/5xx" as an outage (infrastructure: the review is carried on, not recorded failed). `tests/unit/test_llm.py`.
+
+## 2026-12-16 (`claude/replay-fidelity`)
+
+**A run is rebuilt from its ledger even when its model reuses call ids or a result was cut short; a run that failed before its first turn is infrastructure, not a miss**
+Found in the model search: every drawing a Gemini author made scored 0 and the GLM runs (a model id with no chat role) scored 0 too.
+- `src/strataagent/diagrams/harness.py` (`rebuild_session`): a call takes the next result recorded under its id, in order, instead of the last one, so a model that numbers its calls from the start each turn no longer gets an earlier call's refused write replayed against a later call's success ("write_svg failed on replay"); a `run_python` result the ledger kept cut short has no digest to compare, so the check is skipped instead of failing the rebuild.
+- `src/strataagent/diagrams/arms.py`: a run that failed with no turns is infrastructure (`_infra_failure`, rows rebuilt from the database), left out of its arm's means and the search's scores instead of counting as 0.
+- `tests/unit/test_diagrams_svg.py`, `tests/unit/test_diagram_arms.py`.
+
+## 2026-12-16 (`claude/unapproved-fallback`)
+
+**A diagram run the judge approved nothing in now returns its best-checking drawing, flagged unapproved**
+Asked for (owner): when the author stops blocked, failed or out of budget, still use its best result, and flag it as unapproved. (A run with approved drawings already returns the last approved one, which the judge only moves forward on an improvement.)
+- `src/strataagent/diagrams/harness.py`: `best_unapproved` picks, of the versions the run drew, the one the code checks find least wrong (problems plus missing elements; the latest wins a tie; a page with none of the brief's elements is no result) and stores it as `diagram_svg_unapproved`; `finalize` uses it when nothing was approved (`DiagramResult.unapproved`, a note starting "UNAPPROVED", `approved` stays false), `latest_unapproved` reads it back.
+- `src/strataagent/diagrams/arms.py`: `ArmRow.unapproved`; blocked runs are rebuilt and scored like the others (a row with an unapproved drawing is never `met`). `src/strataagent/diagrams/export.py`: blocked and failed runs are exported, the manifest marks each drawing `unapproved`.
+- Review fixes: a replay that diverges no longer loses the result (no fallback instead); the fallback is recorded in the run's outcome (not by artifact kind, which an identical drawing from another run would keep) and worked out once; a blank page is no result even for a brief with no elements; the budget note no longer claims an approved drawing; docstrings and `docs/diagrams.md` updated.
+- `tests/unit/test_diagrams_svg.py`: the fallback, the drew-nothing case, rows, rebuilt rows and the export flag, and a run that cannot be replayed.
 
 ## 2026-12-16 (`claude/review-model-split`)
 

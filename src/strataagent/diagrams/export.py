@@ -45,19 +45,24 @@ def _arm(spec: engine.RunSpec) -> str | None:
     return name + "@" + str(started.get("model") or "") if started else name
 
 
-def _drawing(s: Session, run: AgentRun, fonts: list[str], root: Path | None) -> tuple[str, bytes] | None:
-    """(svg text, png) of a run's final drawing, or None when it has none: a specialist's stored drawing, or the last drawing an author's
-    judge approved, rendered here (no replay of the run: it is only its picture that is wanted)."""
+def _drawing(s: Session, run: AgentRun, fonts: list[str], root: Path | None) -> tuple[str, bytes, bool] | None:
+    """(svg text, png, unapproved) of a run's final drawing, or None when it has none: a specialist's stored drawing, or the last
+    drawing an author's judge approved, rendered here (no replay of the run: it is only its picture that is wanted). A run the
+    judge approved nothing in gives its stored best-checking version, flagged unapproved."""
+    unapproved = False
     if run.template_name == specialist_eval.TEMPLATE:
         shas = specialist_eval.svg_shas(s, run)
         sha = shas[0] if shas else None
     else:
         ref = harness.latest_approved(s, run.id)
+        if ref is None:
+            ref = harness.latest_unapproved(s, run.id)
+            unapproved = ref is not None
         sha = ref.sha256 if ref is not None else None
     if sha is None:
         return None
     text = artifacts.read_bytes(s, sha, root=root)[1].decode("utf-8")
-    return text, render.render_svg_to_png(text, font_files=fonts)
+    return text, render.render_svg_to_png(text, font_files=fonts), unapproved
 
 
 def export(
@@ -76,7 +81,7 @@ def export(
             .where(
                 AgentRun.parent_run_id.is_(None),
                 AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE]),
-                AgentRun.status.in_(["done", "budget_exhausted"]),
+                AgentRun.status.in_(["done", "budget_exhausted", "blocked", "failed"]),
             )
             .order_by(AgentRun.id)
         )
@@ -108,7 +113,7 @@ def export(
         s.commit()  # nothing is held open while the next drawing renders
         if got is None:
             continue
-        svg, png = got
+        svg, png, unapproved = got
         folder = out / label(arm)
         folder.mkdir(exist_ok=True)
         (folder / f"{stem}.svg").write_text(svg, encoding="utf-8")
@@ -119,6 +124,7 @@ def export(
             "brief": stem,
             "run_id": run_id,
             "experiment": name,
+            "unapproved": unapproved,  # the judge approved nothing: this is the best-checking version it drew
             "fidelity": got_fidelity.score if got_fidelity is not None else None,
             "seconds": spent.seconds,
             "steps": spent.steps,

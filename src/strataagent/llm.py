@@ -98,11 +98,34 @@ class LlmResponse(ApiModel):
     batch_id: str | None = None
 
 
+FALLBACK_SEP = ">"
+# A refusal that is the model's own quota, not a fault of the call: strata-models never moves a named model to another, so it says so.
+_QUOTA_REFUSAL = re.compile(r"the reserve is|the call is not made|use another model", re.IGNORECASE)
+
+
+_REFUSED_REQUEST = re.compile(r"HTTP 4(?!29)\d\d\b")
+
+
+def with_fallback(model: str, fallback: str) -> str:
+    """`glm-5.3-opencode-go-api>free`: a model that is asked for by name, and the group (or model) asked instead when it refuses for quota or
+    is out of service. Without it a named model is never moved, so a review waits for the quota reset."""
+    return f"{model}{FALLBACK_SEP}{fallback}" if fallback else model
+
+
+def split_fallback(model: str) -> tuple[str, str]:
+    primary, _, fallback = model.partition(FALLBACK_SEP)
+    return primary.strip(), fallback.strip()
+
+
 def preferring(model: str, served_by: str) -> str:
     """`model` as a request that prefers the model which answered before: `free:muse-ember-1.1-api` for a group (the service tries that
     model first while the group still has it, and falls back to the rest of the group when it does not). `served_by` is only ever set by an
     answer to a group request (`strata.group` in the answer), so a named model is sent as it is. A conversation stays on one model where it
     can: the provider's prompt cache is kept, and a model is not handed another model's tool calls."""
+    _primary, fallback = split_fallback(model)
+    if fallback:
+        # `served_by` is only set once the fallback group answered: the run stays with the model that did.
+        return f"{fallback}:{served_by}" if served_by else model
     return f"{model}:{served_by}" if served_by else model
 
 
@@ -160,7 +183,7 @@ def _is_overflow(detail: str) -> bool:
 # A job that failed because the provider (or strata-models) answered 429 or a 5xx, after the client's own waits for an overloaded provider: an
 # outage, not a result of the call. The engine records it as `infra_failure`, so a retry policy, a tolerated stage and the review poller treat it as
 # one (carried on and asked again) and not as a reviewer that gave up. A 4xx other than 429 (a bad request) stays a plain `LlmError`.
-_PROVIDER_TROUBLE = re.compile(r"(?:HTTP|answered) (?:429|5\d\d)\b")
+_PROVIDER_TROUBLE = re.compile(r"(?:HTTP|API|answered) (?:429|5\d\d)\b")
 
 
 def _failure(e: sm.JobFailed) -> LlmError:
@@ -266,7 +289,7 @@ class StrataModelsClient:
             return "response"
         return None
 
-    def _while_unreachable(self, call: Callable[[], _T]) -> _T:
+    def _while_unreachable(self, call: Callable[[], _T], *, retry_failed: bool = True) -> _T:
         first = time.monotonic()
         response_retried = False
         for n, wait in enumerate(self.RETRY_WAITS_S):
@@ -287,7 +310,11 @@ class StrataModelsClient:
                 # billed). Any other error answer would only be repeated.
                 gone = isinstance(e, sm.Unavailable) and "not reachable" in str(e)
                 # The provider's 503 arrives inside a failed job; the service's own as an error answer.
-                busy = "HTTP 503" in str(e) or "answered 503" in str(e)
+                # OpenCode's API words it "OpenCode API 503: ... Inference admission is unavailable" (a burst of these failed reviews on 2026-12-16).
+                # A followed job that has failed stays failed: asking about it again returns the same answer (`retry_failed=False`).
+                busy = any(w in str(e) for w in ("HTTP 503", "answered 503", "API 503")) and (
+                    retry_failed or not isinstance(e, sm.JobFailed)
+                )
                 # A call lost to a restart ("Remote end closed connection", "reset") ran for a long time before it was cut, and says nothing about
                 # a timeout: the service that held it is gone, so asking again after it is back cannot pay for the call twice.
                 dropped = gone and any(
@@ -310,6 +337,24 @@ class StrataModelsClient:
     RESUBMITS = 2
 
     def complete(self, req: LlmRequest) -> LlmResponse:
+        primary, fallback = split_fallback(req.model)
+        if not fallback:
+            return self._complete_resubmitting(req)
+        first = time.monotonic()
+        try:
+            return self._complete_resubmitting(req.model_copy(update={"model": primary}))
+        except LlmInfrastructureError as e:
+            if _REFUSED_REQUEST.search(str(e)):
+                raise  # the request itself was refused (HTTP 4xx other than 429): another model would not be asked the same
+        except LlmError as e:
+            if not _QUOTA_REFUSAL.search(str(e)):
+                raise
+        # The two attempts share the engine's lease: a fallback that could not finish inside it would be run again by another worker.
+        if time.monotonic() - first + self.timeout + sum(self.RETRY_WAITS_S) >= self.LEASE_BUDGET_S:
+            raise LlmInfrastructureError(f"{primary} failed and there is no time left in the lease to ask {fallback}")
+        return self._complete_resubmitting(req.model_copy(update={"model": fallback}))
+
+    def _complete_resubmitting(self, req: LlmRequest) -> LlmResponse:
         first = time.monotonic()
         for attempt in range(self.RESUBMITS + 1):
             try:
@@ -371,7 +416,9 @@ class StrataModelsClient:
         followed for five minutes, strata-models restarted, and the first refused poll failed the whole review). Back again, the job is gone:
         a restart ends a running job as failed ("the service restarted while this ran"), which is `_JobLost`, so the call is sent again."""
         try:
-            raw = self._while_unreachable(lambda: sm.poll(job_id, base_url=self.base_url, timeout=timeout))
+            raw = self._while_unreachable(
+                lambda: sm.poll(job_id, base_url=self.base_url, timeout=timeout), retry_failed=False
+            )
         except sm.JobFailed as e:
             if _RESTARTED.search(str(e)):
                 raise _JobLost(str(e)) from e
@@ -381,11 +428,13 @@ class StrataModelsClient:
         return None if raw is None else _from_chat_answer(sm.ChatAnswer.from_json(raw), raw)
 
     def submit_async(self, req: LlmRequest) -> int:
+        # A batch call has no fallback (it is not a call that waits for an answer): the named model alone is asked.
+        model = split_fallback(req.model)[0]
         try:
             return sm.chat_submit(
                 req.messages,
                 app=req.app,
-                model=req.model or None,
+                model=model or None,
                 system=req.system or None,
                 tools=req.tools or None,
                 tool_choice=req.tool_choice,
