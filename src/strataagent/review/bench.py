@@ -112,6 +112,9 @@ def bench_extras(run: PipelineRun) -> dict[str, Any]:
     what pooling did, and the split of a large pull request, so a result can be re-pooled or cut without a new review."""
     state = cast(dict[str, Any], json.loads(run.state_json or "{}").get("data", {}))
     out: dict[str, Any] = {k: state[k] for k in ("candidates", "pool") if k in state}
+    out.update(
+        {k: state[k] for k in ("diff_chars", "files") if k in state}
+    )  # the size of the pull request, for results by size (bench/bysize.py)
     lg = state.get("large")
     if isinstance(lg, dict):  # a large pull request: how it was split
         plan = cast(dict[str, Any], cast(dict[str, Any], lg).get("plan") or {})
