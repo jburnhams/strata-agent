@@ -57,9 +57,12 @@ def build_tool_group(sess: Session) -> ToolGroup:
         return _answer({"computed": scores})
 
     def _reader_tool(r: Reader) -> ToolSpec:
-        def handle(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        def handle(ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
             if sess.artifact is None:
                 return _err("write the artifact first.")
+            # A reader can take minutes (a model, a review run). The step's transaction is open around a tool call, and the
+            # database drops one idle for 120 s, so release it first (strata-agent #154 did the same for round reviews).
+            ctx.session.commit()
             used = sess.calls.get(r.name, 0)
             if used >= r.max_calls:
                 return _err(f"the most {r.name} readings a run may ask for is {r.max_calls}.")

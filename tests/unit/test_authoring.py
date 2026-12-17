@@ -368,3 +368,25 @@ def test_a_kind_with_a_repeated_or_reserved_reader_name_is_refused():
         register(Kind(name="bad", system_prompt="", criteria=[], readers=(rd,)))
     with pytest.raises(ValueError, match="exactly one judge"):
         register(Kind(name="bad2", system_prompt="", criteria=[], mode="keep_revert"))
+
+
+def test_a_reader_is_asked_with_no_transaction_held_open(db_session: Session, tmp_path: Path):
+    seen: list[bool] = []
+
+    def slow(_b: Any, _a: Any, _m: str, _ap: Any) -> Verdict:
+        seen.append(db_session.in_transaction())
+        return OK
+
+    runner.run_authoring(
+        db_session,
+        GATE,
+        BRIEF,
+        models=MODELS,
+        llm_client=Author(
+            [[_call(1, "write", artifact={"text": "the cat sat"})], [_call(2, "judge")], [_complete(GATE, "failed")]]
+        ),
+        reader_fns={"judge": slow, "sanity": slow},
+        root=tmp_path,
+        max_turns=4,
+    )
+    assert seen == [False]
