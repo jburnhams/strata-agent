@@ -926,6 +926,8 @@ export interface components {
         ArmRow: {
             /** Changed Lines */
             changed_lines: number | null;
+            /** Compactions */
+            compactions: number | null;
             /** Error Kinds */
             error_kinds: {
                 [key: string]: number;
@@ -944,6 +946,8 @@ export interface components {
             median_minutes: number | null;
             /** Model */
             model: string;
+            /** Peak Context */
+            peak_context: number | null;
             /** Posted */
             posted: number | null;
             /** Prs */
@@ -960,6 +964,8 @@ export interface components {
             size: string;
             /** Stale */
             stale: number;
+            /** Switches */
+            switches: number | null;
             /** Third Party */
             third_party: number | null;
             /** Tools */
@@ -2351,6 +2357,12 @@ export interface components {
             retrospective_model: string;
             /** Review Compaction */
             review_compaction: string;
+            /** Review Context Cope */
+            review_context_cope: string;
+            /** Review Context Limits */
+            review_context_limits: string;
+            /** Review Context Route */
+            review_context_route: string;
             /** Review Data Model */
             review_data_model: string;
             /** Review Details Url */

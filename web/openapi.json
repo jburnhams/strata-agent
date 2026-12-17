@@ -321,6 +321,17 @@
       ],
       "title": "Changed Lines"
      },
+     "compactions": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Compactions"
+     },
      "error_kinds": {
       "additionalProperties": {
        "type": "integer"
@@ -377,6 +388,17 @@
       "title": "Model",
       "type": "string"
      },
+     "peak_context": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Peak Context"
+     },
      "posted": {
       "anyOf": [
        {
@@ -422,6 +444,17 @@
      "stale": {
       "title": "Stale",
       "type": "integer"
+     },
+     "switches": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Switches"
      },
      "third_party": {
       "anyOf": [
@@ -470,7 +503,10 @@
      "posted",
      "third_party",
      "resolved_share",
-     "changed_lines"
+     "changed_lines",
+     "peak_context",
+     "compactions",
+     "switches"
     ],
     "title": "ArmRow",
     "type": "object"
@@ -4355,6 +4391,18 @@
       "title": "Review Compaction",
       "type": "string"
      },
+     "review_context_cope": {
+      "title": "Review Context Cope",
+      "type": "string"
+     },
+     "review_context_limits": {
+      "title": "Review Context Limits",
+      "type": "string"
+     },
+     "review_context_route": {
+      "title": "Review Context Route",
+      "type": "string"
+     },
      "review_data_model": {
       "title": "Review Data Model",
       "type": "string"
@@ -4485,6 +4533,9 @@
      "review_tool_shares",
      "review_tool_reveal",
      "review_compaction",
+     "review_context_cope",
+     "review_context_limits",
+     "review_context_route",
      "review_split_chars",
      "review_post",
      "review_diff_format",

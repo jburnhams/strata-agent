@@ -163,6 +163,27 @@ const columns = (since: string): Column<ArmRow>[] => [
     value: r => r.changed_lines ?? -1,
     cell: r => dash(r.changed_lines, x => format.integer(x)),
   },
+  {
+    key: 'peak',
+    header: 'Peak (k)',
+    numeric: true,
+    value: r => r.peak_context ?? -1,
+    cell: r => dash(r.peak_context, x => format.integer(Math.round(x / 1000))),
+  },
+  {
+    key: 'compactions',
+    header: 'Compact',
+    numeric: true,
+    value: r => r.compactions ?? -1,
+    cell: r => dash(r.compactions, x => x.toFixed(2)),
+  },
+  {
+    key: 'switches',
+    header: 'Switch',
+    numeric: true,
+    value: r => r.switches ?? -1,
+    cell: r => dash(r.switches, x => x.toFixed(2)),
+  },
 ]
 
 export function ArmsScreen() {

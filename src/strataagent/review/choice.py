@@ -29,6 +29,12 @@ def index(n: int, data: Mapping[str, Any], key: str) -> int:
     return int.from_bytes(hashlib.sha256(text.encode()).digest()[:8], "big") % n
 
 
+def fraction(data: Mapping[str, Any], key: str) -> float:
+    """A number in [0, 1) fixed by the pull request and the option, for draws that are not equal (`review/context.py`)."""
+    text = f"{data.get('repo')}#{data.get('number')}:choice:{key}"
+    return int.from_bytes(hashlib.sha256(text.encode()).digest()[:8], "big") / 2**64
+
+
 def pick(options: list[T], data: Mapping[str, Any], key: str) -> T:
     """The alternative this pull request uses (`options` must not be empty)."""
     return options[index(len(options), data, key)]

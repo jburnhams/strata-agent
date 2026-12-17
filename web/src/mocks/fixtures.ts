@@ -690,6 +690,9 @@ export const initialArms: ArmRow[] = [
     third_party: 0.5,
     resolved_share: 0.25,
     changed_lines: 300,
+    peak_context: 96000,
+    compactions: 0.5,
+    switches: 0.1,
   },
   {
     model: 'small',
@@ -712,6 +715,9 @@ export const initialArms: ArmRow[] = [
     third_party: null,
     resolved_share: null,
     changed_lines: null,
+    peak_context: null,
+    compactions: null,
+    switches: null,
   },
 ]
 export const armReviews = [1, 4]

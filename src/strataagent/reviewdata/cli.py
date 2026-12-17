@@ -272,6 +272,42 @@ def cmd_compare(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_peak_fit(a: argparse.Namespace) -> int:
+    """Refit the peak-context predictor (`review/context.py`) on the finished reviews that recorded a peak, and print it beside the one in use."""
+    from sqlalchemy import select
+
+    from strataagent.models import RdPr, RdReviewRun
+    from strataagent.review import context
+
+    since = compare.parse_since(a.since) if a.since else compare.since_default()
+    with db.session() as s:
+        prs = {(p.repo, p.number): p for p in s.scalars(select(RdPr))}
+        data: list[tuple[int, int, bool, int]] = []
+        for r in s.scalars(select(RdReviewRun).where(RdReviewRun.created >= since, RdReviewRun.status == "done")):
+            pr = prs.get((r.repo, r.number))
+            if pr is not None and r.peak_context:
+                data.append(
+                    (
+                        pr.additions + pr.deletions,
+                        pr.changed_files,
+                        "glm" in compare.arm_of(r.config_json)[0],
+                        r.peak_context,
+                    )
+                )
+    result = context.fit(data)
+    current = {"version": context.VERSION, "coef": context.COEF, "shift": context.SHIFT, "sigma": context.SIGMA}
+    if a.json:
+        print(json.dumps({"fitted": result, "current": current}, indent=1))
+    elif result is None:
+        print(f"{len(data)} reviews with a recorded peak since {since:%Y-%m-%d}: too few (or no GLM ones) to fit")
+    else:
+        print(f"fitted on {result['n']} reviews: R2 {result['r2']}, sigma {result['sigma']}")
+        print(f"  fitted  {result['coef']} {result['shift']}")
+        print(f"  in use  {current['coef']} {current['shift']} sigma {current['sigma']} ({current['version']})")
+        print("To adopt it, edit COEF/SHIFT/SIGMA in review/context.py and bump VERSION.")
+    return 0
+
+
 def cmd_golden(a: argparse.Namespace) -> int:
     """Label every pull request from its judged reviews and what became of them (`golden.py`): print the summary, and
     with `--out` write one JSON line per labelled pull request."""
@@ -921,6 +957,12 @@ def add_parser(sub: Any) -> None:
     )
     cp.add_argument("--json", action="store_true")
     cp.set_defaults(fn=cmd_compare)
+    pf = rsub.add_parser("peak-fit", help="refit the peak-context predictor on the reviews that recorded their peak")
+    pf.add_argument(
+        "--since", help="ISO date or time (UTC) to start from; default the day the review_model split went live"
+    )
+    pf.add_argument("--json", action="store_true")
+    pf.set_defaults(fn=cmd_peak_fit)
     st = rsub.add_parser("stats", help="what the store holds")
     st.add_argument("--top", type=int, default=25)
     st.add_argument("--json", action="store_true")

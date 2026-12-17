@@ -17,6 +17,11 @@ def test_an_arm_is_the_model_asked_for_the_model_that_served_it_and_the_tool_opt
     assert compare.arm_of(json.dumps(cfg)) == ("glm>free", "glm-5.3", "tool_shares=History=100")
     assert compare.arm_of(json.dumps({"model": "small"})) == ("small", "?", "")
     assert compare.arm_of("not json") == ("?", "?", "")
+    assert compare.arm_of(json.dumps({"model": "small", "context_cope": "compact"})) == (
+        "small",
+        "?",
+        "context_cope=compact",
+    )
 
 
 @pytest.mark.parametrize(
@@ -34,7 +39,9 @@ def test_rows_report_medians_and_means_of_the_finished_reviews_only() -> None:
     arm.seconds, arm.turns, arm.list_usd = [60.0, 180.0], [8, 10], [0.02, 0.04]
     arm.found, arm.posted, arm.third, arm.lines = [2, 4], [2, 3], [0, 1], [50, 150]
     arm.ours_items, arm.ours_resolved = 4, 1
+    arm.peaks, arm.compactions, arm.switches = [80_000, 120_000], [0, 2], [0, 1]
     (row,) = compare.rows([arm])
+    assert (row["peak_context"], row["compactions"], row["switches"]) == (100_000, 1, 0.5)
     assert (row["reviews"], row["prs"], row["failed"], row["stale"], row["finished"]) == (4, 2, 1, 1, 2)
     assert (row["errors"], row["retried"], row["error_kinds"]) == (3, 1, {"quota": 2, "outage": 1})
     assert (row["median_minutes"], row["turns"], row["list_usd"]) == (2.0, 9, 0.03)
@@ -50,6 +57,7 @@ def test_an_arm_with_no_finished_review_has_blanks_not_zeros() -> None:
     arm.runs = arm.failed = 2
     (row,) = compare.rows([arm])
     assert (row["median_minutes"], row["posted"], row["resolved_share"]) == (None, None, None)
+    assert (row["peak_context"], row["compactions"], row["switches"]) == (None, None, None)
     assert " -" in compare.render([row])
 
 
@@ -208,3 +216,42 @@ def test_the_api_serves_the_arms_and_filters_the_reviews_to_one(client: TestClie
     assert [i["id"] for i in page["items"]] == [ids["2failed"]]
     assert client.get("/api/reviews/summary", params={**params, "size": "2000+"}).json()["total"] == 1
     assert client.get("/api/reviews/arms", params={"since": "yesterday"}).status_code == 400
+
+
+def test_peak_fit_prints_the_fit_or_says_there_are_too_few(
+    db_session: Session, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ids = seed(db_session)  # three reviews, none with a recorded peak
+    assert ids
+    args = argparse.Namespace(since=None, json=False)
+    assert cli.cmd_peak_fit(args) == 0
+    assert "too few" in capsys.readouterr().out
+    args.json = True
+    assert cli.cmd_peak_fit(args) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["fitted"] is None
+    assert out["current"]["version"]
+
+
+def test_peak_fit_reports_a_fit_beside_the_one_in_use(
+    db_session: Session, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from strataagent.review import context
+
+    ids = seed(db_session)
+    assert ids
+    from sqlalchemy import update
+
+    from strataagent.models import RdReviewRun
+
+    db_session.execute(update(RdReviewRun).values(peak_context=90_000))
+    db_session.commit()
+    monkeypatch.setattr(
+        context,
+        "fit",
+        lambda rows: {"n": len(rows), "r2": 0.2, "sigma": 0.5, "coef": {"const": 1.0}, "shift": {"glm": 0.3}},
+    )
+    assert cli.cmd_peak_fit(argparse.Namespace(since=None, json=False)) == 0
+    out = capsys.readouterr().out
+    assert "fitted on" in out
+    assert "in use" in out

@@ -635,6 +635,10 @@ class RdReviewRun(Base):
     cost_usd: Mapped[float] = mapped_column(Float)
     list_cost_usd: Mapped[float] = mapped_column(Float)
     seconds: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
+    # The largest request the review sent (`engine.context_of`), and how often its history was compacted or its model switched up the ladder; None before the columns.
+    peak_context: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    compactions: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    switches: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
 
 
 class RdSync(Base):

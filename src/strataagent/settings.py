@@ -42,6 +42,13 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_compaction   `off` (default), or `<characters>:<turns>` such as `120000:4`: once the review's messages hold that many characters, tool results older
                       than that many turns become stubs the model can `Read` back (engine.Compaction). Off until measured. `context:<tokens>` is a safety net
                       for a model of that context size: compaction starts at 60 % of it (about 4 characters a token), 4 turns kept.
+  review_context_cope `off` (default), `compact`, `switch` or `compact+switch`: how a review copes as its measured context nears its model's limit (review_context_limits). `compact` stubs
+                      old tool results at 80 % of the limit; `switch` moves the rest of the run to the next model up the limits at 90 %; `compact+switch` compacts, then switches when
+                      compaction keeps being needed. Alternatives (`compact|switch|compact+switch`) are drawn once per pull request, like review_model, and recorded (review/context.py).
+  review_context_limits  `model=tokens` pairs: the context each review model is trusted with (a policy, not its window). Default `claude-haiku-5-5-api=100000,glm-5.3-opencode-go-api=150000,small=200000`;
+                      a model not named has 150000. The models above a run's own are where `switch` goes, smallest first.
+  review_context_route  `true` scales each review_model alternative's chance by how likely the pull request's review is to stay under that model's limit (lines and files changed predict it
+                      weakly: it shifts the draw, it does not choose); `false` (default) draws with equal chance.
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text).
 
@@ -165,6 +172,18 @@ def _review_model(value: str) -> str:
     return modelshare.canonical(value.strip())
 
 
+def _context_cope(value: str) -> str:
+    from strataagent.review import context  # local: review imports settings
+
+    return context.canonical_cope(value.strip() or "off")
+
+
+def _context_limits(value: str) -> str:
+    from strataagent.review import context
+
+    return context.canonical_limits(value) if value.strip() else ""
+
+
 def _large_max_comments(value: str) -> str:
     try:
         return _max_comments(value)
@@ -259,6 +278,9 @@ SETTINGS = Settings(
         Setting("review_tool_shares", default="", normalise=_tool_shares),
         Setting("review_tool_reveal", default="", normalise=_tool_reveal),
         Setting("review_compaction", default="off", normalise=_compaction),
+        Setting("review_context_cope", default="off", normalise=_context_cope),
+        Setting("review_context_limits", default="", normalise=_context_limits),
+        Setting("review_context_route", default="false", normalise=boolean),
         Setting("review_split_chars", default="0", normalise=_split_chars),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
@@ -354,6 +376,24 @@ def review_large_max_comments() -> int | None:
     """Comments a large pull request posts at most; None is no limit."""
     value = SETTINGS.get("review_large_max_comments")
     return None if value == "none" else int(value)
+
+
+def review_context_cope_options() -> list[str]:
+    """The alternatives of the context-coping setting, one per `|`; `["off"]` by default."""
+    from strataagent.review import context
+
+    return context.parse_cope(SETTINGS.get("review_context_cope") or "off")
+
+
+def review_context_limits() -> list[tuple[str, int]]:
+    """The context each review model is trusted with, smallest first (review/context.py)."""
+    from strataagent.review import context
+
+    return context.parse_limits(SETTINGS.get("review_context_limits") or context.DEFAULT_LIMITS)
+
+
+def review_context_route() -> bool:
+    return SETTINGS.get("review_context_route") == "true"
 
 
 def review_tool_reveal_options() -> list[dict[str, str]]:
