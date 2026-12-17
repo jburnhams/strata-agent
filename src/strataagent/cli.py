@@ -537,6 +537,10 @@ def cmd_round_review(a: argparse.Namespace) -> int:
     out = Path(a.out) if a.out else None
     if out:
         out.mkdir(parents=True, exist_ok=True)
+    try:  # read once, before any run: a typo is an error, not a traceback halfway through the kits
+        note_files = [Path(f).read_text(encoding="utf-8").strip() for f in a.note_file]
+    except OSError as e:
+        sys.exit(f"--note-file: {e}")
     bad = 0
     for kit in map(Path, a.kits):
         with db.session() as s:
@@ -549,7 +553,7 @@ def cmd_round_review(a: argparse.Namespace) -> int:
                     max_turns=a.max_turns,
                     max_cost_usd=a.max_cost,
                     audio=a.audio,
-                    extra_notes=[*a.note, *(Path(f).read_text(encoding="utf-8").strip() for f in a.note_file)],
+                    extra_notes=[*a.note, *note_files],
                 )
             except (KeyError, ValueError, RuntimeError) as e:
                 sys.exit(str(e))

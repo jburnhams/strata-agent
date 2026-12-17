@@ -158,7 +158,7 @@ class ReviewSession:
         return [r["id"] for r in self.kit.rounds if r["id"] not in self.tried]
 
     def more(self) -> list[str]:
-        """What a review must also have used: the speech (when the kit has clips) and the second opinion (a third of the
+        """What a review must also have used: the speech (with `--audio`, when the kit has a listenable clip) and the second opinion (a third of the
         rounds, unless the solver could not run)."""
         out: list[str] = []
         voiced = sum(1 for r in self.kit.rounds if any(_listenable(s) for s in r["said"]))
@@ -180,12 +180,13 @@ class ReviewSession:
 def _listenable(s: Mapping[str, Any]) -> bool:
     """A line the speech model can be asked about: said before an answer, with a clip of at least half a second that is
     not a recording of a person (a recorded sound is known correct, and a bare sound is mishard)."""
-    return bool(
-        s["clips"]
-        and s.get("before_answer")
-        and s.get("source") != "recorded"
-        and (s.get("seconds") or 0) >= MIN_LISTEN_SECONDS
-    )
+    return bool(s["clips"] and s.get("before_answer") and s.get("source") != "recorded" and not _too_short(s))
+
+
+def _too_short(s: Mapping[str, Any]) -> bool:
+    """A clip known to be under half a second: one with no recorded duration is not assumed short."""
+    secs = s.get("seconds")
+    return secs is not None and secs < MIN_LISTEN_SECONDS
 
 
 def _err(text: str) -> ToolResult:
@@ -258,7 +259,7 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                     {"line": s["line"], "clip": None, "note": "a pre-recorded sound: known correct, not listened to"}
                 )
                 continue
-            if (s.get("seconds") or 0) < MIN_LISTEN_SECONDS:
+            if _too_short(s):
                 out.append(
                     {
                         "line": s["line"],
@@ -331,7 +332,9 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
             return _err(f"the most solves a run may ask for is {MAX_SOLVES}.")
         if rid not in sess.solves:
             try:
-                got = sess.solve_fn(SOLVER_PROMPT.format(round=kitlib.render_blind(kit, r)), sess.solver_model)
+                got = sess.solve_fn(
+                    SOLVER_PROMPT.format(round=kitlib.render_blind(kit, r, notes=False)), sess.solver_model
+                )
             except (ValueError, RuntimeError, OSError, llm.LlmError, sm.Unavailable, sm.JobFailed) as e:
                 sess.solve_failed = True
                 return _err(f"the solver could not run: {e}")

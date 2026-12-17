@@ -426,7 +426,12 @@ def test_the_cli_reviews_a_kit_and_writes_json_and_markdown(
         [done],
     ]  # fmt: skip
 
+    given: list[Any] = []
+    note_file = tmp_path / "notes.txt"
+    note_file.write_text("  from a file  \n", encoding="utf-8")
+
     def fake(s: Session, kit: Any, **kw: Any) -> Any:
+        given.append(kw["extra_notes"])
         kw.update(
             llm_client=Reviewer(steps), root=tmp_path, listen_fn=lambda p: "x",
             solve_fn=lambda prompt, model: {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"},
@@ -448,8 +453,14 @@ def test_the_cli_reviews_a_kit_and_writes_json_and_markdown(
         "--audio",
         "--note",
         "be brief",
+        "--note-file",
+        str(note_file),
     )
     assert got.code == 0, got.out
+    assert given == [["be brief", "from a file"]]
+    missing = run_cli(cli.main, "round-review", str(kit_dir), "--note-file", str(tmp_path / "typo.txt"), check=False)
+    assert missing.code != 0
+    assert "--note-file" in missing.out
     assert "counting: run #" in got.out
     assert "findings=0" in got.out
     assert json.loads((out / "counting.json").read_text(encoding="utf-8"))["summary"] == "Fine."
@@ -590,3 +601,27 @@ def test_a_solve_is_asked_once_per_round_and_only_a_done_complete_is_gated(
         _run(sess, "Solve", db_session, tmp_path, round="counting-L0-s11")
     assert calls == ["solver"]
     assert _run(sess, "Complete", db_session, tmp_path, status="blocked", summary="x", criteria=[]).is_error is False
+
+
+def test_a_clip_with_no_recorded_duration_is_still_listened_to_and_the_solver_never_sees_notes(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    seen: list[str] = []
+
+    def solver(prompt: str, model: str) -> dict[str, Any]:
+        seen.append(prompt)
+        return {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"}
+
+    sess = _session(kit_dir, solve=solver)
+    sess.kit.rounds[0]["said"][0]["seconds"] = None
+    assert harness._listenable(sess.kit.rounds[0]["said"][0])  # pyright: ignore[reportPrivateUsage]
+    heard = json.loads(_run(sess, "Listen", db_session, tmp_path, round="counting-L0-s11").text)
+    assert heard[0]["heard"]
+    assert sess.listened == {"counting-L0-s11"}
+    sess.kit.rounds[0]["notes"] = ["the first tile is meant to be right"]
+    sess.kit.kind["levels"][0]["notes"] = ["step 0 is deliberately easy"]
+    assert "meant to be right" in kitlib.render_blind(sess.kit, sess.kit.rounds[0])
+    assert "meant to be right" in kitlib.notes_block(sess.kit)
+    _run(sess, "Solve", db_session, tmp_path, round="counting-L0-s11")
+    assert "meant to be right" not in seen[0]
+    assert "deliberately easy" not in seen[0]

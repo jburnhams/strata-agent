@@ -81,15 +81,18 @@ def dossier(kit: Kit) -> str:
 def notes_block(kit: Kit, extra: Sequence[str] = ()) -> str:
     """Instructions to the reviewer at every level, as text for the first message: those the caller gave this run (`--note`),
     those the kit carries for the whole kind (`notes` in kit.json), then each step's (`levels[n].notes`, also shown by
-    ShowRound for a round of that step) and any round's own (`notes` on the round, shown by ShowRound)."""
+    ShowRound for a round of that step) and any round's own (`notes` on the round, also shown by ShowRound)."""
     parts = [f"- {n}" for n in (*extra, *cast(list[str], kit.doc.get("notes") or []))]
     for n, step in enumerate(cast(list[Json], kit.kind.get("levels") or [])):
         parts += [f"- Step {n}: {t}" for t in cast(list[str], step.get("notes") or [])]
+    for r in kit.rounds:
+        parts += [f"- Round {r['id']}: {t}" for t in cast(list[str], r.get("notes") or [])]
     return ("NOTES FOR THIS REVIEW\n" + "\n".join(parts) + "\n\n") if parts else ""
 
 
-def render_blind(kit: Kit, r: Mapping[str, Any]) -> str:
-    """A round as a learner meets it, in words: no answer, no feedback, nothing said only after a tap."""
+def render_blind(kit: Kit, r: Mapping[str, Any], *, notes: bool = True) -> str:
+    """A round as a learner meets it, in words: no answer, no feedback, nothing said only after a tap. `notes` adds the
+    instructions to the reviewer for the round and its step: never given to the blind solver, which answers as a learner."""
     b = cast(Json, r["blind"])
     level = r.get("level")
     steps = cast(list[Json], kit.kind.get("levels") or [])
@@ -139,13 +142,10 @@ def render_blind(kit: Kit, r: Mapping[str, Any]) -> str:
         if s.get("before_answer")
     ]
     out.append("Lines said before any answer: " + (" | ".join(asked) or "none"))
-    out += [f"Note: {t}" for t in cast(list[str], r.get("notes") or [])]
-    steps_notes = (
-        cast(list[str], steps[int(level)].get("notes") or [])
-        if level is not None and 0 <= int(level) < len(steps)
-        else []
-    )
-    out += [f"Step note: {t}" for t in steps_notes]
+    if notes:
+        out += [f"Note: {t}" for t in cast(list[str], r.get("notes") or [])]
+        if level is not None and 0 <= int(level) < len(steps):
+            out += [f"Step note: {t}" for t in cast(list[str], steps[int(level)].get("notes") or [])]
     return "\n".join(out)
 
 
