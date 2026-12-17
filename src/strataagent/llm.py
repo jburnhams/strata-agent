@@ -183,7 +183,7 @@ def _is_overflow(detail: str) -> bool:
 # A job that failed because the provider (or strata-models) answered 429 or a 5xx, after the client's own waits for an overloaded provider: an
 # outage, not a result of the call. The engine records it as `infra_failure`, so a retry policy, a tolerated stage and the review poller treat it as
 # one (carried on and asked again) and not as a reviewer that gave up. A 4xx other than 429 (a bad request) stays a plain `LlmError`.
-_PROVIDER_TROUBLE = re.compile(r"(?:HTTP|answered) (?:429|5\d\d)\b")
+_PROVIDER_TROUBLE = re.compile(r"(?:HTTP|API|answered) (?:429|5\d\d)\b")
 
 
 def _failure(e: sm.JobFailed) -> LlmError:
@@ -289,7 +289,7 @@ class StrataModelsClient:
             return "response"
         return None
 
-    def _while_unreachable(self, call: Callable[[], _T]) -> _T:
+    def _while_unreachable(self, call: Callable[[], _T], *, retry_failed: bool = True) -> _T:
         first = time.monotonic()
         response_retried = False
         for n, wait in enumerate(self.RETRY_WAITS_S):
@@ -310,7 +310,11 @@ class StrataModelsClient:
                 # billed). Any other error answer would only be repeated.
                 gone = isinstance(e, sm.Unavailable) and "not reachable" in str(e)
                 # The provider's 503 arrives inside a failed job; the service's own as an error answer.
-                busy = "HTTP 503" in str(e) or "answered 503" in str(e)
+                # OpenCode's API words it "OpenCode API 503: ... Inference admission is unavailable" (a burst of these failed reviews on 2026-12-16).
+                # A followed job that has failed stays failed: asking about it again returns the same answer (`retry_failed=False`).
+                busy = any(w in str(e) for w in ("HTTP 503", "answered 503", "API 503")) and (
+                    retry_failed or not isinstance(e, sm.JobFailed)
+                )
                 # A call lost to a restart ("Remote end closed connection", "reset") ran for a long time before it was cut, and says nothing about
                 # a timeout: the service that held it is gone, so asking again after it is back cannot pay for the call twice.
                 dropped = gone and any(
@@ -412,7 +416,9 @@ class StrataModelsClient:
         followed for five minutes, strata-models restarted, and the first refused poll failed the whole review). Back again, the job is gone:
         a restart ends a running job as failed ("the service restarted while this ran"), which is `_JobLost`, so the call is sent again."""
         try:
-            raw = self._while_unreachable(lambda: sm.poll(job_id, base_url=self.base_url, timeout=timeout))
+            raw = self._while_unreachable(
+                lambda: sm.poll(job_id, base_url=self.base_url, timeout=timeout), retry_failed=False
+            )
         except sm.JobFailed as e:
             if _RESTARTED.search(str(e)):
                 raise _JobLost(str(e)) from e

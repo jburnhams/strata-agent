@@ -9,6 +9,12 @@ GLM reviews failed for hours with "OpenCode quota is at its reserve" because str
 - `src/strataagent/llm.py`: `with_fallback`/`split_fallback`; `StrataModelsClient.complete` retries once on the fallback after a quota refusal or an infrastructure failure (other failures are raised); `preferring` keeps later turns on the fallback's model once it has answered.
 - `docs/review.md`, `tests/unit/test_llm.py`.
 
+## 2026-12-16 (`claude/retry-api-503`)
+
+**A provider's "API 503" is waited out like "HTTP 503"**
+GLM 5.3 reviews failed in a burst on 2026-12-16 with `OpenCode API 503: Inference admission is unavailable` and were recorded failed with no wait, because only "HTTP 503" and "answered 503" counted as the provider being busy.
+- `src/strataagent/llm.py`: "API 503" counts too, and so does a provider's "API 429/5xx" as an outage (infrastructure: the review is carried on, not recorded failed). `tests/unit/test_llm.py`.
+
 ## 2026-12-16 (`claude/replay-fidelity`)
 
 **A run is rebuilt from its ledger even when its model reuses call ids or a result was cut short; a run that failed before its first turn is infrastructure, not a miss**
