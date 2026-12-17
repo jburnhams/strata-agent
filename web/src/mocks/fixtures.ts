@@ -52,6 +52,9 @@ export const defaultSettings: Settings = {
   review_tool_reveal: '',
   review_tool_shares: '',
   review_compaction: 'off',
+  review_context_cope: 'off',
+  review_context_limits: '',
+  review_context_route: 'false',
   review_split_chars: '0',
   review_data_model: 'small',
   review_workers: '12',
@@ -690,6 +693,9 @@ export const initialArms: ArmRow[] = [
     third_party: 0.5,
     resolved_share: 0.25,
     changed_lines: 300,
+    peak_context: 96000,
+    compactions: 0.5,
+    switches: 0.1,
   },
   {
     model: 'small',
@@ -712,6 +718,9 @@ export const initialArms: ArmRow[] = [
     third_party: null,
     resolved_share: null,
     changed_lines: null,
+    peak_context: null,
+    compactions: null,
+    switches: null,
   },
 ]
 export const armReviews = [1, 4]

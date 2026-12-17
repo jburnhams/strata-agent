@@ -307,7 +307,7 @@ def review_pr(
                 repo,
                 number,
                 head,
-                modelshare.pick(rt.model, {"repo": repo, "number": number}),
+                modelshare.label(rt, repo, number),
                 prior_head_sha=prior_sha,
             ).not_reviewing(reason)
         ):
@@ -395,7 +395,7 @@ def _run_review(
             repo,
             number,
             head,
-            modelshare.pick(rt.model, {"repo": repo, "number": number}),
+            modelshare.label(rt, repo, number),
             prior_head_sha=prior.last_head_sha if prior is not None else "",
             details_base=rt.details_url,
         )
@@ -692,7 +692,7 @@ def _backfill_notes(
             repo,
             pr.number,
             pr.head_sha,
-            modelshare.pick(rt.model, {"repo": repo, "number": pr.number}),
+            modelshare.label(rt, repo, pr.number),
             prior_head_sha=prior_sha,
         ).not_reviewing(row.detail):
             row.noted_at = _now()
@@ -914,7 +914,7 @@ def enqueue_pass(
                         repo,
                         pr.number,
                         pr.head_sha,
-                        modelshare.pick(rt.model, {"repo": repo, "number": pr.number}),
+                        modelshare.label(rt, repo, pr.number),
                         prior_head_sha=prior_sha,
                     ).queued(ahead)
                 except Exception as e:  # the comment is a courtesy: the PR is queued whether or not it is said

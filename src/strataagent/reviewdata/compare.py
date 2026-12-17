@@ -32,7 +32,7 @@ def arm_of(config_json: str) -> tuple[str, str, str]:
     except ValueError:
         return ("?", "?", "")
     served = cfg.get("resolved_models")
-    extras = [f"{k}={_label(cfg[k])}" for k in ("tool_shares", "tool_reveal") if cfg.get(k)]
+    extras = [f"{k}={_label(cfg[k])}" for k in ("tool_shares", "tool_reveal", "context_cope") if cfg.get(k)]
     return (str(cfg.get("model", "?")), str(served) if served else "?", " ".join(extras))
 
 
@@ -70,6 +70,11 @@ class Arm:
     found: list[int] = field(default_factory=lambda: [])
     lines: list[int] = field(default_factory=lambda: [])
     third: list[int] = field(default_factory=lambda: [])  # third-party findings on the same head, per finished run
+    peaks: list[int] = field(
+        default_factory=lambda: []
+    )  # the largest request of each finished review that recorded one
+    compactions: list[int] = field(default_factory=lambda: [])
+    switches: list[int] = field(default_factory=lambda: [])
     ours_items: int = 0
     ours_resolved: int = 0
 
@@ -155,6 +160,10 @@ def build(
         if r.seconds is not None:
             arm.seconds.append(float(r.seconds))
         arm.turns.append(r.turns)
+        if r.peak_context is not None:
+            arm.peaks.append(r.peak_context)
+            arm.compactions.append(r.compactions or 0)
+            arm.switches.append(r.switches or 0)
         arm.list_usd.append(float(r.list_cost_usd))
         arm.posted.append(r.findings_posted)
         arm.found.append(r.findings_total)
@@ -193,6 +202,9 @@ def rows(arms: list[Arm]) -> list[dict[str, Any]]:
                 "third_party": _round(_mean(a.third), 2),
                 "resolved_share": round(a.ours_resolved / a.ours_items, 2) if a.ours_items else None,
                 "changed_lines": _round(_mean(a.lines), 0),
+                "peak_context": round(statistics.median(a.peaks)) if a.peaks else None,
+                "compactions": _round(_mean(a.compactions), 2),
+                "switches": _round(_mean(a.switches), 2),
                 "finished": done,
             }
         )
@@ -206,7 +218,7 @@ def _round(x: float | None, n: int) -> float | None:
 def render(table: list[dict[str, Any]]) -> str:
     head = (
         f"{'model asked':<32}{'served by':<24}{'tools':<26}{'size':<10}{'rev':>4}{'PRs':>4}{'fail':>5}{'stale':>6}{'err':>4}{'retry':>6}"
-        f"{'min':>6}{'turns':>6}{'$list':>7}{'found':>6}{'posted':>7}{'3rd':>6}{'resolved':>9}{'lines':>7}"
+        f"{'min':>6}{'turns':>6}{'$list':>7}{'found':>6}{'posted':>7}{'3rd':>6}{'resolved':>9}{'lines':>7}{'peak k':>7}{'compact':>8}{'switch':>7}"
     )
     lines = [head]
 
@@ -221,11 +233,12 @@ def render(table: list[dict[str, Any]]) -> str:
             f"{r['failed']:>5}{r['stale']:>6}{r['errors']:>4}{r['retried']:>6}"
             f"{f(r['median_minutes'], 6)}{f(r['turns'], 6)}{f(r['list_usd'], 7)}{f(r['found'], 6)}{f(r['posted'], 7)}"
             f"{f(r['third_party'], 6)}{f(r['resolved_share'], 9, True)}{f(r['changed_lines'], 7)}"
+            f"{f(None if r['peak_context'] is None else round(r['peak_context'] / 1000), 7)}{f(r['compactions'], 8)}{f(r['switches'], 7)}"
         )
     lines.append(
         "fail = reviews that ended failed; stale = the head moved first; err = agent runs that ended in an error; retry = errors a later "
         "attempt recovered. min = median minutes; turns/$list/found/posted/3rd are means per finished review; 3rd = findings others left "
-        "on the same head (inline threads only); resolved = share of our inline findings the author resolved; lines = mean added+deleted of the pull request as last collected."
+        "on the same head (inline threads only); resolved = share of our inline findings the author resolved; lines = mean added+deleted of the pull request as last collected. peak k = median largest request in thousands of tokens; compact/switch = mean per review of history compactions and model switches (reviews that recorded them)."
     )
     return "\n".join(lines)
 
@@ -272,3 +285,6 @@ class ArmRow(ApiModel):
     third_party: float | None
     resolved_share: float | None
     changed_lines: float | None
+    peak_context: int | None
+    compactions: float | None
+    switches: float | None
