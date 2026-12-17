@@ -514,6 +514,7 @@ def test_a_place_round_takes_each_piece_once() -> None:
     r = _place_round()
     assert kitlib.judge(r, {"a": ["p1"], "b": ["p2"]})[0] is True
     assert kitlib.judge(r, {"a": ["p1"], "b": ["p1"]})[0] is False
+    assert kitlib.judge(r, {"a": "p1", "b": "p2"})[0] is True  # a lone piece named without a list
     r["key"]["places"][0]["holds"] = 2
     r["key"]["places"][0]["takes"] = ["p1", "p2"]
     assert kitlib.judge(r, {"a": ["p1", "p1"], "b": ["p2"]})[0] is False
