@@ -151,3 +151,54 @@ def test_a_specialist_can_draw_from_the_layout_and_the_author_starts_from_that(d
     assert asked[0]["model"] == "svgdraw-x"
     assert "a red barn, large, halfway down, on the right." in str(asked[0]["prompt"])
     assert [b["id"] for b in answer["blocks"]] == ["barn", "hen"]
+
+
+def test_a_line_may_run_left_or_up_and_an_unknown_shape_or_colour_is_read_leniently():
+    b = make_brief()
+    answer = {
+        "blocks": [
+            {"id": "barn", "shape": "line", "x": 200, "y": 100, "w": -80, "h": -40, "fill": "barn"},
+            {"id": "hen", "shape": "blob", "x": 30, "y": 80, "w": 50, "h": 40, "fill": "nonsense"},
+        ]
+    }
+    blocks = layout.parse(json.dumps(answer), b)
+    assert [x.id for x in blocks] == ["barn", "hen"]  # the leftward line survives
+    assert blocks[1].shape == "rect"  # a shape the prompt does not offer is a box
+    svg = layout.to_svg(b, blocks)
+    assert 'x2="120.0" y2="60.0"' in svg
+    ink = b.palette.get("ink") or next(iter(b.palette.values()))
+    assert f'fill="{ink}"' in svg  # an unknown colour is the ink, not the ground
+
+
+def test_a_layout_with_a_specialist_is_worded_as_that_drawing_and_every_layout_call_is_part_of_the_arms_cost(
+    db_session: Session, tmp_path: Path
+):
+    def run(role: str, params: dict[str, object], app: str, **kw: object) -> dict[str, object]:
+        return {
+            "svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="5" height="5" fill="#b04030"/></svg>'
+        }
+
+    client = WithLayout("not json", [("B", "yes"), ("A", "yes")], [[call(1, "judge")], [complete()]])
+    asked = iter(["not json", json.dumps(ANSWER)])  # the first answer cannot be read: two layout runs
+    client.complete = lambda req, _super=client.complete: (  # type: ignore[method-assign]
+        llm.LlmResponse(text=next(asked)) if req.system == layout.SYSTEM else _super(req)
+    )
+    rows = arms.compare(
+        db_session,
+        [make_brief()],
+        arms=["svg@layout:p+svgdraw-x"],
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        retrospect=False,
+        score=False,
+        experiment="e",
+        specialist_run=run,
+    )
+    assert rows[0].error == "", rows[0].error
+    row = db_session.get_one(AgentRun, rows[0].run_id or 0)
+    assert "rough layout sketch" not in row.spec_json  # a specialist's drawing, not a sketch of blocks
+    assert "svgdraw-x" in row.spec_json
+    layout_runs = db_session.query(AgentRun).filter(AgentRun.template_name == layout.TEMPLATE).all()
+    assert len(layout_runs) == 2
+    assert {r.parent_run_id for r in layout_runs} == {row.id}  # both calls are the arm's cost

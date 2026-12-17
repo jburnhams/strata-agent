@@ -927,13 +927,16 @@ def run_diagram(
         + f"\nYou have {max_turns} turns."
     )
     if start_xml:
+        # `layout:<planner>` is a sketch of simple shapes; `layout:<planner>+<specialist>` is that specialist's drawing from the layout's words
+        sketch = (start_model or "").startswith("layout:") and "+" not in (start_model or "")
+        drawer = (start_model or "").partition("+")[2] if (start_model or "").startswith("layout:") else start_model
         user += (
             "\nA rough layout sketch is already in the picture as the part `draft`: one simple shape per element at the position planned "
             "for it (its colours are the brief's), with no detail and no words. Keep the arrangement where it is right, move or resize "
             "what is not, draw each element properly in place of its block, add the labels, and use remove_part on `draft` (or on its "
             "pieces) once they are replaced."
-            if (start_model or "").startswith("layout:")
-            else f"\nA first drawing by {start_model or 'a specialist drawing model'} is already in the picture as the part `draft` "
+            if sketch
+            else f"\nA first drawing by {drawer or 'a specialist drawing model'} is already in the picture as the part `draft` "
             "(its colours are the brief's). It knows nothing of the labels or the exact positions the brief asks for: keep what is "
             "right, change or replace what is not, add what is missing, and use remove_part on `draft` (or on its pieces) "
             "if it is not worth keeping."

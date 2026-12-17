@@ -14,7 +14,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
-from pydantic import Field
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
@@ -51,7 +50,7 @@ class Block(ApiModel):
     shape: str = "rect"
     x: float
     y: float
-    w: float = Field(gt=0)
+    w: float  # a line's vector may point left or up: the sign is kept for it
     h: float
     fill: str = ""
 
@@ -95,6 +94,12 @@ def parse(text: str, brief: DiagramBrief) -> list[Block]:
             block = Block.model_validate(item)
         except ValueError:
             continue
+        if block.shape not in SHAPES:
+            block = block.model_copy(
+                update={"shape": "rect"}
+            )  # a shape the prompt does not offer is drawn as the box it is
+        if block.shape != "line" and block.w <= 0:
+            continue  # a box with no width cannot be drawn
         if block.id in ids and block.id not in seen:
             seen.add(block.id)
             blocks.append(block)
@@ -108,7 +113,7 @@ def _colour(brief: DiagramBrief, fill: str) -> str:
         return brief.palette[fill]
     if HEX.match(fill):
         return fill  # snapped to the palette when the draft is fitted
-    return next(iter(brief.palette.values()), "#888888")
+    return brief.palette.get("ink") or next(iter(brief.palette.values()), "#888888")  # as `specialist._snap` does
 
 
 def to_svg(brief: DiagramBrief, blocks: list[Block]) -> str:
@@ -186,8 +191,10 @@ def draft(
         budgets=engine.RunBudgets(max_turns=1, max_cost_usd=0.5),
     )
     problem = "no answer"
+    made_ids: list[int] = []
     for _attempt in range(2):
         made = engine.create_run(s, spec)
+        made_ids.append(made.id)
         finished = engine.drive_or_yield(s, made.id, llm_client=client, tools=ToolGroup([]), artifact_root=root)
         row: AgentRun = finished or s.get_one(AgentRun, made.id)
         outcome = cast(dict[str, Any], json.loads(row.outcome_json or "{}"))
@@ -210,5 +217,5 @@ def draft(
             xml, _shapes = specialist.fit(str(got.get("svg") or ""), specialist.DRAFT_ID, box, brief)
         else:
             xml, _shapes = specialist.fit(to_svg(brief, blocks), specialist.DRAFT_ID, box, brief)
-        return xml, {"blocks": [b.model_dump() for b in blocks], "run_id": row.id}
+        return xml, {"blocks": [b.model_dump() for b in blocks], "run_id": row.id, "run_ids": made_ids}
     raise ValueError(problem)
