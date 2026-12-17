@@ -54,7 +54,9 @@ export function describeCost(r: Pick<ReviewItem, 'cost_usd' | 'list_cost_usd'>):
 function RetryButton({ review }: { review: ReviewItem }) {
   const queryClient = useQueryClient()
   const retry = useAsyncAction(async () => {
-    await api.post('/api/reviews/{review_id}/retry', { path: { review_id: review.id } })
+    await api.post('/api/reviews/{review_id}/retry', {
+      path: { review_id: review.id },
+    })
     await queryClient.invalidateQueries({ queryKey: keys.reviews })
   })
   return (
@@ -139,6 +141,13 @@ export function ReviewsScreen() {
   const [q] = useSearchParam<string>('q', { default: '' })
   const [number] = useSearchParam<string>('number', { default: '' })
   const pr = numberParam(number)
+  // One review configuration (a row of the Arms page): the reviews of that arm only.
+  const [model] = useSearchParam<string>('model', { default: '' })
+  const [servedBy] = useSearchParam<string>('served_by', { default: '?' })
+  const [tools] = useSearchParam<string>('tools', { default: '' })
+  const [size] = useSearchParam<string>('size', { default: '' })
+  const [since] = useSearchParam<string>('since', { default: '' })
+  const arm = model ? { model, served_by: servedBy, tools, size, since: since || null } : {}
 
   const filters = {
     repo: repo || null,
@@ -147,13 +156,14 @@ export function ReviewsScreen() {
     number: pr,
     sort,
     order,
+    ...arm,
   }
 
   const summary = useLoad({
-    queryKey: keys.reviewsSummary(repo, q, number),
+    queryKey: keys.reviewsSummary(repo, q, number, arm),
     queryFn: () =>
       api.get('/api/reviews/summary', {
-        query: { repo: repo || null, q: q || null, number: pr },
+        query: { repo: repo || null, q: q || null, number: pr, ...arm },
       }),
   })
   const reviews = useInfiniteLoad({
@@ -169,7 +179,7 @@ export function ReviewsScreen() {
 
   const counts = summary.status === 'ready' ? summary.data : null
   const byStatus = (name: string) => counts?.by_status.find(s => s.status === name)?.count ?? 0
-  const filtered = Boolean(repo || status || q || pr !== null)
+  const filtered = Boolean(repo || status || q || pr !== null || model)
   const repos = (counts?.repos ?? []).map(r => ({
     value: r.repo,
     label: `${r.repo} (${r.count})`,
@@ -179,6 +189,18 @@ export function ReviewsScreen() {
   return (
     <>
       <PageHeader title="Reviews" scope="Every PR head the review poller looked at: reviewed, skipped with its reason, or failed" />
+      <p className="type-body-sm text-ink-soft">
+        {model ? (
+          <>
+            Only reviews asked of <span className="font-mono">{model}</span> and served by <span className="font-mono">{servedBy}</span>
+            {tools ? `, ${tools}` : ''}
+            {size ? `, ${size}` : ''}. <TextLink to="/reviews">Show all</TextLink> ·{' '}
+            <TextLink to="/reviews/arms">All configurations</TextLink>
+          </>
+        ) : (
+          <TextLink to="/reviews/arms">Compare review configurations</TextLink>
+        )}
+      </p>
 
       {summary.status === 'error' ? (
         <LoadError message={summary.message} retry={summary.retry} />

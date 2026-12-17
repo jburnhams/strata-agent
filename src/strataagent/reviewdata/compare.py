@@ -8,17 +8,19 @@ reviews already produced: pull requests differ in size, so a row also shows the 
 where two arms were both used (the same pull request on two heads is the only fair pairing the draw allows)."""
 
 import json
+import re
 import statistics
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from strata_python.contracts import ApiModel
 
-from strataagent.models import RdItem, RdPr, RdReviewRun
+from strataagent.models import AgentRun, PrReview, RdItem, RdPr, RdReviewRun
 
 OURS = "strata-agent"  # the login our reviews are posted under (`rd_items.reviewer`)
 
@@ -36,9 +38,17 @@ def arm_of(config_json: str) -> tuple[str, str, str]:
 
 @dataclass
 class Arm:
-    key: tuple[str, str, str]
+    key: tuple[
+        str, str, str, str
+    ]  # model asked for, model that served it, tool options, size band ('' unless split by size)
     runs: int = 0
-    failed: int = 0  # failed or stale: the review did not finish
+    failed: int = 0  # the review ended failed
+    stale: int = 0  # the head moved while it ran: nothing posted, and no fault of the arm
+    errors: int = (
+        0  # agent runs of these reviews that ended in an error (each one is an attempt that did not give an answer)
+    )
+    retried: int = 0  # of those, the ones a later attempt recovered: the review finished after them
+    error_kinds: dict[str, int] = field(default_factory=lambda: {})
     prs: set[tuple[str, int]] = field(default_factory=lambda: set())
     seconds: list[float] = field(default_factory=lambda: [])
     turns: list[int] = field(default_factory=lambda: [])
@@ -54,6 +64,27 @@ class Arm:
 def _mean(xs: Iterable[float]) -> float | None:
     v = list(xs)
     return sum(v) / len(v) if v else None
+
+
+_KINDS = (
+    ("quota", re.compile(r"reserve is|the call is not made|quota", re.IGNORECASE)),
+    ("outage", re.compile(r"(?:HTTP|API|answered) (?:429|5\d\d)\b|not reachable|restarted", re.IGNORECASE)),
+    ("empty answer", re.compile(r"empty response", re.IGNORECASE)),
+    ("context", re.compile(r"context|too long|overflow", re.IGNORECASE)),
+)
+
+
+def error_kind(outcome_json: str | None) -> str:
+    """What an agent run's error was: a quota refusal, an outage of the provider, an empty answer, a context overflow, or other."""
+    try:
+        data: Any = json.loads(outcome_json or "{}")
+    except ValueError:
+        data = {}
+    err = str(cast(dict[str, Any], data).get("error", "")) if isinstance(data, dict) else ""
+    for name, rx in _KINDS:
+        if rx.search(err):
+            return name
+    return "other"
 
 
 SIZES = ((100, "<100 lines"), (500, "100-499"), (2000, "500-1999"))
@@ -79,21 +110,34 @@ def build(
         key = pr_ids.get(it.pr_id)
         if key is not None:
             items[(key[0], key[1], it.commit_sha)].append(it)
-    arms: dict[tuple[str, str, str], Arm] = {}
+    pipeline_of = {rid: pid for rid, pid in s.execute(select(PrReview.id, PrReview.pipeline_run_id)) if pid is not None}
+    broken: dict[int, list[str]] = defaultdict(
+        list
+    )  # pipeline run -> the error kind of each agent run of it that failed
+    for pid, outcome in s.execute(
+        select(AgentRun.pipeline_run_id, AgentRun.outcome_json).where(
+            AgentRun.status == "failed", AgentRun.pipeline_run_id.is_not(None)
+        )
+    ):
+        if pid is not None:
+            broken[int(pid)].append(error_kind(outcome))
+    arms: dict[tuple[str, str, str, str], Arm] = {}
     for r in runs:
         pr = prs.get((r.repo, r.number))
-        key = arm_of(r.config_json)
-        if by_size:
-            key = (
-                key[0],
-                key[1],
-                " ".join(x for x in (key[2], size_band(pr.additions + pr.deletions) if pr else "?") if x),
-            )
+        key = (*arm_of(r.config_json), (size_band(pr.additions + pr.deletions) if pr else "?") if by_size else "")
         arm = arms.setdefault(key, Arm(key))
         arm.runs += 1
         arm.prs.add((r.repo, r.number))
+        for kind in broken.get(pipeline_of.get(r.pr_review_id, -1), []):
+            arm.errors += 1
+            arm.error_kinds[kind] = arm.error_kinds.get(kind, 0) + 1
+            if r.status == "done":
+                arm.retried += 1
         if r.status != "done":
-            arm.failed += 1
+            if r.status == "stale":
+                arm.stale += 1
+            else:
+                arm.failed += 1
             continue
         if r.seconds is not None:
             arm.seconds.append(float(r.seconds))
@@ -108,21 +152,26 @@ def build(
         mine = [i for i in here if i.reviewer == ours]
         arm.ours_items += len(mine)
         arm.ours_resolved += sum(1 for i in mine if i.resolved)
-    return sorted(arms.values(), key=lambda a: (a.key[2] if by_size else "", -a.runs))
+    return sorted(arms.values(), key=lambda a: (a.key[3], -a.runs))
 
 
 def rows(arms: list[Arm]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for a in arms:
-        done = a.runs - a.failed
+        done = a.runs - a.failed - a.stale
         out.append(
             {
                 "model": a.key[0],
                 "served_by": a.key[1],
                 "tools": a.key[2],
+                "size": a.key[3],
                 "reviews": a.runs,
                 "prs": len(a.prs),
                 "failed": a.failed,
+                "stale": a.stale,
+                "errors": a.errors,
+                "retried": a.retried,
+                "error_kinds": dict(sorted(a.error_kinds.items(), key=lambda kv: -kv[1])),
                 "median_minutes": round(statistics.median(a.seconds) / 60, 1) if a.seconds else None,
                 "turns": _round(_mean(a.turns), 1),
                 "list_usd": _round(_mean(a.list_usd), 3),
@@ -143,7 +192,7 @@ def _round(x: float | None, n: int) -> float | None:
 
 def render(table: list[dict[str, Any]]) -> str:
     head = (
-        f"{'model asked':<34}{'served by':<26}{'tools':<22}{'rev':>4}{'PRs':>4}{'fail':>5}"
+        f"{'model asked':<32}{'served by':<24}{'tools':<18}{'size':<10}{'rev':>4}{'PRs':>4}{'fail':>5}{'stale':>6}{'err':>4}{'retry':>6}"
         f"{'min':>6}{'turns':>6}{'$list':>7}{'found':>6}{'posted':>7}{'3rd':>6}{'resolved':>9}{'lines':>7}"
     )
     lines = [head]
@@ -155,16 +204,58 @@ def render(table: list[dict[str, Any]]) -> str:
 
     for r in table:
         lines.append(
-            f"{r['model'][:33]:<34}{r['served_by'][:25]:<26}{r['tools'][:21]:<22}{r['reviews']:>4}{r['prs']:>4}{r['failed']:>5}"
+            f"{r['model'][:31]:<32}{r['served_by'][:23]:<24}{r['tools'][:17]:<18}{r['size'][:9]:<10}{r['reviews']:>4}{r['prs']:>4}"
+            f"{r['failed']:>5}{r['stale']:>6}{r['errors']:>4}{r['retried']:>6}"
             f"{f(r['median_minutes'], 6)}{f(r['turns'], 6)}{f(r['list_usd'], 7)}{f(r['found'], 6)}{f(r['posted'], 7)}"
             f"{f(r['third_party'], 6)}{f(r['resolved_share'], 9, True)}{f(r['changed_lines'], 7)}"
         )
     lines.append(
-        "min = median minutes; turns/$list/found/posted/3rd are means per finished review; 3rd = findings others left on the same head "
-        "(inline threads only); resolved = share of our inline findings the author resolved; lines = mean added+deleted."
+        "fail = reviews that ended failed; stale = the head moved first; err = agent runs that ended in an error; retry = errors a later "
+        "attempt recovered. min = median minutes; turns/$list/found/posted/3rd are means per finished review; 3rd = findings others left "
+        "on the same head (inline threads only); resolved = share of our inline findings the author resolved; lines = mean added+deleted."
     )
     return "\n".join(lines)
 
 
+def review_ids(s: Session, *, since: datetime, model: str, served_by: str, tools: str = "", size: str = "") -> set[int]:
+    """The `pr_reviews` ids of one arm (the row `rows` shows for these values): what the Reviews page filters on when a row is clicked."""
+    lines = {(p.repo, p.number): p.additions + p.deletions for p in s.scalars(select(RdPr))} if size else {}
+    found: set[int] = set()
+    for r in s.scalars(select(RdReviewRun).where(RdReviewRun.created >= since)):
+        if arm_of(r.config_json) != (model, served_by, tools):
+            continue
+        if size:
+            n = lines.get((r.repo, r.number))
+            if (size_band(n) if n is not None else "?") != size:
+                continue
+        found.add(r.pr_review_id)
+    return found
+
+
 def since_default() -> datetime:
     return datetime(2026, 12, 16, 13, 40, tzinfo=UTC)  # the day the split of `review_model` went live
+
+
+class ArmRow(ApiModel):
+    """One row of `rows`, as `GET /api/reviews/arms` sends it (the Arms page)."""
+
+    model: str
+    served_by: str
+    tools: str
+    size: str
+    reviews: int
+    finished: int
+    prs: int
+    failed: int
+    stale: int
+    errors: int
+    retried: int
+    error_kinds: dict[str, int]
+    median_minutes: float | None
+    turns: float | None
+    list_usd: float | None
+    found: float | None
+    posted: float | None
+    third_party: float | None
+    resolved_share: float | None
+    changed_lines: float | None
