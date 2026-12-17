@@ -292,6 +292,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reviews/arms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Review Arms
+         * @description The review configurations used on real pull requests since `since` (default: the day the model split went live), one row each.
+         */
+        get: operations["get_review_arms_api_reviews_arms_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reviews/summary": {
         parameters: {
             query?: never;
@@ -898,6 +918,60 @@ export interface components {
             pareto_count: number;
             /** Preset */
             preset: string;
+        };
+        /**
+         * ArmRow
+         * @description One row of `rows`, as `GET /api/reviews/arms` sends it (the Arms page).
+         */
+        ArmRow: {
+            /** Changed Lines */
+            changed_lines: number | null;
+            /** Compactions */
+            compactions: number | null;
+            /** Error Kinds */
+            error_kinds: {
+                [key: string]: number;
+            };
+            /** Errors */
+            errors: number;
+            /** Failed */
+            failed: number;
+            /** Finished */
+            finished: number;
+            /** Found */
+            found: number | null;
+            /** List Usd */
+            list_usd: number | null;
+            /** Median Minutes */
+            median_minutes: number | null;
+            /** Model */
+            model: string;
+            /** Peak Context */
+            peak_context: number | null;
+            /** Posted */
+            posted: number | null;
+            /** Prs */
+            prs: number;
+            /** Resolved Share */
+            resolved_share: number | null;
+            /** Retried */
+            retried: number;
+            /** Reviews */
+            reviews: number;
+            /** Served By */
+            served_by: string;
+            /** Size */
+            size: string;
+            /** Stale */
+            stale: number;
+            /** Switches */
+            switches: number | null;
+            /** Third Party */
+            third_party: number | null;
+            /** Tools */
+            tools: string;
+            /** Turns */
+            turns: number | null;
         };
         /**
          * ArtifactRef
@@ -2283,6 +2357,12 @@ export interface components {
             retrospective_model: string;
             /** Review Compaction */
             review_compaction: string;
+            /** Review Context Cope */
+            review_context_cope: string;
+            /** Review Context Limits */
+            review_context_limits: string;
+            /** Review Context Route */
+            review_context_route: string;
             /** Review Data Model */
             review_data_model: string;
             /** Review Details Url */
@@ -3177,6 +3257,11 @@ export interface operations {
                 order?: "asc" | "desc";
                 after?: string | null;
                 limit?: number;
+                model?: string | null;
+                served_by?: string;
+                tools?: string;
+                size?: string;
+                since?: string | null;
             };
             header?: never;
             path?: never;
@@ -3204,12 +3289,49 @@ export interface operations {
             };
         };
     };
+    get_review_arms_api_reviews_arms_get: {
+        parameters: {
+            query?: {
+                since?: string | null;
+                by_size?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArmRow"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_reviews_summary_api_reviews_summary_get: {
         parameters: {
             query?: {
                 repo?: string | null;
                 number?: number | null;
                 q?: string | null;
+                model?: string | null;
+                served_by?: string;
+                tools?: string;
+                size?: string;
+                since?: string | null;
             };
             header?: never;
             path?: never;

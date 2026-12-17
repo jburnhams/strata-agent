@@ -247,7 +247,15 @@ def answer_question(
         pr_diff = diff_mod.build_diff(co, fmt=rt.diff_format)
         pr_diff.fit(MAX_DIFF_CHARS)
         ws = ReviewWorkspace(co=co, diff=pr_diff, checks={}, numbered=rt.numbered_tools, require_isolation=True)
-        model = modelshare.pick(rt.model, {"repo": pr.repo, "number": pr.number})
+        model = modelshare.pick_for(
+            rt,
+            {
+                "repo": pr.repo,
+                "number": pr.number,
+                "pr_lines": pr.additions + pr.deletions,
+                "pr_files": pr.changed_files,
+            },
+        )
         envelope = build_qa_envelope(
             pr,
             pr_diff,

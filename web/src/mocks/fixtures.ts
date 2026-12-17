@@ -1,4 +1,5 @@
 import type {
+  ArmRow,
   RoundReviewDoc,
   RoundReviewRow,
   BackendInfo,
@@ -51,6 +52,9 @@ export const defaultSettings: Settings = {
   review_tool_reveal: '',
   review_tool_shares: '',
   review_compaction: 'off',
+  review_context_cope: 'off',
+  review_context_limits: '',
+  review_context_route: 'false',
   review_split_chars: '0',
   review_data_model: 'small',
   review_workers: '12',
@@ -212,7 +216,11 @@ export const initialEvents: Record<number, EventRecord[]> = {
       run_id: 2,
       seq: 1,
       kind: 'run_started',
-      payload: { model: 'claude-haiku', priority: 'high', template: 'vectorise' },
+      payload: {
+        model: 'claude-haiku',
+        priority: 'high',
+        template: 'vectorise',
+      },
       created: '2026-11-29T11:30:00Z',
     },
     {
@@ -220,7 +228,11 @@ export const initialEvents: Record<number, EventRecord[]> = {
       run_id: 2,
       seq: 2,
       kind: 'tool_result',
-      payload: { name: 'inspect', is_error: false, image_refs: ['c'.repeat(64)] },
+      payload: {
+        name: 'inspect',
+        is_error: false,
+        image_refs: ['c'.repeat(64)],
+      },
       created: '2026-11-29T11:30:10Z',
     },
     {
@@ -228,7 +240,11 @@ export const initialEvents: Record<number, EventRecord[]> = {
       run_id: 2,
       seq: 3,
       kind: 'tool_result',
-      payload: { name: 'apply_candidate', is_error: true, text: 'Version conflict: expected 1, current is 2.' },
+      payload: {
+        name: 'apply_candidate',
+        is_error: true,
+        text: 'Version conflict: expected 1, current is 2.',
+      },
       created: '2026-11-29T11:30:40Z',
     },
     {
@@ -249,7 +265,11 @@ export const initialEvents: Record<number, EventRecord[]> = {
       run_id: 2,
       seq: 5,
       kind: 'tool_result',
-      payload: { is_error: true, input_cancelled: true, text: 'a tool asked for input and no one answered.' },
+      payload: {
+        is_error: true,
+        input_cancelled: true,
+        text: 'a tool asked for input and no one answered.',
+      },
       created: '2026-11-29T11:30:55Z',
     },
     {
@@ -309,10 +329,30 @@ export const systemNearlyFull: SystemStatus = {
 }
 
 export const initialVectorBackends: BackendInfo[] = [
-  { name: 'vtracer', available: true, version: 'vtracer 0.6.15', presets: [{ name: 'default', params: {} }] },
-  { name: 'potrace', available: true, version: 'potrace 1.16', presets: [{ name: 'default', params: {} }] },
-  { name: 'autotrace', available: false, version: null, presets: [{ name: 'outline', params: {} }] },
-  { name: 'inkvec', available: false, version: null, presets: [{ name: 'default', params: {} }] },
+  {
+    name: 'vtracer',
+    available: true,
+    version: 'vtracer 0.6.15',
+    presets: [{ name: 'default', params: {} }],
+  },
+  {
+    name: 'potrace',
+    available: true,
+    version: 'potrace 1.16',
+    presets: [{ name: 'default', params: {} }],
+  },
+  {
+    name: 'autotrace',
+    available: false,
+    version: null,
+    presets: [{ name: 'outline', params: {} }],
+  },
+  {
+    name: 'inkvec',
+    available: false,
+    version: null,
+    presets: [{ name: 'default', params: {} }],
+  },
 ]
 
 export const initialVectorItems: VectorItemSummary[] = [
@@ -521,7 +561,15 @@ const benchPr = (key: string, message: string) => ({
     },
   ],
   golden: [
-    { file: 'src/cart.py', start_line: 12, end_line: 14, message, severity: 'high', category: 'correctness', found: true },
+    {
+      file: 'src/cart.py',
+      start_line: 12,
+      end_line: 14,
+      message,
+      severity: 'high',
+      category: 'correctness',
+      found: true,
+    },
     {
       file: 'src/cart.py',
       start_line: 20,
@@ -572,10 +620,28 @@ export const initialReviews: ReviewItem[] = [
     minutes: 5,
   }),
   review(2, 'me/app', 5, 'skipped', { detail: 'a draft', minutes: 4 }),
-  review(3, 'me/lib', 9, 'done', { detail: 'clean', run_id: 2, turns: 9, cost_usd: 0.01, list_cost_usd: 0.01, minutes: 3 }),
-  review(4, 'me/lib', 10, 'failed', { detail: 'infra_failure: strata-models is not reachable', minutes: 2 }),
-  review(5, 'me/tools', 2, 'skipped', { detail: 'authored by a bot', minutes: 1 }),
-  review(6, 'me/tools', 3, 'done', { findings_total: 2, run_id: 3, turns: 5, minutes: 0 }), // two findings, all held back: nothing posted, no reason given
+  review(3, 'me/lib', 9, 'done', {
+    detail: 'clean',
+    run_id: 2,
+    turns: 9,
+    cost_usd: 0.01,
+    list_cost_usd: 0.01,
+    minutes: 3,
+  }),
+  review(4, 'me/lib', 10, 'failed', {
+    detail: 'infra_failure: strata-models is not reachable',
+    minutes: 2,
+  }),
+  review(5, 'me/tools', 2, 'skipped', {
+    detail: 'authored by a bot',
+    minutes: 1,
+  }),
+  review(6, 'me/tools', 3, 'done', {
+    findings_total: 2,
+    run_id: 3,
+    turns: 5,
+    minutes: 0,
+  }), // two findings, all held back: nothing posted, no reason given
 ]
 
 function review(id: number, repo: string, number: number, status: string, o: Partial<ReviewItem> & { minutes: number }): ReviewItem {
@@ -603,6 +669,61 @@ function review(id: number, repo: string, number: number, status: string, o: Par
     ...rest,
   }
 }
+
+/** The review configurations of the Arms page: one with errors that were recovered, one clean. `armReviews` are the reviews of the first. */
+export const initialArms: ArmRow[] = [
+  {
+    model: 'glm-5.3-opencode-go-api>free',
+    served_by: 'glm-5.3',
+    tools: '',
+    size: '',
+    reviews: 2,
+    finished: 1,
+    prs: 2,
+    failed: 1,
+    stale: 0,
+    errors: 3,
+    retried: 1,
+    error_kinds: { quota: 2, outage: 1 },
+    median_minutes: 12.5,
+    turns: 14,
+    list_usd: 0.4,
+    found: 3,
+    posted: 2.5,
+    third_party: 0.5,
+    resolved_share: 0.25,
+    changed_lines: 300,
+    peak_context: 96000,
+    compactions: 0.5,
+    switches: 0.1,
+  },
+  {
+    model: 'small',
+    served_by: 'subq-savant-1.4',
+    tools: '',
+    size: '',
+    reviews: 1,
+    finished: 0,
+    prs: 1,
+    failed: 0,
+    stale: 1,
+    errors: 0,
+    retried: 0,
+    error_kinds: {},
+    median_minutes: null,
+    turns: null,
+    list_usd: null,
+    found: null,
+    posted: null,
+    third_party: null,
+    resolved_share: null,
+    changed_lines: null,
+    peak_context: null,
+    compactions: null,
+    switches: null,
+  },
+]
+export const armReviews = [1, 4]
 
 const SHOT = 'd'.repeat(64)
 const CLIP = 'e'.repeat(64)
@@ -654,9 +775,23 @@ export const roundReviewDoc: RoundReviewDoc = {
       seen: 'ROUND sounds-L0-s11\nHeading shown: Find the sound',
       key: 'Right answer: g_t',
       shot: SHOT,
-      said: [{ line: '/t/', before_answer: true, clips: [CLIP], seconds: 0.16, heard: 'Let’s go.' }],
+      said: [
+        {
+          line: '/t/',
+          before_answer: true,
+          clips: [CLIP],
+          seconds: 0.16,
+          heard: 'Let’s go.',
+        },
+      ],
       tried_right: true,
-      solver: { answer: 'g_t', sure: true, also_possible: [], reason: 'matches', agrees_with_key: true },
+      solver: {
+        answer: 'g_t',
+        sure: true,
+        also_possible: [],
+        reason: 'matches',
+        agrees_with_key: true,
+      },
     },
     {
       id: 'sounds-L1-s11',
@@ -666,7 +801,15 @@ export const roundReviewDoc: RoundReviewDoc = {
       seen: 'ROUND sounds-L1-s11',
       key: 'Right answer: g_z',
       shot: null,
-      said: [{ line: 'Yes!', before_answer: false, clips: [], seconds: null, heard: null }],
+      said: [
+        {
+          line: 'Yes!',
+          before_answer: false,
+          clips: [],
+          seconds: null,
+          heard: null,
+        },
+      ],
       tried_right: false,
       solver: null,
     },

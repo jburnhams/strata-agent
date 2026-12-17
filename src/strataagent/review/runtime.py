@@ -26,6 +26,7 @@ def make_runtime(
     repositories can be read and nothing can be posted."""
     shares_opts = settings.review_tool_shares_options()
     reveal_opts = settings.review_tool_reveal_options()
+    cope_opts = settings.review_context_cope_options()
     gh = ReviewGitHub(user_agent="strata-agent-review")
     return ReviewRuntime(
         gh=gh,
@@ -46,6 +47,10 @@ def make_runtime(
         tool_reveal=reveal_opts[0],
         tool_shares_alts=shares_opts if len(shares_opts) > 1 else [],
         tool_reveal_alts=reveal_opts if len(reveal_opts) > 1 else [],
+        context_cope=cope_opts[0],
+        context_cope_alts=cope_opts if len(cope_opts) > 1 else [],
+        context_limits=settings.review_context_limits(),
+        context_route=settings.review_context_route(),
     )
 
 

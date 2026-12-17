@@ -2,6 +2,32 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-17 (`claude/context-routing`)
+
+**Context-aware reviews: limits per model, size-weighted routing, and compact / switch / compact then switch**
+Asked for (owner): route probabilistically on key features, give each model a context limit (lower for Haiku), compact when approaching it, switch to a larger-context model for the rest of the run when compaction keeps being needed, and randomise the cope method over real reviews so they can be compared.
+- `engine.py`: `ContextPolicy` (cope, limit, ladder of larger-limit models, thresholds); before each request `cope_with_context` reads the last answer's measured context (`context_of`: the provider's input count already includes cache reads) and compacts at 80 % of the limit (stubs old tool results, `compact_history(force=True)`), switches one rung up at 90 % (`switch`), or after repeated compactions or when nothing is left to stub (`compact+switch`). The model moved to, the limit, the peak and the switches are kept in run state and survive a continued run; events `compaction` and `context_switch`.
+- `review/context.py`: the limits table (default Haiku 100k, GLM 150k, `small` 200k), cope parsing, the peak predictor (ln peak on ln lines and ln files, a GLM shift; fitted on 441 reviews, R2 about 0.1, so weak) and `pick_weighted`.
+- Settings: `review_context_cope` (`off` default; `a|b` alternatives drawn once per pull request, hashed like the other options), `review_context_limits`, `review_context_route` (scales each `review_model` alternative's chance by its chance of staying under its limit, floor 5 %; a model is never excluded).
+- Recording: `rd_review_runs.peak_context`, `compactions`, `switches` (migration `3b9c1d5e7a24`); the configuration records the drawn cope and, when routing, the model the run really drew. The Review configurations page and `review-data compare` gain peak (median k tokens), compactions and switches columns and show the cope in the tools label. `review-data peak-fit` refits the predictor from the store.
+- Status comments name the model only when it is known before the pull request is sized.
+- `docs/review.md`, `tests/unit/test_review_context.py`, `tests/unit/test_engine.py`, `tests/unit/test_review_compare.py`.
+
+## 2026-12-17 (`claude/review-compare`)
+
+**`strata-agent review-data compare`: the review configurations used on real pull requests, side by side**
+Asked for (owner): with evals off, judge options from real reviews: which combinations were used and their time, cost, findings count and third-party findings.
+- `src/strataagent/reviewdata/compare.py`, `cli.py`: one row per arm (model asked for, model that served it, tool shares/reveal drawn): reviews, pull requests, failed, median minutes, mean turns, list cost, findings found and posted, third-party inline findings on the same head, share of ours resolved, mean changed lines; `--by-size` splits by changed lines; `--json`, `--since`, `--third`.
+- Failure columns: failed (ended failed), stale (the head moved), errors (agent runs that ended in an error, by kind: quota refusal, outage, empty answer, context, other), retried (errors a later attempt recovered).
+- Web: a Review configurations page (`/reviews/arms`, `GET /api/reviews/arms`) with the same columns; a row links to the Reviews page filtered to that arm (`model`, `served_by`, `tools`, `size`, `since` on `GET /api/reviews` and `/summary`), and the failed count to its failed reviews.
+- `docs/review-data.md`, `tests/unit/test_review_compare.py`, `web/tests/integration/ArmsScreen.test.tsx`.
+
+## 2026-12-16 (`claude/round-review-audio-optin`)
+
+**Round review: audio is opt-in, and notes at every level.** Jonathan: pre-recorded sounds like /t/ are known correct and tiny clips are mishard, so the model should not listen to them; sounds should not go to the model by default (a voice fault is a separate concern, what matters is what the round is told to say); where a kind would benefit audio can be included; and the prompt should take optional instructions at different levels.
+- `roundreview/harness.py`: `audio` (default off) removes the `Listen` tool, its gate and its prompt text (`system_prompt(audio)`); with it, `Listen` skips `source: recorded` lines and clips under `MIN_LISTEN_SECONDS` (0.5 s), and neither is demanded by the gate (`_listenable`).
+- `roundreview/kit.py`: `notes_block` (run, kit, step notes into the first message), round and step notes and "pre-recorded: known correct" in `render_blind`. `cli.py`: `--audio`, `--note`, `--note-file`.
+- `docs/round-review.md`; `tests/unit/test_round_review.py` (6 new). Flashtap's kit adds `source` (flashtap #207).
 ## 2026-12-16 (`claude/model-fallback`)
 
 **A named model can carry a fallback (`glm-5.3-opencode-go-api>free`): when it refuses for quota, or is out of service, the call is asked again of the fallback group**

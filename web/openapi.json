@@ -307,6 +307,210 @@
     "title": "ArmAggregate",
     "type": "object"
    },
+   "ArmRow": {
+    "description": "One row of `rows`, as `GET /api/reviews/arms` sends it (the Arms page).",
+    "properties": {
+     "changed_lines": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Changed Lines"
+     },
+     "compactions": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Compactions"
+     },
+     "error_kinds": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "title": "Error Kinds",
+      "type": "object"
+     },
+     "errors": {
+      "title": "Errors",
+      "type": "integer"
+     },
+     "failed": {
+      "title": "Failed",
+      "type": "integer"
+     },
+     "finished": {
+      "title": "Finished",
+      "type": "integer"
+     },
+     "found": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Found"
+     },
+     "list_usd": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "List Usd"
+     },
+     "median_minutes": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Median Minutes"
+     },
+     "model": {
+      "title": "Model",
+      "type": "string"
+     },
+     "peak_context": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Peak Context"
+     },
+     "posted": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Posted"
+     },
+     "prs": {
+      "title": "Prs",
+      "type": "integer"
+     },
+     "resolved_share": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resolved Share"
+     },
+     "retried": {
+      "title": "Retried",
+      "type": "integer"
+     },
+     "reviews": {
+      "title": "Reviews",
+      "type": "integer"
+     },
+     "served_by": {
+      "title": "Served By",
+      "type": "string"
+     },
+     "size": {
+      "title": "Size",
+      "type": "string"
+     },
+     "stale": {
+      "title": "Stale",
+      "type": "integer"
+     },
+     "switches": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Switches"
+     },
+     "third_party": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Third Party"
+     },
+     "tools": {
+      "title": "Tools",
+      "type": "string"
+     },
+     "turns": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Turns"
+     }
+    },
+    "required": [
+     "model",
+     "served_by",
+     "tools",
+     "size",
+     "reviews",
+     "finished",
+     "prs",
+     "failed",
+     "stale",
+     "errors",
+     "retried",
+     "error_kinds",
+     "median_minutes",
+     "turns",
+     "list_usd",
+     "found",
+     "posted",
+     "third_party",
+     "resolved_share",
+     "changed_lines",
+     "peak_context",
+     "compactions",
+     "switches"
+    ],
+    "title": "ArmRow",
+    "type": "object"
+   },
    "ArtifactRef": {
     "description": "Metadata for one stored artifact (returned by tools, API routes and run events).",
     "properties": {
@@ -4187,6 +4391,18 @@
       "title": "Review Compaction",
       "type": "string"
      },
+     "review_context_cope": {
+      "title": "Review Context Cope",
+      "type": "string"
+     },
+     "review_context_limits": {
+      "title": "Review Context Limits",
+      "type": "string"
+     },
+     "review_context_route": {
+      "title": "Review Context Route",
+      "type": "string"
+     },
      "review_data_model": {
       "title": "Review Data Model",
       "type": "string"
@@ -4317,6 +4533,9 @@
      "review_tool_shares",
      "review_tool_reveal",
      "review_compaction",
+     "review_context_cope",
+     "review_context_limits",
+     "review_context_route",
      "review_split_chars",
      "review_post",
      "review_diff_format",
@@ -6160,6 +6379,68 @@
        "title": "Limit",
        "type": "integer"
       }
+     },
+     {
+      "in": "query",
+      "name": "model",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Model"
+      }
+     },
+     {
+      "in": "query",
+      "name": "served_by",
+      "required": false,
+      "schema": {
+       "default": "?",
+       "title": "Served By",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "tools",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Tools",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "size",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Size",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "since",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Since"
+      }
      }
     ],
     "responses": {
@@ -6185,6 +6466,67 @@
      }
     },
     "summary": "Get Reviews"
+   }
+  },
+  "/api/reviews/arms": {
+   "get": {
+    "description": "The review configurations used on real pull requests since `since` (default: the day the model split went live), one row each.",
+    "operationId": "get_review_arms_api_reviews_arms_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "since",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Since"
+      }
+     },
+     {
+      "in": "query",
+      "name": "by_size",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "By Size",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ArmRow"
+         },
+         "title": "Response Get Review Arms Api Reviews Arms Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Review Arms"
    }
   },
   "/api/reviews/summary": {
@@ -6237,6 +6579,68 @@
         }
        ],
        "title": "Q"
+      }
+     },
+     {
+      "in": "query",
+      "name": "model",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Model"
+      }
+     },
+     {
+      "in": "query",
+      "name": "served_by",
+      "required": false,
+      "schema": {
+       "default": "?",
+       "title": "Served By",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "tools",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Tools",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "size",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Size",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "since",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Since"
       }
      }
     ],

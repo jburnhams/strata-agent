@@ -12,10 +12,10 @@ import hashlib
 import json
 from typing import Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from strataagent.models import PrReview, RdReviewRun
+from strataagent.models import AgentRun, PrReview, RdReviewRun, RunEvent
 from strataagent.reviewdata import collect, enrich, methods
 
 # Bumped by hand whenever the review prompt, its tools or its post rules change in a way that could change results;
@@ -47,7 +47,61 @@ def config_of(rt: Any, repo: str = "", number: int = 0) -> dict[str, Any]:
     if getattr(rt, "tool_shares_alts", None) or getattr(rt, "tool_reveal_alts", None):
         cfg["tool_shares"] = pipeline.shares_for(rt, data)  # only for a split, so earlier configurations keep their ids
         cfg["tool_reveal"] = pipeline.reveal_for(rt, data)
+    cope = pipeline.cope_for(rt, data)
+    if cope != "off":  # only when on, so earlier configurations keep their ids
+        cfg["context_cope"] = cope
+    if getattr(rt, "context_route", False):
+        cfg["context_route"] = True
     return cfg
+
+
+def _find(obj: Any, key: str) -> Any:
+    """The first value stored under `key` anywhere in a decoded JSON document (None when absent)."""
+    if isinstance(obj, dict):
+        d = cast(dict[str, Any], obj)
+        if key in d:
+            return d[key]
+        for v in d.values():
+            hit = _find(v, key)
+            if hit is not None:
+                return hit
+    elif isinstance(obj, list):
+        for v in cast(list[Any], obj):
+            hit = _find(v, key)
+            if hit is not None:
+                return hit
+    return None
+
+
+def context_of_review(s: Session, pipeline_run_id: int) -> dict[str, Any]:
+    """What the review's agent runs say about their context: the model each drew, the cope method, the peak request and how often history was compacted or
+    the model switched. Empty values for a review from before the context policy."""
+    runs = s.scalars(select(AgentRun).where(AgentRun.pipeline_run_id == pipeline_run_id).order_by(AgentRun.id)).all()
+    out: dict[str, Any] = {"model": None, "cope": None, "peak": None, "compactions": 0, "switches": 0}
+    for r in runs:
+        if out["model"] is None:
+            out["model"] = r.model
+        try:
+            spec = json.loads(r.spec_json)
+            state = json.loads(r.state_json)
+        except ValueError:
+            continue
+        cope = _find(spec, "context_cope")
+        if out["cope"] is None and isinstance(cope, str):
+            out["cope"] = cope
+        peak = _find(state, "ctx_peak")
+        if isinstance(peak, int | float):
+            out["peak"] = max(int(peak), out["peak"] or 0)
+    ids = [r.id for r in runs]
+    if ids:
+        for kind, key in (("compaction", "compactions"), ("context_switch", "switches")):
+            out[key] = int(
+                s.scalar(
+                    select(func.count()).select_from(RunEvent).where(RunEvent.run_id.in_(ids), RunEvent.kind == kind)
+                )
+                or 0
+            )
+    return out
 
 
 def config_id(cfg: dict[str, Any]) -> str:
@@ -95,6 +149,11 @@ def record_review(
     if s.scalars(select(RdReviewRun).where(RdReviewRun.pr_review_id == row.id)).first() is not None:
         return None
     cfg = config_of(rt, row.repo, row.number)
+    ctx = context_of_review(s, row.pipeline_run_id)
+    if cfg.get("context_route") and ctx["model"]:
+        cfg["model"] = ctx["model"]  # a routed draw depends on the pull request's size: the run knows which it was
+    if ctx["cope"] and ctx["cope"] != "off":
+        cfg["context_cope"] = ctx["cope"]
     cfg["resolved_models"] = getattr(usage, "models", "") if usage is not None else ""
     try:
         feat = features_for(s, rt.gh, row.repo, row.number, row.head_sha)
@@ -121,6 +180,9 @@ def record_review(
         cost_usd=float(getattr(usage, "cost_usd", 0) or 0),
         list_cost_usd=float(getattr(usage, "list_cost_usd", None) or getattr(usage, "cost_usd", 0.0) or 0.0),
         seconds=seconds,
+        peak_context=ctx["peak"],
+        compactions=ctx["compactions"],
+        switches=ctx["switches"],
     )
     s.add(run)
     s.commit()
