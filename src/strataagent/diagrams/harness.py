@@ -703,18 +703,21 @@ def rebuild_session(
     )
     replayed_tools = svg_harness.REPLAYED_TOOLS if svg_arm else REPLAYED_TOOLS
     events = list(s.scalars(select(RunEvent).where(RunEvent.run_id == run.id).order_by(RunEvent.seq.asc())))
-    results: dict[str, dict[str, Any]] = {}
+    # A call's id is not always unique over a run (some models number their calls from the start each turn): a result is the
+    # next one recorded under its call's id, in order, so a repeated id does not give an earlier call a later call's result.
+    results: dict[str, list[dict[str, Any]]] = {}
     for ev in events:
         if ev.kind == "tool_result":
             payload = cast(dict[str, Any], json.loads(ev.payload_json))
-            results[str(payload.get("id"))] = payload
+            results.setdefault(str(payload.get("id")), []).append(payload)
     tctx = ToolContext(session=s, run_id=run.id, artifact_root=root)
     for ev in events:
         if ev.kind != "tool_call":
             continue
         call = cast(dict[str, Any], json.loads(ev.payload_json))
         name = str(call.get("name"))
-        res = results.get(str(call.get("id")))
+        queue = results.get(str(call.get("id")))
+        res = queue.pop(0) if queue else None
         if res is None or name not in replayed_tools:
             continue
         # A program that ran but whose parts the drawing refused was an error to the author and still left its definitions
@@ -746,9 +749,12 @@ def rebuild_session(
         if kept_session:
             continue
         if name == "run_python" and not replayed.is_error:
-            was = json.loads(str(res.get("text") or "{}")).get("digest")
+            try:
+                was = json.loads(str(res.get("text") or "{}")).get("digest")
+            except json.JSONDecodeError:
+                was = None  # the ledger keeps a long result cut short: there is no digest to compare
             now = json.loads(replayed.text).get("digest")
-            if was != now:
+            if was is not None and was != now:
                 raise RuntimeError("Could not rebuild the drawing: a script printed different output on replay.")
         if replayed.is_error:
             # Going on would hang later verdicts on a drawing that is not the one they judged.
