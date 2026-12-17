@@ -78,6 +78,9 @@ class ContextRung(ApiModel):
     limit: int = Field(ge=1_000)
 
 
+CopeName = Literal["compact", "switch", "compact+switch"]
+
+
 class ContextPolicy(ApiModel):
     """How a run copes as its context grows (the tokens of each request, measured from the model's own usage report), against `limit`, the context
     the run's model is trusted with (a policy, often below its window: Haiku 5.5 charges five times above 100k tokens).
@@ -88,7 +91,7 @@ class ContextPolicy(ApiModel):
     `repeat_window` turns (it is not keeping up) or the context is still over `switch_at` after it. With no larger model on the ladder a run can
     only compact."""
 
-    cope: Literal["compact", "switch", "compact+switch"]
+    cope: CopeName
     limit: int = Field(ge=1_000)
     ladder: list[ContextRung] = Field(default_factory=lambda: [])
     compact_at: float = Field(default=0.8, gt=0, le=1)

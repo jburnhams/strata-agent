@@ -12,7 +12,7 @@ a model whose limit the review is likely to exceed is drawn less often, never ex
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from strataagent import engine
 from strataagent.review import choice
@@ -91,7 +91,7 @@ def policy_for(model: str, cope: str, limits: list[tuple[str, int]]) -> engine.C
     if cope == "off":
         return None
     return engine.ContextPolicy(
-        cope=cope,  # pyright: ignore[reportArgumentType]
+        cope=cast(engine.CopeName, cope),
         limit=limit_of(model, limits),
         ladder=ladder_above(model, limits) if "switch" in cope else [],
     )
