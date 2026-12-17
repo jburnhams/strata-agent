@@ -13,7 +13,7 @@ from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import Field
 from sqlalchemy import func, select
@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent import llm, settings
-from strataagent.diagrams import fidelity, harness, profiles, specialist
+from strataagent.diagrams import fidelity, harness, layout, profiles, specialist
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun, RunEvent
 
@@ -235,6 +235,7 @@ def compare(
 
     def one(row: ArmRow, db_session: Session) -> ArmRow:
         start_xml: str | None = None
+        layout_runs: list[int] = []
         start_model = split_start(row.arm)[1]
 
         def _run(kind: Literal["shapes", "svg"], profile: str | None) -> harness.DiagramResult:
@@ -279,7 +280,21 @@ def compare(
                 return row
         try:
             kind, profile = parse_arm(row.arm)
-            if start_model is not None:
+            if start_model is not None and start_model.startswith(layout.PREFIX):
+                db_session.commit()  # the model may take a while: no transaction held open meanwhile
+                planner, _, drawer = start_model.removeprefix(layout.PREFIX).partition(layout.SPLIT)
+                start_xml, planned = layout.draft(
+                    db_session,
+                    by_title[row.brief],
+                    model=planner,
+                    specialist_model=drawer or None,
+                    run=specialist_run or (specialist.runner() if drawer else None),
+                    client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
+                    root=root,
+                    experiment=experiment,
+                )
+                layout_runs = [int(i) for i in cast(list[Any], planned.get("run_ids") or [])]
+            elif start_model is not None:
                 from strataagent.diagrams import specialist_eval  # imports ArmRow from here
 
                 start_xml = specialist_eval.stored_draft(db_session, by_title[row.brief], start_model, root=root)
@@ -301,6 +316,12 @@ def compare(
         if down is not None:
             row.run_id, row.error, row.infra, row.status = res.run.id, down, True, res.run.status
             return row
+        for made in (
+            layout_runs
+        ):  # the layout calls are part of what the arm cost: link them to the author's run for `tree_cost`
+            if (layout_row := db_session.get(AgentRun, made)) is not None:
+                layout_row.parent_run_id = res.run.id
+        db_session.commit()
         row.run_id = res.run.id
         row.status = res.run.status
         row.problems = res.problems

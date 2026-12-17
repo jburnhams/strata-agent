@@ -793,8 +793,37 @@ def cmd_diagram_export(a: argparse.Namespace) -> int:
         if f.name != "index.json"
     }
     with db.session() as s:
-        manifest = export.export(s, a.experiment, Path(a.out), briefs)
+        renames: dict[tuple[str, str], str] = {}
+        for item in cast(list[str], a.rename or []):
+            key, _, new = item.partition("=")
+            experiment, _, arm = key.partition(":")
+            if not (experiment and arm and new):
+                raise SystemExit(f"--rename {item!r}: give EXPERIMENT:ARM=NEW, each part non-empty.")
+            renames[(experiment, arm)] = new
+        manifest = export.export(s, a.experiment, Path(a.out), briefs, rename=renames)
     print(f"{len(manifest['drawings'])} drawings of {len(manifest['briefs'])} briefs in {a.out}")
+    return 0
+
+
+def cmd_diagram_overview(a: argparse.Namespace) -> int:
+    """Write a copy of a corpus folder in which every brief has a layout overview, written by a model that reads the whole specification."""
+    from strataagent import llm, settings
+    from strataagent.diagrams import overview
+
+    tiers = {t.strip() for t in str(a.tier).split(",")} if a.tier else None
+    client = llm.StrataModelsClient(base_url=settings.models_url())
+    with db.session() as s:
+        done = overview.add_to_corpus(
+            s,
+            Path(a.corpus),
+            Path(a.out),
+            model=a.model,
+            client=client,
+            tiers=tiers,
+            experiment=a.experiment,
+            drawings=Path(a.drawings) if a.drawings else None,
+        )
+    print(f"{len(done)} briefs with an overview in {a.out}")
     return 0
 
 
@@ -1522,7 +1551,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     dx.add_argument("--experiment", action="append", required=True, help="an experiment name (repeatable)")
     dx.add_argument("--corpus", required=True, help="the corpus folder: briefs are named by their file")
     dx.add_argument("--out", required=True, help="the folder to write one folder per arm and manifest.json into")
+    dx.add_argument(
+        "--rename",
+        action="append",
+        help="EXPERIMENT:ARM=NEW: call an experiment's arm NEW (repeatable), to keep one arm of two experiments apart",
+    )
     dx.set_defaults(fn=cmd_diagram_export)
+    do = sub.add_parser(
+        "diagram-overview",
+        help="copy a corpus folder with a layout overview written into every brief (a model reads the whole specification)",
+    )
+    do.add_argument("corpus", help="the corpus folder")
+    do.add_argument("--out", required=True, help="the folder to write the briefs with overviews into")
+    do.add_argument("--model", required=True, help="the model that writes the overviews")
+    do.add_argument("--tier", help="only these tiers, comma separated (file names start t<tier>-)")
+    do.add_argument("--experiment", help="tag the overview runs with this experiment name")
+    do.add_argument(
+        "--drawings", help="a folder of finished <brief>.svg drawings: write each overview backwards from its drawing"
+    )
+    do.set_defaults(fn=cmd_diagram_overview)
     ds = sub.add_parser("diagram-score", help="score finished diagram runs that have no fidelity score yet")
     ds.add_argument("--model", help="the scoring model (default: the judge model)")
     ds.add_argument("--allow-paid", action="store_true", help="allow a scoring model that is not on a free group")

@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-17 (`claude/layout-start`)
+
+**An overview in the brief, written with the spec or backwards from a drawing, and an export that keeps the intermediate pictures**
+Jonathan: try writing a simple layout overview with the spec as part of the brief; and work backwards from the agent's finished drawings to a layout description as the best case; and show the layout prompts, intermediate and final results in the strata-models evals.
+- `DiagramBrief.overview` (empty by default): shown to the author in `to_text` as "Layout overview".
+- `diagrams/overview.py` and `strata-agent diagram-overview CORPUS --out DIR --model M [--tier] [--experiment] [--drawings DIR]`: copies the corpus with an overview in each brief, from one stored run each. Written with the whole brief (the judge's specification included; the overview states a plan, no check or fact), or with `--drawings` backwards from a finished SVG, from the drawing alone, no labels or details.
+- Review fixes (layout arms): the layout calls are linked to the author's run so `tree_cost` counts them in the arm's cost, seconds and steps; a `layout:<planner>+<specialist>` arm tells the author the draft is that specialist's drawing (not a block sketch); a line block may run left or up; a shape outside `SHAPES` is a box; an unknown fill is the ink (as the specialist path does).
+- `diagram-export --rename EXPERIMENT:ARM=NEW`; the export writes `<brief>.start.svg/.png` for an arm that began from a picture (a specialist's or a layout sketch), and each drawing's manifest entry has `start` and `before` (the layout the planner wrote and the words a specialist drew from, or the overview and what wrote it); a brief's `overview` is left out of the exported spec.
+
 ## 2026-12-17 (`claude/round-review-judge-scalar`)
 
 **Round review: a place answer may name a lone piece without a list**
@@ -55,6 +64,15 @@ Asked for (owner): the scripts that ran the review experiments belong in strata-
 **A provider's "API 503" is waited out like "HTTP 503"**
 GLM 5.3 reviews failed in a burst on 2026-12-16 with `OpenCode API 503: Inference admission is unavailable` and were recorded failed with no wait, because only "HTTP 503" and "answered 503" counted as the provider being busy.
 - `src/strataagent/llm.py`: "API 503" counts too, and so does a provider's "API 429/5xx" as an outage (infrastructure: the review is carried on, not recorded failed). `tests/unit/test_llm.py`.
+
+## 2026-12-17 (`claude/layout-start`)
+
+**A layout sketch can be the author's starting drawing: `svg@layout:<model>`**
+Asked for (owner): specialist drawings are poor alone yet the agent does better starting from one than from a blank page, so try the arrangement alone: one model call turns the brief into where each element goes, in simple shapes, and the author refines that.
+- `src/strataagent/diagrams/layout.py` (**new**): `task_text` (the brief as the author reads it, never the judge's specification), `parse` (lenient JSON, one block per element id), `to_svg`, `draft` (one `diagram.layout` run per attempt, one retry, fitted to the canvas at its own scale as the part `draft`).
+- `src/strataagent/diagrams/arms.py`: an arm `svg@layout:<model>` (or `svg:<profile>@layout:<model>`) starts from that model's layout; `src/strataagent/diagrams/harness.py` words the author's first message for a sketch rather than a specialist's picture.
+- `svg@layout:<model>+<specialist>`: the layout is turned into words (each element, how big, where) and that specialist draws the picture from them; the author starts from that drawing.
+- `tests/unit/test_diagram_layout.py`.
 
 ## 2026-12-16 (`claude/replay-fidelity`)
 
