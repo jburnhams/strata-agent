@@ -206,6 +206,8 @@ A group reviewer or second pass lost to a model-service outage no longer ends th
 
 **Keeping scores.** `strata-agent review bench-import <run folder> --golden <ReviewBench>/golden` stores a judged run (`findings/` and `scoring/`) in the app's database (`bench_runs`, `bench_prs`), and the web app's **Benchmark** page lists the runs and shows, per PR, each finding with the judge's verdict and which known issues were found or missed. Scores are copied from ReviewBench's `results.json` (the macro average over PRs is the headline), never recomputed. The same `--name` replaces an earlier import. `review bench` writes its model, tokens and cost into the findings file; ReviewBench does not record what judging cost, so pass `--judge-cost`. Runs are only comparable when they share a judge model and the PR-set and golden hashes the page shows.
 
+The driver scripts for ReviewBench arms (run, judge, score, paired comparison) are in `bench/` (`bench/README.md`); evaluation runs are off for now, so use them only on request (2026-12-16).
+
 ### Prompt v3 (2026-12-09)
 
 The reviewer's instructions now also ask for missing declarations (a dependency, import or registration the new code needs), reliability gaps, false docs and comments, maintainability the change introduces and test gaps, as `minor` where small, and for a pass over every changed file; they also tell the model to batch independent reads into one turn and aim for about 12 turns (each turn re-sends the whole history). Measured with Muse Ember 1.1 as reviewer and judge (judge code unmodified), composite score (F1 x (0.75 + 0.25 E), see the results repo's `agent-eval/README.md`):
