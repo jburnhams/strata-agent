@@ -637,10 +637,31 @@ def test_a_named_model_that_refuses_for_quota_is_asked_again_as_its_fallback(mon
 def test_another_failure_of_a_named_model_is_not_moved_to_its_fallback(monkeypatch: pytest.MonkeyPatch):
     from strata_python.clients import models as sm
 
-    def chat(_messages: object, **_kw: Any) -> dict[str, Any]:
+    asked: list[str] = []
+
+    def chat(_messages: object, **kw: Any) -> dict[str, Any]:
+        asked.append(kw["model"])
         raise sm.JobFailed("HTTP 400: bad request")
 
     monkeypatch.setattr(sm, "chat", chat)
     client = llm.StrataModelsClient(sleep=lambda _s: None)
     with pytest.raises(llm.LlmError, match="bad request"):
         client.complete(llm.LlmRequest(model="glm>free", messages=[{"role": "user", "content": "x"}]))
+    assert asked == ["glm"]
+
+
+def test_a_named_model_that_is_out_of_service_is_asked_again_as_its_fallback(monkeypatch: pytest.MonkeyPatch):
+    from strata_python.clients import models as sm
+
+    asked: list[str] = []
+
+    def chat(_messages: object, **kw: Any) -> dict[str, Any]:
+        asked.append(kw["model"])
+        if kw["model"] == "glm":
+            raise sm.JobFailed("HTTP 500: upstream broke")
+        return {"model": "m", "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}
+
+    monkeypatch.setattr(sm, "chat", chat)
+    client = llm.StrataModelsClient(sleep=lambda _s: None)
+    assert client.complete(llm.LlmRequest(model="glm>free", messages=[{"role": "user", "content": "x"}])).text == "ok"
+    assert asked == ["glm", "free"]

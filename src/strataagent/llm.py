@@ -103,6 +103,9 @@ FALLBACK_SEP = ">"
 _QUOTA_REFUSAL = re.compile(r"the reserve is|the call is not made|use another model", re.IGNORECASE)
 
 
+_REFUSED_REQUEST = re.compile(r"HTTP 4(?!29)\d\d\b")
+
+
 def with_fallback(model: str, fallback: str) -> str:
     """`glm-5.3-opencode-go-api>free`: a model that is asked for by name, and the group (or model) asked instead when it refuses for quota or
     is out of service. Without it a named model is never moved, so a review waits for the quota reset."""
@@ -333,13 +336,18 @@ class StrataModelsClient:
         primary, fallback = split_fallback(req.model)
         if not fallback:
             return self._complete_resubmitting(req)
+        first = time.monotonic()
         try:
             return self._complete_resubmitting(req.model_copy(update={"model": primary}))
-        except LlmInfrastructureError:
-            pass
+        except LlmInfrastructureError as e:
+            if _REFUSED_REQUEST.search(str(e)):
+                raise  # the request itself was refused (HTTP 4xx other than 429): another model would not be asked the same
         except LlmError as e:
             if not _QUOTA_REFUSAL.search(str(e)):
                 raise
+        # The two attempts share the engine's lease: a fallback that could not finish inside it would be run again by another worker.
+        if time.monotonic() - first + self.timeout + sum(self.RETRY_WAITS_S) >= self.LEASE_BUDGET_S:
+            raise LlmInfrastructureError(f"{primary} failed and there is no time left in the lease to ask {fallback}")
         return self._complete_resubmitting(req.model_copy(update={"model": fallback}))
 
     def _complete_resubmitting(self, req: LlmRequest) -> LlmResponse:
@@ -414,11 +422,13 @@ class StrataModelsClient:
         return None if raw is None else _from_chat_answer(sm.ChatAnswer.from_json(raw), raw)
 
     def submit_async(self, req: LlmRequest) -> int:
+        # A batch call has no fallback (it is not a call that waits for an answer): the named model alone is asked.
+        model = split_fallback(req.model)[0]
         try:
             return sm.chat_submit(
                 req.messages,
                 app=req.app,
-                model=req.model or None,
+                model=model or None,
                 system=req.system or None,
                 tools=req.tools or None,
                 tool_choice=req.tool_choice,
