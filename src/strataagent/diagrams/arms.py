@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent import llm, settings
-from strataagent.diagrams import fidelity, harness, profiles, specialist
+from strataagent.diagrams import fidelity, harness, layout, profiles, specialist
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun, RunEvent
 
@@ -279,7 +279,17 @@ def compare(
                 return row
         try:
             kind, profile = parse_arm(row.arm)
-            if start_model is not None:
+            if start_model is not None and start_model.startswith(layout.PREFIX):
+                db_session.commit()  # the model may take a while: no transaction held open meanwhile
+                start_xml, _ = layout.draft(
+                    db_session,
+                    by_title[row.brief],
+                    model=start_model.removeprefix(layout.PREFIX),
+                    client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
+                    root=root,
+                    experiment=experiment,
+                )
+            elif start_model is not None:
                 from strataagent.diagrams import specialist_eval  # imports ArmRow from here
 
                 start_xml = specialist_eval.stored_draft(db_session, by_title[row.brief], start_model, root=root)

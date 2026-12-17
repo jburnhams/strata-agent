@@ -23,6 +23,14 @@ Asked for (owner): the scripts that ran the review experiments belong in strata-
 GLM 5.3 reviews failed in a burst on 2026-12-16 with `OpenCode API 503: Inference admission is unavailable` and were recorded failed with no wait, because only "HTTP 503" and "answered 503" counted as the provider being busy.
 - `src/strataagent/llm.py`: "API 503" counts too, and so does a provider's "API 429/5xx" as an outage (infrastructure: the review is carried on, not recorded failed). `tests/unit/test_llm.py`.
 
+## 2026-12-17 (`claude/layout-start`)
+
+**A layout sketch can be the author's starting drawing: `svg@layout:<model>`**
+Asked for (owner): specialist drawings are poor alone yet the agent does better starting from one than from a blank page, so try the arrangement alone: one model call turns the brief into where each element goes, in simple shapes, and the author refines that.
+- `src/strataagent/diagrams/layout.py` (**new**): `task_text` (the brief as the author reads it, never the judge's specification), `parse` (lenient JSON, one block per element id), `to_svg`, `draft` (one `diagram.layout` run per attempt, one retry, fitted to the canvas at its own scale as the part `draft`).
+- `src/strataagent/diagrams/arms.py`: an arm `svg@layout:<model>` (or `svg:<profile>@layout:<model>`) starts from that model's layout; `src/strataagent/diagrams/harness.py` words the author's first message for a sketch rather than a specialist's picture.
+- `tests/unit/test_diagram_layout.py`.
+
 ## 2026-12-16 (`claude/replay-fidelity`)
 
 **A run is rebuilt from its ledger even when its model reuses call ids or a result was cut short; a run that failed before its first turn is infrastructure, not a miss**
