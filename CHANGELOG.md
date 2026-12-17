@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-17 (`claude/layout-start`)
+
+**An overview in the brief, written with the spec or backwards from a drawing, and an export that keeps the intermediate pictures**
+Jonathan: try writing a simple layout overview with the spec as part of the brief; and work backwards from the agent's finished drawings to a layout description as the best case; and show the layout prompts, intermediate and final results in the strata-models evals.
+- `DiagramBrief.overview` (empty by default): shown to the author in `to_text` as "Layout overview".
+- `diagrams/overview.py` and `strata-agent diagram-overview CORPUS --out DIR --model M [--tier] [--experiment] [--drawings DIR]`: copies the corpus with an overview in each brief, from one stored run each. Written with the whole brief (the judge's specification included; the overview states a plan, no check or fact), or with `--drawings` backwards from a finished SVG, from the drawing alone, no labels or details.
+- `diagram-export --rename EXPERIMENT:ARM=NEW`; the export writes `<brief>.start.svg/.png` for an arm that began from a picture (a specialist's or a layout sketch), and each drawing's manifest entry has `start` and `before` (the layout the planner wrote and the words a specialist drew from, or the overview and what wrote it); a brief's `overview` is left out of the exported spec.
+
 ## 2026-12-17 (`claude/context-routing`)
 
 **Context-aware reviews: limits per model, size-weighted routing, and compact / switch / compact then switch**

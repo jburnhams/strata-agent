@@ -100,6 +100,24 @@ def test_an_author_started_from_a_layout_sees_it_as_the_draft(db_session: Sessio
     row = db_session.get_one(AgentRun, rows[0].run_id or 0)
     assert "rough layout sketch" in row.spec_json
     assert "draft" in row.spec_json
+    # an export keeps the starting picture and the layout step before the author's turn, for judging the intermediate result
+    from strataagent.diagrams import export
+
+    out = tmp_path / "export"
+    manifest = export.export(
+        db_session,
+        ["e"],
+        out,
+        {make_brief().title: "t1-hen"},
+        root=tmp_path,
+        rename={("e", "agent+layout-some-model"): "sketch"},
+    )
+    drawing = manifest["drawings"][0]
+    assert drawing["arm"] == "sketch"
+    assert drawing["start"] is True
+    assert drawing["before"][0]["role"] == "layout"
+    assert "barn" in drawing["before"][0]["answer"]
+    assert (out / "sketch" / "t1-hen.start.png").read_bytes().startswith(b"\x89PNG")
 
 
 def test_the_layout_described_in_words_names_each_element_where_it_sits_and_how_big():

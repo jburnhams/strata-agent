@@ -120,6 +120,9 @@ class DiagramBrief(ApiModel):
     labels: list[str] = Field(default_factory=lambda: [])
     relations: list[Relation] = Field(default_factory=lambda: [])
     requirements: list[str]
+    # Where things go in broad terms, written with the specification (`overview.py`): the arrangement of the whole picture in a few plain
+    # sentences, so the author starts with a plan instead of placing every element at once. Empty: the brief has none.
+    overview: str = ""
     # The detailed specification only the judge reads (never shown to the author): see `JudgeSpec`.
     spec: JudgeSpec | None = None
     # Set only on the brief of a section sub-agent: (x, y, width, height), the part of the picture its elements stay in.
@@ -270,6 +273,11 @@ class DiagramBrief(ApiModel):
         if self.relations:
             lines.append("Where things sit:")
             lines += [f"- {self.sentence(r)}" for r in self.relations]
+        if self.overview.strip():
+            lines.append(
+                "Layout overview (the plan for where things go, in broad terms; refine it as the drawing needs):"
+            )
+            lines.append(self.overview.strip())
         if self.labels:
             lines.append(
                 "Labels to print, each as a `text` shape (these words and no others): " + "; ".join(self.labels)
