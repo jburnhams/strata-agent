@@ -1,0 +1,141 @@
+"""The working state of one authoring run: the artifact, the latest reading of each reader on it and the gate.
+
+Two judgement modes (agent-design §4j). `gate`: `Complete(done)` needs every reader to have passed the exact current
+text. `keep_revert`: one pairwise judge decides whether the working version becomes the approved one or the approved one
+is put back, and the gate holds the approved version's code checks and the judge's last "done"."""
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from strataagent.authoring.kind import Artifact, Kind, Reader, ReaderFn
+
+
+@dataclass
+class Reading:
+    """One reader's outcome on one exact text."""
+
+    hash: str
+    ok: bool
+    detail: dict[str, Any] = field(default_factory=lambda: {})
+
+
+@dataclass
+class CandidateRec:
+    """A version of the artifact, kept whether or not it passed."""
+
+    version: int
+    parent_version: int | None
+    artifact: Artifact
+    hash: str
+    patch: dict[str, Any] | None
+    produced_by: str
+    readings: dict[str, Reading] = field(default_factory=lambda: {})
+    problems: int = 0
+    passed: bool = False
+
+
+def _copy(x: Any) -> Any:
+    return json.loads(json.dumps(x))
+
+
+@dataclass
+class Session:
+    kind: Kind
+    brief: dict[str, Any]
+    models: dict[str, str]
+    reader_fns: dict[str, ReaderFn] = field(default_factory=lambda: {})  # test doubles, by reader name
+    artifact: Artifact | None = None
+    version: int = 0
+    calls: dict[str, int] = field(default_factory=lambda: {})
+    readings: dict[str, Reading] = field(default_factory=lambda: {})
+    candidates: list[CandidateRec] = field(default_factory=lambda: [])
+    passed: Artifact | None = None
+    passed_version: int | None = None
+    approved: Artifact | None = None
+    approved_version: int | None = None
+    approved_done: bool = False
+
+    def reader(self, name: str) -> Reader:
+        return next(r for r in self.kind.readers if r.name == name)
+
+    def current_hash(self) -> str:
+        return self.kind.text_hash(self.artifact) if self.artifact is not None else ""
+
+    def problems(self, artifact: Artifact | None = None) -> list[tuple[str, str]]:
+        a = self.artifact if artifact is None else artifact
+        return self.kind.code_checks(self.brief, a) if a is not None else []
+
+    def _record(self, artifact: Artifact, patch: dict[str, Any] | None, produced_by: str) -> None:
+        parent = self.version or None
+        self.artifact = artifact
+        self.version += 1
+        self.readings = {}
+        self.candidates.append(
+            CandidateRec(
+                self.version,
+                parent,
+                _copy(artifact),
+                self.kind.text_hash(artifact),
+                patch,
+                produced_by,
+                problems=len(self.problems()),
+            )
+        )
+
+    def set_artifact(self, artifact: Artifact, patch: dict[str, Any] | None = None) -> None:
+        if self.artifact is not None and self.kind.text_hash(artifact) == self.current_hash():
+            return  # the same text: its readings still stand
+        self._record(artifact, patch, "author_patch" if patch is not None else "author_write")
+
+    def current_candidate(self) -> CandidateRec | None:
+        return self.candidates[-1] if self.candidates and self.candidates[-1].version == self.version else None
+
+    def record_reading(self, name: str, ok: bool, detail: Mapping[str, Any]) -> None:
+        r = Reading(self.current_hash(), ok, dict(detail))
+        self.readings[name] = r
+        cand = self.current_candidate()
+        if cand is not None:
+            cand.readings[name] = r
+
+    def apply_judgement(self, *, kept: bool, done: bool) -> None:
+        """Keep-revert mode: keep the working version as the approved one, or put the approved one back."""
+        if kept:
+            self.approved, self.approved_version, self.approved_done = _copy(self.artifact), self.version, done
+        elif self.approved is not None:
+            back = _copy(self.approved)
+            self._record(back, None, "revert")
+
+    def gate(self) -> list[str]:
+        """What still stands in the way of `done`, empty when the artifact may be recorded."""
+        if self.kind.mode == "keep_revert":
+            if self.approved is None:
+                return ["No version has been approved yet: write one, then call the judge."]
+            out = [f"code check, {w}: {m}" for w, m in self.problems(self.approved)]
+            if not self.approved_done:
+                out.append("The judge has not said the approved version is done.")
+            return out
+        if self.artifact is None:
+            return ["Nothing has been written yet: call write."]
+        out = [f"code check, {w}: {m}" for w, m in self.problems()]
+        h = self.current_hash()
+        for r in self.kind.readers:
+            got = self.readings.get(r.name)
+            if got is None or got.hash != h:
+                out.append(f"The {r.name} has not read this exact text: call {r.name}.")
+            elif not got.ok:
+                out.append(f"The {r.name} did not pass this text: fix what it lists, then check and {r.name} again.")
+        return out
+
+    def record_if_passed(self) -> None:
+        """Keep what the gate passed: it is the run's result, whatever is written after it."""
+        if self.gate():
+            return
+        if self.kind.mode == "keep_revert":
+            self.passed, self.passed_version = _copy(self.approved), self.approved_version
+        else:
+            self.passed, self.passed_version = _copy(self.artifact), self.version
+        for c in self.candidates:
+            if c.version == self.passed_version:
+                c.passed = True
