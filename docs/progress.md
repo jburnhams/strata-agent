@@ -1,5 +1,17 @@
 # Progress log
 
+## 2026-12-18: Grouping problem reports by what they say (embeddings work; two levels needed)
+
+Asked for (owner): see whether embeddings cluster the retrospective findings well, using the strata-models embedding role, and if so make it automatic. Data: the 405 problem reports on the live store (248 blockers, 113 impairments, 44 notes, all still open; 148 filed on 15 Dec alone) and 10 learning candidates.
+
+**Method.** bge-m3 (`text-embed`, 1024 numbers, one call of about two minutes the first time because the model loads) of `subject kind: name. problem. Expected: expected`. Average-link agglomeration over cosine distance, cut at similarity 0.8 / 0.85 / 0.9: 92 / 155 / 254 groups (59 / 111 / 195 of them single reports). Read by hand at 0.85, the large groups were each one issue; at 0.8 a 179-report group mixed several. A greedy "nearest centre" assignment (the obvious way to do it as reports arrive) agreed with average-link at an adjusted Rand index of only 0.3 and changed with the order of arrival, so the grouping is **recomputed from the vectors each time** and identity is kept by member overlap instead.
+
+**What it shows.** About 150 of the 405 reports are one bug (a model with no chat role assigned to `diagram.specialist`), 22 are the `Complete` / `judge` gate refusing an approved drawing, 16 to 19 are a palette with no green for a green gallbladder, about 30 are the label check refusing the atomic numbers and symbols in the periodic-table brief, 8 are the round reviewer's read-only tools unable to repair a kind spec, 4 are `Solve` failing on a batch-API schema. The rest are mostly single reports.
+
+**The first level over-splits.** The no-chat-role bug came out as about 15 groups (reports name different models and pictures). Naming each group with Haiku (47 groups, about 45 s) and embedding the *titles and summaries* put them together: at 0.75 / 0.8 / 0.85 / 0.9 the 47 named groups fall to 17 / 24 / 33 / 43; at 0.8 one issue holds 13 groups and 169 reports, and the label-check groups fall to two. 0.8 is the default (`cluster_merge_similarity`); a group of two reports can still be an issue of its own. On the 405 reports the whole result is 155 groups, 44 named, about 9 issues with five or more reports.
+
+**Cost.** Embedding is free (local, low priority). Naming is one Haiku call per ten groups, a few cents for the backlog, and only for groups of two or more that are new or have grown to 1.5 times the size their title was written for. Not run on the live store yet: the migration comes with the deploy, then `strata-agent clusters refresh` once.
+
 ## 2026-12-16: What the reviewer does in a Python sandbox, and the tools that came from it (ReviewBench, no recall gain)
 
 Asked for (owner): see whether a Python sandbox helps a review, see what the reviewer uses it for, and give it tools for what it keeps building, so the tools do the work. Setup: 57 ReviewBench PRs (six languages), one run per PR per arm, reviewer and judge Muse Ember, the judge unmodified; run from frozen worktrees of the code under test; judge noise between identical runs is about 2 recall points. The sandbox (`run_python`, `review/codetools.py`) is for **reading and analysing source with code only**: no processes, no network, no writes, no project build or tests; review roles still have no shell.
