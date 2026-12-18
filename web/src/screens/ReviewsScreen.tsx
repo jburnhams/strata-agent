@@ -99,6 +99,12 @@ function ReviewRow({ r }: { r: ReviewItem }) {
           </span>
         )}
         {r.turns > 0 && <span>{format.count(r.turns, 'turn')}</span>}
+        {r.turns > 0 && (
+          <span title="errors (retries): tool calls, model calls, agent runs">
+            errors (retries): tool {r.friction.tool_errors} ({r.friction.tool_retries}), model {r.friction.llm_errors} (
+            {r.friction.llm_retries}), agent {r.friction.agent_errors} ({r.friction.agent_retries})
+          </span>
+        )}
         {r.status === 'failed' && !r.detail.startsWith('requested:') && <RetryButton review={r} />}
         {r.run_id !== null && (
           <>

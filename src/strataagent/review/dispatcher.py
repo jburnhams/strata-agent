@@ -28,6 +28,7 @@ from strata_python.github import PullRequest
 from strataagent import llm, pipelines
 from strataagent.models import AgentRun, PipelineRun, PrReview
 from strataagent.review import followup, modelshare, queue
+from strataagent.review.friction import friction_of
 from strataagent.review.pipeline import (
     HeadMoved,
     ReviewRuntime,
@@ -662,7 +663,16 @@ def _usage(s: Session, row: PrReview) -> Usage | None:
         float(t[5]),
         int(t[6]),
         ", ".join(sorted(str(m) for m in models)),
+        _friction_line(s, row.pipeline_run_id),
     )
+
+
+def _friction_line(s: Session, pipeline_run_id: int) -> str:
+    try:
+        return friction_of(s, pipeline_run_id).line()
+    except Exception:  # a courtesy line: never the reason a review's comment is not written
+        s.rollback()
+        return ""
 
 
 BACKFILL_PER_PASS = (

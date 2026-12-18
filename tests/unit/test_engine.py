@@ -508,6 +508,7 @@ def test_consecutive_tool_errors_monitor_injects_note_and_resets_on_success(db_s
     digest = engine.compute_run_digest(db_session, run.id)
     assert digest.monitor_notes == 1
     assert digest.high_friction is True
+    assert (digest.tool_errors, digest.tool_retries) == (3, 3)  # each call of the tool after a failure is a retry
 
     # Overflow recovery must still stub oversized trailing tool results even when a monitor_note follows them.
     msgs: list[dict[str, Any]] = [

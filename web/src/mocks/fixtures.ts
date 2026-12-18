@@ -160,6 +160,9 @@ export const initialRuns: RunSummary[] = [
     digest: {
       tool_calls: 6,
       tool_errors: 0,
+      tool_retries: 0,
+      llm_errors: 0,
+      llm_retries: 0,
       normalisations: 0,
       rollbacks: 0,
       cache_collapses: 0,
@@ -197,6 +200,9 @@ export const initialRuns: RunSummary[] = [
     digest: {
       tool_calls: 2,
       tool_errors: 1,
+      tool_retries: 1,
+      llm_errors: 0,
+      llm_retries: 0,
       normalisations: 0,
       rollbacks: 0,
       cache_collapses: 0,
@@ -658,6 +664,7 @@ function review(id: number, repo: string, number: number, status: string, o: Par
     number,
     head_sha: `${String(number).padStart(40, '0')}`,
     status,
+    friction: { tool_calls: 0, tool_errors: 0, tool_retries: 0, llm_errors: 0, llm_retries: 0, agent_errors: 0, agent_retries: 0 },
     detail: '',
     findings_total: 0,
     findings_posted: 0,
