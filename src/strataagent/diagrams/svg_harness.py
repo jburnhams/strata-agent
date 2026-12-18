@@ -876,7 +876,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
                     context=vs.brief.context() + "\n" + judge.RECONSIDER.format(finding=vs.last_finding),
                     cite=vs.judge_cites,
                 )
-            verdicts = 2  # the second verdict is a judge call of its own: it counts against the cap
+                verdicts = 2  # the second verdict is a judge call of its own: it counts against the cap
             key = judge.finding_key(verdict)
             again = judge.same_finding(key, vs.last_finding)
         vs.repeats = vs.repeats + 1 if again else 0

@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session
 
 from strataagent import llm
 from strataagent.diagrams import arms, judge
-from strataagent.models import AgentRun
 from strataagent.models import AgentRun, RunEvent
 from strataagent.redraw.judge import ground
 
@@ -95,7 +94,6 @@ def test_a_complaint_that_cites_nothing_does_not_stop_the_author_from_finishing(
 def test_a_complaint_that_cites_a_requirement_still_blocks_the_finish(db_session: Session, tmp_path: Path):
     brief = make_brief()
     row, _client, _ = _run(db_session, tmp_path, brief.rubric()[0])
-    assert not row.met
     assert row.error == "", row.error
     assert not row.met
     seen = [
