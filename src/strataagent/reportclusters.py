@@ -17,8 +17,10 @@ import datetime
 import hashlib
 import json
 import logging
+import threading
 from collections import Counter
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -525,7 +527,11 @@ class AutoRefresh:
     """What the worker runs at the end of each pass: group new reports as they arrive, and when it fails (the model service is down, a
     naming model refuses) wait `backoff_s` before trying again instead of on every pass. Only a pass that finds a report without a
     vector, or a group that needs a name, does any work; an idle pass is four COUNT queries and one grouped count (`pending`, `unnamed`).
-    Its own checks are inside the guard too, so a database error in them is logged and waited out like a failed refresh."""
+    Its own checks are inside the guard too, so a database error in them is logged and waited out like a failed refresh.
+
+    With a `session_factory` the work runs on a thread of its own, one at a time, and the pass returns at once: embedding goes through the
+    models service's GPU queue, where a low-priority job can wait behind a long render for hours, and the worker must keep driving runs
+    meanwhile. Without one (the tests, a one-off pass) it runs inside the pass and returns the results."""
 
     def __init__(
         self,
@@ -533,6 +539,7 @@ class AutoRefresh:
         *,
         backoff_s: float = 600.0,
         clock: Callable[[], float] | None = None,
+        session_factory: Callable[[], AbstractContextManager[Session]] | None = None,
     ) -> None:
         import time
 
@@ -540,19 +547,49 @@ class AutoRefresh:
         self.backoff_s = backoff_s
         self.clock = clock or time.monotonic
         self.retry_at = 0.0
+        self.session_factory = session_factory
+        self.thread: threading.Thread | None = None
 
-    def __call__(self, s: Session, client: llm.LlmClient | None) -> list[RefreshResult]:
-        if not settings.cluster_reports() or self.clock() < self.retry_at:
-            return []
+    def _failed(self, s: Session) -> None:
+        logger.exception("grouping reports failed; trying again in %d s", int(self.backoff_s))
+        s.rollback()
+        self.retry_at = self.clock() + self.backoff_s
+
+    def _work(self, s: Session, client: llm.LlmClient | None) -> list[RefreshResult]:
+        """The refresh on `s`, if there is anything to do; a failure is logged and waited out, never raised."""
         try:
             if not pending(s) and not unnamed(s):
                 return []
             return refresh(s, embedder=self.embedder, client=client)
         except Exception:  # a model service that is down must not stop the worker: log it and try again later
-            logger.exception("grouping reports failed; trying again in %d s", int(self.backoff_s))
-            s.rollback()
-            self.retry_at = self.clock() + self.backoff_s
+            self._failed(s)
             return []
+
+    def _in_background(self, client: llm.LlmClient | None) -> None:
+        factory = cast(Callable[[], AbstractContextManager[Session]], self.session_factory)
+        try:
+            with factory() as s:
+                self._work(s, client)
+        except Exception:  # the session itself could not be opened
+            logger.exception("grouping reports could not open a session; trying again in %d s", int(self.backoff_s))
+            self.retry_at = self.clock() + self.backoff_s
+
+    def __call__(self, s: Session, client: llm.LlmClient | None) -> list[RefreshResult]:
+        if not settings.cluster_reports() or self.clock() < self.retry_at:
+            return []
+        if self.session_factory is None:
+            return self._work(s, client)
+        if self.thread is not None and self.thread.is_alive():
+            return []  # the last refresh is still waiting on the models service
+        try:
+            if not pending(s) and not unnamed(s):
+                return []
+        except Exception:
+            self._failed(s)
+            return []
+        self.thread = threading.Thread(target=self._in_background, args=(client,), name="report-clusters", daemon=True)
+        self.thread.start()
+        return []
 
 
 def unnamed(s: Session) -> bool:

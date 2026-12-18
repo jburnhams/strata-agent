@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-18 (`claude/cluster-nonblocking`)
+
+**The report grouping no longer holds up the worker while it waits for the GPU**
+Found at the first deploy of #170: the worker's grouping step embedded 405 reports through strata-models, where the low-priority `text-embed` job waited behind a running video-enhance job (up to two hours), and the worker's pass, which also drives queued runs, waited with it. Grouping was switched off (`strata-agent set cluster_reports false`) until this deploys.
+- `reportclusters.AutoRefresh(session_factory=...)`: the refresh runs on a thread of its own, one at a time; a pass starts it and returns, and a pass that finds it still running does nothing. A failure (including one opening the session or in the cheap checks) is logged and waited out as before. Without a factory it still runs inside the pass (tests, `worker --once`).
+- `cli.cmd_worker` passes the shared session factory (`db.sessions()`) for the long-running worker.
+- Tests: the pass returns while the embedder blocks and no second refresh starts; a failing refresh, a session that cannot open and a failing check each back off.
+
 ## 2026-12-18 (`claude/authoring-page`)
 
 **An Authoring page: every version an authoring run wrote, what each reader said and what changed**

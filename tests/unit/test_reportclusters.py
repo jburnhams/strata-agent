@@ -808,3 +808,99 @@ def test_idle_checks_count_rows_instead_of_reading_every_report(db_session: Sess
     assert not reportclusters.unnamed(db_session)
     add_problem(db_session, "judge", 99)
     assert reportclusters.pending(db_session)
+
+
+# ---- the worker step on a thread of its own -------------------------------------------------------------------------------------
+
+
+def _own_sessions(db_session: Session):
+    from contextlib import contextmanager
+
+    @contextmanager
+    def factory():
+        with Session(db_session.get_bind()) as s:
+            yield s
+
+    return factory
+
+
+def test_the_worker_step_does_not_hold_the_pass_while_the_models_service_is_busy(db_session: Session) -> None:
+    import threading
+
+    add_problem(db_session, "judge", 1)
+    add_problem(db_session, "judge", 2)
+    namer = Namer()
+    release, started = threading.Event(), threading.Event()
+
+    def slow(texts: list[str]) -> np.ndarray:
+        started.set()
+        assert release.wait(10)  # the GPU queue: a low-priority embed waiting behind a render
+        return embedder(texts)
+
+    step = reportclusters.AutoRefresh(slow, session_factory=_own_sessions(db_session))
+    assert step(db_session, namer) == []  # returns at once
+    assert started.wait(10)
+    thread = step.thread
+    assert thread is not None
+    assert step(db_session, namer) == []  # a second pass does not start a second refresh
+    assert step.thread is thread
+    release.set()
+    thread.join(10)
+    assert not thread.is_alive()
+    db_session.expire_all()
+    assert [g.size for g in reportclusters.list_clusters(db_session, "problem")] == [2]
+    assert step(db_session, namer) == []  # nothing left to do: no new thread
+    assert step.thread is thread
+
+
+def test_a_background_refresh_that_fails_is_waited_out(db_session: Session) -> None:
+    add_problem(db_session, "judge", 1)
+
+    def down(texts: list[str]) -> np.ndarray:
+        raise RuntimeError("the models service is down")
+
+    now = [0.0]
+    step = reportclusters.AutoRefresh(
+        down, backoff_s=100, clock=lambda: now[0], session_factory=_own_sessions(db_session)
+    )
+    step(db_session, None)
+    assert step.thread is not None
+    step.thread.join(10)
+    assert step.retry_at == 100.0
+    first = step.thread
+    step(db_session, None)  # inside the backoff
+    assert step.thread is first
+
+
+def test_a_background_refresh_that_cannot_open_a_session_is_waited_out(db_session: Session) -> None:
+    from contextlib import contextmanager
+
+    add_problem(db_session, "judge", 1)
+
+    @contextmanager
+    def broken():
+        raise RuntimeError("no database")
+        yield  # pragma: no cover
+
+    now = [0.0]
+    step = reportclusters.AutoRefresh(embedder, backoff_s=100, clock=lambda: now[0], session_factory=broken)
+    step(db_session, None)
+    assert step.thread is not None
+    step.thread.join(10)
+    assert step.retry_at == 100.0
+
+
+def test_a_database_error_in_the_background_steps_checks_is_waited_out(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_s: Session) -> bool:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(reportclusters, "pending", broken)
+    now = [0.0]
+    step = reportclusters.AutoRefresh(
+        embedder, backoff_s=100, clock=lambda: now[0], session_factory=_own_sessions(db_session)
+    )
+    assert step(db_session, None) == []
+    assert step.thread is None
+    assert step.retry_at == 100.0
