@@ -1,11 +1,13 @@
 import * as React from "react";
 import { Status, ToggleGroup } from "strata-react";
+import { plain } from "../components/charts";
 import { AGENT_DESIGN_URL, DECISIONS, FEATURE_COUNTS, FEATURE_STATUS, REPO_URL, VOICE_PROSE } from "../content/siteData";
 
-type FilterStatus = "all" | "implemented" | "prototype" | "not_started";
+type FilterStatus = "all" | "implemented" | "partial" | "prototype" | "not_started";
 
-const STATUS_LABEL: Record<"implemented" | "prototype" | "not_started", { label: string; tone: "success" | "info" | "neutral" }> = {
+const STATUS_LABEL: Record<"implemented" | "partial" | "prototype" | "not_started", { label: string; tone: "success" | "info" | "neutral" | "warning" }> = {
   implemented: { label: "Implemented", tone: "success" },
+  partial: { label: "Partial", tone: "warning" },
   prototype: { label: "Prototype", tone: "info" },
   not_started: { label: "Not started", tone: "neutral" },
 };
@@ -18,6 +20,7 @@ export function ArchitecturePage() {
     return {
       design,
       implemented: rows.filter((f) => f.status === "implemented").length,
+      partial: rows.filter((f) => f.status === "partial").length,
       prototype: rows.filter((f) => f.status === "prototype").length,
       notStarted: rows.filter((f) => f.status === "not_started").length,
       exploratory: rows.filter((f) => f.evidence === "exploratory").length,
@@ -84,7 +87,7 @@ export function ArchitecturePage() {
               <a href={AGENT_DESIGN_URL} target="_blank" rel="noreferrer" className="text-primary hover:underline">
                 jburnhams/agent-design
               </a>
-              . &ldquo;Implemented&rdquo; means code exists; controlled evaluations remain open for several features.
+              . &ldquo;Implemented&rdquo; means every clause of the accepted design was found in code and tested, which is rare; most features are partial. No feature has a controlled evaluation.
             </p>
           </div>
 
@@ -95,6 +98,7 @@ export function ArchitecturePage() {
             options={[
               { value: "all", label: `All (${FEATURE_COUNTS.total})` },
               { value: "implemented", label: `Implemented (${FEATURE_COUNTS.implemented})` },
+              { value: "partial", label: `Partial (${FEATURE_COUNTS.partial})` },
               { value: "prototype", label: `Prototype (${FEATURE_COUNTS.prototype})` },
               { value: "not_started", label: `Not started (${FEATURE_COUNTS.notStarted})` },
             ]}
@@ -136,7 +140,7 @@ export function ArchitecturePage() {
           <p className="type-body-sm text-muted-foreground">
             The design lives in agent-design: {DECISIONS.length} decision records and {FEATURE_COUNTS.total} feature records, each saying
             whether the design is accepted, whether strata-agent implements it, and how much evidence there is. Both tables below are
-            counted from those records. &ldquo;Implemented&rdquo; means code exists; evidence says whether anything measured it.
+            counted from those records. &ldquo;Implemented&rdquo; means every clause of the accepted design was found in code and tested, so it is rare; &ldquo;partial&rdquo; means the core is built and a named clause is missing or differs. Evidence says whether anything measured it.
           </p>
         </div>
         <div className="overflow-x-auto rounded-surface border border-border bg-card">
@@ -145,6 +149,7 @@ export function ArchitecturePage() {
               <tr className="border-b border-border bg-surface-sunken type-caption text-muted-foreground">
                 <th className="px-4 py-2.5 font-medium">Design status</th>
                 <th className="px-4 py-2.5 font-medium">Implemented</th>
+                <th className="px-4 py-2.5 font-medium">Partial</th>
                 <th className="px-4 py-2.5 font-medium">Prototype</th>
                 <th className="px-4 py-2.5 font-medium">Not started</th>
                 <th className="px-4 py-2.5 font-medium">Exploratory evidence</th>
@@ -155,7 +160,7 @@ export function ArchitecturePage() {
               {designRows.map((r) => (
                 <tr key={r.design}>
                   <td className="px-4 py-2.5 font-medium text-foreground">{r.design}</td>
-                  {[r.implemented, r.prototype, r.notStarted, r.exploratory, r.untested].map((n, i) => (
+                  {[r.implemented, r.partial, r.prototype, r.notStarted, r.exploratory, r.untested].map((n, i) => (
                     <td key={i} className="px-4 py-2.5 font-mono tabular-nums text-foreground">{n}</td>
                   ))}
                 </tr>
@@ -181,7 +186,15 @@ export function ArchitecturePage() {
                 <span className="font-medium text-foreground">{f.area}</span>
                 <span className="font-mono type-caption text-muted-foreground">{f.id} · verified {f.verified}</span>
               </div>
-              <p className="mt-1 text-muted-foreground">{f.full_note.length > 420 ? `${f.full_note.slice(0, 417)}...` : f.full_note}</p>
+              {f.missing.length > 0 ? (
+                <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted-foreground">
+                  {f.missing.map((m) => (
+                    <li key={m}>{plain(m)}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-1 text-muted-foreground">{f.full_note.length > 420 ? `${f.full_note.slice(0, 417)}...` : f.full_note}</p>
+              )}
             </li>
           ))}
         </ul>
@@ -190,8 +203,7 @@ export function ArchitecturePage() {
           <h3 className="type-label text-foreground">Where the code is ahead of the records</h3>
           <p className="type-body-sm text-muted-foreground">
             {noFeature.length} of the {DECISIONS.length} decisions cite no feature record, so their implementation is not tracked at all.
-            Several are built: for example the one harness for authored artifacts (decided 2026-12-17) has a first engine and one kind,
-            Flashtap round specs, in this repository, and the rolling cache and the review tool decisions are deployed.
+            Some are built without a record: the rolling cache, for instance, is deployed in the model gateway, which this repository does not hold.
           </p>
         </div>
 

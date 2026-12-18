@@ -111,7 +111,7 @@ export function OverviewPage() {
 
       <section aria-label="Recorded snapshot figures" className="space-y-2">
         <MetricStrip label="Recorded snapshot figures">
-          <Metric label="Keel features" value={`${FEATURE_COUNTS.implemented} / ${FEATURE_COUNTS.total}`} note={`${FEATURE_COUNTS.prototype} prototypes, ${FEATURE_COUNTS.notStarted} not started`} />
+          <Metric label="Keel features fully built" value={`${FEATURE_COUNTS.implemented} / ${FEATURE_COUNTS.total}`} note={`${FEATURE_COUNTS.partial} partial, ${FEATURE_COUNTS.prototype} prototypes, ${FEATURE_COUNTS.notStarted} not started`} />
           <Metric label="Two review passes*" value="+10.3 pts" note="recall, 57 PRs (41.6% to 52.4%), 1.9x cost" />
           <Metric label="Diagram agent*" value="27 / 30" note="briefs met, strict fidelity 0.855" />
           <Metric label="Evaluation records" value={String(EVALS.length)} note="all on the Evals page" />

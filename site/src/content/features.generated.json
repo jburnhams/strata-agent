@@ -2,44 +2,56 @@
  {
   "id": "FEAT-ARTIFACT-STORE",
   "area": "Content-addressed artifact store",
-  "status": "implemented",
-  "verified": "2026-12-02",
+  "status": "partial",
+  "verified": "2026-12-18",
   "design": "accepted",
   "evidence": "untested",
   "decisions": [
    "DEC-KEEL-CODE-SANDBOX"
   ],
   "full_note": "SHA-256 blobs with database provenance; large results and images are passed by reference.",
-  "note": "SHA-256 blobs with database provenance; large results and images are passed by reference."
+  "note": "SHA-256 blobs with database provenance; large results and images are passed by reference.",
+  "missing": [
+   "a design clause of its own: the only linked decision is the code sandbox's, and the provenance and source-as-canonical-form it describes are in sandbox.py, not artifacts.py",
+   "no check of how artifacts are cleaned up or bounded"
+  ]
  },
  {
   "id": "FEAT-BATCH-PARKING",
   "area": "Parked runs resumed from a provider batch",
-  "status": "implemented",
-  "verified": "2026-12-02",
+  "status": "partial",
+  "verified": "2026-12-18",
   "design": "accepted",
   "evidence": "exploratory",
   "decisions": [],
   "full_note": "Normal- and low-priority turns are submitted to strata-models and the run parks as waiting_llm until the job finishes. One batch-routed run is recorded in the log; no cost or latency comparison with synchronous runs.",
-  "note": "Normal- and low-priority turns are submitted to strata-models and the run parks as waiting_llm until the job finishes. One batch-routed run is recorded in the log; no cost or latency comparison with synchronous runs."
+  "note": "Normal- and low-priority turns are submitted to strata-models and the run parks as waiting_llm until the job finishes. One batch-routed run is recorded in the log; no cost or latency comparison with synchronous runs.",
+  "missing": [
+   "a design clause to check against: spec/keel has no section on parking a run on a provider batch, so only the mechanism could be read, not a contract",
+   "cost and latency against synchronous runs, and recovery of a parked run after a worker restart, are not recorded"
+  ]
  },
  {
   "id": "FEAT-CACHE-COLLAPSE",
   "area": "Prompt-cache collapse detection",
-  "status": "implemented",
-  "verified": "2026-12-02",
+  "status": "partial",
+  "verified": "2026-12-18",
   "design": "accepted",
   "evidence": "exploratory",
   "decisions": [
    "DEC-KEEL-CACHE-COLLAPSE"
   ],
   "full_note": "Detects a collapse and records a run event. It caught a real one on 2026-12-02 (EVAL-CACHE-FINAL-TURN).",
-  "note": "Detects a collapse and records a run event. It caught a real one on 2026-12-02 (EVAL-CACHE-FINAL-TURN)."
+  "note": "Detects a collapse and records a run event. It caught a real one on 2026-12-02 (EVAL-CACHE-FINAL-TURN).",
+  "missing": [
+   "collapses classified as unexpected and unknown: only an `unexpected` reason was found",
+   "the cache read ratio and collapses by reason as evaluation diagnostics: not found outside the run digest's count"
+  ]
  },
  {
   "id": "FEAT-CONTEXT-OVERFLOW",
   "area": "Context-overflow recovery by stubbing trailing results",
-  "status": "implemented",
+  "status": "partial",
   "verified": "2026-12-18",
   "design": "accepted",
   "evidence": "untested",
@@ -47,13 +59,17 @@
    "DEC-KEEL-CONTEXT-OVERFLOW"
   ],
   "full_note": "Overflow recovery as designed (trailing tool results stubbed to artifact references, the turn retried once, then the final-turn steer) was read at 73e5934 and not re-read. Since then the engine also has a context policy that acts before overflow (engine.py ContextPolicy, cope_with_context; strata-agent #153): cope is compact (old tool results become stubs once a request reaches compact_at of a limit, 0.8 by default, and the model can read any back), switch (the rest of the run goes to the next model of a ladder with a larger limit, conversation carried over) or compact+switch (switch when compaction is not keeping up). The review pipeline wires it through review/context.py. This policy is not part of the decision DEC-KEEL-CONTEXT-OVERFLOW; no record yet says whether compact or switch helped. No run that exercised either was found in the records.",
-  "note": "Overflow recovery as designed (trailing tool results stubbed to artifact references, the turn retried once, then the final-turn steer) was read at 73e5934 and not re-read."
+  "note": "Overflow recovery as designed (trailing tool results stubbed to artifact references, the turn retried once, then the final-turn steer) was read at 73e5934 and not re-read.",
+  "missing": [
+   "the design ends the run as budget_exhausted after the final-turn steer; engine.py ends it failed with error context_overflow if the steered turn overflows again",
+   "no run that exercised the recovery is recorded"
+  ]
  },
  {
   "id": "FEAT-ENDING-TOOLS",
   "area": "Tools marked as endings",
-  "status": "implemented",
-  "verified": "2026-12-02",
+  "status": "partial",
+  "verified": "2026-12-18",
   "design": "accepted",
   "evidence": "exploratory",
   "decisions": [
@@ -61,24 +77,17 @@
    "DEC-KEEL-FINISHERS"
   ],
   "full_note": "Tool specs carry a use of call, finish or both, and the final-turn steer restricts to endings. Generation of ending tools from a contract was not checked.",
-  "note": "Tool specs carry a use of call, finish or both, and the final-turn steer restricts to endings. Generation of ending tools from a contract was not checked."
- },
- {
-  "id": "FEAT-FEEDBACK-TOOLS",
-  "area": "Retrospect and ReportProblem built-ins",
-  "status": "implemented",
-  "verified": "2026-12-18",
-  "design": "proposed",
-  "evidence": "exploratory",
-  "decisions": [],
-  "full_note": "Built from the early memory proposal (memory.md §3 and §6), not from the adopted store design of §16, which is not built (FEAT-MEMORY-STORES). ReportProblem stores a problem report for people, never fed back to a model; Retrospect stores a candidate learning (learning_candidates); a person can promote learnings and a template that sets inject_promoted_learnings has the promoted ones put in its prompt (engine.py format_promoted_learnings). Nothing is loaded automatically otherwise. The after-run analysis is FEAT-RETROSPECTIVE-ANALYSIS.",
-  "note": "Built from the early memory proposal (memory.md §3 and §6), not from the adopted store design of §16, which is not built (FEAT-MEMORY-STORES)."
+  "note": "Tool specs carry a use of call, finish or both, and the final-turn steer restricts to endings. Generation of ending tools from a contract was not checked.",
+  "missing": [
+   "ending tools generated from the completion contract, human.ask_user and hatches.handoff (DEC-KEEL-GENERATED-ENDINGS): tools only carry a use of during, finish or both",
+   "completion.finishers as separate generated tools with the completion gates run before the action (DEC-KEEL-FINISHERS): no finisher code found"
+  ]
  },
  {
   "id": "FEAT-FROZEN-CRITERIA",
   "area": "Frozen completion criteria gate",
-  "status": "implemented",
-  "verified": "2026-12-02",
+  "status": "partial",
+  "verified": "2026-12-18",
   "design": "accepted",
   "evidence": "exploratory",
   "decisions": [
@@ -86,46 +95,48 @@
    "DEC-KEEL-GENERATED-ENDINGS"
   ],
   "full_note": "The implementation plan names a frozen-criteria completion gate (M2c) and tools.py references it. The 2026-11-30 trial found that the frozen criteria were never shown to the model, so no run could finish done; that was fixed the same day. No controlled evaluation of the gate exists.",
-  "note": "The implementation plan names a frozen-criteria completion gate (M2c) and tools.py references it."
- },
- {
-  "id": "FEAT-RETROSPECTIVE-ANALYSIS",
-  "area": "After-run retrospective that files problem reports",
-  "status": "implemented",
-  "verified": "2026-12-18",
-  "design": "proposed",
-  "evidence": "untested",
-  "decisions": [],
-  "full_note": "After a run, code counts what happened from the event ledger (signals) and a second model reads the transcript as data and files findings as problem reports for the maintainers of the tools (retrospective.py, template run.retrospective; a run is analysed once and the analysis runs outside the analysed run's budget). The reports are for people and are never fed back to a model. This extends the proposal in memory.md §3 and is not the store design of §16. No evaluation of whether its reports are right or useful is recorded here.",
-  "note": "After a run, code counts what happened from the event ledger (signals) and a second model reads the transcript as data and files findings as problem reports for the maintainers of the tools (retrospective.py, template run.retrospective; a run is analysed..."
+  "note": "The implementation plan names a frozen-criteria completion gate (M2c) and tools.py references it.",
+  "missing": [
+   "a plan's acceptance_criteria carried into the implement run by a pipeline: criteria come from the run spec (the CLI's --criteria or a harness brief), and no plan-to-implement hand-off was found in pipelines.py or engine.py",
+   "the general-purpose Complete tool's gate has tests, but no controlled run of the gate is recorded"
+  ]
  },
  {
   "id": "FEAT-RUN-ENGINE",
   "area": "Resumable run engine",
-  "status": "implemented",
+  "status": "partial",
   "verified": "2026-12-18",
   "design": "accepted",
   "evidence": "exploratory",
   "decisions": [],
   "full_note": "Statuses are queued, running, waiting_llm, waiting_tool, waiting_human, done, failed, blocked and budget_exhausted (engine.py RunStatus; waiting_tool was added for tasks parked on an MCP server). waiting_human is now used: clarify.py (a question put to a person), gates and pipelines move a run into it (found in engine.py, tools.py, worker.py, pipelines.py, clarify.py, builtins.py). The designed lifecycle (queued → provisioning → running ⇄ finalizing → ended, plus suspended) is still not implemented as written: a search of engine.py found no provisioning or finalizing state.",
-  "note": "Statuses are queued, running, waiting_llm, waiting_tool, waiting_human, done, failed, blocked and budget_exhausted (engine.py RunStatus; waiting_tool was added for tasks parked on an MCP server)."
+  "note": "Statuses are queued, running, waiting_llm, waiting_tool, waiting_human, done, failed, blocked and budget_exhausted (engine.py RunStatus; waiting_tool was added for tasks parked on an MCP server).",
+  "missing": [
+   "provisioning and finalizing states and the suspended state of the designed lifecycle (spec/keel/triggers-and-runs.md §10); the code ends in four terminal statuses, not one ended state",
+   "a refusal code for a failure before the first model call, which provisioning was to give"
+  ]
  },
  {
   "id": "FEAT-SUBAGENTS",
   "area": "Sub-agents (SpawnSubagent)",
-  "status": "implemented",
-  "verified": "2026-12-02",
+  "status": "partial",
+  "verified": "2026-12-18",
   "design": "accepted",
   "evidence": "untested",
   "decisions": [],
   "full_note": "Isolated and forked modes with a depth limit; used read-only in the vectorisation harness.",
-  "note": "Isolated and forked modes with a depth limit; used read-only in the vectorisation harness."
+  "note": "Isolated and forked modes with a depth limit; used read-only in the vectorisation harness.",
+  "missing": [
+   "workspace modes inherit, branch and share, the one-writer lease and ApplyDiff (spec/keel/tools-and-agents.md §4g)",
+   "join rules on a fan-out (deadline, on_missing) and missing-report delivery",
+   "only isolated and fork spawn with a depth limit were found"
+  ]
  },
  {
   "id": "FEAT-TEMPLATES",
   "area": "Versioned templates",
-  "status": "implemented",
-  "verified": "2026-12-02",
+  "status": "partial",
+  "verified": "2026-12-18",
   "design": "accepted",
   "evidence": "untested",
   "decisions": [
@@ -133,25 +144,35 @@
    "DEC-KEEL-NO-MODE"
   ],
   "full_note": "A templates table with unique (name, version) and a content digest. Immutability after publish is stated in the model docstring; enforcement was not checked. No template inheritance or params binding found.",
-  "note": "A templates table with unique (name, version) and a content digest. Immutability after publish is stated in the model docstring; enforcement was not checked. No template inheritance or params binding found."
+  "note": "A templates table with unique (name, version) and a content digest. Immutability after publish is stated in the model docstring; enforcement was not checked. No template inheritance or params binding found.",
+  "missing": [
+   "an enforced rule that a published version cannot change: the API only creates new versions and the table is unique on (name, version), but no guard against an update and no test of one was found",
+   "the shared non-runnable base template that plan and implement siblings extend (DEC-KEEL-NO-MODE): no inheritance found",
+   "params binding to envelope inputs and config slots (DEC-KEEL-PARAMS)"
+  ]
  },
  {
   "id": "FEAT-TOOL-ERROR-MONITOR",
   "area": "consecutive_tool_errors monitor",
-  "status": "implemented",
-  "verified": "2026-12-03",
+  "status": "partial",
+  "verified": "2026-12-18",
   "design": "accepted",
   "evidence": "untested",
   "decisions": [
    "DEC-KEEL-TOOL-ERROR-STREAKS"
   ],
   "full_note": "Per-tool error streaks with a steer note at a threshold (default 3). Implemented 2026-12-02; the log reports no evaluation.",
-  "note": "Per-tool error streaks with a steer note at a threshold (default 3). Implemented 2026-12-02; the log reports no evaluation."
+  "note": "Per-tool error streaks with a steer note at a threshold (default 3). Implemented 2026-12-02; the log reports no evaluation.",
+  "missing": [
+   "streaks count model responses, not calls: engine.py counts each failing call",
+   "a streak continues only on the same failure (same validation pairs, or same error code and argument digest): engine.py keys the streak by tool name alone",
+   "a smaller set of failing fields starting a new streak"
+  ]
  },
  {
   "id": "FEAT-TOOL-GROUPS",
   "area": "Tool groups with per-tool overrides and visibility",
-  "status": "implemented",
+  "status": "partial",
   "verified": "2026-12-18",
   "design": "accepted",
   "evidence": "exploratory",
@@ -160,20 +181,29 @@
    "DEC-REVIEW-TOOL-SURFACE-AND-SHARES"
   ],
   "full_note": "ToolGroup and ToolOverride support rename, fixed or narrowed arguments, and loaded, deferred or hidden visibility. Saved, versioned groups and `:preview` were not found. Added since the first read: a tool can become visible from the next turn on a condition (ToolResult.reveal and ToolGroup.reveal in tools.py; the review pipeline stages run_python and History this way, review/reveal.py, #143), a per-tool usage note (review/toolnotes.py, #140) and per-tool shares of calls (review/shares.py, #136). The evaluation behind the review's tool surface is EVAL-REVIEW-SANDBOX-AND-TOOLS (exploratory).",
-  "note": "ToolGroup and ToolOverride support rename, fixed or narrowed arguments, and loaded, deferred or hidden visibility. Saved, versioned groups and `:preview` were not found."
+  "note": "ToolGroup and ToolOverride support rename, fixed or narrowed arguments, and loaded, deferred or hidden visibility. Saved, versioned groups and `:preview` were not found.",
+  "missing": [
+   "saved, versioned tool groups and :preview",
+   "rule R4: grant-bearing fields take no params, and config params with a declared ceiling (DEC-KEEL-PARAMS): params binding not found"
+  ]
  },
  {
   "id": "FEAT-UNREAD",
   "area": "Unread-source tracking",
-  "status": "implemented",
-  "verified": "2026-12-02",
+  "status": "partial",
+  "verified": "2026-12-18",
   "design": "proposed",
   "evidence": "untested",
   "decisions": [
    "DEC-KEEL-UNREAD"
   ],
   "full_note": "Failed read-only tool calls are counted on the run outcome. The decision is still proposed; whether sink renders carry the \"Not read\" line was not checked.",
-  "note": "Failed read-only tool calls are counted on the run outcome. The decision is still proposed; whether sink renders carry the \"Not read\" line was not checked."
+  "note": "Failed read-only tool calls are counted on the run outcome. The decision is still proposed; whether sink renders carry the \"Not read\" line was not checked.",
+  "missing": [
+   "the unremovable \"Not read: ...\" line on every sink render (no such text found in src)",
+   "a check that failed reads by `source: true` tools are recorded, not only read-only ones (not checked)",
+   "the guarantee that a failed read reaches the model as a failure, never an empty result, has no test found by name"
+  ]
  },
  {
   "id": "FEAT-AUTHORING-ENGINE",
@@ -186,7 +216,11 @@
    "DEC-KEEL-AUTHORED-ARTIFACTS"
   ],
   "full_note": "Engine v1 (strata-agent #159) and one kind, the Flashtap round spec (#160), are in src/strataagent/authoring/: kind.py (what a kind supplies), session.py (artifact, latest reading of each reader, the gate; gate and keep_revert judgement modes), tools.py (write, edit, check, one tool for each reader, Complete behind the gate), runner.py (run to the end, rebuild after a restart, every candidate kept), candidates.py and kinds/round_spec.py. Tables authoring_runs, candidates, readings, scores and choices were added by the migration of 2026-12-17. The existing story, lesson, redraw and diagram harnesses are not ported (the decision says not to port them until the shared one reproduces their results), so the design's claim that four tasks share one harness is not yet true in the code. No run of the engine and no result of the round spec kind is recorded in these records.",
-  "note": "Engine v1 (strata-agent #159) and one kind, the Flashtap round spec (#160), are in src/strataagent/authoring/: kind.py (what a kind supplies), session.py (artifact, latest reading of each reader, the gate; gate and keep_revert judgement modes), tools.py..."
+  "note": "Engine v1 (strata-agent #159) and one kind, the Flashtap round spec (#160), are in src/strataagent/authoring/: kind.py (what a kind supplies), session.py (artifact, latest reading of each reader, the gate; gate and keep_revert judgement modes), tools.py...",
+  "missing": [
+   "story, lesson, redraw and diagram harnesses on the shared engine",
+   "any recorded run or result"
+  ]
  },
  {
   "id": "FEAT-BUDGET-LEDGER",
@@ -199,7 +233,11 @@
    "DEC-KEEL-BUDGET-ADMISSION"
   ],
   "full_note": "The engine checks the root run and its descendants at model request, tool start, and sub-agent spawn. The turn cap applies at model request. MCP keel/charge and transcript budget notes are still open.",
-  "note": "The engine checks the root run and its descendants at model request, tool start, and sub-agent spawn. The turn cap applies at model request. MCP keel/charge and transcript budget notes are still open."
+  "note": "The engine checks the root run and its descendants at model request, tool start, and sub-agent spawn. The turn cap applies at model request. MCP keel/charge and transcript budget notes are still open.",
+  "missing": [
+   "MCP keel/charge",
+   "transcript budget notes"
+  ]
  },
  {
   "id": "FEAT-CODE-SANDBOX",
@@ -213,7 +251,26 @@
    "DEC-DIAGRAM-SANDBOX-LENIENCY"
   ],
   "full_note": "run_python and get_python_docs on a Monty runner with a subprocess fallback, host functions as the template's own tools capped at 500 per call, provenance and generator_source artifacts, ledger replay with output digests, and InspectXml with XSD validation. Used by the diagram svg arm; the evaluation ladder that would justify it is run but its result is not yet recorded here. On 2026-12-16 it was measured on 36-run diagram batches across Monty, a subprocess runner and Eryx (EVAL-DIAGRAM-SANDBOX-ENGINES), and the engine did not separate briefs met or fidelity, and optional await plus failure hints took failed calls from about a quarter to about a tenth (strata-agent pull request 144, since merged). The code now lives in src/strataagent/sandbox.py, shared by diagrams and the review pipeline (the review's use,",
-  "note": "run_python and get_python_docs on a Monty runner with a subprocess fallback, host functions as the template's own tools capped at 500 per call, provenance and generator_source artifacts, ledger replay with output digests, and InspectXml with XSD validation."
+  "note": "run_python and get_python_docs on a Monty runner with a subprocess fallback, host functions as the template's own tools capped at 500 per call, provenance and generator_source artifacts, ledger replay with output digests, and InspectXml with XSD validation.",
+  "missing": [
+   "the evaluation ladder that would justify it is run but its result is not recorded here",
+   "no controlled comparison of the engines on more than one author"
+  ]
+ },
+ {
+  "id": "FEAT-FEEDBACK-TOOLS",
+  "area": "Retrospect and ReportProblem built-ins",
+  "status": "prototype",
+  "verified": "2026-12-18",
+  "design": "proposed",
+  "evidence": "exploratory",
+  "decisions": [],
+  "full_note": "Built from the early memory proposal (memory.md §3 and §6), not from the adopted store design of §16, which is not built (FEAT-MEMORY-STORES). ReportProblem stores a problem report for people, never fed back to a model; Retrospect stores a candidate learning (learning_candidates); a person can promote learnings and a template that sets inject_promoted_learnings has the promoted ones put in its prompt (engine.py format_promoted_learnings). Nothing is loaded automatically otherwise. The after-run analysis is FEAT-RETROSPECTIVE-ANALYSIS.",
+  "note": "Built from the early memory proposal (memory.md §3 and §6), not from the adopted store design of §16, which is not built (FEAT-MEMORY-STORES).",
+  "missing": [
+   "the adopted memory design of §16, which superseded this proposal (FEAT-MEMORY-STORES)",
+   "its design status is proposed, so the code cannot be implemented against an accepted design"
+  ]
  },
  {
   "id": "FEAT-GATES",
@@ -224,7 +281,11 @@
   "evidence": "untested",
   "decisions": [],
   "full_note": "Built in strata-agent (PRs 66, 69, 71, 72, 77, 79, 80, 82). One resource, `gate_api.py`: GET /api/gates (state, answerable_by=me, limit, cursor), GET /api/gates/{id}, POST /api/gates/{id}/replies and POST /api/gates/{id}:cancel answer for both stored kinds (served under /api like every route of the app, not under the contract's /v1: a contract client needs the prefix mapped), with ids gate_c... (clarify and approve_action) and gate_e... (the vectorisation edge approval). The kinds keep their tables. Clarify: AskUser parks the run as waiting_human with no model call, one open gate per run, a reply bound to the question digest, expiry after seven days blocks the run. Approve_action: fixed Approve and Decline options, the digest covers the action and the bytes of its staged files, a bare yes ends the asking run and starts a child run that gets the task and the action, not the transcript; anything else resumes the asking run; a yes over changed files is refused (approval_inputs_changed) and asked again. A pipeline stage may ask: the child run takes the stage's place as its attempt. Principal sets (principal, requested_by, trigger_owner, pr_author, issue_reporter, issue_assignee, named, team) are resolved when a reply arrives. Channels: a run's question is also posted on a GitHub pull request or issue conversation and the worker reads replies after it; a principal's reply answers, another person's is kept and handed over beside it, a bot's is ignored, a reply to a closed gate is recorded and resumes nothing, and the outcome is posted back. Adaptations: a run keeps content-addressed artifacts, not a workspace, so only staged paths written artifact://<sha256> are hashed, so byte binding covers artifact paths only (any other staged path has no bytes to hash and is neither bound nor refused); the app has one authenticated person, so answerable_by=me is every open gate that has not expired and the author of a UI reply is that person; every UI reply must also send bound_digest (decision row 2026-12-10). spinoff_approval (gate_s..., PR 82) is built with the template continuations (FEAT-SINKS-CONTINUATIONS): one more table, listed, answered and cancelled through the same resource, bound to the proposal digest. Open: spin-off approvals on a channel, edge approvals from other templates, a second channel type, channel adapters that answer with their own credential, a per-gate lock for two workers delivering at once, and replies beyond the 1000-comment ceiling of the GitHub client.",
-  "note": "Built in strata-agent (PRs 66, 69, 71, 72, 77, 79, 80, 82)."
+  "note": "Built in strata-agent (PRs 66, 69, 71, 72, 77, 79, 80, 82).",
+  "missing": [
+   "general edge gates beyond clarify, approve_action and the vectorisation edge approval (see the note)",
+   "the contract's /v1 route prefix: served under /api"
+  ]
  },
  {
   "id": "FEAT-MCP-CLIENT",
@@ -241,7 +302,11 @@
    "DEC-KEEL-ASYNC-RESULTS"
   ],
   "full_note": "The shared strata-python client handles MCP 2026-07-28. Keel Core records acknowledged task handles and parks the calling turn. A restarted worker polls the original handle. Lost handles produce an unknown outcome in the run report and trace; expired handles block the stage with expired_task_handle so a person checks the outside system. Explicit retries and automatic retries of classified interruptions follow inherited handles before the model runs. Model-invoked harness/FollowTask and configured responders remain open. Large tool catalogs support progressive disclosure through SearchMcpTools and CallMcpTool.",
-  "note": "The shared strata-python client handles MCP 2026-07-28. Keel Core records acknowledged task handles and parks the calling turn. A restarted worker polls the original handle."
+  "note": "The shared strata-python client handles MCP 2026-07-28. Keel Core records acknowledged task handles and parks the calling turn. A restarted worker polls the original handle.",
+  "missing": [
+   "model-invoked harness/FollowTask",
+   "configured responders"
+  ]
  },
  {
   "id": "FEAT-OPTION-DRAWS",
@@ -254,7 +319,10 @@
    "DEC-REVIEW-TOOL-SURFACE-AND-SHARES"
   ],
   "full_note": "Any review option can be written as alternatives `a|b|c` (an empty alternative means the option's default). Each pull request draws once, with equal chance, from a hash of repository, number and option, so every pass, group and follow-up review of it agrees, a re-run decides the same way and different options draw independently; the runs record the alternative used in their context (review/choice.py). It exists so options are tried on real pull requests over time instead of in evaluation runs. No comparison of the resulting splits is recorded in these records yet. The draw is a code mechanism; the decision that options are compared this way is the owner's direction of 2026-12-16, not a decision record of its own.",
-  "note": "Any review option can be written as alternatives `a|b|c` (an empty alternative means the option's default)."
+  "note": "Any review option can be written as alternatives `a|b|c` (an empty alternative means the option's default).",
+  "missing": [
+   "any recorded comparison of the splits it makes"
+  ]
  },
  {
   "id": "FEAT-PIPELINES",
@@ -269,7 +337,29 @@
    "DEC-KEEL-NO-MODE"
   ],
   "full_note": "The generic runner supports linear chains of deterministic and agent stages. Python agent stages can opt into automatic retries with a total attempt cap. A classified interruption follows its inherited MCP handle before the model runs, and repeated interruptions at the same call block. Template defaults, budget multipliers, API controls, general edge gates and settle waits remain open; spinoffs are built (FEAT-SINKS-CONTINUATIONS). Vectorisation has a dedicated approval edge.",
-  "note": "The generic runner supports linear chains of deterministic and agent stages. Python agent stages can opt into automatic retries with a total attempt cap."
+  "note": "The generic runner supports linear chains of deterministic and agent stages. Python agent stages can opt into automatic retries with a total attempt cap.",
+  "missing": [
+   "template defaults",
+   "budget multipliers",
+   "API controls",
+   "general edge gates",
+   "settle waits"
+  ]
+ },
+ {
+  "id": "FEAT-RETROSPECTIVE-ANALYSIS",
+  "area": "After-run retrospective that files problem reports",
+  "status": "prototype",
+  "verified": "2026-12-18",
+  "design": "proposed",
+  "evidence": "untested",
+  "decisions": [],
+  "full_note": "After a run, code counts what happened from the event ledger (signals) and a second model reads the transcript as data and files findings as problem reports for the maintainers of the tools (retrospective.py, template run.retrospective; a run is analysed once and the analysis runs outside the analysed run's budget). The reports are for people and are never fed back to a model. This extends the proposal in memory.md §3 and is not the store design of §16. No evaluation of whether its reports are right or useful is recorded here.",
+  "note": "After a run, code counts what happened from the event ledger (signals) and a second model reads the transcript as data and files findings as problem reports for the maintainers of the tools (retrospective.py, template run.retrospective; a run is analysed...",
+  "missing": [
+   "an accepted design: it extends a proposal only",
+   "any evaluation of whether its reports are right or useful"
+  ]
  },
  {
   "id": "FEAT-SINKS-CONTINUATIONS",
@@ -282,7 +372,12 @@
    "DEC-KEEL-OUTPUTS"
   ],
   "full_note": "Continuations are built for spin-offs only. A template declares spinoffs and one continuation edge per relation (blocks_this, follows_this); Complete(spun_off=[...]) proposals are filed as child pipeline runs of the same template with caps (per run, depth, per subject), a blocks_this parent waits and resumes with the child's report and no transcript, and an approval edge opens a spinoff_approval gate. Adaptations are in the decision row of 2026-12-11: literal params, no on.expr, bind report_hash only, no channel on an approval, no run_as service, routes under /api. Not built: sinks, the approve-to-execute continuation as a declared edge (it is built in for runs that can ask), health queries, and spin-off approvals on a channel.",
-  "note": "Continuations are built for spin-offs only."
+  "note": "Continuations are built for spin-offs only.",
+  "missing": [
+   "sinks",
+   "the approve-to-execute continuation as a declared edge",
+   "health queries"
+  ]
  },
  {
   "id": "FEAT-TOOL-SNAPSHOTS",
@@ -296,7 +391,11 @@
    "DEC-KEEL-HIDDEN-TEXT"
   ],
   "full_note": "The worker pins each MCP tool catalog per run, refuses a changed catalog after reattachment, and exposes explicit repinning. Template-version and deployment pins are still open.",
-  "note": "The worker pins each MCP tool catalog per run, refuses a changed catalog after reattachment, and exposes explicit repinning. Template-version and deployment pins are still open."
+  "note": "The worker pins each MCP tool catalog per run, refuses a changed catalog after reattachment, and exposes explicit repinning. Template-version and deployment pins are still open.",
+  "missing": [
+   "template-version pins",
+   "deployment pins"
+  ]
  },
  {
   "id": "FEAT-TRIGGERS",
@@ -310,7 +409,13 @@
    "DEC-KEEL-REVIEW-RESUME"
   ],
   "full_note": "One trigger provider exists, GitHub pull requests, as a polling dispatcher keyed on (repo, number, head_sha) that skips drafts, bots and forks and supersedes a run when the head moves (review/dispatcher.py). Webhooks, other providers and general event rules were not found. No evaluation of review quality yet beyond the first back-test in docs/review.md (20 pull requests, exploratory). Built since 2026-12-06 (strata-agent PRs 43 to 84, read at ed9eafc) the poll covers all the owner's repositories from a start time and skips dependency-only and documentation-only pull requests; a draft is recorded as skipped and reviewed when marked ready, and every pull request the poller sees but does not review gets a comment saying why; an @mention triggers an on-demand review or read-only question; a follow-up review scopes to the interdiff and reconciles earlier threads; a status comment, an eyes reaction and a check run on the Checks tab show progress and outcome; a post that GitHub answers with a 500 or rate limit is asked again. Review profiles are normal (one pass, 15 comments) and extended (two pooled passes, no comment limit). As of 915ef11 the partitioned review of large pull requests is also in the live path (pipeline.py MAX_REVIEW_LINES 1500 and MAX_REVIEW_FILES 40, large.py), a model can differ between the split and the single pass (#141), documentation-only pull requests are reviewed and only dependency manifests and lockfiles are skipped (#142, dispatcher.py), a review queue exists (#103), and the split can be chosen per pull request as an option (#107). Resume (#105) interrupts a review whose pull request was pushed to and carries its findings into the next review (review/interrupt.py, followup.py); its evaluation is EVAL-REVIEWBENCH-RESUME (exploratory). Any option can be a list of alternatives `a|b` drawn once per pull request from a hash (review/choice.py), see FEAT-OPTION-DRAWS.",
-  "note": "One trigger provider exists, GitHub pull requests, as a polling dispatcher keyed on (repo, number, head_sha) that skips drafts, bots and forks and supersedes a run when the head moves (review/dispatcher.py)."
+  "note": "One trigger provider exists, GitHub pull requests, as a polling dispatcher keyed on (repo, number, head_sha) that skips drafts, bots and forks and supersedes a run when the head moves (review/dispatcher.py).",
+  "missing": [
+   "webhooks",
+   "providers other than GitHub pull requests",
+   "general event rules",
+   "any evaluation beyond exploratory back-tests"
+  ]
  },
  {
   "id": "FEAT-WORKSPACE-BINDING",
@@ -324,7 +429,11 @@
    "DEC-KEEL-GITHUB-REVIEW"
   ],
   "full_note": "The review pipeline checks out the exact head SHA of a pull request (strata-python gitrepo, blobless clone) and gives the run confined in-process read tools and named checks (review/tools.py). A workspace bound to an MCP server, and sandboxing of the checks beyond a scratch copy and network isolation, were not found. The read tools (ReadFile, Grep, ListFiles) can now read other revisions, and a History tool answers questions about earlier commits (strata-agent",
-  "note": "The review pipeline checks out the exact head SHA of a pull request (strata-python gitrepo, blobless clone) and gives the run confined in-process read tools and named checks (review/tools.py)."
+  "note": "The review pipeline checks out the exact head SHA of a pull request (strata-python gitrepo, blobless clone) and gives the run confined in-process read tools and named checks (review/tools.py).",
+  "missing": [
+   "a workspace bound to an MCP server",
+   "sandboxing of the checks beyond a scratch copy and network isolation"
+  ]
  },
  {
   "id": "FEAT-DELEGATION-OBO",
@@ -338,7 +447,8 @@
    "DEC-KEEL-WORKLOAD-GRANT"
   ],
   "full_note": "No principal, delegation or token-exchange code found. strata-agent is a local-first single-owner platform today, which is the reason, not an oversight. (Absence established by searching the source at the pinned revision on 2026-12-02; an unreferenced file would be missed.)",
-  "note": "No principal, delegation or token-exchange code found. strata-agent is a local-first single-owner platform today, which is the reason, not an oversight."
+  "note": "No principal, delegation or token-exchange code found. strata-agent is a local-first single-owner platform today, which is the reason, not an oversight.",
+  "missing": []
  },
  {
   "id": "FEAT-DEPLOYMENT-TIERS",
@@ -351,7 +461,8 @@
    "DEC-REVIEW-MODEL-POLICY"
   ],
   "full_note": "Model choice goes through strata-models roles; no Deployment resource or tier map found. What exists instead is a named fallback (a model name followed by a group to fall back to, llm.py with_fallback, #150), a run pinned to the model that answered (#100) and the context ladder of FEAT-CONTEXT-OVERFLOW. The review model policy is a decision, DEC-REVIEW-MODEL-POLICY. (Absence of a Deployment resource established by searching the source on 2026-12-18; an unreferenced file would be missed.)",
-  "note": "Model choice goes through strata-models roles; no Deployment resource or tier map found."
+  "note": "Model choice goes through strata-models roles; no Deployment resource or tier map found.",
+  "missing": []
  },
  {
   "id": "FEAT-MEMORY-CONSOLIDATION",
@@ -364,7 +475,8 @@
    "DEC-KEEL-STAGED-CONSOLIDATION"
   ],
   "full_note": "No code: there is no keel.consolidate task, no staged copy of a store, no memory.store_changed trigger and no store for it to work on (see FEAT-MEMORY-STORES). The only consolidation-like code found is the promotion of candidate learnings by a person. (Absence established by searching the source; an unreferenced file would be missed.)",
-  "note": "No code: there is no keel.consolidate task, no staged copy of a store, no memory.store_changed trigger and no store for it to work on (see FEAT-MEMORY-STORES)."
+  "note": "No code: there is no keel.consolidate task, no staged copy of a store, no memory.store_changed trigger and no store for it to work on (see FEAT-MEMORY-STORES).",
+  "missing": []
  },
  {
   "id": "FEAT-MEMORY-STORES",
@@ -375,6 +487,7 @@
   "evidence": "untested",
   "decisions": [],
   "full_note": "The design (memory.md §16, adopted 2026-12-03: five store levels, a curated layer and an episodic layer, note and search tools, validation, versions, a moderation queue, searchable transcripts) has no code. The database has no memory store, note or version table (models.py), there is no MemoryNote or MemorySearch tool, and nothing indexes transcripts. What exists is the older, smaller proposal in FEAT-FEEDBACK-TOOLS (candidate learnings and problem reports) and the after-run analysis in FEAT-RETROSPECTIVE-ANALYSIS. Step 1 of the build order (§16k, a run store with four built-in tools) was not started. No decision record cites it: the adoption is a row in spec/keel/decisions.md §14a only. (Absence established by searching the source; an unreferenced file would be missed.)",
-  "note": "The design (memory.md §16, adopted 2026-12-03: five store levels, a curated layer and an episodic layer, note and search tools, validation, versions, a moderation queue, searchable transcripts) has no code."
+  "note": "The design (memory.md §16, adopted 2026-12-03: five store levels, a curated layer and an episodic layer, note and search tools, validation, versions, a moderation queue, searchable transcripts) has no code.",
+  "missing": []
  }
 ]

@@ -5,6 +5,8 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 ## 2026-12-18 (`claude/site-update-svg-review`)
 
 
+- Features are now shown as implemented, partial, prototype or not started, following agent-design's stricter rule (every clause of the accepted design found in code and tested): 0 implemented, 12 partial, 13 prototype, 4 not started. The Architecture page lists what each non-complete feature is missing (the records' new `missing` lists); the overview, the gaps document and the generator follow.
+
 **GitHub Pages: full details of the code review and SVG drawing work, data driven, with the pictures**
 Asked for (owner): update the GitHub pages with full details of the recent work, the code reviews and the SVG drawing; give details of all the evals and findings, make it data driven, and include many examples from the SVG work, good and bad.
 - `site/src/pages/MemoryPage.tsx`: new "Designed but not built" section: the adopted memory design (stores, notes, search, moderation, consolidation) has no code; only capture, the after-run retrospective and promotion exist. The generated data now includes the three new memory feature records and the corrections to the older ones (agent-design pull request 65, not yet merged when generated); the overview's feature counts and the site test follow the data instead of fixed numbers.

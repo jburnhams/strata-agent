@@ -116,7 +116,7 @@ def build_evals(records: Path, extra: list[Path]) -> None:
 
 
 def build_features(folder: Path) -> None:
-    status = {"implemented": "implemented", "prototype": "prototype", "not-started": "not_started"}
+    status = {"implemented": "implemented", "partial": "partial", "prototype": "prototype", "not-started": "not_started"}
     rows = []
     for path in sorted(folder.glob("FEAT-*.yaml")):
         d = yaml.safe_load(path.read_text())
@@ -139,9 +139,10 @@ def build_features(folder: Path) -> None:
                 "decisions": d.get("decisions") or [],
                 "full_note": scrub(note),
                 "note": scrub(first),
+                "missing": [scrub(" ".join(str(m).split())) for m in d.get("missing") or []],
             }
         )
-    order = {"implemented": 0, "prototype": 1, "not_started": 2}
+    order = {"implemented": 0, "partial": 1, "prototype": 2, "not_started": 3}
     rows.sort(key=lambda r: (order[r["status"]], r["id"]))
     (CONTENT / "features.generated.json").write_text(json.dumps(rows, indent=1, ensure_ascii=False) + "\n")
     print(f"features: {len(rows)} records")
@@ -174,7 +175,7 @@ def build_decisions(folder: Path) -> None:
 def write_gaps_doc(path: Path, features: Path) -> None:
     """Refresh the counts and the feature table of docs/agent-design-gaps.md from the implementation records."""
     rows = [yaml.safe_load(p.read_text()) for p in sorted(features.glob("FEAT-*.yaml"))]
-    count = {k: sum(1 for r in rows if r["implementation"] == k) for k in ("implemented", "prototype", "not-started")}
+    count = {k: sum(1 for r in rows if r["implementation"] == k) for k in ("implemented", "partial", "prototype", "not-started")}
     newest = max(str(r.get("last_verified", "")) for r in rows)
     table = [
         "| Feature | Design | Implementation | Evidence | What the record says (first sentences) |",
@@ -184,14 +185,14 @@ def write_gaps_doc(path: Path, features: Path) -> None:
         note = " ".join(str(r.get("note", "")).split()).replace("|", "/")
         if len(note) > 330:
             note = note[:327].rsplit(" ", 1)[0] + "..."
-        impl = r["implementation"].replace("not-started", "**not started**").replace("prototype", "**prototype**")
+        impl = r["implementation"].replace("not-started", "**not started**").replace("prototype", "**prototype**").replace("partial", "**partial**")
         table.append(f"| {r['id']} | {r['design_status']} | {impl} | {r['evidence_level']} | {note} |")
     text = path.read_text()
     head_end = text.index("- Source:")
     intro = (
         "# Gaps between strata-agent and the agent design\n\n"
         f"**Short answer: no, strata-agent does not implement the whole design.** Of the {len(rows)} feature records in `agent-design`, "
-        f"{count['implemented']} are implemented, {count['prototype']} are prototypes and {count['not-started']} have not started "
+        f"{count['implemented']} are implemented, {count['partial']} are partial, {count['prototype']} are prototypes and {count['not-started']} have not started "
         f"(counted from the records, newest verified {newest}; `site/scripts/build_data.py --gaps-doc` rewrites this paragraph and the table). "
         "The decisions section below was last checked by hand on 2026-12-06 and is older than the table.\n\n"
     )

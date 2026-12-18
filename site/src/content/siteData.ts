@@ -20,6 +20,7 @@ export const SNAPSHOT_DATE = "2026-12-18";
 const FEATURE_COUNTS_PROSE = {
   total: features.length,
   implemented: features.filter((f) => f.status === "implemented").length,
+  partial: features.filter((f) => f.status === "partial").length,
   prototype: features.filter((f) => f.status === "prototype").length,
   notStarted: features.filter((f) => f.status === "not_started").length,
 };
@@ -37,7 +38,7 @@ export const VOICE_PROSE = {
     "The turn engine is a resumable state machine with nine states: queued, running, waiting_llm, waiting_tool, waiting_human, done, failed, blocked and budget_exhausted. High-priority runs call strata-models synchronously. Normal and low-priority runs park and get swept into Claude Message Batches at 50% lower API cost. Synchronous steps hold a database lease rather than an open transaction row lock, so slow model calls don't hit Postgres idle-in-transaction timeouts, and a crashed driver can be taken over cleanly from its saved checkpoint.",
     "Structural gates are enforced in Python rather than relying on prompts. They are ToolGroup grants, per-tool argument pinning, pre-completion gates and read/write boundaries. A shared budget ledger tracks tokens and spend across a run and all of its sub-agents, and it's checked before every model call, tool start and sub-agent spawn. Each run also pins a SHA-256 digest of every MCP server's tool list on first attach. If the schema changes, the run refuses to continue until it's explicitly repinned with strata-agent repin.",
     "Artifacts (images, SVGs, scene graphs and oversized tool outputs) live in a content-addressed SHA-256 store and are passed by artifact:// reference. Images are retained for one turn by default, so visual tool outputs don't pile up in every later turn's context.",
-    `strata-agent doesn't implement all of agent-design yet. Of ${FEATURE_COUNTS_PROSE.total} feature records, ${FEATURE_COUNTS_PROSE.implemented} are implemented and ${FEATURE_COUNTS_PROSE.prototype} are prototypes, among them gates, the MCP client, pipelines, triggers, workspace binding, sinks and continuations, and the code sandbox. ${FEATURE_COUNTS_PROSE.notStarted} haven't started: delegation on-behalf-of, deployment tiers, and the memory stores and their consolidation.`,
+    `strata-agent doesn't implement the agent-design yet, and few features are complete. Each feature is judged clause by clause against the accepted design: of ${FEATURE_COUNTS_PROSE.total} feature records, ${FEATURE_COUNTS_PROSE.implemented} are implemented, ${FEATURE_COUNTS_PROSE.partial} are partial (the core is built, some clause is missing or differs), ${FEATURE_COUNTS_PROSE.prototype} are prototypes and ${FEATURE_COUNTS_PROSE.notStarted} have not started, among them the memory stores and deployment tiers. Each lists what is missing.`,
   ],
   review: [
     "I'll walk through how strata-agent review works against a GitHub pull request. It runs a three-stage pipeline of context, review and post, and one pipeline run is bound to one exact head SHA.",
@@ -69,13 +70,14 @@ export const VOICE_PROSE = {
 export type FeatureStatusRow = {
   id: string;
   area: string;
-  status: "implemented" | "prototype" | "not_started";
+  status: "implemented" | "partial" | "prototype" | "not_started";
   verified: string;
   design: string;
   evidence: string;
   decisions: string[];
   full_note: string;
   note: string;
+  missing: string[];
 };
 
 export type DecisionRow = {
@@ -98,6 +100,7 @@ export const FEATURE_STATUS = features as FeatureStatusRow[];
 export const FEATURE_COUNTS = {
   total: FEATURE_STATUS.length,
   implemented: FEATURE_STATUS.filter((f) => f.status === "implemented").length,
+  partial: FEATURE_STATUS.filter((f) => f.status === "partial").length,
   prototype: FEATURE_STATUS.filter((f) => f.status === "prototype").length,
   notStarted: FEATURE_STATUS.filter((f) => f.status === "not_started").length,
 };
