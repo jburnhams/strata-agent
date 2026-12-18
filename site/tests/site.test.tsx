@@ -22,8 +22,8 @@ describe("strata-agent documentation site", () => {
   it("renders the overview page with snapshot metrics and findings", () => {
     renderAt("/");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/local-first agent platform/i);
-    expect(screen.getByText(/15 \/ 23/)).toBeInTheDocument();
-    expect(screen.getByText(/Three recorded evaluation findings/i)).toBeInTheDocument();
+    expect(screen.getByText(/13 \/ 24/)).toBeInTheDocument();
+    expect(screen.getByText(/Recent recorded evaluation findings/i)).toBeInTheDocument();
     expect(screen.getByText(/Agentic-coded repository/i)).toBeInTheDocument();
   });
 
@@ -46,7 +46,17 @@ describe("strata-agent documentation site", () => {
     renderAt("/evals");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Evaluations, back-tests, and negative results/i);
     expect(screen.getByText(/88% \(28\)/)).toBeInTheDocument();
+    expect(screen.getByText("EVAL-REVIEWBENCH-PASSES", { selector: "span" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /SVG drawing/ })).toBeInTheDocument();
     expect(screen.getByText(/Retrospect tool prompt A\/B/i)).toBeInTheDocument();
+  });
+
+  it("renders the SVG drawing page with the gallery and experiment tables", () => {
+    renderAt("/drawing");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Drawing a picture from a written brief/i);
+    expect(screen.getAllByRole("img").length).toBeGreaterThan(20);
+    expect(screen.getByText(/Specialist text-to-SVG models against the author agent/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/aorta hangs free/i).length).toBeGreaterThanOrEqual(1);
   });
 
   it("renders the process page explaining agentic coding and shared stack", () => {

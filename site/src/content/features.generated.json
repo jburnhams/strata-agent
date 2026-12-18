@@ -1,0 +1,170 @@
+[
+ {
+  "id": "FEAT-ARTIFACT-STORE",
+  "area": "Content-addressed artifact store",
+  "status": "implemented",
+  "verified": "2026-12-02",
+  "note": "SHA-256 blobs with database provenance; large results and images are passed by reference."
+ },
+ {
+  "id": "FEAT-BATCH-PARKING",
+  "area": "Parked runs resumed from a provider batch",
+  "status": "implemented",
+  "verified": "2026-12-02",
+  "note": "Normal- and low-priority turns are submitted to strata-models and the run parks as waiting_llm until the job finishes. One batch-routed run is recorded in the log; no cost or latency comparison with synchronous runs."
+ },
+ {
+  "id": "FEAT-CACHE-COLLAPSE",
+  "area": "Prompt-cache collapse detection",
+  "status": "implemented",
+  "verified": "2026-12-02",
+  "note": "Detects a collapse and records a run event. It caught a real one on 2026-12-02 (EVAL-CACHE-FINAL-TURN)."
+ },
+ {
+  "id": "FEAT-CONTEXT-OVERFLOW",
+  "area": "Context-overflow recovery by stubbing trailing results",
+  "status": "implemented",
+  "verified": "2026-12-02",
+  "note": "On overflow the trailing tool results are stubbed to artifact references and the turn retried once, then the final-turn steer. The progress-log sections read do not mention a run that exercised it."
+ },
+ {
+  "id": "FEAT-ENDING-TOOLS",
+  "area": "Tools marked as endings",
+  "status": "implemented",
+  "verified": "2026-12-02",
+  "note": "Tool specs carry a use of call, finish or both, and the final-turn steer restricts to endings. Generation of ending tools from a contract was not checked."
+ },
+ {
+  "id": "FEAT-FEEDBACK-TOOLS",
+  "area": "Retrospect and ReportProblem built-ins",
+  "status": "implemented",
+  "verified": "2026-12-02",
+  "note": "Built from the memory proposal (memory.md, not yet accepted). Stored candidate learnings and problem reports; promoted learnings can be injected into later runs."
+ },
+ {
+  "id": "FEAT-FROZEN-CRITERIA",
+  "area": "Frozen completion criteria gate",
+  "status": "implemented",
+  "verified": "2026-12-02",
+  "note": "The implementation plan names a frozen-criteria completion gate (M2c) and tools.py references it."
+ },
+ {
+  "id": "FEAT-RUN-ENGINE",
+  "area": "Resumable run engine",
+  "status": "implemented",
+  "verified": "2026-12-02",
+  "note": "Statuses are queued, running, waiting_llm, waiting_human, done, failed, blocked and budget_exhausted."
+ },
+ {
+  "id": "FEAT-SUBAGENTS",
+  "area": "Sub-agents (SpawnSubagent)",
+  "status": "implemented",
+  "verified": "2026-12-02",
+  "note": "Isolated and forked modes with a depth limit; used read-only in the vectorisation harness."
+ },
+ {
+  "id": "FEAT-TEMPLATES",
+  "area": "Versioned templates",
+  "status": "implemented",
+  "verified": "2026-12-02",
+  "note": "A templates table with unique (name, version) and a content digest. Immutability after publish is stated in the model docstring; enforcement was not checked. No template inheritance or params binding found."
+ },
+ {
+  "id": "FEAT-TOOL-ERROR-MONITOR",
+  "area": "consecutive_tool_errors monitor",
+  "status": "implemented",
+  "verified": "2026-12-03",
+  "note": "Per-tool error streaks with a steer note at a threshold (default 3). Implemented 2026-12-02; the log reports no evaluation."
+ },
+ {
+  "id": "FEAT-TOOL-GROUPS",
+  "area": "Tool groups with per-tool overrides and visibility",
+  "status": "implemented",
+  "verified": "2026-12-02",
+  "note": "ToolGroup and ToolOverride support rename, fixed or narrowed arguments, and loaded, deferred or hidden visibility. Saved, versioned groups and `:preview` were not found."
+ },
+ {
+  "id": "FEAT-UNREAD",
+  "area": "Unread-source tracking",
+  "status": "implemented",
+  "verified": "2026-12-02",
+  "note": "Failed read-only tool calls are counted on the run outcome. The decision is still proposed; whether sink renders carry the \"Not read\" line was not checked."
+ },
+ {
+  "id": "FEAT-BUDGET-LEDGER",
+  "area": "Shared budget ledger and admission points",
+  "status": "prototype",
+  "verified": "2026-12-05",
+  "note": "The engine checks the root run and its descendants at model request, tool start, and sub-agent spawn. The turn cap applies at model request. MCP keel/charge and transcript budget notes are still open."
+ },
+ {
+  "id": "FEAT-CODE-SANDBOX",
+  "area": "Persistent Python sandbox with host functions, provenance and XML inspection",
+  "status": "prototype",
+  "verified": "2026-12-16",
+  "note": "run_python and get_python_docs on a Monty runner with a subprocess fallback, host functions as the template's own tools capped at 500 per call, provenance and generator_source artifacts, ledger replay with output digests, and InspectXml with XSD validation."
+ },
+ {
+  "id": "FEAT-GATES",
+  "area": "Human gates and approvals",
+  "status": "prototype",
+  "verified": "2026-12-11",
+  "note": "Built in strata-agent (PRs 66, 69, 71, 72, 77, 79, 80, 82)."
+ },
+ {
+  "id": "FEAT-MCP-CLIENT",
+  "area": "MCP tool client",
+  "status": "prototype",
+  "verified": "2026-12-05",
+  "note": "The shared strata-python client handles MCP 2026-07-28. Keel Core records acknowledged task handles and parks the calling turn. A restarted worker polls the original handle."
+ },
+ {
+  "id": "FEAT-PIPELINES",
+  "area": "Pipelines of deterministic and agent stages",
+  "status": "prototype",
+  "verified": "2026-12-05",
+  "note": "The generic runner supports linear chains of deterministic and agent stages. Python agent stages can opt into automatic retries with a total attempt cap."
+ },
+ {
+  "id": "FEAT-SINKS-CONTINUATIONS",
+  "area": "Sinks and continuations",
+  "status": "prototype",
+  "verified": "2026-12-11",
+  "note": "Continuations are built for spin-offs only."
+ },
+ {
+  "id": "FEAT-TOOL-SNAPSHOTS",
+  "area": "Tool snapshot pinning",
+  "status": "prototype",
+  "verified": "2026-12-05",
+  "note": "The worker pins each MCP tool catalog per run, refuses a changed catalog after reattachment, and exposes explicit repinning. Template-version and deployment pins are still open."
+ },
+ {
+  "id": "FEAT-TRIGGERS",
+  "area": "Triggers and events",
+  "status": "prototype",
+  "verified": "2026-12-11",
+  "note": "One trigger provider exists, GitHub pull requests, as a polling dispatcher keyed on (repo, number, head_sha) that skips drafts, bots and forks and supersedes a run when the head moves (review/dispatcher.py)."
+ },
+ {
+  "id": "FEAT-WORKSPACE-BINDING",
+  "area": "Workspace with a bound MCP server",
+  "status": "prototype",
+  "verified": "2026-12-06",
+  "note": "The review pipeline checks out the exact head SHA of a pull request (strata-python gitrepo, blobless clone) and gives the run confined in-process read tools and named checks (review/tools.py)."
+ },
+ {
+  "id": "FEAT-DELEGATION-OBO",
+  "area": "On-behalf-of authority and delegations",
+  "status": "not_started",
+  "verified": "2026-12-02",
+  "note": "No principal, delegation or token-exchange code found. strata-agent is a local-first single-owner platform today, which is the reason, not an oversight."
+ },
+ {
+  "id": "FEAT-DEPLOYMENT-TIERS",
+  "area": "Deployment resource and tier→model map",
+  "status": "not_started",
+  "verified": "2026-12-02",
+  "note": "Model choice goes through strata-models roles; no Deployment resource or tier map found. (Absence established by searching the source at the pinned revision on 2026-12-02; an unreferenced file would be missed.)"
+ }
+]

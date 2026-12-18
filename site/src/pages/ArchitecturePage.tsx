@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Status, ToggleGroup } from "strata-react";
-import { AGENT_DESIGN_URL, FEATURE_STATUS, REPO_URL, VOICE_PROSE } from "../content/siteData";
+import { AGENT_DESIGN_URL, FEATURE_COUNTS, FEATURE_STATUS, REPO_URL, VOICE_PROSE } from "../content/siteData";
 
 type FilterStatus = "all" | "implemented" | "prototype" | "not_started";
 
@@ -80,10 +80,10 @@ export function ArchitecturePage() {
             value={filter}
             onChange={(v) => setFilter(v as FilterStatus)}
             options={[
-              { value: "all", label: "All (23)" },
-              { value: "implemented", label: "Implemented (15)" },
-              { value: "prototype", label: "Prototype (5)" },
-              { value: "not_started", label: "Not started (3)" },
+              { value: "all", label: `All (${FEATURE_COUNTS.total})` },
+              { value: "implemented", label: `Implemented (${FEATURE_COUNTS.implemented})` },
+              { value: "prototype", label: `Prototype (${FEATURE_COUNTS.prototype})` },
+              { value: "not_started", label: `Not started (${FEATURE_COUNTS.notStarted})` },
             ]}
           />
         </div>

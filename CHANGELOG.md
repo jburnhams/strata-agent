@@ -2,6 +2,19 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-18 (`claude/site-update-svg-review`)
+
+**GitHub Pages: full details of the code review and SVG drawing work, data driven, with the pictures**
+Asked for (owner): update the GitHub pages with full details of the recent work, the code reviews and the SVG drawing; give details of all the evals and findings, make it data driven, and include many examples from the SVG work, good and bad.
+- `site/scripts/build_data.py` (**new**): writes `site/src/content/evals.generated.json` (30 evaluation records from agent-design, machine paths removed), `features.generated.json` (24 implementation records), and `drawing.generated.json` (28 experiment arms from the `diagram-report --out` files, the model-search table, and a gallery of 28 pictures from a `diagram-export` with each run's fidelity and the strict scorer's own words, read from the run database). The pictures are reduced and copied to `site/public/gallery/` (**new**, 1.8 MB).
+- `site/src/pages/DrawingPage.tsx` (**new**, route `/drawing`): the task and the five-stage run, why a strict score, the 28 pictures in five groups (where it works; scenes scored down; labelled diagrams whose leader lines stop on an outline; specialists alone; same brief from three starts), the experiment tables (specialists, plans and starts, sandbox engines, judge that cites), the model search, the three evaluation records in full, and what is not known (no person has judged the pictures; the author changed between batches).
+- `site/src/pages/EvalsPage.tsx`: all 30 records with a filter, each with its setup, every metric as bars or a table, failures and limits; a table of what each of 20 evaluations changed and what the repository did (8 adopted, 1 reverted, the rest left off or not adopted); the first back-test kept under "Where it started" with its caveats brought up to date.
+- `site/src/pages/ReviewPage.tsx`: what changed after the first version (profiles, large-PR split, resume, options drawn per pull request, tools from sandbox use, context routing), the evidence (two bar charts and nine record cards), and the review data store (6,450 pull requests, 17,893 items, 757 strata-agent runs, findings by reviewer with the caveats); the tool table now includes History and the current ReadFile, Grep and ListFiles options.
+- `site/src/pages/ArchitecturePage.tsx`, `OverviewPage.tsx`, `siteData.ts`: feature counts and rows are read from the records (**13 of 24 implemented, 9 prototypes, 2 not started**; the page said 15 of 23 from 2026-12-09), the overview says what the engine now does (drawing, authoring), recent findings replace the three December first-week ones, `FINDINGS` (new) holds the finding and decision rows, the footer says which pages are generated.
+- `site/src/components/charts.tsx`, `EvalCard.tsx`, `src/content/evals.ts`, `drawing.ts` (**new**); `site/tests/site.test.tsx` covers the new page and the generated content.
+- `AGENTS.md`, `README.md`: how to regenerate the data and the rules for the gallery.
+- Not in the pictures or tables, because no record holds them: the first tool-ladder result (its database was not kept) and the live review configuration comparison (too few reviews per arm yet). The layout record (`EVAL-DIAGRAM-LAYOUT-START`) is from an open agent-design pull request (#60) and is marked so on the page.
+
 ## 2026-12-18 (`claude/round-spec-kind`)
 
 **The first real authoring kind: a Flashtap round written as a spec file, and `strata-agent author`**
