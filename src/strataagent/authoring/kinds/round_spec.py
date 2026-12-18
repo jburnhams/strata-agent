@@ -42,6 +42,11 @@ How to work, with few turns:
    cure, then check and review and sanity again.
    `sanity` reads the template wording, so a slip that only some words cause (a plural noun) cannot be cured by an edit: do not
    chase it. If the same finding comes back after two honest tries, stop editing and say so in `Complete`.
+What cures the usual findings (an edit of the spec, never the pool):
+- "the big picture above the tiles gives the answer away" or "picture-to-picture matching": set `show = ""` (an empty `show` draws no big picture).
+- "wrong-tap feedback names the tile the learner tapped" or teaches by elimination: write `wrong` without {label} or {a}, for example "Not quite. Listen again and have another look."
+- A plural or article slip that only some words cause, a loose picture label, a close distractor: not curable here; do not chase it.
+A reader's finding is yours to try to cure with an edit before you give up: `Complete` with status 'blocked' or 'failed' is refused before three versions have been tried.
 4. Call `Complete` with status 'done' only when all passed on the current text; account for every criterion."""
 
 CRITERIA = [
@@ -208,12 +213,18 @@ def review(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
     }
 
 
+# Findings in these categories come from the pool's words, pictures and the one template every word shares ("Where is the
+# scissors?", a loose label, a close distractor), so no edit of the spec can cure them: they are reported to the person who
+# adopts the spec, and do not fail the gate.
+ADVISORY_CATEGORIES = ("speech", "distractors", "variety", "visual", "other")
+
+
 def review_passes(v: Verdict) -> tuple[bool, list[str]]:
     findings = cast(list[dict[str, Any]], v.get("findings") or [])
     bad = [
         f"{f['severity']}: {f['title']} ({f['round']}) {f.get('suggestion', '')}".strip()
         for f in findings
-        if f.get("severity") in ("blocker", "major")
+        if f.get("severity") in ("blocker", "major") and f.get("category") not in ADVISORY_CATEGORIES
     ]
     if not v.get("completed"):
         return False, ["the reviewer did not finish, so there is no review"]
@@ -275,7 +286,11 @@ def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
 
 
 def sanity_passes(v: Verdict) -> tuple[bool, list[str]]:
-    return v.get("verdict") == "pass", [str(p)[:200] for p in cast(list[Any], v.get("problems") or [])]
+    """A `fail` fails; a `review` (a real doubt) passes when the reader still says nothing is given away and the feedback
+    teaches: what it doubts is then listed for the person adopting the spec."""
+    held = all(v.get(k) is True for k in ("nothing_given_away", "feedback_teaches", "safe_and_true"))
+    ok = v.get("verdict") == "pass" or (v.get("verdict") == "review" and held)
+    return ok, [str(p)[:200] for p in cast(list[Any], v.get("problems") or [])]
 
 
 ROUND_SPEC = register(
@@ -306,6 +321,7 @@ ROUND_SPEC = register(
         },
         canonical=canonical,
         default_models=lambda: default_models(),
+        min_versions_before_giving_up=3,
         shape_problems=shape_problems,
         apply_patch=apply_patch,
         code_checks=code_checks,

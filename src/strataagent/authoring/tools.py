@@ -100,7 +100,15 @@ def build_tool_group(sess: Session) -> ToolGroup:
         )
 
     def check_complete(args: dict[str, Any]) -> list[str]:
-        return sess.gate() if str(args.get("status")) == "done" else []
+        if str(args.get("status")) == "done":
+            return sess.gate()
+        tried = len({c.version for c in sess.candidates})
+        if str(args.get("status")) in ("failed", "blocked") and tried < kind.min_versions_before_giving_up:
+            return [
+                f"Only {tried} version(s) tried; give up only after {kind.min_versions_before_giving_up}. Change the text to "
+                "answer what a reader listed (an edit that removes or rewrites the line it names is a try), then check and read again."
+            ]
+        return []
 
     specs = [
         ToolSpec(
@@ -124,7 +132,7 @@ def build_tool_group(sess: Session) -> ToolGroup:
         ),
         *(_reader_tool(r) for r in kind.readers),
     ]
-    complete = make_complete_tool(criteria=kind.criteria, check=check_complete)
+    complete = make_complete_tool(criteria=kind.criteria, check=check_complete, check_every_status=True)
     return ToolGroup([*specs, *keel_builtin_tools(), complete])
 
 

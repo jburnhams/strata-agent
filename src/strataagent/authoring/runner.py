@@ -46,12 +46,9 @@ def check_models(kind: Kind, models: dict[str, str]) -> None:
     """Every role the run needs has a model. They may be the same model: the roles have different prompts."""
     if not models.get("author"):
         raise ValueError("`models` must name the author.")
-    names = ["author"]
     for r in kind.readers:
-        if r.model_key:
-            if not models.get(r.model_key):
-                raise ValueError(f"`models` must name a model for {r.model_key} (the {r.name} reader).")
-            names.append(r.model_key)
+        if r.model_key and not models.get(r.model_key):
+            raise ValueError(f"`models` must name a model for {r.model_key} (the {r.name} reader).")
 
 
 def new_session(

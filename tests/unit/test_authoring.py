@@ -2,6 +2,7 @@
 the candidate record and the rebuild after a restart (docs/authoring.md)."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -252,6 +253,43 @@ def test_every_role_needs_a_model_which_may_be_shared_and_the_run_is_synchronous
         runner.run_authoring(db_session, GATE, BRIEF, models={"author": "a", "judge": "j"}, root=tmp_path)
     with pytest.raises(ValueError, match="priority"):
         runner.run_authoring(db_session, GATE, BRIEF, models=MODELS, priority="low", root=tmp_path)
+
+
+def test_one_model_may_fill_every_role(db_session: Session, tmp_path: Path):
+    rd = Readers(judge=[OK], sanity=[OK])
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        GATE,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_call(2, "judge"), _call(3, "sanity")],
+            [_complete(GATE)],
+        ],
+        rd,
+        models={"author": "m", "judge": "m", "sanity": "m"},
+    )
+    assert res.approved
+
+
+def test_a_kind_can_refuse_to_be_given_up_on_before_enough_versions(db_session: Session, tmp_path: Path):
+    kind = register(replace(GATE, name="fake_persistent", min_versions_before_giving_up=2))
+    rd = Readers(judge=[], sanity=[])
+    client = Author(
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_complete(kind, "failed")],
+            [_call(2, "edit", patch={"before": "sat", "after": "ran"})],
+            [_complete(kind, "failed")],
+        ]
+    )
+    runner.run_authoring(
+        db_session, kind, BRIEF, models=MODELS, llm_client=client, reader_fns=rd.fns(), root=tmp_path, max_turns=6
+    )
+    seen = " ".join(repr(r) for r in client.requests)
+    refused = "Only 1 version" in seen
+    assert refused
+    assert "Only 2 version" not in seen
 
 
 def test_the_models_never_see_a_hidden_brief_key_or_a_model_name(db_session: Session, tmp_path: Path):

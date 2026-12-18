@@ -56,6 +56,7 @@ class Kind:
     score: Callable[[Brief, Artifact, Mapping[str, Verdict]], dict[str, tuple[float, str]]] | None = None
     public: Callable[[Brief], dict[str, Any]] = lambda b: {k: v for k, v in b.items() if not k.startswith("_")}
     default_models: Callable[[], dict[str, str]] = lambda: {}
+    min_versions_before_giving_up: int = 0  # a blocked/failed `Complete` is refused until this many versions were tried
 
     def text_hash(self, artifact: Artifact) -> str:
         return hashlib.sha256(self.canonical(artifact).encode()).hexdigest()[:16]
