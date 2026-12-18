@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from strataagent import settings
-from strataagent.authoring.kind import Kind, Reader, Verdict, register
+from strataagent.authoring.kind import Kind, Reader, Source, Verdict, register
 
 SWEEP_SEEDS = 300
 SYSTEM_PROMPT = """You write one kind of round for a learning game for children of about 4 to 7 in England, as a spec file
@@ -34,7 +34,8 @@ chose the wrong tiles, for pools that take one), read_aloud, say_on_hover, lead.
 whose wrong tiles have a mate. Your brief names the kind (mode) and what to change. The pools and the board are fixed: if the
 brief needs another, call `Complete` with status 'blocked' and say what is missing.
 
-How to work, with few turns:
+How to work, with few turns: first `Read` the sources the brief names (what the kind's skill is, what the programmes say of
+it, the words it may draw); a line or a word is right or wrong against them, not against taste.
 1. `write` the whole file, or `edit` an existing one (exact replacements, each `before` found once).
 2. `check` runs Flashtap's sweep of hundreds of rounds at every step and lists what is malformed; fix every problem.
 3. When `check` is clean, call `review` (a model plays the rounds as a learner, tries each, sees the screenshots and
@@ -190,6 +191,32 @@ def make_kit(brief: Mapping[str, Any], artifact: Any, out: Path, *, shots: bool)
     return out / mode
 
 
+def kind_sources(brief: Mapping[str, Any]) -> list[Source]:
+    """What a spec may be checked against, as Flashtap chooses it (`flashtap kinds sources`): the kind's dossier (skills
+    with the programmes' text, the step ladder) and, for a kind drawing words by category, the table of its words."""
+    mode = _spec_mode(brief)
+    with tempfile.TemporaryDirectory(prefix="spec-sources-") as d:
+        done = _flashtap("kinds", "sources", mode, "--out", d, timeout=300)
+        if done.returncode != 0:
+            raise RuntimeError("The sources could not be made: " + (done.stderr or done.stdout).strip()[-300:])
+        got = json.loads((Path(d) / "sources.json").read_text(encoding="utf-8"))
+    return [
+        Source(
+            name=g["name"],
+            why=g["why"],
+            text=g["text"],
+            media_type=g["media_type"],
+            provenance={"repo": "flashtap", "command": f"flashtap kinds sources {mode}"},
+        )
+        for g in got
+    ]
+
+
+def _source_text(brief: Mapping[str, Any]) -> str:
+    src = cast(dict[str, str], brief.get("_sources") or {})
+    return "\n\n".join(f"SOURCE {n}:\n{t}" for n, t in src.items())
+
+
 def review(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) -> Verdict:
     """The round review of the candidate on a model that is not the author (a nested agent run, minutes)."""
     from strataagent import db
@@ -202,7 +229,13 @@ def review(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
             kit,
             model=model,
             solver_model=settings.round_spec_review_solver_model(),
-            extra_notes=[str(brief.get("request", ""))] if brief.get("request") else (),
+            extra_notes=[
+                *([str(brief["request"])] if brief.get("request") else []),
+                *(
+                    f"Source `{n}` (what the kind may draw): {t}"
+                    for n, t in cast(dict[str, str], brief.get("_sources") or {}).items()
+                ),
+            ],
         )
     findings = [f.model_dump() for f in res.findings]
     return {
@@ -233,13 +266,16 @@ def review_passes(v: Verdict) -> tuple[bool, list[str]]:
 
 SANITY_PROMPT = """You are the last check on a kind of round for a learning game for children aged about 4 to 7 in England. Below
 are sample rounds exactly as the game draws them, then what each tap says. Be strict but fair; a trivial style preference is
-not a problem. Which pictures and words the pool draws, and what they are labelled, are not yours to judge: only the
-printed and said lines. The prompt and the lines are templates shared by every word, so a grammar slip that only some words cause
+not a problem. The words the pool draws are fixed by the word table below: check a round's words against it (a word the table
+does not hold is a fault), but how a picture is labelled is not yours to fail. The prompt and the lines are templates shared by every word, so a grammar slip that only some words cause
 (a plural such as "scissors", "a"/"an") cannot be cured in the spec: mention it in problems but do not fail for it. Answer: wording_clear (every printed and said line is clear and natural for that age; British English),
 nothing_given_away (the printed prompt does not hand over the answer; the wrong-tap lines do not mislead), feedback_teaches (a wrong
 tap says something true and kind that helps), safe_and_true (nothing frightening; any fact is true), problems (each in a few words),
 verdict (pass, review for a real doubt, fail for a clear error).
+Below, after the spec, are the sources the kind is judged against (what its skill is and what the programmes say of it; the
+words it can draw, by level): check the lines and the words against them.
 {spec}
+{sources}
 ROUNDS:
 {rounds}"""
 SANITY_SCHEMA: dict[str, Any] = {
@@ -268,7 +304,7 @@ def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
             kitlib.render_blind(kit, r, notes=False) + "\n" + kitlib.render_key(r) for r in kit.rounds[:8]
         )
     answer = models.ask(
-        SANITY_PROMPT.format(spec=canonical(artifact), rounds=rounds),
+        SANITY_PROMPT.format(spec=canonical(artifact), rounds=rounds, sources=_source_text(brief)),
         "strata-agent",
         role="text",
         model=model,
@@ -323,6 +359,7 @@ ROUND_SPEC = register(
         canonical=canonical,
         default_models=lambda: default_models(),
         min_versions_before_giving_up=3,
+        sources=kind_sources,
         shape_problems=shape_problems,
         apply_patch=apply_patch,
         code_checks=code_checks,
@@ -334,6 +371,7 @@ ROUND_SPEC = register(
                 review_passes,
                 model_key="review",
                 max_calls=4,
+                sources=("word-table",),
             ),
             Reader(
                 "sanity",
@@ -342,6 +380,7 @@ ROUND_SPEC = register(
                 sanity_passes,
                 model_key="sanity",
                 max_calls=4,
+                sources=("kind-dossier", "word-table"),
             ),
         ),
     )

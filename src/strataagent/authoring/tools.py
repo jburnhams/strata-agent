@@ -70,7 +70,8 @@ def build_tool_group(sess: Session) -> ToolGroup:
             model = sess.models.get(r.model_key, "") if r.model_key else ""
             approved = sess.approved if kind.mode == "keep_revert" else None
             try:
-                verdict = fn(sess.brief, sess.artifact, model, approved)
+                brief = {**sess.brief, "_sources": {n: sess.sources[n] for n in r.sources if n in sess.sources}}
+                verdict = fn(brief if r.sources else sess.brief, sess.artifact, model, approved)
             except (ValueError, RuntimeError, llm.LlmError) as e:
                 return _err(f"the {r.name} could not run: {e}")
             sess.calls[r.name] = used + 1

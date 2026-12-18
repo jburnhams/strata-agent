@@ -23,6 +23,18 @@ PassFn = Callable[[Verdict], tuple[bool, list[str]]]
 
 
 @dataclass(frozen=True)
+class Source:
+    """Supporting material the work may legitimately be checked against, from another repository: stored as an artifact,
+    named in the brief with why it is relevant, and read by the author with the built-in `Read` and `Grep`."""
+
+    name: str
+    why: str
+    text: str
+    media_type: str = "text/plain; charset=utf-8"
+    provenance: Mapping[str, Any] = field(default_factory=lambda: {})  # where it came from: repo, commit, command
+
+
+@dataclass(frozen=True)
 class Reader:
     """Something outside the author that reads the artifact: a tool the author calls and the gate reads."""
 
@@ -33,6 +45,9 @@ class Reader:
     model_key: str | None = None  # a key of the run's `models`; None for a reader that is code or a fixed cheap role
     max_calls: int = 6
     done: Callable[[Verdict], bool] | None = None  # keep-revert: the judge's "done" for the kept version
+    sources: tuple[
+        str, ...
+    ] = ()  # names of the kind's sources this reader is given (its brief gets them as `_sources`)
 
 
 @dataclass(frozen=True)
@@ -56,6 +71,9 @@ class Kind:
     score: Callable[[Brief, Artifact, Mapping[str, Verdict]], dict[str, tuple[float, str]]] | None = None
     public: Callable[[Brief], dict[str, Any]] = lambda b: {k: v for k, v in b.items() if not k.startswith("_")}
     default_models: Callable[[], dict[str, str]] = lambda: {}
+    sources: Callable[[Brief], list[Source]] = (
+        lambda b: []
+    )  # what the author and the readers may check against, as precise as the work needs
     min_versions_before_giving_up: int = 0  # a blocked/failed `Complete` is refused until this many versions were tried
 
     def text_hash(self, artifact: Artifact) -> str:

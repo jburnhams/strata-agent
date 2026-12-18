@@ -80,3 +80,9 @@ The kind needs a way to run Flashtap's code on a candidate that is not yet in th
 - How Flashtap's `story_*` tables relate to `authoring_*`: decided when Story is ported.
 - Whether the scripted edit loop is the default for a kind or an arm to compare (the story work has the fixed loop and the agent; the round-spec runs can measure both, with the candidate table as the record).
 - A calibration set for the round-spec judge (agent-design `eval.md` rule 3): the round reviews of 2026-12-17 and the faults they found are a start.
+
+## Sources: what the work may be checked against
+
+A kind may name **sources**: supporting material from another repository that the work can legitimately be checked against, as precise as the work needs and no more (a kind says which, in `Kind.sources(brief)`; a round spec asks Flashtap, `flashtap kinds sources MODE`, which owns the data). The harness stores each as an artifact (`authoring_source`, with the repo and command it came from) and names it in the author's first message with why it is relevant, its size and its `artifact://` ref; the author reads it with the built-in `Read` and `Grep`, so there is no tool of its own. A reader is given the sources it names (`Reader.sources`) in its brief as `_sources`, the text itself, because a reader that is one model call has no tools. The run's context records each source's name and sha256, so a run says what it was checked against. Nothing is a source by default.
+
+Round spec: the `kind-dossier` (the kind's skills with what the programmes say of each, its step ladder) goes to the author and the sanity reader; the `word-table` (every word the kind can draw up to the highest level its steps open, with category, level and where the word turns up) to the author, the sanity reader and the round review.

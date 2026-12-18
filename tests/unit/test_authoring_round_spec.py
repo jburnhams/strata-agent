@@ -274,3 +274,49 @@ def test_the_sanity_reader_asks_a_model_about_sample_rounds_and_parses_its_verdi
     assert rs.sanity(BRIEF, {"toml": TOML}, "m", None)["problems"] == ["odd"]
     with pytest.raises(ValueError, match="no verdict"):
         rs.sanity(BRIEF, {"toml": TOML}, "m", None)
+
+
+def test_the_kinds_sources_come_from_flashtap_and_the_readers_get_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    from strata_python.clients import models
+
+    from strataagent.roundreview import kit as kitlib
+
+    def fake(*args: str, **_k: Any) -> subprocess.CompletedProcess[str]:
+        out = Path(args[args.index("--out") + 1])
+        (out / "sources.json").write_text(
+            json.dumps(
+                [
+                    {"name": "kind-dossier", "why": "w1", "media_type": "application/json", "text": "{}"},
+                    {"name": "word-table", "why": "w2", "media_type": "text/markdown", "text": "| cat |"},
+                ]
+            ),
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(rs, "_flashtap", fake)
+    got = rs.kind_sources(BRIEF)
+    assert [(s.name, s.why, s.provenance["repo"]) for s in got] == [
+        ("kind-dossier", "w1", "flashtap"),
+        ("word-table", "w2", "flashtap"),
+    ]
+    assert [r.sources for r in rs.ROUND_SPEC.readers] == [("word-table",), ("kind-dossier", "word-table")]
+    monkeypatch.setattr(rs, "_flashtap", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "no such kind"))
+    with pytest.raises(RuntimeError, match="no such kind"):
+        rs.kind_sources(BRIEF)
+
+    class Kit:
+        rounds: ClassVar[list[dict[str, str]]] = [{"id": "r1"}]
+
+    monkeypatch.setattr(rs, "make_kit", lambda b, a, out, shots: out)
+    monkeypatch.setattr(kitlib, "load", lambda folder: Kit())
+    monkeypatch.setattr(kitlib, "render_blind", lambda kit, r, notes: "BLIND")
+    monkeypatch.setattr(kitlib, "render_key", lambda r: "KEY")
+    asked: list[str] = []
+    monkeypatch.setattr(
+        models, "ask", lambda prompt, app, **k: asked.append(prompt) or {"json": {"verdict": "pass", "problems": []}}
+    )
+    rs.sanity({**BRIEF, "_sources": {"word-table": "| cat | animals |"}}, {"toml": TOML}, "m", None)
+    assert "SOURCE word-table:\n| cat | animals |" in asked[0]
