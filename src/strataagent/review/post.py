@@ -9,8 +9,8 @@ Rules, each with its reason:
   than for a miss (agent-design `spec/eval.md`, Suite 3).
 - Before posting, the head is read again. If the author pushed while the review ran, nothing is posted: the findings
   describe code that is no longer the PR (the snapshot contract, `spec/review.md` §8). The next poll reviews the new head.
-- A review with no findings posts nothing by default (`post_clean`): "looks fine" on every push is noise, and the result
-  is on the run record.
+- A review with no findings still posts its summary by default (`post_clean`), so the author can see it ran, what it
+  covered and what it could not check (run 7417 ended clean with six failed reads, and nothing said so on the PR).
 - GitHub rejects the whole review when one line comment cannot be placed (HTTP 422). The fallback posts the same findings
   in the review body, so a review that was written is never lost to an anchoring detail."""
 
@@ -127,7 +127,8 @@ def plan_post(
             plan.comments.append(ReviewLineComment(f.path, last, text, start_line=f.line if last != f.line else None))
     n, held = len(plan.posted), len(plan.held)
     tail = f" {held} more held back as repeats or low confidence." if held else ""
-    summary = f"{report.summary.strip()}\n\n{n} finding{'s' if n != 1 else ''} below.{tail}"
+    count = f"{n} finding{'s' if n != 1 else ''} below." if n else "No findings."
+    summary = f"{report.summary.strip()}\n\n{count}{tail}"
     body, changes = rewrite_outbound(summary, mention_allow=mention_allow, disclosure=disclosure_line(model, head_sha))
     plan.rewrites += changes
     plan.body = body

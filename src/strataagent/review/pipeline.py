@@ -104,7 +104,7 @@ class ReviewRuntime:
     diff_format: DiffFormat = "numbered"
     numbered_tools: bool = True
     min_confidence: Confidence = "medium"
-    post_clean: bool = False
+    post_clean: bool = True
     max_turns: int = 40
     max_cost_usd: float = 3.0
     # Independent review passes whose findings are pooled (review/passes.py): 1 is the single pass; 2 costs about 1.8 times as much for
