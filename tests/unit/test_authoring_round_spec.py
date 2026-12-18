@@ -4,7 +4,7 @@ kit and screenshot steps with the subprocesses doubled."""
 import json
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -127,3 +127,135 @@ def test_the_kit_is_made_with_flashtap_and_its_screenshots_from_a_server_that_dr
     monkeypatch.setattr(rs, "_flashtap", lambda *a, **k: _done("", "bad mode", 2))
     with pytest.raises(RuntimeError, match="kit could not be made"):
         rs.make_kit(BRIEF, {"toml": TOML}, tmp_path, shots=False)
+
+
+def test_a_throwaway_server_is_started_with_the_candidate_waited_for_and_stopped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    started: list[Any] = []
+
+    class Proc:
+        returncode: int | None = None
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            started.append("terminated")
+
+        def wait(self, timeout: int):
+            started.append("waited")
+
+        def kill(self):
+            started.append("killed")
+
+    def popen(argv: list[str], env: dict[str, str], **_k: Any):
+        started.append((argv[1], env["FLASHTAP_SPEC_FILES"], env["FLASHTAP_HOME"]))
+        return Proc()
+
+    class Ok:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a: Any):
+            return False
+
+    monkeypatch.setattr(rs.subprocess, "Popen", popen)
+    monkeypatch.setattr(rs.urllib.request, "urlopen", lambda url, timeout: Ok())
+    monkeypatch.setattr(rs, "_flashtap_dir", lambda: tmp_path)
+    spec = tmp_path / "matching.toml"
+    with rs._server(spec, tmp_path / "home") as base:
+        assert base.startswith("http://127.0.0.1:")
+    assert started[0] == ("serve", str(spec), str(tmp_path / "home"))
+    assert started[-3:] == ["terminated", "waited", "killed"]  # it never exits on its own in this double
+
+
+def test_a_server_that_stops_or_never_answers_is_an_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    class Dead:
+        def poll(self):
+            return 1
+
+        def terminate(self):
+            pass
+
+        def wait(self, timeout: int):
+            pass
+
+        def kill(self):
+            pass
+
+    monkeypatch.setattr(rs.subprocess, "Popen", lambda *a, **k: Dead())
+    monkeypatch.setattr(rs, "_flashtap_dir", lambda: tmp_path)
+    with pytest.raises(RuntimeError, match="stopped at start"), rs._server(tmp_path / "m.toml", tmp_path):
+        pass
+
+    class Live(Dead):
+        def poll(self):
+            return None
+
+    def refuse(url: str, timeout: int):
+        raise OSError("refused")
+
+    monkeypatch.setattr(rs.subprocess, "Popen", lambda *a, **k: Live())
+    monkeypatch.setattr(rs.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(rs.time, "sleep", lambda _s: None)
+    with pytest.raises(RuntimeError, match="did not answer"), rs._server(tmp_path / "m.toml", tmp_path):
+        pass
+
+
+def test_the_review_reader_runs_the_round_review_on_a_kit_of_the_candidate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    from contextlib import contextmanager
+
+    from strataagent import db
+    from strataagent.roundreview import harness as rr
+
+    seen: dict[str, Any] = {}
+
+    class Res:
+        summary = "ok"
+        findings: ClassVar[list[Any]] = []
+        solver_disagreed: ClassVar[list[str]] = ["r1"]
+
+    @contextmanager
+    def fake_session():
+        yield object()
+
+    monkeypatch.setattr(db, "session", fake_session)
+    monkeypatch.setattr(rs, "make_kit", lambda b, a, out, shots: seen.update(shots=shots) or out / "matching")
+    monkeypatch.setattr(rr, "run_round_review", lambda s, kit, **kw: seen.update(kw) or Res())
+    got = rs.review(BRIEF, {"toml": TOML}, "claude-haiku-5-5-api", None)
+    assert got == {"completed": True, "summary": "ok", "findings": [], "solver_disagreed": ["r1"]}
+    assert seen["shots"] is True
+    assert seen["model"] == "claude-haiku-5-5-api"
+    assert seen["extra_notes"] == [BRIEF["request"]]
+
+
+def test_the_sanity_reader_asks_a_model_about_sample_rounds_and_parses_its_verdict(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    from strata_python.clients import models
+
+    from strataagent.roundreview import kit as kitlib
+
+    class Kit:
+        rounds: ClassVar[list[dict[str, str]]] = [{"id": "r1"}, {"id": "r2"}]
+
+    monkeypatch.setattr(rs, "make_kit", lambda b, a, out, shots: out)
+    monkeypatch.setattr(kitlib, "load", lambda folder: Kit())
+    monkeypatch.setattr(kitlib, "render_blind", lambda kit, r, notes: f"BLIND {r['id']}")
+    monkeypatch.setattr(kitlib, "render_key", lambda r: f"KEY {r['id']}")
+    asked: list[str] = []
+    answers: list[dict[str, Any]] = [
+        {"json": {"verdict": "pass", "problems": []}},
+        {"text": 'Here: {"verdict": "review", "problems": ["odd"]}'},
+        {"text": "no json here"},
+    ]
+    monkeypatch.setattr(models, "ask", lambda prompt, app, **k: asked.append(prompt) or answers.pop(0))
+    assert rs.sanity(BRIEF, {"toml": TOML}, "m", None)["verdict"] == "pass"
+    assert "BLIND r1" in asked[0]
+    assert "KEY r2" in asked[0]
+    assert rs.sanity(BRIEF, {"toml": TOML}, "m", None)["problems"] == ["odd"]
+    with pytest.raises(ValueError, match="no verdict"):
+        rs.sanity(BRIEF, {"toml": TOML}, "m", None)
