@@ -1869,6 +1869,56 @@
     "title": "Folder",
     "type": "object"
    },
+   "Friction": {
+    "properties": {
+     "agent_errors": {
+      "default": 0,
+      "title": "Agent Errors",
+      "type": "integer"
+     },
+     "agent_retries": {
+      "default": 0,
+      "title": "Agent Retries",
+      "type": "integer"
+     },
+     "llm_errors": {
+      "default": 0,
+      "title": "Llm Errors",
+      "type": "integer"
+     },
+     "llm_retries": {
+      "default": 0,
+      "title": "Llm Retries",
+      "type": "integer"
+     },
+     "tool_calls": {
+      "default": 0,
+      "title": "Tool Calls",
+      "type": "integer"
+     },
+     "tool_errors": {
+      "default": 0,
+      "title": "Tool Errors",
+      "type": "integer"
+     },
+     "tool_retries": {
+      "default": 0,
+      "title": "Tool Retries",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "tool_calls",
+     "tool_errors",
+     "tool_retries",
+     "llm_errors",
+     "llm_retries",
+     "agent_errors",
+     "agent_retries"
+    ],
+    "title": "Friction",
+    "type": "object"
+   },
    "GateAction": {
     "properties": {
      "operation": {
@@ -2999,6 +3049,9 @@
       "title": "Findings Total",
       "type": "integer"
      },
+     "friction": {
+      "$ref": "#/components/schemas/Friction"
+     },
      "head_sha": {
       "title": "Head Sha",
       "type": "string"
@@ -3100,6 +3153,7 @@
      "turns",
      "cost_usd",
      "list_cost_usd",
+     "friction",
      "created",
      "updated",
      "noted_at"
@@ -3656,6 +3710,16 @@
       "title": "Learnings Captured",
       "type": "integer"
      },
+     "llm_errors": {
+      "default": 0,
+      "title": "Llm Errors",
+      "type": "integer"
+     },
+     "llm_retries": {
+      "default": 0,
+      "title": "Llm Retries",
+      "type": "integer"
+     },
      "max_tool_result_chars": {
       "default": 0,
       "title": "Max Tool Result Chars",
@@ -3696,6 +3760,11 @@
       "title": "Tool Errors",
       "type": "integer"
      },
+     "tool_retries": {
+      "default": 0,
+      "title": "Tool Retries",
+      "type": "integer"
+     },
      "unread_count": {
       "default": 0,
       "title": "Unread Count",
@@ -3705,6 +3774,9 @@
     "required": [
      "tool_calls",
      "tool_errors",
+     "tool_retries",
+     "llm_errors",
+     "llm_retries",
      "normalisations",
      "rollbacks",
      "cache_collapses",
