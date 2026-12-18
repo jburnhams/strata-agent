@@ -120,3 +120,27 @@ def test_five_text_sizes_are_a_soft_finding_and_a_picture_that_cannot_render_has
     )
     assert "text-sizes" in _ids(_report(sizes), "soft")
     assert universal._frame_findings("not svg", BRIEF, [FONT]) == []  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_small_cross_mark_drawn_as_two_lines_is_not_a_crossing_but_long_or_off_centre_lines_are():
+    mark = _report(
+        GOOD + '<line id="m1" x1="70" y1="70" x2="86" y2="86" stroke="#202020"/>'
+        '<line id="m2" x1="86" y1="70" x2="70" y2="86" stroke="#202020"/>'
+    )
+    assert "lines-cross" not in _ids(mark, "soft")
+    off_centre = _report(  # one line meets the other near its end: a line wandering over another
+        GOOD + '<line id="l1" x1="70" y1="70" x2="86" y2="86" stroke="#202020"/>'
+        '<line id="l2" x1="84" y1="70" x2="72" y2="82" stroke="#202020"/>'
+        '<line id="l3" x1="70" y1="80" x2="88" y2="68" stroke="#202020"/>'
+    )
+    assert "lines-cross" in _ids(off_centre, "soft")
+
+
+def test_canvas_width_reads_the_view_box_or_the_width_and_zero_when_neither():
+    def root(attrs: str):
+        return universal.ET.fromstring(f"<svg xmlns='http://www.w3.org/2000/svg' {attrs}/>")
+
+    assert universal._canvas_width(root('viewBox="0 0 320 200"')) == 320.0  # pyright: ignore[reportPrivateUsage]
+    assert universal._canvas_width(root('width="150px"')) == 150.0  # pyright: ignore[reportPrivateUsage]
+    assert universal._canvas_width(root("")) == 0.0  # pyright: ignore[reportPrivateUsage]
+    assert universal._canvas_width(root('width="wide"')) == 0.0  # pyright: ignore[reportPrivateUsage]

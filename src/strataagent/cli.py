@@ -14,6 +14,7 @@ from strata_python import cli as shared
 from strata_python.tasks import Ticker
 
 from strataagent import __version__, db, engine, llm, settings, store, worker
+from strataagent.models import ReportCluster
 from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, TeamRule
 from strataagent.review import dispatcher as review_dispatcher
 from strataagent.review import queue as review_queue
@@ -82,9 +83,16 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_worker(args: argparse.Namespace) -> int:
+    from strataagent import reportclusters
+    from strataagent.reviewdata import hints
+
+    grouping = reportclusters.AutoRefresh(
+        hints.strata_embedder(base_url=settings.models_url(), app=reportclusters.EMBED_APP)
+    )
+
     def _pass() -> None:
         with db.session() as s:
-            touched = worker.tick(s)
+            touched = worker.tick(s, cluster_reports=grouping)
         if args.json:
             print(json.dumps([r.model_dump(mode="json") for r in touched]))
         elif touched:
@@ -1145,6 +1153,59 @@ def cmd_retrospective(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_clusters(a: argparse.Namespace) -> int:
+    """List the groups of problem reports or learnings; `refresh` first embeds what is new, regroups and names."""
+    from strataagent import llm, reportclusters
+    from strataagent.reviewdata import hints
+
+    if a.action == "refresh":
+        client = None if a.no_names else llm.StrataModelsClient(base_url=settings.models_url())
+        embedder = hints.strata_embedder(base_url=settings.models_url(), app=reportclusters.EMBED_APP)
+        with db.session() as s:
+            try:
+                results = reportclusters.refresh(
+                    s, embedder=embedder, similarity=a.similarity, client=client, title_model=a.model
+                )
+            except (RuntimeError, ValueError) as e:
+                sys.exit(f"error: {e}")
+        for r in results:
+            print(f"{r.kind}: {r.reports} reports in {r.clusters} groups ({r.embedded} embedded, {r.named} named)")
+        return 0
+    if a.action in ("resolve", "reopen", "set-status"):
+        if a.id is None:
+            sys.exit(f"error: {a.action} needs a group id")
+        if a.action == "set-status" and a.status is None:
+            sys.exit("error: set-status needs --status")
+        with db.session() as s:
+            group = s.get(ReportCluster, a.id)
+            if group is None:
+                sys.exit(f"error: no report cluster {a.id}")
+            # resolve and reopen mean the status that fits the group's kind: a problem is resolved or open, a learning is rejected or a candidate
+            fits = {
+                "problem": {"resolve": "resolved", "reopen": "open"},
+                "learning": {"resolve": "rejected", "reopen": "candidate"},
+            }
+            status = fits[group.kind].get(a.action) or str(a.status)
+            try:
+                changed = reportclusters.set_cluster_status(s, a.id, status)
+            except (KeyError, ValueError) as e:
+                sys.exit(f"error: {e}")
+        print(f"group #{a.id}: {changed} reports set to {status}")
+        return 0
+    with db.session() as s:
+        groups = reportclusters.list_clusters(s, a.kind, min_size=a.min_size, only_open=a.open)
+    if a.json:
+        print(json.dumps([g.model_dump(mode="json") for g in groups], indent=2))
+        return 0
+    for g in groups:
+        who = "named" if g.named_by_model else "auto"
+        print(
+            f"#{g.id}\t{g.size} reports\t{g.open} open\t{g.blockers} blockers\t{g.runs} runs\t[{who}] {g.title}"
+            + (f"\n\t{g.summary}" if g.summary else "")
+        )
+    return 0
+
+
 def cmd_problems(a: argparse.Namespace) -> int:
     with db.session() as s:
         items = store.list_problems(s, run_id=a.run_id, priority=a.priority, status=a.status)
@@ -1684,6 +1745,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     sp.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the author's run")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(fn=cmd_author)
+    cl = sub.add_parser(
+        "clusters", help="group problem reports or learnings that say the same thing (list, refresh, resolve)"
+    )
+    cl.add_argument(
+        "action",
+        nargs="?",
+        default="list",
+        choices=["list", "refresh", "resolve", "reopen", "set-status"],
+        help="list (default); refresh embeds new reports, regroups and names; resolve/reopen/set-status change every report of group ID (resolve and reopen use the status that fits the kind: resolved/open for problems, rejected/candidate for learnings)",
+    )
+    cl.add_argument("id", nargs="?", type=int, help="group id, for resolve, reopen and set-status")
+    cl.add_argument("--kind", choices=["problem", "learning"], default="problem")
+    cl.add_argument("--min-size", type=int, default=1, help="only groups of at least this many reports")
+    cl.add_argument("--open", action="store_true", help="only groups with reports still to deal with")
+    cl.add_argument("--status", help="for set-status: the status to give every report of the group")
+    cl.add_argument(
+        "--similarity", type=float, help="refresh: average similarity to merge (default: cluster_similarity)"
+    )
+    cl.add_argument("--model", help="refresh: model that names groups (default: cluster_title_model)")
+    cl.add_argument("--no-names", action="store_true", help="refresh: embed and group only, no naming model")
+    cl.add_argument("--json", action="store_true")
+    cl.set_defaults(fn=cmd_clusters)
     rt = sub.add_parser("retrospective", help="have a model read a finished run and file what got in its way")
     rt.add_argument("run_id", type=int)
     rt.add_argument("--model", help="model id (default: retrospective_model setting)")

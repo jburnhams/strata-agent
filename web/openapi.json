@@ -1616,6 +1616,123 @@
     "title": "ClarifyReplyRecord",
     "type": "object"
    },
+   "ClusterOut": {
+    "description": "One group of reports, for the list.",
+    "properties": {
+     "blockers": {
+      "default": 0,
+      "title": "Blockers",
+      "type": "integer"
+     },
+     "first": {
+      "format": "date-time",
+      "title": "First",
+      "type": "string"
+     },
+     "groups": {
+      "default": 1,
+      "title": "Groups",
+      "type": "integer"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "impairments": {
+      "default": 0,
+      "title": "Impairments",
+      "type": "integer"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "last": {
+      "format": "date-time",
+      "title": "Last",
+      "type": "string"
+     },
+     "member_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "title": "Member Ids",
+      "type": "array"
+     },
+     "named_by_model": {
+      "title": "Named By Model",
+      "type": "boolean"
+     },
+     "open": {
+      "title": "Open",
+      "type": "integer"
+     },
+     "runs": {
+      "title": "Runs",
+      "type": "integer"
+     },
+     "size": {
+      "title": "Size",
+      "type": "integer"
+     },
+     "subjects": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Subjects",
+      "type": "array"
+     },
+     "summary": {
+      "title": "Summary",
+      "type": "string"
+     },
+     "templates": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Templates",
+      "type": "array"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "kind",
+     "title",
+     "summary",
+     "named_by_model",
+     "size",
+     "open",
+     "blockers",
+     "impairments",
+     "groups",
+     "runs",
+     "subjects",
+     "templates",
+     "first",
+     "last",
+     "member_ids"
+    ],
+    "title": "ClusterOut",
+    "type": "object"
+   },
+   "ClusterStatusIn": {
+    "description": "The status to give every report in a group.",
+    "properties": {
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "status"
+    ],
+    "title": "ClusterStatusIn",
+    "type": "object"
+   },
    "Continuation-Input": {
     "description": "An edge from this run's outcome back into the same template (`run-spec.schema.json` `Continuation`).",
     "properties": {
@@ -4742,6 +4859,22 @@
       "title": "Authoring Model",
       "type": "string"
      },
+     "cluster_merge_similarity": {
+      "title": "Cluster Merge Similarity",
+      "type": "string"
+     },
+     "cluster_reports": {
+      "title": "Cluster Reports",
+      "type": "string"
+     },
+     "cluster_similarity": {
+      "title": "Cluster Similarity",
+      "type": "string"
+     },
+     "cluster_title_model": {
+      "title": "Cluster Title Model",
+      "type": "string"
+     },
      "default_model": {
       "title": "Default Model",
       "type": "string"
@@ -4980,6 +5113,10 @@
      "round_review_model",
      "round_review_solver_model",
      "retrospective_model",
+     "cluster_reports",
+     "cluster_similarity",
+     "cluster_merge_similarity",
+     "cluster_title_model",
      "authoring_model",
      "round_spec_review_model",
      "round_spec_review_solver_model",
@@ -5918,6 +6055,161 @@
      }
     },
     "summary": "Get Bench Run"
+   }
+  },
+  "/api/clusters": {
+   "get": {
+    "operationId": "get_clusters_api_clusters_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "kind",
+      "required": false,
+      "schema": {
+       "default": "problem",
+       "enum": [
+        "problem",
+        "learning"
+       ],
+       "title": "Kind",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "min_size",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "title": "Min Size",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "only_open",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Only Open",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ClusterOut"
+         },
+         "title": "Response Get Clusters Api Clusters Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Clusters"
+   }
+  },
+  "/api/clusters/{cluster_id}": {
+   "get": {
+    "operationId": "get_cluster_api_clusters__cluster_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "cluster_id",
+      "required": true,
+      "schema": {
+       "title": "Cluster Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ClusterOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Cluster"
+   },
+   "patch": {
+    "description": "Set the status of every report in the group (resolve a whole issue at once).",
+    "operationId": "patch_cluster_api_clusters__cluster_id__patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "cluster_id",
+      "required": true,
+      "schema": {
+       "title": "Cluster Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ClusterStatusIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ClusterOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Patch Cluster"
    }
   },
   "/api/gates": {

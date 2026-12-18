@@ -16,6 +16,7 @@ export type VectorCandidateRecord = Schema<'VectorCandidateRecord'>
 export type VectorItemDetail = Schema<'VectorItemDetail'>
 export type AgentArmResult = Schema<'AgentArmResult'>
 export type ProblemReportOut = Schema<'ProblemReportOut'>
+export type ClusterOut = Schema<'ClusterOut'>
 export type ProblemStatus = Schema<'ProblemReportUpdateIn'>['status']
 export type LearningCandidateOut = Schema<'LearningCandidateOut'>
 export type LearningStatus = Schema<'LearningStatusUpdateIn'>['status']
@@ -55,6 +56,7 @@ export const keys = {
   runSpinoffs: (id: number) => ['runs', id, 'spinoffs'] as const,
   problems: ['problems'] as const,
   learnings: ['learnings'] as const,
+  clusters: (kind: string) => ['clusters', kind] as const,
   templates: ['templates'],
   reviews: ['reviews'] as const,
   reviewsList: (filters: object) => ['reviews', 'list', filters] as const,

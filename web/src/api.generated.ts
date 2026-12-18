@@ -105,6 +105,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/clusters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Clusters */
+        get: operations["get_clusters_api_clusters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/clusters/{cluster_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Cluster */
+        get: operations["get_cluster_api_clusters__cluster_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Cluster
+         * @description Set the status of every report in the group (resolve a whole issue at once).
+         */
+        patch: operations["patch_cluster_api_clusters__cluster_id__patch"];
+        trace?: never;
+    };
     "/api/gates": {
         parameters: {
             query?: never;
@@ -1422,6 +1460,67 @@ export interface components {
             text: string;
         };
         /**
+         * ClusterOut
+         * @description One group of reports, for the list.
+         */
+        ClusterOut: {
+            /**
+             * Blockers
+             * @default 0
+             */
+            blockers: number;
+            /**
+             * First
+             * Format: date-time
+             */
+            first: string;
+            /**
+             * Groups
+             * @default 1
+             */
+            groups: number;
+            /** Id */
+            id: number;
+            /**
+             * Impairments
+             * @default 0
+             */
+            impairments: number;
+            /** Kind */
+            kind: string;
+            /**
+             * Last
+             * Format: date-time
+             */
+            last: string;
+            /** Member Ids */
+            member_ids: number[];
+            /** Named By Model */
+            named_by_model: boolean;
+            /** Open */
+            open: number;
+            /** Runs */
+            runs: number;
+            /** Size */
+            size: number;
+            /** Subjects */
+            subjects: string[];
+            /** Summary */
+            summary: string;
+            /** Templates */
+            templates: string[];
+            /** Title */
+            title: string;
+        };
+        /**
+         * ClusterStatusIn
+         * @description The status to give every report in a group.
+         */
+        ClusterStatusIn: {
+            /** Status */
+            status: string;
+        };
+        /**
          * Continuation
          * @description An edge from this run's outcome back into the same template (`run-spec.schema.json` `Continuation`).
          */
@@ -2523,6 +2622,14 @@ export interface components {
             authoring_flashtap_dir: string;
             /** Authoring Model */
             authoring_model: string;
+            /** Cluster Merge Similarity */
+            cluster_merge_similarity: string;
+            /** Cluster Reports */
+            cluster_reports: string;
+            /** Cluster Similarity */
+            cluster_similarity: string;
+            /** Cluster Title Model */
+            cluster_title_model: string;
             /** Default Model */
             default_model: string;
             /**
@@ -3089,6 +3196,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BenchRunDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_clusters_api_clusters_get: {
+        parameters: {
+            query?: {
+                kind?: "problem" | "learning";
+                min_size?: number;
+                only_open?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_cluster_api_clusters__cluster_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_cluster_api_clusters__cluster_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClusterStatusIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterOut"];
                 };
             };
             /** @description Validation Error */
