@@ -46,6 +46,21 @@ export function MemoryPage() {
         </p>
       </section>
 
+      <section className="max-w-3xl space-y-3">
+        <h2 className="type-heading text-foreground">Designed but not built</h2>
+        <p className="type-body text-muted-foreground">
+          The loop above is the small first proposal. The memory design Keel adopted on 2026-12-03 is much larger, and almost none of it
+          exists in code: no memory stores (run, user, team, tool group, global), no note or search tools, no validation, versions or
+          moderation queue, no indexed transcripts, and no consolidation run, staged or otherwise. The database has no table for any of
+          them. What is built is capture (ReportProblem, Retrospect), an after-run retrospective that files problem reports, and a person
+          promoting a learning so a template can inject it. Nothing is written back to a store, and nothing is recalled by search.
+        </p>
+        <p className="type-caption text-muted-foreground">
+          Checked against the code on 2026-12-18; the records are FEAT-MEMORY-STORES and FEAT-MEMORY-CONSOLIDATION (not started) and
+          FEAT-RETROSPECTIVE-ANALYSIS (built) in agent-design, shown with every other feature on the Architecture page.
+        </p>
+      </section>
+
       <section className="space-y-4">
         <div className="max-w-3xl">
           <h2 className="type-heading text-foreground">What the trials found</h2>

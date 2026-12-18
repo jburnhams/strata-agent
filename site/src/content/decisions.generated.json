@@ -1,11 +1,25 @@
 [
  {
+  "id": "DEC-KEEL-STAGED-CONSOLIDATION",
+  "title": "A consolidation run works on a staged copy of the store and lands in one step, with every input accounted for",
+  "status": "accepted",
+  "date": "2026-12-18",
+  "decided_by": "weekly-pass",
+  "features": [
+   "FEAT-MEMORY-CONSOLIDATION"
+  ],
+  "evals": [],
+  "chosen": "A consolidation run writes a staged copy of the store; on completion the harness checks size, loss, citations and that every input in the capped batch (max_inputs, default 50) has a disposition, then lands every changed document as one transaction conditional on the versions the stage started from. "
+ },
+ {
   "id": "DEC-KEEL-AUTHORED-ARTIFACTS",
   "title": "Work an author agent writes and checks runs on one harness, with a kind for each artifact",
   "status": "accepted",
   "date": "2026-12-17",
   "decided_by": "owner",
-  "features": [],
+  "features": [
+   "FEAT-AUTHORING-ENGINE"
+  ],
   "evals": [],
   "chosen": "One harness for authored artifacts. The author writes the whole artifact and then patches it by exact replacement. Code checks, a judge and a sanity reader run outside the author on different models, and the completion gate refuses `Complete(done)` unless each has read the exact current text (a hash"
  },
@@ -15,7 +29,10 @@
   "status": "accepted",
   "date": "2026-12-16",
   "decided_by": "owner",
-  "features": [],
+  "features": [
+   "FEAT-TOOL-GROUPS",
+   "FEAT-OPTION-DRAWS"
+  ],
   "evals": [
    "EVAL-REVIEW-SANDBOX-AND-TOOLS"
   ],
@@ -27,7 +44,9 @@
   "status": "accepted",
   "date": "2026-12-16",
   "decided_by": "owner",
-  "features": [],
+  "features": [
+   "FEAT-DEPLOYMENT-TIERS"
+  ],
   "evals": [],
   "chosen": "The poller, a manual review run, an @mention answer and a follow-up use the small group (review_model, default small, whichever small model the model service puts first). review bench, the evals' reviewer, runs on the free group by default and refuses a model that is not on a free group unless asked"
  },

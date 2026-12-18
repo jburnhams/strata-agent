@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router";
 import { ThemeProvider } from "strata-react";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../src/App";
+import { FEATURE_COUNTS } from "../src/content/siteData";
 
 afterEach(() => {
   cleanup();
@@ -22,7 +23,8 @@ describe("strata-agent documentation site", () => {
   it("renders the overview page with snapshot metrics and findings", () => {
     renderAt("/");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/local-first agent platform/i);
-    expect(screen.getByText(/13 \/ 24/)).toBeInTheDocument();
+    const done = FEATURE_COUNTS.implemented;
+    expect(screen.getByText(`${done} / ${FEATURE_COUNTS.total}`)).toBeInTheDocument();
     expect(screen.getByText(/Recent recorded evaluation findings/i)).toBeInTheDocument();
     expect(screen.getByText(/Agentic-coded repository/i)).toBeInTheDocument();
   });
@@ -66,6 +68,7 @@ describe("strata-agent documentation site", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Memory and retrospectives/i);
     expect(screen.getByText("EVAL-RETROSPECT-AB", { selector: "span" })).toBeInTheDocument();
     expect(screen.getByText("None yet")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Designed but not built/i })).toBeInTheDocument();
   });
 
   it("renders the process page explaining agentic coding and shared stack", () => {
