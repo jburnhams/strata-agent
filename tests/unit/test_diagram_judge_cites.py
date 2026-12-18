@@ -3,12 +3,14 @@
 import json
 from pathlib import Path
 
+import pytest
 from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief
 from sqlalchemy.orm import Session
 
 from strataagent import llm
 from strataagent.diagrams import arms, judge
 from strataagent.models import AgentRun
+from strataagent.models import AgentRun, RunEvent
 from strataagent.redraw.judge import ground
 
 GOOD = (
@@ -94,3 +96,23 @@ def test_a_complaint_that_cites_a_requirement_still_blocks_the_finish(db_session
     brief = make_brief()
     row, _client, _ = _run(db_session, tmp_path, brief.rubric()[0])
     assert not row.met
+    assert row.error == "", row.error
+    assert not row.met
+    seen = [
+        json.loads(json.loads(e.payload_json)["text"])
+        for e in db_session.query(RunEvent).filter(RunEvent.run_id == row.run_id, RunEvent.kind == "tool_result")
+        if json.loads(e.payload_json).get("name") == "judge"
+    ]
+    assert seen
+    assert all(v["good_enough_to_stop"] == "no" and "ignored_complaint" not in v for v in seen)
+    assert seen[0]["citation"] == brief.rubric()[0]
+
+
+def test_a_shapes_arm_is_refused_up_front_for_a_citing_judge(db_session: Session, tmp_path: Path):
+    with pytest.raises(ValueError, match="svg arms"):
+        arms.compare(db_session, [make_brief()], arms=["shapes", "svg"], root=tmp_path, judge_cites=True)
+
+
+def test_the_citation_shown_is_the_one_of_the_complaint_that_stood():
+    said = {"closer": "B", "good_enough": "no", "worst_part": "x", "worst_element": "hen", "reason": "r"}
+    assert ground({**said, "citation": "nothing like it"}, RUBRIC)["citation"] == ""

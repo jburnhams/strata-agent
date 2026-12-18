@@ -93,6 +93,7 @@ def ground(payload: dict[str, Any], rubric: list[str]) -> dict[str, Any]:
             "ungrounded": str(payload.get("worst_part") or payload.get("reason") or ""),
             "worst_part": "",
             "worst_element": "",
+            "citation": "",
         }
     return payload
 
