@@ -344,6 +344,10 @@ def test_sources_are_stored_as_artifacts_named_to_the_author_and_given_only_to_t
     assert {json.loads(a.meta_json)["name"] for a in stored} >= {"rules", "unused"}
     row = db_session.get_one(AgentRun, res.run.id)
     assert {x["name"] for x in json.loads(row.spec_json)["context"]["sources"]} == {"rules", "unused"}
+    rebuilt = runner.rebuild_session(
+        row, runner.engine.RunSpec.model_validate_json(row.spec_json), db_session, root=tmp_path
+    )
+    assert rebuilt.sources == {"rules": "five words at most", "unused": "x"}  # a restarted run's readers still get them
 
 
 def test_the_models_never_see_a_hidden_brief_key_or_a_model_name(db_session: Session, tmp_path: Path):

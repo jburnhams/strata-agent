@@ -57,12 +57,19 @@ def new_session(
     return Session(kind=kind, brief=dict(brief), models=dict(models), reader_fns=dict(reader_fns or {}))
 
 
-def rebuild_session(run: AgentRun, spec: engine.RunSpec, session: DbSession, client: Any = None) -> Session:
+def rebuild_session(
+    run: AgentRun, spec: engine.RunSpec, session: DbSession, client: Any = None, root: Path | None = None
+) -> Session:
     """Rebuild a run's artifact from its ledger: changes replayed in order, each reading applied from its record."""
     del client
     c = spec.context
     kind = KINDS[str(c["kind"])]
     sess = new_session(kind, cast(dict[str, Any], c["brief"]), cast(dict[str, str], c["models"]))
+    for src in cast(
+        list[dict[str, str]], c.get("sources") or []
+    ):  # the readers' sources, from the artifacts stored at the start
+        _, data = artifacts.read_bytes(session, src["sha256"], root=root)
+        sess.sources[src["name"]] = data.decode("utf-8")
     tools = build_tool_group(sess)
     events = list(session.scalars(select(RunEvent).where(RunEvent.run_id == run.id).order_by(RunEvent.seq.asc())))
     results: dict[str, dict[str, Any]] = {}
@@ -132,14 +139,14 @@ def finalize_run(s: DbSession, run: AgentRun, *, root: Path | None = None) -> Au
 
 def tools_for_run(run: AgentRun, *, root: Path | None = None, llm_client: llm.LlmClient | None = None) -> ToolGroup:
     """Worker hook: the tool group for an authoring run, with its artifact rebuilt from the ledger."""
-    del root, llm_client
+    del llm_client
     importlib.import_module("strataagent.authoring.kinds")  # registers every kind
 
     s = object_session(run)
     if s is None:
         raise RuntimeError("An authoring run must be attached to a session to rebuild its tools.")
     spec = engine.RunSpec.model_validate_json(run.spec_json)
-    return build_tool_group(rebuild_session(run, spec, s))
+    return build_tool_group(rebuild_session(run, spec, s, root=root))
 
 
 def store_sources(
