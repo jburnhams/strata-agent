@@ -94,10 +94,9 @@ def test_a_sanity_verdict_passes_only_on_pass():
     assert rs.sanity_passes({"verdict": "review", "problems": ["odd word"]}) == (False, ["odd word"])
 
 
-def test_default_models_are_three_and_the_reader_models_differ_from_the_author():
+def test_default_models_name_the_author_and_both_readers():
     m = rs.default_models()
     assert set(m) == {"author", "review", "sanity"}
-    assert len(set(m.values())) == 3
 
 
 def test_the_kit_is_made_with_flashtap_and_its_screenshots_from_a_server_that_draws_the_candidate(

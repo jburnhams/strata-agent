@@ -247,17 +247,7 @@ def test_a_reader_has_a_call_budget_and_a_bad_write_or_edit_changes_nothing(db_s
     assert res.approved
 
 
-def test_the_author_and_the_readers_must_be_different_models_and_the_run_synchronous(
-    db_session: Session, tmp_path: Path
-):
-    with pytest.raises(ValueError, match="different models"):
-        runner.run_authoring(
-            db_session, GATE, BRIEF, models={"author": "a", "judge": "a", "sanity": "s"}, root=tmp_path
-        )
-    with pytest.raises(ValueError, match="different models"):
-        runner.run_authoring(
-            db_session, GATE, BRIEF, models={"author": "a", "judge": "j", "sanity": "j"}, root=tmp_path
-        )
+def test_every_role_needs_a_model_which_may_be_shared_and_the_run_is_synchronous(db_session: Session, tmp_path: Path):
     with pytest.raises(ValueError, match="must name a model for sanity"):
         runner.run_authoring(db_session, GATE, BRIEF, models={"author": "a", "judge": "j"}, root=tmp_path)
     with pytest.raises(ValueError, match="priority"):

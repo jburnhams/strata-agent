@@ -1,7 +1,7 @@
 """Run an authoring task of any kind to its end, rebuild one after a restart, and keep every candidate.
 
-The rules a kind cannot opt out of (agent-design §4j): the author and every reader that has a model are different models
-(passed in, never carried in the brief the models read); a reading belongs to one exact text; `Complete(done)` is refused
+The rules a kind cannot opt out of (agent-design §4j): the models are passed in, never carried in the brief the models read
+(one model may fill every role: the prompts differ); a reading belongs to one exact text; `Complete(done)` is refused
 until the gate passes; the result is the last text that passed, stored as a draft; every candidate is kept; every state
 change is replayable from the event ledger (a reader call is replayed from its recorded outcome, never asked again)."""
 
@@ -43,7 +43,7 @@ class AuthoringResult(ApiModel):
 
 
 def check_models(kind: Kind, models: dict[str, str]) -> None:
-    """The author and every reader with a model are different resolved models (agent-design §4h rule 3)."""
+    """Every role the run needs has a model. They may be the same model: the roles have different prompts."""
     if not models.get("author"):
         raise ValueError("`models` must name the author.")
     names = ["author"]
@@ -52,11 +52,6 @@ def check_models(kind: Kind, models: dict[str, str]) -> None:
             if not models.get(r.model_key):
                 raise ValueError(f"`models` must name a model for {r.model_key} (the {r.name} reader).")
             names.append(r.model_key)
-    ids = [models[k] for k in names]
-    if len(set(ids)) != len(ids):
-        raise ValueError(
-            f"The author and the readers must be different models (got {dict(zip(names, ids, strict=True))})."
-        )
 
 
 def new_session(

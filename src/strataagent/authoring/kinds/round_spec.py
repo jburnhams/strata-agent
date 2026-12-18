@@ -37,9 +37,11 @@ brief needs another, call `Complete` with status 'blocked' and say what is missi
 How to work, with few turns:
 1. `write` the whole file, or `edit` an existing one (exact replacements, each `before` found once).
 2. `check` runs Flashtap's sweep of hundreds of rounds at every step and lists what is malformed; fix every problem.
-3. When `check` is clean, call `review` (a different model plays the rounds as a learner, tries each, sees the screenshots and
+3. When `check` is clean, call `review` (a model plays the rounds as a learner, tries each, sees the screenshots and
    reports faults) and `sanity` (the wording for children), together in one turn. Read what they list; each finding is yours to
    cure, then check and review and sanity again.
+   `sanity` reads the template wording, so a slip that only some words cause (a plural noun) cannot be cured by an edit: do not
+   chase it. If the same finding comes back after two honest tries, stop editing and say so in `Complete`.
 4. Call `Complete` with status 'done' only when all passed on the current text; account for every criterion."""
 
 CRITERIA = [
@@ -220,7 +222,8 @@ def review_passes(v: Verdict) -> tuple[bool, list[str]]:
 
 SANITY_PROMPT = """You are the last check on a kind of round for a learning game for children aged about 4 to 7 in England. Below
 are sample rounds exactly as the game draws them, then what each tap says. Be strict but fair; a trivial style preference is
-not a problem. Answer: wording_clear (every printed and said line is clear and natural for that age; British English),
+not a problem. The prompt and the lines are templates shared by every word, so a grammar slip that only some words cause
+(a plural such as "scissors", "a"/"an") cannot be cured in the spec: mention it in problems but do not fail for it. Answer: wording_clear (every printed and said line is clear and natural for that age; British English),
 nothing_given_away (the printed prompt does not hand over the answer; the wrong-tap lines do not mislead), feedback_teaches (a wrong
 tap says something true and kind that helps), safe_and_true (nothing frightening; any fact is true), problems (each in a few words),
 verdict (pass, review for a real doubt, fail for a clear error).
@@ -308,7 +311,7 @@ ROUND_SPEC = register(
         readers=(
             Reader(
                 "review",
-                "A different model plays the candidate's sampled rounds as a learner, tries each, sees the screenshots and reports findings. A blocker or major finding fails it.",
+                "A model plays the candidate's sampled rounds as a learner, tries each, sees the screenshots and reports findings. A blocker or major finding fails it.",
                 review,
                 review_passes,
                 model_key="review",
@@ -316,7 +319,7 @@ ROUND_SPEC = register(
             ),
             Reader(
                 "sanity",
-                "A different model checks the wording of sampled rounds for children: clear, nothing given away, feedback that teaches, safe and true.",
+                "A model checks the wording of sampled rounds for children: clear, nothing given away, feedback that teaches, safe and true.",
                 sanity,
                 sanity_passes,
                 model_key="sanity",
