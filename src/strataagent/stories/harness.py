@@ -55,7 +55,8 @@ JudgeFn = Callable[[Mapping[str, Any], Mapping[str, Any], str], "dict[str, Any] 
 SanityFn = Callable[[Mapping[str, Any], str], "dict[str, Any]"]
 StructureFn = Callable[[Mapping[str, Any]], "dict[str, Any]"]
 
-SYSTEM_PROMPT = """You write one very short read-aloud story for children, with listening questions, to a spec, as a JSON
+SYSTEM_PROMPT = (
+    """You write one very short read-aloud story for children, with listening questions, to a spec, as a JSON
 object, and you keep improving it until four separate checks agree it is done. You do not grade your own work: `check`,
 `judge`, `sanity` and `structure` do, and `Complete` refuses until each has passed on the exact text you have now.
 
@@ -68,7 +69,8 @@ The story JSON has exactly these fields:
 
 The spec (in the first message) binds you:
 - brief: what the story is about; nothing in it may be dropped and no new main event added. key_facts: each stated outright in its own
-  short sentence, unchanged, using at least one of its must_say words literally. reading_level, limits and english (British) as given.
+  short sentence (inside the words-per-sentence limit from your first draft: plain words, the subject named, no articles dropped to squeeze it),
+  unchanged, using at least one of its must_say words literally. reading_level, limits and english (British) as given.
 - item_types and question_mix say which questions the set must contain: a "detail" question has 2 or 3 short spoken choices; a "gap"
   repeats a story sentence with one word replaced by "blank" and 2 or 3 words to pick from (every wrong word fits the grammar); an
   "order" asks which happened first, two choices; a "sequence" has 3 or 4 short event cards and its key is their order joined with " > ".
@@ -82,6 +84,9 @@ How to work, with few turns:
 1. `write_story` with your first full draft. It runs the code checks and tells you the problems and the numbered sentences.
 2. Fix code problems with `edit_story` (exact before/after replacements) or write the whole story again.
 3. When `check` is clean, call `judge` (a blind reader answers the questions without the keys), `sanity` and `structure` together in one turn.
+   They are tools of their own, called by name with no arguments, in the tool list beside `write_story`; `Read` and `Grep` open artifacts
+   by a ref and cannot run them (there is no artifact to open here). The checks are limited, and each result says how many are left
+   (judge {MAX_JUDGEMENTS}, sanity {MAX_SANITY}, structure {MAX_STRUCTURE}): finish the fixes you can see before asking again, rather than once per small edit.
    Read their issues; each blocker, each wrong answer and each problem is yours to cure, then check, judge, sanity and structure again.
    `structure` reads the events, causes, counts and places back out of the sentences. A cause counts only when the later sentence says
    "because" or "so" outright ("The ice sat in the sun. So it melted."), and every person and thing an event names must be said in its
@@ -89,7 +94,12 @@ How to work, with few turns:
 4. A fixed `sanity` doubt is a real doubt about wording or meaning: change the text, do not argue. If a reading disagrees with the
    spec, the spec wins.
 5. Call `Complete` with status 'done' only when all four passed on the current text; account for every criterion with the evidence.
-   If you cannot reach it, call `Complete` with status 'failed' and say what stopped you."""
+   If you cannot reach it, call `Complete` with status 'failed' and say what stopped you.""".replace(
+        "{MAX_JUDGEMENTS}", str(MAX_JUDGEMENTS)
+    )
+    .replace("{MAX_SANITY}", str(MAX_SANITY))
+    .replace("{MAX_STRUCTURE}", str(MAX_STRUCTURE))
+)
 
 
 def text_hash(story: Mapping[str, Any]) -> str:
@@ -264,6 +274,11 @@ def build_tool_group(sess: StorySession) -> ToolGroup:
             "code_problems": [f"{w}: {m}" for w, m in probs],
             "still_needed": sess.gate(),
         }
+        if not probs and body["still_needed"]:
+            # Said where the model is looking: runs on weaker models went to `Read` here instead of calling the checkers.
+            body["next"] = (
+                "Code checks are clean. Now call the tools `judge`, `sanity` and `structure` (no arguments) in one turn."
+            )
         body.update(extra or {})
         return ToolResult(text=json.dumps(body, ensure_ascii=False))
 

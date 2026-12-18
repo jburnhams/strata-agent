@@ -10,6 +10,18 @@ Jonathan: the candidates page was the next open item after the Round spec kind w
 - Web: Authoring in the nav, `/authoring` (list) and `/authoring/:id` (versions, readings, diffs); read only, adoption stays a person's (`flashtap kinds adopt`). `openapi.json` and generated types follow.
 - Tests: `test_authoring.py` (a saved run read back, a reading's shape, 404), `web/tests/integration/AuthoringScreen.test.tsx`. No visual baselines: the Round reviews page has none either.
 
+## 2026-12-18 (`claude/learnings-fixes`)
+
+**The ten candidate learnings, fixed where they come from** (story runs, artifact tools, the line-crossing check)
+Jonathan: address the learnings, that is, fix them in the appropriate places (nine were rejected as learnings because they are harness behaviour, not facts to put in a prompt).
+- Learnings 5-8 (story runs, 14 Dec; problems 20, 21, 22, 24, 25, 26): a model said `judge`, `sanity` and `structure` were not granted and called `Read` with made-up refs instead. They are granted (run 945's prompt lists them). `stories/harness.py`: `write_story`, `edit_story` and `check` answer with `next` ("Code checks are clean. Now call the tools `judge`, `sanity` and `structure` (no arguments) in one turn") when the code checks are clean and a check is still needed; the system prompt says they are tools of their own, called by name with no arguments, and that `Read` and `Grep` cannot run them.
+- Learnings 2-3 (`Grep` with no ref; problem 9): `artifacts.parse_artifact_ref` adds `REF_HINT` to an empty or invalid ref: "Read and Grep open an artifact by the ref a tool result gave you; other tools (a checker such as `judge`) are called by their own name." This is on the error every model reads next, in every harness.
+- Learning 1 (sanity budget; no matching problem): the budgets were already in each result (`sanity_left`); the system prompt now states them (judge 8, sanity 6, structure 6, from the constants) and says to finish the visible fixes before asking again.
+- Learning 4 (the judge asked for 14-16 word key-fact sentences against a limit of 10; problem 10): the judge is a strata-models preset (`story-judge-v5`) and changing it needs an eval, so the author is told instead to write key facts inside the words-per-sentence limit from the first draft, plain, with the subject named, and (as before) that the spec wins over a reading.
+- Learning 9 (a cross drawn as one `<path>` to dodge "lines cross"; problem 244 is a related report): `diagrams/universal._is_mark` does not count two short lines (at most 12% of the picture's width, within a factor of two of each other) that cross near both their middles: a plus or X drawn on purpose. Long lines, and a line that meets another near its end, still count. `_canvas_width` reads the viewBox or width.
+- Not changed: learning 10 (Flashtap Matching, steps 0-1, the big picture is the target tile): at those steps Matching may be meant to be picture-to-picture matching; whether it is is a decision about the kind, raised with Jonathan.
+- Tests: `test_stories.py` (the `next` hint, the prompt), `test_artifacts.py` (the hint on every refused ref), `test_diagram_universal.py` (marks and `_canvas_width`).
+
 ## 2026-12-18 (`claude/judge-stall`)
 
 **No progress: the same complaint again makes the judge look again, and a third time lets the author stop** (svg arms)

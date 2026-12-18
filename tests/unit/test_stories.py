@@ -484,3 +484,31 @@ def test_the_structure_reading_is_held_to_the_text(monkeypatch: pytest.MonkeyPat
     got = harness._models_structure(STORY)  # pyright: ignore[reportPrivateUsage]
     assert got["score"] < harness.STRUCTURE_PASS
     assert got["problems"]
+
+
+def test_a_clean_write_tells_the_author_to_call_the_checkers_by_name_and_a_dirty_one_does_not():
+    readers = Readers([_reading()], ["pass"])
+    spec = json.loads(json.dumps(SPEC))
+    sess = harness.new_session(
+        spec, judge_model="j", sanity_model="s", judge_fn=readers.judge_fn, sanity_fn=readers.sanity_fn
+    )
+    tools = harness.build_tool_group(sess)
+    ctx = harness.ToolContext(session=None, run_id=0)  # type: ignore[arg-type]
+    clean = json.loads(tools.execute(ctx, "write_story", {"story": STORY}, endings_only=False).text)
+    assert "`judge`, `sanity` and `structure`" in clean["next"]
+    assert "Read" not in clean["next"]
+    for name in ("judge", "sanity", "structure"):
+        assert not tools.execute(ctx, name, {}, endings_only=False).is_error
+    done = json.loads(tools.execute(ctx, "check", {}, endings_only=False).text)
+    assert "next" not in done  # nothing is still needed
+    bad = json.loads(json.dumps(STORY))
+    bad["paragraphs"] = ["Mo had some buns. Mo ate one. So one was left."]
+    dirty = json.loads(tools.execute(ctx, "write_story", {"story": bad}, endings_only=False).text)
+    assert dirty["code_problems"]
+    assert "next" not in dirty
+
+
+def test_the_system_prompt_says_the_checkers_are_tools_not_artifacts_and_that_their_budgets_are_limited():
+    text = harness.SYSTEM_PROMPT
+    assert "called by name with no arguments" in text
+    assert f"judge {harness.MAX_JUDGEMENTS}, sanity {harness.MAX_SANITY}, structure {harness.MAX_STRUCTURE}" in text
