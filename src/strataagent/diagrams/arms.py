@@ -9,14 +9,15 @@ check this does not make."""
 
 import json
 import statistics
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any, Literal, cast
 
 from pydantic import Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
@@ -419,15 +420,35 @@ def compare(
         except (RuntimeError, ValueError, llm.LlmError) as e:  # the scorer failing is not the arm's fault
             row.score_error = str(e)
 
+    @contextmanager
+    def shared() -> Generator[Session]:
+        try:
+            yield s
+        except DBAPIError:
+            s.rollback()  # the connection is gone: the session starts clean for the next attempt
+            raise
+
+    def with_db_retries(row: ArmRow, fresh: Callable[[], AbstractContextManager[Session]]) -> ArmRow:
+        """`one(row)` in a session of its own, asked again (INFRA_RETRIES times, on a new session) when the database cut the connection
+        (a transaction left idle too long, a restart): that says nothing about the arm, so past the retries it is an infra row."""
+        for attempt in range(INFRA_RETRIES + 1):
+            try:
+                with fresh() as own:
+                    return one(row, own)
+            except DBAPIError as e:
+                if attempt == INFRA_RETRIES:
+                    row.error, row.infra = f"{type(e).__name__}: {str(e).splitlines()[0]}", True
+                    return row
+        return row  # unreachable: the last attempt returns
+
     if workers <= 1:
-        return [one(row, s) for row in plan]
+        return [with_db_retries(row, shared) for row in plan]
     if session_factory is None:
         raise ValueError("Running more than one at once needs a session_factory: each run has its own session.")
 
     def in_own_session(row: ArmRow) -> ArmRow:
         try:  # a worker that breaks is a row that did not run, not the end of the comparison
-            with session_factory() as own:
-                return one(row, own)
+            return with_db_retries(row, session_factory)
         except Exception as e:
             row.error = f"{type(e).__name__}: {e}"
             return row

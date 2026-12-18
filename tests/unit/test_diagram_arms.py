@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from diagram_support import FIRST, FONT, AuthorAndJudge, call, complete, make_brief
@@ -554,3 +555,53 @@ def test_a_run_that_failed_before_its_first_turn_is_infrastructure_not_a_miss():
     assert arms._infra_failure(failed) is not None  # type: ignore[arg-type]
     failed.run.turns = 5
     assert arms._infra_failure(failed) is None  # type: ignore[arg-type]
+
+
+def test_a_connection_the_database_cut_is_asked_again_and_past_the_retries_is_an_infra_row(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from sqlalchemy.exc import InternalError
+
+    calls: list[int] = []
+    real = arms.harness.run_diagram
+
+    def cut_twice(*a: Any, **kw: Any) -> Any:
+        calls.append(1)
+        if len(calls) <= 2:
+            raise InternalError("SELECT 1", {}, Exception("terminating connection due to idle-in-transaction timeout"))
+        return real(*a, **kw)
+
+    monkeypatch.setattr(arms.harness, "run_diagram", cut_twice)
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")], [[call(1, "write_svg", svg=GOOD_SVG)], [call(2, "judge")], [complete()]]
+    )
+    rows = arms.compare(
+        db_session,
+        [make_brief()],
+        arms=["svg"],
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        retrospect=False,
+        score=False,
+    )
+    assert len(calls) == 3
+    assert rows[0].error == ""
+    assert rows[0].met
+
+    def always(*a: Any, **kw: Any) -> Any:
+        raise InternalError("SELECT 1", {}, Exception("terminating connection due to idle-in-transaction timeout"))
+
+    monkeypatch.setattr(arms.harness, "run_diagram", always)
+    rows = arms.compare(
+        db_session,
+        [make_brief()],
+        arms=["svg"],
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        retrospect=False,
+        score=False,
+    )
+    assert rows[0].infra
+    assert "InternalError" in rows[0].error

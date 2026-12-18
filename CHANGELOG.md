@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-18 (`claude/arms-db-retry`)
+
+**A database connection cut during an arm run is asked again, and past the retries is an infra row**
+Jonathan: two rows of the last experiments died on `IdleInTransactionSessionTimeout` and were never retried (only a failed model call was).
+- `arms.compare` runs each row in a session of its own and, on a `DBAPIError` (the server ended the connection: a transaction left idle past its limit, a restart), tries it again on a new session `INFRA_RETRIES` times; after that the row is `infra` (left out of the arm's denominators) instead of a miss.
+- Not done: finding what holds a transaction open for over two minutes (the live server's limit) during a slow model call; the retry only makes the comparison survive it.
+
 ## 2026-12-18 (`claude/round-spec-kind`)
 
 **The first real authoring kind: a Flashtap round written as a spec file, and `strata-agent author`**
