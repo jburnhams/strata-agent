@@ -233,7 +233,8 @@ def review_passes(v: Verdict) -> tuple[bool, list[str]]:
 
 SANITY_PROMPT = """You are the last check on a kind of round for a learning game for children aged about 4 to 7 in England. Below
 are sample rounds exactly as the game draws them, then what each tap says. Be strict but fair; a trivial style preference is
-not a problem. The prompt and the lines are templates shared by every word, so a grammar slip that only some words cause
+not a problem. Which pictures and words the pool draws, and what they are labelled, are not yours to judge: only the
+printed and said lines. The prompt and the lines are templates shared by every word, so a grammar slip that only some words cause
 (a plural such as "scissors", "a"/"an") cannot be cured in the spec: mention it in problems but do not fail for it. Answer: wording_clear (every printed and said line is clear and natural for that age; British English),
 nothing_given_away (the printed prompt does not hand over the answer; the wrong-tap lines do not mislead), feedback_teaches (a wrong
 tap says something true and kind that helps), safe_and_true (nothing frightening; any fact is true), problems (each in a few words),
@@ -286,10 +287,10 @@ def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
 
 
 def sanity_passes(v: Verdict) -> tuple[bool, list[str]]:
-    """A `fail` fails; a `review` (a real doubt) passes when the reader still says nothing is given away and the feedback
-    teaches: what it doubts is then listed for the person adopting the spec."""
-    held = all(v.get(k) is True for k in ("nothing_given_away", "feedback_teaches", "safe_and_true"))
-    ok = v.get("verdict") == "pass" or (v.get("verdict") == "review" and held)
+    """The four answers decide: when all hold, the spec's wording passes whatever else the reader doubts (the pool's pictures
+    and labels, a plural the template cannot cure); what it doubts is listed for the person adopting the spec."""
+    held = all(v.get(k) is True for k in ("wording_clear", "nothing_given_away", "feedback_teaches", "safe_and_true"))
+    ok = v.get("verdict") == "pass" or held
     return ok, [str(p)[:200] for p in cast(list[Any], v.get("problems") or [])]
 
 

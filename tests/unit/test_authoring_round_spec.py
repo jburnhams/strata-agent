@@ -89,12 +89,15 @@ def test_a_review_passes_only_when_it_finished_and_has_no_blocker_or_major_findi
     )
 
 
-def test_a_sanity_verdict_passes_on_pass_or_a_doubt_that_gives_nothing_away_and_not_on_fail():
-    held = {"nothing_given_away": True, "feedback_teaches": True, "safe_and_true": True}
+def test_a_sanity_reading_passes_when_the_four_answers_hold_whatever_else_it_doubts():
+    held = {"wording_clear": True, "nothing_given_away": True, "feedback_teaches": True, "safe_and_true": True}
     assert rs.sanity_passes({"verdict": "pass", "problems": []}) == (True, [])
-    assert rs.sanity_passes({"verdict": "review", "problems": ["odd word"], **held}) == (True, ["odd word"])
+    assert rs.sanity_passes({"verdict": "fail", "problems": ["a van is a minibus"], **held}) == (
+        True,
+        ["a van is a minibus"],
+    )
     assert rs.sanity_passes({"verdict": "review", "problems": ["x"], **held, "nothing_given_away": False})[0] is False
-    assert rs.sanity_passes({"verdict": "fail", "problems": ["x"], **held})[0] is False
+    assert rs.sanity_passes({"verdict": "fail", "problems": ["x"], **held, "wording_clear": False})[0] is False
 
 
 def test_a_finding_about_the_pool_or_the_shared_template_is_advisory_and_does_not_fail_the_review():
