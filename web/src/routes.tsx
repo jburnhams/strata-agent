@@ -7,6 +7,8 @@ import { BenchScreen } from './screens/BenchScreen'
 import { LearningsScreen } from './screens/LearningsScreen'
 import { NotFoundScreen } from './screens/NotFoundScreen'
 import { ProblemsScreen } from './screens/ProblemsScreen'
+import { AuthoringRunScreen } from './screens/AuthoringRunScreen'
+import { AuthoringScreen } from './screens/AuthoringScreen'
 import { RoundReviewScreen } from './screens/RoundReviewScreen'
 import { RoundReviewsScreen } from './screens/RoundReviewsScreen'
 import { ReviewsScreen } from './screens/ReviewsScreen'
@@ -28,6 +30,8 @@ export const routes: RouteObject[] = [
       { path: 'vectorise/:id', element: <VectoriseDetailScreen /> },
       { path: 'reviews', element: <ReviewsScreen /> },
       { path: 'reviews/arms', element: <ArmsScreen /> },
+      { path: 'authoring', element: <AuthoringScreen /> },
+      { path: 'authoring/:id', element: <AuthoringRunScreen /> },
       { path: 'round-reviews', element: <RoundReviewsScreen /> },
       { path: 'round-reviews/:id', element: <RoundReviewScreen /> },
       { path: 'bench', element: <BenchScreen /> },

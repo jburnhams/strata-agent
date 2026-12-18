@@ -564,6 +564,198 @@
     "title": "ArtifactRef",
     "type": "object"
    },
+   "AuthoringRunDoc": {
+    "properties": {
+     "adoption": {
+      "default": "",
+      "title": "Adoption",
+      "type": "string"
+     },
+     "brief": {
+      "additionalProperties": true,
+      "title": "Brief",
+      "type": "object"
+     },
+     "candidate_list": {
+      "items": {
+       "$ref": "#/components/schemas/CandidateView"
+      },
+      "title": "Candidate List",
+      "type": "array"
+     },
+     "candidates": {
+      "title": "Candidates",
+      "type": "integer"
+     },
+     "chosen_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Chosen Version"
+     },
+     "created": {
+      "title": "Created",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "judgement_mode": {
+      "title": "Judgement Mode",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "models": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Models",
+      "type": "object"
+     },
+     "passed_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Passed Version"
+     },
+     "proposed_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposed Version"
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Id"
+     },
+     "source_names": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Source Names",
+      "type": "array"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "kind",
+     "status",
+     "judgement_mode",
+     "run_id",
+     "candidates",
+     "passed_version",
+     "models",
+     "created",
+     "brief",
+     "source_names",
+     "candidate_list",
+     "proposed_version",
+     "chosen_version",
+     "adoption"
+    ],
+    "title": "AuthoringRunDoc",
+    "type": "object"
+   },
+   "AuthoringRunRow": {
+    "properties": {
+     "candidates": {
+      "title": "Candidates",
+      "type": "integer"
+     },
+     "created": {
+      "title": "Created",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "judgement_mode": {
+      "title": "Judgement Mode",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "models": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Models",
+      "type": "object"
+     },
+     "passed_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Passed Version"
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Id"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "kind",
+     "status",
+     "judgement_mode",
+     "run_id",
+     "candidates",
+     "passed_version",
+     "models",
+     "created"
+    ],
+    "title": "AuthoringRunRow",
+    "type": "object"
+   },
    "AutoGate": {
     "properties": {
      "kind": {
@@ -974,6 +1166,72 @@
      "novel_tp_count"
     ],
     "title": "BenchScores",
+    "type": "object"
+   },
+   "CandidateView": {
+    "properties": {
+     "code_problems": {
+      "title": "Code Problems",
+      "type": "integer"
+     },
+     "diff": {
+      "title": "Diff",
+      "type": "string"
+     },
+     "parent_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Parent Version"
+     },
+     "passed": {
+      "title": "Passed",
+      "type": "boolean"
+     },
+     "produced_by": {
+      "title": "Produced By",
+      "type": "string"
+     },
+     "readings": {
+      "items": {
+       "$ref": "#/components/schemas/ReadingView"
+      },
+      "title": "Readings",
+      "type": "array"
+     },
+     "scores": {
+      "additionalProperties": {
+       "type": "number"
+      },
+      "title": "Scores",
+      "type": "object"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version",
+     "parent_version",
+     "produced_by",
+     "passed",
+     "code_problems",
+     "text",
+     "diff",
+     "readings",
+     "scores"
+    ],
+    "title": "CandidateView",
     "type": "object"
    },
    "ChannelRef": {
@@ -2961,6 +3219,49 @@
      "status"
     ],
     "title": "ProblemReportUpdateIn",
+    "type": "object"
+   },
+   "ReadingView": {
+    "properties": {
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "ok": {
+      "title": "Ok",
+      "type": "boolean"
+     },
+     "problems": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Problems",
+      "type": "array"
+     },
+     "reader": {
+      "title": "Reader",
+      "type": "string"
+     },
+     "summary": {
+      "title": "Summary",
+      "type": "string"
+     }
+    },
+    "required": [
+     "reader",
+     "ok",
+     "model",
+     "summary",
+     "problems"
+    ],
+    "title": "ReadingView",
     "type": "object"
    },
    "ReplyRequest": {
@@ -5495,6 +5796,67 @@
      }
     },
     "summary": "Get Artifact Raw"
+   }
+  },
+  "/api/authoring": {
+   "get": {
+    "operationId": "get_authoring_runs_api_authoring_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/AuthoringRunRow"
+         },
+         "title": "Response Get Authoring Runs Api Authoring Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Authoring Runs"
+   }
+  },
+  "/api/authoring/{authoring_run_id}": {
+   "get": {
+    "operationId": "get_authoring_run_api_authoring__authoring_run_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "authoring_run_id",
+      "required": true,
+      "schema": {
+       "title": "Authoring Run Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AuthoringRunDoc"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Authoring Run"
    }
   },
   "/api/bench/runs": {

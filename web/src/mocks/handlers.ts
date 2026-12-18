@@ -23,6 +23,8 @@ import {
   initialArms,
   defaultSettings,
   initialEvents,
+  authoringRunDoc,
+  authoringRunRow,
   roundReviewDoc,
   roundReviewRow,
   initialLearnings,
@@ -287,6 +289,8 @@ export const paths = {
   vectorAgent: '/api/vectorise/items/:id/agent',
   problems: '/api/problems',
   problem: '/api/problems/:id',
+  authoring: '/api/authoring',
+  authoringRun: '/api/authoring/:id',
   roundReviews: '/api/round-reviews',
   roundReview: '/api/round-reviews/:id',
   learnings: '/api/learnings',
@@ -831,6 +835,12 @@ export const handlers = [
     mock.problems = mock.problems.map(p => (p.id === id ? updated : p))
     return HttpResponse.json(updated)
   }),
+  http.get(at(paths.authoring), () => HttpResponse.json([authoringRunRow])),
+  http.get(at(paths.authoringRun), ({ params }) =>
+    Number(params.id) === authoringRunRow.id
+      ? HttpResponse.json(authoringRunDoc)
+      : HttpResponse.json({ detail: 'authoring run does not exist' }, { status: 404 }),
+  ),
   http.get(at(paths.roundReviews), () => HttpResponse.json([roundReviewRow])),
   http.get(at(paths.roundReview), ({ params }) =>
     Number(params.id) === roundReviewRow.run_id

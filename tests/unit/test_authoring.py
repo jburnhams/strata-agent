@@ -666,3 +666,59 @@ def test_finalize_ignores_another_workload_and_an_unfinished_run(db_session: Ses
     assert runner.finalize_run(db_session, row, root=tmp_path) is None
     res, _ = _run(db_session, tmp_path, GATE, [[_complete(GATE, "failed")]], Readers(judge=[], sanity=[]))
     assert res.candidates == 0
+
+
+def test_a_saved_run_reads_back_with_its_candidates_diffs_readings_and_sources(db_session: Session, tmp_path: Path):
+    from strataagent.authoring import saved
+
+    kind = register(
+        replace(GATE, name="fake_paged", sources=lambda _b: [Source("rules", "What counts as short.", "five words")])
+    )
+    rd = Readers(judge=[OK], sanity=[OK])
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        kind,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat on the very big warm mat"})],
+            [_call(2, "edit", patch={"before": "the very big warm", "after": "a"})],
+            [_call(3, "judge"), _call(4, "sanity")],
+            [_complete(kind)],
+        ],
+        rd,
+    )
+    rows = saved.list_runs(db_session)
+    assert [(r.kind, r.status, r.candidates, r.passed_version, r.run_id) for r in rows][:1] == [
+        ("fake_paged", "done", 2, 2, res.run.id)
+    ]
+    doc = saved.get_run(db_session, res.authoring_run_id)
+    assert doc.brief == {"about": "a cat"}  # a hidden key is not shown
+    assert doc.source_names == ["rules"]
+    first, second = doc.candidate_list
+    assert first.text == "the cat sat on the very big warm mat"
+    assert first.diff == ""
+    assert "-the cat sat on the very big warm mat" in second.diff
+    assert "+the cat sat on a mat" in second.diff
+    assert second.passed
+    assert {(r.reader, r.ok) for r in second.readings} == {("judge", True), ("sanity", True)}
+
+
+def test_a_reading_shows_its_summary_findings_and_problems_and_an_unknown_run_is_a_404(client: Any):
+    from strataagent.authoring import saved
+    from strataagent.models import AuthoringReading
+
+    r = AuthoringReading(
+        candidate_id=1,
+        reader="review",
+        ok=False,
+        model="m",
+        detail_json=json.dumps(
+            {"summary": "s", "problems": ["p"], "findings": [{"severity": "major", "category": "aids", "title": "t"}]}
+        ),
+    )
+    v = saved._reading(r)
+    assert (v.summary, v.problems) == ("s", ["p", "major (aids): t"])
+    assert saved._text('{"toml": "x = 1"}') == "x = 1"
+    assert saved._text('{"a": 1, "b": "x"}').startswith("{")
+    assert client.get("/api/authoring").json() is not None
+    assert client.get("/api/authoring/99999").status_code == 404

@@ -1,5 +1,7 @@
 import type {
   ArmRow,
+  AuthoringRunDoc,
+  AuthoringRunRow,
   RoundReviewDoc,
   RoundReviewRow,
   BackendInfo,
@@ -817,6 +819,61 @@ export const roundReviewDoc: RoundReviewDoc = {
       ],
       tried_right: false,
       solver: null,
+    },
+  ],
+}
+
+export const authoringRunRow: AuthoringRunRow = {
+  id: 3,
+  kind: 'round_spec',
+  status: 'done',
+  judgement_mode: 'gate',
+  run_id: 40,
+  candidates: 2,
+  passed_version: 2,
+  models: { author: 'claude-haiku-5-5-api', review: 'claude-haiku-5-5-api', sanity: 'claude-haiku-5-5-api' },
+  created: '2026-12-18T12:00:00Z',
+}
+export const authoringRunDoc: AuthoringRunDoc = {
+  ...authoringRunRow,
+  brief: { mode: 'matching', request: 'Ask “Where is the …?”' },
+  source_names: ['kind-dossier', 'word-table'],
+  proposed_version: 2,
+  chosen_version: null,
+  adoption: '',
+  candidate_list: [
+    {
+      version: 1,
+      parent_version: null,
+      produced_by: 'author_write',
+      passed: false,
+      code_problems: 0,
+      text: 'prompt = "Where is the {word}?"\nshow = "{picture}"\n',
+      diff: '',
+      scores: {},
+      readings: [
+        {
+          reader: 'review',
+          ok: false,
+          model: 'claude-haiku-5-5-api',
+          summary: 'The big picture gives the answer away.',
+          problems: ['major (aids): picture above the tiles'],
+        },
+      ],
+    },
+    {
+      version: 2,
+      parent_version: 1,
+      produced_by: 'author_patch',
+      passed: true,
+      code_problems: 0,
+      text: 'prompt = "Where is the {word}?"\nshow = ""\n',
+      diff: '--- v1\n+++ v2\n@@ -1,2 +1,2 @@\n prompt = "Where is the {word}?"\n-show = "{picture}"\n+show = ""\n',
+      scores: {},
+      readings: [
+        { reader: 'review', ok: true, model: 'claude-haiku-5-5-api', summary: 'Sound.', problems: [] },
+        { reader: 'sanity', ok: true, model: 'claude-haiku-5-5-api', summary: '', problems: ['“scissors” is plural'] },
+      ],
     },
   ],
 }
