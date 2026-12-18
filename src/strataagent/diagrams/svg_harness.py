@@ -133,6 +133,9 @@ class SvgSession:
     judgements: int = 0
     approved_done: bool = False
     last: judge.Judgement | None = None
+    judge_cites: bool = (
+        False  # the judge must cite the requirement behind each complaint (an uncited one does not count)
+    )
     code: sandbox.CodeSession = field(default_factory=script.new_session)
     profile: profiles.Profile = field(default_factory=lambda: profiles.get(None))
     _reports: dict[str, checks.CheckReport] = field(default_factory=lambda: {})
@@ -201,6 +204,7 @@ def new_session(
     client: llm.LlmClient | None,
     profile: str | None = None,
     start_xml: str | None = None,
+    judge_cites: bool = False,
 ) -> SvgSession:
     """A session on the blank drawing, or on one that already holds `start_xml` (a part `draft`: a specialist model's first try,
     which the author keeps, changes or removes like any part it wrote itself)."""
@@ -217,6 +221,7 @@ def new_session(
         approved=blank,
         code=script.new_session(shapes=chosen.shapes_library),
         profile=chosen,
+        judge_cites=judge_cites,
     )
     s.snapshots[1] = blank
     return s
@@ -524,7 +529,9 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             return ToolResult(text=f"Error: {e} Nothing was started.", is_error=True)
 
         def child_tools(sb: DiagramBrief) -> tuple[ToolGroup, Callable[[], str]]:
-            child = new_session(sb, font_files=vs.font_files, judge_model=vs.judge_model, client=vs.client)
+            child = new_session(
+                sb, font_files=vs.font_files, judge_model=vs.judge_model, client=vs.client, judge_cites=vs.judge_cites
+            )
             return build_tool_group(child, section=True), lambda: child.source
 
         outcomes = sections.run_sections(
@@ -822,9 +829,10 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
                 rubric=vs.brief.rubric(),
                 model=vs.judge_model,
                 client=vs.client,
-                prompt=judge.JUDGE_PROMPT,
+                prompt=judge.CITED_PROMPT if vs.judge_cites else judge.JUDGE_PROMPT,
                 template=judge.JUDGE_TEMPLATE,
                 context=vs.brief.context(),
+                cite=vs.judge_cites,
             )
         except judge.JudgeFailed as e:
             return ToolResult(
@@ -850,6 +858,8 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
                     "good_enough_to_stop": verdict.done,
                     "worst_part": verdict.worst_part,
                     "worst_element": verdict.worst_element,
+                    **({"citation": verdict.citation} if verdict.citation else {}),
+                    **({"ignored_complaint": verdict.ungrounded} if verdict.ungrounded else {}),
                     "reason": verdict.reason,
                     "code_problems_left": outstanding,
                     "quality": universal.quality(vs.report(vs.approved if kept else None).findings),
