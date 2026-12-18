@@ -6,7 +6,7 @@ import { api, type AuthoringRunDoc, keys } from '../api'
 
 type Candidate = AuthoringRunDoc['candidate_list'][number]
 
-function Version({ c, proposed }: { c: Candidate; proposed: boolean }) {
+function Version({ c, proposed, chosen }: { c: Candidate; proposed: boolean; chosen: boolean }) {
   return (
     <section id={`v${c.version}`} className="grid gap-3 rounded-lg border border-line p-4" aria-label={`Version ${c.version}`}>
       <div className="flex flex-wrap items-center gap-2">
@@ -17,6 +17,7 @@ function Version({ c, proposed }: { c: Candidate; proposed: boolean }) {
         </span>
         {c.passed && <Status tone="success">passed every check</Status>}
         {proposed && <Status tone="neutral">proposed</Status>}
+        {chosen && <Status tone="success">chosen</Status>}
         {c.code_problems > 0 && <Status tone="warning">{`${c.code_problems} code problem${c.code_problems === 1 ? '' : 's'}`}</Status>}
       </div>
       <div className="grid gap-2" aria-label={`Readings of version ${c.version}`}>
@@ -30,8 +31,8 @@ function Version({ c, proposed }: { c: Candidate; proposed: boolean }) {
             {r.summary && <p className="type-body-sm">{r.summary}</p>}
             {r.problems.length > 0 && (
               <ul className="list-disc pl-5 type-body-sm">
-                {r.problems.map(p => (
-                  <li key={p}>{p}</li>
+                {r.problems.map((p, n) => (
+                  <li key={`${n}-${p}`}>{p}</li>
                 ))}
               </ul>
             )}
@@ -104,7 +105,7 @@ export function AuthoringRunScreen() {
             <section className="grid gap-4" aria-label="Versions">
               <h2 className="type-title-md">Versions</h2>
               {d.candidate_list.map(c => (
-                <Version key={c.version} c={c} proposed={d.proposed_version === c.version} />
+                <Version key={c.version} c={c} proposed={d.proposed_version === c.version} chosen={d.chosen_version === c.version} />
               ))}
             </section>
           </div>

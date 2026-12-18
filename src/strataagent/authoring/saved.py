@@ -83,8 +83,7 @@ def _reading(r: AuthoringReading) -> ReadingView:
     )
 
 
-def _row(s: Session, a: AuthoringRun) -> AuthoringRunRow:
-    cands = list(s.scalars(select(AuthoringCandidate).where(AuthoringCandidate.authoring_run_id == a.id)))
+def _row(a: AuthoringRun, cands: list[AuthoringCandidate]) -> AuthoringRunRow:
     passed = next((c.version for c in cands if c.id == a.passed_candidate_id), None)
     return AuthoringRunRow(
         id=a.id,
@@ -100,7 +99,12 @@ def _row(s: Session, a: AuthoringRun) -> AuthoringRunRow:
 
 
 def list_runs(s: Session) -> list[AuthoringRunRow]:
-    return [_row(s, a) for a in s.scalars(select(AuthoringRun).order_by(AuthoringRun.id.desc()))]
+    """Newest first; the candidates of every run come in one query."""
+    runs = list(s.scalars(select(AuthoringRun).order_by(AuthoringRun.id.desc())))
+    by_run: dict[int, list[AuthoringCandidate]] = {a.id: [] for a in runs}
+    for c in s.scalars(select(AuthoringCandidate).where(AuthoringCandidate.authoring_run_id.in_(by_run))):
+        by_run[c.authoring_run_id].append(c)
+    return [_row(a, by_run[a.id]) for a in runs]
 
 
 def get_run(s: Session, authoring_run_id: int) -> AuthoringRunDoc:
@@ -155,7 +159,7 @@ def get_run(s: Session, authoring_run_id: int) -> AuthoringRunDoc:
         if run is not None:
             ctx = cast(dict[str, Any], json.loads(run.spec_json).get("context") or {})
             sources = [str(x["name"]) for x in cast(list[dict[str, Any]], ctx.get("sources") or [])]
-    row = _row(s, a)
+    row = _row(a, cands)
     return AuthoringRunDoc(
         **row.model_dump(),
         brief=brief,

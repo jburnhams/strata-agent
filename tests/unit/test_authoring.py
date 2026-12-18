@@ -701,6 +701,22 @@ def test_a_saved_run_reads_back_with_its_candidates_diffs_readings_and_sources(d
     assert "+the cat sat on a mat" in second.diff
     assert second.passed
     assert {(r.reader, r.ok) for r in second.readings} == {("judge", True), ("sanity", True)}
+    # a person's choice is read back as versions, not candidate ids
+    by_version = {
+        c.version: c.id
+        for c in db_session.scalars(
+            select(AuthoringCandidate).where(AuthoringCandidate.authoring_run_id == res.authoring_run_id)
+        )
+    }
+    choice = db_session.scalars(
+        select(AuthoringChoice).where(AuthoringChoice.authoring_run_id == res.authoring_run_id)
+    ).one()
+    choice.proposed_candidate_id, choice.chosen_candidate_id = by_version[2], by_version[1]
+    choice.chosen_by, choice.adoption = "a person", "adopted by hand"
+    db_session.flush()
+    again = saved.get_run(db_session, res.authoring_run_id)
+    assert (again.proposed_version, again.chosen_version, again.adoption) == (2, 1, "adopted by hand")
+    assert saved.list_runs(db_session)[0].id == res.authoring_run_id
 
 
 def test_a_reading_shows_its_summary_findings_and_problems_and_an_unknown_run_is_a_404(client: Any):
@@ -720,5 +736,6 @@ def test_a_reading_shows_its_summary_findings_and_problems_and_an_unknown_run_is
     assert (v.summary, v.problems) == ("s", ["p", "major (aids): t"])
     assert saved._text('{"toml": "x = 1"}') == "x = 1"
     assert saved._text('{"a": 1, "b": "x"}').startswith("{")
-    assert client.get("/api/authoring").json() is not None
+    assert client.get("/api/authoring").status_code == 200
+    assert isinstance(client.get("/api/authoring").json(), list)
     assert client.get("/api/authoring/99999").status_code == 404

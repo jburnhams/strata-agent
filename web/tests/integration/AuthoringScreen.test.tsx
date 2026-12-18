@@ -1,6 +1,7 @@
 import { HttpResponse, http } from 'msw'
 import { describe, expect, it } from 'vite-plus/test'
 import { openApp, screen, within } from '../utils/render'
+import { authoringRunDoc } from '../../src/mocks/fixtures'
 import { server } from '../utils/server'
 
 describe('Authoring', () => {
@@ -55,5 +56,41 @@ describe('Authoring', () => {
     )
     openApp('/authoring')
     expect(await screen.findByText('no version passed')).toBeInTheDocument()
+  })
+
+  it('marks the chosen version and what adoption did, counts code problems and copes with a run that has no agent run, sources or readings', async () => {
+    server.use(
+      http.get('*/api/authoring/3', () =>
+        HttpResponse.json({
+          ...authoringRunDoc,
+          run_id: null,
+          passed_version: null,
+          source_names: [],
+          proposed_version: null,
+          chosen_version: 2,
+          adoption: 'Adopted by hand in flashtap #300.',
+          candidate_list: [
+            { ...authoringRunDoc.candidate_list[0], code_problems: 1, readings: [] },
+            {
+              ...authoringRunDoc.candidate_list[1],
+              code_problems: 2,
+              readings: [{ reader: 'sanity', ok: true, model: null, summary: '', problems: ['same note', 'same note'] }],
+            },
+          ],
+        }),
+      ),
+    )
+    openApp('/authoring/3')
+    expect(await screen.findByText('Adoption: Adopted by hand in flashtap #300.')).toBeInTheDocument()
+    expect(screen.getByText('none')).toBeInTheDocument()
+    expect(screen.queryByText(/Checked against/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Run transcript' })).not.toBeInTheDocument()
+    const first = within(screen.getByRole('region', { name: 'Version 1' }))
+    expect(first.getByText('1 code problem')).toBeInTheDocument()
+    expect(first.getByText('No reader read this version.')).toBeInTheDocument()
+    const second = within(screen.getByRole('region', { name: 'Version 2' }))
+    expect(second.getByText('chosen')).toBeInTheDocument()
+    expect(second.getByText('2 code problems')).toBeInTheDocument()
+    expect(second.getAllByText('same note')).toHaveLength(2)
   })
 })
