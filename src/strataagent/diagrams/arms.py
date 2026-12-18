@@ -20,8 +20,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import llm, settings
-from strataagent.diagrams import fidelity, harness, layout, profiles, specialist
+from strataagent import artifacts, llm, settings
+from strataagent.diagrams import components, fidelity, harness, layout, profiles, specialist
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun, RunEvent
 
@@ -294,6 +294,57 @@ def compare(
                     experiment=experiment,
                 )
                 layout_runs = [int(i) for i in cast(list[Any], planned.get("run_ids") or [])]
+            elif start_model is not None and start_model.startswith((components.PREFIX, components.FULL_PREFIX)):
+                db_session.commit()
+                full = start_model.startswith(components.FULL_PREFIX)
+                planner, _, drawer = start_model.removeprefix(
+                    components.PREFIX if not full else components.FULL_PREFIX
+                ).partition("+")
+                whole = by_title[row.brief]
+                part_runs: list[int] = []
+
+                def draw_part(sub: DiagramBrief) -> str | None:
+                    """One part's own agent run on its one-element brief; its final drawing (approved, else the best it had)."""
+                    done = harness.run_diagram(
+                        db_session,
+                        sub,
+                        arm=kind,
+                        profile=profile,
+                        model=model,
+                        judge_model=judge_model,
+                        allow_paid=allow_paid,
+                        font_files=font_files,
+                        max_turns=components.PART_TURNS,
+                        max_cost_usd=max_cost_usd,
+                        llm_client=llm_client,
+                        root=root,
+                        retrospect=False,
+                        experiment=experiment,
+                    )
+                    part_runs.append(done.run.id)
+                    ref = harness.latest_approved(db_session, done.run.id) or harness.latest_unapproved(
+                        db_session, done.run.id
+                    )
+                    return artifacts.read_bytes(db_session, ref.sha256, root=root)[1].decode("utf-8") if ref else None
+
+                try:
+                    start_xml, built = components.assemble(
+                        db_session,
+                        whole,
+                        planner=planner,
+                        drawer=drawer,
+                        client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
+                        root=root,
+                        experiment=experiment,
+                        full=full,
+                        run=specialist_run or (specialist.runner() if drawer else None),
+                        draw_part=None if drawer else draw_part,
+                    )
+                except (ValueError, RuntimeError) as e:
+                    if part_runs:  # no author run exists to link them to: name them, so their cost is not lost
+                        raise type(e)(f"{e} (part agent runs made: {part_runs})") from e
+                    raise
+                layout_runs = [int(i) for i in cast(list[Any], built.get("run_ids") or [])] + part_runs
             elif start_model is not None:
                 from strataagent.diagrams import specialist_eval  # imports ArmRow from here
 
