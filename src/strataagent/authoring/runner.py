@@ -123,7 +123,7 @@ def finalize_run(s: DbSession, run: AgentRun, *, root: Path | None = None) -> Au
     if s.scalars(select(AuthoringRun).where(AuthoringRun.run_id == run.id)).first() is not None:
         return None
     importlib.import_module("strataagent.authoring.kinds")
-    sess = rebuild_session(run, spec, s)
+    sess = rebuild_session(run, spec, s, root=root)
     if sess.passed is not None:
         artifacts.store_text(
             s,
