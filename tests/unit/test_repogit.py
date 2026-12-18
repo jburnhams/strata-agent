@@ -66,7 +66,7 @@ def test_read_file_takes_a_window_as_one_value_and_only_matching_lines(
     view: repotools.RepoView, db_session: Session
 ) -> None:
     read = repotools.make_read_file(view)
-    for spelled in ("4-5", "4:5", "L4-L5", "4..5"):
+    for spelled in ("4-5", "4:5", "L4-L5", "4..5", "[4, 5]", "[4-5]", "(4-5)", "lines 4-5", [4, 5]):
         out = call(read, db_session, path="src/app.py", lines=spelled).text
         assert out.splitlines()[0].endswith("lines 4-5 of 13"), spelled
     only = call(read, db_session, path="src/app.py", match="return", context=0).text

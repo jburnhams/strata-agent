@@ -130,12 +130,22 @@ def _many(args: dict[str, Any], key: str, one: Callable[[dict[str, Any]], ToolRe
 _LINES_RE = re.compile(r"\s*L?(\d+)\s*(?:(?:-|:|,|\.\.|\u2013|to)\s*L?(\d+)?)?\s*", re.IGNORECASE)
 
 
+_BRACKETS_RE = re.compile(r"^\s*(?:lines?\s*[:=]?\s*)?[\[(]?|[\])]\s*$", re.IGNORECASE)
+
+
 def _window(args: dict[str, Any]) -> tuple[int, int | None] | str:
-    """(start, end or None) of the lines asked for: `lines` in any of `120-160`, `120:160`, `L120-L160`, `120-` or `120`, else start_line/end_line."""
+    """(start, end or None) of the lines asked for: `lines` in any of `120-160`, `120:160`, `L120-L160`, `120-`, `120` (also `[120, 160]` or `(120-160)`), else start_line/end_line."""
     raw = args.get("lines")
     if isinstance(raw, int) and not isinstance(raw, bool):
         return max(1, raw), None
+    if (
+        isinstance(raw, list)
+        and 1 <= len(raw) <= 2
+        and all(isinstance(i, int) and not isinstance(i, bool) for i in raw)
+    ):
+        return max(1, raw[0]), raw[1] if len(raw) == 2 else None
     if isinstance(raw, str):
+        raw = _BRACKETS_RE.sub("", raw)
         m = _LINES_RE.fullmatch(raw)
         if m:
             end = int(m.group(2)) if m.group(2) else None
