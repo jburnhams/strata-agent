@@ -4330,6 +4330,14 @@
    },
    "StrataAgentSettings": {
     "properties": {
+     "authoring_flashtap_dir": {
+      "title": "Authoring Flashtap Dir",
+      "type": "string"
+     },
+     "authoring_model": {
+      "title": "Authoring Model",
+      "type": "string"
+     },
      "default_model": {
       "title": "Default Model",
       "type": "string"
@@ -4490,6 +4498,18 @@
       "title": "Round Review Solver Model",
       "type": "string"
      },
+     "round_spec_review_model": {
+      "title": "Round Spec Review Model",
+      "type": "string"
+     },
+     "round_spec_review_solver_model": {
+      "title": "Round Spec Review Solver Model",
+      "type": "string"
+     },
+     "round_spec_sanity_model": {
+      "title": "Round Spec Sanity Model",
+      "type": "string"
+     },
      "sandbox_runner": {
       "enum": [
        "auto",
@@ -4555,7 +4575,12 @@
      "lesson_sanity_model",
      "round_review_model",
      "round_review_solver_model",
-     "retrospective_model"
+     "retrospective_model",
+     "authoring_model",
+     "round_spec_review_model",
+     "round_spec_review_solver_model",
+     "round_spec_sanity_model",
+     "authoring_flashtap_dir"
     ],
     "title": "StrataAgentSettings",
     "type": "object"

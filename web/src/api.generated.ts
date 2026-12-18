@@ -2326,6 +2326,10 @@ export interface components {
         };
         /** StrataAgentSettings */
         StrataAgentSettings: {
+            /** Authoring Flashtap Dir */
+            authoring_flashtap_dir: string;
+            /** Authoring Model */
+            authoring_model: string;
             /** Default Model */
             default_model: string;
             /**
@@ -2406,6 +2410,12 @@ export interface components {
             round_review_model: string;
             /** Round Review Solver Model */
             round_review_solver_model: string;
+            /** Round Spec Review Model */
+            round_spec_review_model: string;
+            /** Round Spec Review Solver Model */
+            round_spec_review_solver_model: string;
+            /** Round Spec Sanity Model */
+            round_spec_sanity_model: string;
             /**
              * Sandbox Runner
              * @enum {string}

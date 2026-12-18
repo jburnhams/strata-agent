@@ -55,6 +55,7 @@ class Kind:
     readers: tuple[Reader, ...] = ()
     score: Callable[[Brief, Artifact, Mapping[str, Verdict]], dict[str, tuple[float, str]]] | None = None
     public: Callable[[Brief], dict[str, Any]] = lambda b: {k: v for k, v in b.items() if not k.startswith("_")}
+    default_models: Callable[[], dict[str, str]] = lambda: {}
 
     def text_hash(self, artifact: Artifact) -> str:
         return hashlib.sha256(self.canonical(artifact).encode()).hexdigest()[:16]

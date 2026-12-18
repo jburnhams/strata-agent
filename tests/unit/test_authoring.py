@@ -472,3 +472,111 @@ def test_a_run_a_restarted_worker_finished_is_kept_by_finalize_and_only_once(db_
     assert runner.finalize_run(db_session, run, root=tmp_path) is None
     judge = db_session.scalars(select(AuthoringReading).where(AuthoringReading.reader == "judge")).one()
     assert json.loads(judge.detail_json)["passed"] is True  # the recorded summary, not the whole verdict
+
+
+def test_the_author_command_runs_a_kind_and_refuses_an_unknown_one_or_a_missing_brief(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from strata_python.testing import run_cli
+
+    from strataagent import cli
+
+    brief = tmp_path / "brief.json"
+    brief.write_text(json.dumps(BRIEF), encoding="utf-8")
+    assert run_cli(cli.main, "author", "no_such_kind", str(brief), check=False).code != 0
+    assert run_cli(cli.main, "author", "fake_gate", str(tmp_path / "missing.json"), check=False).code != 0
+    real = runner.run_authoring
+    rd = Readers(judge=[OK], sanity=[OK])
+
+    def fake(s: Session, kind: Kind, b: dict[str, Any], **kw: Any) -> Any:
+        kw.update(
+            llm_client=Author(
+                [
+                    [_call(1, "write", artifact={"text": "the cat sat"})],
+                    [_call(2, "judge"), _call(3, "sanity")],
+                    [_complete(GATE)],
+                ]
+            ),
+            reader_fns=rd.fns(),
+            root=tmp_path,
+        )
+        return real(s, kind, b, **kw)
+
+    monkeypatch.setattr(runner, "run_authoring", fake)
+    done = tmp_path / "done.json"
+    got = run_cli(
+        cli.main, "author", "fake_gate", str(brief), "--out", str(done), "--models", "author=a", "judge=j", "sanity=s"
+    )
+    assert got.code == 0, got.out
+    assert "approved: every check passed" in got.out
+    assert json.loads(done.read_text(encoding="utf-8")) == {"text": "the cat sat"}
+
+
+def test_edit_check_and_readers_refuse_before_anything_is_written_and_a_failing_reader_is_a_plain_error(
+    db_session: Session, tmp_path: Path
+):
+    def boom(_b: Any, _a: Any, _m: str, _ap: Any) -> Verdict:
+        raise RuntimeError("the model is down")
+
+    res, _ = runner.run_authoring(
+        db_session,
+        SCORED,
+        BRIEF,
+        models=MODELS,
+        llm_client=Author(
+            [
+                [_call(1, "edit", patch={"before": "a", "after": "b"}), _call(2, "check"), _call(3, "judge")],
+                [_call(4, "write", artifact={"text": "the cat sat"})],
+                [_call(5, "edit", patch={"before": "dog", "after": "cat"}), _call(6, "check"), _call(7, "judge")],
+                [_complete(SCORED, "failed")],
+            ]
+        ),
+        reader_fns={"judge": boom},
+        root=tmp_path,
+        max_turns=6,
+    )
+    assert res.candidates == 1
+    assert res.calls == {}
+    run = db_session.get_one(AgentRun, res.run.id)
+    from strataagent.models import RunEvent
+
+    texts = [
+        json.loads(e.payload_json).get("text", "")
+        for e in db_session.scalars(select(RunEvent).where(RunEvent.run_id == run.id, RunEvent.kind == "tool_result"))
+    ]
+    assert sum("write the artifact first" in t for t in texts) == 3
+    assert any("the judge could not run: the model is down" in t for t in texts)
+    assert any("nothing was changed" in t for t in texts)
+    assert any('"brevity"' in t for t in texts)  # check reports the computed scores
+
+
+def test_a_rebuild_that_cannot_replay_a_change_says_so(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        GATE,
+        [[_call(1, "write", artifact={"text": "the cat sat"})], [_complete(GATE, "failed")]],
+        Readers(judge=[], sanity=[]),
+    )
+    run = db_session.get_one(AgentRun, res.run.id)
+    from dataclasses import replace
+
+    stricter = replace(GATE, shape_problems=lambda _a: ["rules changed"])
+    monkeypatch.setitem(runner.KINDS, "fake_gate", stricter)
+    with pytest.raises(RuntimeError, match="Could not rebuild"):
+        runner.rebuild_session(run, runner.engine.RunSpec.model_validate_json(run.spec_json), db_session)
+
+
+def test_finalize_ignores_another_workload_and_an_unfinished_run(db_session: Session, tmp_path: Path):
+    from strataagent import engine
+
+    other = engine.create_run(
+        db_session,
+        engine.RunSpec(template_name="x", system_prompt="s", model="m", priority="high", initial_user_message="hi"),
+    )
+    row = db_session.get_one(AgentRun, other.id)
+    assert runner.finalize_run(db_session, row, root=tmp_path) is None
+    res, _ = _run(db_session, tmp_path, GATE, [[_complete(GATE, "failed")]], Readers(judge=[], sanity=[]))
+    assert res.candidates == 0
