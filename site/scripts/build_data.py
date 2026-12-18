@@ -17,6 +17,8 @@ Inputs (all optional except --records; a missing input leaves that output untouc
   ``src/content/evals.generated.json``. Machine paths and host names in the text are removed.
 - ``--features``: agent-design's implementation records (``data/implementation``). Becomes
   ``src/content/features.generated.json``, the feature-status table on the Architecture page and its counts.
+- ``--decisions``: agent-design's decision records (``data/decisions``). Becomes
+  ``src/content/decisions.generated.json`` (title, status, date, the features and evaluations each cites).
 - ``--experiments``: a folder of ``diagram-report --out`` JSON files, one per experiment
   (``{"rows": [...], "summary": [...]}``). Becomes the arm tables in ``src/content/drawing.generated.json``.
 - ``--export``: a ``diagram-export`` folder (``manifest.json`` and one folder per arm with
@@ -132,6 +134,10 @@ def build_features(folder: Path) -> None:
                 "area": d["title"],
                 "status": status[d["implementation"]],
                 "verified": str(d.get("last_verified", "")),
+                "design": d.get("design_status", ""),
+                "evidence": d.get("evidence_level", ""),
+                "decisions": d.get("decisions") or [],
+                "full_note": scrub(note),
                 "note": scrub(first),
             }
         )
@@ -139,6 +145,60 @@ def build_features(folder: Path) -> None:
     rows.sort(key=lambda r: (order[r["status"]], r["id"]))
     (CONTENT / "features.generated.json").write_text(json.dumps(rows, indent=1, ensure_ascii=False) + "\n")
     print(f"features: {len(rows)} records")
+
+
+def build_decisions(folder: Path) -> None:
+    rows = []
+    for path in sorted(folder.glob("DEC-*.yaml")):
+        d = yaml.safe_load(path.read_text())
+        evidence = [e["ref"] for e in d.get("evidence") or [] if isinstance(e, dict) and e.get("ref", "").startswith("EVAL-")]
+        rows.append(
+            scrub_all(
+                {
+                    "id": d["id"],
+                    "title": d["title"],
+                    "status": d.get("status", ""),
+                    "date": str(d.get("date", "")),
+                    "decided_by": d.get("decided_by", ""),
+                    "features": d.get("features") or [],
+                    "evals": evidence,
+                    "chosen": " ".join(str(d.get("chosen", "")).split())[:300],
+                }
+            )
+        )
+    rows.sort(key=lambda r: (r["date"], r["id"]), reverse=True)
+    (CONTENT / "decisions.generated.json").write_text(json.dumps(rows, indent=1, ensure_ascii=False) + "\n")
+    print(f"decisions: {len(rows)} records")
+
+
+def write_gaps_doc(path: Path, features: Path) -> None:
+    """Refresh the counts and the feature table of docs/agent-design-gaps.md from the implementation records."""
+    rows = [yaml.safe_load(p.read_text()) for p in sorted(features.glob("FEAT-*.yaml"))]
+    count = {k: sum(1 for r in rows if r["implementation"] == k) for k in ("implemented", "prototype", "not-started")}
+    newest = max(str(r.get("last_verified", "")) for r in rows)
+    table = [
+        "| Feature | Design | Implementation | Evidence | What the record says (first sentences) |",
+        "|---|---|---|---|---|",
+    ]
+    for r in rows:
+        note = " ".join(str(r.get("note", "")).split()).replace("|", "/")
+        if len(note) > 330:
+            note = note[:327].rsplit(" ", 1)[0] + "..."
+        impl = r["implementation"].replace("not-started", "**not started**").replace("prototype", "**prototype**")
+        table.append(f"| {r['id']} | {r['design_status']} | {impl} | {r['evidence_level']} | {note} |")
+    text = path.read_text()
+    head_end = text.index("- Source:")
+    intro = (
+        "# Gaps between strata-agent and the agent design\n\n"
+        f"**Short answer: no, strata-agent does not implement the whole design.** Of the {len(rows)} feature records in `agent-design`, "
+        f"{count['implemented']} are implemented, {count['prototype']} are prototypes and {count['not-started']} have not started "
+        f"(counted from the records, newest verified {newest}; `site/scripts/build_data.py --gaps-doc` rewrites this paragraph and the table). "
+        "The decisions section below was last checked by hand on 2026-12-06 and is older than the table.\n\n"
+    )
+    start = text.index("## Feature status")
+    end = text.index("## Decisions that depend on missing features")
+    new = intro + text[head_end:start] + "## Feature status\n\n" + "\n".join(table) + "\n\n" + text[end:]
+    path.write_text(new)
 
 
 # --- drawing experiments -------------------------------------------------------------------------
@@ -422,6 +482,8 @@ def main() -> int:
     ap.add_argument("--records", type=Path, required=True)
     ap.add_argument("--extra-record", type=Path, action="append", default=[])
     ap.add_argument("--features", type=Path)
+    ap.add_argument("--decisions", type=Path)
+    ap.add_argument("--gaps-doc", type=Path, help="docs/agent-design-gaps.md, refreshed from --features")
     ap.add_argument("--experiments", type=Path)
     ap.add_argument("--export", type=Path)
     ap.add_argument("--psql-database", default=None, help="database name for psql; '' uses the PG* environment")
@@ -430,6 +492,10 @@ def main() -> int:
     build_evals(args.records, args.extra_record)
     if args.features:
         build_features(args.features)
+    if args.decisions:
+        build_decisions(args.decisions)
+    if args.gaps_doc and args.features:
+        write_gaps_doc(args.gaps_doc, args.features)
     drawing = {}
     drawing_path = CONTENT / "drawing.generated.json"
     if drawing_path.exists():

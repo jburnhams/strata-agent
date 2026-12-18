@@ -1,8 +1,6 @@
 # Gaps between strata-agent and the agent design
 
-**Short answer: no, strata-agent does not implement the whole design.** Of the 23 feature records in `agent-design`, 15 are implemented, 4 are prototypes, and 4 have not started. That count reflects strata-agent `main` at f54722e (2026-12-04) plus the GitHub review pipeline (2026-12-06), which moves FEAT-TRIGGERS and FEAT-WORKSPACE-BINDING from not started to prototype, after the tool snapshots (#29) and the shared budget ledger (#30) merged; the agent-design records still show the older status. The design's decision log (`spec/keel/decisions.md` §14a) has 87 rows, and many of the ones that describe platform behaviour depend on the features that are missing.
-
-Dates: the status records were checked at agent-design revision `44fac64` on 2026-12-02. On 2026-12-04 I spot-checked the "not found" claims against strata-agent `origin/main` and they still hold, except where noted, and updated the two rows #29 and #30 changed. This file is a list, not a re-audit of every feature.
+**Short answer: no, strata-agent does not implement the whole design.** Of the 24 feature records in `agent-design`, 13 are implemented, 9 are prototypes and 2 have not started (counted from the records, newest verified 2026-12-16; `site/scripts/build_data.py --gaps-doc` rewrites this paragraph and the table). The decisions section below was last checked by hand on 2026-12-06 and is older than the table.
 
 - Source: `jburnhams/agent-design`, `data/implementation/FEAT-*.yaml` (status, evidence and the notes behind each "not found").
 - Design text: `spec/keel/` and the decision log in `spec/keel/decisions.md` §14a.
@@ -10,31 +8,32 @@ Dates: the status records were checked at agent-design revision `44fac64` on 202
 
 ## Feature status
 
-| Feature | Design | Implementation | What is missing (from the record) |
-|---|---|---|---|
-| FEAT-ARTIFACT-STORE | accepted | implemented | — |
-| FEAT-BATCH-PARKING | accepted | implemented | Only one batch-routed run is on record; no cost or latency comparison with synchronous runs. |
-| FEAT-BUDGET-LEDGER | proposed | implemented | One ledger over a run and its children, checked at three admission points (#30): before a model request, before a tool starts (MCP handoffs included, since they are tools), and before a sub-agent spawns. Not built: MCP `keel/charge` reporting and the transcript's budget note. |
-| FEAT-CACHE-COLLAPSE | accepted | implemented | — |
-| FEAT-CONTEXT-OVERFLOW | accepted | implemented | Not shown to have run in a real trial. |
-| FEAT-DELEGATION-OBO | accepted | **not started** | No principal, delegation or token-exchange code. Single-owner by design today. |
-| FEAT-DEPLOYMENT-TIERS | accepted | **not started** | No `Deployment` resource or tier→model map. |
-| FEAT-ENDING-TOOLS | accepted | implemented | Generation of ending tools from a contract was not checked. |
-| FEAT-FEEDBACK-TOOLS | proposed | implemented | Only the record's note: built from the memory proposal, which is not yet accepted as a whole. |
-| FEAT-FROZEN-CRITERIA | accepted | implemented | No controlled evaluation of the completion check. |
-| FEAT-GATES | accepted | **prototype** | The vectorisation gallery can approve or reject an SVG-bound pipeline edge. Keel still needs clarification, action and spinoff gates, principal sets, and reply channels. |
-| FEAT-MCP-CLIENT | accepted | **prototype** | Keel-specific stubs remain in strata-agent. Protocol work now lives in strata-python. |
-| FEAT-PIPELINES | accepted | **prototype** | Linear stage chains with opt-in retry policy and attempt caps on Python agent stages. General edge gates, CEL conditions, settle waits, spinoffs, template retry defaults, and budget multipliers remain open. |
-| FEAT-RUN-ENGINE | accepted | implemented | — |
-| FEAT-SINKS-CONTINUATIONS | accepted | **not started** | No sink or continuation code. Pipeline stages are wired in Python. |
-| FEAT-SUBAGENTS | accepted | implemented | General: `SpawnSubagent` runs isolated or fork children, which the vectorisation harness also uses. |
-| FEAT-TEMPLATES | accepted | implemented | Immutability after publish is stated, not enforced (not checked). No inheritance or params binding. |
-| FEAT-TOOL-ERROR-MONITOR | accepted | implemented | No evaluation. |
-| FEAT-TOOL-GROUPS | accepted | implemented | Saved, versioned groups and `:preview` were not found. |
-| FEAT-TOOL-SNAPSHOTS | accepted | implemented | Per-run digests of each MCP `tools/list`, refused on change, with `strata-agent repin` (#29). Template and deployment pins were not built. |
-| FEAT-TRIGGERS | accepted | **prototype** | One trigger exists: `review/dispatcher.py` polls GitHub for new PR heads and starts a review, deduped on the head SHA in `pr_reviews`. It is code, not a declared `Trigger` record (no `source`/`filter`/`params` CEL, no concurrency policy beyond supersede, no webhook or MCP-event source), and nothing else uses it. |
-| FEAT-UNREAD | proposed | implemented | — |
-| FEAT-WORKSPACE-BINDING | accepted | **prototype** | A review gets a read-only checkout of the exact head SHA (`strata_python.gitrepo`, verified, removed afterwards) and confined read tools. There is no sandbox: `RunCheck` runs owner-configured commands on a scratch copy with the network cut off where `unshare` allows, as the same user. No `workspace: bind` for MCP servers, no branch or share workspaces for sub-agents. |
+| Feature | Design | Implementation | Evidence | What the record says (first sentences) |
+|---|---|---|---|---|
+| FEAT-ARTIFACT-STORE | accepted | implemented | untested | SHA-256 blobs with database provenance; large results and images are passed by reference. |
+| FEAT-BATCH-PARKING | accepted | implemented | exploratory | Normal- and low-priority turns are submitted to strata-models and the run parks as waiting_llm until the job finishes. One batch-routed run is recorded in the log; no cost or latency comparison with synchronous runs. |
+| FEAT-BUDGET-LEDGER | proposed | **prototype** | untested | The engine checks the root run and its descendants at model request, tool start, and sub-agent spawn. The turn cap applies at model request. MCP keel/charge and transcript budget notes are still open. |
+| FEAT-CACHE-COLLAPSE | accepted | implemented | exploratory | Detects a collapse and records a run event. It caught a real one on 2026-12-02 (EVAL-CACHE-FINAL-TURN). |
+| FEAT-CODE-SANDBOX | accepted | **prototype** | exploratory | run_python and get_python_docs on a Monty runner with a subprocess fallback, host functions as the template's own tools capped at 500 per call, provenance and generator_source artifacts, ledger replay with output digests, and InspectXml with XSD validation. Used by the diagram svg arm; the evaluation ladder that would... |
+| FEAT-CONTEXT-OVERFLOW | accepted | implemented | untested | On overflow the trailing tool results are stubbed to artifact references and the turn retried once, then the final-turn steer. The progress-log sections read do not mention a run that exercised it. |
+| FEAT-DELEGATION-OBO | accepted | **not started** | untested | No principal, delegation or token-exchange code found. strata-agent is a local-first single-owner platform today, which is the reason, not an oversight. (Absence established by searching the source at the pinned revision on 2026-12-02; an unreferenced file would be missed.) |
+| FEAT-DEPLOYMENT-TIERS | accepted | **not started** | untested | Model choice goes through strata-models roles; no Deployment resource or tier map found. (Absence established by searching the source at the pinned revision on 2026-12-02; an unreferenced file would be missed.) |
+| FEAT-ENDING-TOOLS | accepted | implemented | exploratory | Tool specs carry a use of call, finish or both, and the final-turn steer restricts to endings. Generation of ending tools from a contract was not checked. |
+| FEAT-FEEDBACK-TOOLS | proposed | implemented | exploratory | Built from the memory proposal (memory.md, not yet accepted). Stored candidate learnings and problem reports; promoted learnings can be injected into later runs. |
+| FEAT-FROZEN-CRITERIA | accepted | implemented | exploratory | The implementation plan names a frozen-criteria completion gate (M2c) and tools.py references it. The 2026-11-30 trial found that the frozen criteria were never shown to the model, so no run could finish done; that was fixed the same day. No controlled evaluation of the gate exists. |
+| FEAT-GATES | accepted | **prototype** | untested | Built in strata-agent (PRs 66, 69, 71, 72, 77, 79, 80, 82). One resource, `gate_api.py`: GET /api/gates (state, answerable_by=me, limit, cursor), GET /api/gates/{id}, POST /api/gates/{id}/replies and POST /api/gates/{id}:cancel answer for both stored kinds (served under /api like every route of the app, not under the... |
+| FEAT-MCP-CLIENT | accepted | **prototype** | untested | The shared strata-python client handles MCP 2026-07-28. Keel Core records acknowledged task handles and parks the calling turn. A restarted worker polls the original handle. Lost handles produce an unknown outcome in the run report and trace; expired handles block the stage with expired_task_handle so a person checks the... |
+| FEAT-PIPELINES | accepted | **prototype** | untested | The generic runner supports linear chains of deterministic and agent stages. Python agent stages can opt into automatic retries with a total attempt cap. A classified interruption follows its inherited MCP handle before the model runs, and repeated interruptions at the same call block. Template defaults, budget multipliers,... |
+| FEAT-RUN-ENGINE | accepted | implemented | exploratory | Statuses are queued, running, waiting_llm, waiting_human, done, failed, blocked and budget_exhausted. The designed lifecycle (queued → provisioning → running ⇄ finalizing → ended, plus suspended) is not implemented as written: there is no provisioning or finalizing state, and no code was found that moves a run into... |
+| FEAT-SINKS-CONTINUATIONS | accepted | **prototype** | untested | Continuations are built for spin-offs only. A template declares spinoffs and one continuation edge per relation (blocks_this, follows_this); Complete(spun_off=[...]) proposals are filed as child pipeline runs of the same template with caps (per run, depth, per subject), a blocks_this parent waits and resumes with the child's... |
+| FEAT-SUBAGENTS | accepted | implemented | untested | Isolated and forked modes with a depth limit; used read-only in the vectorisation harness. |
+| FEAT-TEMPLATES | accepted | implemented | untested | A templates table with unique (name, version) and a content digest. Immutability after publish is stated in the model docstring; enforcement was not checked. No template inheritance or params binding found. |
+| FEAT-TOOL-ERROR-MONITOR | accepted | implemented | untested | Per-tool error streaks with a steer note at a threshold (default 3). Implemented 2026-12-02; the log reports no evaluation. |
+| FEAT-TOOL-GROUPS | accepted | implemented | exploratory | ToolGroup and ToolOverride support rename, fixed or narrowed arguments, and loaded, deferred or hidden visibility. Saved, versioned groups and `:preview` were not found. |
+| FEAT-TOOL-SNAPSHOTS | accepted | **prototype** | untested | The worker pins each MCP tool catalog per run, refuses a changed catalog after reattachment, and exposes explicit repinning. Template-version and deployment pins are still open. |
+| FEAT-TRIGGERS | accepted | **prototype** | untested | One trigger provider exists, GitHub pull requests, as a polling dispatcher keyed on (repo, number, head_sha) that skips drafts, bots and forks and supersedes a run when the head moves (review/dispatcher.py). Webhooks, other providers and general event rules were not found. No evaluation of review quality yet beyond the first... |
+| FEAT-UNREAD | proposed | implemented | untested | Failed read-only tool calls are counted on the run outcome. The decision is still proposed; whether sink renders carry the "Not read" line was not checked. |
+| FEAT-WORKSPACE-BINDING | accepted | **prototype** | untested | The review pipeline checks out the exact head SHA of a pull request (strata-python gitrepo, blobless clone) and gives the run confined in-process read tools and named checks (review/tools.py). A workspace bound to an MCP server, and sandboxing of the checks beyond a scratch copy and network isolation, were not found. |
 
 ## Decisions that depend on missing features
 

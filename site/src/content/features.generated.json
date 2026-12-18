@@ -4,6 +4,12 @@
   "area": "Content-addressed artifact store",
   "status": "implemented",
   "verified": "2026-12-02",
+  "design": "accepted",
+  "evidence": "untested",
+  "decisions": [
+   "DEC-KEEL-CODE-SANDBOX"
+  ],
+  "full_note": "SHA-256 blobs with database provenance; large results and images are passed by reference.",
   "note": "SHA-256 blobs with database provenance; large results and images are passed by reference."
  },
  {
@@ -11,6 +17,10 @@
   "area": "Parked runs resumed from a provider batch",
   "status": "implemented",
   "verified": "2026-12-02",
+  "design": "accepted",
+  "evidence": "exploratory",
+  "decisions": [],
+  "full_note": "Normal- and low-priority turns are submitted to strata-models and the run parks as waiting_llm until the job finishes. One batch-routed run is recorded in the log; no cost or latency comparison with synchronous runs.",
   "note": "Normal- and low-priority turns are submitted to strata-models and the run parks as waiting_llm until the job finishes. One batch-routed run is recorded in the log; no cost or latency comparison with synchronous runs."
  },
  {
@@ -18,6 +28,12 @@
   "area": "Prompt-cache collapse detection",
   "status": "implemented",
   "verified": "2026-12-02",
+  "design": "accepted",
+  "evidence": "exploratory",
+  "decisions": [
+   "DEC-KEEL-CACHE-COLLAPSE"
+  ],
+  "full_note": "Detects a collapse and records a run event. It caught a real one on 2026-12-02 (EVAL-CACHE-FINAL-TURN).",
   "note": "Detects a collapse and records a run event. It caught a real one on 2026-12-02 (EVAL-CACHE-FINAL-TURN)."
  },
  {
@@ -25,6 +41,12 @@
   "area": "Context-overflow recovery by stubbing trailing results",
   "status": "implemented",
   "verified": "2026-12-02",
+  "design": "accepted",
+  "evidence": "untested",
+  "decisions": [
+   "DEC-KEEL-CONTEXT-OVERFLOW"
+  ],
+  "full_note": "On overflow the trailing tool results are stubbed to artifact references and the turn retried once, then the final-turn steer. The progress-log sections read do not mention a run that exercised it.",
   "note": "On overflow the trailing tool results are stubbed to artifact references and the turn retried once, then the final-turn steer. The progress-log sections read do not mention a run that exercised it."
  },
  {
@@ -32,6 +54,13 @@
   "area": "Tools marked as endings",
   "status": "implemented",
   "verified": "2026-12-02",
+  "design": "accepted",
+  "evidence": "exploratory",
+  "decisions": [
+   "DEC-KEEL-GENERATED-ENDINGS",
+   "DEC-KEEL-FINISHERS"
+  ],
+  "full_note": "Tool specs carry a use of call, finish or both, and the final-turn steer restricts to endings. Generation of ending tools from a contract was not checked.",
   "note": "Tool specs carry a use of call, finish or both, and the final-turn steer restricts to endings. Generation of ending tools from a contract was not checked."
  },
  {
@@ -39,6 +68,10 @@
   "area": "Retrospect and ReportProblem built-ins",
   "status": "implemented",
   "verified": "2026-12-02",
+  "design": "proposed",
+  "evidence": "exploratory",
+  "decisions": [],
+  "full_note": "Built from the memory proposal (memory.md, not yet accepted). Stored candidate learnings and problem reports; promoted learnings can be injected into later runs.",
   "note": "Built from the memory proposal (memory.md, not yet accepted). Stored candidate learnings and problem reports; promoted learnings can be injected into later runs."
  },
  {
@@ -46,6 +79,13 @@
   "area": "Frozen completion criteria gate",
   "status": "implemented",
   "verified": "2026-12-02",
+  "design": "accepted",
+  "evidence": "exploratory",
+  "decisions": [
+   "DEC-KEEL-FROZEN-CRITERIA",
+   "DEC-KEEL-GENERATED-ENDINGS"
+  ],
+  "full_note": "The implementation plan names a frozen-criteria completion gate (M2c) and tools.py references it. The 2026-11-30 trial found that the frozen criteria were never shown to the model, so no run could finish done; that was fixed the same day. No controlled evaluation of the gate exists.",
   "note": "The implementation plan names a frozen-criteria completion gate (M2c) and tools.py references it."
  },
  {
@@ -53,6 +93,10 @@
   "area": "Resumable run engine",
   "status": "implemented",
   "verified": "2026-12-02",
+  "design": "accepted",
+  "evidence": "exploratory",
+  "decisions": [],
+  "full_note": "Statuses are queued, running, waiting_llm, waiting_human, done, failed, blocked and budget_exhausted. The designed lifecycle (queued → provisioning → running ⇄ finalizing → ended, plus suspended) is not implemented as written: there is no provisioning or finalizing state, and no code was found that moves a run into waiting_human.",
   "note": "Statuses are queued, running, waiting_llm, waiting_human, done, failed, blocked and budget_exhausted."
  },
  {
@@ -60,6 +104,10 @@
   "area": "Sub-agents (SpawnSubagent)",
   "status": "implemented",
   "verified": "2026-12-02",
+  "design": "accepted",
+  "evidence": "untested",
+  "decisions": [],
+  "full_note": "Isolated and forked modes with a depth limit; used read-only in the vectorisation harness.",
   "note": "Isolated and forked modes with a depth limit; used read-only in the vectorisation harness."
  },
  {
@@ -67,6 +115,13 @@
   "area": "Versioned templates",
   "status": "implemented",
   "verified": "2026-12-02",
+  "design": "accepted",
+  "evidence": "untested",
+  "decisions": [
+   "DEC-KEEL-LAYERING",
+   "DEC-KEEL-NO-MODE"
+  ],
+  "full_note": "A templates table with unique (name, version) and a content digest. Immutability after publish is stated in the model docstring; enforcement was not checked. No template inheritance or params binding found.",
   "note": "A templates table with unique (name, version) and a content digest. Immutability after publish is stated in the model docstring; enforcement was not checked. No template inheritance or params binding found."
  },
  {
@@ -74,6 +129,12 @@
   "area": "consecutive_tool_errors monitor",
   "status": "implemented",
   "verified": "2026-12-03",
+  "design": "accepted",
+  "evidence": "untested",
+  "decisions": [
+   "DEC-KEEL-TOOL-ERROR-STREAKS"
+  ],
+  "full_note": "Per-tool error streaks with a steer note at a threshold (default 3). Implemented 2026-12-02; the log reports no evaluation.",
   "note": "Per-tool error streaks with a steer note at a threshold (default 3). Implemented 2026-12-02; the log reports no evaluation."
  },
  {
@@ -81,6 +142,12 @@
   "area": "Tool groups with per-tool overrides and visibility",
   "status": "implemented",
   "verified": "2026-12-02",
+  "design": "accepted",
+  "evidence": "exploratory",
+  "decisions": [
+   "DEC-KEEL-PARAMS"
+  ],
+  "full_note": "ToolGroup and ToolOverride support rename, fixed or narrowed arguments, and loaded, deferred or hidden visibility. Saved, versioned groups and `:preview` were not found.",
   "note": "ToolGroup and ToolOverride support rename, fixed or narrowed arguments, and loaded, deferred or hidden visibility. Saved, versioned groups and `:preview` were not found."
  },
  {
@@ -88,6 +155,12 @@
   "area": "Unread-source tracking",
   "status": "implemented",
   "verified": "2026-12-02",
+  "design": "proposed",
+  "evidence": "untested",
+  "decisions": [
+   "DEC-KEEL-UNREAD"
+  ],
+  "full_note": "Failed read-only tool calls are counted on the run outcome. The decision is still proposed; whether sink renders carry the \"Not read\" line was not checked.",
   "note": "Failed read-only tool calls are counted on the run outcome. The decision is still proposed; whether sink renders carry the \"Not read\" line was not checked."
  },
  {
@@ -95,6 +168,12 @@
   "area": "Shared budget ledger and admission points",
   "status": "prototype",
   "verified": "2026-12-05",
+  "design": "proposed",
+  "evidence": "untested",
+  "decisions": [
+   "DEC-KEEL-BUDGET-ADMISSION"
+  ],
+  "full_note": "The engine checks the root run and its descendants at model request, tool start, and sub-agent spawn. The turn cap applies at model request. MCP keel/charge and transcript budget notes are still open.",
   "note": "The engine checks the root run and its descendants at model request, tool start, and sub-agent spawn. The turn cap applies at model request. MCP keel/charge and transcript budget notes are still open."
  },
  {
@@ -102,6 +181,13 @@
   "area": "Persistent Python sandbox with host functions, provenance and XML inspection",
   "status": "prototype",
   "verified": "2026-12-16",
+  "design": "accepted",
+  "evidence": "exploratory",
+  "decisions": [
+   "DEC-KEEL-CODE-SANDBOX",
+   "DEC-DIAGRAM-SANDBOX-LENIENCY"
+  ],
+  "full_note": "run_python and get_python_docs on a Monty runner with a subprocess fallback, host functions as the template's own tools capped at 500 per call, provenance and generator_source artifacts, ledger replay with output digests, and InspectXml with XSD validation. Used by the diagram svg arm; the evaluation ladder that would justify it is run but its result is not yet recorded here. On 2026-12-16 it was measured on 36-run diagram batches across Monty, a subprocess runner and Eryx (EVAL-DIAGRAM-SANDBOX-ENGINES), and the engine did not separate briefs met or fidelity, and optional await plus failure hints took failed calls from about a quarter to about a tenth (strata-agent pull request 144, not yet merged when this was written).",
   "note": "run_python and get_python_docs on a Monty runner with a subprocess fallback, host functions as the template's own tools capped at 500 per call, provenance and generator_source artifacts, ledger replay with output digests, and InspectXml with XSD validation."
  },
  {
@@ -109,6 +195,10 @@
   "area": "Human gates and approvals",
   "status": "prototype",
   "verified": "2026-12-11",
+  "design": "accepted",
+  "evidence": "untested",
+  "decisions": [],
+  "full_note": "Built in strata-agent (PRs 66, 69, 71, 72, 77, 79, 80, 82). One resource, `gate_api.py`: GET /api/gates (state, answerable_by=me, limit, cursor), GET /api/gates/{id}, POST /api/gates/{id}/replies and POST /api/gates/{id}:cancel answer for both stored kinds (served under /api like every route of the app, not under the contract's /v1: a contract client needs the prefix mapped), with ids gate_c... (clarify and approve_action) and gate_e... (the vectorisation edge approval). The kinds keep their tables. Clarify: AskUser parks the run as waiting_human with no model call, one open gate per run, a reply bound to the question digest, expiry after seven days blocks the run. Approve_action: fixed Approve and Decline options, the digest covers the action and the bytes of its staged files, a bare yes ends the asking run and starts a child run that gets the task and the action, not the transcript; anything else resumes the asking run; a yes over changed files is refused (approval_inputs_changed) and asked again. A pipeline stage may ask: the child run takes the stage's place as its attempt. Principal sets (principal, requested_by, trigger_owner, pr_author, issue_reporter, issue_assignee, named, team) are resolved when a reply arrives. Channels: a run's question is also posted on a GitHub pull request or issue conversation and the worker reads replies after it; a principal's reply answers, another person's is kept and handed over beside it, a bot's is ignored, a reply to a closed gate is recorded and resumes nothing, and the outcome is posted back. Adaptations: a run keeps content-addressed artifacts, not a workspace, so only staged paths written artifact://<sha256> are hashed, so byte binding covers artifact paths only (any other staged path has no bytes to hash and is neither bound nor refused); the app has one authenticated person, so answerable_by=me is every open gate that has not expired and the author of a UI reply is that person; every UI reply must also send bound_digest (decision row 2026-12-10). spinoff_approval (gate_s..., PR 82) is built with the template continuations (FEAT-SINKS-CONTINUATIONS): one more table, listed, answered and cancelled through the same resource, bound to the proposal digest. Open: spin-off approvals on a channel, edge approvals from other templates, a second channel type, channel adapters that answer with their own credential, a per-gate lock for two workers delivering at once, and replies beyond the 1000-comment ceiling of the GitHub client.",
   "note": "Built in strata-agent (PRs 66, 69, 71, 72, 77, 79, 80, 82)."
  },
  {
@@ -116,6 +206,16 @@
   "area": "MCP tool client",
   "status": "prototype",
   "verified": "2026-12-05",
+  "design": "accepted",
+  "evidence": "untested",
+  "decisions": [
+   "DEC-KEEL-MCP-REVISION",
+   "DEC-KEEL-RESPONDER-REISSUE",
+   "DEC-KEEL-TASK-HANDLES",
+   "DEC-KEEL-ELICITATION",
+   "DEC-KEEL-ASYNC-RESULTS"
+  ],
+  "full_note": "The shared strata-python client handles MCP 2026-07-28. Keel Core records acknowledged task handles and parks the calling turn. A restarted worker polls the original handle. Lost handles produce an unknown outcome in the run report and trace; expired handles block the stage with expired_task_handle so a person checks the outside system. Explicit retries and automatic retries of classified interruptions follow inherited handles before the model runs. Model-invoked harness/FollowTask and configured responders remain open. Large tool catalogs support progressive disclosure through SearchMcpTools and CallMcpTool.",
   "note": "The shared strata-python client handles MCP 2026-07-28. Keel Core records acknowledged task handles and parks the calling turn. A restarted worker polls the original handle."
  },
  {
@@ -123,6 +223,14 @@
   "area": "Pipelines of deterministic and agent stages",
   "status": "prototype",
   "verified": "2026-12-05",
+  "design": "accepted",
+  "evidence": "untested",
+  "decisions": [
+   "DEC-KEEL-NO-LEDGER",
+   "DEC-KEEL-NO-RETRY-FAILED",
+   "DEC-KEEL-NO-MODE"
+  ],
+  "full_note": "The generic runner supports linear chains of deterministic and agent stages. Python agent stages can opt into automatic retries with a total attempt cap. A classified interruption follows its inherited MCP handle before the model runs, and repeated interruptions at the same call block. Template defaults, budget multipliers, API controls, general edge gates and settle waits remain open; spinoffs are built (FEAT-SINKS-CONTINUATIONS). Vectorisation has a dedicated approval edge.",
   "note": "The generic runner supports linear chains of deterministic and agent stages. Python agent stages can opt into automatic retries with a total attempt cap."
  },
  {
@@ -130,6 +238,12 @@
   "area": "Sinks and continuations",
   "status": "prototype",
   "verified": "2026-12-11",
+  "design": "accepted",
+  "evidence": "untested",
+  "decisions": [
+   "DEC-KEEL-OUTPUTS"
+  ],
+  "full_note": "Continuations are built for spin-offs only. A template declares spinoffs and one continuation edge per relation (blocks_this, follows_this); Complete(spun_off=[...]) proposals are filed as child pipeline runs of the same template with caps (per run, depth, per subject), a blocks_this parent waits and resumes with the child's report and no transcript, and an approval edge opens a spinoff_approval gate. Adaptations are in the decision row of 2026-12-11: literal params, no on.expr, bind report_hash only, no channel on an approval, no run_as service, routes under /api. Not built: sinks, the approve-to-execute continuation as a declared edge (it is built in for runs that can ask), health queries, and spin-off approvals on a channel.",
   "note": "Continuations are built for spin-offs only."
  },
  {
@@ -137,6 +251,13 @@
   "area": "Tool snapshot pinning",
   "status": "prototype",
   "verified": "2026-12-05",
+  "design": "accepted",
+  "evidence": "untested",
+  "decisions": [
+   "DEC-KEEL-TOOL-SNAPSHOTS",
+   "DEC-KEEL-HIDDEN-TEXT"
+  ],
+  "full_note": "The worker pins each MCP tool catalog per run, refuses a changed catalog after reattachment, and exposes explicit repinning. Template-version and deployment pins are still open.",
   "note": "The worker pins each MCP tool catalog per run, refuses a changed catalog after reattachment, and exposes explicit repinning. Template-version and deployment pins are still open."
  },
  {
@@ -144,6 +265,13 @@
   "area": "Triggers and events",
   "status": "prototype",
   "verified": "2026-12-11",
+  "design": "accepted",
+  "evidence": "untested",
+  "decisions": [
+   "DEC-KEEL-GITHUB-REVIEW",
+   "DEC-KEEL-REVIEW-RESUME"
+  ],
+  "full_note": "One trigger provider exists, GitHub pull requests, as a polling dispatcher keyed on (repo, number, head_sha) that skips drafts, bots and forks and supersedes a run when the head moves (review/dispatcher.py). Webhooks, other providers and general event rules were not found. No evaluation of review quality yet beyond the first back-test in docs/review.md (20 pull requests, exploratory). Built since 2026-12-06 (strata-agent PRs 43 to 84, read at ed9eafc) the poll covers all the owner's repositories from a start time and skips dependency-only and documentation-only pull requests; a draft is recorded as skipped and reviewed when marked ready, and every pull request the poller sees but does not review gets a comment saying why; an @mention triggers an on-demand review or read-only question; a follow-up review scopes to the interdiff and reconciles earlier threads; a status comment, an eyes reaction and a check run on the Checks tab show progress and outcome; a post that GitHub answers with a 500 or rate limit is asked again. Review profiles are normal (one pass, 15 comments) and extended (two pooled passes, no comment limit), the latter used only by the benchmark. Pull requests over a size limit are skipped in production; the partitioned review of large pull requests exists only in the benchmark path. For resume, strata-agent",
   "note": "One trigger provider exists, GitHub pull requests, as a polling dispatcher keyed on (repo, number, head_sha) that skips drafts, bots and forks and supersedes a run when the head moves (review/dispatcher.py)."
  },
  {
@@ -151,6 +279,13 @@
   "area": "Workspace with a bound MCP server",
   "status": "prototype",
   "verified": "2026-12-06",
+  "design": "accepted",
+  "evidence": "untested",
+  "decisions": [
+   "DEC-KEEL-NO-PRS",
+   "DEC-KEEL-GITHUB-REVIEW"
+  ],
+  "full_note": "The review pipeline checks out the exact head SHA of a pull request (strata-python gitrepo, blobless clone) and gives the run confined in-process read tools and named checks (review/tools.py). A workspace bound to an MCP server, and sandboxing of the checks beyond a scratch copy and network isolation, were not found.",
   "note": "The review pipeline checks out the exact head SHA of a pull request (strata-python gitrepo, blobless clone) and gives the run confined in-process read tools and named checks (review/tools.py)."
  },
  {
@@ -158,6 +293,13 @@
   "area": "On-behalf-of authority and delegations",
   "status": "not_started",
   "verified": "2026-12-02",
+  "design": "accepted",
+  "evidence": "untested",
+  "decisions": [
+   "DEC-KEEL-OBO",
+   "DEC-KEEL-WORKLOAD-GRANT"
+  ],
+  "full_note": "No principal, delegation or token-exchange code found. strata-agent is a local-first single-owner platform today, which is the reason, not an oversight. (Absence established by searching the source at the pinned revision on 2026-12-02; an unreferenced file would be missed.)",
   "note": "No principal, delegation or token-exchange code found. strata-agent is a local-first single-owner platform today, which is the reason, not an oversight."
  },
  {
@@ -165,6 +307,10 @@
   "area": "Deployment resource and tier→model map",
   "status": "not_started",
   "verified": "2026-12-02",
+  "design": "accepted",
+  "evidence": "untested",
+  "decisions": [],
+  "full_note": "Model choice goes through strata-models roles; no Deployment resource or tier map found. (Absence established by searching the source at the pinned revision on 2026-12-02; an unreferenced file would be missed.)",
   "note": "Model choice goes through strata-models roles; no Deployment resource or tier map found. (Absence established by searching the source at the pinned revision on 2026-12-02; an unreferenced file would be missed.)"
  }
 ]

@@ -1,3 +1,4 @@
+import decisions from "./decisions.generated.json";
 import features from "./features.generated.json";
 
 export const REPO_URL = "https://github.com/jburnhams/strata-agent";
@@ -70,8 +71,26 @@ export type FeatureStatusRow = {
   area: string;
   status: "implemented" | "prototype" | "not_started";
   verified: string;
+  design: string;
+  evidence: string;
+  decisions: string[];
+  full_note: string;
   note: string;
 };
+
+export type DecisionRow = {
+  id: string;
+  title: string;
+  status: string;
+  date: string;
+  decided_by: string;
+  features: string[];
+  evals: string[];
+  chosen: string;
+};
+
+/** From agent-design's decision records (`scripts/build_data.py --decisions`), newest first. */
+export const DECISIONS = decisions as DecisionRow[];
 
 /** From agent-design's implementation records (`scripts/build_data.py --features`); each row says when it was last verified. */
 export const FEATURE_STATUS = features as FeatureStatusRow[];

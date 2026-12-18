@@ -31,7 +31,9 @@ describe("strata-agent documentation site", () => {
     renderAt("/architecture");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Architecture and design boundaries/i);
     expect(screen.getByText("FEAT-RUN-ENGINE")).toBeInTheDocument();
-    expect(screen.getByText("FEAT-DELEGATION-OBO")).toBeInTheDocument();
+    expect(screen.getByText(/The design against the code/)).toBeInTheDocument();
+    expect(screen.getByText("DEC-KEEL-AUTHORED-ARTIFACTS")).toBeInTheDocument();
+    expect(screen.getAllByText(/FEAT-DELEGATION-OBO/).length).toBeGreaterThan(0);
   });
 
   it("renders the code review page with pipeline and tools table", () => {
