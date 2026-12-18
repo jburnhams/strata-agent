@@ -245,11 +245,27 @@ def test_refresh_groups_learnings_apart_from_problems(db_session: Session) -> No
 
 
 def test_the_fallback_title_is_the_subject_of_the_member_nearest_the_centre(db_session: Session) -> None:
-    for n in range(3):
-        add_problem(db_session, "judge", n)
-    reportclusters.refresh(db_session, embedder=embedder, similarity=0.85)
+    offsets = {"high": 0.2, "middle": 0.0, "low": -0.2}
+
+    def by_offset(texts: list[str]) -> np.ndarray:
+        return np.array([[1.0, next(v for k, v in offsets.items() if k in t)] for t in texts], dtype=np.float32)
+
+    for name in offsets:
+        db_session.add(
+            ProblemReport(
+                run_id=None,
+                template_name="t",
+                subject_kind="tool",
+                subject_name=f"{name}-tool",
+                priority="note",
+                problem=f"{name} fails",
+                expected="fix it",
+            )
+        )
+    db_session.commit()
+    reportclusters.refresh(db_session, embedder=by_offset, similarity=0.85)
     cluster = db_session.scalars(select(ReportCluster)).one()
-    assert (cluster.title, cluster.title_source, cluster.summary) == ("tool:judge-tool", "auto", "")
+    assert (cluster.title, cluster.title_source, cluster.summary) == ("tool:middle-tool", "auto", "")
 
 
 # ---- naming ---------------------------------------------------------------------------------------------------------------------
@@ -580,7 +596,7 @@ def test_parse_titles_refuses_text_that_is_not_json() -> None:
         reportclusters._parse_titles("{not json}")  # pyright: ignore[reportPrivateUsage]
 
 
-def test_a_naming_answer_that_leaves_a_group_out_names_the_others(db_session: Session) -> None:
+def test_a_naming_answer_that_leaves_a_group_out_names_the_others_then_raises(db_session: Session) -> None:
     for n in range(2):
         add_problem(db_session, "judge", n)
     for n in range(2):
@@ -594,12 +610,58 @@ def test_a_naming_answer_that_leaves_a_group_out_names_the_others(db_session: Se
             first_id = full["clusters"][0]["id"]
             return llm.LlmResponse(text=json.dumps({"clusters": full["clusters"][:1]}))
 
-    result = reportclusters.refresh(db_session, embedder=embedder, similarity=0.85, client=Half(), title_model="m")
-    assert result[0].named == 1
+    with pytest.raises(RuntimeError, match="left out group"):  # a failure, so the worker waits before it asks again
+        reportclusters.refresh(db_session, embedder=embedder, similarity=0.85, client=Half(), title_model="m")
     assert [c.id for c in db_session.scalars(select(ReportCluster).where(ReportCluster.title_source == "model"))] == [
         first_id
     ]
-    assert reportclusters.unnamed(db_session)  # the other is asked again next time
+    assert reportclusters.unnamed(db_session)  # the other is asked again after the backoff
+
+
+def test_the_worker_step_backs_off_after_an_answer_that_leaves_a_group_out(db_session: Session) -> None:
+    for topic in ("judge", "labels"):
+        for n in range(2):
+            add_problem(db_session, topic, n)
+    now = [0.0]
+    silent = Namer(answer=json.dumps({"clusters": []}))
+    step = reportclusters.AutoRefresh(embedder, backoff_s=100, clock=lambda: now[0])
+    assert step(db_session, silent) == []
+    calls = silent.calls
+    assert calls > 0
+    assert step(db_session, silent) == []  # inside the backoff: nothing is asked again
+    assert silent.calls == calls
+    now[0] = 101.0
+    step(db_session, silent)
+    assert silent.calls > calls
+
+
+def test_naming_runs_ten_groups_to_a_call_and_keeps_each_batch(db_session: Session) -> None:
+    for g in range(12):  # twelve groups of two, each its own topic word, so the batches are 10 and 2
+        for n in range(2):
+            db_session.add(
+                ProblemReport(
+                    run_id=None,
+                    template_name="t",
+                    subject_kind="tool",
+                    subject_name=f"s{g}",
+                    priority="note",
+                    problem=f"topic{g} fails {n}",
+                    expected="fix it",
+                )
+            )
+    db_session.commit()
+
+    def spread(texts: list[str]) -> np.ndarray:
+        out = np.zeros((len(texts), 13), dtype=np.float32)
+        for i, t in enumerate(texts):
+            out[i, int(t.split("topic")[1].split()[0]) if "topic" in t else 12] = 1.0  # a group's title is not a report
+        return out
+
+    namer = Namer()
+    result = reportclusters.refresh(db_session, embedder=spread, similarity=0.85, client=namer, title_model="m")
+    assert namer.calls == 2
+    assert [b.count("Group ") for b in namer.seen] == [10, 2]
+    assert result[0].named == 12
 
 
 def test_a_naming_run_that_does_not_finish_keeps_the_fallback_and_raises(db_session: Session) -> None:
@@ -679,3 +741,70 @@ def test_the_cli_refresh_says_why_it_failed(db_env: str, monkeypatch: pytest.Mon
         add_problem(s, "judge")
     with pytest.raises(SystemExit, match="1 texts"):
         cli.main(["clusters", "refresh", "--no-names"])
+
+
+def test_refreshing_one_kind_keeps_the_other_kinds_group_vectors(db_session: Session) -> None:
+    for topic in ("judge", "labels"):
+        for n in range(2):
+            add_problem(db_session, topic, n)
+            add_learning(db_session, topic, n)
+    reportclusters.refresh(db_session, embedder=embedder, similarity=0.85, client=Namer(), title_model="m")
+    kept = {v.item_id for v in db_session.scalars(select(ReportVector).where(ReportVector.kind == "group"))}
+    named = {c.id for c in db_session.scalars(select(ReportCluster)) if c.title_source == "model"}
+    assert len(named) == 4
+    assert kept == named  # the learning groups' vectors survive the problem pass and the other way round
+    reportclusters.merge_named(db_session, "problem", embedder, 0.8)
+    assert {v.item_id for v in db_session.scalars(select(ReportVector).where(ReportVector.kind == "group"))} == named
+
+
+def test_group_vectors_of_a_deleted_group_go_even_with_fewer_than_two_named(db_session: Session) -> None:
+    db_session.add(
+        ReportVector(
+            kind="group", item_id=999, model=reportclusters.EMBED_MODEL, text_sha="x", dim=1, vector=b"\0\0\0\0"
+        )
+    )
+    db_session.commit()
+    assert reportclusters.merge_named(db_session, "problem", embedder, 0.8) == 0
+    assert db_session.scalars(select(ReportVector).where(ReportVector.kind == "group")).all() == []
+
+
+def test_the_worker_step_waits_out_a_database_error_in_its_own_checks(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_s: Session) -> bool:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(reportclusters, "pending", broken)
+    now = [0.0]
+    step = reportclusters.AutoRefresh(embedder, backoff_s=100, clock=lambda: now[0])
+    assert step(db_session, None) == []
+    monkeypatch.undo()
+    assert step.retry_at == 100.0
+
+
+def test_the_cli_resolves_and_reopens_a_learning_group_with_the_statuses_that_fit_it(
+    db_env: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with db.session() as s:
+        for n in range(2):
+            add_learning(s, "judge", n)
+        reportclusters.refresh(s, embedder=embedder, similarity=0.85)
+        gid = s.scalars(select(ReportCluster).where(ReportCluster.kind == "learning")).one().id
+    assert cli.main(["clusters", "resolve", str(gid)]) == 0
+    assert "2 reports set to rejected" in capsys.readouterr().out
+    assert cli.main(["clusters", "reopen", str(gid)]) == 0
+    assert "2 reports set to candidate" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="resolve needs a group id"):
+        cli.main(["clusters", "resolve"])
+    with pytest.raises(SystemExit, match="set-status needs --status"):
+        cli.main(["clusters", "set-status", str(gid)])
+
+
+def test_idle_checks_count_rows_instead_of_reading_every_report(db_session: Session) -> None:
+    seeded(db_session)
+    assert not reportclusters.pending(db_session)
+    assert reportclusters.unnamed(db_session)  # the groups of two and three have no model title yet
+    reportclusters.refresh(db_session, embedder=embedder, similarity=0.85, client=Namer(), title_model="m")
+    assert not reportclusters.unnamed(db_session)
+    add_problem(db_session, "judge", 99)
+    assert reportclusters.pending(db_session)

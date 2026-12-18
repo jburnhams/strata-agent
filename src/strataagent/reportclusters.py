@@ -24,7 +24,7 @@ from typing import Any, Literal, cast
 
 import numpy as np
 from numpy.typing import NDArray
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
@@ -172,6 +172,42 @@ def _unpack(blob: bytes) -> Vectors:
     return np.frombuffer(blob, dtype="<f4").astype(np.float32)
 
 
+def _store_vectors(
+    s: Session,
+    kind: str,
+    texts: dict[int, str],
+    embedder: Embedder,
+    model: str,
+    have: dict[int, ReportVector] | None = None,
+) -> int:
+    """Embed the texts (by item id) whose vector is missing or was made from other text, and store them as unit vectors under `kind`.
+    Returns how many were embedded. One place for the storage format, the short-answer check and the normalisation."""
+    if have is None:
+        have = {
+            v.item_id: v
+            for v in s.scalars(select(ReportVector).where(ReportVector.kind == kind, ReportVector.model == model))
+        }
+    todo = [i for i, text in sorted(texts.items()) if i not in have or have[i].text_sha != _sha(text)]
+    if not todo:
+        return 0
+    vecs = embedder([texts[i] for i in todo])
+    if len(vecs) != len(todo):
+        raise RuntimeError(f"the embedder answered {len(vecs)} vectors for {len(todo)} texts")
+    for i, vec in zip(todo, vecs, strict=True):
+        unit = _unit(vec)
+        row = have.get(i)
+        if row is None:
+            s.add(
+                ReportVector(
+                    kind=kind, item_id=i, model=model, text_sha=_sha(texts[i]), dim=len(unit), vector=_pack(unit)
+                )
+            )
+        else:
+            row.text_sha, row.dim, row.vector = _sha(texts[i]), len(unit), _pack(unit)
+    s.flush()
+    return len(todo)
+
+
 def embed_missing(
     s: Session,
     kind: Kind,
@@ -182,29 +218,7 @@ def embed_missing(
 ) -> int:
     """Embed the reports of `kind` that have no vector (or whose text changed). Returns how many were embedded."""
     texts = texts if texts is not None else items(s, kind)
-    have = {
-        v.item_id: v
-        for v in s.scalars(select(ReportVector).where(ReportVector.kind == kind, ReportVector.model == model))
-    }
-    todo = [i for i, (text, _) in sorted(texts.items()) if i not in have or have[i].text_sha != _sha(text)]
-    if not todo:
-        return 0
-    vecs = embedder([texts[i][0] for i in todo])
-    if len(vecs) != len(todo):
-        raise RuntimeError(f"the embedder answered {len(vecs)} vectors for {len(todo)} texts")
-    for i, vec in zip(todo, vecs, strict=True):
-        unit = _unit(vec)
-        row = have.get(i)
-        if row is None:
-            s.add(
-                ReportVector(
-                    kind=kind, item_id=i, model=model, text_sha=_sha(texts[i][0]), dim=len(unit), vector=_pack(unit)
-                )
-            )
-        else:
-            row.text_sha, row.dim, row.vector = _sha(texts[i][0]), len(unit), _pack(unit)
-    s.flush()
-    return len(todo)
+    return _store_vectors(s, kind, {i: text for i, (text, _) in texts.items()}, embedder, model)
 
 
 def _now() -> datetime.datetime:
@@ -330,7 +344,8 @@ def name_clusters(
     artifact_root: Path | None = None,
 ) -> int:
     """Have `model` name the groups of `kind` that need it, TITLE_BATCH at a time. A batch that fails is left as it was (the fallback
-    title stands) and the error is raised after the other batches are done. Returns how many groups were named."""
+    title stands); so is a group the answer leaves out. The error is raised after the other batches are done, which is what makes
+    the worker wait before it asks again. Returns how many groups were named."""
     texts = items(s, kind)
     todo = [
         c
@@ -371,6 +386,11 @@ def name_clusters(
                 c.title_source, c.title_size = "model", len(members_of(s, c))
                 named += 1
         s.commit()
+        left_out = [c.id for c in batch if c.id not in titles]
+        if (
+            left_out
+        ):  # a valid answer that skips a group is a failure too: it is retried after the backoff, not every pass
+            failure = failure or RuntimeError(f"the naming left out group(s) {', '.join(map(str, left_out))}")
     if failure is not None:
         raise failure
     return named
@@ -387,43 +407,32 @@ def merge_named(s: Session, kind: Kind, embedder: Embedder, similarity: float, *
     different models, runs and pictures), but their model-written titles and summaries are alike: those are embedded and grouped the
     same way (`average_link`). Only named groups take part (a stray report must not be pulled into a group on a guess). The oldest group
     of a set is the issue; the others point to it by `merged_into`. Returns how many groups are folded into another."""
-    named = [c for c in s.scalars(select(ReportCluster).where(ReportCluster.kind == kind)) if c.title_source == "model"]
-    for c in s.scalars(select(ReportCluster).where(ReportCluster.kind == kind)):
+    clusters = list(s.scalars(select(ReportCluster).where(ReportCluster.kind == kind)))
+    named = sorted((c for c in clusters if c.title_source == "model"), key=lambda c: c.id)
+    for c in clusters:
         c.merged_into = None
+    # Group vectors are stored under one kind for both report kinds (told apart by the group id), so only this kind's own
+    # leftovers go: a group that was deleted or lost its name. The other kind's groups keep theirs.
+    other = set(s.scalars(select(ReportCluster.id).where(ReportCluster.kind != kind)))
+    keep = {c.id for c in named} | other
+    for stale in s.scalars(
+        select(ReportVector).where(
+            ReportVector.kind == GROUP_KIND, ReportVector.model == model, ReportVector.item_id.not_in(keep)
+        )
+    ):
+        s.delete(stale)
     if len(named) < 2:
         s.flush()
         return 0
-    named.sort(key=lambda c: c.id)
-    texts = {c.id: (f"{c.title}. {c.summary}"[:TEXT_CHARS], c.title) for c in named}
-    have = {
-        v.item_id: v
-        for v in s.scalars(select(ReportVector).where(ReportVector.kind == GROUP_KIND, ReportVector.model == model))
-    }
-    todo = [c.id for c in named if c.id not in have or have[c.id].text_sha != _sha(texts[c.id][0])]
-    if todo:
-        vecs = embedder([texts[i][0] for i in todo])
-        if len(vecs) != len(todo):
-            raise RuntimeError(f"the embedder answered {len(vecs)} vectors for {len(todo)} texts")
-        for i, vec in zip(todo, vecs, strict=True):
-            unit = _unit(vec)
-            row = have.get(i)
-            if row is None:
-                s.add(
-                    ReportVector(
-                        kind=GROUP_KIND,
-                        item_id=i,
-                        model=model,
-                        text_sha=_sha(texts[i][0]),
-                        dim=len(unit),
-                        vector=_pack(unit),
-                    )
-                )
-            else:
-                row.text_sha, row.dim, row.vector = _sha(texts[i][0]), len(unit), _pack(unit)
-        s.flush()
+    texts = {c.id: f"{c.title}. {c.summary}"[:TEXT_CHARS] for c in named}
+    _store_vectors(s, GROUP_KIND, texts, embedder, model)
     vectors = {
         v.item_id: _unpack(v.vector)
-        for v in s.scalars(select(ReportVector).where(ReportVector.kind == GROUP_KIND, ReportVector.model == model))
+        for v in s.scalars(
+            select(ReportVector).where(
+                ReportVector.kind == GROUP_KIND, ReportVector.model == model, ReportVector.item_id.in_(texts)
+            )
+        )
     }
     labels = average_link(np.stack([vectors[c.id] for c in named]), similarity)
     first: dict[int, int] = {}
@@ -433,13 +442,6 @@ def merge_named(s: Session, kind: Kind, embedder: Embedder, similarity: float, *
         if root != c.id:
             c.merged_into = root
             folded += 1
-    for gid in set(vectors) - {c.id for c in named}:  # a group that was deleted or lost its name
-        stale = s.scalars(
-            select(ReportVector).where(
-                ReportVector.kind == GROUP_KIND, ReportVector.model == model, ReportVector.item_id == gid
-            )
-        ).one()
-        s.delete(stale)
     s.flush()
     return folded
 
@@ -457,14 +459,20 @@ class RefreshResult(ApiModel):
 
 
 def pending(s: Session) -> bool:
-    """Whether any report has no vector yet (cheap: the worker asks this on every pass)."""
+    """Whether any report has no vector yet: one count of the reports and one of their vectors per kind (the worker asks this on every
+    pass). A report's text does not change after it is filed, so the counts say it; `refresh` itself still re-embeds changed text."""
     for kind in KINDS:
-        texts = items(s, kind)
-        have = {
-            v.item_id: v.text_sha
-            for v in s.scalars(select(ReportVector).where(ReportVector.kind == kind, ReportVector.model == EMBED_MODEL))
-        }
-        if any(have.get(i) != _sha(text) for i, (text, _) in texts.items()):
+        model = ProblemReport if kind == "problem" else LearningCandidate
+        reports = s.scalar(select(func.count()).select_from(model)) or 0
+        vectors = (
+            s.scalar(
+                select(func.count())
+                .select_from(ReportVector)
+                .where(ReportVector.kind == kind, ReportVector.model == EMBED_MODEL)
+            )
+            or 0
+        )
+        if reports != vectors:
             return True
     return False
 
@@ -518,7 +526,8 @@ def refresh(
 class AutoRefresh:
     """What the worker runs at the end of each pass: group new reports as they arrive, and when it fails (the model service is down, a
     naming model refuses) wait `backoff_s` before trying again instead of on every pass. Only a pass that finds a report without a
-    vector, or a group that needs a name, does any work, so an idle worker pays one database read."""
+    vector, or a group that needs a name, does any work; an idle pass is four COUNT queries and one grouped count (`pending`, `unnamed`).
+    Its own checks are inside the guard too, so a database error in them is logged and waited out like a failed refresh."""
 
     def __init__(
         self,
@@ -537,9 +546,9 @@ class AutoRefresh:
     def __call__(self, s: Session, client: llm.LlmClient | None) -> list[RefreshResult]:
         if not settings.cluster_reports() or self.clock() < self.retry_at:
             return []
-        if not pending(s) and not unnamed(s):
-            return []
         try:
+            if not pending(s) and not unnamed(s):
+                return []
             return refresh(s, embedder=self.embedder, client=client)
         except Exception:  # a model service that is down must not stop the worker: log it and try again later
             logger.exception("grouping reports failed; trying again in %d s", int(self.backoff_s))
@@ -549,8 +558,14 @@ class AutoRefresh:
 
 
 def unnamed(s: Session) -> bool:
-    """Whether any group is waiting for a model to name it."""
-    return any(needs_title(c, len(members_of(s, c))) for c in s.scalars(select(ReportCluster)))
+    """Whether any group is waiting for a model to name it (one grouped count of the members, not a query per group)."""
+    rows = s.execute(
+        select(ReportVector.cluster_id, func.count())
+        .where(ReportVector.model == EMBED_MODEL, ReportVector.cluster_id.is_not(None))
+        .group_by(ReportVector.cluster_id)
+    )
+    sizes = {cid: n for cid, n in rows if cid is not None}
+    return any(needs_title(c, sizes.get(c.id, 0)) for c in s.scalars(select(ReportCluster)))
 
 
 # ---- reading them ---------------------------------------------------------------------------------------------------------------------

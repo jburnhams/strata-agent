@@ -14,6 +14,7 @@ from strata_python import cli as shared
 from strata_python.tasks import Ticker
 
 from strataagent import __version__, db, engine, llm, settings, store, worker
+from strataagent.models import ReportCluster
 from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, TeamRule
 from strataagent.review import dispatcher as review_dispatcher
 from strataagent.review import queue as review_queue
@@ -1171,10 +1172,20 @@ def cmd_clusters(a: argparse.Namespace) -> int:
             print(f"{r.kind}: {r.reports} reports in {r.clusters} groups ({r.embedded} embedded, {r.named} named)")
         return 0
     if a.action in ("resolve", "reopen", "set-status"):
-        status = {"resolve": "resolved", "reopen": "open"}.get(a.action) or a.status
-        if status is None or a.id is None:
-            sys.exit("error: set-status needs a group id and --status")
+        if a.id is None:
+            sys.exit(f"error: {a.action} needs a group id")
+        if a.action == "set-status" and a.status is None:
+            sys.exit("error: set-status needs --status")
         with db.session() as s:
+            group = s.get(ReportCluster, a.id)
+            if group is None:
+                sys.exit(f"error: no report cluster {a.id}")
+            # resolve and reopen mean the status that fits the group's kind: a problem is resolved or open, a learning is rejected or a candidate
+            fits = {
+                "problem": {"resolve": "resolved", "reopen": "open"},
+                "learning": {"resolve": "rejected", "reopen": "candidate"},
+            }
+            status = fits[group.kind].get(a.action) or str(a.status)
             try:
                 changed = reportclusters.set_cluster_status(s, a.id, status)
             except (KeyError, ValueError) as e:
@@ -1742,7 +1753,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         nargs="?",
         default="list",
         choices=["list", "refresh", "resolve", "reopen", "set-status"],
-        help="list (default); refresh embeds new reports, regroups and names; resolve/reopen/set-status change every report of group ID",
+        help="list (default); refresh embeds new reports, regroups and names; resolve/reopen/set-status change every report of group ID (resolve and reopen use the status that fits the kind: resolved/open for problems, rejected/candidate for learnings)",
     )
     cl.add_argument("id", nargs="?", type=int, help="group id, for resolve, reopen and set-status")
     cl.add_argument("--kind", choices=["problem", "learning"], default="problem")
