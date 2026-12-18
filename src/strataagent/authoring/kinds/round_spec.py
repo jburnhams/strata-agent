@@ -262,7 +262,7 @@ def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
         model=model,
         priority="low",
         schema=SANITY_SCHEMA,
-        max_tokens=900,
+        max_tokens=3000,  # Haiku spends tokens thinking before it answers
         temperature=0,
     )
     raw: Any = answer.get("json") or answer.get("text")
