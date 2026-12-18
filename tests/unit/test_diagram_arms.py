@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from diagram_support import FIRST, FONT, AuthorAndJudge, call, complete, make_brief
@@ -554,3 +555,111 @@ def test_a_run_that_failed_before_its_first_turn_is_infrastructure_not_a_miss():
     assert arms._infra_failure(failed) is not None  # type: ignore[arg-type]
     failed.run.turns = 5
     assert arms._infra_failure(failed) is None  # type: ignore[arg-type]
+
+
+def test_a_connection_the_database_cut_is_asked_again_and_past_the_retries_is_an_infra_row(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from sqlalchemy.exc import InternalError
+
+    calls: list[int] = []
+    real = arms.harness.run_diagram
+
+    def cut_twice(*a: Any, **kw: Any) -> Any:
+        calls.append(1)
+        if len(calls) <= 2:
+            raise InternalError("SELECT 1", {}, Exception("terminating connection due to idle-in-transaction timeout"))
+        return real(*a, **kw)
+
+    monkeypatch.setattr(arms.harness, "run_diagram", cut_twice)
+    rolled: list[int] = []
+    real_rollback = db_session.rollback
+    monkeypatch.setattr(db_session, "rollback", lambda: (rolled.append(1), real_rollback())[1])
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")], [[call(1, "write_svg", svg=GOOD_SVG)], [call(2, "judge")], [complete()]]
+    )
+    rows = arms.compare(
+        db_session,
+        [make_brief()],
+        arms=["svg"],
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        retrospect=False,
+        score=False,
+    )
+    assert len(calls) == 3
+    assert len(rolled) == 2  # the shared session starts clean for each new attempt
+    assert rows[0].error == ""
+    assert rows[0].met
+
+    def always(*a: Any, **kw: Any) -> Any:
+        raise InternalError("SELECT 1", {}, Exception("terminating connection due to idle-in-transaction timeout"))
+
+    monkeypatch.setattr(arms.harness, "run_diagram", always)
+    rows = arms.compare(
+        db_session,
+        [make_brief()],
+        arms=["svg"],
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        retrospect=False,
+        score=False,
+    )
+    assert rows[0].infra
+    assert "InternalError" in rows[0].error
+
+
+def test_a_cut_after_the_run_was_made_is_not_paid_for_twice_and_a_parallel_cut_is_asked_again(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from sqlalchemy.exc import InternalError
+
+    from strataagent import db
+
+    cut = InternalError("SELECT 1", {}, Exception("terminating connection due to idle-in-transaction timeout"))
+    made: list[int] = []
+    real = arms.harness.run_diagram
+
+    def once(*a: Any, **kw: Any) -> Any:
+        made.append(1)
+        return real(*a, **kw)
+
+    def scorer_cut(*a: Any, **kw: Any) -> Any:
+        raise cut
+
+    monkeypatch.setattr(arms.harness, "run_diagram", once)
+    monkeypatch.setattr(arms.fidelity, "score_run", scorer_cut)
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")], [[call(1, "write_svg", svg=GOOD_SVG)], [call(2, "judge")], [complete()]]
+    )
+    rows = arms.compare(
+        db_session, [make_brief()], arms=["svg"], llm_client=client, root=tmp_path, font_files=[FONT], retrospect=False
+    )
+    assert len(made) == 1  # the finished run was not started again
+    assert rows[0].infra
+    assert rows[0].run_id is not None  # and can be read back
+
+    # Parallel: the session factory gives each attempt a new session, and a cut is asked again.
+    made.clear()
+    calls: list[int] = []
+
+    def cut_once(session: Session, brief: DiagramBrief, **kw: object):
+        calls.append(1)
+        if len(calls) == 1:
+            raise cut
+        return _stub("done", None, 1)
+
+    monkeypatch.setattr(arms.harness, "run_diagram", cut_once)
+    with db.sessions() as factory:
+        rows = arms.compare(
+            db_session,
+            [make_brief()],
+            arms=["svg:monty_xml", "svg:direct_xml"],
+            workers=2,
+            session_factory=factory,
+            score=False,
+        )
+    assert len(calls) == 3
+    assert all(r.met for r in rows)

@@ -2,6 +2,12 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-18 (`claude/arms-db-retry`)
+
+**A database connection cut during an arm run is asked again, and past the retries is an infra row**
+Jonathan: two rows of the last experiments died on `IdleInTransactionSessionTimeout` and were never retried (only a failed model call was).
+- `arms.compare`, on a `DBAPIError` (the server ended the connection: a transaction left idle past its limit, a restart), tries it again `INFRA_RETRIES` times (on a new session when parallel; the shared one after a rollback when serial); after that the row is `infra` (left out of the arm's denominators) instead of a miss. A cut after the author's run was made is not asked again (that would pay for the whole run twice): the row is `infra` with its `run_id`, readable with `rows_from_db`.
+- Not done: finding what holds a transaction open for over two minutes (the live server's limit) during a slow model call; the retry only makes the comparison survive it.
 ## 2026-12-18 (`claude/judge-cites`)
 
 **A judge that must cite: a complaint counts only when it quotes a requirement** (`diagram-arms --judge-cites`, svg arms)
