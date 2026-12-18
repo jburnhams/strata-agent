@@ -512,3 +512,19 @@ def test_the_system_prompt_says_the_checkers_are_tools_not_artifacts_and_that_th
     text = harness.SYSTEM_PROMPT
     assert "called by name with no arguments" in text
     assert f"judge {harness.MAX_JUDGEMENTS}, sanity {harness.MAX_SANITY}, structure {harness.MAX_STRUCTURE}" in text
+
+
+def test_a_spec_whose_key_fact_is_longer_than_the_sentence_limit_is_refused_before_any_turn(
+    db_session: Session, tmp_path: Path
+):
+    spec = json.loads(json.dumps(SPEC))
+    spec["key_facts"][0]["text"] = "Mo has two buns and then he puts both of them in a bag."  # 14 words, limit 8
+    assert harness.spec_problems(spec) == [
+        "key fact k1 has 14 words, over the limit of 8 words a sentence: " + spec["key_facts"][0]["text"]
+    ]
+    with pytest.raises(ValueError, match="The spec cannot be met: key fact k1 has 14 words"):
+        harness.run_story(db_session, spec, model="a", judge_model="b", sanity_model="c", root=tmp_path)
+    assert harness.spec_problems(SPEC) == []
+    no_limit = json.loads(json.dumps(spec))
+    del no_limit["limits"]["max_words_per_sentence"]
+    assert harness.spec_problems(no_limit) == []

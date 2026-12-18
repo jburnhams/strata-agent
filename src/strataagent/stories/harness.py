@@ -556,6 +556,23 @@ def tools_for_run(run: AgentRun, *, root: Path | None = None, llm_client: llm.Ll
     return build_tool_group(rebuild_session(run, spec, s))
 
 
+def spec_problems(spec: Mapping[str, Any]) -> list[str]:
+    """What makes a spec impossible to meet, found before a run is spent on it. A key fact must be stated "unchanged" in its own sentence
+    (the author's prompt, the judge's rule), so a fact longer than the words-per-sentence limit can never be met: the code check passes
+    on its `must_say` words, then the judge asks for the whole fact and the code check refuses the sentence, until the run's turns are
+    gone (run 911, 2026-12-14: five facts of 13 to 16 words against a limit of 10; learning 4). The spec's maker shortens them."""
+    limits = cast(Mapping[str, Any], spec.get("limits") or {})
+    limit = limits.get("max_words_per_sentence")
+    if not limit:
+        return []
+    facts = cast(list[Mapping[str, Any]], spec.get("key_facts") or [])
+    return [
+        f"key fact {f.get('id', '?')} has {len(str(f.get('text', '')).split())} words, over the limit of {limit} words a sentence: {f.get('text')}"
+        for f in facts
+        if len(str(f.get("text", "")).split()) > limit
+    ]
+
+
 def run_story(
     s: Session,
     spec: Mapping[str, Any],
@@ -577,6 +594,8 @@ def run_story(
         # Only a high-priority run is stepped synchronously; normal/low park as waiting_llm and the loop below would
         # stop with the run still pending and its passing text held only in this process.
         raise ValueError("A story run is synchronous, so its priority must be 'high'.")
+    if bad := spec_problems(spec):
+        raise ValueError("The spec cannot be met: " + "; ".join(bad))
     author = model or settings.story_model()
     j_model = judge_model or settings.story_judge_model()
     s_model = sanity_model or settings.story_sanity_model()
