@@ -9,6 +9,12 @@ Jonathan: of the briefs no arm gets accepted, two were blocked by judge complain
 - `diagrams/judge.CITED_PROMPT`: the judge copies the line of "what the picture has to get right" that its worst part breaks into `citation`, and says good enough when it cannot.
 - `redraw/judge.ground`: after each order's answer, a complaint (`good_enough` "no") whose citation is not a line of the rubric it was given (case and spacing aside; a quoted part of at least 12 characters counts) is dropped: that order says good enough, `worst_part` is cleared and the complaint is kept as `ungrounded` (shown to the author as `ignored_complaint`). `Judgement` gains `citation` and `ungrounded`.
 - The flag is kept in the run's context (`judge_cites`), so a replay judges the same way; section sub-agents inherit it. Off by default; for the shapes arm it is refused.
+## 2026-12-17 (`claude/run-plan-page`)
+
+**The run page shows what a diagram run started from: the starting picture, the steps before its first turn, and the parts**
+Jonathan: the agent page should show the intermediate steps and the images and descriptions used.
+- `GET /api/runs/{id}/plan` (`diagrams/plan.py`): the starting drawing (the part `draft` the author began from, rendered on the brief's canvas and stored once), the steps before the first turn (the layout a planner wrote, the descriptions of the parts, the overview, or the description a one-go drawing came from: what each model was sent and answered) and the parts drawn by agents of their own (their final drawing and a link to each run). Empty for a run that started blank. The steps are found through the runs linked to the author's run, or, for runs made before they were linked, by the brief and the experiment.
+- The run page has a section "Plan before the first turn" (hidden when there is nothing); `diagram-export` takes its starting picture and steps from the same code, and its manifest `before` now also covers the parts and gold arms.
 ## 2026-12-18 (`claude/site-update-svg-review`)
 
 
