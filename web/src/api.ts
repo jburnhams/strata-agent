@@ -35,6 +35,8 @@ export type ArmRow = Schema<'ArmRow'>
 export type RoundReviewRow = Schema<'RoundReviewRow'>
 export type RoundReviewDoc = Schema<'RoundReviewDoc'>
 export type RoundView = Schema<'RoundView'>
+export type AuthoringRunRow = Schema<'AuthoringRunRow'>
+export type AuthoringRunDoc = Schema<'AuthoringRunDoc'>
 export type SystemStatus = Schema<'StrataAgentSystemInfo'>
 
 export const api = createTypedApi<paths>()
@@ -58,6 +60,8 @@ export const keys = {
   reviewsList: (filters: object) => ['reviews', 'list', filters] as const,
   reviewsSummary: (repo: string, q: string, number: string, arm: object) => ['reviews', 'summary', repo, q, number, arm] as const,
   reviewArms: (since: string, bySize: boolean) => ['reviews', 'arms', since, bySize] as const,
+  authoring: ['authoring'] as const,
+  authoringRun: (id: number) => ['authoring', id] as const,
   roundReviews: ['round-reviews'] as const,
   roundReview: (runId: number) => ['round-reviews', runId] as const,
   bench: ['bench'] as const,

@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-18 (`claude/authoring-page`)
+
+**An Authoring page: every version an authoring run wrote, what each reader said and what changed**
+Jonathan: the candidates page was the next open item after the Round spec kind went live.
+- `authoring/saved.py`, `GET /api/authoring` and `/api/authoring/{id}`: runs with their result, and a run's brief (hidden keys removed), models, the sources it was checked against, each version with its text, a unified diff from its parent, each reader's summary and problems (findings listed as `severity (category): title`), scores and the proposed or chosen version.
+- Web: Authoring in the nav, `/authoring` (list) and `/authoring/:id` (versions, readings, diffs); read only, adoption stays a person's (`flashtap kinds adopt`). `openapi.json` and generated types follow.
+- Tests: `test_authoring.py` (a saved run read back, a reading's shape, 404), `web/tests/integration/AuthoringScreen.test.tsx`. No visual baselines: the Round reviews page has none either.
+
 ## 2026-12-18 (`claude/judge-stall`)
 
 **No progress: the same complaint again makes the judge look again, and a third time lets the author stop** (svg arms)

@@ -37,6 +37,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/authoring": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Authoring Runs */
+        get: operations["get_authoring_runs_api_authoring_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/authoring/{authoring_run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Authoring Run */
+        get: operations["get_authoring_run_api_authoring__authoring_run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bench/runs": {
         parameters: {
             query?: never;
@@ -1015,6 +1049,69 @@ export interface components {
             /** Size Bytes */
             size_bytes: number;
         };
+        /** AuthoringRunDoc */
+        AuthoringRunDoc: {
+            /**
+             * Adoption
+             * @default
+             */
+            adoption: string;
+            /** Brief */
+            brief: {
+                [key: string]: unknown;
+            };
+            /** Candidate List */
+            candidate_list: components["schemas"]["CandidateView"][];
+            /** Candidates */
+            candidates: number;
+            /** Chosen Version */
+            chosen_version: number | null;
+            /** Created */
+            created: string;
+            /** Id */
+            id: number;
+            /** Judgement Mode */
+            judgement_mode: string;
+            /** Kind */
+            kind: string;
+            /** Models */
+            models: {
+                [key: string]: string;
+            };
+            /** Passed Version */
+            passed_version: number | null;
+            /** Proposed Version */
+            proposed_version: number | null;
+            /** Run Id */
+            run_id: number | null;
+            /** Source Names */
+            source_names: string[];
+            /** Status */
+            status: string;
+        };
+        /** AuthoringRunRow */
+        AuthoringRunRow: {
+            /** Candidates */
+            candidates: number;
+            /** Created */
+            created: string;
+            /** Id */
+            id: number;
+            /** Judgement Mode */
+            judgement_mode: string;
+            /** Kind */
+            kind: string;
+            /** Models */
+            models: {
+                [key: string]: string;
+            };
+            /** Passed Version */
+            passed_version: number | null;
+            /** Run Id */
+            run_id: number | null;
+            /** Status */
+            status: string;
+        };
         /** AutoGate */
         AutoGate: {
             /**
@@ -1169,6 +1266,29 @@ export interface components {
             matched_tp_count: number;
             /** Novel Tp Count */
             novel_tp_count: number;
+        };
+        /** CandidateView */
+        CandidateView: {
+            /** Code Problems */
+            code_problems: number;
+            /** Diff */
+            diff: string;
+            /** Parent Version */
+            parent_version: number | null;
+            /** Passed */
+            passed: boolean;
+            /** Produced By */
+            produced_by: string;
+            /** Readings */
+            readings: components["schemas"]["ReadingView"][];
+            /** Scores */
+            scores: {
+                [key: string]: number;
+            };
+            /** Text */
+            text: string;
+            /** Version */
+            version: number;
         };
         /** ChannelRef */
         ChannelRef: {
@@ -1846,6 +1966,19 @@ export interface components {
              * @enum {string}
              */
             status: "open" | "triaged" | "resolved" | "wontfix";
+        };
+        /** ReadingView */
+        ReadingView: {
+            /** Model */
+            model: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Problems */
+            problems: string[];
+            /** Reader */
+            reader: string;
+            /** Summary */
+            summary: string;
         };
         /**
          * ReplyRequest
@@ -2854,6 +2987,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_authoring_runs_api_authoring_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthoringRunRow"][];
+                };
+            };
+        };
+    };
+    get_authoring_run_api_authoring__authoring_run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                authoring_run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthoringRunDoc"];
                 };
             };
             /** @description Validation Error */

@@ -60,6 +60,7 @@ from strataagent import (
     system,
     worker,
 )
+from strataagent.authoring import saved as authoring_saved
 from strataagent.diagrams import plan
 from strataagent.review import bench_results
 from strataagent.review import listing as review_listing
@@ -210,6 +211,14 @@ def create_app() -> FastAPI:
     @app.get("/api/round-reviews/{run_id}")
     def get_round_review(run_id: int, s: DbSession) -> round_saved.RoundReviewDoc:
         return round_saved.get_review(s, run_id)
+
+    @app.get("/api/authoring")
+    def get_authoring_runs(s: DbSession) -> list[authoring_saved.AuthoringRunRow]:
+        return authoring_saved.list_runs(s)
+
+    @app.get("/api/authoring/{authoring_run_id}")
+    def get_authoring_run(authoring_run_id: int, s: DbSession) -> authoring_saved.AuthoringRunDoc:
+        return authoring_saved.get_run(s, authoring_run_id)
 
     @app.get("/api/vectorise/backends")
     def get_vectorise_backends() -> list[vec_backends.BackendInfo]:

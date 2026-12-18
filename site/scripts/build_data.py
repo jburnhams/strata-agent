@@ -123,7 +123,12 @@ def build_evals(records: Path, extra: list[Path]) -> None:
 
 
 def build_features(folder: Path) -> None:
-    status = {"implemented": "implemented", "partial": "partial", "prototype": "prototype", "not-started": "not_started"}
+    status = {
+        "implemented": "implemented",
+        "partial": "partial",
+        "prototype": "prototype",
+        "not-started": "not_started",
+    }
     rows = []
     for path in sorted(folder.glob("FEAT-*.yaml")):
         d = yaml.safe_load(path.read_text())
@@ -159,7 +164,9 @@ def build_decisions(folder: Path) -> None:
     rows = []
     for path in sorted(folder.glob("DEC-*.yaml")):
         d = yaml.safe_load(path.read_text())
-        evidence = [e["ref"] for e in d.get("evidence") or [] if isinstance(e, dict) and e.get("ref", "").startswith("EVAL-")]
+        evidence = [
+            e["ref"] for e in d.get("evidence") or [] if isinstance(e, dict) and e.get("ref", "").startswith("EVAL-")
+        ]
         rows.append(
             scrub_all(
                 {
@@ -182,7 +189,10 @@ def build_decisions(folder: Path) -> None:
 def write_gaps_doc(path: Path, features: Path) -> None:
     """Refresh the counts and the feature table of docs/agent-design-gaps.md from the implementation records."""
     rows = [yaml.safe_load(p.read_text()) for p in sorted(features.glob("FEAT-*.yaml"))]
-    count = {k: sum(1 for r in rows if r["implementation"] == k) for k in ("implemented", "partial", "prototype", "not-started")}
+    count = {
+        k: sum(1 for r in rows if r["implementation"] == k)
+        for k in ("implemented", "partial", "prototype", "not-started")
+    }
     newest = max(str(r.get("last_verified", "")) for r in rows)
     table = [
         "| Feature | Design | Implementation | Evidence | What the record says (first sentences) |",
@@ -192,7 +202,12 @@ def write_gaps_doc(path: Path, features: Path) -> None:
         note = " ".join(str(r.get("note", "")).split()).replace("|", "/")
         if len(note) > 330:
             note = note[:327].rsplit(" ", 1)[0] + "..."
-        impl = r["implementation"].replace("not-started", "**not started**").replace("prototype", "**prototype**").replace("partial", "**partial**")
+        impl = (
+            r["implementation"]
+            .replace("not-started", "**not started**")
+            .replace("prototype", "**prototype**")
+            .replace("partial", "**partial**")
+        )
         table.append(f"| {r['id']} | {r['design_status']} | {impl} | {r['evidence_level']} | {note} |")
     text = path.read_text()
     head_end = text.index("- Source:")
