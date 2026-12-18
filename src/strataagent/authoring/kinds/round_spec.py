@@ -232,6 +232,7 @@ ROUNDS:
 {rounds}"""
 SANITY_SCHEMA: dict[str, Any] = {
     "type": "object",
+    "additionalProperties": False,  # Anthropic's structured output refuses a schema without it
     "required": ["wording_clear", "nothing_given_away", "feedback_teaches", "safe_and_true", "problems", "verdict"],
     "properties": {
         **{

@@ -7,7 +7,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 **Authoring: one model may fill every role; the sanity reading no longer fails on what a template cannot fix**
 Jonathan: the different-models rule is too strict and unevidenced; Haiku (or Gemini Flash, GLM 5.3) for these runs.
 - `runner.check_models` only requires a model for the author and each reader; the same model may fill all of them (the roles have different prompts). docs/authoring.md and the tests follow.
-- Round spec kind: the sanity prompt does not fail a plural or article slip that only some words cause (the prompt is one template for every word), and the author is told not to chase it. The first live run failed only on "Where is the scissors?".
+- Round spec kind: the sanity prompt does not fail a plural or article slip that only some words cause (the prompt is one template for every word), and the author is told not to chase it. The sanity schema sets `additionalProperties: false` (the Anthropic API refused it without, so a Haiku sanity reader never ran). The first live run failed only on "Where is the scissors?".
 
 ## 2026-12-18 (`claude/round-spec-kind`)
 
