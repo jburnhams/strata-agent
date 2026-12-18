@@ -5,6 +5,7 @@ import { REPO_URL, SNAPSHOT_DATE, STRATA_VOICE_URL } from "./content/siteData";
 import { ArchitecturePage } from "./pages/ArchitecturePage";
 import { EvalsPage } from "./pages/EvalsPage";
 import { DrawingPage } from "./pages/DrawingPage";
+import { MemoryPage } from "./pages/MemoryPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { ProcessPage } from "./pages/ProcessPage";
 import { ReviewPage } from "./pages/ReviewPage";
@@ -14,6 +15,7 @@ const NAV_ITEMS = [
   { to: "/architecture", label: "Architecture" },
   { to: "/review", label: "Code Review" },
   { to: "/drawing", label: "SVG Drawing" },
+  { to: "/memory", label: "Memory" },
   { to: "/evals", label: "Evals" },
   { to: "/process", label: "Process" },
 ];
@@ -68,6 +70,7 @@ export function App() {
           <Route path="/architecture" element={<ArchitecturePage />} />
           <Route path="/review" element={<ReviewPage />} />
           <Route path="/drawing" element={<DrawingPage />} />
+          <Route path="/memory" element={<MemoryPage />} />
           <Route path="/evals" element={<EvalsPage />} />
           <Route path="/process" element={<ProcessPage />} />
         </Routes>

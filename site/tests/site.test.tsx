@@ -59,6 +59,13 @@ describe("strata-agent documentation site", () => {
     expect(screen.getAllByText(/aorta hangs free/i).length).toBeGreaterThanOrEqual(1);
   });
 
+  it("renders the memory page with the trials and live counts", () => {
+    renderAt("/memory");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Memory and retrospectives/i);
+    expect(screen.getByText("EVAL-RETROSPECT-AB", { selector: "span" })).toBeInTheDocument();
+    expect(screen.getByText("None yet")).toBeInTheDocument();
+  });
+
   it("renders the process page explaining agentic coding and shared stack", () => {
     renderAt("/process");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/How strata-agent is built/i);

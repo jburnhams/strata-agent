@@ -219,3 +219,28 @@ export const REVIEW_DATA = {
     { reviewer: "greptile-apps", findings: 174, valid: 26, resolved: 98 },
   ],
 };
+
+/** From the live records on the date given (`learning_candidates`, `problem_reports`, `run.retrospective` runs); a snapshot. */
+export const MEMORY_DATA = {
+  asOf: "2026-12-18",
+  retrospectiveRuns: 187,
+  retrospectiveDone: 186,
+  retrospectiveCostPerRun: 0.0003,
+  candidates: 10,
+  promoted: 0,
+  reports: 376,
+  reportsOpen: 376,
+  byArea: [
+    { area: "diagram.specialist", reports: 185, kind: "Almost all setup blockers: a model assigned to the template that has no chat role, so the run failed before any turn. Infrastructure, not agent insight." },
+    { area: "diagram.draw-svg", reports: 149, kind: "Harness and tool impairments: the judge (22), write_svg (5), Complete (4), and brief rules that cannot all be met (no background and no text, but a preset background)." },
+    { area: "story.write", reports: 18, kind: "Checker tools called by name rather than through Read; limits the judge and the code disagree on." },
+    { area: "round-review.review", reports: 13, kind: "Tool impairments in the Solve tool." },
+    { area: "redraw.draw", reports: 8, kind: "Reports from the redraw harness." },
+  ],
+  examples: [
+    "Grep without an artifact ref fails repeatedly and wastes turns.",
+    "Judge key-fact fixes demanded 14 to 16 word sentences while the code limit is 10.",
+    "Universal checks flag crossings between separate line elements but not within a multi-segment path.",
+    "Checker tools are invoked by name (judge, sanity, structure), not via Read; repeated Read calls failed.",
+  ],
+};
