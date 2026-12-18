@@ -25,4 +25,26 @@ stop (every requirement is met and nothing large is still wrong).
 Answer with one JSON object and nothing else:
 {"closer": "A" | "B" | "same", "good_enough": "yes" | "no", "worst_part": "the requirement it breaks and how", "worst_element": "shape id or empty", "reason": "why, in two sentences at most"}"""
 
-__all__ = ["JUDGE_PROMPT", "JUDGE_TEMPLATE", "JudgeFailed", "Judgement", "judge_step", "parse_verdict", "spend_note"]
+CITED_PROMPT = JUDGE_PROMPT.replace(
+    "Answer with one JSON object and nothing else:",
+    """Every complaint has to rest on the list. Before you say something needs work or that the drawing is not good enough to stop,
+find the line of "What the picture has to get right" that it breaks and copy that line (or a clear part of it) word for word
+into "citation". A thing that would only be nicer, a detail nobody asked for, or something the list does not mention is not a
+complaint: if you cannot copy a line that is broken, good_enough is "yes" and worst_part and citation are empty strings.
+
+Answer with one JSON object and nothing else:""",
+).replace(
+    '"worst_part": "the requirement it breaks and how",',
+    '"worst_part": "the requirement it breaks and how, or empty", "citation": "the line copied from the list, or empty",',
+)
+
+__all__ = [
+    "CITED_PROMPT",
+    "JUDGE_PROMPT",
+    "JUDGE_TEMPLATE",
+    "JudgeFailed",
+    "Judgement",
+    "judge_step",
+    "parse_verdict",
+    "spend_note",
+]

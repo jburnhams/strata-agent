@@ -1097,6 +1097,7 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             session_factory=session_factory,
             skip={(r.brief, r.arm, r.repeat) for r in earlier},
             experiment=a.experiment,
+            judge_cites=a.judge_cites,
         )
     rows = [*earlier, *rows]
     for r in rows:
@@ -1570,6 +1571,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     da.add_argument("--font", action="append", help="a .ttf/.otf file labels are drawn in (repeatable)")
     da.add_argument("--model", help="author model id (default: diagram_model setting)")
     da.add_argument("--judge-model", help="judge model id (default: diagram_judge_model setting)")
+    da.add_argument(
+        "--judge-cites",
+        action="store_true",
+        help="svg arms: the judge must cite the requirement line behind each complaint; an uncited complaint does not count",
+    )
     da.add_argument("--allow-paid", action="store_true", help="allow a model outside the free groups")
     da.add_argument("--max-turns", type=int, default=30)
     da.add_argument("--max-cost", type=float, default=1.0, help="USD budget per run, judge included")
