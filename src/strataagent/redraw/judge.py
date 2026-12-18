@@ -37,6 +37,13 @@ Answer with one JSON object and nothing else:
 {"closer": "A" | "B" | "same", "good_enough": "yes" | "no", "worst_part": "what most needs work", "reason": "why, in two sentences at most"}"""
 
 
+def settles(verdict: object, done: object, kept: bool) -> bool:
+    """Whether a verdict makes the approved drawing "good enough to stop". A kept step that is good enough does. So does a step
+    judged "same" (the judge could not tell it from the approved drawing) that is good enough: the approved drawing is, then,
+    and reverting the step does not take that back. A worse or unverified step says nothing about the approved drawing."""
+    return done == "yes" and (kept or verdict == "same")
+
+
 class Judgement(ApiModel):
     """The outcome of judging one step."""
 

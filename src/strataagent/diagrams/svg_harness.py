@@ -155,6 +155,9 @@ class SvgSession:
             self.approved_version = self.version
             self.approved_done = done
         else:
+            self.approved_done = self.approved_done or (
+                done and self.approved_version > 0
+            )  # a "same" verdict that is good enough settles an approved drawing
             self.source = self.approved
             self.snapshot()
 
@@ -884,7 +887,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
         vs.judgements += verdicts
         vs.last = verdict
         kept = verdict.verdict == "better"
-        vs.apply_judgement(kept=kept, done=kept and verdict.done == "yes")
+        vs.apply_judgement(kept=kept, done=judge.settles(verdict.verdict, verdict.done, kept))
         accepted = (
             [harness.store_artifact(ctx, vs.approved.encode(), kind="diagram_svg", media_type="image/svg+xml")]
             if kept

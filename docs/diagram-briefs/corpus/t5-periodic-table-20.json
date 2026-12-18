@@ -98,7 +98,7 @@
   },
   {
    "id": "key",
-   "what": "a colour key explaining the six colours"
+   "what": "a colour key of seven swatches, each with its family name beside it: Alkali metal, Alkaline earth, Metal, Nonmetal, Halogen, Noble gas, Metalloid"
   }
  ],
  "labels": [
@@ -148,6 +148,7 @@
   "Nonmetal",
   "Halogen",
   "Noble gas",
+  "Metalloid",
   "The first twenty elements"
  ],
  "relations": [

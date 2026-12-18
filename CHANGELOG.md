@@ -2,6 +2,16 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-18 (`claude/draw-harness-fixes`)
+
+**Two harness bugs behind the biggest open problem reports of the diagram draw runs** (24 reports on the label refusal, 38 on `Complete`)
+Jonathan: look at the biggest problem clusters, then fix the real ones.
+- Section labels (`brief.py`: `DiagramBrief.element_labels`, `section`): a section sub-agent was told "The brief lists no labels, so draw no text" unless the parent listed labels, so a tile whose description says "box 1 H" could not carry `1` or `H` (periodic-table runs). A section now prints the brief's labels its own elements name, as whole words or phrases (`1` is not found in `10`; a label of two characters or fewer must match in case), plus any it is given.
+- `Complete` gate (`redraw/judge.py` `settles`; `apply_judgement` in the redraw, shapes and svg harnesses and their replays): a step the judge could not tell from the approved drawing (`same`) and called good enough was reverted and its "good enough" thrown away, so `Complete` was refused with "did not say the approved drawing is good enough to stop" although the judge said so. Such a verdict now settles an approved drawing; `worse` and `unverified` still do not, and nothing approved yet is never settled.
+- `docs/diagram-briefs/corpus/t5-periodic-table-20.json`: the colour key now names its seven families (the palette has seven; the brief said six and had no `Metalloid` label).
+- Triage on the live service: the 185 `diagram.specialist` "model has no chat role" reports were made on 15 Dec while specialist arms were first built; since #125 a specialist's drawing is a bare recorded run, so they were marked resolved.
+- Tests: `test_redraw.py` (a reverted `same` verdict settles; `settles` table), `test_diagrams_svg.py` (the svg session), `test_diagram_profiles.py` (section labels).
+
 ## 2026-12-18 (`claude/authoring-page`)
 
 **An Authoring page: every version an authoring run wrote, what each reader said and what changed**

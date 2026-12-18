@@ -153,6 +153,9 @@ class DiagramSession:
             self.approved_version = self.version
             self.approved_done = done
         else:
+            self.approved_done = self.approved_done or (
+                done and self.approved_version > 0
+            )  # a "same" verdict that is good enough settles an approved drawing
             self.drawing = self.approved.model_copy(deep=True)
             self.snapshot()
 
@@ -472,7 +475,7 @@ def build_tool_group(vs: DiagramSession) -> ToolGroup:
         vs.judgements += 1
         vs.last = verdict
         kept = verdict.verdict == "better"
-        vs.apply_judgement(kept=kept, done=kept and verdict.done == "yes")
+        vs.apply_judgement(kept=kept, done=judge.settles(verdict.verdict, verdict.done, kept))
         # In the result, so the run's own record says which drawing each verdict accepted.
         accepted = (
             [store_artifact(ctx, vs.approved.to_svg().encode(), kind="diagram_svg", media_type="image/svg+xml")]
@@ -758,7 +761,9 @@ def rebuild_session(
             kept = bool(recorded.get("kept"))
             if recorded.get("verdict") != "reverted":
                 vs.judgements += int(recorded.get("verdicts") or 1)
-            vs.apply_judgement(kept=kept, done=kept and recorded.get("good_enough_to_stop") == "yes")
+            vs.apply_judgement(
+                kept=kept, done=judge.settles(recorded.get("verdict"), recorded.get("good_enough_to_stop"), kept)
+            )
             if svg_arm and "finding" in recorded:  # the no-progress count is what the verdict recorded
                 cast(Any, vs).last_finding = str(recorded.get("finding") or "")
                 cast(Any, vs).repeats = int(recorded.get("finding_repeats") or 0)
