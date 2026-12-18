@@ -8,6 +8,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 Jonathan: two rows of the last experiments died on `IdleInTransactionSessionTimeout` and were never retried (only a failed model call was).
 - `arms.compare`, on a `DBAPIError` (the server ended the connection: a transaction left idle past its limit, a restart), tries it again `INFRA_RETRIES` times (on a new session when parallel; the shared one after a rollback when serial); after that the row is `infra` (left out of the arm's denominators) instead of a miss. A cut after the author's run was made is not asked again (that would pay for the whole run twice): the row is `infra` with its `run_id`, readable with `rows_from_db`.
 - Not done: finding what holds a transaction open for over two minutes (the live server's limit) during a slow model call; the retry only makes the comparison survive it.
+## 2026-12-18 (`claude/judge-cites`)
+
+**A judge that must cite: a complaint counts only when it quotes a requirement** (`diagram-arms --judge-cites`, svg arms)
+Jonathan: of the briefs no arm gets accepted, two were blocked by judge complaints the brief never asked for (a key entry for a grey, links the brief does not list); try a judge that has to cite the rule or part of the spec behind each finding.
+- `diagrams/judge.CITED_PROMPT`: the judge copies the line of "what the picture has to get right" that its worst part breaks into `citation`, and says good enough when it cannot.
+- `redraw/judge.ground`: after each order's answer, a complaint (`good_enough` "no") whose citation is not a line of the rubric it was given (case and spacing aside; a quoted part of at least 12 characters counts) is dropped: that order says good enough, `worst_part` is cleared and the complaint is kept as `ungrounded` (shown to the author as `ignored_complaint`). `Judgement` gains `citation` and `ungrounded`.
+- The flag is kept in the run's context (`judge_cites`), so a replay judges the same way; section sub-agents inherit it. Off by default; for the shapes arm it is refused.
 ## 2026-12-17 (`claude/run-plan-page`)
 
 **The run page shows what a diagram run started from: the starting picture, the steps before its first turn, and the parts**

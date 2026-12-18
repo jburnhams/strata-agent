@@ -46,6 +46,9 @@ class Judgement(ApiModel):
     # A judge with no reference (a diagram judged against its brief) also names the shape that most needs work.
     worst_element: str = ""
     reason: str = ""
+    # With a citing judge: the requirement line the complaint rests on, and the complaint when it cited none (not counted).
+    citation: str = ""
+    ungrounded: str = ""
     cost_usd: float = 0.0
     child_run_ids: list[int] = Field(default_factory=lambda: [])
 
@@ -71,6 +74,30 @@ def parse_verdict(text: str) -> dict[str, Any]:
     return data
 
 
+def _norm(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def ground(payload: dict[str, Any], rubric: list[str]) -> dict[str, Any]:
+    """A verdict from a judge that has to cite: a complaint (good_enough "no") counts only when its `citation` is a line of the
+    rubric it was given (copied, case and spacing aside; a quoted part of a line of at least 12 characters also counts). A complaint
+    that cites nothing the judge was told is dropped: it is recorded as `ungrounded`, its worst_part is cleared and the order's
+    good_enough becomes "yes" (nothing in the brief is broken)."""
+    cited = _norm(str(payload.get("citation") or ""))
+    lines = [_norm(r) for r in rubric]
+    grounded = bool(cited) and any(cited == line or (len(cited) >= 12 and cited in line) for line in lines)
+    if payload.get("good_enough") == "no" and not grounded:
+        return {
+            **payload,
+            "good_enough": "yes",
+            "ungrounded": str(payload.get("worst_part") or payload.get("reason") or ""),
+            "worst_part": "",
+            "worst_element": "",
+            "citation": "",
+        }
+    return payload
+
+
 def _ask(
     ctx: ToolContext,
     *,
@@ -83,6 +110,7 @@ def _ask(
     prompt: str = JUDGE_PROMPT,
     template: str = JUDGE_TEMPLATE,
     context: str = "",
+    cite: bool = False,
 ) -> tuple[dict[str, Any], int, float]:
     """One verdict from one model call, kept as a child run so its cost and words are on the record; one retry.
 
@@ -126,7 +154,8 @@ def _ask(
         if row.status != "done":
             raise JudgeFailed(str(outcome.get("error") or f"the judge run ended {row.status}"))
         try:
-            return parse_verdict(str(outcome.get("summary") or "")), row.id, cost
+            verdict = parse_verdict(str(outcome.get("summary") or ""))
+            return (ground(verdict, rubric) if cite else verdict), row.id, cost
         except ValueError as e:
             problem = str(e)
     raise JudgeFailed(problem)
@@ -145,6 +174,7 @@ def judge_step(
     prompt: str = JUDGE_PROMPT,
     template: str = JUDGE_TEMPLATE,
     context: str = "",
+    cite: bool = False,
 ) -> Judgement:
     """Judge `candidate` against `previous` for closeness to the reference, in both orders (§4h rule 4).
 
@@ -163,6 +193,7 @@ def judge_step(
         prompt=prompt,
         template=template,
         context=context,
+        cite=cite,
     )
     second, id2, cost2 = _ask(
         ctx,
@@ -175,6 +206,7 @@ def judge_step(
         prompt=prompt,
         template=template,
         context=context,
+        cite=cite,
     )
     ids = [id1, id2]
     cost = round(cost1 + cost2, 6)
@@ -196,6 +228,8 @@ def judge_step(
         done=done,
         worst_part=str(first.get("worst_part") or second.get("worst_part") or ""),
         worst_element=str(first.get("worst_element") or second.get("worst_element") or ""),
+        citation="" if both_good else str(first.get("citation") or second.get("citation") or ""),
+        ungrounded=str(first.get("ungrounded") or second.get("ungrounded") or ""),
         reason=str(first.get("reason") or "")
         if verdict != "unverified"
         else f"Order 1: {first.get('reason')} Order 2: {second.get('reason')}",
