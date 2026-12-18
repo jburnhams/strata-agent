@@ -648,6 +648,7 @@ def _context(
     profile: str | None = None,
     start: dict[str, str] | None = None,
     experiment: str | None = None,
+    judge_cites: bool = False,
 ) -> dict[str, Any]:
     return {
         "workload": WORKLOAD,
@@ -659,6 +660,7 @@ def _context(
         "retrospect": retrospect,
         **({"start": start} if start else {}),
         **({"experiment": experiment} if experiment else {}),
+        **({"judge_cites": True} if judge_cites else {}),
     }
 
 
@@ -698,13 +700,19 @@ def rebuild_session(
     restart or a parked batch cannot change a drawing the judge already ruled on."""
     c = spec.context
     svg_arm = c.get("arm") == svg_harness.ARM
+    extra: dict[str, Any] = {}
+    if svg_arm:
+        extra["profile"] = str(c.get("profile") or "") or None
+        if c.get("start"):
+            extra["start_xml"] = str(c["start"]["xml"])
+        if c.get("judge_cites"):
+            extra["judge_cites"] = True
     made = (svg_harness.new_session if svg_arm else new_session)(
         DiagramBrief.model_validate(c["brief"]),
         font_files=_font_list(c),
         judge_model=str(c.get("judge_model") or settings.diagram_judge_model()),
         client=client,
-        **({"profile": str(c.get("profile") or "") or None} if svg_arm else {}),
-        **({"start_xml": str(c["start"]["xml"])} if svg_arm and c.get("start") else {}),
+        **extra,
     )
     vs = made
     tools = (
@@ -930,11 +938,14 @@ def run_diagram(
     start_xml: str | None = None,
     start_model: str | None = None,
     experiment: str | None = None,
+    judge_cites: bool = False,
 ) -> DiagramResult:
     """Draw `brief` to the end (for `high` priority) and record the last approved drawing. `start_xml` (svg arm only) is a first
     drawing by a specialist model, `start_model`, placed as the part `draft` before the author's first turn: it is stored in the
     run's context, so a replay starts from the same drawing. `experiment` names the comparison the run belongs to (kept in the run's
     context, so its runs are found, read back and told apart from product runs by that name)."""
+    if judge_cites and arm != "svg":
+        raise ValueError("A citing judge is for the svg arm.")
     if start_xml and arm != "svg":
         raise ValueError("A starting drawing is for the svg arm: the shapes arm draws from nothing.")
     fonts = resolve_fonts(brief, font_files)
@@ -961,7 +972,13 @@ def run_diagram(
     client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
     if arm == "svg":
         svg_session = svg_harness.new_session(
-            brief, font_files=fonts, judge_model=judge_name, client=client, profile=profile, start_xml=start_xml
+            brief,
+            font_files=fonts,
+            judge_model=judge_name,
+            client=client,
+            profile=profile,
+            start_xml=start_xml,
+            judge_cites=judge_cites,
         )
         tools = svg_harness.build_tool_group(svg_session)
     else:
@@ -994,6 +1011,7 @@ def run_diagram(
             profile,
             {"xml": start_xml, "model": start_model or ""} if start_xml else None,
             experiment,
+            judge_cites,
         ),
     )
     run = engine.create_run(s, spec)

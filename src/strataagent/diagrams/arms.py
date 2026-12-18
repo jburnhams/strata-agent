@@ -208,6 +208,7 @@ def compare(
     score_model: str | None = None,
     specialist_run: Callable[..., dict[str, Any]] | None = None,
     experiment: str | None = None,
+    judge_cites: bool = False,
 ) -> list[ArmRow]:
     """Run every brief through every arm `runs` times. Arms alternate within a brief so a service that slows down or
     rate limits does not favour one arm. A run that cannot start or breaks is a row with `error` and `met` False (it
@@ -247,6 +248,7 @@ def compare(
                 profile=profile,
                 model=model,
                 judge_model=judge_model,
+                judge_cites=judge_cites,
                 allow_paid=allow_paid,
                 font_files=font_files,
                 max_turns=max_turns,
@@ -329,6 +331,7 @@ def compare(
                         profile=profile,
                         model=model,
                         judge_model=judge_model,
+                        judge_cites=judge_cites,
                         allow_paid=allow_paid,
                         font_files=font_files,
                         max_turns=components.PART_TURNS,

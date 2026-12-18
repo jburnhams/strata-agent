@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-18 (`claude/judge-cites`)
+
+**A judge that must cite: a complaint counts only when it quotes a requirement** (`diagram-arms --judge-cites`, svg arms)
+Jonathan: of the briefs no arm gets accepted, two were blocked by judge complaints the brief never asked for (a key entry for a grey, links the brief does not list); try a judge that has to cite the rule or part of the spec behind each finding.
+- `diagrams/judge.CITED_PROMPT`: the judge copies the line of "what the picture has to get right" that its worst part breaks into `citation`, and says good enough when it cannot.
+- `redraw/judge.ground`: after each order's answer, a complaint (`good_enough` "no") whose citation is not a line of the rubric it was given (case and spacing aside; a quoted part of at least 12 characters counts) is dropped: that order says good enough, `worst_part` is cleared and the complaint is kept as `ungrounded` (shown to the author as `ignored_complaint`). `Judgement` gains `citation` and `ungrounded`.
+- The flag is kept in the run's context (`judge_cites`), so a replay judges the same way; section sub-agents inherit it. Off by default; for the shapes arm it is refused.
+
 ## 2026-12-18 (`claude/round-spec-kind`)
 
 **The first real authoring kind: a Flashtap round written as a spec file, and `strata-agent author`**
