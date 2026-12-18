@@ -6,6 +6,8 @@ compares pairwise in both orders, answers `unverified` when the orders disagree,
 author, and never ends the run. What differs is that it has **no reference picture**: the brief's requirements, and the
 elements and positions the brief names, are its whole rubric, and it names the element id that most needs work."""
 
+import re
+
 from strataagent.redraw.judge import JudgeFailed, Judgement, judge_step, parse_verdict, spend_note
 
 JUDGE_TEMPLATE = "diagram.judge"
@@ -38,13 +40,47 @@ Answer with one JSON object and nothing else:""",
     '"worst_part": "the requirement it breaks and how, or empty", "citation": "the line copied from the list, or empty",',
 )
 
+REPEATS_RECONSIDER = (
+    1  # the same complaint a second time in a row: the judge is asked again, the author told to reconsider
+)
+REPEATS_STALL = 2  # a third time: no progress is being made, and the author may stop
+
+RECONSIDER = (
+    "Your last verdict's complaint was: {finding!r}. The drawing may have changed since (or not). Look again at what is on the page "
+    "now. Is that still broken, and does it rest on a line of the list? If you still say so, point to what is wrong in this picture "
+    "in other words than before: where it is and what would fix it. If it is met, or it is not on the list, say good enough."
+)
+
+
+def finding_key(j: Judgement) -> str:
+    """The complaint of a verdict that is not good enough, as comparable words (empty when it is good enough or says nothing)."""
+    if j.done != "no":
+        return ""
+    return " ".join(re.sub(r"[^a-z0-9\[\]_ ]+", " ", f"{j.worst_element} {j.worst_part}".lower()).split())
+
+
+def same_finding(a: str, b: str) -> bool:
+    """The same complaint as last time: the same words, or nearly (at least 80% of the words shared)."""
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    wa, wb = set(a.split()), set(b.split())
+    return len(wa & wb) / len(wa | wb) >= 0.8
+
+
 __all__ = [
     "CITED_PROMPT",
     "JUDGE_PROMPT",
     "JUDGE_TEMPLATE",
+    "RECONSIDER",
+    "REPEATS_RECONSIDER",
+    "REPEATS_STALL",
     "JudgeFailed",
     "Judgement",
+    "finding_key",
     "judge_step",
     "parse_verdict",
+    "same_finding",
     "spend_note",
 ]

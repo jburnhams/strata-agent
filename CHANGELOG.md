@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-18 (`claude/judge-stall`)
+
+**No progress: the same complaint again makes the judge look again, and a third time lets the author stop** (svg arms)
+Jonathan: a run needs a way to see it is stuck: when the judge gives the same finding as last time, reprompt it to reconsider or rephrase, or let the author complete saying no more progress is possible.
+- `judge.finding_key` / `same_finding`: a complaint (a verdict that is not good enough) is the same as the last when its words match, or at least 80% of them do.
+- The second time in a row, the judge is asked once more (same pictures, told its last complaint and to look again and say it differently, or call it good enough if it is met or not on the list) and the author is told to do something different or check the complaint holds. The third time the result says `stalled`: the author may call `Complete` without the judge's approval, saying what is left and why. Kept in the judge result (`finding`, `finding_repeats`) so a replay restores the count.
+- `DiagramResult.stalled` and `ArmRow.stalled` name the complaint a run stopped on; such a run is `done` but never `met`, so it is told apart from a judge-approved one and from a budget stop.
+
 ## 2026-12-18 (`claude/judge-cites`)
 
 **A judge that must cite: a complaint counts only when it quotes a requirement** (`diagram-arms --judge-cites`, svg arms)

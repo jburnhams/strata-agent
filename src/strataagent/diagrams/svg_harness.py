@@ -12,6 +12,7 @@ Which arm draws better is not decided by argument: `scripts/diagram_arms.py` run
 import io
 import json
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -133,6 +134,9 @@ class SvgSession:
     judgements: int = 0
     approved_done: bool = False
     last: judge.Judgement | None = None
+    # No progress: the judge's last complaint (as `judge.finding_key`) and how many times in a row it came back (0: new).
+    last_finding: str = ""
+    repeats: int = 0
     judge_cites: bool = (
         False  # the judge must cite the requirement behind each complaint (an uncited one does not count)
     )
@@ -194,6 +198,20 @@ def diff_pngs(before: bytes, after: bytes) -> tuple[bytes, float, list[int] | No
     out = io.BytesIO()
     canvas.save(out, format="PNG")
     return out.getvalue(), float(changed.mean()), box
+
+
+def _progress_note(repeats: int) -> str:
+    if repeats >= judge.REPEATS_STALL:
+        return (
+            f"The judge has now given this same complaint {repeats + 1} times in a row: the last changes did not move it. Either try "
+            "a quite different way of meeting it, or, if it cannot be met (the requirement is not in the brief, or the brief rules "
+            "the fix out), call Complete with status done and say in the summary what is left and why. That is recorded as stopped "
+            "without the judge's approval."
+        )
+    return (
+        "The judge gave the same complaint as last time. Either your change did not address it (do something different), or "
+        "the complaint may not hold: check that the requirement it names is in the brief and really broken."
+    )
 
 
 def new_session(
@@ -839,6 +857,28 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
                 text=f"Error: the judge could not run: {e}. Your drawing is unchanged and not yet approved.",
                 is_error=True,
             )
+        key = judge.finding_key(verdict)
+        again = judge.same_finding(key, vs.last_finding)
+        if again and vs.repeats + 1 >= judge.REPEATS_RECONSIDER and vs.repeats + 1 < judge.REPEATS_STALL:
+            # The same complaint a second time in a row: ask the judge to look again and say it differently, once.
+            with suppress(judge.JudgeFailed):  # on failure the first verdict stands
+                verdict = judge.judge_step(
+                    ctx,
+                    reference_sha=None,
+                    previous_sha=prev_ref.sha256,
+                    candidate_sha=cand_ref.sha256,
+                    rubric=vs.brief.rubric(),
+                    model=vs.judge_model,
+                    client=vs.client,
+                    prompt=judge.CITED_PROMPT if vs.judge_cites else judge.JUDGE_PROMPT,
+                    template=judge.JUDGE_TEMPLATE,
+                    context=vs.brief.context() + "\n" + judge.RECONSIDER.format(finding=vs.last_finding),
+                    cite=vs.judge_cites,
+                )
+            key = judge.finding_key(verdict)
+            again = judge.same_finding(key, vs.last_finding)
+        vs.repeats = vs.repeats + 1 if again else 0
+        vs.last_finding = key
         vs.judgements += 1
         vs.last = verdict
         kept = verdict.verdict == "better"
@@ -861,6 +901,13 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
                     **({"citation": verdict.citation} if verdict.citation else {}),
                     **({"ignored_complaint": verdict.ungrounded} if verdict.ungrounded else {}),
                     "reason": verdict.reason,
+                    "finding": key,
+                    **(
+                        {"finding_repeats": vs.repeats, "note_on_progress": _progress_note(vs.repeats)}
+                        if vs.repeats
+                        else {}
+                    ),
+                    **({"stalled": True} if vs.repeats >= judge.REPEATS_STALL else {}),
                     "code_problems_left": outstanding,
                     "quality": universal.quality(vs.report(vs.approved if kept else None).findings),
                     "approved_version": vs.approved_version,
@@ -877,7 +924,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
         if vs.approved == svgsource.empty_source(vs.brief):
             return ["Nothing has been approved yet: write the diagram and call judge."]
         problems: list[str] = []
-        if not vs.approved_done:
+        if not vs.approved_done and vs.repeats < judge.REPEATS_STALL:
             problems.append(
                 "The last judge verdict did not say the approved drawing is good enough to stop. Act on its worst_part, then call judge."
             )

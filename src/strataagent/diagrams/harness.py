@@ -110,6 +110,8 @@ class DiagramResult(ApiModel):
     judgements: int = 0
     judge_cost_usd: float = 0.0
     approved: bool = False
+    # The run ended (status done) on a complaint the judge kept repeating, without the judge's approval: what that complaint was.
+    stalled: str = ""
     # No drawing was approved, so `svg_sha256` is the version the code checks like best (see `best_unapproved`): a result to
     # compare, never one the judge accepted.
     unapproved: bool = False
@@ -755,6 +757,9 @@ def rebuild_session(
             if recorded.get("verdict") != "reverted":
                 vs.judgements += 1
             vs.apply_judgement(kept=kept, done=kept and recorded.get("good_enough_to_stop") == "yes")
+            if svg_arm and "finding" in recorded:  # the no-progress count is what the verdict recorded
+                cast(Any, vs).last_finding = str(recorded.get("finding") or "")
+                cast(Any, vs).repeats = int(recorded.get("finding_repeats") or 0)
             continue
         arguments = cast(dict[str, Any], call.get("arguments") or {})
         if name == "draw_section":
@@ -1084,8 +1089,16 @@ def finalize(s: Session, run_id: int, *, root: Path | None = None, seconds: floa
         for r in results
         if r.get("name") == "judge" and not r.get("is_error") and '"verdict": "reverted"' not in str(r.get("text"))
     ]
+    last_verdict: dict[str, Any] = {}
+    if judged:
+        try:
+            last_verdict = cast(dict[str, Any], json.loads(str(judged[-1].get("text") or "{}")))
+        except json.JSONDecodeError:
+            last_verdict = {}
+    stalled = str(last_verdict.get("finding") or "") if last_verdict.get("stalled") and summary.status == "done" else ""
     return DiagramResult(
         run=summary,
+        stalled=stalled,
         svg_sha256=svg.sha256 if svg is not None else None,
         render_sha256=render_sha,
         judgements=len(judged),
