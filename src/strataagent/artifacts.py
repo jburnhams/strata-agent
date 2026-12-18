@@ -234,18 +234,24 @@ class ParsedArtifactRef:
         return self.start_line is not None or self.end_line is not None or self.raw
 
 
+# Said with every refused ref: runs on weaker models reach for Read/Grep to "call" a check tool (the story runs' `judge`, 2026-12-14),
+# and an empty or made-up ref is the first sign. The error is where such a model looks next.
+REF_HINT = " Read and Grep open an artifact by the ref a tool result gave you; other tools (a checker such as `judge`) are called by their own name."
+
+
 def parse_artifact_ref(value: str) -> ParsedArtifactRef:
     """Parse a bare SHA-256 or `artifact://<sha256>[:<selector>]` string into its components."""
     text = value.strip()
     if text.startswith("artifact://"):
         text = text[len("artifact://") :]
     if not text:
-        raise ValueError("Artifact ref must not be empty.")
+        raise ValueError("Artifact ref must not be empty." + REF_HINT)
 
     sha_part, sep, selector = text.partition(":")
     if not _SHA_RE.match(sha_part):
         raise ValueError(
             f"Invalid artifact ref {value!r}: expected a 64-character hex sha256 (with optional 'artifact://')."
+            + REF_HINT
         )
     sha = sha_part.lower()
     if not sep or not selector:

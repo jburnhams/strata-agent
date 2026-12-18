@@ -178,15 +178,13 @@ def _store_vectors(
     texts: dict[int, str],
     embedder: Embedder,
     model: str,
-    have: dict[int, ReportVector] | None = None,
 ) -> int:
     """Embed the texts (by item id) whose vector is missing or was made from other text, and store them as unit vectors under `kind`.
     Returns how many were embedded. One place for the storage format, the short-answer check and the normalisation."""
-    if have is None:
-        have = {
-            v.item_id: v
-            for v in s.scalars(select(ReportVector).where(ReportVector.kind == kind, ReportVector.model == model))
-        }
+    have = {
+        v.item_id: v
+        for v in s.scalars(select(ReportVector).where(ReportVector.kind == kind, ReportVector.model == model))
+    }
     todo = [i for i, text in sorted(texts.items()) if i not in have or have[i].text_sha != _sha(text)]
     if not todo:
         return 0
