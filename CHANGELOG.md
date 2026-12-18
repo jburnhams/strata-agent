@@ -12,6 +12,19 @@ Jonathan: convert the rounds to specs, then agents to create, edit and judge the
 - `tests/unit/test_authoring_round_spec.py` (patches, verdict rules, the sweep's answer, kit and screenshot steps with the processes doubled) and the command in `test_authoring.py`.
 - Adoption (the Flashtap PR that adds the file, bumps the template version and re-records parity) is a person's and is not built yet.
 
+## 2026-12-17 (`claude/gold-start`)
+
+**Gold start: a description of the finished picture drawn once, as the author's starting drawing** (arm `svg@gold:<model>`)
+Jonathan: the gold layout is meant to show the potential of a good initial layout: describe the final drawing simply (main shapes, layout, colours), draw that in one go with an LLM and with a specialist, and start the agent from it.
+- `diagrams/gold.py`: the brief's `overview` (written backwards from a finished drawing with `diagram-overview --drawings`) is drawn once by `<model>` (a name starting `svgdraw-` is a specialist; any other an LLM asked for the SVG, one stored `diagram.gold-draw` run, one retry) and fitted as the part `draft`; the author is told it is a one-go drawing with no labels and little detail. The description itself is taken out of the brief the author reads, and the drawing call is linked to the author's run for its cost. Not a method (the description comes from a result): the bound on what a good start gives.
+
+## 2026-12-17 (`claude/components`)
+
+**The picture built from its parts: each element described and drawn on its own, the author assembles** (arms `svg@parts:<planner>[+<specialist>]`, `svg@partsfull:...`)
+Jonathan: break each spec into component parts, a specialist for each (or a full agent each, from a generated sub-spec), pass the outputs to the agent to assemble, combined with a layout.
+- `diagrams/components.py`: the planner places each element in a box (`layout.py`); one stored `diagram.components` run writes a self-contained description of every element (no neighbours, background or words); each element is drawn alone, by the specialist after `+` (fitted into its box as `draft__<id>`) or, with no specialist, by a full agent run of its own on a one-element brief that stays in the box (the arm's author and judge, 8 turns); the parts become the group `draft` the author starts from and is told to assemble. An element that cannot be drawn is left to the author.
+- `parts:` writes the descriptions from the brief the author reads; `partsfull:` from the whole brief, the judge's specification included (the answer key: an upper bound, not a method).
+- Every layout, description and part-agent run is linked to the author's run, so the arm's cost, seconds and steps include them.
 ## 2026-12-17 (`claude/authoring-engine`)
 
 **One authoring engine for any kind of artifact, with candidates kept (v1, no real kind yet)**

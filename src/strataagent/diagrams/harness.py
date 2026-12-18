@@ -35,7 +35,18 @@ from strata_python.svg import guard as svg_guard
 
 from strataagent import artifacts, engine, llm, retrospective, settings, store
 from strataagent.builtins import keel_builtin_tools
-from strataagent.diagrams import checks, fonts, judge, profiles, sections, svg_harness, svgsource, universal
+from strataagent.diagrams import (
+    checks,
+    components,
+    fonts,
+    gold,
+    judge,
+    profiles,
+    sections,
+    svg_harness,
+    svgsource,
+    universal,
+)
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun, RunEvent
 from strataagent.settings import is_free_group
@@ -864,6 +875,42 @@ def latest_approved(s: Session, run_id: int) -> artifacts.ArtifactRef | None:
     return artifacts.get_meta(s, accepted[-1]) if accepted else None
 
 
+def start_note(start_model: str | None) -> str:
+    """What the author is told about the part `draft` it starts from, by where the draft came from: a sketch of simple shapes
+    (`layout:<planner>`), a specialist's drawing (of the layout's words, `layout:<planner>+<specialist>`, or of the whole brief), or each
+    element drawn on its own (`parts:<planner>[+<specialist>]`, `partsfull:...`)."""
+    model = start_model or ""
+    if model.startswith(gold.PREFIX):
+        return (
+            "A first drawing, made in one go from a simple description of the finished picture (its main shapes, their layout and colours), "
+            "is already in the picture as the part `draft` (its colours are the brief's). It has no labels and little detail: keep what is "
+            "right, change or replace what is not, add what is missing, and use remove_part on `draft` (or on its pieces) "
+            "once they are replaced."
+        )
+    if model.startswith((components.PREFIX, components.FULL_PREFIX)):
+        return (
+            "Each thing of the picture has already been drawn on its own, at the place planned for it, and put in the picture as the part "
+            "`draft` (one group per element, `draft__<id>`; its colours are the brief's). Nothing is placed against its neighbours yet and "
+            "no word is printed: assemble them. Keep the parts that are right, redraw or resize the ones that are not, make the brief's "
+            "relations hold, add the labels, draw anything missing (a thing may have no part), and use remove_part on `draft` (or on its "
+            "pieces) once they are replaced by your own elements."
+        )
+    if model.startswith("layout:") and not model.partition("+")[2]:
+        return (
+            "A rough layout sketch is already in the picture as the part `draft`: one simple shape per element at the position planned "
+            "for it (its colours are the brief's), with no detail and no words. Keep the arrangement where it is right, move or resize "
+            "what is not, draw each element properly in place of its block, add the labels, and use remove_part on `draft` (or on its "
+            "pieces) once they are replaced."
+        )
+    drawer = model.partition("+")[2] if model.startswith("layout:") else model
+    return (
+        f"A first drawing by {drawer or 'a specialist drawing model'} is already in the picture as the part `draft` "
+        "(its colours are the brief's). It knows nothing of the labels or the exact positions the brief asks for: keep what is "
+        "right, change or replace what is not, add what is missing, and use remove_part on `draft` (or on its pieces) "
+        "if it is not worth keeping."
+    )
+
+
 def run_diagram(
     s: Session,
     brief: DiagramBrief,
@@ -927,20 +974,7 @@ def run_diagram(
         + f"\nYou have {max_turns} turns."
     )
     if start_xml:
-        # `layout:<planner>` is a sketch of simple shapes; `layout:<planner>+<specialist>` is that specialist's drawing from the layout's words
-        sketch = (start_model or "").startswith("layout:") and not (start_model or "").partition("+")[2]
-        drawer = (start_model or "").partition("+")[2] if (start_model or "").startswith("layout:") else start_model
-        user += (
-            "\nA rough layout sketch is already in the picture as the part `draft`: one simple shape per element at the position planned "
-            "for it (its colours are the brief's), with no detail and no words. Keep the arrangement where it is right, move or resize "
-            "what is not, draw each element properly in place of its block, add the labels, and use remove_part on `draft` (or on its "
-            "pieces) once they are replaced."
-            if sketch
-            else f"\nA first drawing by {drawer or 'a specialist drawing model'} is already in the picture as the part `draft` "
-            "(its colours are the brief's). It knows nothing of the labels or the exact positions the brief asks for: keep what is "
-            "right, change or replace what is not, add what is missing, and use remove_part on `draft` (or on its pieces) "
-            "if it is not worth keeping."
-        )
+        user += "\n" + start_note(start_model)
     spec = engine.RunSpec(
         template_name=svg_harness.TEMPLATE if arm == "svg" else TEMPLATE,
         system_prompt=svg_harness.system_prompt(profiles.get(profile)) if arm == "svg" else SYSTEM_PROMPT,
