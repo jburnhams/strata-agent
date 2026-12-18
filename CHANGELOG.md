@@ -40,6 +40,16 @@ Asked for (owner): update the GitHub pages with full details of the recent work,
 - `AGENTS.md`, `README.md`: how to regenerate the data and the rules for the gallery.
 - Not in the pictures or tables, because no record holds them: the first tool-ladder result (its database was not kept) and the live review configuration comparison (too few reviews per arm yet). The layout record (`EVAL-DIAGRAM-LAYOUT-START`) is from an open agent-design pull request (#60) and is marked so on the page.
 
+## 2026-12-18 (`claude/round-spec-sanity`)
+
+**Authoring: one model may fill every role; the sanity reading no longer fails on what a template cannot fix**
+Jonathan: the different-models rule is too strict and unevidenced; Haiku (or Gemini Flash, GLM 5.3) for these runs.
+- `runner.check_models` only requires a model for the author and each reader; the same model may fill all of them (the roles have different prompts). docs/authoring.md and the tests follow.
+- Harness: a kind may set `min_versions_before_giving_up`; `Complete(failed|blocked)` is then refused (with what to do) until that many versions were tried. Round spec sets 3: a Haiku author gave up after one version, wrongly saying the spec could not change `show`. `make_complete_tool(check_every_status=)` runs the kind's check for every status.
+- Round spec kind: review findings in the categories speech, distractors, variety, visual and other (the pool's words and pictures and the one template every word shares; no spec edit cures them) no longer fail the review; the sanity reading passes when its four answers (clear, nothing given away, feedback teaches, safe and true) all hold, whatever else it doubts (Haiku failed a spec on household objects and a "van" label, which are the pool's). The author prompt lists what cures the usual findings (`show = ""`, a `wrong` line without {label}).
+- Sources (generic): `Kind.sources(brief)` names supporting material from another repository; the harness stores each as an artifact, lists it in the author's first message with why it is relevant and its `artifact://` ref (the author uses `Read` and `Grep`, no new tool), gives a reader the sources it names as `_sources`, and records them in the run's context. Round spec (specific): Flashtap's `kinds sources` supplies the kind dossier and the word table; the prompts tell the author to read them first and the wording check to check words against the table (needs flashtap 0.119.0).
+- Round spec kind: the sanity prompt does not fail a plural or article slip that only some words cause (the prompt is one template for every word), and the author is told not to chase it. The sanity answer allows 3000 tokens (Haiku ran out at 900). The sanity schema sets `additionalProperties: false` (the Anthropic API refused it without, so a Haiku sanity reader never ran). The first live run failed only on "Where is the scissors?".
+
 ## 2026-12-18 (`claude/round-spec-kind`)
 
 **The first real authoring kind: a Flashtap round written as a spec file, and `strata-agent author`**
