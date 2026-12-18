@@ -205,8 +205,8 @@ def _progress_note(repeats: int) -> str:
         return (
             f"The judge has now given this same complaint {repeats + 1} times in a row: the last changes did not move it. Either try "
             "a quite different way of meeting it, or, if it cannot be met (the requirement is not in the brief, or the brief rules "
-            "the fix out), call Complete with status done and say in the summary what is left and why. That is recorded as stopped "
-            "without the judge's approval."
+            "the fix out), call Complete with status blocked and say in the summary what is left and why. That is recorded as stopped "
+            "on a repeated complaint, not as a pass."
         )
     return (
         "The judge gave the same complaint as last time. Either your change did not address it (do something different), or "
@@ -859,6 +859,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             )
         key = judge.finding_key(verdict)
         again = judge.same_finding(key, vs.last_finding)
+        verdicts = 1
         if again and vs.repeats + 1 >= judge.REPEATS_RECONSIDER and vs.repeats + 1 < judge.REPEATS_STALL:
             # The same complaint a second time in a row: ask the judge to look again and say it differently, once.
             with suppress(judge.JudgeFailed):  # on failure the first verdict stands
@@ -875,11 +876,12 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
                     context=vs.brief.context() + "\n" + judge.RECONSIDER.format(finding=vs.last_finding),
                     cite=vs.judge_cites,
                 )
+            verdicts = 2  # the second verdict is a judge call of its own: it counts against the cap
             key = judge.finding_key(verdict)
             again = judge.same_finding(key, vs.last_finding)
         vs.repeats = vs.repeats + 1 if again else 0
         vs.last_finding = key
-        vs.judgements += 1
+        vs.judgements += verdicts
         vs.last = verdict
         kept = verdict.verdict == "better"
         vs.apply_judgement(kept=kept, done=kept and verdict.done == "yes")
@@ -902,6 +904,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
                     **({"ignored_complaint": verdict.ungrounded} if verdict.ungrounded else {}),
                     "reason": verdict.reason,
                     "finding": key,
+                    **({"verdicts": verdicts} if verdicts > 1 else {}),
                     **(
                         {"finding_repeats": vs.repeats, "note_on_progress": _progress_note(vs.repeats)}
                         if vs.repeats
@@ -924,7 +927,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
         if vs.approved == svgsource.empty_source(vs.brief):
             return ["Nothing has been approved yet: write the diagram and call judge."]
         problems: list[str] = []
-        if not vs.approved_done and vs.repeats < judge.REPEATS_STALL:
+        if not vs.approved_done:
             problems.append(
                 "The last judge verdict did not say the approved drawing is good enough to stop. Act on its worst_part, then call judge."
             )

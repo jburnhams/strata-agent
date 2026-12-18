@@ -14,7 +14,9 @@ Rules this module enforces so a prompt does not have to:
 - a step that is not `better` is reverted by the harness, and so is one the judge likes that **breaks a position that
   held in the approved drawing**: the judge sees a picture, a number sees a box (`checks.py`);
 - `Complete(done)` needs every requirement accounted for as `met` (the brief's requirements, frozen at the start),
-  a judge verdict that the approved drawing is good enough to stop, and every code check passing on it;
+  a judge verdict that the approved drawing is good enough to stop, and every code check passing on it. When the judge
+  gives the same complaint three times in a row (no progress), the author may end with `Complete(blocked)` instead; the
+  result says `stalled` on that complaint and is never a pass;
 - every state change is replayable from the event ledger, and a judge call is replayed from its recorded outcome, never
   asked again."""
 
@@ -110,7 +112,7 @@ class DiagramResult(ApiModel):
     judgements: int = 0
     judge_cost_usd: float = 0.0
     approved: bool = False
-    # The run ended (status done) on a complaint the judge kept repeating, without the judge's approval: what that complaint was.
+    # The run ended (status blocked, by the author's own Complete) on a complaint the judge kept repeating, without the judge's approval: what that complaint was.
     stalled: str = ""
     # No drawing was approved, so `svg_sha256` is the version the code checks like best (see `best_unapproved`): a result to
     # compare, never one the judge accepted.
@@ -755,7 +757,7 @@ def rebuild_session(
                 continue
             kept = bool(recorded.get("kept"))
             if recorded.get("verdict") != "reverted":
-                vs.judgements += 1
+                vs.judgements += int(recorded.get("verdicts") or 1)
             vs.apply_judgement(kept=kept, done=kept and recorded.get("good_enough_to_stop") == "yes")
             if svg_arm and "finding" in recorded:  # the no-progress count is what the verdict recorded
                 cast(Any, vs).last_finding = str(recorded.get("finding") or "")
@@ -1033,6 +1035,14 @@ def run_diagram(
     return result
 
 
+def _verdicts_in(result: dict[str, Any]) -> int:
+    """How many judge verdicts a recorded judge result stands for (one, or two when the judge was asked again about a repeat)."""
+    try:
+        return int(json.loads(str(result.get("text") or "{}")).get("verdicts") or 1)
+    except (json.JSONDecodeError, ValueError, AttributeError):
+        return 1
+
+
 def finalize(s: Session, run_id: int, *, root: Path | None = None, seconds: float = 0.0) -> DiagramResult:
     """The result of a finished (or parked) diagram run: the last approved drawing, what code still finds wrong with it,
     and what the judge cost."""
@@ -1095,13 +1105,15 @@ def finalize(s: Session, run_id: int, *, root: Path | None = None, seconds: floa
             last_verdict = cast(dict[str, Any], json.loads(str(judged[-1].get("text") or "{}")))
         except json.JSONDecodeError:
             last_verdict = {}
-    stalled = str(last_verdict.get("finding") or "") if last_verdict.get("stalled") and summary.status == "done" else ""
+    stalled = (
+        str(last_verdict.get("finding") or "") if last_verdict.get("stalled") and summary.status == "blocked" else ""
+    )
     return DiagramResult(
         run=summary,
         stalled=stalled,
         svg_sha256=svg.sha256 if svg is not None else None,
         render_sha256=render_sha,
-        judgements=len(judged),
+        judgements=sum(_verdicts_in(r) for r in judged),
         judge_cost_usd=judge.spend_note(s, run_id, judge.JUDGE_TEMPLATE),
         approved=svg is not None and not unapproved,
         unapproved=unapproved,

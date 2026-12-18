@@ -5,7 +5,9 @@ from pathlib import Path
 from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief
 from sqlalchemy.orm import Session
 
-from strataagent.diagrams import arms, judge
+from strataagent import engine
+from strataagent.diagrams import arms, harness, judge
+from strataagent.models import AgentRun
 from strataagent.redraw.judge import Judgement
 
 GOOD = (
@@ -26,6 +28,9 @@ def test_the_same_complaint_is_the_same_in_other_case_and_punctuation_and_nearly
     assert judge.same_finding(a, judge.finding_key(_said("the pupil leader ends on the iris")))
     assert judge.same_finding(a, judge.finding_key(_said("The pupil leader still ends on the iris")))
     assert not judge.same_finding(a, judge.finding_key(_said("depth is weak", element="path")))
+    assert not judge.same_finding(
+        judge.finding_key(_said("the hen is not small")), judge.finding_key(_said("the hen is small"))
+    )  # a reversal is not a repeat
     assert judge.finding_key(_said("anything", done="yes")) == ""  # good enough is no complaint
     assert not judge.same_finding("", "")
 
@@ -44,7 +49,7 @@ def test_a_complaint_given_three_times_lets_the_author_stop_and_the_run_says_it_
             [call(4, "judge")],
             [call(5, "write_svg", svg=GOOD)],
             [call(6, "judge")],
-            [complete()],
+            [call(7, "Complete", status="blocked", summary="The hen stays too big: the brief rules the fix out.")],
         ],
     )
     rows = arms.compare(
@@ -60,9 +65,16 @@ def test_a_complaint_given_three_times_lets_the_author_stop_and_the_run_says_it_
     row = rows[0]
     assert row.error == "", row.error
     assert client.judge_calls == 8  # the second complaint was asked about once more, in both orders
-    assert row.status == "done"
+    assert row.status == "blocked"
     assert row.stalled
     assert not row.met  # stopped without the judge's approval is not a met brief
+    assert row.judgements == 4  # the re-asked verdict counts as one of its own
+    # A replay restores the count from the recorded verdicts, so a resumed run still knows it stalled.
+    run = db_session.get_one(AgentRun, row.run_id or 0)
+    spec = engine.RunSpec.model_validate_json(run.spec_json)
+    vs = harness.rebuild_session(db_session, run, spec, root=tmp_path, client=None)
+    assert vs.repeats == judge.REPEATS_STALL  # type: ignore[attr-defined]
+    assert vs.last_finding == "hen the hen is not small"  # type: ignore[attr-defined]
 
 
 def test_a_complaint_that_changes_is_not_a_repeat(db_session: Session, tmp_path: Path):

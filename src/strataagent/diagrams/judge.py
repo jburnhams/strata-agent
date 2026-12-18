@@ -7,6 +7,7 @@ author, and never ends the run. What differs is that it has **no reference pictu
 elements and positions the brief names, are its whole rubric, and it names the element id that most needs work."""
 
 import re
+from difflib import SequenceMatcher
 
 from strataagent.redraw.judge import JudgeFailed, Judgement, judge_step, parse_verdict, spend_note
 
@@ -59,14 +60,20 @@ def finding_key(j: Judgement) -> str:
     return " ".join(re.sub(r"[^a-z0-9\[\]_ ]+", " ", f"{j.worst_element} {j.worst_part}".lower()).split())
 
 
+_NEGATIONS = frozenset({"not", "no", "never", "isn", "doesn", "don", "without", "cannot", "missing"})
+
+
 def same_finding(a: str, b: str) -> bool:
-    """The same complaint as last time: the same words, or nearly (at least 80% of the words shared)."""
+    """The same complaint as last time: the same words in the same order, or nearly (at least 80% alike), and not a reversal (a
+    complaint with a negation against one without is a different complaint)."""
     if not a or not b:
         return False
     if a == b:
         return True
-    wa, wb = set(a.split()), set(b.split())
-    return len(wa & wb) / len(wa | wb) >= 0.8
+    wa, wb = a.split(), b.split()
+    if (set(wa) & _NEGATIONS) != (set(wb) & _NEGATIONS):
+        return False
+    return SequenceMatcher(None, wa, wb).ratio() >= 0.8
 
 
 __all__ = [
