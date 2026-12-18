@@ -3,7 +3,6 @@ import {
   Activity,
   AlertTriangle,
   FilePen,
-
   Boxes,
   Gauge,
   GitPullRequest,
