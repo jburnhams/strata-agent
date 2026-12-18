@@ -8,6 +8,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 Jonathan: the agent page should show the intermediate steps and the images and descriptions used.
 - `GET /api/runs/{id}/plan` (`diagrams/plan.py`): the starting drawing (the part `draft` the author began from, rendered on the brief's canvas and stored once), the steps before the first turn (the layout a planner wrote, the descriptions of the parts, the overview, or the description a one-go drawing came from: what each model was sent and answered) and the parts drawn by agents of their own (their final drawing and a link to each run). Empty for a run that started blank. The steps are found through the runs linked to the author's run, or, for runs made before they were linked, by the brief and the experiment.
 - The run page has a section "Plan before the first turn" (hidden when there is nothing); `diagram-export` takes its starting picture and steps from the same code, and its manifest `before` now also covers the parts and gold arms.
+## 2026-12-18 (`claude/round-spec-kind`)
+
+**The first real authoring kind: a Flashtap round written as a spec file, and `strata-agent author`**
+Jonathan: convert the rounds to specs, then agents to create, edit and judge them; one engine for every kind (docs/authoring.md).
+- `authoring/kinds/round_spec.py`: brief `{mode, request}`; artifact `{"toml": ...}`; patch = exact replacements. The code check is Flashtap's sweep (`flashtap kinds check --spec`, 300 seeds per step); readers: `review` (kit and screenshots made from the candidate, from a throwaway server that draws it (`FLASHTAP_SPEC_FILES`), then the round-review agent; a blocker or major finding fails it) and `sanity` (a model reads sample rounds and the lines each tap says, for children). Models passed in: author, review (Haiku), sanity, all different. Needs a Flashtap checkout with its venv and `web/node_modules` (`authoring_flashtap_dir`).
+- `strata-agent author KIND BRIEF.json [--models ROLE=MODEL ...] [--out F]`; settings `authoring_model` (default Sonnet), `round_spec_review_model` (Haiku), `round_spec_review_solver_model`, `round_spec_sanity_model`, `authoring_flashtap_dir`.
+- `web/openapi.json` and `test_server.py` follow the five new settings.
+- `tests/unit/test_authoring_round_spec.py` (patches, verdict rules, the sweep's answer, kit and screenshot steps with the processes doubled) and the command in `test_authoring.py`.
+- Adoption (the Flashtap PR that adds the file, bumps the template version and re-records parity) is a person's and is not built yet.
 
 ## 2026-12-17 (`claude/gold-start`)
 

@@ -10,7 +10,7 @@ export function RunPlan({ runId }: { runId: number }) {
   })
   // Most runs started blank: nothing shows until it is known they did not (a failure still shows).
   if (load.status === 'loading') return null
-  if (load.status === 'ready' && !load.data.start_sha256 && load.data.steps.length === 0 && load.data.parts.length === 0) return null
+  if (load.status === 'ready' && ![load.data.start_sha256, load.data.steps.length, load.data.parts.length].some(Boolean)) return null
   return (
     <section aria-labelledby="plan-heading" className="grid gap-3">
       <h2 id="plan-heading" className="type-heading">
@@ -21,9 +21,7 @@ export function RunPlan({ runId }: { runId: number }) {
           <div className="grid gap-4">
             {plan.start_sha256 && (
               <figure className="grid max-w-xl gap-1">
-                <figcaption className="type-body-sm font-medium text-muted-foreground">
-                  {`Starting drawing${plan.start_model ? ` (${plan.start_model})` : ''}`}
-                </figcaption>
+                <figcaption className="type-body-sm font-medium text-muted-foreground">Starting drawing</figcaption>
                 <a href={api.url(`/api/artifacts/${plan.start_sha256}/raw`)} target="_blank" rel="noreferrer">
                   <Thumbnail
                     src={api.url(`/api/artifacts/${plan.start_sha256}/raw`)}

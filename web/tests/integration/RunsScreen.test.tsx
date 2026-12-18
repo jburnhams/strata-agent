@@ -126,8 +126,14 @@ describe('Runs and Run Detail', () => {
       1: {
         start_sha256: 'c'.repeat(64),
         start_model: 'layout:planner',
-        steps: [{ role: 'layout', model: 'planner', sent: 'Picture: a hen', answer: '{"blocks": []}' }],
-        parts: [{ element: 'hen', run_id: 99, sha256: 'd'.repeat(64) }],
+        steps: [
+          { role: 'layout', model: 'planner', sent: 'Picture: a hen', answer: '{"blocks": []}' },
+          { role: 'components', model: 'planner', sent: 'Describe each', answer: 'A cream hen.' },
+        ],
+        parts: [
+          { element: 'hen', run_id: 99, sha256: 'd'.repeat(64) },
+          { element: 'barn', run_id: 100, sha256: null },
+        ],
       },
     }
     openApp('/runs/1')
@@ -137,6 +143,7 @@ describe('Runs and Run Detail', () => {
     expect(screen.getByText('{"blocks": []}')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: 'Part: hen' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '#99' })).toHaveAttribute('href', '/runs/99')
+    expect(screen.getByText('No drawing.')).toBeInTheDocument()
   })
 
   it('has no plan section for a run that started blank', async () => {
