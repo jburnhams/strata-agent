@@ -223,6 +223,8 @@ def compare(
     A `specialist:<model>` arm is that specialist model's own drawing of the brief (no author, no judge), checked and scored like
     the others; `svg:<profile>@<model>` has the author start from such a drawing. `specialist_run` asks the models (default: the
     strata-models service). `experiment` tags every run with that name in its context (see `rows_from_db`)."""
+    if judge_cites and any(parse_arm(a)[0] != "svg" for a in arms):
+        raise ValueError("--judge-cites is for svg arms: a shapes arm has no citing judge. Leave the shapes arms out.")
     if score:
         _require_free_scorer(score_model or judge_model or settings.diagram_judge_model(), allow_paid)
     plan = [
