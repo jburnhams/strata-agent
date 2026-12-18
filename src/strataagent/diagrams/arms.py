@@ -429,17 +429,21 @@ def compare(
             raise
 
     def with_db_retries(row: ArmRow, fresh: Callable[[], AbstractContextManager[Session]]) -> ArmRow:
-        """`one(row)` in a session of its own, asked again (INFRA_RETRIES times, on a new session) when the database cut the connection
-        (a transaction left idle too long, a restart): that says nothing about the arm, so past the retries it is an infra row."""
-        for attempt in range(INFRA_RETRIES + 1):
+        """`one(row)`, asked again (INFRA_RETRIES times) when the database cut the connection (a transaction left idle too long, a
+        restart): that says nothing about the arm, so past the retries it is an infra row. Each attempt has a session clean of the
+        last (a new one in parallel runs; the shared one after a rollback in serial runs). A cut after the author's run was made
+        (the row has its `run_id`) is not asked again, which would pay for the whole run twice: the row is an infra row that keeps
+        the run id, and the run can be read back with `rows_from_db`."""
+        attempt = 0
+        while True:
             try:
                 with fresh() as own:
                     return one(row, own)
             except DBAPIError as e:
-                if attempt == INFRA_RETRIES:
+                attempt += 1
+                if row.run_id is not None or attempt > INFRA_RETRIES:
                     row.error, row.infra = f"{type(e).__name__}: {str(e).splitlines()[0]}", True
                     return row
-        return row  # unreachable: the last attempt returns
 
     if workers <= 1:
         return [with_db_retries(row, shared) for row in plan]
