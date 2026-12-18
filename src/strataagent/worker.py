@@ -15,6 +15,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from strataagent import channels, clarify, engine, gates, llm, mcp_client, settings, spinoffs
+from strataagent.authoring import runner as authoring_runner
 from strataagent.builtins import keel_builtin_tools, make_ask_user_tool
 from strataagent.continuations import statuses_for
 from strataagent.diagrams import harness as diagram_harness
@@ -95,6 +96,10 @@ def default_tools_for_run(
         group = diagram_harness.tools_for_run(run, root=artifact_root, llm_client=llm_client)
         _attach_mcp_tools(group, spec, run)
         return group
+    if spec.context.get("workload") == authoring_runner.WORKLOAD:
+        group = authoring_runner.tools_for_run(run, root=artifact_root, llm_client=llm_client)
+        _attach_mcp_tools(group, spec, run)
+        return group
     if spec.context.get("workload") == story_harness.WORKLOAD:
         group = story_harness.tools_for_run(run, root=artifact_root, llm_client=llm_client)
         _attach_mcp_tools(group, spec, run)
@@ -167,6 +172,7 @@ def _finish(
     """Summarise `run`, first recording a finished workload run's result (a vectorisation candidate) when it has one."""
     if run.status in engine.TERMINAL_STATUSES and not _superseded(s, run):
         agent_harness.finalize_run(s, run, root=artifact_root)
+        authoring_runner.finalize_run(s, run, root=artifact_root)
         if llm_client is not None:
             try:
                 redraw_harness.analyse_once(s, run, client=llm_client, root=artifact_root)

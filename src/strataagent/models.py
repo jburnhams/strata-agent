@@ -815,3 +815,85 @@ class RdAnalysis(Base):
     params_json: Mapped[str] = mapped_column(Text)
     report: Mapped[str] = mapped_column(Text)
     result_json: Mapped[str] = mapped_column(Text, default="")
+
+
+class AuthoringRun(Base):
+    """One authoring run of any kind (docs/authoring.md): the brief, the models and how it ended."""
+
+    __tablename__ = "authoring_runs"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - SQLAlchemy reads it from the class
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    kind: Mapped[str] = mapped_column(String(64), index=True)
+    brief_sha256: Mapped[str] = mapped_column(String(64), index=True)
+    brief_json: Mapped[str] = mapped_column(Text)
+    models_json: Mapped[str] = mapped_column(Text)
+    judgement_mode: Mapped[str] = mapped_column(String(16))
+    run_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("runs.id"), nullable=True, index=True, default=None)
+    status: Mapped[str] = mapped_column(String(32), default="finished")
+    passed_candidate_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    created: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
+    )
+
+
+class AuthoringCandidate(Base):
+    """One version of the artifact a run made: its parent, the patch that made it and where it came from."""
+
+    __tablename__ = "authoring_candidates"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - SQLAlchemy reads it from the class
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    authoring_run_id: Mapped[int] = mapped_column(Integer, ForeignKey("authoring_runs.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    parent_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    artifact_sha256: Mapped[str] = mapped_column(String(64))
+    artifact_json: Mapped[str] = mapped_column(Text)
+    patch_json: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    produced_by: Mapped[str] = mapped_column(String(32), default="author_write")  # author_write, author_patch, revert
+    code_problems: Mapped[int] = mapped_column(Integer, default=0)
+    passed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+class AuthoringReading(Base):
+    """One reader's verdict on one exact candidate (a rescore reuses it)."""
+
+    __tablename__ = "authoring_readings"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - SQLAlchemy reads it from the class
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    candidate_id: Mapped[int] = mapped_column(Integer, ForeignKey("authoring_candidates.id"), index=True)
+    reader: Mapped[str] = mapped_column(String(64))
+    ok: Mapped[bool] = mapped_column(Boolean)
+    model: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
+    detail_json: Mapped[str] = mapped_column(Text, default="{}")
+
+
+class AuthoringScore(Base):
+    """A number a candidate is ranked by: computed by code or judged by a reader."""
+
+    __tablename__ = "authoring_scores"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - SQLAlchemy reads it from the class
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    candidate_id: Mapped[int] = mapped_column(Integer, ForeignKey("authoring_candidates.id"), index=True)
+    category: Mapped[str] = mapped_column(String(64))
+    value: Mapped[float] = mapped_column(Float)
+    source: Mapped[str] = mapped_column(String(16), default="computed")  # computed or judged
+
+
+class AuthoringChoice(Base):
+    """The candidate proposed for a run (best total) and the one a person chose, with what adopting it did."""
+
+    __tablename__ = "authoring_choices"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - SQLAlchemy reads it from the class
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    authoring_run_id: Mapped[int] = mapped_column(Integer, ForeignKey("authoring_runs.id"), index=True)
+    proposed_candidate_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    chosen_candidate_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    chosen_by: Mapped[str] = mapped_column(String(120), default="")
+    adoption: Mapped[str] = mapped_column(Text, default="")
+    created: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
+    )
