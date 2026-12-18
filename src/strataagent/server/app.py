@@ -18,6 +18,7 @@ error answers ({detail, payload}), and the web app's pages. Keel Core routes:
     DELETE /api/runs/{id}                 remove a run and its events
     GET    /api/runs/{id}/events          ordered RunEvent ledger for a run
     GET    /api/runs/{id}/trace           traces.jsonl export
+    GET    /api/runs/{id}/plan            a diagram run's starting picture, the steps before its first turn and its parts
     GET    /api/runs/{id}/questions       the run's clarify gates (what `AskUser` asked), newest first
     GET    /api/runs/{id}/spinoffs        the work the run proposed, and what became of each (answer an approval at /api/gates)
     POST   /api/questions/{id}/replies    answer one (bound to its `bound_digest`); the run resumes
@@ -59,6 +60,7 @@ from strataagent import (
     system,
     worker,
 )
+from strataagent.diagrams import plan
 from strataagent.review import bench_results
 from strataagent.review import listing as review_listing
 from strataagent.reviewdata import compare as review_compare
@@ -162,6 +164,10 @@ def create_app() -> FastAPI:
     @app.get("/api/runs/{run_id}/pictures")
     def get_run_pictures(run_id: int, s: DbSession) -> list[store.RunPicture]:
         return store.run_pictures(s, run_id)
+
+    @app.get("/api/runs/{run_id}/plan")
+    def get_run_plan(run_id: int, s: DbSession) -> plan.RunPlan:
+        return plan.run_plan(s, run_id)
 
     @app.get("/api/runs/{run_id}/questions")
     def get_run_questions(run_id: int, s: DbSession) -> list[clarify.ClarifyRecord]:
