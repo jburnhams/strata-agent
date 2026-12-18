@@ -10,6 +10,12 @@ Jonathan: a run needs a way to see it is stuck: when the judge gives the same fi
 - The second time in a row, the judge is asked once more (same pictures, told its last complaint and to look again and say it differently, or call it good enough if it is met or not on the list) and the author is told to do something different or check the complaint holds. The third time the result says `stalled`: the author may end with `Complete(blocked)` (not `done`, whose gate still needs every requirement met and the judge's go-ahead) saying what is left and why. Kept in the judge result (`finding`, `finding_repeats`, `verdicts`) so a replay restores the count; the extra verdict counts against the judgement cap and in `DiagramResult.judgements`.
 - `DiagramResult.stalled` and `ArmRow.stalled` name the complaint a run stopped on; such a run is `blocked`, never `met`, and told apart from a plain give-up and from a budget stop by that complaint.
 
+## 2026-12-18 (`claude/arms-db-retry`)
+
+**A database connection cut during an arm run is asked again, and past the retries is an infra row**
+Jonathan: two rows of the last experiments died on `IdleInTransactionSessionTimeout` and were never retried (only a failed model call was).
+- `arms.compare`, on a `DBAPIError` (the server ended the connection: a transaction left idle past its limit, a restart), tries it again `INFRA_RETRIES` times (on a new session when parallel; the shared one after a rollback when serial); after that the row is `infra` (left out of the arm's denominators) instead of a miss. A cut after the author's run was made is not asked again (that would pay for the whole run twice): the row is `infra` with its `run_id`, readable with `rows_from_db`.
+- Not done: finding what holds a transaction open for over two minutes (the live server's limit) during a slow model call; the retry only makes the comparison survive it.
 ## 2026-12-18 (`claude/judge-cites`)
 
 **A judge that must cite: a complaint counts only when it quotes a requirement** (`diagram-arms --judge-cites`, svg arms)
