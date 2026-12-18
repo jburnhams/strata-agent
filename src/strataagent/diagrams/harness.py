@@ -35,7 +35,18 @@ from strata_python.svg import guard as svg_guard
 
 from strataagent import artifacts, engine, llm, retrospective, settings, store
 from strataagent.builtins import keel_builtin_tools
-from strataagent.diagrams import checks, components, fonts, judge, profiles, sections, svg_harness, svgsource, universal
+from strataagent.diagrams import (
+    checks,
+    components,
+    fonts,
+    gold,
+    judge,
+    profiles,
+    sections,
+    svg_harness,
+    svgsource,
+    universal,
+)
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun, RunEvent
 from strataagent.settings import is_free_group
@@ -869,6 +880,13 @@ def start_note(start_model: str | None) -> str:
     (`layout:<planner>`), a specialist's drawing (of the layout's words, `layout:<planner>+<specialist>`, or of the whole brief), or each
     element drawn on its own (`parts:<planner>[+<specialist>]`, `partsfull:...`)."""
     model = start_model or ""
+    if model.startswith(gold.PREFIX):
+        return (
+            "A first drawing, made in one go from a simple description of the finished picture (its main shapes, their layout and colours), "
+            "is already in the picture as the part `draft` (its colours are the brief's). It has no labels and little detail: keep what is "
+            "right, change or replace what is not, add what is missing, and use remove_part on `draft` (or on its pieces) "
+            "once they are replaced."
+        )
     if model.startswith((components.PREFIX, components.FULL_PREFIX)):
         return (
             "Each thing of the picture has already been drawn on its own, at the place planned for it, and put in the picture as the part "

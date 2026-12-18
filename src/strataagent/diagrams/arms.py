@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, llm, settings
-from strataagent.diagrams import components, fidelity, harness, layout, profiles, specialist
+from strataagent.diagrams import components, fidelity, gold, harness, layout, profiles, specialist
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun, RunEvent
 
@@ -237,11 +237,12 @@ def compare(
         start_xml: str | None = None
         layout_runs: list[int] = []
         start_model = split_start(row.arm)[1]
+        author_brief = by_title[row.brief]  # what the author reads (a gold arm takes the description out of it)
 
         def _run(kind: Literal["shapes", "svg"], profile: str | None) -> harness.DiagramResult:
             return harness.run_diagram(
                 db_session,
-                by_title[row.brief],
+                author_brief,
                 arm=kind,
                 profile=profile,
                 model=model,
@@ -294,6 +295,22 @@ def compare(
                     experiment=experiment,
                 )
                 layout_runs = [int(i) for i in cast(list[Any], planned.get("run_ids") or [])]
+            elif start_model is not None and start_model.startswith(gold.PREFIX):
+                db_session.commit()
+                start_xml, drawn = gold.draft(
+                    db_session,
+                    by_title[row.brief],
+                    model=start_model.removeprefix(gold.PREFIX),
+                    client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
+                    root=root,
+                    experiment=experiment,
+                    run=specialist_run
+                    or (specialist.runner() if gold.is_specialist(start_model.removeprefix(gold.PREFIX)) else None),
+                )
+                layout_runs = [int(i) for i in cast(list[Any], drawn.get("run_ids") or [])]
+                author_brief = author_brief.model_copy(
+                    update={"overview": ""}
+                )  # the author never reads the description
             elif start_model is not None and start_model.startswith((components.PREFIX, components.FULL_PREFIX)):
                 db_session.commit()
                 full = start_model.startswith(components.FULL_PREFIX)

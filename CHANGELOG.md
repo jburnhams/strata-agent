@@ -2,6 +2,12 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-17 (`claude/gold-start`)
+
+**Gold start: a description of the finished picture drawn once, as the author's starting drawing** (arm `svg@gold:<model>`)
+Jonathan: the gold layout is meant to show the potential of a good initial layout: describe the final drawing simply (main shapes, layout, colours), draw that in one go with an LLM and with a specialist, and start the agent from it.
+- `diagrams/gold.py`: the brief's `overview` (written backwards from a finished drawing with `diagram-overview --drawings`) is drawn once by `<model>` (a name starting `svgdraw-` is a specialist; any other an LLM asked for the SVG, one stored `diagram.gold-draw` run, one retry) and fitted as the part `draft`; the author is told it is a one-go drawing with no labels and little detail. The description itself is taken out of the brief the author reads, and the drawing call is linked to the author's run for its cost. Not a method (the description comes from a result): the bound on what a good start gives.
+
 ## 2026-12-17 (`claude/components`)
 
 **The picture built from its parts: each element described and drawn on its own, the author assembles** (arms `svg@parts:<planner>[+<specialist>]`, `svg@partsfull:...`)
