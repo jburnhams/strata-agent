@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from strata_python.svg import render
 
 from strataagent import artifacts, engine
-from strataagent.diagrams import arms, fidelity, harness, layout, overview, specialist_eval, svg_harness
+from strataagent.diagrams import arms, fidelity, harness, plan, specialist_eval, svg_harness
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun
 
@@ -65,74 +65,6 @@ def _drawing(s: Session, run: AgentRun, fonts: list[str], root: Path | None) -> 
     return text, render.render_svg_to_png(text, font_files=fonts), unapproved
 
 
-def _answer(row: AgentRun) -> str:
-    return str(cast(dict[str, Any], json.loads(row.outcome_json or "{}")).get("summary") or "")
-
-
-def _steps(
-    s: Session, helpers: list[AgentRun], run_id: int, spec: engine.RunSpec, brief: DiagramBrief
-) -> list[dict[str, Any]]:
-    """What came before the author's first turn, as steps (role, model, what was sent, what answered) for the eval's Outputs tab: the layout
-    the planner wrote and the words a specialist drew from, or the overview a brief was written with (forward from the spec, or backwards from
-    a finished drawing). `helpers` are the layout and overview runs, oldest first."""
-    title, name = brief.title, spec.context.get("experiment")
-    start = spec.context.get("start")
-    steps: list[dict[str, Any]] = []
-    if start and str(start.get("model") or "").startswith(layout.PREFIX):
-        planner, _, drawer = str(start["model"]).removeprefix(layout.PREFIX).partition(layout.SPLIT)
-        found = [
-            r
-            for r in helpers
-            if r.template_name == layout.TEMPLATE
-            and r.id < run_id
-            and engine.RunSpec.model_validate_json(r.spec_json).context.get("experiment") == name
-            and engine.RunSpec.model_validate_json(r.spec_json).context.get("brief", {}).get("title") == title
-        ]
-        if found:
-            row = found[-1]
-            answer = _answer(row)
-            steps.append(
-                {
-                    "role": "layout",
-                    "model": planner,
-                    "sent": engine.RunSpec.model_validate_json(row.spec_json).initial_user_message,
-                    "answer": answer,
-                    "run_s": None,
-                }
-            )
-            if drawer:
-                try:
-                    words = layout.description(brief, layout.parse(answer, brief))
-                except ValueError:
-                    words = ""
-                steps.append(
-                    {
-                        "role": "draw",
-                        "model": drawer,
-                        "sent": words,
-                        "answer": "a first drawing, the left picture of this arm's start",
-                    }
-                )
-    elif brief.overview.strip():
-        for r in helpers:
-            if (
-                r.template_name in (overview.TEMPLATE, overview.TEMPLATE_BACK)
-                and _answer(r).strip() == brief.overview.strip()
-            ):
-                steps.append(
-                    {
-                        "role": "overview, written backwards from a finished drawing"
-                        if r.template_name == overview.TEMPLATE_BACK
-                        else "overview, written with the spec",
-                        "model": r.model,
-                        "sent": engine.RunSpec.model_validate_json(r.spec_json).initial_user_message,
-                        "answer": brief.overview.strip(),
-                    }
-                )
-                break
-    return steps
-
-
 def export(
     s: Session,
     experiments: list[str],
@@ -164,13 +96,7 @@ def export(
         )
     ]
     skipped: list[dict[str, Any]] = []
-    helpers = list(
-        s.scalars(
-            select(AgentRun)
-            .where(AgentRun.template_name.in_([layout.TEMPLATE, overview.TEMPLATE, overview.TEMPLATE_BACK]))
-            .order_by(AgentRun.id)
-        )
-    )
+    helpers = list(s.scalars(select(AgentRun).where(AgentRun.template_name.in_(plan.HELPERS)).order_by(AgentRun.id)))
     s.commit()
     for run_id, _template, spec_json in todo:
         spec = engine.RunSpec.model_validate_json(spec_json)
@@ -186,17 +112,10 @@ def export(
             got = _drawing(s, run, fonts, root)
             got_fidelity = fidelity.stored(s, run_id, brief)
             spent = arms.tree_cost(s, run_id)
-            steps = _steps(s, helpers, run_id, spec, brief)
+            steps = plan.steps_before(helpers, run_id, spec, brief)
             started = cast(dict[str, Any], spec.context.get("start") or {})
             start_xml = str(started.get("xml") or "")
-            if start_xml and not start_xml.lstrip().startswith(
-                "<svg"
-            ):  # the start is the part `draft`: put it on the brief's canvas
-                start_xml = (
-                    f'<svg xmlns="http://www.w3.org/2000/svg" width="{brief.width}" height="{brief.height}" '
-                    f'viewBox="0 0 {brief.width} {brief.height}"><rect width="{brief.width}" height="{brief.height}" '
-                    f'fill="{brief.background}"/>{start_xml}</svg>'
-                )
+            start_xml = plan.start_document(brief, start_xml)
             start_png = render.render_svg_to_png(start_xml, font_files=fonts) if start_xml else None
         except (
             KeyError,
