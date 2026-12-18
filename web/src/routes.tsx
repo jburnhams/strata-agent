@@ -6,6 +6,7 @@ import { BenchDetailScreen } from './screens/BenchDetailScreen'
 import { BenchScreen } from './screens/BenchScreen'
 import { LearningsScreen } from './screens/LearningsScreen'
 import { NotFoundScreen } from './screens/NotFoundScreen'
+import { ClustersScreen } from './screens/ClustersScreen'
 import { ProblemsScreen } from './screens/ProblemsScreen'
 import { AuthoringRunScreen } from './screens/AuthoringRunScreen'
 import { AuthoringScreen } from './screens/AuthoringScreen'
@@ -36,6 +37,7 @@ export const routes: RouteObject[] = [
       { path: 'round-reviews/:id', element: <RoundReviewScreen /> },
       { path: 'bench', element: <BenchScreen /> },
       { path: 'bench/:id', element: <BenchDetailScreen /> },
+      { path: 'issues', element: <ClustersScreen /> },
       { path: 'problems', element: <ProblemsScreen /> },
       { path: 'learnings', element: <LearningsScreen /> },
       { path: 'templates', element: <TemplatesScreen /> },

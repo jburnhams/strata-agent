@@ -241,8 +241,10 @@ def tick(
     llm_client: llm.LlmClient | None = None,
     tools_for_run: Callable[[AgentRun], ToolGroup] | None = None,
     artifact_root: Path | None = None,
+    cluster_reports: Callable[[Session, llm.LlmClient | None], object] | None = None,
 ) -> list[engine.RunSummary]:
-    """One worker pass: advance parked model jobs and MCP tasks, then drive queued runs."""
+    """One worker pass: advance parked model jobs and MCP tasks, then drive queued runs. `cluster_reports` (the worker command passes
+    `reportclusters.AutoRefresh`) then groups new problem reports and learnings."""
     client = llm_client or default_client()
     touched: list[engine.RunSummary] = []
     resolver = _resolve_tools_for_run(tools_for_run, artifact_root, client)
@@ -305,4 +307,6 @@ def tick(
     except Exception:  # a bad spin-off row must not stop the worker; it is retried on the next pass
         logger.exception("advancing spin-off pipeline runs failed; carrying on")
         s.rollback()
+    if cluster_reports is not None:
+        cluster_reports(s, client)  # reports its own failures and backs off
     return touched

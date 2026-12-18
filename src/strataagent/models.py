@@ -232,6 +232,56 @@ class LearningCandidate(Base):
     )
 
 
+class ReportCluster(Base):
+    """A group of problem reports, or of learning candidates, that say the same thing (`reportclusters.py`).
+
+    The grouping is recomputed from the stored vectors on every refresh, so a row is an identity kept across refreshes (the
+    members overlap), not a fixed set: `title`, `summary` and `title_size` say what the title was written for, and it is
+    written again when the group has grown well past that."""
+
+    __tablename__ = "report_clusters"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    kind: Mapped[str] = mapped_column(String(12), index=True)  # problem | learning
+    title: Mapped[str] = mapped_column(String(200), default="")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    title_source: Mapped[str] = mapped_column(String(8), default="auto")  # auto (a member's subject) | model
+    title_size: Mapped[int] = mapped_column(Integer, default=0)  # members when a model last wrote the title
+    # Another group that says the same thing in other words (found by comparing the named groups' titles and summaries, the
+    # second level): this group is shown inside it. Always the lowest id of the set, so the id a page links to is the oldest.
+    merged_into: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("report_clusters.id", ondelete="SET NULL"), nullable=True, index=True, default=None
+    )
+    created: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
+    )
+    updated: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
+    )
+
+
+class ReportVector(Base):
+    """The embedding of one problem report or learning candidate and the cluster it is in (`reportclusters.py`).
+
+    Little-endian float32 bytes, like `rd_embeddings`; `model` is the embedding model, because vectors of two models are
+    not comparable. `text_sha` is the text that was embedded, so a changed text is embedded again."""
+
+    __tablename__ = "report_vectors"
+    __table_args__ = (UniqueConstraint("kind", "item_id", "model"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    kind: Mapped[str] = mapped_column(String(12), index=True)
+    item_id: Mapped[int] = mapped_column(Integer)
+    model: Mapped[str] = mapped_column(String(60))
+    text_sha: Mapped[str] = mapped_column(String(16))
+    dim: Mapped[int] = mapped_column(Integer)
+    vector: Mapped[bytes] = mapped_column(LargeBinary)
+    cluster_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("report_clusters.id", ondelete="SET NULL"), nullable=True, index=True, default=None
+    )
+
+
 class Gate(Base):
     """A durable human decision on a pipeline edge."""
 

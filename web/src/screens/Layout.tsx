@@ -3,6 +3,8 @@ import {
   Activity,
   AlertTriangle,
   FilePen,
+
+  Boxes,
   Gauge,
   GitPullRequest,
   Layers,
@@ -22,6 +24,7 @@ export const nav: NavItem[] = [
   { to: '/round-reviews', label: 'Round reviews', icon: ListChecks },
   { to: '/authoring', label: 'Authoring', icon: FilePen },
   { to: '/bench', label: 'Benchmark', icon: Gauge },
+  { to: '/issues', label: 'Issues', icon: Boxes },
   { to: '/problems', label: 'Problems', icon: AlertTriangle },
   { to: '/learnings', label: 'Learnings', icon: Lightbulb },
   { to: '/templates', label: 'Templates', icon: Layers },

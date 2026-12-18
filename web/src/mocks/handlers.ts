@@ -3,6 +3,7 @@ import type {
   AgentArmResult,
   BackendInfo,
   ClarifyRecord,
+  ClusterOut,
   EventRecord,
   LearningCandidateOut,
   LearningStatus,
@@ -27,6 +28,7 @@ import {
   authoringRunRow,
   roundReviewDoc,
   roundReviewRow,
+  initialClusters,
   initialLearnings,
   initialProblems,
   initialReviews,
@@ -60,6 +62,7 @@ export const mock = {
   events: { ...initialEvents } as Record<number, EventRecord[]>,
   problems: [...initialProblems] as ProblemReportOut[],
   learnings: [...initialLearnings] as LearningCandidateOut[],
+  clusters: [...initialClusters] as ClusterOut[],
   reviews: [...initialReviews] as ReviewItem[],
   vectorBackends: [...initialVectorBackends] as BackendInfo[],
   vectorItems: [...initialVectorItems] as VectorItemSummary[],
@@ -79,6 +82,7 @@ export function resetMock() {
   mock.events = { ...initialEvents }
   mock.problems = [...initialProblems]
   mock.learnings = [...initialLearnings]
+  mock.clusters = [...initialClusters]
   mock.vectorBackends = [...initialVectorBackends]
   mock.vectorItems = [...initialVectorItems]
   mock.vectorGates = {}
@@ -293,6 +297,8 @@ export const paths = {
   authoringRun: '/api/authoring/:id',
   roundReviews: '/api/round-reviews',
   roundReview: '/api/round-reviews/:id',
+  clusters: '/api/clusters',
+  cluster: '/api/clusters/:id',
   learnings: '/api/learnings',
   learning: '/api/learnings/:id',
   reviews: '/api/reviews',
@@ -841,6 +847,20 @@ export const handlers = [
       ? HttpResponse.json(authoringRunDoc)
       : HttpResponse.json({ detail: 'authoring run does not exist' }, { status: 404 }),
   ),
+
+  http.get(at(paths.clusters), ({ request }) => {
+    const kind = new URL(request.url).searchParams.get('kind') ?? 'problem'
+    return HttpResponse.json(mock.clusters.filter(c => c.kind === kind))
+  }),
+  http.patch(at(paths.cluster), async ({ params, request }) => {
+    const id = Number(params.id)
+    const b = (await request.json()) as { status: string }
+    const found = mock.clusters.find(c => c.id === id)
+    if (!found) return refused(`There is no report cluster ${String(params.id)}.`, 404)
+    const updated: ClusterOut = { ...found, open: ['resolved', 'wontfix', 'rejected', 'promoted'].includes(b.status) ? 0 : found.size }
+    mock.clusters = mock.clusters.map(c => (c.id === id ? updated : c))
+    return HttpResponse.json(updated)
+  }),
   http.get(at(paths.roundReviews), () => HttpResponse.json([roundReviewRow])),
   http.get(at(paths.roundReview), ({ params }) =>
     Number(params.id) === roundReviewRow.run_id
@@ -866,6 +886,7 @@ export const handlers = [
 
 export const benchEmpty = http.get(at(paths.benchRuns), () => HttpResponse.json([]))
 export const problemsEmpty = http.get(at(paths.problems), () => HttpResponse.json([]))
+export const clustersEmpty = http.get(at(paths.clusters), () => HttpResponse.json([]))
 export const learningsEmpty = http.get(at(paths.learnings), () => HttpResponse.json([]))
 
 export const vectorItemsEmpty = http.get(at(paths.vectorItems), () => HttpResponse.json([]))
