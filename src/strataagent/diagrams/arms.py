@@ -102,6 +102,8 @@ class ArmRow(ApiModel):
     # The judge approved no drawing: the row is the drawn version the code checks like best, so it is a result to compare and
     # never a met brief.
     unapproved: bool = False
+    # The author stopped on a complaint the judge kept repeating (no progress): not a met brief, and not a miss of the same kind.
+    stalled: str = ""
 
 
 class ArmSummary(ApiModel):
@@ -406,8 +408,9 @@ def compare(
         spent = tree_cost(db_session, res.run.id)
         row.list_cost_usd, row.tokens, row.seconds = spent.list_usd, spent.tokens, spent.seconds
         row.steps, row.tool_calls = spent.steps, spent.tool_calls
-        row.met = res.run.status == "done" and res.approved and not res.problems
+        row.met = res.run.status == "done" and res.approved and not res.problems and not res.stalled
         row.unapproved = res.unapproved
+        row.stalled = res.stalled
         if score:
             _score(row, res, db_session)
         return row
@@ -575,8 +578,9 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
         else:
             row.problems, row.quality, row.judgements = res.problems, res.quality, res.judgements
             row.turns, row.cost_usd = res.run.turns, res.run.cost_usd
-            row.met = res.run.status == "done" and res.approved and not res.problems
+            row.met = res.run.status == "done" and res.approved and not res.problems and not res.stalled
             row.unapproved = res.unapproved
+            row.stalled = res.stalled
             if res.render_sha256 is None:
                 row.fidelity = 0.0
             else:

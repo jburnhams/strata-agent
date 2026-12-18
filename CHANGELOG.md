@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-18 (`claude/judge-stall`)
+
+**No progress: the same complaint again makes the judge look again, and a third time lets the author stop** (svg arms)
+Jonathan: a run needs a way to see it is stuck: when the judge gives the same finding as last time, reprompt it to reconsider or rephrase, or let the author complete saying no more progress is possible.
+- `judge.finding_key` / `same_finding`: a complaint (a verdict that is not good enough) is the same as the last when its words match in order, or are at least 80% alike, and neither adds or drops a negation (a reversal is not a repeat).
+- The second time in a row, the judge is asked once more (same pictures, told its last complaint and to look again and say it differently, or call it good enough if it is met or not on the list) and the author is told to do something different or check the complaint holds. The third time the result says `stalled`: the author may end with `Complete(blocked)` (not `done`, whose gate still needs every requirement met and the judge's go-ahead) saying what is left and why. Kept in the judge result (`finding`, `finding_repeats`, `verdicts`) so a replay restores the count; the extra verdict counts against the judgement cap and in `DiagramResult.judgements`.
+- `DiagramResult.stalled` and `ArmRow.stalled` name the complaint a run stopped on; such a run is `blocked`, never `met`, and told apart from a plain give-up and from a budget stop by that complaint.
+
 ## 2026-12-18 (`claude/arms-db-retry`)
 
 **A database connection cut during an arm run is asked again, and past the retries is an infra row**
