@@ -1,0 +1,474 @@
+"""The authoring engine with a fake kind: the gate, staleness of a reading, the two judgement modes, the models rule,
+the candidate record and the rebuild after a restart (docs/authoring.md)."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from strataagent import llm, worker
+from strataagent.authoring import candidates, runner
+from strataagent.authoring.kind import Kind, Reader, Verdict, register
+from strataagent.models import (
+    AgentRun,
+    AuthoringCandidate,
+    AuthoringChoice,
+    AuthoringReading,
+    AuthoringRun,
+    AuthoringScore,
+)
+
+
+def _words(a: Any) -> list[str]:
+    return str(a.get("text", "")).split()
+
+
+def _code(_brief: Any, a: Any) -> list[tuple[str, str]]:
+    return [("length", f"{len(_words(a))} words; at most 6")] if len(_words(a)) > 6 else []
+
+
+def _apply(_brief: Any, a: Any, patch: dict[str, Any]) -> tuple[Any, list[str]]:
+    before, after = str(patch.get("before")), str(patch.get("after"))
+    if str(a["text"]).count(before) != 1:
+        return a, [f"{before!r} must occur exactly once"]
+    return {"text": str(a["text"]).replace(before, after)}, []
+
+
+def _read(_b: Any, _a: Any, _model: str, _approved: Any) -> Verdict:
+    raise AssertionError("tests pass their own reader functions")
+
+
+def _pass(v: Verdict) -> tuple[bool, list[str]]:
+    return bool(v.get("ok")), list(v.get("problems") or [])
+
+
+GATE = register(
+    Kind(
+        name="fake_gate",
+        system_prompt="Write a short line.",
+        criteria=["The line is short and both readers passed it."],
+        shape_problems=lambda a: [] if isinstance(a, dict) and "text" in a else ["needs a text"],
+        apply_patch=_apply,
+        code_checks=_code,
+        readers=(
+            Reader("judge", "A judge.", _read, _pass, model_key="judge"),
+            Reader("sanity", "A sanity reader.", _read, _pass, model_key="sanity", max_calls=1),
+        ),
+        score=lambda _b, a, _r: {"brevity": (1.0 / max(1, len(_words(a))), "computed")},
+    )
+)
+REVERT = register(
+    Kind(
+        name="fake_revert",
+        mode="keep_revert",
+        system_prompt="Write a short line.",
+        criteria=["The approved line is done."],
+        shape_problems=lambda a: [] if isinstance(a, dict) and "text" in a else ["needs a text"],
+        apply_patch=_apply,
+        code_checks=_code,
+        readers=(Reader("judge", "A pairwise judge.", _read, _pass, model_key="judge"),),
+    )
+)
+BRIEF = {"about": "a cat", "_hidden": "never shown to a model"}
+MODELS = {"author": "a", "judge": "j", "sanity": "s"}
+
+
+class Author:
+    """Scripted `LlmClient`: the author's turns, one list of tool calls each."""
+
+    def __init__(self, steps: list[list[llm.LlmToolCall]]) -> None:
+        self.steps = list(steps)
+        self.requests: list[llm.LlmRequest] = []
+
+    def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+        self.requests.append(req)
+        return llm.LlmResponse(tool_calls=self.steps.pop(0))
+
+    def submit_async(self, req: llm.LlmRequest) -> int:
+        raise AssertionError("no batch in this test")
+
+    def poll_async(self, job_id: int) -> llm.LlmResponse | None:
+        return None
+
+
+def _call(i: int, name: str, **args: Any) -> llm.LlmToolCall:
+    return llm.LlmToolCall(id=f"a{i}", name=name, arguments=args)
+
+
+def _complete(kind: Kind, status: str = "done") -> llm.LlmToolCall:
+    return _call(
+        99,
+        "Complete",
+        status=status,
+        summary="finished",
+        criteria=[{"criterion": c, "status": "met", "evidence": "readings"} for c in kind.criteria],
+    )
+
+
+class Readers:
+    """Reader doubles that answer by script and note which text each was asked about."""
+
+    def __init__(self, **answers: list[Verdict]) -> None:
+        self.answers = {k: list(v) for k, v in answers.items()}
+        self.texts: list[tuple[str, str, Any]] = []
+
+    def fns(self) -> dict[str, Any]:
+        def make(name: str) -> Any:
+            def fn(_b: Any, a: Any, _model: str, approved: Any) -> Verdict:
+                self.texts.append((name, a["text"], None if approved is None else approved["text"]))
+                return self.answers[name].pop(0)
+
+            return fn
+
+        return {k: make(k) for k in self.answers}
+
+
+OK: Verdict = {"ok": True}
+BAD: Verdict = {"ok": False, "problems": ["too dull"]}
+
+
+def _run(db: Session, tmp: Path, kind: Kind, steps: list[list[llm.LlmToolCall]], rd: Readers, **kw: Any):
+    return runner.run_authoring(
+        db,
+        kind,
+        BRIEF,
+        models=kw.pop("models", MODELS),
+        llm_client=Author(steps),
+        reader_fns=rd.fns(),
+        root=tmp,
+        max_turns=kw.pop("max_turns", 8),
+        **kw,
+    )
+
+
+def test_an_artifact_every_reader_passed_is_the_result_and_every_candidate_is_kept(db_session: Session, tmp_path: Path):
+    rd = Readers(judge=[OK], sanity=[OK])
+    res, art = _run(
+        db_session,
+        tmp_path,
+        GATE,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat on the very big warm mat"})],
+            [_call(2, "edit", patch={"before": "the very big warm", "after": "a"})],
+            [_call(3, "judge"), _call(4, "sanity")],
+            [_complete(GATE)],
+        ],
+        rd,
+    )
+    assert res.approved
+    assert art == {"text": "the cat sat on a mat"}
+    assert res.calls == {"judge": 1, "sanity": 1}
+    assert [(c.version, c.parent_version, c.produced_by, c.passed) for c in _cands(db_session, res)] == [
+        (1, None, "author_write", False),
+        (2, 1, "author_patch", True),
+    ]
+    assert _cands(db_session, res)[0].code_problems == 1  # the first draft was too long
+    assert {r.reader for r in db_session.scalars(select(AuthoringReading))} == {"judge", "sanity"}
+    row = db_session.get_one(AuthoringRun, res.authoring_run_id)
+    assert (row.kind, row.judgement_mode, row.passed_candidate_id) == ("fake_gate", "gate", res.passed_candidate_id)
+    assert json.loads(row.models_json) == MODELS  # models are kept with the run, not shown to the models
+
+
+def _cands(db: Session, res: runner.AuthoringResult) -> list[AuthoringCandidate]:
+    return list(
+        db.scalars(
+            select(AuthoringCandidate)
+            .where(AuthoringCandidate.authoring_run_id == res.authoring_run_id)
+            .order_by(AuthoringCandidate.version)
+        )
+    )
+
+
+def test_an_edit_makes_every_reading_stale_and_completion_is_refused(db_session: Session, tmp_path: Path):
+    rd = Readers(judge=[OK], sanity=[OK])
+    res, art = _run(
+        db_session,
+        tmp_path,
+        GATE,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_call(2, "judge"), _call(3, "sanity")],
+            [_call(4, "edit", patch={"before": "sat", "after": "ran"})],
+            [_complete(GATE)],
+            [_complete(GATE, "failed")],
+        ],
+        rd,
+    )
+    # the text that passed is kept as the result even though a later edit spoiled it and the run ended
+    assert art == {"text": "the cat sat"}
+    assert res.approved
+    assert [c.passed for c in _cands(db_session, res)] == [True, False]
+
+
+def test_a_reader_that_did_not_pass_blocks_done_and_a_run_that_never_passed_has_no_result(
+    db_session: Session, tmp_path: Path
+):
+    rd = Readers(judge=[BAD], sanity=[OK])
+    res, art = _run(
+        db_session,
+        tmp_path,
+        GATE,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_call(2, "judge"), _call(3, "sanity")],
+            [_complete(GATE, "failed")],
+        ],
+        rd,
+    )
+    assert art is None
+    assert not res.approved
+    assert res.artifact_sha256 is None
+    assert "No version of the fake_gate passed the gate" in res.notes[0]
+    assert db_session.get_one(AuthoringRun, res.authoring_run_id).passed_candidate_id is None
+
+
+def test_a_reader_has_a_call_budget_and_a_bad_write_or_edit_changes_nothing(db_session: Session, tmp_path: Path):
+    rd = Readers(judge=[OK], sanity=[OK])
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        GATE,
+        [
+            [_call(1, "write", artifact={"nope": 1})],
+            [_call(2, "write", artifact={"text": "the cat sat"})],
+            [_call(3, "edit", patch={"before": "dog", "after": "cat"})],
+            [_call(4, "sanity")],
+            [_call(5, "sanity")],
+            [_call(6, "judge")],
+            [_complete(GATE)],
+        ],
+        rd,
+    )
+    assert res.calls == {"sanity": 1, "judge": 1}
+    assert res.candidates == 1
+    assert res.approved
+
+
+def test_the_author_and_the_readers_must_be_different_models_and_the_run_synchronous(
+    db_session: Session, tmp_path: Path
+):
+    with pytest.raises(ValueError, match="different models"):
+        runner.run_authoring(
+            db_session, GATE, BRIEF, models={"author": "a", "judge": "a", "sanity": "s"}, root=tmp_path
+        )
+    with pytest.raises(ValueError, match="different models"):
+        runner.run_authoring(
+            db_session, GATE, BRIEF, models={"author": "a", "judge": "j", "sanity": "j"}, root=tmp_path
+        )
+    with pytest.raises(ValueError, match="must name a model for sanity"):
+        runner.run_authoring(db_session, GATE, BRIEF, models={"author": "a", "judge": "j"}, root=tmp_path)
+    with pytest.raises(ValueError, match="priority"):
+        runner.run_authoring(db_session, GATE, BRIEF, models=MODELS, priority="low", root=tmp_path)
+
+
+def test_the_models_never_see_a_hidden_brief_key_or_a_model_name(db_session: Session, tmp_path: Path):
+    client = Author([[_call(1, "write", artifact={"text": "the cat sat"})], [_complete(GATE, "failed")]])
+    runner.run_authoring(db_session, GATE, BRIEF, models=MODELS, llm_client=client, root=tmp_path, max_turns=4)
+    seen = json.dumps([repr(r) for r in client.requests])
+    assert "about" in seen
+    assert "never shown" not in seen
+    assert '"judge": "j"' not in seen
+
+
+def test_keep_revert_a_worse_version_is_put_back_and_the_approved_one_is_the_result(
+    db_session: Session, tmp_path: Path
+):
+    rd = Readers(judge=[{"ok": True, "done": True}, BAD])
+    res, art = _run(
+        db_session,
+        tmp_path,
+        REVERT,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_call(2, "judge")],
+            [_call(3, "edit", patch={"before": "sat", "after": "dozed"})],
+            [_call(4, "judge")],
+            [_complete(REVERT)],
+        ],
+        rd,
+    )
+    assert art == {"text": "the cat sat"}
+    assert res.approved
+    # the pairwise judge was shown the approved version beside the working one
+    assert rd.texts == [("judge", "the cat sat", None), ("judge", "the cat dozed", "the cat sat")]
+    assert [(c.version, c.produced_by, c.passed) for c in _cands(db_session, res)] == [
+        (1, "author_write", True),
+        (2, "author_patch", False),
+        (3, "revert", False),
+    ]
+
+
+def test_keep_revert_is_not_done_until_the_judge_says_so(db_session: Session, tmp_path: Path):
+    rd = Readers(judge=[{"ok": True, "done": False}])
+    res, art = _run(
+        db_session,
+        tmp_path,
+        REVERT,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_call(2, "judge")],
+            [_complete(REVERT)],
+            [_complete(REVERT, "failed")],
+        ],
+        rd,
+    )
+    assert art is None
+    assert not res.approved
+
+
+def test_candidates_are_scored_proposed_and_a_person_may_choose_another(db_session: Session, tmp_path: Path):
+    rd = Readers(judge=[OK, OK], sanity=[OK, OK])
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        GATE,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat on a mat"})],
+            [_call(2, "judge"), _call(3, "sanity")],
+            [_complete(GATE)],
+        ],
+        rd,
+    )
+    choice = db_session.scalars(select(AuthoringChoice)).one()
+    assert choice.proposed_candidate_id == res.passed_candidate_id
+    other = AuthoringCandidate(
+        authoring_run_id=res.authoring_run_id, version=9, parent_version=None, artifact_sha256="x", artifact_json="{}"
+    )
+    db_session.add(other)
+    db_session.commit()
+    candidates.choose(db_session, res.authoring_run_id, other.id, by="jonathan", adoption="PR 1")
+    got = db_session.scalars(select(AuthoringChoice)).one()
+    assert (got.chosen_candidate_id, got.chosen_by, got.adoption) == (other.id, "jonathan", "PR 1")
+    assert got.proposed_candidate_id == res.passed_candidate_id
+
+
+def test_a_restarted_worker_rebuilds_the_artifact_and_its_readings(db_session: Session, tmp_path: Path):
+    rd = Readers(judge=[OK], sanity=[OK])
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        GATE,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_call(2, "judge"), _call(3, "sanity")],
+            [_complete(GATE)],
+        ],
+        rd,
+    )
+    run = db_session.get_one(AgentRun, res.run.id)
+    group = worker.default_tools_for_run(run, tmp_path)
+    assert {"write", "edit", "check", "judge", "sanity"} <= set(group._by_public_name)
+    sess = runner.rebuild_session(run, runner.engine.RunSpec.model_validate_json(run.spec_json), db_session)
+    assert sess.artifact == {"text": "the cat sat"}
+    assert sess.gate() == []
+    assert sess.passed == {"text": "the cat sat"}
+    assert sess.calls == {"judge": 1, "sanity": 1}
+
+
+def test_a_kind_with_a_repeated_or_reserved_reader_name_is_refused():
+    rd = Reader("write", "x", _read, _pass)
+    with pytest.raises(ValueError, match="reader names"):
+        register(Kind(name="bad", system_prompt="", criteria=[], readers=(rd,)))
+    with pytest.raises(ValueError, match="exactly one judge"):
+        register(Kind(name="bad2", system_prompt="", criteria=[], mode="keep_revert"))
+
+
+def test_a_reader_is_asked_with_no_transaction_held_open(db_session: Session, tmp_path: Path):
+    seen: list[bool] = []
+
+    def slow(_b: Any, _a: Any, _m: str, _ap: Any) -> Verdict:
+        seen.append(db_session.in_transaction())
+        return OK
+
+    runner.run_authoring(
+        db_session,
+        GATE,
+        BRIEF,
+        models=MODELS,
+        llm_client=Author(
+            [[_call(1, "write", artifact={"text": "the cat sat"})], [_call(2, "judge")], [_complete(GATE, "failed")]]
+        ),
+        reader_fns={"judge": slow, "sanity": slow},
+        root=tmp_path,
+        max_turns=4,
+    )
+    assert seen == [False]
+
+
+SCORED = register(
+    Kind(
+        name="fake_scored",
+        system_prompt="Write a short line.",
+        criteria=["The line is short and the judge passed it."],
+        shape_problems=lambda a: [] if isinstance(a, dict) and "text" in a else ["needs a text"],
+        apply_patch=_apply,
+        code_checks=_code,
+        readers=(Reader("judge", "A judge.", _read, _pass, model_key="judge", max_calls=4),),
+        score=lambda _b, a, _r: {"brevity": (1.0 / max(1, len(_words(a))), "computed")},
+    )
+)
+
+
+def test_the_proposal_is_the_passing_candidate_with_the_best_total_not_the_best_scoring_one(
+    db_session: Session, tmp_path: Path
+):
+    rd = Readers(judge=[OK, OK, BAD])
+    res, art = _run(
+        db_session,
+        tmp_path,
+        SCORED,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat on a mat"})],
+            [_call(2, "judge")],
+            [_call(3, "edit", patch={"before": "the cat sat on a mat", "after": "the cat sat"})],
+            [_call(4, "judge")],
+            [_call(5, "edit", patch={"before": "the cat sat", "after": "cat"})],
+            [_call(6, "judge")],
+            [_complete(SCORED, "failed")],
+        ],
+        rd,
+    )
+    cands = {c.version: c for c in _cands(db_session, res)}
+    assert [c.passed for c in cands.values()] == [True, True, False]
+    # version 3 scores highest (one word) but did not pass; version 2 beats version 1 (three words against six)
+    assert res.passed_candidate_id == cands[2].id
+    assert art == {"text": "the cat sat"}
+    scores = {c.version: _score(db_session, c) for c in cands.values()}
+    assert scores[3] > scores[2] > scores[1]
+    assert db_session.scalars(select(AuthoringChoice)).one().proposed_candidate_id == cands[2].id
+
+
+def _score(db: Session, c: AuthoringCandidate) -> float:
+    return sum(x.value for x in db.scalars(select(AuthoringScore).where(AuthoringScore.candidate_id == c.id)))
+
+
+def test_a_run_a_restarted_worker_finished_is_kept_by_finalize_and_only_once(db_session: Session, tmp_path: Path):
+    rd = Readers(judge=[OK], sanity=[OK])
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        GATE,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_call(2, "judge"), _call(3, "sanity")],
+            [_complete(GATE)],
+        ],
+        rd,
+    )
+    run = db_session.get_one(AgentRun, res.run.id)
+    assert runner.finalize_run(db_session, run, root=tmp_path) is None  # run_authoring already kept it
+    db_session.execute(delete(AuthoringReading))
+    db_session.execute(delete(AuthoringScore))
+    db_session.execute(delete(AuthoringChoice))
+    db_session.execute(delete(AuthoringCandidate))
+    db_session.execute(delete(AuthoringRun))
+    db_session.commit()
+    kept = runner.finalize_run(db_session, run, root=tmp_path)
+    assert kept is not None
+    assert kept.passed_candidate_id is not None
+    assert runner.finalize_run(db_session, run, root=tmp_path) is None
+    judge = db_session.scalars(select(AuthoringReading).where(AuthoringReading.reader == "judge")).one()
+    assert json.loads(judge.detail_json)["passed"] is True  # the recorded summary, not the whole verdict

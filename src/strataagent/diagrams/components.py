@@ -9,6 +9,7 @@ pieces are put in their boxes as the part `draft` that the author starts from. T
 `parts:<planner>[+<specialist>]` writes the sub-specifications from the brief the author reads; `partsfull:<planner>[+<specialist>]` writes
 them from the whole brief, the judge's specification included (the answer key: an upper bound, not a method)."""
 
+import hashlib
 import json
 import re
 from collections.abc import Callable
@@ -80,11 +81,7 @@ def sub_specs(
 ) -> tuple[dict[str, str], list[int]]:
     """({element id: description}, run ids): one stored run of the components template (a retry on an answer that cannot be read).
     With `full` the model reads the whole brief, the judge's specification included. Raises ValueError or RuntimeError."""
-    sent = (
-        brief.model_copy(update={"overview": ""}).model_dump_json(indent=1, exclude_defaults=True)
-        if full
-        else layout.task_text(brief)
-    )
+    sent = brief.model_dump_json(indent=1, exclude_defaults=True) if full else layout.task_text(brief)
     spec = engine.RunSpec(
         template_name=TEMPLATE,
         system_prompt=SYSTEM,
@@ -113,8 +110,12 @@ def sub_specs(
 
 
 def part_id(element_id: str) -> str:
-    """The id a part is drawn under inside the draft (`draft__hen`), short enough to be an element id."""
-    return f"draft__{element_id}"[:32]
+    """The id a part is drawn under inside the draft (`draft__hen`), short enough to be an element id (32 characters). A long element id
+    is cut and given a hash of the whole, so two long ids that start alike still get two parts."""
+    whole = f"draft__{element_id}"
+    if len(whole) <= 32:
+        return whole
+    return f"draft__{hashlib.sha256(element_id.encode()).hexdigest()[:6]}_{element_id[:18]}"
 
 
 def box_of(brief: DiagramBrief, block: layout.Block) -> tuple[int, int, int, int]:
@@ -194,6 +195,7 @@ def assemble(
     by_id = {e.id: e for e in brief.elements}
     parts: list[str] = []
     missing: list[str] = []
+    failures: list[str] = []
     for block in blocks:
         element, what = by_id.get(block.id), described.get(block.id)
         if element is None or what is None:
@@ -210,14 +212,15 @@ def assemble(
             elif draw_part is not None:
                 drawn = draw_part(part_brief(brief, element, what, box))
                 xml = parts_of(drawn, part_id(element.id)) if drawn else ""
-        except (ValueError, RuntimeError, KeyError, TimeoutError, OSError, llm.LlmError):
+        except (ValueError, RuntimeError, KeyError, TimeoutError, OSError, llm.LlmError) as e:
             xml = ""
+            failures.append(f"{block.id}: {e}")
         if xml:
             parts.append(xml)
         else:
             missing.append(block.id)
     if not parts:
-        raise ValueError("no part could be drawn.")
+        raise ValueError("no part could be drawn." + (f" The first failure: {failures[0][:300]}" if failures else ""))
     missing += [e.id for e in brief.elements if e.id not in {b.id for b in blocks}]
     info: dict[str, Any] = {
         "run_ids": cast(list[int], planned.get("run_ids") or []) + spec_runs,

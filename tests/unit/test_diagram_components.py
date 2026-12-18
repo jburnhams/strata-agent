@@ -147,3 +147,44 @@ def test_an_author_started_from_parts_is_told_to_assemble_them_and_every_call_is
         AgentRun.parent_run_id == row.id, AgentRun.template_name.in_([layout.TEMPLATE, components.TEMPLATE])
     )
     assert {r.template_name for r in linked} == {layout.TEMPLATE, components.TEMPLATE}
+
+
+def test_two_long_element_ids_that_start_alike_get_two_parts_and_every_part_id_fits():
+    a, b = "a" * 30, "a" * 30 + "b"
+    assert components.part_id(a) != components.part_id(b)
+    assert len(components.part_id(a)) <= 32
+    assert components.part_id("hen") == "draft__hen"
+
+
+def test_no_part_drawn_says_why_and_a_failed_assemble_names_the_part_runs_it_made(db_session: Session, tmp_path: Path):
+    brief = make_brief()
+
+    def broken(sub):  # type: ignore[no-untyped-def]
+        raise RuntimeError("the judge must differ from the author")
+
+    with pytest.raises(ValueError, match="the judge must differ"):
+        components.assemble(
+            db_session, brief, planner="m", drawer="", client=Planner([], []), root=tmp_path, draw_part=broken
+        )
+
+
+def test_the_writer_asks_again_once_when_its_answer_cannot_be_read(db_session: Session, tmp_path: Path):
+    class Fumbler(Planner):
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            if req.system == components.SYSTEM:
+                self.component_requests.append(req)
+                text = "not json" if len(self.component_requests) == 1 else json.dumps(SUBS)
+                return llm.LlmResponse(text=text)
+            return super().complete(req)
+
+    client = Fumbler([], [])
+    described, run_ids = components.sub_specs(db_session, make_brief(), model="m", client=client, root=tmp_path)
+    assert described["hen"] == "A small cream hen."
+    assert len(run_ids) == 2
+
+
+def test_the_whole_brief_writer_sees_the_overview_the_author_sees(db_session: Session, tmp_path: Path):
+    client = Planner([], [])
+    brief = make_brief(overview="A barn on the right, a hen on the left.")
+    components.sub_specs(db_session, brief, model="m", client=client, root=tmp_path, full=True)
+    assert "A barn on the right" in str(client.component_requests[0].messages)

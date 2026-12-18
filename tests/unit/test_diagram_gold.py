@@ -86,3 +86,39 @@ def test_the_author_starts_from_the_drawing_and_never_reads_the_description(db_s
         .count()
     )
     assert linked == 1
+
+
+def test_an_answer_with_a_fragment_and_then_the_whole_document_uses_the_whole_document(
+    db_session: Session, tmp_path: Path
+):
+    fragment = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>'
+    client = Drawer(f"{fragment}\nand then the document:\n{SVG}", [], [])
+    xml, info = gold.draft(db_session, make_brief(overview=DESC), model="m", client=client, root=tmp_path)
+    assert 'fill="#b04030"' in xml
+    assert len(info["run_ids"]) == 1
+
+
+def test_a_first_unreadable_answer_is_followed_by_a_second_that_is_used(db_session: Session, tmp_path: Path):
+    class Second(Drawer):
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            if req.system == gold.SYSTEM:
+                self.requests.append(req)
+                return llm.LlmResponse(text="nothing yet" if len(self.requests) == 1 else SVG)
+            return super().complete(req)
+
+    client = Second(SVG, [], [])
+    xml, info = gold.draft(db_session, make_brief(overview=DESC), model="m", client=client, root=tmp_path)
+    assert xml.startswith('<g id="draft"')
+    assert len(info["run_ids"]) == 2
+    assert len(client.requests) == 2
+
+
+def test_a_drawing_run_that_does_not_finish_is_an_error_not_a_retry(db_session: Session, tmp_path: Path):
+    class Down(Drawer):
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            if req.system == gold.SYSTEM:
+                raise llm.LlmError("the model is down")
+            return super().complete(req)
+
+    with pytest.raises(RuntimeError):
+        gold.draft(db_session, make_brief(overview=DESC), model="m", client=Down(SVG, [], []), root=tmp_path)
