@@ -7,9 +7,15 @@ generated files (they are what CI builds from; CI never needs the records or the
 
     python3 site/scripts/build_data.py \
         --records PATH/TO/agent-design/data/evaluations [--extra-record FILE ...] \
+        --features PATH/TO/agent-design/data/implementation \
+        --decisions PATH/TO/agent-design/data/decisions \
+        --gaps-doc docs/agent-design-gaps.md \
         --experiments PATH/TO/results-folder \
         --export PATH/TO/blind-export-folder \
         [--psql-database NAME]
+
+Needs PyYAML (``python3 -m pip install pyyaml``). ``--export`` also needs ImageMagick (``magick``) and
+``--psql-database`` needs ``psql`` on the PATH; both are checked before anything is deleted or written.
 
 Inputs (all optional except --records; a missing input leaves that output untouched):
 
@@ -32,6 +38,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -434,6 +441,8 @@ def scorer_words(database: str, run_id: int, brief: dict) -> list[dict]:
 def build_gallery(export: Path, database: str) -> list[dict]:
     manifest = json.loads((export / "manifest.json").read_text())
     by_key = {(d["arm"], d["brief"]): d for d in manifest["drawings"]}
+    if shutil.which("magick") is None:
+        sys.exit("--export needs ImageMagick (`magick`) on the PATH; the existing gallery is untouched")
     GALLERY_DIR.mkdir(parents=True, exist_ok=True)
     for old in GALLERY_DIR.glob("*.png"):
         old.unlink()
@@ -489,6 +498,10 @@ def main() -> int:
     ap.add_argument("--export", type=Path)
     ap.add_argument("--psql-database", default=None, help="database name for psql; '' uses the PG* environment")
     args = ap.parse_args()
+    if args.psql_database is not None and shutil.which("psql") is None:
+        sys.exit("--psql-database needs `psql` on the PATH")
+    if args.export and shutil.which("magick") is None:
+        sys.exit("--export needs ImageMagick (`magick`) on the PATH")
 
     build_evals(args.records, args.extra_record)
     if args.features:

@@ -114,7 +114,7 @@ export type ReviewToolRow = {
 export const REVIEW_TOOLS: ReviewToolRow[] = [
   { tool: "ReadFile", purpose: "Read numbered lines of any file at the head commit, or at another revision (at: base, a commit, a tag). Match, block (from/to) and several-window reads in one call.", boundary: "Confined to checkout (no .., no .git, no symlink escape); 400-line window; 2 MB cap; binary refused." },
   { tool: "Grep", purpose: "Search the tree via git grep with ripgrep-style options (files or counts only, word, multiline, context, function), at head or another revision; several searches in one call.", boundary: "No pathspec magic; 50 matches default (200 max); 400 chars per line; pattern run in a child process with a time limit." },
-  { tool: "ListFiles", purpose: "List one directory with sizes, or every file matching a glob.", boundary: "300 entries; 200 glob matches; confined to checkout." },
+  { tool: "ListFiles", purpose: "List one directory with sizes, or every file matching a glob.", boundary: "300 entries; 2000 glob matches; confined to checkout." },
   { tool: "History", purpose: "Commits of the repository or a path (following renames), blame of lines, one commit, search by message or by added or removed text, the PR's own commits.", boundary: "Blobless clone, contents fetched on demand, 30 s limit; 12,000 characters." },
   { tool: "FileDiff", purpose: "Inspect the PR's change to one file with up to 60 lines of context.", boundary: "14,000-character cap per call." },
   { tool: "RunCheck", purpose: "Run an owner-named compile, type-check, or test command.", boundary: "Only commands declared in the owner's review.json; no shell; scratch copy without .git; timeout; minimal env; network isolation via unshare -rn required by default." },

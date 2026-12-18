@@ -141,7 +141,7 @@ export function DrawingPage() {
             same drawing model, checks and judge pattern serve all of them.
           </p>
           <p>
-            Everything below is measured the same way: 30 briefs in six difficulty tiers (ducks in a row up to a twelve-organism food
+            Everything below is measured the same way: 30 briefs in five difficulty tiers (ducks in a row up to a twelve-organism food
             web and a castle panorama), a strict absolute score per drawing, and the pictures themselves. The good and the bad are
             shown side by side, with the scorer&apos;s own words about what is wrong. All results are one run per brief per arm on
             free or small models unless stated, so a gap of a few briefs is noise (each record says so).
@@ -286,7 +286,8 @@ export function DrawingPage() {
             call ids, and to count a run that fails before its first turn as infrastructure, not a miss. The last round is below,
             ordered by the search&apos;s own value score (fidelity traded against cost). With two to nine briefs per combination it
             ranks nothing; it shows how the price of a better score varies.
-            GLM 5.3 cannot be the author at all: the model service rejects the picture messages the agent sends it.
+            GLM 5.3 authors lead on value because they cost almost nothing; with the same judge and scorer their fidelity (0.77) sits
+            a little below Sonnet&apos;s (0.79) and Gemini&apos;s (0.81).
           </p>
         </div>
         <div className="overflow-x-auto rounded-surface border border-border bg-card">

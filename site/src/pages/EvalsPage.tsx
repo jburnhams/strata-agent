@@ -49,7 +49,7 @@ export function EvalsPage() {
         <MetricStrip label="Evaluation counts">
           <Metric label="Evaluation records" value={String(EVALS.length)} note={`${exploratory} exploratory`} />
           <Metric label="Code review" value={String(EVALS.filter((e) => e.area === "review").length)} note="ReviewBench, replays, tools" />
-          <Metric label="SVG drawing" value={String(EVALS.filter((e) => e.area === "drawing").length)} note="30 briefs, 6 tiers" />
+          <Metric label="SVG drawing" value={String(EVALS.filter((e) => e.area === "drawing").length)} note="30 briefs, 5 tiers" />
           <Metric label="Changes adopted" value={`${adopted} of ${FINDINGS.length}`} note="the rest were reverted, left off or not adopted" />
         </MetricStrip>
       </section>

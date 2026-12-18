@@ -3,7 +3,7 @@ import { ArrowRight } from "lucide-react";
 import { Link } from "react-router";
 import { Metric, MetricStrip, PipelineDiagram, Status, type PipelineStage, type PipelineStep } from "strata-react";
 import { EVALS } from "../content/evals";
-import { AGENT_DESIGN_URL, FEATURE_COUNTS, REPO_URL, SNAPSHOT_DATE, VOICE_PROSE } from "../content/siteData";
+import { FEATURE_COUNTS, SNAPSHOT_DATE, VOICE_PROSE } from "../content/siteData";
 
 const STAGE_NOTES: Record<string, string> = {
   trigger:
