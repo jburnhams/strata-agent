@@ -472,3 +472,41 @@ def test_a_run_a_restarted_worker_finished_is_kept_by_finalize_and_only_once(db_
     assert runner.finalize_run(db_session, run, root=tmp_path) is None
     judge = db_session.scalars(select(AuthoringReading).where(AuthoringReading.reader == "judge")).one()
     assert json.loads(judge.detail_json)["passed"] is True  # the recorded summary, not the whole verdict
+
+
+def test_the_author_command_runs_a_kind_and_refuses_an_unknown_one_or_a_missing_brief(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from strata_python.testing import run_cli
+
+    from strataagent import cli
+
+    brief = tmp_path / "brief.json"
+    brief.write_text(json.dumps(BRIEF), encoding="utf-8")
+    assert run_cli(cli.main, "author", "no_such_kind", str(brief), check=False).code != 0
+    assert run_cli(cli.main, "author", "fake_gate", str(tmp_path / "missing.json"), check=False).code != 0
+    real = runner.run_authoring
+    rd = Readers(judge=[OK], sanity=[OK])
+
+    def fake(s: Session, kind: Kind, b: dict[str, Any], **kw: Any) -> Any:
+        kw.update(
+            llm_client=Author(
+                [
+                    [_call(1, "write", artifact={"text": "the cat sat"})],
+                    [_call(2, "judge"), _call(3, "sanity")],
+                    [_complete(GATE)],
+                ]
+            ),
+            reader_fns=rd.fns(),
+            root=tmp_path,
+        )
+        return real(s, kind, b, **kw)
+
+    monkeypatch.setattr(runner, "run_authoring", fake)
+    done = tmp_path / "done.json"
+    got = run_cli(
+        cli.main, "author", "fake_gate", str(brief), "--out", str(done), "--models", "author=a", "judge=j", "sanity=s"
+    )
+    assert got.code == 0, got.out
+    assert "approved: every check passed" in got.out
+    assert json.loads(done.read_text(encoding="utf-8")) == {"text": "the cat sat"}

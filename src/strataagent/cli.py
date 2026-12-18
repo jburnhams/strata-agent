@@ -653,6 +653,44 @@ def cmd_story(a: argparse.Namespace) -> int:
     return 0 if res.approved else 1
 
 
+def cmd_author(a: argparse.Namespace) -> int:
+    """Write an artifact of any registered kind to a brief (docs/authoring.md): the author iterates until the kind's checks pass."""
+    import importlib
+
+    from strataagent.authoring import runner as authoring_runner
+    from strataagent.authoring.kind import KINDS
+
+    importlib.import_module("strataagent.authoring.kinds")
+    if a.kind not in KINDS:
+        sys.exit(f"No such kind: {a.kind} (one of {', '.join(sorted(KINDS))})")
+    kind = KINDS[a.kind]
+    src = Path(a.brief)
+    if not src.is_file():
+        sys.exit(f"No such brief: {src}")
+    brief = json.loads(src.read_text(encoding="utf-8"))
+    models = {**kind.default_models(), **dict(x.split("=", 1) for x in a.models)}
+    with db.session() as s:
+        try:
+            res, artifact = authoring_runner.run_authoring(
+                s, kind, brief, models=models, max_turns=a.max_turns, max_cost_usd=a.max_cost
+            )
+        except (KeyError, ValueError, RuntimeError) as e:
+            sys.exit(str(e))
+    if artifact is not None and a.out:
+        Path(a.out).write_text(json.dumps(artifact, ensure_ascii=False, indent=1), encoding="utf-8")
+    if a.json:
+        print(res.model_dump_json(indent=1))
+        return 0 if res.approved else 1
+    print(
+        f"  run #{res.run.id} authoring run #{res.authoring_run_id} status={res.run.status} candidates={res.candidates} "
+        f"calls={res.calls} cost=${res.run.cost_usd:.4f}"
+    )
+    for note in res.notes:
+        print(f"  {note}")
+    print("  approved: every check passed" if res.approved else "  not approved")
+    return 0 if res.approved else 1
+
+
 def cmd_redraw(a: argparse.Namespace) -> int:
     """Redraw a picture as a clean SVG: the author builds named shapes, a second model judges each step."""
     from strataagent.redraw import harness as redraw_harness
@@ -1627,6 +1665,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     sp.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the run")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(fn=cmd_story)
+    sp = sub.add_parser(
+        "author", help="write an artifact of any kind to a brief; every candidate is kept (docs/authoring.md)"
+    )
+    sp.add_argument("kind", help="the kind (round_spec)")
+    sp.add_argument("brief", help="the brief (JSON), as the kind takes it")
+    sp.add_argument("--out", help="write the passing artifact JSON here")
+    sp.add_argument(
+        "--models", nargs="*", default=[], metavar="ROLE=MODEL", help="override a role's model (author, review, sanity)"
+    )
+    sp.add_argument("--max-turns", type=int, default=24)
+    sp.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the author's run")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_author)
     rt = sub.add_parser("retrospective", help="have a model read a finished run and file what got in its way")
     rt.add_argument("run_id", type=int)
     rt.add_argument("--model", help="model id (default: retrospective_model setting)")

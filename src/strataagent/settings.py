@@ -301,6 +301,13 @@ SETTINGS = Settings(
         Setting("round_review_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("round_review_solver_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
         Setting("retrospective_model", default="gemini-3.8-flash-api", normalise=non_empty),
+        Setting("authoring_model", default="claude-sonnet-5-5-api", normalise=non_empty),
+        Setting("round_spec_review_model", default="claude-haiku-5-5-api", normalise=non_empty),
+        Setting(
+            "round_spec_review_solver_model", default="free:nemotron-3.5-super-vl-free-opencode", normalise=non_empty
+        ),
+        Setting("round_spec_sanity_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
+        Setting("authoring_flashtap_dir", default="~/code/github/flashtap", normalise=non_empty),
     ],
 )
 
@@ -495,6 +502,31 @@ def redraw_judge_model() -> str:
 def story_model() -> str:
     """Model that writes and edits a story."""
     return SETTINGS.get("story_model")
+
+
+def authoring_model() -> str:
+    """The author of an authored artifact (`strata-agent author`, docs/authoring.md)."""
+    return SETTINGS.get("authoring_model")
+
+
+def round_spec_review_model() -> str:
+    """The reviewer in the Round spec kind (Jonathan, 2026-12-17: Haiku only for round reviews)."""
+    return SETTINGS.get("round_spec_review_model")
+
+
+def round_spec_review_solver_model() -> str:
+    return SETTINGS.get("round_spec_review_solver_model")
+
+
+def round_spec_sanity_model() -> str:
+    return SETTINGS.get("round_spec_sanity_model")
+
+
+def authoring_flashtap_dir() -> str:
+    """A Flashtap checkout with its venv and `web/node_modules`: the Round spec kind runs its CLI and screenshot script."""
+    import pathlib
+
+    return str(pathlib.Path(SETTINGS.get("authoring_flashtap_dir")).expanduser())
 
 
 def story_judge_model() -> str:
