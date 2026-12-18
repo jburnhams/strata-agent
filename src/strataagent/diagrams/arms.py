@@ -344,18 +344,23 @@ def compare(
                     )
                     return artifacts.read_bytes(db_session, ref.sha256, root=root)[1].decode("utf-8") if ref else None
 
-                start_xml, built = components.assemble(
-                    db_session,
-                    whole,
-                    planner=planner,
-                    drawer=drawer,
-                    client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
-                    root=root,
-                    experiment=experiment,
-                    full=full,
-                    run=specialist_run or (specialist.runner() if drawer else None),
-                    draw_part=None if drawer else draw_part,
-                )
+                try:
+                    start_xml, built = components.assemble(
+                        db_session,
+                        whole,
+                        planner=planner,
+                        drawer=drawer,
+                        client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
+                        root=root,
+                        experiment=experiment,
+                        full=full,
+                        run=specialist_run or (specialist.runner() if drawer else None),
+                        draw_part=None if drawer else draw_part,
+                    )
+                except (ValueError, RuntimeError) as e:
+                    if part_runs:  # no author run exists to link them to: name them, so their cost is not lost
+                        raise type(e)(f"{e} (part agent runs made: {part_runs})") from e
+                    raise
                 layout_runs = [int(i) for i in cast(list[Any], built.get("run_ids") or [])] + part_runs
             elif start_model is not None:
                 from strataagent.diagrams import specialist_eval  # imports ArmRow from here

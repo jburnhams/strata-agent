@@ -44,10 +44,11 @@ def task_text(brief: DiagramBrief, description: str) -> str:
 
 
 def _svg(answer: str) -> str:
-    found = re.search(r"<svg\b.*</svg>", answer, re.DOTALL)
-    if found is None:
+    """The SVG document in an answer: when it holds several (a fragment, then the whole), the longest."""
+    found = re.findall(r"<svg\b.*?</svg>", answer, re.DOTALL)
+    if not found:
         raise ValueError("the model's answer holds no complete SVG document.")
-    return found.group(0)
+    return max(found, key=len)
 
 
 def draft(
