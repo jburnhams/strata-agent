@@ -182,11 +182,9 @@ It is off by default and is offered through the general per-tool share below (`s
 
 `review_tool_reveal` (`strata-agent set review_tool_reveal run_python=brief,History=deferred`; `review bench --tool-reveal`) shows named tools in stages: `brief` offers the tool with a one-line description and the first result carries the full one (once); `deferred` hides the tool until the reviewer asks for it with `RevealTools` (which lists the deferred tools with their one-line entries) or calls it (it is loaded and the answer says how to call it). A tool result can also reveal tools by condition (`ToolResult.reveal`, for a tool that only makes sense once something exists). A reveal changes the tool list once, so the prompt cache misses once. Runs record `tool_reveal` (and `tool_shares`) as drawn in their context.
 
-<<<<<<< HEAD
-**Retrospectives of finished reviews (2026-12-19):** the worker analyses the reviews `reviewretro.pick` chooses (`review_retrospect*` settings): failed or budget-exhausted ones, ones with a tool error no recently analysed review showed, and 3 % of the rest; at most 30 a day on the free group, with the reports grouped by `strata-agent clusters` like any agent's.
-=======
 `ReportProblem` (the reviewer files a problem with its tools or the harness) is off by default and is offered through the same shares (`strata-agent set review_tool_shares ReportProblem=10`); its reports (`template_name github.pr-review`) are grouped by `strata-agent clusters` like any agent's. `strata-agent retrospective <run_id>` reads one finished review and files what got in its way, for reviews that were not offered the tool.
->>>>>>> origin/main
+
+**Retrospectives of finished reviews (2026-12-19):** the worker analyses the reviews `reviewretro.pick` chooses (`review_retrospect*` settings): failed or budget-exhausted ones, ones with a tool error no recently analysed review showed, and 3 % of the rest; at most 30 a day on the free group, with the reports grouped by `strata-agent clusters` like any agent's.
 
 Any of `review_tool_shares` and `review_tool_reveal` can be alternatives separated by `|` (`review/choice.py`): `run_python=brief|` is two, the second empty (the default, nothing staged). Each pull request draws one alternative with equal chance, once, from a hash of the repository, number and option, so its passes and follow-ups agree. This is how options are tried: on real pull requests over time, compared afterwards by what the runs recorded, not in evaluation runs.
 
