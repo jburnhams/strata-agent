@@ -24,13 +24,13 @@ from strataagent.builtins import (
     make_inspect_xml_tool,
     make_read_tool,
 )
-from strataagent.diagrams import checks, harness, svgsource
+from strataagent.diagrams import checks, harness, judge, svgsource
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun
 from strataagent.redraw.judge import JudgeFailed, Judgement, ground
 from strataagent.tools import ToolContext, ToolGroup, make_complete_tool
 
-REVIEW_TEMPLATE = "diagram.review"
+REVIEW_TEMPLATE = judge.REVIEW_TEMPLATE
 MAX_TURNS = 10
 MAX_COST_USD = 0.75
 HI_RES_SIDE = 2400  # the long side of the high-resolution renders, at most

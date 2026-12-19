@@ -163,3 +163,12 @@ def test_the_reviews_child_runs_are_recorded_under_the_authors_run(db_session: S
     kids = db_session.query(AgentRun).filter(AgentRun.parent_run_id == res.run.id).all()
     assert [k.template_name for k in kids] == [review.REVIEW_TEMPLATE]
     assert db_session.query(RunEvent).filter(RunEvent.run_id == kids[0].id).count() > 0
+
+
+def test_the_reviewers_cost_counts_as_judge_spend(db_session: Session, tmp_path: Path):
+    client = Reviewer([_verdict()], STEPS)
+    res = _run(db_session, tmp_path, client)
+    kid = db_session.query(AgentRun).filter(AgentRun.parent_run_id == res.run.id).one()
+    kid.cost_usd = 0.25
+    db_session.commit()
+    assert harness.judge_cost(db_session, res.run.id) == 0.25

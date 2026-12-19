@@ -646,6 +646,13 @@ def _font_list(context: dict[str, Any]) -> list[str]:
     return [str(f) for f in cast(list[Any], context.get("font_files") or [])]
 
 
+def judge_cost(s: Session, run_id: int) -> float:
+    """What the judge cost under one drawing run: the pairwise judge's runs and the reviewer's."""
+    return round(
+        judge.spend_note(s, run_id, judge.JUDGE_TEMPLATE) + judge.spend_note(s, run_id, judge.REVIEW_TEMPLATE), 6
+    )
+
+
 def _context(
     brief: DiagramBrief,
     judge_model: str,
@@ -1128,7 +1135,7 @@ def finalize(s: Session, run_id: int, *, root: Path | None = None, seconds: floa
         svg_sha256=svg.sha256 if svg is not None else None,
         render_sha256=render_sha,
         judgements=sum(_verdicts_in(r) for r in judged),
-        judge_cost_usd=judge.spend_note(s, run_id, judge.JUDGE_TEMPLATE),
+        judge_cost_usd=judge_cost(s, run_id),
         approved=svg is not None and not unapproved,
         unapproved=unapproved,
         problems=problems,
