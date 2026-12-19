@@ -20,6 +20,11 @@ Jonathan: a review that found nothing left no trace on the pull request, so a qu
 
 ## 2026-12-19 (`claude/review-report-problem`)
 
+
+**Authoring runs offer code mode on a proportion of runs** (generic engine)
+Jonathan: code mode shows what tools an agent would like, so offer it on some runs as the review agent does. The setting `authoring_code_mode` (`off|python` by default) is drawn per run and recorded in the run context; `run_python` has host functions to read and change the artifact. `ReportProblem` was already in every run.
+
+
 **The PR reviewer can file problems with its own tools, for a share of reviews** (`review_tool_shares ReportProblem=10`)
 Jonathan: do we have problems raised from the code review agents? There were none: the PR review agent (1,521 runs) had no `ReportProblem` tool, no prompt about it, and no after-run analysis. A first `retrospective` run over 61 recent reviews (errors first) filed 117 reports (`ReadFile` line ranges written as `[340, 380]`, `Complete` refusing findings on files outside the diff, many narrow `Grep`s). Use the per-option shares to turn it on for a part of the reviews going forward.
 - `review/shares.py`: `ReportProblem` is a default-off tool (`DEFAULT_SHARES`), like `run_python`; `strata-agent set review_tool_shares ReportProblem=10` offers it to about a tenth of the pull requests (drawn once per pull request, recorded in the run's `tool_draws`), and alternatives split them (`ReportProblem=10|ReportProblem=30`, `review/choice.py`).

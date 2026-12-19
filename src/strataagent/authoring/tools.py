@@ -4,13 +4,13 @@ import json
 from collections.abc import Callable
 from typing import Any, cast
 
-from strataagent import artifacts, llm, settings
+from strataagent import artifacts, llm, sandbox, settings
 from strataagent.authoring.kind import Reader, ReaderContext, Verdict
 from strataagent.authoring.session import Session
 from strataagent.builtins import keel_builtin_tools
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
-REPLAYED_TOOLS = ("write", "edit")
+REPLAYED_TOOLS = ("write", "edit", "run_python")
 
 
 def _err(text: str) -> ToolResult:
@@ -49,6 +49,26 @@ def build_tool_group(sess: Session) -> ToolGroup:
             )
         except Exception:  # whatever it was, the change stands
             return None
+
+    def _apply_write(artifact: Any) -> list[str]:
+        """Set the whole artifact as `write` does; the problems the kind finds, or a ValueError for a malformed one."""
+        bad = kind.shape_problems(artifact)
+        if bad:
+            raise ValueError("; ".join(bad))
+        sess.set_artifact(json.loads(json.dumps(artifact)))
+        sess.record_if_passed()
+        return [f"{w}: {m}" for w, m in sess.problems()]
+
+    def _apply_edit(patch: Any) -> list[str]:
+        """Change the artifact as `edit` does."""
+        if sess.artifact is None:
+            raise ValueError("write the artifact first.")
+        new, errs = kind.apply_patch(sess.brief, sess.artifact, cast(dict[str, Any], patch or {}))
+        if errs:
+            raise ValueError("nothing was changed. " + "; ".join(errs))
+        sess.set_artifact(new, cast(dict[str, Any], patch))
+        sess.record_if_passed()
+        return [f"{w}: {m}" for w, m in sess.problems()]
 
     def handle_write(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         artifact = args.get("artifact")
@@ -166,9 +186,66 @@ def build_tool_group(sess: Session) -> ToolGroup:
         ),
         *(_reader_tool(r) for r in kind.readers),
     ]
+    specs += _code_tools(sess, handle_write_value=_apply_write, handle_edit_value=_apply_edit)
     complete = make_complete_tool(criteria=kind.criteria_of(sess.brief), check=check_complete, check_every_status=True)
     return ToolGroup([*specs, *keel_builtin_tools(), complete])
 
 
 def _readings(sess: Session) -> dict[str, dict[str, Any]]:
     return {k: v.detail for k, v in sess.readings.items() if v.hash == sess.current_hash()}
+
+
+CODE_DOCS = """The artifact, as the kind's tools see it, is reachable from code (these are host functions, so they run with the kind's own
+checks and an exception in one is an exception in your code):
+- `artifact()` the current artifact (an object, or None before the first write); `brief()` the brief;
+- `problems()` the code problems of the current artifact, as sentences;
+- `write(artifact)` and `edit(patch)` do exactly what the tools of those names do (a refusal raises ValueError) and return the problems.
+Use code for what repeats or is computed (many similar lines, a table, counting); a change made through code is a version like any other."""
+
+
+def _code_tools(sess: Session, *, handle_write_value: Any, handle_edit_value: Any) -> list[ToolSpec]:
+    """`run_python` and `get_python_docs` when this run was drawn code mode and a sandbox runs here; else none."""
+    if sess.code_mode != "python" or not sandbox.available():
+        return []
+    if sess.code is None:
+        sess.code = sandbox.CodeSession()
+
+    def functions(_ctx: ToolContext, _args: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "artifact": lambda: sess.artifact,
+            "brief": lambda: dict(sess.kind.public(sess.brief)),
+            "problems": lambda: [f"{w}: {m}" for w, m in sess.problems()],
+            "write": handle_write_value,
+            "edit": handle_edit_value,
+        }
+
+    def begin() -> Any:
+        """Note the session before a code call; the returned undo puts it back if the call fails half way."""
+        saved = (
+            sess.artifact,
+            sess.version,
+            dict(sess.readings),
+            list(sess.candidates),
+            sess.passed,
+            sess.passed_version,
+        )
+
+        def undo() -> None:
+            sess.artifact, sess.version, sess.readings, sess.candidates, sess.passed, sess.passed_version = (
+                saved[0],
+                saved[1],
+                saved[2],
+                saved[3],
+                saved[4],
+                saved[5],
+            )
+
+        return undo
+
+    return sandbox.code_tools(
+        sess.code,
+        docs=CODE_DOCS,
+        functions=functions,
+        begin=begin,
+        description="Here `write(artifact)` and `edit(patch)` change the artifact as the tools of those names do.",
+    )

@@ -8,6 +8,7 @@ change is replayable from the event ledger (a reader call is replayed from its r
 import importlib
 import json
 import re
+import secrets
 from pathlib import Path
 from typing import Any, cast
 
@@ -65,6 +66,7 @@ def rebuild_session(
     kind = KINDS[str(c["kind"])]
     sess = new_session(kind, cast(dict[str, Any], c["brief"]), cast(dict[str, str], c["models"]))
     sess.client = client
+    sess.code_mode = str(c.get("code_mode") or "off")
     for src in cast(
         list[dict[str, str]], c.get("sources") or []
     ):  # the readers' sources, from the artifacts stored at the start
@@ -181,6 +183,12 @@ def sources_note(refs: list[tuple[str, str, str, int]]) -> str:
     )
 
 
+def draw_code_mode() -> str:
+    """This run's code mode, drawn with equal chance from the setting's alternatives (`off|python`) and recorded in its
+    context, so a rebuild offers the same tools and the runs with and without code can be compared over time."""
+    return secrets.choice(settings.authoring_code_mode().split("|"))
+
+
 def run_authoring(
     s: DbSession,
     kind: Kind,
@@ -193,6 +201,7 @@ def run_authoring(
     llm_client: llm.LlmClient | None = None,
     reader_fns: dict[str, ReaderFn] | None = None,
     root: Path | None = None,
+    code_mode: str | None = None,
 ) -> tuple[AuthoringResult, Any | None]:
     """Run one authoring task to the end; return the result and the last artifact that passed (None if none did)."""
     if priority != "high":
@@ -203,6 +212,7 @@ def run_authoring(
     client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
     sess = new_session(kind, brief, models, reader_fns)
     sess.client = client
+    sess.code_mode = code_mode or draw_code_mode()
     refs = store_sources(s, kind, brief, sess, root)
     tools = build_tool_group(sess)
     user = (
@@ -225,6 +235,7 @@ def run_authoring(
             "kind": kind.name,
             "brief": dict(brief),
             "models": dict(models),
+            "code_mode": sess.code_mode,
             "sources": [{"name": n, "sha256": sha} for n, _, sha, _ in refs],
         },
     )

@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from strataagent import llm, worker
+from strataagent import engine, llm, settings, worker
 from strataagent.authoring import candidates, runner
 from strataagent.authoring.kind import Kind, Reader, Source, Verdict, register
 from strataagent.models import (
@@ -787,3 +787,49 @@ def test_a_kind_can_take_criteria_from_the_brief_show_the_author_its_picture_and
     assert seen == [("cat", True, True)]
     shown = [m for r in client.requests for m in r.messages if "artifact://" in str(m)]
     assert shown  # the answer to the write carried the picture's artifact ref
+
+
+def test_a_run_drawn_code_mode_can_write_through_code_and_a_rebuild_replays_it(db_session: Session, tmp_path: Path):
+    from strataagent import sandbox
+
+    if not sandbox.available() or not sandbox.hosted():
+        pytest.skip("no sandbox runner that can call host functions")
+    rd = Readers(judge=[OK], sanity=[OK])
+    code = (
+        'problems = write({"text": "a cat sat"})\n'
+        'edit({"before": "sat", "after": "slept"})\n'
+        "[artifact()['text'], problems, brief()['about']]"
+    )
+    res, art = _run(
+        db_session,
+        tmp_path,
+        GATE,
+        [
+            [_call(1, "run_python", code=code)],
+            [_call(2, "judge"), _call(3, "sanity")],
+            [_complete(GATE)],
+        ],
+        rd,
+        code_mode="python",
+    )
+    assert res.approved
+    assert art == {"text": "a cat slept"}
+    row = db_session.scalars(select(AgentRun).where(AgentRun.id == res.run.id)).one()
+    assert json.loads(row.spec_json)["context"]["code_mode"] == "python"
+    rebuilt = runner.rebuild_session(row, engine.RunSpec.model_validate_json(row.spec_json), db_session, root=tmp_path)
+    assert rebuilt.code_mode == "python"
+    assert rebuilt.artifact == {"text": "a cat slept"}
+    assert rebuilt.version == 2
+
+
+def test_the_code_mode_is_drawn_from_the_setting_and_a_run_without_it_has_no_code_tool(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(settings, "authoring_code_mode", lambda: "off")
+    assert runner.draw_code_mode() == "off"
+    monkeypatch.setattr(settings, "authoring_code_mode", lambda: "python")
+    assert runner.draw_code_mode() == "python"
+    monkeypatch.setattr(settings, "authoring_code_mode", lambda: "off|python")
+    assert {runner.draw_code_mode() for _ in range(60)} == {"off", "python"}
+    with pytest.raises(ValueError, match="off or python"):
+        settings._code_mode("off|rust")

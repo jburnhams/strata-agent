@@ -57,6 +57,8 @@ class Session:
     approved: Artifact | None = None
     approved_version: int | None = None
     approved_done: bool = False
+    code_mode: str = "off"  # `python`: the author is given `run_python` (drawn for the run, recorded in its context)
+    code: Any = None  # the sandbox's CodeSession, opened with the tools
     client: Any = None  # the run's model client, for a reader that needs the run (`Reader.wants_context`)
 
     def reader(self, name: str) -> Reader:
