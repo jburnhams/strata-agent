@@ -66,10 +66,26 @@ def test_the_readers_call_the_lesson_tasks_readers_and_pass_by_its_rules(monkeyp
     monkeypatch.setattr(
         lk.lesson_readers, "sanity", lambda _s, _l, *, model: seen.append(("sanity", model)) or {"verdict": "pass"}
     )
-    assert lk.judge(SPEC, LESSON, "m1", None) == {"verdict": "pass"}
+    assert lk.judge(SPEC, LESSON, "m1", None)["verdict"] == "pass"
     assert lk.sanity(SPEC, LESSON, "m2", None) == {"verdict": "pass"}
     assert seen == [("judge", "m1"), ("sanity", "m2")]
     flags = dict.fromkeys(harness.SANITY_FLAGS, True)
     assert lk.sanity_passes({"verdict": "pass", **flags}) == harness.sanity_passes({"verdict": "pass", **flags})
     assert lk.sanity_passes({"verdict": "pass", **flags, "safe": False})[0] is False
     assert lk.judge_passes({"verdict": "fail"}) == harness.judge_passes({"verdict": "fail"})
+
+
+def test_a_judge_reading_that_skips_claims_does_not_pass_and_a_lesson_must_be_a_draft(monkeypatch: pytest.MonkeyPatch):
+    thin = {"verdict": "pass", "teaches_skill": True, "claims": [], "contrasts": [], "examples": []}
+    monkeypatch.setattr(lk.lesson_readers, "judge", lambda _s, _l, *, model: dict(thin))
+    got = lk.judge(SPEC, LESSON, "m", None)
+    ok, why = lk.judge_passes(got)
+    assert not ok
+    assert any("did not read" in w for w in why)
+    assert lk.judge_passes({"verdict": "fail"}) == harness.judge_passes({"verdict": "fail"})  # no gate: the plain rule
+    published = copy.deepcopy(LESSON) | {"status": "published"}
+    assert any("draft" in p for _, p in lk.code_checks(SPEC, published))
+    assert not any("draft" in p for _, p in lk.code_checks(SPEC, LESSON | {"status": "draft"}))
+    same, errs = lk.apply_patch(SPEC, LESSON, {"changes": [{"before": '"sentences": [', "after": '"sentences": "'}]})
+    assert same is LESSON
+    assert errs
