@@ -223,12 +223,19 @@ def run_authoring(
         + sources_note(refs)
         + f"\nYou have {max_turns} turns."
     )
+    shown = kind.reference(brief) if kind.reference is not None else None
+    ref_sha = (
+        artifacts.store_bytes(s, shown[0], kind="authoring_reference", media_type=shown[1], root=root).sha256
+        if shown is not None
+        else None
+    )
     run_spec = engine.RunSpec(
         template_name=f"authoring.{kind.name}",
         system_prompt=kind.system_prompt,
         model=models["author"],
         priority=priority,
         initial_user_message=user,
+        initial_image_refs=[ref_sha] if ref_sha else [],
         max_tokens=16_000,
         budgets=engine.RunBudgets(max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=2_000_000),
         criteria=kind.criteria_of(brief),
