@@ -127,6 +127,7 @@ FIRST = [
 
 
 def run(db: Session, tmp_path: Path, client: AuthorAndJudge, brief: DiagramBrief | None = None, **kw: Any):
+    kw.setdefault("judge_review", False)  # these tests script the pairwise judge; the reviewer has its own tests
     return harness.run_diagram(
         db,
         brief or make_brief(),
@@ -141,3 +142,11 @@ def run(db: Session, tmp_path: Path, client: AuthorAndJudge, brief: DiagramBrief
 def results(db: Session, run_id: int) -> list[dict[str, Any]]:
     rows = db.query(RunEvent).filter(RunEvent.run_id == run_id, RunEvent.kind == "tool_result").order_by(RunEvent.seq)
     return [json.loads(r.payload_json) for r in rows]
+
+
+def pairwise_compare(*args: Any, **kw: Any):
+    """`arms.compare` with the pairwise judge these tests script; the reviewer is the default and has its own tests."""
+    from strataagent.diagrams import arms
+
+    kw.setdefault("judge_review", False)
+    return arms.compare(*args, **kw)

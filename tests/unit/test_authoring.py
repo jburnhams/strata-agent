@@ -2,6 +2,7 @@
 the candidate record and the rebuild after a restart (docs/authoring.md)."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -11,9 +12,10 @@ from sqlalchemy.orm import Session
 
 from strataagent import llm, worker
 from strataagent.authoring import candidates, runner
-from strataagent.authoring.kind import Kind, Reader, Verdict, register
+from strataagent.authoring.kind import Kind, Reader, Source, Verdict, register
 from strataagent.models import (
     AgentRun,
+    Artifact,
     AuthoringCandidate,
     AuthoringChoice,
     AuthoringReading,
@@ -247,21 +249,105 @@ def test_a_reader_has_a_call_budget_and_a_bad_write_or_edit_changes_nothing(db_s
     assert res.approved
 
 
-def test_the_author_and_the_readers_must_be_different_models_and_the_run_synchronous(
-    db_session: Session, tmp_path: Path
-):
-    with pytest.raises(ValueError, match="different models"):
-        runner.run_authoring(
-            db_session, GATE, BRIEF, models={"author": "a", "judge": "a", "sanity": "s"}, root=tmp_path
-        )
-    with pytest.raises(ValueError, match="different models"):
-        runner.run_authoring(
-            db_session, GATE, BRIEF, models={"author": "a", "judge": "j", "sanity": "j"}, root=tmp_path
-        )
+def test_every_role_needs_a_model_which_may_be_shared_and_the_run_is_synchronous(db_session: Session, tmp_path: Path):
     with pytest.raises(ValueError, match="must name a model for sanity"):
         runner.run_authoring(db_session, GATE, BRIEF, models={"author": "a", "judge": "j"}, root=tmp_path)
     with pytest.raises(ValueError, match="priority"):
         runner.run_authoring(db_session, GATE, BRIEF, models=MODELS, priority="low", root=tmp_path)
+
+
+def test_one_model_may_fill_every_role(db_session: Session, tmp_path: Path):
+    rd = Readers(judge=[OK], sanity=[OK])
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        GATE,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_call(2, "judge"), _call(3, "sanity")],
+            [_complete(GATE)],
+        ],
+        rd,
+        models={"author": "m", "judge": "m", "sanity": "m"},
+    )
+    assert res.approved
+
+
+def test_a_kind_can_refuse_to_be_given_up_on_before_enough_versions(db_session: Session, tmp_path: Path):
+    kind = register(replace(GATE, name="fake_persistent", min_versions_before_giving_up=2))
+    rd = Readers(judge=[], sanity=[])
+    client = Author(
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_complete(kind, "failed")],
+            [_call(2, "edit", patch={"before": "sat", "after": "ran"})],
+            [_complete(kind, "failed")],
+        ]
+    )
+    runner.run_authoring(
+        db_session, kind, BRIEF, models=MODELS, llm_client=client, reader_fns=rd.fns(), root=tmp_path, max_turns=6
+    )
+    seen = " ".join(repr(r) for r in client.requests)
+    refused = "Only 1 version" in seen
+    assert refused
+    assert "Only 2 version" not in seen
+
+
+def test_sources_are_stored_as_artifacts_named_to_the_author_and_given_only_to_the_readers_that_name_them(
+    db_session: Session, tmp_path: Path
+):
+    seen: list[tuple[str, dict[str, str]]] = []
+
+    def judge(b: Any, _a: Any, _m: str, _ap: Any) -> Verdict:
+        seen.append(("judge", dict(b.get("_sources", {}))))
+        return OK
+
+    def sanity(b: Any, _a: Any, _m: str, _ap: Any) -> Verdict:
+        seen.append(("sanity", dict(b.get("_sources", {"none": ""}))))
+        return OK
+
+    base = GATE
+    kind = register(
+        replace(
+            base,
+            name="fake_sourced",
+            sources=lambda _b: [
+                Source("rules", "What counts as short.", "five words at most", provenance={"repo": "other"}),
+                Source("unused", "Not for the judge.", "x"),
+            ],
+            readers=(replace(base.readers[0], sources=("rules",)), base.readers[1]),
+        )
+    )
+    client = Author(
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_call(2, "judge"), _call(3, "sanity")],
+            [_complete(kind)],
+        ]
+    )
+    res, _ = runner.run_authoring(
+        db_session,
+        kind,
+        BRIEF,
+        models=MODELS,
+        llm_client=client,
+        reader_fns={"judge": judge, "sanity": sanity},
+        root=tmp_path,
+    )
+    assert res.approved
+    assert seen == [("judge", {"rules": "five words at most"}), ("sanity", {"none": ""})]
+    first = repr(client.requests[0])
+    assert "rules (18 characters): What counts as short." in first
+    assert "Read(ref=" in first
+    assert "five words at most" not in first  # the text is read through the artifact, not put in the message
+    stored = db_session.scalars(select(Artifact).where(Artifact.kind == "authoring_source")).all()
+    assert {json.loads(a.meta_json)["name"] for a in stored} >= {"rules", "unused"}
+    row = db_session.get_one(AgentRun, res.run.id)
+    assert {x["name"] for x in json.loads(row.spec_json)["context"]["sources"]} == {"rules", "unused"}
+    rebuilt = runner.rebuild_session(
+        row, runner.engine.RunSpec.model_validate_json(row.spec_json), db_session, root=tmp_path
+    )
+    assert rebuilt.sources == {"rules": "five words at most", "unused": "x"}  # a restarted run's readers still get them
 
 
 def test_the_models_never_see_a_hidden_brief_key_or_a_model_name(db_session: Session, tmp_path: Path):
@@ -580,3 +666,76 @@ def test_finalize_ignores_another_workload_and_an_unfinished_run(db_session: Ses
     assert runner.finalize_run(db_session, row, root=tmp_path) is None
     res, _ = _run(db_session, tmp_path, GATE, [[_complete(GATE, "failed")]], Readers(judge=[], sanity=[]))
     assert res.candidates == 0
+
+
+def test_a_saved_run_reads_back_with_its_candidates_diffs_readings_and_sources(db_session: Session, tmp_path: Path):
+    from strataagent.authoring import saved
+
+    kind = register(
+        replace(GATE, name="fake_paged", sources=lambda _b: [Source("rules", "What counts as short.", "five words")])
+    )
+    rd = Readers(judge=[OK], sanity=[OK])
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        kind,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat on the very big warm mat"})],
+            [_call(2, "edit", patch={"before": "the very big warm", "after": "a"})],
+            [_call(3, "judge"), _call(4, "sanity")],
+            [_complete(kind)],
+        ],
+        rd,
+    )
+    rows = saved.list_runs(db_session)
+    assert [(r.kind, r.status, r.candidates, r.passed_version, r.run_id) for r in rows][:1] == [
+        ("fake_paged", "done", 2, 2, res.run.id)
+    ]
+    doc = saved.get_run(db_session, res.authoring_run_id)
+    assert doc.brief == {"about": "a cat"}  # a hidden key is not shown
+    assert doc.source_names == ["rules"]
+    first, second = doc.candidate_list
+    assert first.text == "the cat sat on the very big warm mat"
+    assert first.diff == ""
+    assert "-the cat sat on the very big warm mat" in second.diff
+    assert "+the cat sat on a mat" in second.diff
+    assert second.passed
+    assert {(r.reader, r.ok) for r in second.readings} == {("judge", True), ("sanity", True)}
+    # a person's choice is read back as versions, not candidate ids
+    by_version = {
+        c.version: c.id
+        for c in db_session.scalars(
+            select(AuthoringCandidate).where(AuthoringCandidate.authoring_run_id == res.authoring_run_id)
+        )
+    }
+    choice = db_session.scalars(
+        select(AuthoringChoice).where(AuthoringChoice.authoring_run_id == res.authoring_run_id)
+    ).one()
+    choice.proposed_candidate_id, choice.chosen_candidate_id = by_version[2], by_version[1]
+    choice.chosen_by, choice.adoption = "a person", "adopted by hand"
+    db_session.flush()
+    again = saved.get_run(db_session, res.authoring_run_id)
+    assert (again.proposed_version, again.chosen_version, again.adoption) == (2, 1, "adopted by hand")
+    assert saved.list_runs(db_session)[0].id == res.authoring_run_id
+
+
+def test_a_reading_shows_its_summary_findings_and_problems_and_an_unknown_run_is_a_404(client: Any):
+    from strataagent.authoring import saved
+    from strataagent.models import AuthoringReading
+
+    r = AuthoringReading(
+        candidate_id=1,
+        reader="review",
+        ok=False,
+        model="m",
+        detail_json=json.dumps(
+            {"summary": "s", "problems": ["p"], "findings": [{"severity": "major", "category": "aids", "title": "t"}]}
+        ),
+    )
+    v = saved._reading(r)
+    assert (v.summary, v.problems) == ("s", ["p", "major (aids): t"])
+    assert saved._text('{"toml": "x = 1"}') == "x = 1"
+    assert saved._text('{"a": 1, "b": "x"}').startswith("{")
+    assert client.get("/api/authoring").status_code == 200
+    assert isinstance(client.get("/api/authoring").json(), list)
+    assert client.get("/api/authoring/99999").status_code == 404

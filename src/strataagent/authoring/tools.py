@@ -70,7 +70,8 @@ def build_tool_group(sess: Session) -> ToolGroup:
             model = sess.models.get(r.model_key, "") if r.model_key else ""
             approved = sess.approved if kind.mode == "keep_revert" else None
             try:
-                verdict = fn(sess.brief, sess.artifact, model, approved)
+                brief = {**sess.brief, "_sources": {n: sess.sources[n] for n in r.sources if n in sess.sources}}
+                verdict = fn(brief if r.sources else sess.brief, sess.artifact, model, approved)
             except (ValueError, RuntimeError, llm.LlmError) as e:
                 return _err(f"the {r.name} could not run: {e}")
             sess.calls[r.name] = used + 1
@@ -100,7 +101,15 @@ def build_tool_group(sess: Session) -> ToolGroup:
         )
 
     def check_complete(args: dict[str, Any]) -> list[str]:
-        return sess.gate() if str(args.get("status")) == "done" else []
+        if str(args.get("status")) == "done":
+            return sess.gate()
+        tried = len({c.version for c in sess.candidates})
+        if str(args.get("status")) in ("failed", "blocked") and tried < kind.min_versions_before_giving_up:
+            return [
+                f"Only {tried} version(s) tried; give up only after {kind.min_versions_before_giving_up}. Change the text to "
+                "answer what a reader listed (an edit that removes or rewrites the line it names is a try), then check and read again."
+            ]
+        return []
 
     specs = [
         ToolSpec(
@@ -124,7 +133,7 @@ def build_tool_group(sess: Session) -> ToolGroup:
         ),
         *(_reader_tool(r) for r in kind.readers),
     ]
-    complete = make_complete_tool(criteria=kind.criteria, check=check_complete)
+    complete = make_complete_tool(criteria=kind.criteria, check=check_complete, check_every_status=True)
     return ToolGroup([*specs, *keel_builtin_tools(), complete])
 
 

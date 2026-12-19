@@ -437,6 +437,7 @@ def make_complete_tool(
     check: Callable[[dict[str, Any]], list[str]] | None = None,
     spinoffs: SpinoffPolicy | None = None,
     starts_on: dict[str, list[str]] | None = None,
+    check_every_status: bool = False,
 ) -> ToolSpec:
     """Keel's structured `Complete` ending tool with frozen acceptance-criteria and deterministic post-checks."""
     frozen = list(criteria or [])
@@ -492,11 +493,11 @@ def make_complete_tool(
                 return ToolResult(text="Complete rejected:\n- " + "\n- ".join(problems), is_error=True)
             args = {**args, "spun_off": proposals}
 
-        if status == "done" and check is not None:
+        if (status == "done" or check_every_status) and check is not None:
             check_errors = check(args)
             if check_errors:
                 return ToolResult(
-                    text="Complete(done) rejected by verification check:\n- " + "\n- ".join(check_errors),
+                    text=f"Complete({status}) rejected by verification check:\n- " + "\n- ".join(check_errors),
                     is_error=True,
                 )
 

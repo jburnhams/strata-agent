@@ -472,3 +472,27 @@ def test_a_tool_with_no_share_is_withheld_and_the_run_records_the_draw(
     assert {"ReadFile", "Grep", "Complete"} <= set(names)
     assert names[-1] == "Complete"
     assert "History gives" not in fake.requests[0].system  # a withheld tool's note is not in the prompt
+
+
+def test_report_problem_is_withheld_from_a_review_unless_its_share_draws_it(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    fake = FakeLlm(read_then_complete([FINDING]))
+    rt = runtime(http_server, remote, tmp_path, post_reviews=False)
+    assert dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake) is not None
+    assert "ReportProblem" not in [t["function"]["name"] for t in fake.requests[0].tools]
+    assert "ReportProblem files a problem" not in fake.requests[0].system
+
+
+def test_report_problem_is_offered_with_its_note_to_a_review_its_share_draws(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    fake = FakeLlm(read_then_complete([FINDING]))
+    rt = runtime(http_server, remote, tmp_path, post_reviews=False, tool_shares={"ReportProblem": 100})
+    assert dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake) is not None
+    names = [t["function"]["name"] for t in fake.requests[0].tools]
+    assert "ReportProblem" in names
+    assert names[-1] == "Complete"
+    assert "ReportProblem files a problem" in fake.requests[0].system

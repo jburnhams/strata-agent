@@ -46,6 +46,7 @@ class Session:
     brief: dict[str, Any]
     models: dict[str, str]
     reader_fns: dict[str, ReaderFn] = field(default_factory=lambda: {})  # test doubles, by reader name
+    sources: dict[str, str] = field(default_factory=lambda: {})  # the kind's source texts by name, for the readers
     artifact: Artifact | None = None
     version: int = 0
     calls: dict[str, int] = field(default_factory=lambda: {})

@@ -159,3 +159,38 @@ def test_every_corpus_brief_has_a_judge_spec_the_author_never_sees():
         assert "Check " in rubric, f.name
         assert "Purpose:" not in brief.to_text(), f.name
         assert brief.section([brief.elements[0].id]).spec is None
+
+
+def test_a_section_may_print_the_labels_its_own_elements_name():
+    from strataagent.diagrams.brief import DiagramBrief
+
+    brief = DiagramBrief.model_validate(
+        {
+            "title": "t",
+            "width": 100,
+            "height": 100,
+            "elements": [
+                {"id": "h", "what": "box 1 H in the top left"},
+                {"id": "ne", "what": "box 10 Ne"},
+                {"id": "key", "what": "a key with Alkali metal and Noble gas"},
+            ],
+            "labels": ["1", "10", "H", "Ne", "Alkali metal", "Noble gas", "Title"],
+            "requirements": ["r"],
+        }
+    )
+    assert brief.section(["h"]).labels == ["1", "H"]  # `1` is not found inside `10`
+    assert brief.section(["ne"]).labels == ["10", "Ne"]
+    assert brief.section(["key"]).labels == ["Alkali metal", "Noble gas"]
+    assert brief.section(["h"], labels=["Title"]).labels == ["1", "H", "Title"]  # given labels are added to them
+    assert brief.section(["key"], labels=["Noble gas"]).labels == ["Alkali metal", "Noble gas"]
+    plain = DiagramBrief.model_validate(
+        {
+            "title": "t",
+            "width": 100,
+            "height": 100,
+            "elements": [{"id": "a", "what": "a box"}],
+            "labels": ["A", "box"],
+            "requirements": ["r"],
+        }
+    )
+    assert plain.section(["a"]).labels == ["box"]  # a short label matches in case: `A` is not the article `a`

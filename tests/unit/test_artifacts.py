@@ -52,3 +52,9 @@ def test_preview_text_and_format_stub(db_session: Session, tmp_path: Path):
     assert f'sha256="{ref.sha256}"' in stub
     assert 'kind="tool_output"' in stub
     assert "</artifact>" in stub
+
+
+def test_a_refused_artifact_ref_says_other_tools_are_called_by_name():
+    for bad in ("", "x", "artifact://nothing"):
+        with pytest.raises(ValueError, match="called by their own name"):
+            artifacts.parse_artifact_ref(bad)

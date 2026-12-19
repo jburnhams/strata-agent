@@ -2,9 +2,10 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
-from diagram_support import FIRST, FONT, AuthorAndJudge, call, complete, make_brief
+from diagram_support import FIRST, FONT, AuthorAndJudge, call, complete, make_brief, pairwise_compare
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -46,7 +47,7 @@ def test_both_arms_run_on_the_same_brief_and_are_summarised(db_session: Session,
             [complete()],
         ],
     )
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session, [make_brief()], llm_client=client, root=tmp_path, font_files=[FONT], retrospect=False, score=False
     )
     assert [(r.arm, r.met, r.error) for r in rows] == [("shapes", True, ""), ("svg", True, "")]
@@ -58,7 +59,7 @@ def test_both_arms_run_on_the_same_brief_and_are_summarised(db_session: Session,
 
 def test_a_run_that_cannot_start_counts_against_its_arm_and_the_comparison_goes_on(db_session: Session, tmp_path: Path):
     # No font for this family: both runs are refused before any model call.
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief()],
         llm_client=AuthorAndJudge([], []),
@@ -79,7 +80,7 @@ def test_a_run_that_stops_with_code_problems_is_not_met(db_session: Session, tmp
         [("B", "yes"), ("A", "yes")],
         [[call(1, "add_shape", shapes=no_labels)], [call(2, "judge")]],
     )
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief()],
         arms=["shapes"],
@@ -113,7 +114,7 @@ def test_the_command_prints_a_table_and_writes_the_rows(
     brief_file = tmp_path / "brief.json"
     brief_file.write_text(make_brief().model_dump_json())
     out = tmp_path / "arms.json"
-    assert cli.main(["diagram-arms", str(brief_file), "--font", FONT, "--out", str(out)]) == 0
+    assert cli.main(["diagram-arms", str(brief_file), "--font", FONT, "--out", str(out), "--no-judge-review"]) == 0
     printed = capsys.readouterr().out
     assert "shapes" in printed
     assert "1/1" in printed
@@ -182,14 +183,14 @@ def test_tree_cost_adds_the_runs_below_a_run(db_session: Session):
 
 def test_running_more_than_one_at_once_needs_a_session_factory_for_each_run(db_session: Session):
     with pytest.raises(ValueError, match="session_factory"):
-        arms.compare(db_session, [make_brief()], arms=["svg"], workers=2)
+        pairwise_compare(db_session, [make_brief()], arms=["svg"], workers=2)
 
 
 def _stub(status: str, outcome: dict[str, str] | None, run_id: int):
     from types import SimpleNamespace
 
     run = SimpleNamespace(id=run_id, status=status, outcome=outcome, turns=3, cost_usd=0.0)
-    return SimpleNamespace(run=run, problems=[], quality=0.9, judgements=1, approved=True, unapproved=False)
+    return SimpleNamespace(run=run, problems=[], quality=0.9, judgements=1, approved=True, unapproved=False, stalled="")
 
 
 def test_an_infrastructure_failure_is_retried_and_then_left_out_not_counted_as_a_miss(
@@ -207,7 +208,7 @@ def test_an_infrastructure_failure_is_retried_and_then_left_out_not_counted_as_a
         return _stub("done", None, len(attempts))
 
     monkeypatch.setattr(arms.harness, "run_diagram", fake)
-    rows = arms.compare(db_session, [make_brief()], arms=["svg:direct_xml", "svg:monty_xml"], score=False)
+    rows = pairwise_compare(db_session, [make_brief()], arms=["svg:direct_xml", "svg:monty_xml"], score=False)
     by = {r.arm: r for r in rows}
     assert by["svg:direct_xml"].met
     assert not by["svg:direct_xml"].infra
@@ -228,7 +229,7 @@ def test_skip_leaves_out_runs_already_done(db_session: Session, monkeypatch: pyt
         return _stub("done", None, len(seen))
 
     monkeypatch.setattr(arms.harness, "run_diagram", fake)
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief()],
         arms=["svg:direct_xml", "svg:monty_xml"],
@@ -253,7 +254,7 @@ def test_parallel_runs_each_get_their_own_session_on_one_shared_engine(
 
     monkeypatch.setattr(arms.harness, "run_diagram", fake)
     with db.sessions() as factory:
-        rows = arms.compare(
+        rows = pairwise_compare(
             db_session,
             [make_brief()],
             arms=["svg:direct_xml", "svg:monty_xml", "svg:monty_strings", "svg:monty_domain"],
@@ -289,7 +290,19 @@ def test_the_arms_and_report_commands_run_resume_and_print_tables(
     steps = [[call(1, "write_svg", svg=GOOD_SVG)], [call(2, "judge")], [complete()]]
     monkeypatch.setattr(llm, "StrataModelsClient", lambda **_: AuthorAndJudge([("B", "yes")], steps))
     out, rep = tmp_path / "out.json", tmp_path / "rep.json"
-    args = ["diagram-arms", str(corpus), "--arms", "svg:monty_xml", "--tier", "2", "--font", FONT, "--out", str(out)]
+    args = [
+        "diagram-arms",
+        str(corpus),
+        "--arms",
+        "svg:monty_xml",
+        "--tier",
+        "2",
+        "--font",
+        FONT,
+        "--out",
+        str(out),
+        "--no-judge-review",
+    ]
     assert cli.main(args) == 0
     assert "Tier 2" in capsys.readouterr().out
     assert json.loads(out.read_text())["rows"][0]["tier"] == 2
@@ -357,7 +370,7 @@ def test_a_drawing_is_scored_by_the_briefs_own_checks_and_the_score_is_read_back
         [("B", "yes"), ("A", "yes")], [[call(1, "add_shape", shapes=FIRST)], [call(2, "judge")], [complete()]]
     )
     client.score = 6
-    rows = arms.compare(db_session, [brief], arms=["shapes"], llm_client=client, root=tmp_path, font_files=[FONT])
+    rows = pairwise_compare(db_session, [brief], arms=["shapes"], llm_client=client, root=tmp_path, font_files=[FONT])
     assert rows[0].error == ""
     assert rows[0].fidelity == pytest.approx(0.6)
     # The scorer is a child of the run, and its cost is not the cost of drawing.
@@ -448,7 +461,7 @@ def test_a_run_with_no_approved_drawing_scores_zero_in_the_comparison_and_when_r
         return original(*a, **kw).model_copy(update={"render_sha256": None})  # type: ignore[arg-type]
 
     monkeypatch.setattr(harness, "run_diagram", without_drawing)
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief()],
         arms=["shapes"],
@@ -475,7 +488,7 @@ def test_a_scorer_that_fails_leaves_the_run_in_the_means_with_a_note(
         raise JudgeFailed("scorer is down")
 
     monkeypatch.setattr(fidelity, "score_run", broken)
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief()],
         arms=["shapes"],
@@ -497,7 +510,7 @@ def test_the_scorer_must_be_on_a_free_group_unless_paid_is_allowed(
 ):
     client = _drawn_run(db_session, tmp_path)
     with pytest.raises(ValueError, match="scoring model 'claude-opus' is not in a free group"):
-        arms.compare(
+        pairwise_compare(
             db_session, [make_brief()], arms=["shapes"], llm_client=client, score_model="claude-opus", font_files=[FONT]
         )
     with pytest.raises(ValueError, match="allow_paid / --allow-paid"):
@@ -554,3 +567,111 @@ def test_a_run_that_failed_before_its_first_turn_is_infrastructure_not_a_miss():
     assert arms._infra_failure(failed) is not None  # type: ignore[arg-type]
     failed.run.turns = 5
     assert arms._infra_failure(failed) is None  # type: ignore[arg-type]
+
+
+def test_a_connection_the_database_cut_is_asked_again_and_past_the_retries_is_an_infra_row(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from sqlalchemy.exc import InternalError
+
+    calls: list[int] = []
+    real = arms.harness.run_diagram
+
+    def cut_twice(*a: Any, **kw: Any) -> Any:
+        calls.append(1)
+        if len(calls) <= 2:
+            raise InternalError("SELECT 1", {}, Exception("terminating connection due to idle-in-transaction timeout"))
+        return real(*a, **kw)
+
+    monkeypatch.setattr(arms.harness, "run_diagram", cut_twice)
+    rolled: list[int] = []
+    real_rollback = db_session.rollback
+    monkeypatch.setattr(db_session, "rollback", lambda: (rolled.append(1), real_rollback())[1])
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")], [[call(1, "write_svg", svg=GOOD_SVG)], [call(2, "judge")], [complete()]]
+    )
+    rows = pairwise_compare(
+        db_session,
+        [make_brief()],
+        arms=["svg"],
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        retrospect=False,
+        score=False,
+    )
+    assert len(calls) == 3
+    assert len(rolled) == 2  # the shared session starts clean for each new attempt
+    assert rows[0].error == ""
+    assert rows[0].met
+
+    def always(*a: Any, **kw: Any) -> Any:
+        raise InternalError("SELECT 1", {}, Exception("terminating connection due to idle-in-transaction timeout"))
+
+    monkeypatch.setattr(arms.harness, "run_diagram", always)
+    rows = pairwise_compare(
+        db_session,
+        [make_brief()],
+        arms=["svg"],
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        retrospect=False,
+        score=False,
+    )
+    assert rows[0].infra
+    assert "InternalError" in rows[0].error
+
+
+def test_a_cut_after_the_run_was_made_is_not_paid_for_twice_and_a_parallel_cut_is_asked_again(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from sqlalchemy.exc import InternalError
+
+    from strataagent import db
+
+    cut = InternalError("SELECT 1", {}, Exception("terminating connection due to idle-in-transaction timeout"))
+    made: list[int] = []
+    real = arms.harness.run_diagram
+
+    def once(*a: Any, **kw: Any) -> Any:
+        made.append(1)
+        return real(*a, **kw)
+
+    def scorer_cut(*a: Any, **kw: Any) -> Any:
+        raise cut
+
+    monkeypatch.setattr(arms.harness, "run_diagram", once)
+    monkeypatch.setattr(arms.fidelity, "score_run", scorer_cut)
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")], [[call(1, "write_svg", svg=GOOD_SVG)], [call(2, "judge")], [complete()]]
+    )
+    rows = pairwise_compare(
+        db_session, [make_brief()], arms=["svg"], llm_client=client, root=tmp_path, font_files=[FONT], retrospect=False
+    )
+    assert len(made) == 1  # the finished run was not started again
+    assert rows[0].infra
+    assert rows[0].run_id is not None  # and can be read back
+
+    # Parallel: the session factory gives each attempt a new session, and a cut is asked again.
+    made.clear()
+    calls: list[int] = []
+
+    def cut_once(session: Session, brief: DiagramBrief, **kw: object):
+        calls.append(1)
+        if len(calls) == 1:
+            raise cut
+        return _stub("done", None, 1)
+
+    monkeypatch.setattr(arms.harness, "run_diagram", cut_once)
+    with db.sessions() as factory:
+        rows = pairwise_compare(
+            db_session,
+            [make_brief()],
+            arms=["svg:monty_xml", "svg:direct_xml"],
+            workers=2,
+            session_factory=factory,
+            score=False,
+        )
+    assert len(calls) == 3
+    assert all(r.met for r in rows)

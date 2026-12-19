@@ -101,7 +101,9 @@ def embed(texts: list[str], embedder: Callable[[list[str]], np.ndarray]) -> np.n
     return embedder(texts) if texts else np.zeros((0, 1), dtype=np.float32)
 
 
-def strata_embedder(model: str = EMBED_MODEL, base_url: str | None = None) -> Callable[[list[str]], np.ndarray]:
+def strata_embedder(
+    model: str = EMBED_MODEL, base_url: str | None = None, app: str = "strata-agent-hints"
+) -> Callable[[list[str]], np.ndarray]:
     """Vectors from strata-models' `text-embed` role, at low priority (a bulk job). `embed_text` has no URL argument, it reads
     `STRATA_MODELS_URL`, so the configured one (`base_url`) is put there for the calls."""
     import os
@@ -113,11 +115,7 @@ def strata_embedder(model: str = EMBED_MODEL, base_url: str | None = None) -> Ca
             os.environ["STRATA_MODELS_URL"] = base_url
         out: list[list[float]] = []
         for i in range(0, len(texts), 256):
-            out.extend(
-                sm.embed_text(
-                    texts[i : i + 256], app="strata-agent-hints", priority="low", model=model, timeout=1800
-                ).vectors
-            )
+            out.extend(sm.embed_text(texts[i : i + 256], app=app, priority="low", model=model, timeout=1800).vectors)
         return np.array(out, dtype=np.float32)
 
     return run

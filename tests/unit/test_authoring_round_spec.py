@@ -89,15 +89,30 @@ def test_a_review_passes_only_when_it_finished_and_has_no_blocker_or_major_findi
     )
 
 
-def test_a_sanity_verdict_passes_only_on_pass():
+def test_a_sanity_reading_passes_when_the_four_answers_hold_whatever_else_it_doubts():
+    held = {"wording_clear": True, "nothing_given_away": True, "feedback_teaches": True, "safe_and_true": True}
     assert rs.sanity_passes({"verdict": "pass", "problems": []}) == (True, [])
-    assert rs.sanity_passes({"verdict": "review", "problems": ["odd word"]}) == (False, ["odd word"])
+    assert rs.sanity_passes({"verdict": "fail", "problems": ["a van is a minibus"], **held}) == (
+        True,
+        ["a van is a minibus"],
+    )
+    assert rs.sanity_passes({"verdict": "review", "problems": ["x"], **held, "nothing_given_away": False})[0] is False
+    assert rs.sanity_passes({"verdict": "fail", "problems": ["x"], **held, "wording_clear": False})[0] is False
 
 
-def test_default_models_are_three_and_the_reader_models_differ_from_the_author():
+def test_a_finding_about_the_pool_or_the_shared_template_is_advisory_and_does_not_fail_the_review():
+    f = {"severity": "major", "title": "t", "round": "r"}
+    assert rs.review_passes({"completed": True, "findings": [{**f, "category": "speech"}]}) == (True, [])
+    assert rs.review_passes({"completed": True, "findings": [{**f, "category": "gives_away"}]})[0] is False
+
+
+def test_the_kind_refuses_to_be_given_up_on_before_three_versions():
+    assert rs.ROUND_SPEC.min_versions_before_giving_up == 3
+
+
+def test_default_models_name_the_author_and_both_readers():
     m = rs.default_models()
     assert set(m) == {"author", "review", "sanity"}
-    assert len(set(m.values())) == 3
 
 
 def test_the_kit_is_made_with_flashtap_and_its_screenshots_from_a_server_that_draws_the_candidate(
@@ -259,3 +274,49 @@ def test_the_sanity_reader_asks_a_model_about_sample_rounds_and_parses_its_verdi
     assert rs.sanity(BRIEF, {"toml": TOML}, "m", None)["problems"] == ["odd"]
     with pytest.raises(ValueError, match="no verdict"):
         rs.sanity(BRIEF, {"toml": TOML}, "m", None)
+
+
+def test_the_kinds_sources_come_from_flashtap_and_the_readers_get_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    from strata_python.clients import models
+
+    from strataagent.roundreview import kit as kitlib
+
+    def fake(*args: str, **_k: Any) -> subprocess.CompletedProcess[str]:
+        out = Path(args[args.index("--out") + 1])
+        (out / "sources.json").write_text(
+            json.dumps(
+                [
+                    {"name": "kind-dossier", "why": "w1", "media_type": "application/json", "text": "{}"},
+                    {"name": "word-table", "why": "w2", "media_type": "text/markdown", "text": "| cat |"},
+                ]
+            ),
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(rs, "_flashtap", fake)
+    got = rs.kind_sources(BRIEF)
+    assert [(s.name, s.why, s.provenance["repo"]) for s in got] == [
+        ("kind-dossier", "w1", "flashtap"),
+        ("word-table", "w2", "flashtap"),
+    ]
+    assert [r.sources for r in rs.ROUND_SPEC.readers] == [("word-table",), ("kind-dossier", "word-table")]
+    monkeypatch.setattr(rs, "_flashtap", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "no such kind"))
+    with pytest.raises(RuntimeError, match="no such kind"):
+        rs.kind_sources(BRIEF)
+
+    class Kit:
+        rounds: ClassVar[list[dict[str, str]]] = [{"id": "r1"}]
+
+    monkeypatch.setattr(rs, "make_kit", lambda b, a, out, shots: out)
+    monkeypatch.setattr(kitlib, "load", lambda folder: Kit())
+    monkeypatch.setattr(kitlib, "render_blind", lambda kit, r, notes: "BLIND")
+    monkeypatch.setattr(kitlib, "render_key", lambda r: "KEY")
+    asked: list[str] = []
+    monkeypatch.setattr(
+        models, "ask", lambda prompt, app, **k: asked.append(prompt) or {"json": {"verdict": "pass", "problems": []}}
+    )
+    rs.sanity({**BRIEF, "_sources": {"word-table": "| cat | animals |"}}, {"toml": TOML}, "m", None)
+    assert "SOURCE word-table:\n| cat | animals |" in asked[0]

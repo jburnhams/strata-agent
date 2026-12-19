@@ -986,3 +986,32 @@ def test_the_accepted_order_is_the_runs_own_even_for_a_drawing_stored_before(db_
         assert latest.sha256 == accepted[0]
         labels = [p.label for p in store.run_pictures(db_session, run_id)]
         assert labels == ["Original", "Final drawing", "Accepted drawing 1"]
+
+
+def test_a_same_verdict_that_is_good_enough_settles_the_approved_drawing(db_session: Session, tmp_path: Path):
+    # The first step is kept but not good enough; a later step the judge cannot tell from it ("same") is good enough, so the
+    # approved drawing is, and Complete is not refused because that step was reverted.
+    client = AuthorAndJudge(
+        [("B", "no"), ("A", "no"), ("same", "yes"), ("same", "yes")],
+        [
+            [_call(1, "add_shape", **SHEET)],
+            [_call(2, "judge")],
+            [_call(3, "add_shape", id="dot", kind="rect", params={"x": 1, "y": 1, "w": 2, "h": 2}, fill="#111111")],
+            [_call(4, "judge")],
+            [_complete()],
+        ],
+    )
+    res = harness.run_redraw(db_session, _picture(), llm_client=client, root=tmp_path, max_turns=8)
+    assert res.run.status == "done", res
+    _, svg = artifacts.read_bytes(db_session, str(res.svg_sha256), root=tmp_path)
+    assert b'id="sheet"' in svg
+    assert b'id="dot"' not in svg
+
+
+def test_settles_only_when_good_enough_and_kept_or_the_same():
+    assert judge.settles("better", "yes", True)
+    assert judge.settles("same", "yes", False)
+    assert not judge.settles("worse", "yes", False)
+    assert not judge.settles("unverified", "yes", False)
+    assert not judge.settles("same", "no", False)
+    assert not judge.settles("same", "unverified", False)
