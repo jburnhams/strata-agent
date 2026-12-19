@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-19 (`claude/review-report-problem`)
+
+**The PR reviewer can file problems with its own tools, for a share of reviews** (`review_tool_shares ReportProblem=10`)
+Jonathan: do we have problems raised from the code review agents? There were none: the PR review agent (1,521 runs) had no `ReportProblem` tool, no prompt about it, and no after-run analysis. A first `retrospective` run over 61 recent reviews (errors first) filed 117 reports (`ReadFile` line ranges written as `[340, 380]`, `Complete` refusing findings on files outside the diff, many narrow `Grep`s). Use the per-option shares to turn it on for a part of the reviews going forward.
+- `review/shares.py`: `ReportProblem` is a default-off tool (`DEFAULT_SHARES`), like `run_python`; `strata-agent set review_tool_shares ReportProblem=10` offers it to about a tenth of the pull requests (drawn once per pull request, recorded in the run's `tool_draws`), and alternatives split them (`ReportProblem=10|ReportProblem=30`, `review/choice.py`).
+- `review/pipeline.py`: the review's tools include `make_report_problem_tool()` before `Complete`; the share withholds it from the rest. `review/toolnotes.py`: its prompt note (what to report, not code defects, evidence, two or three at most) is added only when the tool is offered.
+- Tests: `test_review_shares.py` (default off, share, note), `test_review_pipeline.py` (withheld by default, offered with its note under a share); two existing shares tests count the new default.
+- Not turned on: the setting stays as it was until Jonathan picks the share.
+
 ## 2026-12-19 (`claude/txn-probe`)
 
 **A layout arm no longer holds a database transaction open while a specialist draws**
