@@ -69,6 +69,12 @@ def test_read_file_takes_a_window_as_one_value_and_only_matching_lines(
     for spelled in ("4-5", "4:5", "L4-L5", "4..5", "[4, 5]", "[4-5]", "(4-5)", "lines 4-5", [4, 5]):
         out = call(read, db_session, path="src/app.py", lines=spelled).text
         assert out.splitlines()[0].endswith("lines 4-5 of 13"), spelled
+    assert call(read, db_session, path="src/app.py", lines=[4]).text.splitlines()[0].endswith("lines 4-13 of 13")
+    assert call(read, db_session, path="src/app.py", lines="4-").text.splitlines()[0].endswith("lines 4-13 of 13")
+    for bad in ([1, 2, 3], ["4", "5"], [True, 5], "abc", "[abc]", {"a": 1}):
+        out = call(read, db_session, path="src/app.py", lines=bad)
+        assert out.is_error, bad  # refused with the caller's own value, not read as the whole file
+        assert repr(bad) in out.text or str(bad) in out.text, bad
     only = call(read, db_session, path="src/app.py", match="return", context=0).text
     assert "3 matching lines of 13" in only
     assert "def average" not in only
@@ -212,6 +218,8 @@ def test_history_shows_one_commit_and_blames_lines(view: repotools.RepoView, db_
     assert "No change to" in call(hist, db_session, sha="head", path="README.md").text
     blame = call(hist, db_session, path="src/app.py", lines="1-4").text
     assert blame.startswith("blame src/app.py @")
+    for spelled in ("[1, 4]", "(1-4)", "lines 1-4", [1, 4]):  # the window spellings ReadFile takes, one parser for both
+        assert call(hist, db_session, path="src/app.py", lines=spelled).text == blame, spelled
     assert "def total(items):" in blame
     assert "out += item.price * item.qty" in blame
     old = call(hist, db_session, path="src/app.py", lines="1-4", at="base").text
