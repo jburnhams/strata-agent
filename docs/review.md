@@ -88,7 +88,7 @@ A finding is `path`, `line`, optional `end_line`, `severity` (blocker, major, mi
 
 ## Posting
 
-One review per head, event `COMMENT` (never approves or blocks), bound to the head SHA that was read. Held back: findings that repeat an existing comment (same file, within three lines, mostly the same words, whoever wrote it, including CodeRabbit), `low`-confidence findings that are not blockers, and anything over the comment limit (`review_max_comments`, default 15; `none` for no limit). A review with no postable finding posts nothing (`post_clean` in the runtime). If GitHub refuses a line comment (422) the same findings go in the review body. Every string passes the **outbound text check** (`outbound.py`): mentions broken unless allowed, closing keywords broken, CI directives removed, slash-command lines put in code, and a disclosure line first.
+One review per head, event `COMMENT` (never approves or blocks), bound to the head SHA that was read. Held back: findings that repeat an existing comment (same file, within three lines, mostly the same words, whoever wrote it, including CodeRabbit), `low`-confidence findings that are not blockers, and anything over the comment limit (`review_max_comments`, default 15; `none` for no limit). A review with no postable finding still posts its summary ("No findings.", `post_clean` in the runtime, default on) so the author sees that it ran and what it could not check. If GitHub refuses a line comment (422) the same findings go in the review body. Every string passes the **outbound text check** (`outbound.py`): mentions broken unless allowed, closing keywords broken, CI directives removed, slash-command lines put in code, and a disclosure line first.
 
 ## A review that was cut off carries on
 
