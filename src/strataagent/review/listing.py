@@ -6,12 +6,14 @@ One row per PR head (`pr_reviews`), with what the review cost summed from its ag
 import datetime
 from typing import Any, Literal
 
+from pydantic import Field
 from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel, Page
 from strata_python.db import keyset
 
 from strataagent.models import AgentRun, PrReview
+from strataagent.review.friction import Friction, friction_by_pipeline
 
 SortKey = Literal["updated", "created", "repo", "number", "status", "findings", "posted", "cost"]
 Order = Literal["asc", "desc"]
@@ -38,6 +40,7 @@ class ReviewItem(ApiModel):
     turns: int = 0
     cost_usd: float = 0.0
     list_cost_usd: float = 0.0
+    friction: Friction = Field(default_factory=Friction)  # errors and retries of the review's runs (review/friction.py)
     created: datetime.datetime
     updated: datetime.datetime
     noted_at: datetime.datetime | None = None
@@ -171,7 +174,7 @@ def list_reviews(
         .where(and_(*where))
     )
     total = s.scalar(select(func.count()).select_from(PrReview).where(and_(*where))) or 0
-    return keyset.page(
+    page = keyset.page(
         s,
         base,
         key=columns[sort],
@@ -186,6 +189,11 @@ def list_reviews(
         ),  # the cost key is read through the join
         total=int(total),
     )
+    counted = friction_by_pipeline(s, [it.pipeline_run_id for it in page.items if it.pipeline_run_id is not None])
+    for it in page.items:
+        if it.pipeline_run_id in counted:
+            it.friction = counted[it.pipeline_run_id]
+    return page
 
 
 class RetryRefused(ValueError):
