@@ -2,6 +2,16 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-18 (`claude/cluster-nonblocking`)
+
+**The report grouping no longer holds up the worker while it waits for the GPU**
+Found at the first deploy of #170: the worker's grouping step embedded 405 reports through strata-models, where the low-priority `text-embed` job waited behind a running video-enhance job (up to two hours), and the worker's pass, which also drives queued runs, waited with it. Grouping was switched off (`strata-agent set cluster_reports false`) until this deploys.
+- `merge_named`: embeds first and only then resets `merged_into` and deletes stale group vectors, so a failed embed (the commit before the wait made the earlier writes permanent) leaves the previous merge links as they were; test `test_a_failed_embed_leaves_the_earlier_merge_links_alone`.
+- `reportclusters.AutoRefresh(session_factory=...)`: the refresh runs on a thread of its own, one at a time; a pass starts it and returns, and a pass that finds it still running does nothing. A failure (including one opening the session or in the cheap checks) is logged and waited out as before. Without a factory it still runs inside the pass (tests, `worker --once`).
+- `cli.cmd_worker` passes the shared session factory (`db.sessions()`) for the long-running worker.
+- Review round: the transaction is ended before the embedder is called (`_store_vectors` commits, then reads its rows again), so the database's idle-in-transaction timeout cannot kill a refresh that waits hours in the GPU queue; the worker wiring is tested (`worker` without `--once` passes a session factory) and so is a failing check inside the thread. Not changed: on the SQLite fallback the grouping thread and the pass use two engines (a locked write is logged and backed off, as any grouping failure is); the live store is Postgres.
+- Tests: the pass returns while the embedder blocks and no second refresh starts; a failing refresh, a session that cannot open and a failing check each back off.
+
 ## 2026-12-19 (`claude/lessons-kind`)
 
 **The lesson task is a kind of the authoring engine**
