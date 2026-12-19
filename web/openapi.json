@@ -5075,6 +5075,22 @@
       "title": "Review Repos",
       "type": "array"
      },
+     "review_retrospect": {
+      "title": "Review Retrospect",
+      "type": "string"
+     },
+     "review_retrospect_model": {
+      "title": "Review Retrospect Model",
+      "type": "string"
+     },
+     "review_retrospect_per_day": {
+      "title": "Review Retrospect Per Day",
+      "type": "string"
+     },
+     "review_retrospect_random": {
+      "title": "Review Retrospect Random",
+      "type": "string"
+     },
      "review_settle": {
       "title": "Review Settle",
       "type": "string"
@@ -5185,6 +5201,10 @@
      "round_review_model",
      "round_review_solver_model",
      "retrospective_model",
+     "review_retrospect",
+     "review_retrospect_model",
+     "review_retrospect_per_day",
+     "review_retrospect_random",
      "cluster_reports",
      "cluster_similarity",
      "cluster_merge_similarity",

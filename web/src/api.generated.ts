@@ -2748,6 +2748,14 @@ export interface components {
             review_report_findings: string;
             /** Review Repos */
             review_repos: string[];
+            /** Review Retrospect */
+            review_retrospect: string;
+            /** Review Retrospect Model */
+            review_retrospect_model: string;
+            /** Review Retrospect Per Day */
+            review_retrospect_per_day: string;
+            /** Review Retrospect Random */
+            review_retrospect_random: string;
             /** Review Settle */
             review_settle: string;
             /** Review Since */

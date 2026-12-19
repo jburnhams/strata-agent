@@ -184,6 +184,8 @@ It is off by default and is offered through the general per-tool share below (`s
 
 `ReportProblem` (the reviewer files a problem with its tools or the harness) is off by default and is offered through the same shares (`strata-agent set review_tool_shares ReportProblem=10`); its reports (`template_name github.pr-review`) are grouped by `strata-agent clusters` like any agent's. `strata-agent retrospective <run_id>` reads one finished review and files what got in its way, for reviews that were not offered the tool.
 
+**Retrospectives of finished reviews (2026-12-19):** the worker analyses the reviews `reviewretro.pick` chooses (`review_retrospect*` settings): failed or budget-exhausted ones, ones with a tool error no recently analysed review showed, and 3 % of the rest; at most 30 a day on the free group, with the reports grouped by `strata-agent clusters` like any agent's.
+
 Any of `review_tool_shares` and `review_tool_reveal` can be alternatives separated by `|` (`review/choice.py`): `run_python=brief|` is two, the second empty (the default, nothing staged). Each pull request draws one alternative with equal chance, once, from a hash of the repository, number and option, so its passes and follow-ups agree. This is how options are tried: on real pull requests over time, compared afterwards by what the runs recorded, not in evaluation runs.
 
 ## Mid-size pull requests

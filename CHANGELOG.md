@@ -2,6 +2,16 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-19 (`claude/review-retrospect-picker`)
+
+**Which finished PR reviews get a retrospective: failed ones, new kinds of tool error, and a small random share** (`review_retrospect*` settings, the worker)
+Jonathan: decide going forward which reviews to analyse, from a sample. The 61-review sample (errors first, 2026-12-19, 117 reports) showed: a review with tool errors files about twice the reports of one without (2.5 against 1.2 a run, more of them serious); failed reviews file few reports but the novel ones (provider quota and API errors); and the common themes saturate (`ReadFile` line forms, `Grep` and `Complete` are 74 of the 117).
+- `reviewretro.py` (**new**): `pick` chooses, newest first within each kind and at most what is left of the day's allowance: every review that failed or ran out of budget; reviews with a tool error whose signature (tool and error text, numbers and quoted parts removed) no review analysed in the last 14 days had, one review per new signature, most errors first; and `review_retrospect_random` percent (default 3) of the rest by a hash of the run id. `AutoRetrospect` is the worker step: every 5 minutes at most, up to 5 analyses a pass, on a thread of its own, a failure waited out for 10 minutes.
+- `settings.py`: `review_retrospect` (default true), `review_retrospect_model` (default the free group, Muse Ember preferred), `review_retrospect_per_day` (30), `review_retrospect_random` (3). `worker.py` (`tick(review_retrospect=...)`), `cli.py` (`worker` passes it).
+- `web/openapi.json`, `web/src/api.generated.ts`, the Settings fixtures and two server tests carry the four new settings.
+- Review fixes: the window of analysed runs is read once per pick (an analysis's spec, with its transcript, once per process, kept by the worker step), candidates are read as id and status only (a review's spec holds its diff), and only analyses of PR reviews count against the daily allowance and the seen errors (a manual retrospective of a diagram run no longer uses it up).
+- A started analysis counts as analysed even when the model failed (as `retrospective.analysed` always did), so a review is never retried in a loop.
+- Tests: `test_reviewretro.py` (signature, the picks and their order, new-error dedupe, the daily allowance, the random share, the worker step with and without a thread, off by setting, back-off, the settings).
 ## 2026-12-18 (`claude/review-errors-retries-stats`)
 
 **Review stats: tool, model and agent errors with their retries** (the status comment and the Reviews page)
