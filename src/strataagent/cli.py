@@ -763,6 +763,7 @@ def cmd_diagram(a: argparse.Namespace) -> int:
             res = diagram_harness.run_diagram(
                 s,
                 brief,
+                judge_review=a.judge_review,
                 model=a.model,
                 judge_model=a.judge_model,
                 allow_paid=a.allow_paid,
@@ -1555,6 +1556,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     dg.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the run tree, judge included")
     dg.add_argument("--json", action="store_true")
     dg.add_argument("--no-retrospective", action="store_true", help="skip the after-run analysis")
+    dg.add_argument(
+        "--judge-review",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="svg arm: the judge is a reviewer with the source and crops (the default); --no-judge-review is the pairwise judge",
+    )
     dg.set_defaults(fn=cmd_diagram)
     ds_ = sub.add_parser(
         "diagram-search",
@@ -1643,8 +1650,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     da.add_argument(
         "--judge-review",
-        action="store_true",
-        help="svg arms: the judge is a reviewer with the SVG source, the diff, measurements and high-resolution crops, not a pairwise look at two PNGs",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="svg arms: the judge is a reviewer with the SVG source, the diff, measurements and high-resolution crops "
+        "(the default); --no-judge-review is the pairwise look at two PNGs",
     )
     da.add_argument("--allow-paid", action="store_true", help="allow a model outside the free groups")
     da.add_argument("--max-turns", type=int, default=30)

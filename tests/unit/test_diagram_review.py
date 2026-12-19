@@ -9,7 +9,7 @@ import pytest
 from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief, results, run
 from sqlalchemy.orm import Session
 
-from strataagent import llm
+from strataagent import engine, llm
 from strataagent.diagrams import harness, review, svgsource
 from strataagent.models import AgentRun, RunEvent
 
@@ -172,3 +172,31 @@ def test_the_reviewers_cost_counts_as_judge_spend(db_session: Session, tmp_path:
     kid.cost_usd = 0.25
     db_session.commit()
     assert harness.judge_cost(db_session, res.run.id) == 0.25
+
+
+def test_the_svg_arm_reviews_by_default_and_the_pairwise_judge_is_an_opt_out(db_session: Session, tmp_path: Path):
+    client = Reviewer([_verdict()], STEPS)
+    res = harness.run_diagram(
+        db_session, BRIEF, font_files=[FONT], llm_client=client, root=tmp_path, arm="svg", max_turns=10
+    )
+    assert res.approved
+    assert client.judge_calls == 0
+    spec = json.loads(db_session.get_one(AgentRun, res.run.id).spec_json)
+    assert spec["context"]["judge_review"] is True
+    pairwise = AuthorAndJudge([("B", "yes"), ("A", "yes")], STEPS)
+    res = run(db_session, tmp_path, pairwise, arm="svg")  # the helper opts out
+    assert pairwise.judge_calls == 2
+    spec = json.loads(db_session.get_one(AgentRun, res.run.id).spec_json)
+    assert spec["context"]["judge_review"] is False
+
+
+def test_a_run_recorded_before_the_reviewer_existed_is_replayed_with_the_pairwise_judge(
+    db_session: Session, tmp_path: Path
+):
+    pairwise = AuthorAndJudge([("B", "yes"), ("A", "yes")], STEPS)
+    res = run(db_session, tmp_path, pairwise, arm="svg")
+    row = db_session.get_one(AgentRun, res.run.id)
+    spec = engine.RunSpec.model_validate_json(row.spec_json)
+    del spec.context["judge_review"]  # what an older run's record looks like
+    vs = harness.rebuild_session(db_session, row, spec, root=tmp_path, client=None)
+    assert vs.judge_review is False  # type: ignore[attr-defined]

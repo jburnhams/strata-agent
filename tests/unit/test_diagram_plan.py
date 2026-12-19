@@ -3,11 +3,11 @@
 import json
 from pathlib import Path
 
-from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief
+from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief, pairwise_compare
 from sqlalchemy.orm import Session
 
 from strataagent import llm
-from strataagent.diagrams import arms, components, gold, layout, plan
+from strataagent.diagrams import components, gold, layout, plan
 
 SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 160"><rect width="100" height="80" fill="#b04030"/></svg>'
@@ -38,7 +38,7 @@ class Models(AuthorAndJudge):
 
 def _run(db_session: Session, tmp_path: Path, arm: str, brief_over: dict | None = None) -> int:  # type: ignore[type-arg]
     client = Models([("B", "yes"), ("A", "yes")], [[call(1, "judge")], [complete()]])
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief(**(brief_over or {}))],
         arms=[arm],
