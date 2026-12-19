@@ -202,7 +202,7 @@ def run_authoring(
     check_models(kind, models)
     client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
     sess = new_session(kind, brief, models, reader_fns)
-    sess.client = llm_client
+    sess.client = client
     refs = store_sources(s, kind, brief, sess, root)
     tools = build_tool_group(sess)
     user = (

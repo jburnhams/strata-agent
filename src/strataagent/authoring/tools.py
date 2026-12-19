@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable
 from typing import Any, cast
 
-from strataagent import artifacts, llm
+from strataagent import artifacts, llm, settings
 from strataagent.authoring.kind import Reader, ReaderContext, Verdict
 from strataagent.authoring.session import Session
 from strataagent.builtins import keel_builtin_tools
@@ -96,7 +96,11 @@ def build_tool_group(sess: Session) -> ToolGroup:
                 use = brief if r.sources else sess.brief
                 verdict: Verdict = (
                     cast(Callable[..., Verdict], fn)(
-                        use, sess.artifact, model, approved, ReaderContext(ctx, sess.client)
+                        use,
+                        sess.artifact,
+                        model,
+                        approved,
+                        ReaderContext(ctx, sess.client or llm.StrataModelsClient(base_url=settings.models_url())),
                     )
                     if r.wants_context
                     else fn(use, sess.artifact, model, approved)
