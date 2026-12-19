@@ -547,6 +547,24 @@ def test_merge_needs_two_named_groups_and_a_full_answer_from_the_embedder(db_ses
         reportclusters.merge_named(db_session, "problem", lambda texts: embedder(texts)[:1], 0.8)
 
 
+def test_a_failed_embed_leaves_the_earlier_merge_links_alone(db_session: Session) -> None:
+    two_ways_to_fail(db_session)
+    reportclusters.refresh(db_session, embedder=embedder, similarity=0.85, client=Namer(), title_model="m")
+    before = {c.id: c.merged_into for c in db_session.scalars(select(ReportCluster))}
+    assert any(v is not None for v in before.values())
+    for v in db_session.scalars(select(ReportVector).where(ReportVector.kind == "group")):
+        db_session.delete(v)  # the next merge has to embed again, and the service is down
+    db_session.commit()
+
+    def down(texts: list[str]) -> list[list[float]]:
+        raise RuntimeError("the models service is down")
+
+    with pytest.raises(RuntimeError, match="down"):
+        reportclusters.merge_named(db_session, "problem", down, 0.8)
+    db_session.rollback()  # what the worker does on failure
+    assert {c.id: c.merged_into for c in db_session.scalars(select(ReportCluster))} == before
+
+
 # ---- corners --------------------------------------------------------------------------------------------------------------------
 
 

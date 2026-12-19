@@ -416,6 +416,11 @@ def merge_named(s: Session, kind: Kind, embedder: Embedder, similarity: float, *
     of a set is the issue; the others point to it by `merged_into`. Returns how many groups are folded into another."""
     clusters = list(s.scalars(select(ReportCluster).where(ReportCluster.kind == kind)))
     named = sorted((c for c in clusters if c.title_source == "model"), key=lambda c: c.id)
+    texts = {c.id: f"{c.title}. {c.summary}"[:TEXT_CHARS] for c in named}
+    if len(named) >= 2:
+        # Embedding commits (it must not hold a transaction open across the GPU queue), so nothing that replaces earlier links
+        # is written until it has returned: a failed embed leaves the previous merge links and vectors as they were.
+        _store_vectors(s, GROUP_KIND, texts, embedder, model)
     for c in clusters:
         c.merged_into = None
     # Group vectors are stored under one kind for both report kinds (told apart by the group id), so only this kind's own
@@ -431,8 +436,7 @@ def merge_named(s: Session, kind: Kind, embedder: Embedder, similarity: float, *
     if len(named) < 2:
         s.flush()
         return 0
-    texts = {c.id: f"{c.title}. {c.summary}"[:TEXT_CHARS] for c in named}
-    _store_vectors(s, GROUP_KIND, texts, embedder, model)
+    s.flush()
     vectors = {
         v.item_id: _unpack(v.vector)
         for v in s.scalars(
