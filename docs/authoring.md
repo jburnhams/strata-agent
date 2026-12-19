@@ -10,7 +10,7 @@ Status: **engine v1 built** (`src/strataagent/authoring/`, 2026-12-17: session, 
 - `text_hash`, `gate()` (what still stands in the way of `done`, with the rule "a reading counts only for the hash it was made on"), `record_if_passed()`;
 - a **tool group**: write the whole artifact, patch it by exact replacement, `check`, `judge`, `sanity`, capped counts, the Keel built-ins, `Complete` behind the gate;
 - `rebuild_session` from the ledger (changes replayed, readings put back against the text they were made on);
-- `run_*`: three-different-models rule, a high-priority synchronous run, the result stored as an artifact when something passed;
+- `run_*`: models passed in (one model may fill every role), a high-priority synchronous run, the result stored as an artifact when something passed;
 - a CLI command (`strata-agent lesson` loops over specs; `strata-agent story` runs one).
 
 `redraw/` and `diagrams/` share the skeleton but differ in one thing the engine has to hold: they use a **keep-or-revert** judge, not a gate. Their session (`apply_judgement`) keeps an *approved* drawing, and a pairwise judgement of the working one against it either promotes the working drawing or puts the approved one back; there is a single judge (author and judge differ, nothing more), and `Complete` is checked against the approved drawing. They also give the judge images and patch shapes or SVG source. So a kind declares its **judgement mode**: `gate` (stories, lessons: every reader must have passed this exact hash) or `keep_revert` (drawings: one pairwise judge decides which version is the approved one; the gate then holds the approved version's code checks and last verdict). Both modes keep every candidate.
@@ -26,7 +26,7 @@ strataagent/authoring/
   tools.py      the generic tool group built from a Kind
   runner.py     run_authoring(kind, brief): models rule, engine run, result, candidates
   candidates.py the candidate table and its queries
-  kinds/        round_spec.py first; story.py, lesson.py, diagram.py later
+  kinds/        round_spec.py first, lesson.py second, story.py third; diagram.py later
 ```
 
 A **Kind** supplies (all plain functions or small dataclasses; the harness never imports a kind by name):
@@ -42,7 +42,7 @@ A **Kind** supplies (all plain functions or small dataclasses; the harness never
 | `score(brief, artifact, readings)` | the numbers a candidate is ranked by: a computed half and a judged half; the best total is a proposal only |
 | `adopt(artifact, result)` | what a person's yes does (open a PR, add a row, write a file); never run by the agent |
 
-The engine enforces what is not a kind's choice: the models are passed to `run_authoring(kind, brief, models)` (`models` names the author and each reader's model, from the settings the kind names; they are not part of the brief, which the models see), and the author and every reader that **has a model** are different resolved models (agent-design §4h rule 3; `run_authoring` refuses otherwise; a reader the kind defines as code or as a fixed cheap role, like a story's structure reading today, has no model to compare and is exempt, and a keep-revert kind has one judge); `Complete(done)` is refused unless the code checks find nothing and every reader has read the exact current hash and passed it; the result is the last text that passed, stored as a draft artifact; a restarted run rebuilds from the ledger and does not ask a reader twice; the author may use a **scripted edit loop** instead of free tool use (`best_of_n`: one draft, at most N edits, each from the best candidate, told its weakest score categories), which writes the same candidate rows.
+The engine enforces what is not a kind's choice: the models are passed to `run_authoring(kind, brief, models)` (`models` names the author and each reader's model, from the settings the kind names; they are not part of the brief, which the models see), and one model may fill every role (the author and each reader have different prompts, so they are not the same check; `run_authoring` only refuses a role with no model); `Complete(done)` is refused unless the code checks find nothing and every reader has read the exact current hash and passed it; the result is the last text that passed, stored as a draft artifact; a restarted run rebuilds from the ledger and does not ask a reader twice; the author may use a **scripted edit loop** instead of free tool use (`best_of_n`: one draft, at most N edits, each from the best candidate, told its weakest score categories), which writes the same candidate rows.
 
 ## Candidates
 
@@ -80,3 +80,21 @@ The kind needs a way to run Flashtap's code on a candidate that is not yet in th
 - How Flashtap's `story_*` tables relate to `authoring_*`: decided when Story is ported.
 - Whether the scripted edit loop is the default for a kind or an arm to compare (the story work has the fixed loop and the agent; the round-spec runs can measure both, with the candidate table as the record).
 - A calibration set for the round-spec judge (agent-design `eval.md` rule 3): the round reviews of 2026-12-17 and the faults they found are a start.
+
+## Sources: what the work may be checked against
+
+A kind may name **sources**: supporting material from another repository that the work can legitimately be checked against, as precise as the work needs and no more (a kind says which, in `Kind.sources(brief)`; a round spec asks Flashtap, `flashtap kinds sources MODE`, which owns the data). The harness stores each as an artifact (`authoring_source`, with the repo and command it came from) and names it in the author's first message with why it is relevant, its size and its `artifact://` ref; the author reads it with the built-in `Read` and `Grep`, so there is no tool of its own. A reader is given the sources it names (`Reader.sources`) in its brief as `_sources`, the text itself, because a reader that is one model call has no tools. The run's context records each source's name and sha256, so a run says what it was checked against. Nothing is a source by default.
+
+Round spec: the `kind-dossier` (the kind's skills with what the programmes say of each, its step ladder) goes to the author and the sanity reader; the `word-table` (every word the kind can draw up to the highest level its steps open, with category, level and where the word turns up) to the author, the sanity reader and the round review.
+
+## Second kind: a lesson
+
+`authoring/kinds/lesson.py` expresses the lesson task (`strataagent.lessons.harness`) as a kind: the brief is the lesson spec, the artifact the lesson JSON, a patch exact replacement in that JSON text. It adds no judgement of its own: the code checks (`harness.code_problems`), the curriculum judge and the sanity reader are the lesson task's own functions and pass rules, so a lesson passes here when it passes there (the judge's coverage check runs in the reader, and `status` must be `draft`). One model may fill author, judge and sanity (the engine rule). The lesson task stays the live path until a run of this kind has produced lessons that pass its gate on real specs (`strata-agent author lesson SPEC.json --models author=... judge=... sanity=...`); only then does the lesson task become a thin wrapper over the engine. The old task's stored runs were not kept (they ran in per-run homes), so there is nothing to replay: the test is a live run of the same spec through both.
+
+## Third kind: a story
+
+`authoring/kinds/story.py` expresses the story task (`strataagent.stories.harness`) the same way: brief = the story spec, artifact = the story JSON, a patch = the task's own `edit_story` (exact replacements with `where`, plus evidence updates). Four checks as before: the code checks, the blind judge (its gate, no blocker and every answer as the key, is applied in the reader because a pass rule sees only the verdict), the sanity reader and the structure reader (a cheap fixed role, no model of its own, 0.9 or more). One model may fill author, judge and sanity. The story task stays the live path until a run of this kind has produced stories that pass its gate on real specs.
+
+## The Authoring page
+
+`/authoring` lists the runs and `/authoring/:id` shows one: the brief, the models, the sources it was checked against, and every version with its text, the diff from its parent and each reader's summary and problems (`src/strataagent/authoring/saved.py`; read only). A person reads a run here, then adopts a version by hand (for a round spec, `flashtap kinds adopt --spec FILE` in a Flashtap worktree).

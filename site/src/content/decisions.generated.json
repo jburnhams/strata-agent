@@ -1,0 +1,446 @@
+[
+ {
+  "id": "DEC-KEEL-STAGED-CONSOLIDATION",
+  "title": "A consolidation run works on a staged copy of the store and lands in one step, with every input accounted for",
+  "status": "accepted",
+  "date": "2026-12-18",
+  "decided_by": "weekly-pass",
+  "features": [
+   "FEAT-MEMORY-CONSOLIDATION"
+  ],
+  "evals": [],
+  "chosen": "A consolidation run writes a staged copy of the store; on completion the harness checks size, loss, citations and that every input in the capped batch (max_inputs, default 50) has a disposition, then lands every changed document as one transaction conditional on the versions the stage started from. "
+ },
+ {
+  "id": "DEC-KEEL-AUTHORED-ARTIFACTS",
+  "title": "Work an author agent writes and checks runs on one harness, with a kind for each artifact",
+  "status": "accepted",
+  "date": "2026-12-17",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-AUTHORING-ENGINE"
+  ],
+  "evals": [],
+  "chosen": "One harness for authored artifacts. The author writes the whole artifact and then patches it by exact replacement. Code checks, a judge and a sanity reader run outside the author on different models, and the completion gate refuses `Complete(done)` unless each has read the exact current text (a hash"
+ },
+ {
+  "id": "DEC-REVIEW-TOOL-SURFACE-AND-SHARES",
+  "title": "Give the reviewer what it builds in a sandbox as a few flexible tools; keep the sandbox off and offer any tool to a share of reviews to keep watching",
+  "status": "accepted",
+  "date": "2026-12-16",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-TOOL-GROUPS",
+   "FEAT-OPTION-DRAWS"
+  ],
+  "evals": [
+   "EVAL-REVIEW-SANDBOX-AND-TOOLS"
+  ],
+  "chosen": "The review tools stay few and each does a lot with lenient parameters: ReadFile (windows, a pattern, a block between two patterns, plain text, another revision, several files and globs), Grep (ripgrep-style options), ListFiles (a glob across folders, another revision), a History tool (commits, blame"
+ },
+ {
+  "id": "DEC-REVIEW-MODEL-POLICY",
+  "title": "The real review harness runs on the small model group; evals run on free models only",
+  "status": "accepted",
+  "date": "2026-12-16",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-DEPLOYMENT-TIERS"
+  ],
+  "evals": [],
+  "chosen": "The poller, a manual review run, an @mention answer and a follow-up use the small group (review_model, default small, whichever small model the model service puts first). review bench, the evals' reviewer, runs on the free group by default and refuses a model that is not on a free group unless asked"
+ },
+ {
+  "id": "DEC-DIAGRAM-SPECIALIST-SVG",
+  "title": "A specialist text-to-SVG model is an option the diagram task can start from, not its drawer and not its default first draft",
+  "status": "accepted",
+  "date": "2026-12-16",
+  "decided_by": "owner",
+  "features": [],
+  "evals": [
+   "EVAL-DIAGRAM-SPECIALISTS"
+  ],
+  "chosen": "Specialist text-to-SVG models (SVGThinker-7B, IntroSVG-7B, SVGen-coder-7B, InternSVG-8B, OmniSVG 1.1 4B; image-to-SVG Unlimited-SVG and RefineSVG-7B) are kept in the model service under their own roles (`svg-draw`, `vectorise`) and the diagram task can start the author from one (`svg:<profile>@<mode"
+ },
+ {
+  "id": "DEC-DIAGRAM-SANDBOX-LENIENCY",
+  "title": "The code sandbox accepts a model's habits where the intent is clear, and says what to do instead where it is not; the engine is not chosen on quality",
+  "status": "accepted",
+  "date": "2026-12-16",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-CODE-SANDBOX"
+  ],
+  "evals": [
+   "EVAL-DIAGRAM-SANDBOX-ENGINES"
+  ],
+  "chosen": "In the persistent code sandbox (§4i) `await` is optional on every engine: a program is rewritten once before it runs, so host functions (and functions that call them) are awaited where the engine needs it and an `await` on a plain function is dropped, and code that needs no change is left as written"
+ },
+ {
+  "id": "DEC-KEEL-WORKLOAD-GRANT",
+  "title": "Service calls use a per-call Workload Authorization Grant where the server supports it",
+  "status": "accepted",
+  "date": "2026-12-14",
+  "decided_by": "weekly-pass",
+  "features": [
+   "FEAT-DELEGATION-OBO"
+  ],
+  "evals": [],
+  "chosen": "New auth mode `workload`: the credential broker acts as a Workload Identity Provider and signs a grant per call (sub is the template's agent identifier, the run id in `keel_run`, at most five minutes), exchanged as an RFC 7523 jwt-bearer grant with `resource` for an audience-bound token that never e"
+ },
+ {
+  "id": "DEC-KEEL-HIDDEN-TEXT",
+  "title": "A tool snapshot with hidden characters is refused, not cleaned",
+  "status": "accepted",
+  "date": "2026-12-14",
+  "decided_by": "weekly-pass",
+  "features": [
+   "FEAT-TOOL-SNAPSHOTS"
+  ],
+  "evals": [],
+  "chosen": "`:discover` and the run-start check refuse (`tool_hidden_text`) a tool definition whose strings, schema keys and values included, hold Cf, Cc (bar tab, newline and carriage return), U+2028, U+2029 or Tag characters; a deployment may allow a named character for a named server."
+ },
+ {
+  "id": "DEC-KEEL-CODE-SANDBOX",
+  "title": "A template may grant a persistent Python sandbox whose host functions are its own tools",
+  "status": "accepted",
+  "date": "2026-12-14",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-ARTIFACT-STORE",
+   "FEAT-CODE-SANDBOX"
+  ],
+  "evals": [],
+  "chosen": "A template may grant `run_python` and `get_python_docs`. The REPL is persistent for the run and a failed call has no effect. The interpreter has no filesystem, network or imports, behind a swappable `Runner` (Pydantic Monty by default, a bubblewrap or `unshare` subprocess as the fallback; with neith"
+ },
+ {
+  "id": "DEC-KEEL-ASYNC-RESULTS",
+  "title": "A long call answers first with a running result, and its final result arrives later for the same call",
+  "status": "accepted",
+  "date": "2026-12-14",
+  "decided_by": "weekly-pass",
+  "features": [
+   "FEAT-MCP-CLIENT"
+  ],
+  "evals": [],
+  "chosen": "A followed MCP task, or a harness tool past `async_after_s`, answers first with a running result; the final result is a late `tool_result` for the same call id; `harness/Wait` is declared while a call runs; a turn ending with a call running does not end the run; nothing in a late result is an approv"
+ },
+ {
+  "id": "DEC-KEEL-REVIEW-RESUME",
+  "title": "A review of an updated or asked-for-again PR carries on the earlier review instead of starting over",
+  "status": "accepted",
+  "date": "2026-12-13",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-TRIGGERS"
+  ],
+  "evals": [
+   "EVAL-REVIEWBENCH-RESUME"
+  ],
+  "chosen": "One follow-up path serves every later review of a PR (new commits, a push during a review, a forced or retriggered re-review, a retry). It reads the latest finished review, posted or not; an unposted review's findings are carried and answered by the reviewer (still valid, fixed, wrong); a single rev"
+ },
+ {
+  "id": "DEC-KEEL-ROLLING-CACHE",
+  "title": "Mark the conversation tail cacheable, not just the system prompt and tools",
+  "status": "accepted",
+  "date": "2026-12-09",
+  "decided_by": "owner",
+  "features": [],
+  "evals": [
+   "EVAL-REVIEWBENCH-ROLLING-CACHE"
+  ],
+  "chosen": "The model gateway puts one cache breakpoint on the last block of the last message of every request that has history (system, last tool and the tail make three of the four allowed). The cache read ratio of eval.md is checked per model key, so a gateway that never caches the conversation shows as a lo"
+ },
+ {
+  "id": "DEC-KEEL-GITHUB-REVIEW",
+  "title": "Review GitHub pull requests from the exact head SHA, with confined tools and a line-anchor gate",
+  "status": "accepted",
+  "date": "2026-12-06",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-TRIGGERS",
+   "FEAT-WORKSPACE-BINDING"
+  ],
+  "evals": [],
+  "chosen": "A polling GitHub trigger starts one review run per head SHA; the run reads an exact-SHA checkout through confined read tools and owner-named checks (no Bash), and its completion gate refuses findings on lines the diff does not show. Reviews post from day one."
+ },
+ {
+  "id": "DEC-KEEL-UNREAD",
+  "title": "Record failed reads and never show them as empty results",
+  "status": "proposed",
+  "date": "2026-11-30",
+  "decided_by": "weekly-pass",
+  "features": [
+   "FEAT-UNREAD"
+  ],
+  "evals": [],
+  "chosen": "The harness records every failed read by a read-only or `source: true` tool in `Run.outcome.unread`; a failed read reaches the model as a failure, never as an empty result; every sink render gets an unremovable \"Not read: ...\" line."
+ },
+ {
+  "id": "DEC-KEEL-BUDGET-ADMISSION",
+  "title": "Check hard budgets against one ledger at four admission points",
+  "status": "proposed",
+  "date": "2026-11-16",
+  "decided_by": "weekly-pass",
+  "features": [
+   "FEAT-BUDGET-LEDGER"
+  ],
+  "evals": [],
+  "chosen": "Hard budgets are checked against one ledger for the run and its children before each model request, tool handler start, MCP handoff and sub-agent spawn. Refused calls get `aborted: budget_exhausted`; running work finishes; the run ends `budget_exhausted` through the steer where it fits."
+ },
+ {
+  "id": "DEC-KEEL-RESPONDER-REISSUE",
+  "title": "Under 2026-07-28 a responder may answer only for idempotent or read-only tools",
+  "status": "accepted",
+  "date": "2026-11-11",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-MCP-CLIENT"
+  ],
+  "evals": [],
+  "chosen": "In the stateless revision a server that needs input returns an input-required result, and answering means sending the call again with the answers. A responder may therefore answer only for a tool marked idempotent or read-only, by group setting first and the server's annotation second. Otherwise the"
+ },
+ {
+  "id": "DEC-KEEL-MCP-REVISION",
+  "title": "Speak MCP revision 2026-07-28 as the primary protocol",
+  "status": "accepted",
+  "date": "2026-11-11",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-MCP-CLIENT"
+  ],
+  "evals": [],
+  "chosen": "Keel speaks MCP `2026-07-28`, the stateless revision, as its primary protocol and keeps support for servers on older revisions. An elicitation is answered by reissuing the call; protocol sessions are gone."
+ },
+ {
+  "id": "DEC-KEEL-FROZEN-CRITERIA",
+  "title": "Plan acceptance criteria are frozen and checked at completion",
+  "status": "accepted",
+  "date": "2026-11-11",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-FROZEN-CRITERIA"
+  ],
+  "evals": [],
+  "chosen": "A plan's `acceptance_criteria` is fixed at plan time; the implement report accounts for each; the completion gate fails unless there is one `met` entry per plan criterion with text unchanged."
+ },
+ {
+  "id": "DEC-KEEL-CONTEXT-OVERFLOW",
+  "title": "On a length refusal, stub trailing results and retry once",
+  "status": "accepted",
+  "date": "2026-11-11",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-CONTEXT-OVERFLOW"
+  ],
+  "evals": [],
+  "chosen": "On a length refusal, stub the trailing batch's tool results above a floor as artifacts and retry once; then the final-turn steer with `budget_exhausted`."
+ },
+ {
+  "id": "DEC-KEEL-CACHE-COLLAPSE",
+  "title": "Observe prompt-cache collapses as run events",
+  "status": "accepted",
+  "date": "2026-11-11",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-CACHE-COLLAPSE"
+  ],
+  "evals": [
+   "EVAL-CACHE-FINAL-TURN"
+  ],
+  "chosen": "A `cache_collapse` run event for `unexpected` and `unknown` collapses, with cache read ratio and collapses by reason as eval diagnostics. Observe only."
+ },
+ {
+  "id": "DEC-KEEL-TASK-HANDLES",
+  "title": "A task handle is followed, never reissued; losing it is \"unknown\", not \"failed\"",
+  "status": "accepted",
+  "date": "2026-11-09",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-MCP-CLIENT"
+  ],
+  "evals": [],
+  "chosen": "When a call returns a task handle the harness records it (server, tool, arguments digest, task id, TTL) and polls it. If it loses track the result is `outcome: unknown` with a do-not-reissue note. A retried attempt gets `pending_tasks` and follows each handle first. An expired handle blocks the stag"
+ },
+ {
+  "id": "DEC-KEEL-ELICITATION",
+  "title": "An MCP elicitation is cancelled at once unless a deployment responder answers it",
+  "status": "accepted",
+  "date": "2026-11-09",
+  "decided_by": "owner",
+  "features": [],
+  "evals": [],
+  "chosen": "The harness answers an MCP server's request for input with `cancel`, unless the deployment configures a responder for that server (a fixed rule answering from configuration or the run's own params). The model is never asked to answer; it gets a note saying the request was cancelled and the call may "
+ },
+ {
+  "id": "DEC-KEEL-TOOL-ERROR-STREAKS",
+  "title": "Count tool-error streaks per model response, on the same failure",
+  "status": "accepted",
+  "date": "2026-11-02",
+  "decided_by": "weekly-pass",
+  "features": [
+   "FEAT-TOOL-ERROR-MONITOR"
+  ],
+  "evals": [],
+  "chosen": "`consecutive_tool_errors` counts model responses, not calls, and continues a streak only on the same failure (same validation pairs, or same error code and argument digest). A smaller set of failing fields starts a new streak. Default threshold 3 with a `note` action; no hard stop."
+ },
+ {
+  "id": "DEC-KEEL-TOOL-SNAPSHOTS",
+  "title": "Pin each MCP server's tool list by digest per template version",
+  "status": "accepted",
+  "date": "2026-10-23",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-TOOL-SNAPSHOTS"
+  ],
+  "evals": [],
+  "chosen": "A template version pins each MCP server's `tools/list` by digest; a changed input schema or annotation refuses the run."
+ },
+ {
+  "id": "DEC-KEEL-PARAMS",
+  "title": "Params are typed placeholders whose trust level decides where they bind",
+  "status": "accepted",
+  "date": "2026-10-23",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-TOOL-GROUPS"
+  ],
+  "evals": [],
+  "chosen": "`external` and `principal` text binds to envelope inputs only; `config` params bind to config slots with a declared ceiling; grant-bearing fields take no params (rule R4)."
+ },
+ {
+  "id": "DEC-KEEL-OUTPUTS",
+  "title": "Split outputs by who decides: effects, result, sinks, continuations",
+  "status": "accepted",
+  "date": "2026-10-23",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-SINKS-CONTINUATIONS"
+  ],
+  "evals": [],
+  "chosen": "Effects are tools (the model decides mid-run); the result is the terminal call; sinks are template-declared deliveries; continuations are template-declared edges to more runs. The model picks among declared edges and never names a target."
+ },
+ {
+  "id": "DEC-KEEL-ONE-VOCABULARY",
+  "title": "Keel owns one shared vocabulary of integrations; use cases never extend it",
+  "status": "accepted",
+  "date": "2026-10-23",
+  "decided_by": "owner",
+  "features": [],
+  "evals": [],
+  "chosen": "Events, channels, harness actions, input builders, checks and monitor signals are Keel's. A name says what it integrates, not which use case first needed it."
+ },
+ {
+  "id": "DEC-KEEL-OBO",
+  "title": "Run on behalf of a user through token exchange and stored delegations",
+  "status": "accepted",
+  "date": "2026-10-23",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-DELEGATION-OBO"
+  ],
+  "evals": [],
+  "chosen": "Three identities per run (principal, requested_by, actor); on-behalf-of by per-call token exchange; a stored, versioned, revocable Delegation for absent users; no write tool on a service credential in a user-runnable template without a harness entitlement check (rule R12)."
+ },
+ {
+  "id": "DEC-KEEL-NO-RETRY-FAILED",
+  "title": "A genuine failure is not retried by default",
+  "status": "accepted",
+  "date": "2026-10-23",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-PIPELINES"
+  ],
+  "evals": [],
+  "chosen": "Retries cover running out of budget, infrastructure failure and a lost lease. A genuine failure blocks the stage for a human; templates and stages may opt in."
+ },
+ {
+  "id": "DEC-KEEL-NO-PRS",
+  "title": "Keel has no pull-request concept; opening one is an MCP tool",
+  "status": "accepted",
+  "date": "2026-10-23",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-WORKSPACE-BINDING"
+  ],
+  "evals": [],
+  "chosen": "No PR concept and no harness actions. A PR is opened by an MCP tool (for example `mcp:scm/open_pull_request`) granted mid-run, as an ending, or called by a pipeline sink. An MCP server can be bound to the workspace, and a tool result can write stage links for the settle wait."
+ },
+ {
+  "id": "DEC-KEEL-NO-MODE",
+  "title": "Plan and implement are sibling templates, not modes",
+  "status": "accepted",
+  "date": "2026-10-23",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-TEMPLATES",
+   "FEAT-PIPELINES"
+  ],
+  "evals": [],
+  "chosen": "Mode is not a concept. Plan and implement are sibling templates on a shared, non-runnable base, each with its own grant, prompt, model and completion contract, linked only by a pipeline."
+ },
+ {
+  "id": "DEC-KEEL-NO-LEDGER",
+  "title": "The pipeline run is the durable record of work; there is no separate ledger",
+  "status": "accepted",
+  "date": "2026-10-23",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-PIPELINES"
+  ],
+  "evals": [],
+  "chosen": "Every run belongs to a pipeline run; a template run on its own is a one-stage pipeline run. Stage records carry attempts, retry policy, `waiting_on`, a `settle` wait on the PR, spinoffs and concurrency."
+ },
+ {
+  "id": "DEC-KEEL-LAYERING",
+  "title": "Layer the platform as Template@version → Run, with triggers starting runs and outputs leading from them",
+  "status": "accepted",
+  "date": "2026-10-23",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-TEMPLATES"
+  ],
+  "evals": [],
+  "chosen": "AgentSpec → Template@version → Run. Published template versions are immutable; `mode` stops being a field."
+ },
+ {
+  "id": "DEC-KEEL-GENERATED-ENDINGS",
+  "title": "Ending tools are generated by the harness from contracts, never flagged on a tool",
+  "status": "accepted",
+  "date": "2026-10-23",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-ENDING-TOOLS",
+   "FEAT-FROZEN-CRITERIA"
+  ],
+  "evals": [],
+  "chosen": "Completion tools are generated from `completion`, `human.ask_user` and `hatches.handoff`. Authors set names, statuses, report schemas and gates; no tool carries a `terminal` flag."
+ },
+ {
+  "id": "DEC-KEEL-FINISHERS",
+  "title": "A template names the real tools that may end a run",
+  "status": "accepted",
+  "date": "2026-10-23",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-ENDING-TOOLS"
+  ],
+  "evals": [],
+  "chosen": "`completion.finishers` lists tools or harness actions as endings (`complete: false` drops the generic `Complete`). The harness generates a separate tool per finisher and runs the completion gates before the action; a failed action returns to the model."
+ },
+ {
+  "id": "DEC-KEEL-RESULT-RENDERING",
+  "title": "Render structured tool results as line-oriented tables with bare-scalar or compact-JSON cells",
+  "status": "proposed",
+  "date": "2026-10-13",
+  "decided_by": "owner",
+  "features": [],
+  "evals": [
+   "EVAL-FMT-TOKENS",
+   "EVAL-FMT-NULL-LITERAL",
+   "EVAL-FMT-ACCURACY",
+   "EVAL-FMT-ESCAPING"
+  ],
+  "chosen": "A header line then one tab-separated row per line; every cell a bare scalar or compact JSON (a string is JSON-quoted only where bare would be ambiguous); empty cell for null with the convention stated in a one-line preamble; a row count and a next-call line on truncation. The model gets a tool that "
+ }
+]

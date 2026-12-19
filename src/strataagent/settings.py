@@ -81,7 +81,15 @@ Stories (`strata-agent story`, see docs/stories.md; three different models, so n
 Lessons (`strata-agent lesson`, docs/lessons.md; the same three-model rule): lesson_model, lesson_judge_model, lesson_sanity_model, with the story task's defaults.
 
 Round review (`strata-agent round-review`, docs/round-review.md): round_review_model (the reviewer: default the free group, Muse Ember preferred, which takes pictures and tools) and round_review_solver_model (the second opinion that solves each round blind: default `free:gemini-3.8-flash-api`); the two must differ.
-  retrospective_model  model that reads a finished run and files what got in its way (`strata-agent retrospective`)."""
+  retrospective_model  model that reads a finished run and files what got in its way (`strata-agent retrospective`).
+
+Report clusters (`strata-agent clusters`, reportclusters.py):
+
+  cluster_reports     `true` (default) lets the worker embed new problem reports and learning candidates and group them as they arrive; `false` leaves it to `clusters refresh`.
+  cluster_similarity  how alike two groups must be on average to be one (cosine, 0.5 to 0.99, default 0.85: measured on 405 problem reports, docs/progress.md).
+  cluster_merge_similarity  how alike the titles and summaries of two named groups must be on average for them to be shown as one issue (default 0.8:
+                      on 47 named groups it joined 13 groups of the one missing-chat-role bug and kept the rest apart).
+  cluster_title_model model that names a group (default `claude-haiku-5-5-api`; a group is named from a few of its members, in batches)."""
 
 import datetime
 import math
@@ -245,6 +253,16 @@ def _since(value: str) -> str:
     return text
 
 
+def _similarity(value: str) -> str:
+    try:
+        number = float(value)
+    except ValueError:
+        raise ValueError(f"similarity is a number from 0.5 to 0.99, not {value!r}") from None
+    if not 0.5 <= number <= 0.99:
+        raise ValueError(f"similarity is a number from 0.5 to 0.99, not {value!r}")
+    return str(number)
+
+
 def _base_url(value: str) -> str:
     """Normaliser for `review_details_url`: empty, or an http(s) address without a trailing slash."""
     text = value.strip().rstrip("/")
@@ -301,6 +319,10 @@ SETTINGS = Settings(
         Setting("round_review_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("round_review_solver_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
         Setting("retrospective_model", default="gemini-3.8-flash-api", normalise=non_empty),
+        Setting("cluster_reports", default="true", normalise=boolean),
+        Setting("cluster_similarity", default="0.85", normalise=_similarity),
+        Setting("cluster_merge_similarity", default="0.8", normalise=_similarity),
+        Setting("cluster_title_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("authoring_model", default="claude-sonnet-5-5-api", normalise=non_empty),
         Setting("round_spec_review_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting(
@@ -557,3 +579,23 @@ def lesson_sanity_model() -> str:
 def retrospective_model() -> str:
     """Model that analyses a finished run's record."""
     return SETTINGS.get("retrospective_model")
+
+
+def cluster_reports() -> bool:
+    """Whether the worker groups new reports by itself."""
+    return SETTINGS.get("cluster_reports") == "true"
+
+
+def cluster_similarity() -> float:
+    """Average cosine similarity above which two groups of reports are one."""
+    return float(SETTINGS.get("cluster_similarity"))
+
+
+def cluster_merge_similarity() -> float:
+    """Average similarity of two named groups' titles and summaries above which they are one issue."""
+    return float(SETTINGS.get("cluster_merge_similarity"))
+
+
+def cluster_title_model() -> str:
+    """Model that names a group of reports."""
+    return SETTINGS.get("cluster_title_model")

@@ -9,14 +9,15 @@ check this does not make."""
 
 import json
 import statistics
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any, Literal, cast
 
 from pydantic import Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
@@ -101,6 +102,8 @@ class ArmRow(ApiModel):
     # The judge approved no drawing: the row is the drawn version the code checks like best, so it is a result to compare and
     # never a met brief.
     unapproved: bool = False
+    # The author stopped on a complaint the judge kept repeating (no progress): not a met brief, and not a miss of the same kind.
+    stalled: str = ""
 
 
 class ArmSummary(ApiModel):
@@ -208,6 +211,8 @@ def compare(
     score_model: str | None = None,
     specialist_run: Callable[..., dict[str, Any]] | None = None,
     experiment: str | None = None,
+    judge_cites: bool = False,
+    judge_review: bool | None = None,
 ) -> list[ArmRow]:
     """Run every brief through every arm `runs` times. Arms alternate within a brief so a service that slows down or
     rate limits does not favour one arm. A run that cannot start or breaks is a row with `error` and `met` False (it
@@ -222,6 +227,12 @@ def compare(
     A `specialist:<model>` arm is that specialist model's own drawing of the brief (no author, no judge), checked and scored like
     the others; `svg:<profile>@<model>` has the author start from such a drawing. `specialist_run` asks the models (default: the
     strata-models service). `experiment` tags every run with that name in its context (see `rows_from_db`)."""
+    if judge_review is True and any(parse_arm(a)[0] != "svg" for a in arms):
+        raise ValueError(
+            "--judge-review is for svg arms: a shapes arm has no source to review. Leave the shapes arms out (or leave the flag unset: the svg arms review, the shapes arm judges pairwise)."
+        )
+    if judge_cites and any(parse_arm(a)[0] != "svg" for a in arms):
+        raise ValueError("--judge-cites is for svg arms: a shapes arm has no citing judge. Leave the shapes arms out.")
     if score:
         _require_free_scorer(score_model or judge_model or settings.diagram_judge_model(), allow_paid)
     plan = [
@@ -247,6 +258,8 @@ def compare(
                 profile=profile,
                 model=model,
                 judge_model=judge_model,
+                judge_cites=judge_cites,
+                judge_review=judge_review,
                 allow_paid=allow_paid,
                 font_files=font_files,
                 max_turns=max_turns,
@@ -329,6 +342,8 @@ def compare(
                         profile=profile,
                         model=model,
                         judge_model=judge_model,
+                        judge_cites=judge_cites,
+                        judge_review=judge_review,
                         allow_paid=allow_paid,
                         font_files=font_files,
                         max_turns=components.PART_TURNS,
@@ -400,8 +415,9 @@ def compare(
         spent = tree_cost(db_session, res.run.id)
         row.list_cost_usd, row.tokens, row.seconds = spent.list_usd, spent.tokens, spent.seconds
         row.steps, row.tool_calls = spent.steps, spent.tool_calls
-        row.met = res.run.status == "done" and res.approved and not res.problems
+        row.met = res.run.status == "done" and res.approved and not res.problems and not res.stalled
         row.unapproved = res.unapproved
+        row.stalled = res.stalled
         if score:
             _score(row, res, db_session)
         return row
@@ -419,15 +435,39 @@ def compare(
         except (RuntimeError, ValueError, llm.LlmError) as e:  # the scorer failing is not the arm's fault
             row.score_error = str(e)
 
+    @contextmanager
+    def shared() -> Generator[Session]:
+        try:
+            yield s
+        except DBAPIError:
+            s.rollback()  # the connection is gone: the session starts clean for the next attempt
+            raise
+
+    def with_db_retries(row: ArmRow, fresh: Callable[[], AbstractContextManager[Session]]) -> ArmRow:
+        """`one(row)`, asked again (INFRA_RETRIES times) when the database cut the connection (a transaction left idle too long, a
+        restart): that says nothing about the arm, so past the retries it is an infra row. Each attempt has a session clean of the
+        last (a new one in parallel runs; the shared one after a rollback in serial runs). A cut after the author's run was made
+        (the row has its `run_id`) is not asked again, which would pay for the whole run twice: the row is an infra row that keeps
+        the run id, and the run can be read back with `rows_from_db`."""
+        attempt = 0
+        while True:
+            try:
+                with fresh() as own:
+                    return one(row, own)
+            except DBAPIError as e:
+                attempt += 1
+                if row.run_id is not None or attempt > INFRA_RETRIES:
+                    row.error, row.infra = f"{type(e).__name__}: {str(e).splitlines()[0]}", True
+                    return row
+
     if workers <= 1:
-        return [one(row, s) for row in plan]
+        return [with_db_retries(row, shared) for row in plan]
     if session_factory is None:
         raise ValueError("Running more than one at once needs a session_factory: each run has its own session.")
 
     def in_own_session(row: ArmRow) -> ArmRow:
         try:  # a worker that breaks is a row that did not run, not the end of the comparison
-            with session_factory() as own:
-                return one(row, own)
+            return with_db_retries(row, session_factory)
         except Exception as e:
             row.error = f"{type(e).__name__}: {e}"
             return row
@@ -545,8 +585,9 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
         else:
             row.problems, row.quality, row.judgements = res.problems, res.quality, res.judgements
             row.turns, row.cost_usd = res.run.turns, res.run.cost_usd
-            row.met = res.run.status == "done" and res.approved and not res.problems
+            row.met = res.run.status == "done" and res.approved and not res.problems and not res.stalled
             row.unapproved = res.unapproved
+            row.stalled = res.stalled
             if res.render_sha256 is None:
                 row.fidelity = 0.0
             else:

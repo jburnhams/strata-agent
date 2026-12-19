@@ -16,6 +16,7 @@ export type VectorCandidateRecord = Schema<'VectorCandidateRecord'>
 export type VectorItemDetail = Schema<'VectorItemDetail'>
 export type AgentArmResult = Schema<'AgentArmResult'>
 export type ProblemReportOut = Schema<'ProblemReportOut'>
+export type ClusterOut = Schema<'ClusterOut'>
 export type ProblemStatus = Schema<'ProblemReportUpdateIn'>['status']
 export type LearningCandidateOut = Schema<'LearningCandidateOut'>
 export type LearningStatus = Schema<'LearningStatusUpdateIn'>['status']
@@ -35,6 +36,8 @@ export type ArmRow = Schema<'ArmRow'>
 export type RoundReviewRow = Schema<'RoundReviewRow'>
 export type RoundReviewDoc = Schema<'RoundReviewDoc'>
 export type RoundView = Schema<'RoundView'>
+export type AuthoringRunRow = Schema<'AuthoringRunRow'>
+export type AuthoringRunDoc = Schema<'AuthoringRunDoc'>
 export type SystemStatus = Schema<'StrataAgentSystemInfo'>
 
 export const api = createTypedApi<paths>()
@@ -48,15 +51,19 @@ export const keys = {
   runEvents: (id: number) => ['runs', id, 'events'] as const,
   runChildren: (id: number) => ['runs', id, 'children'] as const,
   runPictures: (id: number) => ['runs', id, 'pictures'] as const,
+  runPlan: (id: number) => ['runs', id, 'plan'] as const,
   runQuestions: (id: number) => ['runs', id, 'questions'] as const,
   runSpinoffs: (id: number) => ['runs', id, 'spinoffs'] as const,
   problems: ['problems'] as const,
   learnings: ['learnings'] as const,
+  clusters: (kind: string) => ['clusters', kind] as const,
   templates: ['templates'],
   reviews: ['reviews'] as const,
   reviewsList: (filters: object) => ['reviews', 'list', filters] as const,
   reviewsSummary: (repo: string, q: string, number: string, arm: object) => ['reviews', 'summary', repo, q, number, arm] as const,
   reviewArms: (since: string, bySize: boolean) => ['reviews', 'arms', since, bySize] as const,
+  authoring: ['authoring'] as const,
+  authoringRun: (id: number) => ['authoring', id] as const,
   roundReviews: ['round-reviews'] as const,
   roundReview: (runId: number) => ['round-reviews', runId] as const,
   bench: ['bench'] as const,

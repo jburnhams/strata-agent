@@ -27,7 +27,7 @@ from strata_python.gitrepo import Checkout, checkout
 from strata_python.http import HttpError
 
 from strataagent import engine, pipelines
-from strataagent.builtins import make_read_tool
+from strataagent.builtins import make_read_tool, make_report_problem_tool
 from strataagent.review import (
     choice,
     codetools,
@@ -707,6 +707,9 @@ def review_stage(
         if codetools.chosen(now, data):
             for spec in reversed(codetools.make_run_python(ws)):
                 tools.insert(-1, spec)  # before `Complete`, which stays last
+        tools.insert(
+            -1, make_report_problem_tool()
+        )  # withheld by its share (default 0) from every review but the drawn ones
         tools = shares.apply(tools, now, data)
         status = rt.statuses.get((str(data["repo"]), int(data["number"]), str(data["head_sha"])))
         if status is not None:

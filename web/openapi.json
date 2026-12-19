@@ -564,6 +564,198 @@
     "title": "ArtifactRef",
     "type": "object"
    },
+   "AuthoringRunDoc": {
+    "properties": {
+     "adoption": {
+      "default": "",
+      "title": "Adoption",
+      "type": "string"
+     },
+     "brief": {
+      "additionalProperties": true,
+      "title": "Brief",
+      "type": "object"
+     },
+     "candidate_list": {
+      "items": {
+       "$ref": "#/components/schemas/CandidateView"
+      },
+      "title": "Candidate List",
+      "type": "array"
+     },
+     "candidates": {
+      "title": "Candidates",
+      "type": "integer"
+     },
+     "chosen_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Chosen Version"
+     },
+     "created": {
+      "title": "Created",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "judgement_mode": {
+      "title": "Judgement Mode",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "models": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Models",
+      "type": "object"
+     },
+     "passed_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Passed Version"
+     },
+     "proposed_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Proposed Version"
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Id"
+     },
+     "source_names": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Source Names",
+      "type": "array"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "kind",
+     "status",
+     "judgement_mode",
+     "run_id",
+     "candidates",
+     "passed_version",
+     "models",
+     "created",
+     "brief",
+     "source_names",
+     "candidate_list",
+     "proposed_version",
+     "chosen_version",
+     "adoption"
+    ],
+    "title": "AuthoringRunDoc",
+    "type": "object"
+   },
+   "AuthoringRunRow": {
+    "properties": {
+     "candidates": {
+      "title": "Candidates",
+      "type": "integer"
+     },
+     "created": {
+      "title": "Created",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "judgement_mode": {
+      "title": "Judgement Mode",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "models": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Models",
+      "type": "object"
+     },
+     "passed_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Passed Version"
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Id"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "kind",
+     "status",
+     "judgement_mode",
+     "run_id",
+     "candidates",
+     "passed_version",
+     "models",
+     "created"
+    ],
+    "title": "AuthoringRunRow",
+    "type": "object"
+   },
    "AutoGate": {
     "properties": {
      "kind": {
@@ -976,6 +1168,72 @@
     "title": "BenchScores",
     "type": "object"
    },
+   "CandidateView": {
+    "properties": {
+     "code_problems": {
+      "title": "Code Problems",
+      "type": "integer"
+     },
+     "diff": {
+      "title": "Diff",
+      "type": "string"
+     },
+     "parent_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Parent Version"
+     },
+     "passed": {
+      "title": "Passed",
+      "type": "boolean"
+     },
+     "produced_by": {
+      "title": "Produced By",
+      "type": "string"
+     },
+     "readings": {
+      "items": {
+       "$ref": "#/components/schemas/ReadingView"
+      },
+      "title": "Readings",
+      "type": "array"
+     },
+     "scores": {
+      "additionalProperties": {
+       "type": "number"
+      },
+      "title": "Scores",
+      "type": "object"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version",
+     "parent_version",
+     "produced_by",
+     "passed",
+     "code_problems",
+     "text",
+     "diff",
+     "readings",
+     "scores"
+    ],
+    "title": "CandidateView",
+    "type": "object"
+   },
    "ChannelRef": {
     "properties": {
      "target": {
@@ -1356,6 +1614,123 @@
      "created"
     ],
     "title": "ClarifyReplyRecord",
+    "type": "object"
+   },
+   "ClusterOut": {
+    "description": "One group of reports, for the list.",
+    "properties": {
+     "blockers": {
+      "default": 0,
+      "title": "Blockers",
+      "type": "integer"
+     },
+     "first": {
+      "format": "date-time",
+      "title": "First",
+      "type": "string"
+     },
+     "groups": {
+      "default": 1,
+      "title": "Groups",
+      "type": "integer"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "impairments": {
+      "default": 0,
+      "title": "Impairments",
+      "type": "integer"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "last": {
+      "format": "date-time",
+      "title": "Last",
+      "type": "string"
+     },
+     "member_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "title": "Member Ids",
+      "type": "array"
+     },
+     "named_by_model": {
+      "title": "Named By Model",
+      "type": "boolean"
+     },
+     "open": {
+      "title": "Open",
+      "type": "integer"
+     },
+     "runs": {
+      "title": "Runs",
+      "type": "integer"
+     },
+     "size": {
+      "title": "Size",
+      "type": "integer"
+     },
+     "subjects": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Subjects",
+      "type": "array"
+     },
+     "summary": {
+      "title": "Summary",
+      "type": "string"
+     },
+     "templates": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Templates",
+      "type": "array"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "kind",
+     "title",
+     "summary",
+     "named_by_model",
+     "size",
+     "open",
+     "blockers",
+     "impairments",
+     "groups",
+     "runs",
+     "subjects",
+     "templates",
+     "first",
+     "last",
+     "member_ids"
+    ],
+    "title": "ClusterOut",
+    "type": "object"
+   },
+   "ClusterStatusIn": {
+    "description": "The status to give every report in a group.",
+    "properties": {
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "status"
+    ],
+    "title": "ClusterStatusIn",
     "type": "object"
    },
    "Continuation-Input": {
@@ -2776,6 +3151,66 @@
     "title": "PilotReport",
     "type": "object"
    },
+   "PlanPart": {
+    "description": "One element drawn on its own by an agent run of its own.",
+    "properties": {
+     "element": {
+      "title": "Element",
+      "type": "string"
+     },
+     "run_id": {
+      "title": "Run Id",
+      "type": "integer"
+     },
+     "sha256": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sha256"
+     }
+    },
+    "required": [
+     "element",
+     "run_id",
+     "sha256"
+    ],
+    "title": "PlanPart",
+    "type": "object"
+   },
+   "PlanStep": {
+    "description": "One step before the author's first turn: what a model was sent and what it answered.",
+    "properties": {
+     "answer": {
+      "title": "Answer",
+      "type": "string"
+     },
+     "model": {
+      "title": "Model",
+      "type": "string"
+     },
+     "role": {
+      "title": "Role",
+      "type": "string"
+     },
+     "sent": {
+      "title": "Sent",
+      "type": "string"
+     }
+    },
+    "required": [
+     "role",
+     "model",
+     "sent",
+     "answer"
+    ],
+    "title": "PlanStep",
+    "type": "object"
+   },
    "PrincipalRef": {
     "properties": {
      "id": {
@@ -2901,6 +3336,49 @@
      "status"
     ],
     "title": "ProblemReportUpdateIn",
+    "type": "object"
+   },
+   "ReadingView": {
+    "properties": {
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "ok": {
+      "title": "Ok",
+      "type": "boolean"
+     },
+     "problems": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Problems",
+      "type": "array"
+     },
+     "reader": {
+      "title": "Reader",
+      "type": "string"
+     },
+     "summary": {
+      "title": "Summary",
+      "type": "string"
+     }
+    },
+    "required": [
+     "reader",
+     "ok",
+     "model",
+     "summary",
+     "problems"
+    ],
+    "title": "ReadingView",
     "type": "object"
    },
    "ReplyRequest": {
@@ -3739,6 +4217,49 @@
     "title": "RunPicture",
     "type": "object"
    },
+   "RunPlan": {
+    "description": "The starting picture, the steps before the author's first turn and the parts of one diagram run (all empty for a run that started blank).",
+    "properties": {
+     "parts": {
+      "items": {
+       "$ref": "#/components/schemas/PlanPart"
+      },
+      "title": "Parts",
+      "type": "array"
+     },
+     "start_model": {
+      "default": "",
+      "title": "Start Model",
+      "type": "string"
+     },
+     "start_sha256": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Start Sha256"
+     },
+     "steps": {
+      "items": {
+       "$ref": "#/components/schemas/PlanStep"
+      },
+      "title": "Steps",
+      "type": "array"
+     }
+    },
+    "required": [
+     "start_sha256",
+     "start_model",
+     "steps",
+     "parts"
+    ],
+    "title": "RunPlan",
+    "type": "object"
+   },
    "RunSummary": {
     "description": "API/CLI summary of an `AgentRun`.",
     "properties": {
@@ -4338,6 +4859,22 @@
       "title": "Authoring Model",
       "type": "string"
      },
+     "cluster_merge_similarity": {
+      "title": "Cluster Merge Similarity",
+      "type": "string"
+     },
+     "cluster_reports": {
+      "title": "Cluster Reports",
+      "type": "string"
+     },
+     "cluster_similarity": {
+      "title": "Cluster Similarity",
+      "type": "string"
+     },
+     "cluster_title_model": {
+      "title": "Cluster Title Model",
+      "type": "string"
+     },
      "default_model": {
       "title": "Default Model",
       "type": "string"
@@ -4576,6 +5113,10 @@
      "round_review_model",
      "round_review_solver_model",
      "retrospective_model",
+     "cluster_reports",
+     "cluster_similarity",
+     "cluster_merge_similarity",
+     "cluster_title_model",
      "authoring_model",
      "round_spec_review_model",
      "round_spec_review_solver_model",
@@ -5394,6 +5935,67 @@
     "summary": "Get Artifact Raw"
    }
   },
+  "/api/authoring": {
+   "get": {
+    "operationId": "get_authoring_runs_api_authoring_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/AuthoringRunRow"
+         },
+         "title": "Response Get Authoring Runs Api Authoring Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Authoring Runs"
+   }
+  },
+  "/api/authoring/{authoring_run_id}": {
+   "get": {
+    "operationId": "get_authoring_run_api_authoring__authoring_run_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "authoring_run_id",
+      "required": true,
+      "schema": {
+       "title": "Authoring Run Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AuthoringRunDoc"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Authoring Run"
+   }
+  },
   "/api/bench/runs": {
    "get": {
     "operationId": "get_bench_runs_api_bench_runs_get",
@@ -5453,6 +6055,161 @@
      }
     },
     "summary": "Get Bench Run"
+   }
+  },
+  "/api/clusters": {
+   "get": {
+    "operationId": "get_clusters_api_clusters_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "kind",
+      "required": false,
+      "schema": {
+       "default": "problem",
+       "enum": [
+        "problem",
+        "learning"
+       ],
+       "title": "Kind",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "min_size",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "title": "Min Size",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "only_open",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Only Open",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ClusterOut"
+         },
+         "title": "Response Get Clusters Api Clusters Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Clusters"
+   }
+  },
+  "/api/clusters/{cluster_id}": {
+   "get": {
+    "operationId": "get_cluster_api_clusters__cluster_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "cluster_id",
+      "required": true,
+      "schema": {
+       "title": "Cluster Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ClusterOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Cluster"
+   },
+   "patch": {
+    "description": "Set the status of every report in the group (resolve a whole issue at once).",
+    "operationId": "patch_cluster_api_clusters__cluster_id__patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "cluster_id",
+      "required": true,
+      "schema": {
+       "title": "Cluster Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ClusterStatusIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ClusterOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Patch Cluster"
    }
   },
   "/api/gates": {
@@ -7114,6 +7871,45 @@
      }
     },
     "summary": "Get Run Pictures"
+   }
+  },
+  "/api/runs/{run_id}/plan": {
+   "get": {
+    "operationId": "get_run_plan_api_runs__run_id__plan_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "title": "Run Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RunPlan"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Run Plan"
    }
   },
   "/api/runs/{run_id}/questions": {

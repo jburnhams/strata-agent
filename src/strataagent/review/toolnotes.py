@@ -14,9 +14,17 @@ HISTORY_NOTE = (
     "`search` and `code` to find the change that added or removed some text."
 )
 
+REPORT_PROBLEM_NOTE = (
+    "ReportProblem files a problem with the review tools or harness for the people who maintain them: a tool call that failed or was refused for "
+    "no reason you could see, a path or argument form you had to guess at, a check you needed and were not given, an instruction that contradicts "
+    "what you can see, a limit that stopped you finishing. It does not end the review. It is not for defects in the code under review: those are "
+    "findings. Report only what happened, with the exact call or error in `evidence`; two or three reports at most."
+)
+
 # Tool name -> its note (text, or a function when the text depends on the runner that will serve the tool).
 NOTES: dict[str, str | Callable[[], str]] = {
     "History": HISTORY_NOTE,
+    "ReportProblem": REPORT_PROBLEM_NOTE,
     "run_python": codetools.prompt_note,
 }
 
