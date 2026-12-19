@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-18 (`claude/lenient-line-windows`)
+
+**ReadFile accepts a line window however a model writes it** (`[340, 380]`, `(a-b)`, `lines 4-5`, `[4, 5]`)
+Jonathan: be lenient where the intent is clear, strict with a helpful error otherwise. The retrospective of 61 PR reviews found 24 reports of `ReadFile` refusing `[a, b]`-style windows, each costing a turn.
+- `repogit.parse_window` (**new**): the one parser for a `lines` argument: `120-160`, `120:160`, `L120-L160`, `120-`, `120`, with optional brackets or parentheses or a `lines` prefix, the integer 120 and the list `[120, 160]`. `repotools._window` (ReadFile) and `repogit._line_range` (blame) both use it, so a spelling that works in one works in the other.
+- A window that parses as nothing (a list of three, strings, a dict) is refused with the caller's own value in the message; it no longer reads the whole file silently.
+- Tests: `test_repogit.py` (every spelling, `[4]`, `120-`, invalid values refused, blame with the new spellings).
+
 ## 2026-12-19 (`claude/review-report-problem`)
 
 **The PR reviewer can file problems with its own tools, for a share of reviews** (`review_tool_shares ReportProblem=10`)
