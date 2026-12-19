@@ -1682,6 +1682,44 @@ export interface components {
             /** Total Bytes */
             total_bytes: number | null;
         };
+        /** Friction */
+        Friction: {
+            /**
+             * Agent Errors
+             * @default 0
+             */
+            agent_errors: number;
+            /**
+             * Agent Retries
+             * @default 0
+             */
+            agent_retries: number;
+            /**
+             * Llm Errors
+             * @default 0
+             */
+            llm_errors: number;
+            /**
+             * Llm Retries
+             * @default 0
+             */
+            llm_retries: number;
+            /**
+             * Tool Calls
+             * @default 0
+             */
+            tool_calls: number;
+            /**
+             * Tool Errors
+             * @default 0
+             */
+            tool_errors: number;
+            /**
+             * Tool Retries
+             * @default 0
+             */
+            tool_retries: number;
+        };
         /** GateAction */
         GateAction: {
             /** Operation */
@@ -2121,6 +2159,7 @@ export interface components {
             findings_posted: number;
             /** Findings Total */
             findings_total: number;
+            friction: components["schemas"]["Friction"];
             /** Head Sha */
             head_sha: string;
             /** Id */
@@ -2348,6 +2387,16 @@ export interface components {
              */
             learnings_captured: number;
             /**
+             * Llm Errors
+             * @default 0
+             */
+            llm_errors: number;
+            /**
+             * Llm Retries
+             * @default 0
+             */
+            llm_retries: number;
+            /**
              * Max Tool Result Chars
              * @default 0
              */
@@ -2387,6 +2436,11 @@ export interface components {
              * @default 0
              */
             tool_errors: number;
+            /**
+             * Tool Retries
+             * @default 0
+             */
+            tool_retries: number;
             /**
              * Unread Count
              * @default 0
