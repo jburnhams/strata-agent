@@ -22,6 +22,13 @@ Found at the first deploy of #170: the worker's grouping step embedded 405 repor
 - Review round: the transaction is ended before the embedder is called (`_store_vectors` commits, then reads its rows again), so the database's idle-in-transaction timeout cannot kill a refresh that waits hours in the GPU queue; the worker wiring is tested (`worker` without `--once` passes a session factory) and so is a failing check inside the thread. Not changed: on the SQLite fallback the grouping thread and the pass use two engines (a locked write is logged and backed off, as any grouping failure is); the live store is Postgres.
 - Tests: the pass returns while the embedder blocks and no second refresh starts; a failing refresh, a session that cannot open and a failing check each back off.
 
+## 2026-12-19 (`claude/stories-kind`)
+
+**The story task is a kind of the authoring engine**
+Jonathan: port stories, lessons, diagrams and redraw onto the one engine (lessons done in #175).
+- `authoring/kinds/story.py` (**new, kind-specific**): brief = the story spec, artifact = the story JSON, patch = the story task's `edit_story`. The code checks, blind judge, sanity reader, structure reader and their pass rules are the story task's own functions. The blind judge's gate (no blocker, every answer as the key) is applied in the reader, since a pass rule sees only the verdict. One model may fill author, judge and sanity (Jonathan, 2026-12-18), the story task still demands three. `strata-agent author story SPEC.json --models author=... judge=... sanity=...`. The story task is unchanged and stays the live path.
+- `tests/unit/test_authoring_story.py` (**new**), `docs/authoring.md` (third kind).
+
 ## 2026-12-19 (`claude/lessons-kind`)
 
 **The lesson task is a kind of the authoring engine**
