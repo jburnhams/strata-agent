@@ -54,17 +54,17 @@ def apply_patch(_brief: Mapping[str, Any], artifact: Any, patch: dict[str, Any])
     if errs:
         return artifact, errs
     try:
-        out = json.loads(text)
+        out: Any = json.loads(text)
     except json.JSONDecodeError as e:
         return artifact, [f"the edit leaves the lesson as invalid JSON: {e}"]
     if not isinstance(out, dict):
         return artifact, ["the edit leaves the lesson as something other than a JSON object"]
-    return out, []
+    return cast(dict[str, Any], out), []
 
 
 def code_checks(brief: Mapping[str, Any], artifact: Any) -> list[tuple[str, str]]:
     out = [("lesson", p) for p in lesson_harness.code_problems(brief, artifact)]
-    if isinstance(artifact, dict) and artifact.get("status") != "draft":
+    if isinstance(artifact, dict) and cast(dict[str, Any], artifact).get("status") != "draft":
         out.append(("lesson", 'status must be "draft": a person signs a lesson off, never a reader'))
     return out
 
@@ -80,7 +80,8 @@ def judge(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) -
 def judge_passes(v: Verdict) -> tuple[bool, list[str]]:
     gate = v.get("_gate")
     if isinstance(gate, dict):
-        return bool(gate.get("ok")), [str(w) for w in gate.get("why") or []]
+        g = cast(dict[str, Any], gate)
+        return bool(g.get("ok")), [str(w) for w in cast(list[Any], g.get("why") or [])]
     return lesson_harness.judge_passes(v)
 
 
