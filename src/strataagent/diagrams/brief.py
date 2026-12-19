@@ -189,7 +189,9 @@ class DiagramBrief(ApiModel):
         notes: str = "",
     ) -> "DiagramBrief":
         """The brief of one section of this picture: only the elements `ids`, the relations among them, the labels given
-        (a section prints none unless told), and a requirement per element. Coordinates stay the picture's own."""
+        plus the brief's labels its own elements name (`element_labels`: "box 1 H" carries `1` and `H`), and a requirement per
+        element. A section whose elements name text and is given no labels would otherwise be told to draw no text at all.
+        Coordinates stay the picture's own."""
         have = {e.id: e for e in self.elements}
         unknown = [i for i in ids if i not in have]
         if unknown or not ids:
@@ -207,12 +209,23 @@ class DiagramBrief(ApiModel):
             update={
                 "elements": [have[i] for i in ids],
                 "relations": [r for r in self.relations if r.a in ids and r.b in ids],
-                "labels": list(labels or []),
+                "labels": [w for w in self.labels if w in set(labels or []) | set(self.element_labels(ids))],
                 "requirements": reqs,
                 "spec": None,
                 "region": region,
             }
         )
+
+    def element_labels(self, ids: list[str]) -> list[str]:
+        """The brief's labels that the descriptions of elements `ids` name, as whole words or phrases ("box 1 H" names `1` and
+        `H`, not the `1` of `10`). A label of up to two characters must match in case, so a symbol is not found in a word."""
+        text = " ".join(e.what for e in self.elements if e.id in ids)
+        out: list[str] = []
+        for w in self.labels:
+            flags = 0 if len(w) <= 2 else re.IGNORECASE
+            if re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text, flags):
+                out.append(w)
+        return out
 
     def with_look(self, name: str, *, replace_palette: bool = True) -> "DiagramBrief":
         """This brief drawn in the look `name`: the look's background and (by default instead of the brief's own colours,
