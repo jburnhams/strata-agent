@@ -117,11 +117,6 @@ def _png(brief: DiagramBrief, svg: str) -> bytes:
     return render.render_svg_to_png(text, width=brief.width, height=brief.height, font_files=_fonts(brief))
 
 
-def _held(brief: DiagramBrief, svg: str) -> set[str]:
-    text, _root = svgsource.normalise(svg, brief)
-    return {r.sentence for r in svgsource.check_source(text, brief, _fonts(brief)).relations if r.holds}
-
-
 def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: Any, rc: ReaderContext) -> Verdict:
     """The task's reviewing judge on the working drawing against the approved one (the blank drawing before any): a read-only
     child run with both sources, the diff, what the code measured on each, both renders and tools to look closer (it left 0 of 47
