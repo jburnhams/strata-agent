@@ -547,6 +547,24 @@ def test_merge_needs_two_named_groups_and_a_full_answer_from_the_embedder(db_ses
         reportclusters.merge_named(db_session, "problem", lambda texts: embedder(texts)[:1], 0.8)
 
 
+def test_a_failed_embed_leaves_the_earlier_merge_links_alone(db_session: Session) -> None:
+    two_ways_to_fail(db_session)
+    reportclusters.refresh(db_session, embedder=embedder, similarity=0.85, client=Namer(), title_model="m")
+    before = {c.id: c.merged_into for c in db_session.scalars(select(ReportCluster))}
+    assert any(v is not None for v in before.values())
+    for v in db_session.scalars(select(ReportVector).where(ReportVector.kind == "group")):
+        db_session.delete(v)  # the next merge has to embed again, and the service is down
+    db_session.commit()
+
+    def down(texts: list[str]) -> list[list[float]]:
+        raise RuntimeError("the models service is down")
+
+    with pytest.raises(RuntimeError, match="down"):
+        reportclusters.merge_named(db_session, "problem", down, 0.8)
+    db_session.rollback()  # what the worker does on failure
+    assert {c.id: c.merged_into for c in db_session.scalars(select(ReportCluster))} == before
+
+
 # ---- corners --------------------------------------------------------------------------------------------------------------------
 
 
@@ -808,3 +826,166 @@ def test_idle_checks_count_rows_instead_of_reading_every_report(db_session: Sess
     assert not reportclusters.unnamed(db_session)
     add_problem(db_session, "judge", 99)
     assert reportclusters.pending(db_session)
+
+
+# ---- the worker step on a thread of its own -------------------------------------------------------------------------------------
+
+
+def _own_sessions(db_session: Session):
+    from contextlib import contextmanager
+
+    @contextmanager
+    def factory():
+        with Session(db_session.get_bind()) as s:
+            yield s
+
+    return factory
+
+
+def test_the_worker_step_does_not_hold_the_pass_while_the_models_service_is_busy(db_session: Session) -> None:
+    import threading
+
+    add_problem(db_session, "judge", 1)
+    add_problem(db_session, "judge", 2)
+    namer = Namer()
+    release, started = threading.Event(), threading.Event()
+
+    def slow(texts: list[str]) -> np.ndarray:
+        started.set()
+        assert release.wait(10)  # the GPU queue: a low-priority embed waiting behind a render
+        return embedder(texts)
+
+    step = reportclusters.AutoRefresh(slow, session_factory=_own_sessions(db_session))
+    assert step(db_session, namer) == []  # returns at once
+    assert started.wait(10)
+    thread = step.thread
+    assert thread is not None
+    assert step(db_session, namer) == []  # a second pass does not start a second refresh
+    assert step.thread is thread
+    release.set()
+    thread.join(10)
+    assert not thread.is_alive()
+    db_session.expire_all()
+    assert [g.size for g in reportclusters.list_clusters(db_session, "problem")] == [2]
+    assert step(db_session, namer) == []  # nothing left to do: no new thread
+    assert step.thread is thread
+
+
+def test_a_background_refresh_that_fails_is_waited_out(db_session: Session) -> None:
+    add_problem(db_session, "judge", 1)
+
+    def down(texts: list[str]) -> np.ndarray:
+        raise RuntimeError("the models service is down")
+
+    now = [0.0]
+    step = reportclusters.AutoRefresh(
+        down, backoff_s=100, clock=lambda: now[0], session_factory=_own_sessions(db_session)
+    )
+    step(db_session, None)
+    assert step.thread is not None
+    step.thread.join(10)
+    assert step.retry_at == 100.0
+    first = step.thread
+    step(db_session, None)  # inside the backoff
+    assert step.thread is first
+
+
+def test_a_background_refresh_that_cannot_open_a_session_is_waited_out(db_session: Session) -> None:
+    from contextlib import contextmanager
+
+    add_problem(db_session, "judge", 1)
+
+    @contextmanager
+    def broken():
+        raise RuntimeError("no database")
+        yield  # pragma: no cover
+
+    now = [0.0]
+    step = reportclusters.AutoRefresh(embedder, backoff_s=100, clock=lambda: now[0], session_factory=broken)
+    step(db_session, None)
+    assert step.thread is not None
+    step.thread.join(10)
+    assert step.retry_at == 100.0
+
+
+def test_a_database_error_in_the_foreground_check_is_waited_out(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_s: Session) -> bool:
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(reportclusters, "pending", broken)
+    now = [0.0]
+    step = reportclusters.AutoRefresh(
+        embedder, backoff_s=100, clock=lambda: now[0], session_factory=_own_sessions(db_session)
+    )
+    assert step(db_session, None) == []
+    assert step.thread is None
+    assert step.retry_at == 100.0
+
+
+def test_a_database_error_in_the_background_threads_checks_is_waited_out(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = reportclusters.pending
+    calls = [0]
+
+    def second_call_breaks(s: Session) -> bool:
+        calls[0] += 1
+        if calls[0] > 1:
+            raise RuntimeError("database is locked")
+        return real(s)
+
+    add_problem(db_session, "judge", 1)
+    monkeypatch.setattr(reportclusters, "pending", second_call_breaks)
+    now = [0.0]
+    step = reportclusters.AutoRefresh(
+        embedder, backoff_s=100, clock=lambda: now[0], session_factory=_own_sessions(db_session)
+    )
+    step(db_session, None)  # the pass's own check sees work and starts the thread, whose check breaks
+    assert step.thread is not None
+    step.thread.join(10)
+    assert step.retry_at == 100.0
+
+
+def test_no_transaction_is_open_while_the_embedder_waits(db_session: Session) -> None:
+    add_problem(db_session, "judge", 1)
+    open_during_wait: list[bool] = []
+
+    def waiting(texts: list[str]) -> np.ndarray:
+        open_during_wait.append(db_session.in_transaction())
+        return embedder(texts)
+
+    reportclusters.embed_missing(db_session, "problem", waiting)
+    assert open_during_wait == [False]
+    assert db_session.scalars(select(ReportVector)).all()
+
+
+def test_the_long_running_worker_groups_on_its_own_thread(monkeypatch: pytest.MonkeyPatch, db_env: str) -> None:
+    seen: dict[str, object] = {}
+
+    class Recording(reportclusters.AutoRefresh):
+        def __init__(self, embedder_: object, **kw: object) -> None:
+            seen.update(kw)
+            super().__init__(embedder, **kw)  # pyright: ignore[reportArgumentType]
+
+    class FakeTicker:
+        def __init__(self, *_a: object, **_k: object) -> None:
+            pass
+
+        def start(self) -> None:
+            seen["started"] = True
+
+        def stop(self) -> None:
+            seen["stopped"] = True
+
+    class Interrupted:
+        def wait(self) -> None:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(reportclusters, "AutoRefresh", Recording)
+    monkeypatch.setattr(cli, "Ticker", FakeTicker)
+    monkeypatch.setattr(cli.threading, "Event", Interrupted)
+    assert cli.main(["worker"]) == 0
+    assert seen["started"] is True
+    assert seen["session_factory"] is not None  # the one-off `worker --once` passes none and groups inside the pass

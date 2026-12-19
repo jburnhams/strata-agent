@@ -86,31 +86,34 @@ def cmd_worker(args: argparse.Namespace) -> int:
     from strataagent import reportclusters
     from strataagent.reviewdata import hints
 
-    grouping = reportclusters.AutoRefresh(
-        hints.strata_embedder(base_url=settings.models_url(), app=reportclusters.EMBED_APP)
-    )
+    with db.sessions() as new_session:
+        # The grouping waits on the models service's GPU queue, so it runs on a thread of its own (one at a time) instead of holding the pass.
+        grouping = reportclusters.AutoRefresh(
+            hints.strata_embedder(base_url=settings.models_url(), app=reportclusters.EMBED_APP),
+            session_factory=None if args.once else new_session,
+        )
 
-    def _pass() -> None:
-        with db.session() as s:
-            touched = worker.tick(s, cluster_reports=grouping)
-        if args.json:
-            print(json.dumps([r.model_dump(mode="json") for r in touched]))
-        elif touched:
-            for r in touched:
-                print(f"  #{r.id:<4} {r.status:<12} turns={r.turns} job={r.pending_llm_job_id}")
+        def _pass() -> None:
+            with db.session() as s:
+                touched = worker.tick(s, cluster_reports=grouping)
+            if args.json:
+                print(json.dumps([r.model_dump(mode="json") for r in touched]))
+            elif touched:
+                for r in touched:
+                    print(f"  #{r.id:<4} {r.status:<12} turns={r.turns} job={r.pending_llm_job_id}")
 
-    if args.once:
-        _pass()
-        return 0
-    ticker = Ticker(  # pragma: no cover - long-running loop
-        max(0.1, float(args.poll_s)), _pass, name="strata-agent-worker", immediately=True
-    )
-    ticker.start()  # pragma: no cover
-    try:  # pragma: no cover
-        threading.Event().wait()
-    except KeyboardInterrupt:  # pragma: no cover
-        ticker.stop()
-    return 0  # pragma: no cover
+        if args.once:
+            _pass()
+            return 0
+        ticker = Ticker(  # pragma: no cover - long-running loop
+            max(0.1, float(args.poll_s)), _pass, name="strata-agent-worker", immediately=True
+        )
+        ticker.start()  # pragma: no cover
+        try:  # pragma: no cover
+            threading.Event().wait()
+        except KeyboardInterrupt:  # pragma: no cover
+            ticker.stop()
+        return 0  # pragma: no cover
 
 
 def cmd_runs(args: argparse.Namespace) -> int:
