@@ -18,6 +18,13 @@ Jonathan: a review that found nothing left no trace on the pull request, so a qu
 - `review/post.py`: when findings existed and every one was held back (repeats, low confidence, the cap), the summary says "No new findings." before the held-back count instead of "No findings." (found in the review of this PR).
 - Tests: `test_review_pipeline.py` (a clean review posts), `test_review_post.py` (all held back says "No new findings.").
 
+## 2026-12-19 (`claude/diagram-review`)
+
+**The diagram kind uses the reviewing judge**
+Jonathan: some of the diagram task's extras are worth porting; no new evals, decide from the data we have.
+- `authoring/kinds/diagram_svg.py` (**kind-specific**): the judge reader is the task's reviewing judge (`diagrams.review.review_step`) instead of the pairwise one: 0 of 47 judgements unverified against 13 of 65 (eval 2026-12-19, `diagram-judge-review`). Decided from the stored evals, nothing re-run: ported only that; not ported, on the earlier ladder and layout evals (inspect tools worse; layout-first, specialist and SVGThinker starts no better than the agent alone; code-mode profile no better than plain XML at the same cost): part tools, code mode, profile ladder, sections, specialist.
+- `docs/authoring.md`, `tests/unit/test_authoring_diagram_svg.py`.
+
 ## 2026-12-19 (`claude/review-report-problem`)
 
 **The PR reviewer can file problems with its own tools, for a share of reviews** (`review_tool_shares ReportProblem=10`)
