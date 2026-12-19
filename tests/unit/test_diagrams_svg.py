@@ -1061,3 +1061,20 @@ def test_a_run_whose_calls_reuse_an_id_is_rebuilt_with_each_calls_own_result(db_
     rebuilt = harness.rebuild_session(db_session, row, spec, root=tmp_path, client=None)
     assert isinstance(rebuilt, svg_harness.SvgSession)
     assert 'id="hen"' in rebuilt.approved
+
+
+def test_a_reverted_same_verdict_that_is_good_enough_settles_only_an_approved_drawing():
+    from strataagent.diagrams.brief import DiagramBrief
+    from strataagent.diagrams.svg_harness import SvgSession
+
+    brief = DiagramBrief.model_validate(
+        {"title": "t", "width": 100, "height": 100, "elements": [], "requirements": ["r"]}
+    )
+    vs = SvgSession(brief=brief, font_files=[], judge_model="m", client=None, source="<svg/>", approved="<svg/>")
+    vs.apply_judgement(kept=False, done=True)  # nothing approved yet: a verdict about nothing settles nothing
+    assert not vs.approved_done
+    vs.apply_judgement(kept=True, done=False)
+    vs.apply_judgement(kept=False, done=True)  # a later step judged "same" and good enough: the approved one is
+    assert vs.approved_done
+    vs.apply_judgement(kept=False, done=False)  # a verdict that settles nothing does not take it back
+    assert vs.approved_done

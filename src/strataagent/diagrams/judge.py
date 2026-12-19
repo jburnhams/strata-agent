@@ -9,7 +9,7 @@ elements and positions the brief names, are its whole rubric, and it names the e
 import re
 from difflib import SequenceMatcher
 
-from strataagent.redraw.judge import JudgeFailed, Judgement, judge_step, parse_verdict, spend_note
+from strataagent.redraw.judge import JudgeFailed, Judgement, judge_step, parse_verdict, settles, spend_note
 
 JUDGE_TEMPLATE = "diagram.judge"
 
@@ -89,5 +89,6 @@ __all__ = [
     "judge_step",
     "parse_verdict",
     "same_finding",
+    "settles",
     "spend_note",
 ]

@@ -12,6 +12,25 @@ Found at the first deploy of #170: the worker's grouping step embedded 405 repor
 - Review round: the transaction is ended before the embedder is called (`_store_vectors` commits, then reads its rows again), so the database's idle-in-transaction timeout cannot kill a refresh that waits hours in the GPU queue; the worker wiring is tested (`worker` without `--once` passes a session factory) and so is a failing check inside the thread. Not changed: on the SQLite fallback the grouping thread and the pass use two engines (a locked write is logged and backed off, as any grouping failure is); the live store is Postgres.
 - Tests: the pass returns while the embedder blocks and no second refresh starts; a failing refresh, a session that cannot open and a failing check each back off.
 
+## 2026-12-19 (`claude/lessons-kind`)
+
+**The lesson task is a kind of the authoring engine**
+Jonathan: port stories, lessons, diagrams and redraw onto the one engine; lessons first.
+- `authoring/kinds/lesson.py` (**new, kind-specific**): brief = the lesson spec, artifact = the lesson JSON, patch = exact replacement in it. The code checks, the curriculum judge, the sanity reader and their pass rules are the lesson task's own functions, so a lesson passes here when it passes there (the judge's coverage of every claim, wrong version and example is applied in the reader; the code check also requires `status` to be `draft`). The one difference is deliberate: one model may fill author, judge and sanity (Jonathan, 2026-12-18), the lesson task still demands three. `strata-agent author lesson SPEC.json --models author=... judge=... sanity=...` (one model may fill all three). The lesson task's harness is unchanged and stays the live path; its readers got the fixes below.
+- `lessons/readers.py` (**generic reader fixes**, found by the first all-Haiku run): the sanity schema is closed (`additionalProperties: false`, the Anthropic API refuses an open object), the sanity reader gets 3000 tokens (was 900) and the judge 6000 (was 2500; a verbose model was cut off mid-JSON).
+- Live run, all Haiku, animal diets: run 1 failed on those two reader faults (nothing to do with the lesson); run 2 passed the gate (8 versions) with a four-claim lesson that has no code problems. The old stored lesson runs were not kept (per-run homes), so there is nothing to replay; the check is the same spec through both paths.
+- `tests/unit/test_authoring_lesson.py` (**new**), `docs/authoring.md` (second kind).
+
+## 2026-12-18 (`claude/draw-harness-fixes`)
+
+**Two harness bugs behind the biggest open problem reports of the diagram draw runs** (24 reports on the label refusal, 38 on `Complete`)
+Jonathan: look at the biggest problem clusters, then fix the real ones.
+- Section labels (`brief.py`: `DiagramBrief.element_labels`, `section`): a section sub-agent was told "The brief lists no labels, so draw no text" unless the parent listed labels, so a tile whose description says "box 1 H" could not carry `1` or `H` (periodic-table runs). A section now prints the brief's labels its own elements name, as whole words or phrases (`1` is not found in `10`; a label of two characters or fewer must match in case), plus any it is given.
+- `Complete` gate (`redraw/judge.py` `settles`; `apply_judgement` in the redraw, shapes and svg harnesses and their replays): a step the judge could not tell from the approved drawing (`same`) and called good enough was reverted and its "good enough" thrown away, so `Complete` was refused with "did not say the approved drawing is good enough to stop" although the judge said so. Such a verdict now settles an approved drawing; `worse` and `unverified` still do not, and nothing approved yet is never settled.
+- `docs/diagram-briefs/corpus/t5-periodic-table-20.json`: the colour key now names its seven families (the palette has seven; the brief said six and had no `Metalloid` label).
+- Triage on the live service: the 185 `diagram.specialist` "model has no chat role" reports were made on 15 Dec while specialist arms were first built; since #125 a specialist's drawing is a bare recorded run, so they were marked resolved.
+- Tests: `test_redraw.py` (a reverted `same` verdict settles; `settles` table), `test_diagrams_svg.py` (the svg session), `test_diagram_profiles.py` (section labels).
+
 ## 2026-12-18 (`claude/authoring-page`)
 
 **An Authoring page: every version an authoring run wrote, what each reader said and what changed**

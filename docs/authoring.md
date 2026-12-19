@@ -26,7 +26,7 @@ strataagent/authoring/
   tools.py      the generic tool group built from a Kind
   runner.py     run_authoring(kind, brief): models rule, engine run, result, candidates
   candidates.py the candidate table and its queries
-  kinds/        round_spec.py first; story.py, lesson.py, diagram.py later
+  kinds/        round_spec.py first, lesson.py second; story.py, diagram.py later
 ```
 
 A **Kind** supplies (all plain functions or small dataclasses; the harness never imports a kind by name):
@@ -86,6 +86,10 @@ The kind needs a way to run Flashtap's code on a candidate that is not yet in th
 A kind may name **sources**: supporting material from another repository that the work can legitimately be checked against, as precise as the work needs and no more (a kind says which, in `Kind.sources(brief)`; a round spec asks Flashtap, `flashtap kinds sources MODE`, which owns the data). The harness stores each as an artifact (`authoring_source`, with the repo and command it came from) and names it in the author's first message with why it is relevant, its size and its `artifact://` ref; the author reads it with the built-in `Read` and `Grep`, so there is no tool of its own. A reader is given the sources it names (`Reader.sources`) in its brief as `_sources`, the text itself, because a reader that is one model call has no tools. The run's context records each source's name and sha256, so a run says what it was checked against. Nothing is a source by default.
 
 Round spec: the `kind-dossier` (the kind's skills with what the programmes say of each, its step ladder) goes to the author and the sanity reader; the `word-table` (every word the kind can draw up to the highest level its steps open, with category, level and where the word turns up) to the author, the sanity reader and the round review.
+
+## Second kind: a lesson
+
+`authoring/kinds/lesson.py` expresses the lesson task (`strataagent.lessons.harness`) as a kind: the brief is the lesson spec, the artifact the lesson JSON, a patch exact replacement in that JSON text. It adds no judgement of its own: the code checks (`harness.code_problems`), the curriculum judge and the sanity reader are the lesson task's own functions and pass rules, so a lesson passes here when it passes there (the judge's coverage check runs in the reader, and `status` must be `draft`). One model may fill author, judge and sanity (the engine rule). The lesson task stays the live path until a run of this kind has produced lessons that pass its gate on real specs (`strata-agent author lesson SPEC.json --models author=... judge=... sanity=...`); only then does the lesson task become a thin wrapper over the engine. The old task's stored runs were not kept (they ran in per-run homes), so there is nothing to replay: the test is a live run of the same spec through both.
 
 ## The Authoring page
 
