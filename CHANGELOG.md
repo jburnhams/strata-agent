@@ -7,6 +7,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 **A layout arm no longer holds a database transaction open while a specialist draws**
 The layout step read its run back and then asked the specialist model (up to 15 minutes to load and draw) with that read's transaction still open, so the database's 2 minute idle-in-transaction limit cut the connection (seen on the SVGThinker layout arms). It commits first, like every other model call. A probe over all 316 diagram tests found no other model call made inside a transaction.
 
+## 2026-12-19 (`claude/diagram-kind`)
+
+**The svg diagram arm is a kind of the authoring engine, and the engine learns three things for it**
+Jonathan: port diagrams onto the one engine.
+- `authoring/kinds/diagram_svg.py` (**new, kind-specific**): the svg arm in its plainest profile as a keep-revert kind. Brief = `DiagramBrief`, artifact = `{"svg"}`, the task's code checks and its blind pairwise judge. `strata-agent author diagram_svg BRIEF.json --models author=... judge=...`. The diagram task is unchanged and stays the live path; the part-wise tools, code mode, profiles, sections, specialist and reviewing judge are not carried over.
+- `authoring/kind.py`, `session.py`, `tools.py`, `runner.py` (**generic engine**): `Kind.criteria_for(brief)` (criteria that depend on the brief), `Kind.render` (the author is shown the artifact as a picture after every change), `Reader.wants_context` (a reader gets the run's tool context and model client). The session keeps the run's client, also after a rebuild by the worker.
+- `tests/unit/test_authoring_diagram_svg.py` (**new**), a generic-engine test in `test_authoring.py`, `docs/authoring.md` (fourth kind and the three additions).
+
 ## 2026-12-19 (`claude/diagram-judge-review`)
 
 **The diagram judge as a reviewer: the SVG is the code, so the judge reads the diff** (`--judge-review`, svg arms, off by default)

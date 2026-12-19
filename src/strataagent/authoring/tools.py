@@ -1,10 +1,11 @@
 """The author's tools for any kind: write, edit, check, one tool for each reader, and `Complete` behind the gate."""
 
 import json
+from collections.abc import Callable
 from typing import Any, cast
 
-from strataagent import llm
-from strataagent.authoring.kind import Reader
+from strataagent import artifacts, llm
+from strataagent.authoring.kind import Reader, ReaderContext, Verdict
 from strataagent.authoring.session import Session
 from strataagent.builtins import keel_builtin_tools
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
@@ -19,25 +20,46 @@ def _err(text: str) -> ToolResult:
 def build_tool_group(sess: Session) -> ToolGroup:
     kind = sess.kind
 
-    def _answer(extra: dict[str, Any] | None = None) -> ToolResult:
+    def _answer(extra: dict[str, Any] | None = None, ctx: ToolContext | None = None) -> ToolResult:
         body: dict[str, Any] = {
             "version": sess.version,
             "code_problems": [f"{w}: {m}" for w, m in sess.problems()],
             "still_needed": [x[:200] for x in sess.gate()],
         }
         body.update(extra or {})
+        shown = _shown(ctx)
+        if shown is not None:
+            body["render"] = f"artifact://{shown.sha256}"
+            return ToolResult(text=json.dumps(body, ensure_ascii=False), artifacts=[shown], image_refs=[shown.sha256])
         return ToolResult(text=json.dumps(body, ensure_ascii=False))
 
-    def handle_write(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    def _shown(ctx: ToolContext | None) -> Any:
+        """The artifact as a picture, for a kind that has one: the author sees what it has made after every change."""
+        if kind.render is None or ctx is None or sess.artifact is None:
+            return None
+        try:
+            data, media = kind.render(sess.brief, sess.artifact)
+            return artifacts.store_bytes(
+                ctx.session,
+                data,
+                kind="authoring_render",
+                media_type=media,
+                produced_by_run_id=ctx.run_id,
+                root=ctx.artifact_root,
+            )
+        except Exception:  # whatever it was, the change stands
+            return None
+
+    def handle_write(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         artifact = args.get("artifact")
         bad = kind.shape_problems(artifact)
         if bad:
             return _err("; ".join(bad))
         sess.set_artifact(json.loads(json.dumps(artifact)))
         sess.record_if_passed()
-        return _answer()
+        return _answer(ctx=ctx)
 
-    def handle_edit(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    def handle_edit(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         if sess.artifact is None:
             return _err("write the artifact first.")
         patch = cast(dict[str, Any], args.get("patch") or {})
@@ -46,7 +68,7 @@ def build_tool_group(sess: Session) -> ToolGroup:
             return _err("nothing was changed. " + "; ".join(errs))
         sess.set_artifact(new, patch)
         sess.record_if_passed()
-        return _answer()
+        return _answer(ctx=ctx)
 
     def handle_check(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
         if sess.artifact is None:
@@ -71,7 +93,14 @@ def build_tool_group(sess: Session) -> ToolGroup:
             approved = sess.approved if kind.mode == "keep_revert" else None
             try:
                 brief = {**sess.brief, "_sources": {n: sess.sources[n] for n in r.sources if n in sess.sources}}
-                verdict = fn(brief if r.sources else sess.brief, sess.artifact, model, approved)
+                use = brief if r.sources else sess.brief
+                verdict: Verdict = (
+                    cast(Callable[..., Verdict], fn)(
+                        use, sess.artifact, model, approved, ReaderContext(ctx, sess.client)
+                    )
+                    if r.wants_context
+                    else fn(use, sess.artifact, model, approved)
+                )
             except (ValueError, RuntimeError, llm.LlmError) as e:
                 return _err(f"the {r.name} could not run: {e}")
             sess.calls[r.name] = used + 1
@@ -133,7 +162,7 @@ def build_tool_group(sess: Session) -> ToolGroup:
         ),
         *(_reader_tool(r) for r in kind.readers),
     ]
-    complete = make_complete_tool(criteria=kind.criteria, check=check_complete, check_every_status=True)
+    complete = make_complete_tool(criteria=kind.criteria_of(sess.brief), check=check_complete, check_every_status=True)
     return ToolGroup([*specs, *keel_builtin_tools(), complete])
 
 
