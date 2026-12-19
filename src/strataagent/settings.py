@@ -211,17 +211,6 @@ def _code_mode(value: str) -> str:
     return "|".join(alts)
 
 
-def _percent(value: str) -> str:
-    """A whole number from 0 to 100."""
-    try:
-        n = int(value)
-    except ValueError:
-        n = -1
-    if not 0 <= n <= 100:
-        raise ValueError(f"a share is a whole number from 0 to 100, not {value!r}")
-    return str(n)
-
-
 def _tool_reveal(value: str) -> str:
     """`name=brief|deferred` pairs, as the setting keeps them, or alternatives of them separated by `|` (review/reveal.py, review/choice.py)."""
     from strataagent.review import choice, reveal
