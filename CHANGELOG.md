@@ -2,6 +2,11 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-19 (`claude/txn-probe`)
+
+**A layout arm no longer holds a database transaction open while a specialist draws**
+The layout step read its run back and then asked the specialist model (up to 15 minutes to load and draw) with that read's transaction still open, so the database's 2 minute idle-in-transaction limit cut the connection (seen on the SVGThinker layout arms). It commits first, like every other model call. A probe over all 316 diagram tests found no other model call made inside a transaction.
+
 ## 2026-12-19 (`claude/lessons-kind`)
 
 **The lesson task is a kind of the authoring engine**

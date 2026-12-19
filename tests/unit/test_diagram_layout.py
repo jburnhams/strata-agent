@@ -132,6 +132,9 @@ def test_a_specialist_can_draw_from_the_layout_and_the_author_starts_from_that(d
     asked: list[dict[str, object]] = []
 
     def run(role: str, params: dict[str, object], app: str, **kw: object) -> dict[str, object]:
+        assert (
+            not db_session.in_transaction()
+        )  # a specialist may take minutes: no connection sits idle in a transaction meanwhile
         asked.append({"role": role, **params, **kw})
         return {
             "svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="5" height="5" fill="#b04030"/></svg>'

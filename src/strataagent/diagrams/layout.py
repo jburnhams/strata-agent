@@ -208,6 +208,7 @@ def draft(
             continue
         box = (0.0, 0.0, float(brief.width), float(brief.height))
         if specialist_model is not None:
+            s.commit()  # the specialist may take minutes to load and draw: the connection must not sit idle in a transaction meanwhile
             got = specialist.ask(
                 description(brief, blocks),
                 model=specialist_model or None,
