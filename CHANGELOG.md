@@ -10,6 +10,14 @@ Jonathan: be lenient where the intent is clear, strict with a helpful error othe
 - A window that parses as nothing (a list of three, strings, a dict) is refused with the caller's own value in the message; it no longer reads the whole file silently.
 - Tests: `test_repogit.py` (every spelling, `[4]`, `120-`, invalid values refused, blame with the new spellings).
 
+## 2026-12-18 (`claude/post-clean-review-summary`)
+
+**The review summary is posted even when there are no findings** (`ReviewRuntime.post_clean` now defaults on)
+Jonathan: a review that found nothing left no trace on the pull request, so a quiet PR looked the same as one the reviewer never reached.
+- `review/pipeline.py`, `tests/utils/review_fixtures.py`: a review with nothing to post posts its summary with "No findings." (the `post_clean` default is on); `docs/review.md` says so.
+- `review/post.py`: when findings existed and every one was held back (repeats, low confidence, the cap), the summary says "No new findings." before the held-back count instead of "No findings." (found in the review of this PR).
+- Tests: `test_review_pipeline.py` (a clean review posts), `test_review_post.py` (all held back says "No new findings.").
+
 ## 2026-12-19 (`claude/review-report-problem`)
 
 **The PR reviewer can file problems with its own tools, for a share of reviews** (`review_tool_shares ReportProblem=10`)
@@ -23,6 +31,14 @@ Jonathan: do we have problems raised from the code review agents? There were non
 
 **A layout arm no longer holds a database transaction open while a specialist draws**
 The layout step read its run back and then asked the specialist model (up to 15 minutes to load and draw) with that read's transaction still open, so the database's 2 minute idle-in-transaction limit cut the connection (seen on the SVGThinker layout arms). It commits first, like every other model call. A probe over all 316 diagram tests found no other model call made inside a transaction.
+
+## 2026-12-19 (`claude/diagram-kind`)
+
+**The svg diagram arm is a kind of the authoring engine, and the engine learns three things for it**
+Jonathan: port diagrams onto the one engine.
+- `authoring/kinds/diagram_svg.py` (**new, kind-specific**): the svg arm in its plainest profile as a keep-revert kind. Brief = `DiagramBrief`, artifact = `{"svg"}`, the task's code checks and its blind pairwise judge. `strata-agent author diagram_svg BRIEF.json --models author=... judge=...`. The diagram task is unchanged and stays the live path; the part-wise tools, code mode, profiles, sections, specialist and reviewing judge are not carried over.
+- `authoring/kind.py`, `session.py`, `tools.py`, `runner.py` (**generic engine**): `Kind.criteria_for(brief)` (criteria that depend on the brief), `Kind.render` (the author is shown the artifact as a picture after every change), `Reader.wants_context` (a reader gets the run's tool context and model client). The session keeps the run's client, also after a rebuild by the worker.
+- `tests/unit/test_authoring_diagram_svg.py` (**new**), a generic-engine test in `test_authoring.py`, `docs/authoring.md` (fourth kind and the three additions).
 
 ## 2026-12-19 (`claude/diagram-judge-review`)
 

@@ -26,7 +26,7 @@ strataagent/authoring/
   tools.py      the generic tool group built from a Kind
   runner.py     run_authoring(kind, brief): models rule, engine run, result, candidates
   candidates.py the candidate table and its queries
-  kinds/        round_spec.py first, lesson.py second, story.py third; diagram.py later
+  kinds/        round_spec.py first, lesson.py second, story.py third, diagram_svg.py fourth; redraw later
 ```
 
 A **Kind** supplies (all plain functions or small dataclasses; the harness never imports a kind by name):
@@ -94,6 +94,12 @@ Round spec: the `kind-dossier` (the kind's skills with what the programmes say o
 ## Third kind: a story
 
 `authoring/kinds/story.py` expresses the story task (`strataagent.stories.harness`) the same way: brief = the story spec, artifact = the story JSON, a patch = the task's own `edit_story` (exact replacements with `where`, plus evidence updates). Four checks as before: the code checks, the blind judge (its gate, no blocker and every answer as the key, is applied in the reader because a pass rule sees only the verdict), the sanity reader and the structure reader (a cheap fixed role, no model of its own, 0.9 or more). One model may fill author, judge and sanity. The story task stays the live path until a run of this kind has produced stories that pass its gate on real specs.
+
+## Fourth kind: a diagram (SVG)
+
+`authoring/kinds/diagram_svg.py` is the svg arm of the diagram task in its plainest profile (`direct_xml`): the brief is the task's `DiagramBrief`, the artifact `{"svg": text}`, a patch exact replacements (`svgsource.patch`), the code checks `svgsource.check_source` (palette, words, labels, text layout, universal findings, every element and relation), and the judge the task's own blind pairwise judge (`diagrams.judge.judge_step`, both orders, `unverified` when they disagree) in **keep-revert** mode: it is shown the working and the approved render, never the SVG, and the approved drawing comes back when the step is not closer. A relation that held in the approved drawing and no longer does is reverted without asking a judge. Not carried over, each a generic engine tool if it earns it: part-wise tools, code mode, the profile ladder, section sub-agents, the specialist drawing model, the reviewing judge.
+
+Three **generic engine additions** came with it (any kind may use them): `Kind.criteria_for(brief)` (the acceptance criteria depend on the brief: a diagram's are its requirements), `Kind.render(brief, artifact)` (the artifact as a picture, shown to the author after every `write` and `edit` as an artifact ref it can open with `InspectImage`), and `Reader.wants_context` (the reader is given a `ReaderContext`: the author's tool context and the run's model client, so a judge can store pictures and spawn child runs).
 
 ## The Authoring page
 

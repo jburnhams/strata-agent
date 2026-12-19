@@ -74,7 +74,7 @@ def test_without_post_the_review_is_recorded_and_nothing_is_sent(
     assert posts(http_server) == []
 
 
-def test_a_clean_review_posts_nothing_unless_asked(
+def test_a_clean_review_posts_its_summary_unless_switched_off(
     http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
 ) -> None:
     script_pr(http_server, remote)
@@ -85,6 +85,7 @@ def test_a_clean_review_posts_nothing_unless_asked(
     assert (row.status, row.detail, row.findings_total) == ("done", "clean", 0)
     assert posts(http_server) == []
     loud = runtime(http_server, remote, tmp_path, post_reviews=True, post_clean=True)
+    assert pipeline.ReviewRuntime.__dataclass_fields__["post_clean"].default is True  # production default
     # Asked again on the same head, the review is a second look at it: it reads the PR's threads (there are none) like any follow-up.
     empty = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}
     http_server.route("POST", "/graphql", {"data": {"repository": {"pullRequest": {"reviewThreads": empty}}}})
@@ -92,6 +93,7 @@ def test_a_clean_review_posts_nothing_unless_asked(
     assert again is not None
     assert again.detail == "posted"
     assert len(posts(http_server)) == 1
+    assert "No findings." in str(posts(http_server)[0].body)
 
 
 def test_a_finding_that_repeats_an_existing_comment_is_held_back(

@@ -57,6 +57,7 @@ class Session:
     approved: Artifact | None = None
     approved_version: int | None = None
     approved_done: bool = False
+    client: Any = None  # the run's model client, for a reader that needs the run (`Reader.wants_context`)
 
     def reader(self, name: str) -> Reader:
         return next(r for r in self.kind.readers if r.name == name)
