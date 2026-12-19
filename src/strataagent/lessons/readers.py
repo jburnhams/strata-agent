@@ -32,6 +32,7 @@ _VERDICT = {"type": "string", "enum": ["pass", "review", "fail"]}
 
 SANITY_SCHEMA: dict[str, Any] = {
     "type": "object",
+    "additionalProperties": False,  # the Anthropic API refuses an object schema without it
     "required": ["makes_sense", "language_clear", "safe", "facts_true", "unambiguous", "problems", "verdict"],
     "properties": {
         **{k: {"type": "boolean"} for k in ("makes_sense", "language_clear", "safe", "facts_true", "unambiguous")},
@@ -133,7 +134,7 @@ def judge(
     spec: Mapping[str, Any], lesson: Mapping[str, Any], *, model: str, app: str = "strata-agent"
 ) -> dict[str, Any]:
     """One curriculum reading from `model` through strata-models' `judge-lesson` role (the prompt and schema are its preset's)."""
-    params = {"preset": JUDGE_PRESET, "context": {"spec": dict(spec), "lesson": dict(lesson)}, "max_tokens": 2500}
+    params = {"preset": JUDGE_PRESET, "context": {"spec": dict(spec), "lesson": dict(lesson)}, "max_tokens": 6000}
     return parse(_run("judge-lesson", params, model=model, app=app), shape="judge")
 
 
@@ -142,4 +143,4 @@ def sanity(
 ) -> dict[str, Any]:
     """One sanity reading from `model` through strata-models."""
     prompt = SANITY_PROMPT.format(band=spec.get("band"), lesson=render_lesson(lesson))
-    return parse(_ask(prompt, SANITY_SCHEMA, model=model, app=app, max_tokens=900), shape="sanity")
+    return parse(_ask(prompt, SANITY_SCHEMA, model=model, app=app, max_tokens=3000), shape="sanity")

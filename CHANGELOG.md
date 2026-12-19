@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-19 (`claude/lessons-kind`)
+
+**The lesson task is a kind of the authoring engine**
+Jonathan: port stories, lessons, diagrams and redraw onto the one engine; lessons first.
+- `authoring/kinds/lesson.py` (**new, kind-specific**): brief = the lesson spec, artifact = the lesson JSON, patch = exact replacement in it. The code checks, the curriculum judge, the sanity reader and their pass rules are the lesson task's own functions, so a lesson passes here when it passes there (the judge's coverage of every claim, wrong version and example is applied in the reader; the code check also requires `status` to be `draft`). The one difference is deliberate: one model may fill author, judge and sanity (Jonathan, 2026-12-18), the lesson task still demands three. `strata-agent author lesson SPEC.json --models author=... judge=... sanity=...` (one model may fill all three). The lesson task's harness is unchanged and stays the live path; its readers got the fixes below.
+- `lessons/readers.py` (**generic reader fixes**, found by the first all-Haiku run): the sanity schema is closed (`additionalProperties: false`, the Anthropic API refuses an open object), the sanity reader gets 3000 tokens (was 900) and the judge 6000 (was 2500; a verbose model was cut off mid-JSON).
+- Live run, all Haiku, animal diets: run 1 failed on those two reader faults (nothing to do with the lesson); run 2 passed the gate (8 versions) with a four-claim lesson that has no code problems. The old stored lesson runs were not kept (per-run homes), so there is nothing to replay; the check is the same spec through both paths.
+- `tests/unit/test_authoring_lesson.py` (**new**), `docs/authoring.md` (second kind).
+
 ## 2026-12-18 (`claude/draw-harness-fixes`)
 
 **Two harness bugs behind the biggest open problem reports of the diagram draw runs** (24 reports on the label refusal, 38 on `Complete`)
