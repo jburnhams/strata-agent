@@ -2618,10 +2618,14 @@ export interface components {
         };
         /** StrataAgentSettings */
         StrataAgentSettings: {
+            /** Authoring Code Mode */
+            authoring_code_mode: string;
             /** Authoring Flashtap Dir */
             authoring_flashtap_dir: string;
             /** Authoring Model */
             authoring_model: string;
+            /** Authoring Report Problem Share */
+            authoring_report_problem_share: string;
             /** Cluster Merge Similarity */
             cluster_merge_similarity: string;
             /** Cluster Reports */
