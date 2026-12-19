@@ -15,6 +15,16 @@ Artifact = Any
 Brief = Mapping[str, Any]
 JudgementMode = Literal["gate", "keep_revert"]
 
+
+@dataclass(frozen=True)
+class ReaderContext:
+    """What a reader that needs the run itself is given: the author's tool context (to store artifacts and spawn child
+    runs, as a judge looking at pictures does) and the run's model client."""
+
+    tool: Any  # strataagent.tools.ToolContext
+    client: Any  # strataagent.llm.LlmClient | None
+
+
 # A reader is asked (brief, artifact, model, approved): `approved` is the approved version in keep-revert mode (the
 # pairwise judge compares the two) and None otherwise.
 ReaderFn = Callable[[Brief, Artifact, str, Artifact | None], Verdict]
@@ -48,6 +58,7 @@ class Reader:
     sources: tuple[
         str, ...
     ] = ()  # names of the kind's sources this reader is given (its brief gets them as `_sources`)
+    wants_context: bool = False  # the reader function takes a fifth argument, a `ReaderContext`
 
 
 @dataclass(frozen=True)
@@ -74,7 +85,15 @@ class Kind:
     sources: Callable[[Brief], list[Source]] = (
         lambda b: []
     )  # what the author and the readers may check against, as precise as the work needs
+    criteria_for: Callable[[Brief], list[str]] | None = None  # criteria that depend on the brief (else `criteria`)
+    render: Callable[[Brief, Artifact], tuple[bytes, str]] | None = (
+        None  # the artifact as a picture (bytes, media type):
+    )
+    # shown to the author after every change, so an artifact that is seen is seen
     min_versions_before_giving_up: int = 0  # a blocked/failed `Complete` is refused until this many versions were tried
+
+    def criteria_of(self, brief: Brief) -> list[str]:
+        return list(self.criteria_for(brief)) if self.criteria_for is not None else list(self.criteria)
 
     def text_hash(self, artifact: Artifact) -> str:
         return hashlib.sha256(self.canonical(artifact).encode()).hexdigest()[:16]
