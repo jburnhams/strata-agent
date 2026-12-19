@@ -183,14 +183,21 @@ def _store_vectors(
 ) -> int:
     """Embed the texts (by item id) whose vector is missing or was made from other text, and store them as unit vectors under `kind`.
     Returns how many were embedded. One place for the storage format, the short-answer check and the normalisation."""
+    shas = {
+        v.item_id: v.text_sha
+        for v in s.scalars(select(ReportVector).where(ReportVector.kind == kind, ReportVector.model == model))
+    }
+    todo = [i for i, text in sorted(texts.items()) if shas.get(i) != _sha(text)]
+    if not todo:
+        return 0
+    # The models service may hold the job in its GPU queue for hours: no transaction stays open across the wait (the database
+    # closes an idle one), and the rows are read again afterwards.
+    s.commit()
+    vecs = embedder([texts[i] for i in todo])
     have = {
         v.item_id: v
         for v in s.scalars(select(ReportVector).where(ReportVector.kind == kind, ReportVector.model == model))
     }
-    todo = [i for i, text in sorted(texts.items()) if i not in have or have[i].text_sha != _sha(text)]
-    if not todo:
-        return 0
-    vecs = embedder([texts[i] for i in todo])
     if len(vecs) != len(todo):
         raise RuntimeError(f"the embedder answered {len(vecs)} vectors for {len(todo)} texts")
     for i, vec in zip(todo, vecs, strict=True):

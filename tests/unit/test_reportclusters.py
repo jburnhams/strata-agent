@@ -890,7 +890,7 @@ def test_a_background_refresh_that_cannot_open_a_session_is_waited_out(db_sessio
     assert step.retry_at == 100.0
 
 
-def test_a_database_error_in_the_background_steps_checks_is_waited_out(
+def test_a_database_error_in_the_foreground_check_is_waited_out(
     db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def broken(_s: Session) -> bool:
@@ -904,3 +904,70 @@ def test_a_database_error_in_the_background_steps_checks_is_waited_out(
     assert step(db_session, None) == []
     assert step.thread is None
     assert step.retry_at == 100.0
+
+
+def test_a_database_error_in_the_background_threads_checks_is_waited_out(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = reportclusters.pending
+    calls = [0]
+
+    def second_call_breaks(s: Session) -> bool:
+        calls[0] += 1
+        if calls[0] > 1:
+            raise RuntimeError("database is locked")
+        return real(s)
+
+    add_problem(db_session, "judge", 1)
+    monkeypatch.setattr(reportclusters, "pending", second_call_breaks)
+    now = [0.0]
+    step = reportclusters.AutoRefresh(
+        embedder, backoff_s=100, clock=lambda: now[0], session_factory=_own_sessions(db_session)
+    )
+    step(db_session, None)  # the pass's own check sees work and starts the thread, whose check breaks
+    assert step.thread is not None
+    step.thread.join(10)
+    assert step.retry_at == 100.0
+
+
+def test_no_transaction_is_open_while_the_embedder_waits(db_session: Session) -> None:
+    add_problem(db_session, "judge", 1)
+    open_during_wait: list[bool] = []
+
+    def waiting(texts: list[str]) -> np.ndarray:
+        open_during_wait.append(db_session.in_transaction())
+        return embedder(texts)
+
+    reportclusters.embed_missing(db_session, "problem", waiting)
+    assert open_during_wait == [False]
+    assert db_session.scalars(select(ReportVector)).all()
+
+
+def test_the_long_running_worker_groups_on_its_own_thread(monkeypatch: pytest.MonkeyPatch, db_env: str) -> None:
+    seen: dict[str, object] = {}
+
+    class Recording(reportclusters.AutoRefresh):
+        def __init__(self, embedder_: object, **kw: object) -> None:
+            seen.update(kw)
+            super().__init__(embedder, **kw)  # pyright: ignore[reportArgumentType]
+
+    class FakeTicker:
+        def __init__(self, *_a: object, **_k: object) -> None:
+            pass
+
+        def start(self) -> None:
+            seen["started"] = True
+
+        def stop(self) -> None:
+            seen["stopped"] = True
+
+    class Interrupted:
+        def wait(self) -> None:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(reportclusters, "AutoRefresh", Recording)
+    monkeypatch.setattr(cli, "Ticker", FakeTicker)
+    monkeypatch.setattr(cli.threading, "Event", Interrupted)
+    assert cli.main(["worker"]) == 0
+    assert seen["started"] is True
+    assert seen["session_factory"] is not None  # the one-off `worker --once` passes none and groups inside the pass
