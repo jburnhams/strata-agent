@@ -26,7 +26,7 @@ strataagent/authoring/
   tools.py      the generic tool group built from a Kind
   runner.py     run_authoring(kind, brief): models rule, engine run, result, candidates
   candidates.py the candidate table and its queries
-  kinds/        round_spec.py first, lesson.py second; story.py, diagram.py later
+  kinds/        round_spec.py first, lesson.py second, story.py third; diagram.py later
 ```
 
 A **Kind** supplies (all plain functions or small dataclasses; the harness never imports a kind by name):
@@ -90,6 +90,10 @@ Round spec: the `kind-dossier` (the kind's skills with what the programmes say o
 ## Second kind: a lesson
 
 `authoring/kinds/lesson.py` expresses the lesson task (`strataagent.lessons.harness`) as a kind: the brief is the lesson spec, the artifact the lesson JSON, a patch exact replacement in that JSON text. It adds no judgement of its own: the code checks (`harness.code_problems`), the curriculum judge and the sanity reader are the lesson task's own functions and pass rules, so a lesson passes here when it passes there (the judge's coverage check runs in the reader, and `status` must be `draft`). One model may fill author, judge and sanity (the engine rule). The lesson task stays the live path until a run of this kind has produced lessons that pass its gate on real specs (`strata-agent author lesson SPEC.json --models author=... judge=... sanity=...`); only then does the lesson task become a thin wrapper over the engine. The old task's stored runs were not kept (they ran in per-run homes), so there is nothing to replay: the test is a live run of the same spec through both.
+
+## Third kind: a story
+
+`authoring/kinds/story.py` expresses the story task (`strataagent.stories.harness`) the same way: brief = the story spec, artifact = the story JSON, a patch = the task's own `edit_story` (exact replacements with `where`, plus evidence updates). Four checks as before: the code checks, the blind judge (its gate, no blocker and every answer as the key, is applied in the reader because a pass rule sees only the verdict), the sanity reader and the structure reader (a cheap fixed role, no model of its own, 0.9 or more). One model may fill author, judge and sanity. The story task stays the live path until a run of this kind has produced stories that pass its gate on real specs.
 
 ## The Authoring page
 
