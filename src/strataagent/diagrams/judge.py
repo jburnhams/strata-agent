@@ -11,6 +11,8 @@ from difflib import SequenceMatcher
 
 from strataagent.redraw.judge import JudgeFailed, Judgement, judge_step, parse_verdict, settles, spend_note
 
+REVIEW_TEMPLATE = "diagram.review"  # the reviewing judge's child runs (`review.py`); their cost is judge spend like the pairwise judge's
+
 JUDGE_TEMPLATE = "diagram.judge"
 
 JUDGE_PROMPT = """You judge a diagram. You are shown two drawings of the same brief, A then B. There is no reference picture:
@@ -83,6 +85,7 @@ __all__ = [
     "RECONSIDER",
     "REPEATS_RECONSIDER",
     "REPEATS_STALL",
+    "REVIEW_TEMPLATE",
     "JudgeFailed",
     "Judgement",
     "finding_key",

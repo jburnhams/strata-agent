@@ -2,6 +2,16 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-19 (`claude/diagram-judge-review`)
+
+**The diagram judge as a reviewer: the SVG is the code, so the judge reads the diff** (`--judge-review`, svg arms, off by default)
+Jonathan: the drawing loop is write, edit, review, repeat; the judge should have the full SVG if it wants it, plus a high-resolution render it can crop.
+- `diagrams/review.py` (**new**): `review_step` runs a read-only reviewer child run (`diagram.review`) given the list the picture must get right, the element-by-element diff, what the code checks measured on the approved and the candidate drawing, both renders, and refs to the two sources, the line diff and two high-resolution renders. Tools: `Read`, `Grep`, `InspectXml`, `InspectImage` (any crop of a high-resolution render) and `Complete`. It returns the same `Judgement` the pairwise judge does; one verdict, no swapped order, so no `unverified`; a reply that is no verdict is asked for once more. With `--judge-cites` a complaint that copies no line of the list is dropped.
+- `diagrams/svg_harness.py` (`handle_judge`, `SvgSession.judge_review`, `new_session`, section child sessions), `diagrams/harness.py` (`_context` records `judge_review`, so a replay rebuilds the same session; `run_diagram` refuses it off the svg arm), `diagrams/arms.py`, `cli.py` (`strata-agent diagrams ... --judge-review`).
+- Why: the pairwise judge sees two PNGs only, so small real edits (a font size, an invented arrow removed) come back `same` or, when the two orders disagree, `unverified`, and are reverted; its complaints sometimes contradict the brief or a measurement. Not measured yet: the arm is compared with the pairwise judge on the corpus before it becomes the default.
+- `harness.judge_cost`: the run's `judge_cost_usd` counts the reviewer's child runs as well as the pairwise judge's (the review of this PR found the reviewer's spend was left out).
+- Tests: `test_diagram_review.py` (verdict parsing, the diff and measurement text, keep, revert, citing, a retry, two failures, the arm check, child runs recorded).
+
 ## 2026-12-18 (`claude/cluster-nonblocking`)
 
 **The report grouping no longer holds up the worker while it waits for the GPU**

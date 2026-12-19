@@ -1109,6 +1109,7 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             skip={(r.brief, r.arm, r.repeat) for r in earlier},
             experiment=a.experiment,
             judge_cites=a.judge_cites,
+            judge_review=a.judge_review,
         )
     rows = [*earlier, *rows]
     for r in rows:
@@ -1639,6 +1640,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--judge-cites",
         action="store_true",
         help="svg arms: the judge must cite the requirement line behind each complaint; an uncited complaint does not count",
+    )
+    da.add_argument(
+        "--judge-review",
+        action="store_true",
+        help="svg arms: the judge is a reviewer with the SVG source, the diff, measurements and high-resolution crops, not a pairwise look at two PNGs",
     )
     da.add_argument("--allow-paid", action="store_true", help="allow a model outside the free groups")
     da.add_argument("--max-turns", type=int, default=30)
