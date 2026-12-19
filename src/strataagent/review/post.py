@@ -127,7 +127,8 @@ def plan_post(
             plan.comments.append(ReviewLineComment(f.path, last, text, start_line=f.line if last != f.line else None))
     n, held = len(plan.posted), len(plan.held)
     tail = f" {held} more held back as repeats or low confidence." if held else ""
-    count = f"{n} finding{'s' if n != 1 else ''} below." if n else "No findings."
+    # "No findings." only when the review found none: all held back is "no new findings", with the held count after it.
+    count = f"{n} finding{'s' if n != 1 else ''} below." if n else ("No new findings." if held else "No findings.")
     summary = f"{report.summary.strip()}\n\n{count}{tail}"
     body, changes = rewrite_outbound(summary, mention_allow=mention_allow, disclosure=disclosure_line(model, head_sha))
     plan.rewrites += changes

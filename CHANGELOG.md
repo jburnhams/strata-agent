@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-18 (`claude/post-clean-review-summary`)
+
+**The review summary is posted even when there are no findings** (`ReviewRuntime.post_clean` now defaults on)
+Jonathan: a review that found nothing left no trace on the pull request, so a quiet PR looked the same as one the reviewer never reached.
+- `review/pipeline.py`, `tests/utils/review_fixtures.py`: a review with nothing to post posts its summary with "No findings." (the `post_clean` default is on); `docs/review.md` says so.
+- `review/post.py`: when findings existed and every one was held back (repeats, low confidence, the cap), the summary says "No new findings." before the held-back count instead of "No findings." (found in the review of this PR).
+- Tests: `test_review_pipeline.py` (a clean review posts), `test_review_post.py` (all held back says "No new findings.").
+
 ## 2026-12-19 (`claude/review-report-problem`)
 
 **The PR reviewer can file problems with its own tools, for a share of reviews** (`review_tool_shares ReportProblem=10`)

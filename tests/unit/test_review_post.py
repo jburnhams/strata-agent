@@ -70,6 +70,16 @@ def test_a_low_confidence_blocker_is_still_posted_and_the_cap_applies() -> None:
     assert any("over the limit of 2" in why for _, why in plan.held)
 
 
+def test_a_review_whose_findings_were_all_held_back_says_no_new_findings() -> None:
+    low = finding(confidence="low")
+    plan = post.plan_post(ReviewReport(summary="s", findings=[low]), [], head_sha="b" * 40, model="m")
+    assert plan.posted == []
+    assert "No new findings. 1 more held back" in plan.body
+    assert "No findings." not in plan.body
+    clean = post.plan_post(ReviewReport(summary="s", findings=[]), [], head_sha="b" * 40, model="m")
+    assert "No findings." in clean.body
+
+
 def test_outbound_rewrites_apply_to_comments_and_body() -> None:
     f = finding(body="cc @octocat: this fixes #5 [skip ci] and /approve")
     plan = post.plan_post(
