@@ -90,6 +90,9 @@ class Kind:
         None  # the artifact as a picture (bytes, media type):
     )
     # shown to the author after every change, so an artifact that is seen is seen
+    reference: Callable[[Brief], tuple[bytes, str] | None] | None = (
+        None  # a picture the work is made to match (bytes, media type): stored and shown to the author at the start
+    )
     min_versions_before_giving_up: int = 0  # a blocked/failed `Complete` is refused until this many versions were tried
 
     def criteria_of(self, brief: Brief) -> list[str]:

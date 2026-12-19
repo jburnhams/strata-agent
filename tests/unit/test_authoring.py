@@ -843,3 +843,11 @@ def test_report_problem_is_offered_to_a_share_of_runs_and_recorded(monkeypatch: 
     assert "ReportProblem" not in names(sess)
     sess.report_problem = True
     assert "ReportProblem" in names(sess)
+
+
+def test_a_kind_with_a_reference_stores_it_and_shows_it_to_the_author_at_the_start(db_session: Session, tmp_path: Path):
+    kind = replace(GATE, reference=lambda _b: (b"\x89PNGfake", "image/png"))
+    res, _art = _run(db_session, tmp_path, kind, [[_complete(GATE, "blocked")]], Readers(judge=[], sanity=[]))
+    row = db_session.scalars(select(AgentRun).where(AgentRun.id == res.run.id)).one()
+    refs = json.loads(row.spec_json)["initial_image_refs"]
+    assert len(refs) == 1

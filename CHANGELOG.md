@@ -4,6 +4,9 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-19 (`claude/review-retrospect-picker`)
 
+**Redraw kind on the authoring engine** (`claude/redraw-kind`, generic engine + kind)
+`strata-agent author redraw BRIEF.json` runs the redraw task's plain profile (shapes added, edited and removed; render shown after each change; the task's pairwise judge in both orders) as a keep-revert kind. Generic: `Kind.reference(brief)` is stored and shown to the author as the run's first image. Not carried over: the pixel tools and the retrospective.
+
 **Which finished PR reviews get a retrospective: failed ones, new kinds of tool error, and a small random share** (`review_retrospect*` settings, the worker)
 Jonathan: decide going forward which reviews to analyse, from a sample. The 61-review sample (errors first, 2026-12-19, 117 reports) showed: a review with tool errors files about twice the reports of one without (2.5 against 1.2 a run, more of them serious); failed reviews file few reports but the novel ones (provider quota and API errors); and the common themes saturate (`ReadFile` line forms, `Grep` and `Complete` are 74 of the 117).
 - `reviewretro.py` (**new**): `pick` chooses, newest first within each kind and at most what is left of the day's allowance: every review that failed or ran out of budget; reviews with a tool error whose signature (tool and error text, numbers and quoted parts removed) no review analysed in the last 14 days had, one review per new signature, most errors first; and `review_retrospect_random` percent (default 3) of the rest by a hash of the run id. `AutoRetrospect` is the worker step: every 5 minutes at most, up to 5 analyses a pass, on a thread of its own, a failure waited out for 10 minutes.
