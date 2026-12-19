@@ -3,11 +3,11 @@
 from pathlib import Path
 
 import pytest
-from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief
+from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief, pairwise_compare
 from sqlalchemy.orm import Session
 
 from strataagent import llm
-from strataagent.diagrams import arms, gold
+from strataagent.diagrams import gold
 from strataagent.models import AgentRun
 
 SVG = (
@@ -65,7 +65,7 @@ def test_an_unreadable_answer_is_asked_again_then_refused(db_session: Session, t
 
 def test_the_author_starts_from_the_drawing_and_never_reads_the_description(db_session: Session, tmp_path: Path):
     client = Drawer(SVG, [("B", "yes"), ("A", "yes")], [[call(1, "judge")], [complete()]])
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief(overview=DESC)],
         arms=["svg@gold:some-llm"],

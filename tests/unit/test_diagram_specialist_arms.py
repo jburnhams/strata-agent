@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief
+from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief, pairwise_compare
 from sqlalchemy.orm import Session
 
 from strataagent import cli, engine
@@ -90,7 +90,7 @@ def test_a_specialist_arm_is_checked_and_scored_like_an_authors_drawing(db_sessi
     client = AuthorAndJudge([], [])
     client.score = 6
     models = FakeModels()
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [brief],
         arms=["specialist:svgdraw-omnisvg-4b"],
@@ -122,7 +122,7 @@ def test_runs_are_tagged_with_their_experiment_and_read_back_by_it(db_session: S
     brief = make_brief(
         spec={"intent": "A hen.", "checks": [{"id": "hen", "look_for": "a hen", "fail_if": "no hen", "weight": 1}]}
     )
-    arms.compare(
+    pairwise_compare(
         db_session,
         [brief],
         arms=["specialist:om"],
@@ -132,7 +132,7 @@ def test_runs_are_tagged_with_their_experiment_and_read_back_by_it(db_session: S
         specialist_run=FakeModels(),
         experiment="specs-1",
     )
-    arms.compare(
+    pairwise_compare(
         db_session,
         [brief],
         arms=["specialist:om"],
@@ -142,7 +142,7 @@ def test_runs_are_tagged_with_their_experiment_and_read_back_by_it(db_session: S
         specialist_run=FakeModels(),
         experiment="specs-2",
     )
-    arms.compare(
+    pairwise_compare(
         db_session,
         [brief],
         arms=["specialist:om"],
@@ -167,7 +167,7 @@ def test_runs_are_tagged_with_their_experiment_and_read_back_by_it(db_session: S
 
 
 def test_a_specialist_run_that_failed_is_read_back_as_an_error_row(db_session: Session, tmp_path: Path):
-    arms.compare(
+    pairwise_compare(
         db_session,
         [make_brief()],
         arms=["specialist:om"],
@@ -186,7 +186,7 @@ def test_the_author_arm_keeps_the_experiment_in_its_context(db_session: Session,
     client = AuthorAndJudge(
         [("B", "yes"), ("A", "yes")], [[call(1, "write_svg", svg=GOOD)], [call(2, "judge")], [complete()]]
     )
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief()],
         arms=["svg:direct_xml"],
@@ -208,7 +208,7 @@ def test_a_specialist_that_cannot_draw_is_a_row_with_an_error_not_a_stop(db_sess
         raise TimeoutError("the service did not answer")
 
     broken = FakeModels("<svg><rect></svg>")
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief()],
         arms=["specialist:a", "specialist:b"],
@@ -218,7 +218,7 @@ def test_a_specialist_that_cannot_draw_is_a_row_with_an_error_not_a_stop(db_sess
         specialist_run=broken,
     )
     assert all("specialist's drawing" in r.error and not r.met for r in rows)
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief()],
         arms=["specialist:a"],
@@ -237,7 +237,7 @@ def test_an_author_started_from_a_draft_sees_it_and_the_run_replays_from_it(db_s
     client = AuthorAndJudge(
         [("B", "yes"), ("A", "yes")], [removal, [call(2, "write_svg", svg=GOOD)], [call(3, "judge")], [complete()]]
     )
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [brief],
         arms=["svg:direct_xml@om"],
@@ -268,7 +268,7 @@ def test_an_author_started_from_a_draft_sees_it_and_the_run_replays_from_it(db_s
 
 
 def test_a_draft_that_cannot_be_had_leaves_that_run_with_an_error(db_session: Session, tmp_path: Path):
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief()],
         arms=["svg:direct_xml@om"],
@@ -323,7 +323,7 @@ def test_repeats_read_back_numbered_and_an_unscored_specialist_run_can_be_scored
     )
     client = AuthorAndJudge([], [])
     client.score = 6
-    arms.compare(
+    pairwise_compare(
         db_session,
         [brief],
         arms=["specialist:om"],
@@ -352,7 +352,7 @@ def test_a_specialist_whose_runner_cannot_start_or_whose_render_breaks_is_an_err
     def broken(*a, **k):
         raise ConnectionError("models service is down")
 
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [brief],
         arms=["specialist:om"],
@@ -369,7 +369,7 @@ def test_a_specialist_whose_runner_cannot_start_or_whose_render_breaks_is_an_err
     monkeypatch.setattr(
         specialist_eval.render, "render_svg_to_png", lambda *a, **k: (_ for _ in ()).throw(OSError("no renderer"))
     )
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [brief],
         arms=["specialist:om"],
@@ -394,7 +394,7 @@ def test_the_database_is_not_held_in_a_transaction_while_a_model_draws(db_sessio
         seen.append(db_session.in_transaction())  # a model that takes minutes must not hold the connection idle
         return models(*args, **kwargs)
 
-    arms.compare(
+    pairwise_compare(
         db_session,
         [brief],
         arms=["specialist:om"],
@@ -412,7 +412,7 @@ def test_a_start_arm_reuses_the_drawing_a_specialist_already_made_and_draws_only
 ):
     brief = make_brief()
     alone = FakeModels()
-    arms.compare(
+    pairwise_compare(
         db_session,
         [brief],
         arms=["specialist:om"],
@@ -425,7 +425,7 @@ def test_a_start_arm_reuses_the_drawing_a_specialist_already_made_and_draws_only
     assert len(alone.calls) == 1
     again = FakeModels()
     client = AuthorAndJudge([("B", "yes")], [[call(2, "write_svg", svg=GOOD)], [call(3, "judge")], [complete()]])
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [brief],
         arms=["svg:direct_xml@om"],
@@ -443,7 +443,7 @@ def test_a_start_arm_reuses_the_drawing_a_specialist_already_made_and_draws_only
     assert 'id="draft"' in json.loads(run.spec_json)["context"]["start"]["xml"]
     other = FakeModels()  # a model with nothing stored is asked
     client2 = AuthorAndJudge([("B", "yes")], [[call(2, "write_svg", svg=GOOD)], [call(3, "judge")], [complete()]])
-    arms.compare(
+    pairwise_compare(
         db_session,
         [brief],
         arms=["svg:direct_xml@other"],
@@ -464,7 +464,7 @@ def test_a_drawing_is_reused_only_for_the_same_brief_and_the_default_model_reuse
 
     brief = make_brief()
     for arm in ("specialist:om", "specialist:"):
-        arms.compare(
+        pairwise_compare(
             db_session,
             [brief],
             arms=[arm],
@@ -491,7 +491,7 @@ def test_labels_name_the_arms_for_judging_and_an_export_writes_each_drawing_with
     assert export.label("svg:direct_xml") == "svg-direct-xml"
     brief = make_brief()
     client = AuthorAndJudge([], [])
-    arms.compare(
+    pairwise_compare(
         db_session,
         [brief],
         arms=["specialist:svgdraw-om"],
@@ -502,7 +502,7 @@ def test_labels_name_the_arms_for_judging_and_an_export_writes_each_drawing_with
         specialist_run=FakeModels(),
         experiment="blind",
     )
-    arms.compare(
+    pairwise_compare(
         db_session,
         [brief],
         arms=["specialist:svgdraw-om"],
@@ -531,7 +531,7 @@ def test_an_export_labels_shapes_runs_as_shapes_and_skips_a_drawing_it_cannot_re
     from strataagent.diagrams import export
 
     brief = make_brief()
-    arms.compare(
+    pairwise_compare(
         db_session,
         [brief],
         arms=["specialist:om", "specialist:om2"],

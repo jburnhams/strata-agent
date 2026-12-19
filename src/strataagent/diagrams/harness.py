@@ -676,7 +676,7 @@ def _context(
         **({"start": start} if start else {}),
         **({"experiment": experiment} if experiment else {}),
         **({"judge_cites": True} if judge_cites else {}),
-        **({"judge_review": True} if judge_review else {}),
+        **({"judge_review": judge_review} if arm == "svg" else {}),
     }
 
 
@@ -723,8 +723,9 @@ def rebuild_session(
             extra["start_xml"] = str(c["start"]["xml"])
         if c.get("judge_cites"):
             extra["judge_cites"] = True
-        if c.get("judge_review"):
-            extra["judge_review"] = True
+        extra["judge_review"] = bool(
+            c.get("judge_review")
+        )  # a run recorded before the reviewer existed was judged pairwise
     made = (svg_harness.new_session if svg_arm else new_session)(
         DiagramBrief.model_validate(c["brief"]),
         font_files=_font_list(c),
@@ -962,7 +963,7 @@ def run_diagram(
     start_model: str | None = None,
     experiment: str | None = None,
     judge_cites: bool = False,
-    judge_review: bool = False,
+    judge_review: bool | None = None,
 ) -> DiagramResult:
     """Draw `brief` to the end (for `high` priority) and record the last approved drawing. `start_xml` (svg arm only) is a first
     drawing by a specialist model, `start_model`, placed as the part `draft` before the author's first turn: it is stored in the
@@ -970,8 +971,9 @@ def run_diagram(
     context, so its runs are found, read back and told apart from product runs by that name)."""
     if judge_cites and arm != "svg":
         raise ValueError("A citing judge is for the svg arm.")
-    if judge_review and arm != "svg":
+    if judge_review is True and arm != "svg":
         raise ValueError("A reviewing judge is for the svg arm.")
+    review = arm == "svg" if judge_review is None else judge_review  # the svg arms review unless told not to
     if start_xml and arm != "svg":
         raise ValueError("A starting drawing is for the svg arm: the shapes arm draws from nothing.")
     fonts = resolve_fonts(brief, font_files)
@@ -1005,7 +1007,7 @@ def run_diagram(
             profile=profile,
             start_xml=start_xml,
             judge_cites=judge_cites,
-            judge_review=judge_review,
+            judge_review=review,
         )
         tools = svg_harness.build_tool_group(svg_session)
     else:
@@ -1039,7 +1041,7 @@ def run_diagram(
             {"xml": start_xml, "model": start_model or ""} if start_xml else None,
             experiment,
             judge_cites,
-            judge_review,
+            review,
         ),
     )
     run = engine.create_run(s, spec)

@@ -212,7 +212,7 @@ def compare(
     specialist_run: Callable[..., dict[str, Any]] | None = None,
     experiment: str | None = None,
     judge_cites: bool = False,
-    judge_review: bool = False,
+    judge_review: bool | None = None,
 ) -> list[ArmRow]:
     """Run every brief through every arm `runs` times. Arms alternate within a brief so a service that slows down or
     rate limits does not favour one arm. A run that cannot start or breaks is a row with `error` and `met` False (it
@@ -227,9 +227,9 @@ def compare(
     A `specialist:<model>` arm is that specialist model's own drawing of the brief (no author, no judge), checked and scored like
     the others; `svg:<profile>@<model>` has the author start from such a drawing. `specialist_run` asks the models (default: the
     strata-models service). `experiment` tags every run with that name in its context (see `rows_from_db`)."""
-    if judge_review and any(parse_arm(a)[0] != "svg" for a in arms):
+    if judge_review is True and any(parse_arm(a)[0] != "svg" for a in arms):
         raise ValueError(
-            "--judge-review is for svg arms: a shapes arm has no source to review. Leave the shapes arms out."
+            "--judge-review is for svg arms: a shapes arm has no source to review. Leave the shapes arms out (or leave the flag unset: the svg arms review, the shapes arm judges pairwise)."
         )
     if judge_cites and any(parse_arm(a)[0] != "svg" for a in arms):
         raise ValueError("--judge-cites is for svg arms: a shapes arm has no citing judge. Leave the shapes arms out.")

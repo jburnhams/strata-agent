@@ -4,11 +4,11 @@ import json
 from pathlib import Path
 
 import pytest
-from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief
+from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief, pairwise_compare
 from sqlalchemy.orm import Session
 
 from strataagent import llm
-from strataagent.diagrams import arms, judge
+from strataagent.diagrams import judge
 from strataagent.models import AgentRun, RunEvent
 from strataagent.redraw.judge import ground
 
@@ -68,7 +68,7 @@ def _run(db_session: Session, tmp_path: Path, citation: str):  # type: ignore[no
         [[call(1, "write_svg", svg=GOOD)], [call(2, "judge")], [complete()]],
     )
     brief = make_brief()
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [brief],
         arms=["svg"],
@@ -108,7 +108,7 @@ def test_a_complaint_that_cites_a_requirement_still_blocks_the_finish(db_session
 
 def test_a_shapes_arm_is_refused_up_front_for_a_citing_judge(db_session: Session, tmp_path: Path):
     with pytest.raises(ValueError, match="svg arms"):
-        arms.compare(db_session, [make_brief()], arms=["shapes", "svg"], root=tmp_path, judge_cites=True)
+        pairwise_compare(db_session, [make_brief()], arms=["shapes", "svg"], root=tmp_path, judge_cites=True)
 
 
 def test_the_citation_shown_is_the_one_of_the_complaint_that_stood():

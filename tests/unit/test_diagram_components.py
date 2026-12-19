@@ -4,11 +4,11 @@ import json
 from pathlib import Path
 
 import pytest
-from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief
+from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief, pairwise_compare
 from sqlalchemy.orm import Session
 
 from strataagent import llm
-from strataagent.diagrams import arms, components, layout
+from strataagent.diagrams import components, layout
 from strataagent.diagrams.brief import JudgeSpec
 from strataagent.models import AgentRun
 
@@ -128,7 +128,7 @@ def test_an_author_started_from_parts_is_told_to_assemble_them_and_every_call_is
     def run(role: str, params: dict[str, object], app: str, **kw: object) -> dict[str, object]:
         return {"svg": SVG}
 
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief()],
         arms=["svg@parts:planner+svgdraw-x"],

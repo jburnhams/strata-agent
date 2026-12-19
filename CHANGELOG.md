@@ -22,6 +22,14 @@ Found at the first deploy of #170: the worker's grouping step embedded 405 repor
 - Review round: the transaction is ended before the embedder is called (`_store_vectors` commits, then reads its rows again), so the database's idle-in-transaction timeout cannot kill a refresh that waits hours in the GPU queue; the worker wiring is tested (`worker` without `--once` passes a session factory) and so is a failing check inside the thread. Not changed: on the SQLite fallback the grouping thread and the pass use two engines (a locked write is logged and backed off, as any grouping failure is); the live store is Postgres.
 - Tests: the pass returns while the embedder blocks and no second refresh starts; a failing refresh, a session that cannot open and a failing check each back off.
 
+## 2026-12-19 (`claude/judge-review-default`)
+
+**The reviewing judge is the default for the svg arm** (`--no-judge-review` for the pairwise judge)
+Jonathan: "Default now", after the comparison on the live database (experiments `judge-review-2026-12-19/pairwise` and `/review`): every run met its brief with either judge, but the pairwise judge wasted about 1 judgement in 4 (13 `unverified`, 3 `same`, 1 `worse` of 65; the reviewer: none `unverified`, 1 `same` of 47) at similar quality and cost.
+- `diagrams/harness.py` (`run_diagram(judge_review=None)`: unset means the svg arm reviews and the shapes arm judges pairwise; the context records the resolved value for every svg run; a replay of a run recorded before this reads a missing value as pairwise, so old runs replay as they ran), `diagrams/arms.py` (unset passes through; asking for it on a shapes arm still raises), `cli.py` (`diagram` and `diagram-arms` take `--judge-review/--no-judge-review`).
+- Tests: `test_diagram_review.py` (the default, the opt-out, the old-run replay); `tests/utils/diagram_support.py` (`run` and the new `pairwise_compare` opt out, because the other diagram tests script the pairwise judge).
+- `docs/diagrams.md`: the reviewer is the default; the pairwise judge is what `--no-judge-review` and the shapes arm use.
+
 ## 2026-12-19 (`claude/lessons-kind`)
 
 **The lesson task is a kind of the authoring engine**
