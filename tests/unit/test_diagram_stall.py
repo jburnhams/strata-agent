@@ -2,11 +2,11 @@
 
 from pathlib import Path
 
-from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief
+from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief, pairwise_compare
 from sqlalchemy.orm import Session
 
 from strataagent import engine
-from strataagent.diagrams import arms, harness, judge
+from strataagent.diagrams import harness, judge
 from strataagent.models import AgentRun
 from strataagent.redraw.judge import Judgement
 
@@ -52,7 +52,7 @@ def test_a_complaint_given_three_times_lets_the_author_stop_and_the_run_says_it_
             [call(7, "Complete", status="blocked", summary="The hen stays too big: the brief rules the fix out.")],
         ],
     )
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief()],
         arms=["svg"],
@@ -82,7 +82,7 @@ def test_a_complaint_that_changes_is_not_a_repeat(db_session: Session, tmp_path:
         [("B", "no"), ("A", "no")],
         [[call(1, "write_svg", svg=GOOD)], [call(2, "judge")], [complete()]],
     )
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief()],
         arms=["svg"],

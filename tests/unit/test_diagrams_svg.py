@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief, results, run
+from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief, pairwise_compare, results, run
 from sqlalchemy.orm import Session
 
 from strataagent import artifacts, cli, engine, llm, worker
@@ -392,7 +392,18 @@ def test_the_command_draws_with_the_svg_arm(db_session: Session, tmp_path: Path,
     brief_file.write_text(make_brief().model_dump_json())
     out = tmp_path / "out.svg"
     code = cli.main(
-        ["diagram", str(brief_file), "--arm", "svg", "--font", FONT, "--out", str(out), "--no-retrospective"]
+        [
+            "diagram",
+            str(brief_file),
+            "--arm",
+            "svg",
+            "--font",
+            FONT,
+            "--out",
+            str(out),
+            "--no-retrospective",
+            "--no-judge-review",
+        ]
     )
     assert code == 0
     assert b'id="barn"' in out.read_bytes()
@@ -1000,7 +1011,7 @@ def test_an_unapproved_run_is_a_flagged_row_that_is_never_met_and_is_exported_wi
         criteria=[{"criterion": r, "status": "unmet", "evidence": "none"} for r in BRIEF.criteria()],
     )
     client = AuthorAndJudge([("A", "no")], [[_write(1)], [call(2, "judge")], [stop]])
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [BRIEF],
         arms=["svg"],

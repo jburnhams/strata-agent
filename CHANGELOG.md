@@ -7,6 +7,43 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 **A layout arm no longer holds a database transaction open while a specialist draws**
 The layout step read its run back and then asked the specialist model (up to 15 minutes to load and draw) with that read's transaction still open, so the database's 2 minute idle-in-transaction limit cut the connection (seen on the SVGThinker layout arms). It commits first, like every other model call. A probe over all 316 diagram tests found no other model call made inside a transaction.
 
+## 2026-12-19 (`claude/diagram-judge-review`)
+
+**The diagram judge as a reviewer: the SVG is the code, so the judge reads the diff** (`--judge-review`, svg arms, off by default)
+Jonathan: the drawing loop is write, edit, review, repeat; the judge should have the full SVG if it wants it, plus a high-resolution render it can crop.
+- `diagrams/review.py` (**new**): `review_step` runs a read-only reviewer child run (`diagram.review`) given the list the picture must get right, the element-by-element diff, what the code checks measured on the approved and the candidate drawing, both renders, and refs to the two sources, the line diff and two high-resolution renders. Tools: `Read`, `Grep`, `InspectXml`, `InspectImage` (any crop of a high-resolution render) and `Complete`. It returns the same `Judgement` the pairwise judge does; one verdict, no swapped order, so no `unverified`; a reply that is no verdict is asked for once more. With `--judge-cites` a complaint that copies no line of the list is dropped.
+- `diagrams/svg_harness.py` (`handle_judge`, `SvgSession.judge_review`, `new_session`, section child sessions), `diagrams/harness.py` (`_context` records `judge_review`, so a replay rebuilds the same session; `run_diagram` refuses it off the svg arm), `diagrams/arms.py`, `cli.py` (`strata-agent diagrams ... --judge-review`).
+- Why: the pairwise judge sees two PNGs only, so small real edits (a font size, an invented arrow removed) come back `same` or, when the two orders disagree, `unverified`, and are reverted; its complaints sometimes contradict the brief or a measurement. Not measured yet: the arm is compared with the pairwise judge on the corpus before it becomes the default.
+- `harness.judge_cost`: the run's `judge_cost_usd` counts the reviewer's child runs as well as the pairwise judge's (the review of this PR found the reviewer's spend was left out).
+- Tests: `test_diagram_review.py` (verdict parsing, the diff and measurement text, keep, revert, citing, a retry, two failures, the arm check, child runs recorded).
+
+## 2026-12-18 (`claude/cluster-nonblocking`)
+
+**The report grouping no longer holds up the worker while it waits for the GPU**
+Found at the first deploy of #170: the worker's grouping step embedded 405 reports through strata-models, where the low-priority `text-embed` job waited behind a running video-enhance job (up to two hours), and the worker's pass, which also drives queued runs, waited with it. Grouping was switched off (`strata-agent set cluster_reports false`) until this deploys.
+- `merge_named`: embeds first and only then resets `merged_into` and deletes stale group vectors, so a failed embed (the commit before the wait made the earlier writes permanent) leaves the previous merge links as they were; test `test_a_failed_embed_leaves_the_earlier_merge_links_alone`.
+- `reportclusters.AutoRefresh(session_factory=...)`: the refresh runs on a thread of its own, one at a time; a pass starts it and returns, and a pass that finds it still running does nothing. A failure (including one opening the session or in the cheap checks) is logged and waited out as before. Without a factory it still runs inside the pass (tests, `worker --once`).
+- `cli.cmd_worker` passes the shared session factory (`db.sessions()`) for the long-running worker.
+- Review round: the transaction is ended before the embedder is called (`_store_vectors` commits, then reads its rows again), so the database's idle-in-transaction timeout cannot kill a refresh that waits hours in the GPU queue; the worker wiring is tested (`worker` without `--once` passes a session factory) and so is a failing check inside the thread. Not changed: on the SQLite fallback the grouping thread and the pass use two engines (a locked write is logged and backed off, as any grouping failure is); the live store is Postgres.
+- Tests: the pass returns while the embedder blocks and no second refresh starts; a failing refresh, a session that cannot open and a failing check each back off.
+
+## 2026-12-19 (`claude/judge-review-default`)
+
+**The reviewing judge is the default for the svg arm** (`--no-judge-review` for the pairwise judge)
+Jonathan: "Default now", after the comparison on the live database (experiments `judge-review-2026-12-19/pairwise` and `/review`): every run met its brief with either judge, but the pairwise judge wasted about 1 judgement in 4 (13 `unverified`, 3 `same`, 1 `worse` of 65; the reviewer: none `unverified`, 1 `same` of 47) at similar quality and cost.
+- `diagrams/harness.py` (`run_diagram(judge_review=None)`: unset means the svg arm reviews and the shapes arm judges pairwise; the context records the resolved value for every svg run; a replay of a run recorded before this reads a missing value as pairwise, so old runs replay as they ran), `diagrams/arms.py` (unset passes through; asking for it on a shapes arm still raises), `cli.py` (`diagram` and `diagram-arms` take `--judge-review/--no-judge-review`).
+- Tests: `test_diagram_review.py` (the default, the opt-out, the old-run replay); `tests/utils/diagram_support.py` (`run` and the new `pairwise_compare` opt out, because the other diagram tests script the pairwise judge).
+- Review fix: the two `diagram-arms` CLI tests that script the pairwise judge now pass `--no-judge-review`.
+- `docs/diagrams.md`: the reviewer is the default; the pairwise judge is what `--no-judge-review` and the shapes arm use.
+
+## 2026-12-19 (`claude/stories-kind`)
+
+**The story task is a kind of the authoring engine**
+Jonathan: port stories, lessons, diagrams and redraw onto the one engine (lessons done in #175).
+- `authoring/kinds/story.py` (**new, kind-specific**): brief = the story spec, artifact = the story JSON, patch = the story task's `edit_story`. The code checks, blind judge, sanity reader, structure reader and their pass rules are the story task's own functions. The blind judge's gate (no blocker, every answer as the key) is applied in the reader, since a pass rule sees only the verdict. One model may fill author, judge and sanity (Jonathan, 2026-12-18), the story task still demands three. `strata-agent author story SPEC.json --models author=... judge=... sanity=...`. The story task is unchanged and stays the live path.
+- `stories/harness.py`, `stories/sanity.py` (**generic reader fixes**, found by the first all-Haiku run): the blind judge gets 8000 tokens (strata-python fixes 3500, which a verbose model overruns: an empty answer), the sanity schema is closed for the Anthropic API and gets 3000 tokens (was 900).
+- `tests/unit/test_authoring_story.py` (**new**), `docs/authoring.md` (third kind).
+
 ## 2026-12-19 (`claude/lessons-kind`)
 
 **The lesson task is a kind of the authoring engine**

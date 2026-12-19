@@ -86,31 +86,34 @@ def cmd_worker(args: argparse.Namespace) -> int:
     from strataagent import reportclusters
     from strataagent.reviewdata import hints
 
-    grouping = reportclusters.AutoRefresh(
-        hints.strata_embedder(base_url=settings.models_url(), app=reportclusters.EMBED_APP)
-    )
+    with db.sessions() as new_session:
+        # The grouping waits on the models service's GPU queue, so it runs on a thread of its own (one at a time) instead of holding the pass.
+        grouping = reportclusters.AutoRefresh(
+            hints.strata_embedder(base_url=settings.models_url(), app=reportclusters.EMBED_APP),
+            session_factory=None if args.once else new_session,
+        )
 
-    def _pass() -> None:
-        with db.session() as s:
-            touched = worker.tick(s, cluster_reports=grouping)
-        if args.json:
-            print(json.dumps([r.model_dump(mode="json") for r in touched]))
-        elif touched:
-            for r in touched:
-                print(f"  #{r.id:<4} {r.status:<12} turns={r.turns} job={r.pending_llm_job_id}")
+        def _pass() -> None:
+            with db.session() as s:
+                touched = worker.tick(s, cluster_reports=grouping)
+            if args.json:
+                print(json.dumps([r.model_dump(mode="json") for r in touched]))
+            elif touched:
+                for r in touched:
+                    print(f"  #{r.id:<4} {r.status:<12} turns={r.turns} job={r.pending_llm_job_id}")
 
-    if args.once:
-        _pass()
-        return 0
-    ticker = Ticker(  # pragma: no cover - long-running loop
-        max(0.1, float(args.poll_s)), _pass, name="strata-agent-worker", immediately=True
-    )
-    ticker.start()  # pragma: no cover
-    try:  # pragma: no cover
-        threading.Event().wait()
-    except KeyboardInterrupt:  # pragma: no cover
-        ticker.stop()
-    return 0  # pragma: no cover
+        if args.once:
+            _pass()
+            return 0
+        ticker = Ticker(  # pragma: no cover - long-running loop
+            max(0.1, float(args.poll_s)), _pass, name="strata-agent-worker", immediately=True
+        )
+        ticker.start()  # pragma: no cover
+        try:  # pragma: no cover
+            threading.Event().wait()
+        except KeyboardInterrupt:  # pragma: no cover
+            ticker.stop()
+        return 0  # pragma: no cover
 
 
 def cmd_runs(args: argparse.Namespace) -> int:
@@ -760,6 +763,7 @@ def cmd_diagram(a: argparse.Namespace) -> int:
             res = diagram_harness.run_diagram(
                 s,
                 brief,
+                judge_review=a.judge_review,
                 model=a.model,
                 judge_model=a.judge_model,
                 allow_paid=a.allow_paid,
@@ -1106,6 +1110,7 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             skip={(r.brief, r.arm, r.repeat) for r in earlier},
             experiment=a.experiment,
             judge_cites=a.judge_cites,
+            judge_review=a.judge_review,
         )
     rows = [*earlier, *rows]
     for r in rows:
@@ -1551,6 +1556,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     dg.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the run tree, judge included")
     dg.add_argument("--json", action="store_true")
     dg.add_argument("--no-retrospective", action="store_true", help="skip the after-run analysis")
+    dg.add_argument(
+        "--judge-review",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="svg arm: the judge is a reviewer with the source and crops (the default); --no-judge-review is the pairwise judge",
+    )
     dg.set_defaults(fn=cmd_diagram)
     ds_ = sub.add_parser(
         "diagram-search",
@@ -1636,6 +1647,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--judge-cites",
         action="store_true",
         help="svg arms: the judge must cite the requirement line behind each complaint; an uncited complaint does not count",
+    )
+    da.add_argument(
+        "--judge-review",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="svg arms: the judge is a reviewer with the SVG source, the diff, measurements and high-resolution crops "
+        "(the default); --no-judge-review is the pairwise look at two PNGs",
     )
     da.add_argument("--allow-paid", action="store_true", help="allow a model outside the free groups")
     da.add_argument("--max-turns", type=int, default=30)
