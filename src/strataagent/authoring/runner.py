@@ -61,10 +61,10 @@ def rebuild_session(
     run: AgentRun, spec: engine.RunSpec, session: DbSession, client: Any = None, root: Path | None = None
 ) -> Session:
     """Rebuild a run's artifact from its ledger: changes replayed in order, each reading applied from its record."""
-    del client
     c = spec.context
     kind = KINDS[str(c["kind"])]
     sess = new_session(kind, cast(dict[str, Any], c["brief"]), cast(dict[str, str], c["models"]))
+    sess.client = client
     for src in cast(
         list[dict[str, str]], c.get("sources") or []
     ):  # the readers' sources, from the artifacts stored at the start
@@ -139,14 +139,13 @@ def finalize_run(s: DbSession, run: AgentRun, *, root: Path | None = None) -> Au
 
 def tools_for_run(run: AgentRun, *, root: Path | None = None, llm_client: llm.LlmClient | None = None) -> ToolGroup:
     """Worker hook: the tool group for an authoring run, with its artifact rebuilt from the ledger."""
-    del llm_client
     importlib.import_module("strataagent.authoring.kinds")  # registers every kind
 
     s = object_session(run)
     if s is None:
         raise RuntimeError("An authoring run must be attached to a session to rebuild its tools.")
     spec = engine.RunSpec.model_validate_json(run.spec_json)
-    return build_tool_group(rebuild_session(run, spec, s, root=root))
+    return build_tool_group(rebuild_session(run, spec, s, client=llm_client, root=root))
 
 
 def store_sources(
@@ -203,6 +202,7 @@ def run_authoring(
     check_models(kind, models)
     client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
     sess = new_session(kind, brief, models, reader_fns)
+    sess.client = client
     refs = store_sources(s, kind, brief, sess, root)
     tools = build_tool_group(sess)
     user = (
@@ -219,7 +219,7 @@ def run_authoring(
         initial_user_message=user,
         max_tokens=16_000,
         budgets=engine.RunBudgets(max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=2_000_000),
-        criteria=kind.criteria,
+        criteria=kind.criteria_of(brief),
         context={
             "workload": WORKLOAD,
             "kind": kind.name,

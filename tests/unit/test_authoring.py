@@ -739,3 +739,51 @@ def test_a_reading_shows_its_summary_findings_and_problems_and_an_unknown_run_is
     assert client.get("/api/authoring").status_code == 200
     assert isinstance(client.get("/api/authoring").json(), list)
     assert client.get("/api/authoring/99999").status_code == 404
+
+
+def test_a_kind_can_take_criteria_from_the_brief_show_the_author_its_picture_and_give_a_reader_the_run(
+    db_session: Session, tmp_path: Path
+):
+    seen: list[Any] = []
+
+    def reader(_b: Any, a: Any, _m: str, _approved: Any, rc: Any) -> Verdict:
+        seen.append((a["text"], rc.client is not None, rc.tool is not None))
+        return {"ok": True, "done": True}
+
+    drawn = register(
+        Kind(
+            name="fake_visual",
+            mode="keep_revert",
+            system_prompt="Draw.",
+            criteria=[],
+            criteria_for=lambda b: [f"The picture shows {b['about']}."],
+            render=lambda _b, a: (b"\x89PNG-" + a["text"].encode(), "image/png"),
+            shape_problems=lambda a: [] if isinstance(a, dict) and "text" in a else ["needs a text"],
+            apply_patch=_apply,
+            readers=(Reader("judge", "A judge.", reader, _pass, model_key="judge", wants_context=True),),
+        )
+    )
+    assert drawn.criteria_of(BRIEF) == ["The picture shows a cat."]
+    client = Author(
+        [
+            [_call(1, "write", artifact={"text": "cat"})],
+            [_call(2, "judge")],
+            [
+                _call(
+                    99,
+                    "Complete",
+                    status="done",
+                    summary="finished",
+                    criteria=[{"criterion": "The picture shows a cat.", "status": "met", "evidence": "judge"}],
+                )
+            ],
+        ]
+    )
+    res, art = runner.run_authoring(
+        db_session, drawn, BRIEF, models={"author": "a", "judge": "j"}, llm_client=client, root=tmp_path, max_turns=6
+    )
+    assert res.approved
+    assert art == {"text": "cat"}
+    assert seen == [("cat", True, True)]
+    shown = [m for r in client.requests for m in r.messages if "artifact://" in str(m)]
+    assert shown  # the answer to the write carried the picture's artifact ref
