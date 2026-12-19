@@ -22,7 +22,7 @@ Jonathan: a review that found nothing left no trace on the pull request, so a qu
 
 
 **Authoring runs offer code mode on a proportion of runs** (generic engine)
-Jonathan: code mode shows what tools an agent would like, so offer it on some runs as the review agent does. The setting `authoring_code_mode` (`off|python` by default) is drawn per run and recorded in the run context; `run_python` has host functions to read and change the artifact. `ReportProblem` was already in every run.
+Jonathan: code mode shows what tools an agent would like, so offer it on some runs as the review agent does. The setting `authoring_code_mode` (`off|python` by default) is drawn per run and recorded in the run context; `run_python` has host functions to read and change the artifact. ReportProblem, which was in every run, is now offered to a share of runs too (`authoring_report_problem_share`, default 15%), drawn and recorded the same way.
 
 
 **The PR reviewer can file problems with its own tools, for a share of reviews** (`review_tool_shares ReportProblem=10`)

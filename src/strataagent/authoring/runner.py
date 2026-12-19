@@ -67,6 +67,7 @@ def rebuild_session(
     sess = new_session(kind, cast(dict[str, Any], c["brief"]), cast(dict[str, str], c["models"]))
     sess.client = client
     sess.code_mode = str(c.get("code_mode") or "off")
+    sess.report_problem = bool(c.get("report_problem"))
     for src in cast(
         list[dict[str, str]], c.get("sources") or []
     ):  # the readers' sources, from the artifacts stored at the start
@@ -213,6 +214,7 @@ def run_authoring(
     sess = new_session(kind, brief, models, reader_fns)
     sess.client = client
     sess.code_mode = code_mode or draw_code_mode()
+    sess.report_problem = secrets.randbelow(100) < settings.authoring_report_problem_share()
     refs = store_sources(s, kind, brief, sess, root)
     tools = build_tool_group(sess)
     user = (
@@ -236,6 +238,7 @@ def run_authoring(
             "brief": dict(brief),
             "models": dict(models),
             "code_mode": sess.code_mode,
+            "report_problem": sess.report_problem,
             "sources": [{"name": n, "sha256": sha} for n, _, sha, _ in refs],
         },
     )

@@ -188,7 +188,8 @@ def build_tool_group(sess: Session) -> ToolGroup:
     ]
     specs += _code_tools(sess, handle_write_value=_apply_write, handle_edit_value=_apply_edit)
     complete = make_complete_tool(criteria=kind.criteria_of(sess.brief), check=check_complete, check_every_status=True)
-    return ToolGroup([*specs, *keel_builtin_tools(), complete])
+    builtins = [t for t in keel_builtin_tools() if sess.report_problem or t.name != "ReportProblem"]
+    return ToolGroup([*specs, *builtins, complete])
 
 
 def _readings(sess: Session) -> dict[str, dict[str, Any]]:

@@ -209,6 +209,17 @@ def _code_mode(value: str) -> str:
     return "|".join(alts)
 
 
+def _percent(value: str) -> str:
+    """A whole number from 0 to 100."""
+    try:
+        n = int(value)
+    except ValueError:
+        n = -1
+    if not 0 <= n <= 100:
+        raise ValueError(f"a share is a whole number from 0 to 100, not {value!r}")
+    return str(n)
+
+
 def _tool_reveal(value: str) -> str:
     """`name=brief|deferred` pairs, as the setting keeps them, or alternatives of them separated by `|` (review/reveal.py, review/choice.py)."""
     from strataagent.review import choice, reveal
@@ -340,6 +351,7 @@ SETTINGS = Settings(
         ),
         Setting("round_spec_sanity_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
         Setting("authoring_code_mode", default="off|python", normalise=_code_mode),
+        Setting("authoring_report_problem_share", default="15", normalise=_percent),
         Setting("authoring_flashtap_dir", default="~/code/github/flashtap", normalise=non_empty),
     ],
 )
@@ -558,6 +570,11 @@ def round_spec_sanity_model() -> str:
 def authoring_code_mode() -> str:
     """Alternatives (`off|python`, equal chance, one drawn for each authoring run and recorded on it) for whether the author is given a code tool."""
     return SETTINGS.get("authoring_code_mode")
+
+
+def authoring_report_problem_share() -> int:
+    """The percentage of authoring runs that are given ReportProblem (drawn for each run and recorded on it)."""
+    return int(SETTINGS.get("authoring_report_problem_share"))
 
 
 def authoring_flashtap_dir() -> str:

@@ -11,7 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from strataagent import engine, llm, settings, worker
-from strataagent.authoring import candidates, runner
+from strataagent.authoring import candidates, runner, tools
 from strataagent.authoring.kind import Kind, Reader, Source, Verdict, register
 from strataagent.models import (
     AgentRun,
@@ -833,3 +833,13 @@ def test_the_code_mode_is_drawn_from_the_setting_and_a_run_without_it_has_no_cod
     assert {runner.draw_code_mode() for _ in range(60)} == {"off", "python"}
     with pytest.raises(ValueError, match="off or python"):
         settings._code_mode("off|rust")
+
+
+def test_report_problem_is_offered_to_a_share_of_runs_and_recorded(monkeypatch: pytest.MonkeyPatch):
+    with pytest.raises(ValueError, match="0 to 100"):
+        settings._percent("150")
+    sess = runner.new_session(GATE, BRIEF, MODELS)
+    names = lambda s: {sp.name for sp, _ in tools.build_tool_group(s)._by_public_name.values()}  # noqa: E731
+    assert "ReportProblem" not in names(sess)
+    sess.report_problem = True
+    assert "ReportProblem" in names(sess)

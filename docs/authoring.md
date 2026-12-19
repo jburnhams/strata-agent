@@ -103,7 +103,7 @@ Three **generic engine additions** came with it (any kind may use them): `Kind.c
 
 ## Code mode (a drawn option)
 
-On a proportion of runs the author also gets `run_python`: a sandbox where `artifact()`, `brief()`, `problems()`, `write(artifact)` and `edit(patch)` are host functions, so it can inspect and change the work in code. The setting `authoring_code_mode` is `off`, `python`, or alternatives like `off|python` (the default), drawn per run with equal chance and recorded in the run's context as `code_mode`, like the review options. A rebuilt run keeps its mode and replays `run_python` calls. It shows which tools an author would like, and runs with and without it can be compared over time. `ReportProblem` is in every authoring run already. CLI: `author ... --code-mode off|python`.
+On a proportion of runs the author also gets `run_python`: a sandbox where `artifact()`, `brief()`, `problems()`, `write(artifact)` and `edit(patch)` are host functions, so it can inspect and change the work in code. The setting `authoring_code_mode` is `off`, `python`, or alternatives like `off|python` (the default), drawn per run with equal chance and recorded in the run's context as `code_mode`, like the review options. A rebuilt run keeps its mode and replays `run_python` calls. It shows which tools an author would like, and runs with and without it can be compared over time. `ReportProblem` is offered to a share of runs, the setting `authoring_report_problem_share` (a percentage, default 15), drawn per run and recorded as `report_problem`; it was in every run before. CLI: `author ... --code-mode off|python`.
 
 ## The Authoring page
 
