@@ -9,6 +9,13 @@ Jonathan: a review that finished "clean" after six failed tool calls should read
 - `review/friction.py` (**new**): `Friction`, summed from the agent runs of a review's pipeline run (each run's digest, its `llm_error` events, and a second run of the same stage). `review/status.py` adds `Errors (retries): tool 6 (2), model 1 (3), agent 0 (0)` after the token line; `review/listing.py` and `GET /api/reviews` carry `friction` per review; the Reviews page shows it (`web/src/screens/ReviewsScreen.tsx`, fixtures, `openapi.json`, generated types, visual baselines).
 - `llm.py`: `LlmResponse.retries` and `LlmError.retries` count the client's waits and resends (a restart, an overloaded provider, a lost job, a fallback), tallied per calling thread because parallel reviews share one client; `engine.py` records them on the `llm_response` and error events and in the run digest.
 - Docs: `docs/review.md` ("Errors and retries in the review stats"). Tests: `test_review_friction.py`, `test_engine.py`.
+## 2026-12-18 (`claude/lenient-line-windows`)
+
+**ReadFile accepts a line window however a model writes it** (`[340, 380]`, `(a-b)`, `lines 4-5`, `[4, 5]`)
+Jonathan: be lenient where the intent is clear, strict with a helpful error otherwise. The retrospective of 61 PR reviews found 24 reports of `ReadFile` refusing `[a, b]`-style windows, each costing a turn.
+- `repogit.parse_window` (**new**): the one parser for a `lines` argument: `120-160`, `120:160`, `L120-L160`, `120-`, `120`, with optional brackets or parentheses or a `lines` prefix, the integer 120 and the list `[120, 160]`. `repotools._window` (ReadFile) and `repogit._line_range` (blame) both use it, so a spelling that works in one works in the other.
+- A window that parses as nothing (a list of three, strings, a dict) is refused with the caller's own value in the message; it no longer reads the whole file silently.
+- Tests: `test_repogit.py` (every spelling, `[4]`, `120-`, invalid values refused, blame with the new spellings).
 
 ## 2026-12-18 (`claude/post-clean-review-summary`)
 

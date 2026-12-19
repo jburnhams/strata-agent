@@ -148,16 +148,33 @@ def _clean(text: Any) -> str:
     return text.strip() if isinstance(text, str) else ""
 
 
-def _line_range(args: dict[str, Any]) -> tuple[int, int] | None:
-    """(first, last) line from `lines` ("120-160", "120:160", "L120-L160", "120") or start_line/end_line."""
-    raw = args.get("lines")
+_LINES_RE = re.compile(r"\s*L?(\d+)\s*(?:(?:-|:|,|\.\.|\u2013|to)\s*L?(\d+)?)?\s*", re.IGNORECASE)
+_BRACKETS_RE = re.compile(r"^\s*(?:lines?\s*[:=]?\s*)?[\[(]?|[\])]\s*$", re.IGNORECASE)
+
+
+def parse_window(raw: Any) -> tuple[int, int | None] | None:
+    """(first, last or None) of a `lines` argument in any spelling a model uses: `120-160`, `120:160`, `L120-L160`, `120-`, `120`, also
+    `[120, 160]`, `(120-160)`, `lines 120-160`, the integer 120 or the list [120, 160]; None when it is none of them. One parser for every
+    tool that takes `lines` (ReadFile, blame), so a spelling that works in one works in the other."""
     if isinstance(raw, int) and not isinstance(raw, bool):
-        return raw, raw
-    if isinstance(raw, str) and raw.strip():
-        m = re.fullmatch(r"\s*L?(\d+)\s*(?:(?:-|:|,|\.\.|\u2013|to)\s*L?(\d+))?\s*", raw)
+        return raw, None
+    if isinstance(raw, list):
+        items = cast(list[Any], raw)
+        if 1 <= len(items) <= 2 and all(isinstance(i, int) and not isinstance(i, bool) for i in items):
+            return cast(int, items[0]), cast(int, items[1]) if len(items) == 2 else None
+        return None
+    if isinstance(raw, str):
+        m = _LINES_RE.fullmatch(_BRACKETS_RE.sub("", raw))
         if m:
-            a = int(m.group(1))
-            return a, int(m.group(2) or a)
+            return int(m.group(1)), int(m.group(2)) if m.group(2) else None
+    return None
+
+
+def _line_range(args: dict[str, Any]) -> tuple[int, int] | None:
+    """(first, last) line from `lines` (see `parse_window`) or start_line/end_line."""
+    window = parse_window(args.get("lines"))
+    if window is not None:
+        return window[0], window[1] if window[1] is not None else window[0]
     s, e = args.get("start_line"), args.get("end_line")
     if isinstance(s, int) and not isinstance(s, bool):
         return s, e if isinstance(e, int) and not isinstance(e, bool) else s
