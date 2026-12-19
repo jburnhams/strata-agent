@@ -60,29 +60,31 @@ def test_the_author_is_shown_the_render_as_a_png():
     assert data[:4] == b"\x89PNG"
 
 
-class _Ref:
-    sha256 = "abc"
-
-
-def test_the_judge_reader_asks_the_pairwise_judge_and_a_broken_position_reverts_without_asking(
+def test_the_judge_reader_asks_the_reviewing_judge_and_a_broken_position_reverts_without_asking(
     monkeypatch: pytest.MonkeyPatch,
 ):
     asked: list[Any] = []
-    monkeypatch.setattr(dk.diagram_harness, "store_artifact", lambda _c, _d, **_k: _Ref())
 
     def fake(_ctx: Any, **kw: Any) -> Judgement:
         asked.append(kw)
-        return Judgement(verdict="better", done="yes", worst_part="none", reason="ok")
+        return Judgement(
+            verdict="better", done="yes", worst_part="none", reason="ok", citation="rubric line", ungrounded="too small"
+        )
 
-    monkeypatch.setattr(dk.judge, "judge_step", fake)
+    monkeypatch.setattr(dk.review, "review_step", fake)
     rc = ReaderContext(tool=object(), client=object())
     got = dk.judge_reader(BRIEF, {"svg": GOOD}, "m", None, rc)
     assert got["verdict"] == "better"
     assert got["done"] == "yes"
     assert dk.judge_passes(got)[0] is True
     assert dk.judge_done(got)
-    assert asked[0]["reference_sha"] is None
-    assert asked[0]["rubric"] == make_brief(font_family="Instrument Sans").rubric()
+    assert asked[0]["brief"].title == BRIEF["title"]
+    assert asked[0]["approved"] != asked[0]["candidate"]  # the blank drawing against the first draft
+    assert asked[0]["approved_report"] is not asked[0]["candidate_report"]
+    assert asked[0]["candidate_report"].relations  # the candidate's own measurements, not the approved drawing's
+    assert got["citation"] == "rubric line"
+    assert got["ignored_complaint"] == "too small"
+    assert any("set aside" in w for w in dk.judge_passes(got)[1])
     # the hen moves to the right of the barn: a position the approved drawing had right now fails, so no judge is asked
     moved = GOOD.replace('x="40" y="80"', 'x="290" y="80"')
     asked.clear()
@@ -95,12 +97,10 @@ def test_the_judge_reader_asks_the_pairwise_judge_and_a_broken_position_reverts_
 
 
 def test_a_judge_that_cannot_run_is_an_error_not_a_verdict(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(dk.diagram_harness, "store_artifact", lambda _c, _d, **_k: _Ref())
-
     def boom(_ctx: Any, **_kw: Any) -> Judgement:
         raise JudgeFailed("no answer")
 
-    monkeypatch.setattr(dk.judge, "judge_step", boom)
+    monkeypatch.setattr(dk.review, "review_step", boom)
     with pytest.raises(RuntimeError, match="could not run"):
         dk.judge_reader(BRIEF, {"svg": GOOD}, "m", None, ReaderContext(tool=object(), client=object()))
     same = {"verdict": "same", "done": "no", "reason": "r", "worst_part": "w", "worst_element": ""}
