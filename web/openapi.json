@@ -4851,12 +4851,20 @@
    },
    "StrataAgentSettings": {
     "properties": {
+     "authoring_code_mode": {
+      "title": "Authoring Code Mode",
+      "type": "string"
+     },
      "authoring_flashtap_dir": {
       "title": "Authoring Flashtap Dir",
       "type": "string"
      },
      "authoring_model": {
       "title": "Authoring Model",
+      "type": "string"
+     },
+     "authoring_report_problem_share": {
+      "title": "Authoring Report Problem Share",
       "type": "string"
      },
      "cluster_merge_similarity": {
@@ -5121,6 +5129,8 @@
      "round_spec_review_model",
      "round_spec_review_solver_model",
      "round_spec_sanity_model",
+     "authoring_code_mode",
+     "authoring_report_problem_share",
      "authoring_flashtap_dir"
     ],
     "title": "StrataAgentSettings",
