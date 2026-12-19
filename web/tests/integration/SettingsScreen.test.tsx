@@ -50,6 +50,8 @@ describe('Settings', () => {
       round_spec_review_solver_model: 'nemotron',
       round_spec_sanity_model: 'gemini-flash',
       authoring_flashtap_dir: '~/code/github/flashtap',
+      authoring_code_mode: 'off|python',
+      authoring_report_problem_share: '15',
       review_llm_timeout: '1800',
       review_model: 'claude-haiku',
       review_post: 'false',
