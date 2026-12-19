@@ -114,7 +114,7 @@ def test_the_command_prints_a_table_and_writes_the_rows(
     brief_file = tmp_path / "brief.json"
     brief_file.write_text(make_brief().model_dump_json())
     out = tmp_path / "arms.json"
-    assert cli.main(["diagram-arms", str(brief_file), "--font", FONT, "--out", str(out)]) == 0
+    assert cli.main(["diagram-arms", str(brief_file), "--font", FONT, "--out", str(out), "--no-judge-review"]) == 0
     printed = capsys.readouterr().out
     assert "shapes" in printed
     assert "1/1" in printed
@@ -290,7 +290,19 @@ def test_the_arms_and_report_commands_run_resume_and_print_tables(
     steps = [[call(1, "write_svg", svg=GOOD_SVG)], [call(2, "judge")], [complete()]]
     monkeypatch.setattr(llm, "StrataModelsClient", lambda **_: AuthorAndJudge([("B", "yes")], steps))
     out, rep = tmp_path / "out.json", tmp_path / "rep.json"
-    args = ["diagram-arms", str(corpus), "--arms", "svg:monty_xml", "--tier", "2", "--font", FONT, "--out", str(out)]
+    args = [
+        "diagram-arms",
+        str(corpus),
+        "--arms",
+        "svg:monty_xml",
+        "--tier",
+        "2",
+        "--font",
+        FONT,
+        "--out",
+        str(out),
+        "--no-judge-review",
+    ]
     assert cli.main(args) == 0
     assert "Tier 2" in capsys.readouterr().out
     assert json.loads(out.read_text())["rows"][0]["tier"] == 2
