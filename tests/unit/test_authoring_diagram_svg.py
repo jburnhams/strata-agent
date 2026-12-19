@@ -67,7 +67,9 @@ def test_the_judge_reader_asks_the_reviewing_judge_and_a_broken_position_reverts
 
     def fake(_ctx: Any, **kw: Any) -> Judgement:
         asked.append(kw)
-        return Judgement(verdict="better", done="yes", worst_part="none", reason="ok", citation="")
+        return Judgement(
+            verdict="better", done="yes", worst_part="none", reason="ok", citation="rubric line", ungrounded="too small"
+        )
 
     monkeypatch.setattr(dk.review, "review_step", fake)
     rc = ReaderContext(tool=object(), client=object())
@@ -78,6 +80,11 @@ def test_the_judge_reader_asks_the_reviewing_judge_and_a_broken_position_reverts
     assert dk.judge_done(got)
     assert asked[0]["brief"].title == BRIEF["title"]
     assert asked[0]["approved"] != asked[0]["candidate"]  # the blank drawing against the first draft
+    assert asked[0]["approved_report"] is not asked[0]["candidate_report"]
+    assert asked[0]["candidate_report"].relations  # the candidate's own measurements, not the approved drawing's
+    assert got["citation"] == "rubric line"
+    assert got["ignored_complaint"] == "too small"
+    assert any("set aside" in w for w in dk.judge_passes(got)[1])
     # the hen moves to the right of the barn: a position the approved drawing had right now fails, so no judge is asked
     moved = GOOD.replace('x="40" y="80"', 'x="290" y="80"')
     asked.clear()

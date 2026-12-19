@@ -173,6 +173,7 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
         "worst_element": v.worst_element,
         "citation": v.citation,
         "reason": v.reason,
+        **({"ignored_complaint": v.ungrounded} if v.ungrounded else {}),
     }
 
 
@@ -185,6 +186,8 @@ def judge_passes(v: Verdict) -> tuple[bool, list[str]]:
     )
     if v.get("worst_part"):
         why.append(f"worst: {v['worst_part']} ({v.get('worst_element') or 'the picture as a whole'})"[:240])
+    if v.get("ignored_complaint"):
+        why.append(f"a complaint the rubric did not back was set aside: {v['ignored_complaint']}"[:240])
     return kept, why
 
 
