@@ -179,3 +179,23 @@ def test_the_settings_are_whole_numbers_and_a_percent() -> None:
     ):
         with pytest.raises(ValueError, match=r"whole number|percent"):
             settings.SETTINGS.save({name: bad})
+
+
+def test_a_manual_retrospective_of_another_kind_of_run_does_not_use_up_the_reviews_allowance(
+    db_session: Session,
+) -> None:
+    other = _review(db_session, "failed", template="diagram.draw-svg")
+    retrospective.analyse(db_session, other, client=Reader(), model="m")
+    _review(db_session, "failed")
+    assert len(reviewretro.pick(db_session, per_day=1, random_percent=0)) == 1
+
+
+def test_an_analysis_spec_is_read_once_however_many_passes_look(db_session: Session) -> None:
+    done = _review(db_session, "failed")
+    retrospective.analyse(db_session, done, client=Reader(), model="m")
+    _review(db_session, "failed")
+    known: dict[int, int | None] = {}
+    first = reviewretro.pick(db_session, per_day=10, random_percent=0, known=known)
+    assert list(known.values()) == [done]
+    known[next(iter(known))] = done  # what a later pass finds already parsed
+    assert reviewretro.pick(db_session, per_day=10, random_percent=0, known=known) == first

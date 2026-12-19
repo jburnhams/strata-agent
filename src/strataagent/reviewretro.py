@@ -68,16 +68,29 @@ def signatures(s: Session, run_ids: list[int]) -> dict[int, set[str]]:
     return out
 
 
-def _analysed_ids(s: Session, since: datetime.datetime) -> list[int]:
-    """The runs analysed since `since` (read from the analysis runs' context)."""
-    ids: list[int] = []
-    for spec in s.scalars(
-        select(AgentRun.spec_json).where(AgentRun.template_name == retrospective.TEMPLATE, AgentRun.created >= since)
-    ):
-        analysed = cast(dict[str, Any], json.loads(spec).get("context") or {}).get("analysed_run")
-        if isinstance(analysed, int):
-            ids.append(analysed)
-    return ids
+_context_of: dict[
+    int, int | None
+] = {}  # analysis run id -> the run it analysed; an analysis's spec never changes, so it is parsed once
+
+
+def _analysed_ids(s: Session, since: datetime.datetime, known: dict[int, int | None]) -> list[int]:
+    """The PR reviews analysed since `since`. Only ids and dates are read for the window; the spec of an analysis (it carries a transcript
+    of up to 24,000 characters) is read once per analysis (`known`: analysis run id -> the run it analysed, kept by the worker step; an analysis's spec never changes), not on every pass; a manual retrospective of
+    another kind of run is not counted."""
+    window = list(
+        s.execute(
+            select(AgentRun.id).where(AgentRun.template_name == retrospective.TEMPLATE, AgentRun.created >= since)
+        ).scalars()
+    )
+    for run_id in [i for i in window if i not in known]:
+        spec = s.scalar(select(AgentRun.spec_json).where(AgentRun.id == run_id))
+        analysed = cast(dict[str, Any], json.loads(spec or "{}").get("context") or {}).get("analysed_run")
+        known[run_id] = analysed if isinstance(analysed, int) else None
+    ids = [a for i in window if (a := known.get(i)) is not None]
+    if not ids:
+        return []
+    reviews = set(s.scalars(select(AgentRun.id).where(AgentRun.id.in_(ids), AgentRun.template_name == TEMPLATE)))
+    return [i for i in ids if i in reviews]
 
 
 def randomly(run_id: int, percent: int) -> bool:
@@ -86,46 +99,54 @@ def randomly(run_id: int, percent: int) -> bool:
 
 
 def pick(
-    s: Session, *, now: datetime.datetime | None = None, per_day: int | None = None, random_percent: int | None = None
+    s: Session,
+    *,
+    now: datetime.datetime | None = None,
+    per_day: int | None = None,
+    random_percent: int | None = None,
+    known: dict[int, int | None] | None = None,
 ) -> list[tuple[int, str]]:
     """The finished reviews to analyse now, as (run id, why), the most worth reading first, at most what is left of today's allowance."""
     now = now or datetime.datetime.now(datetime.UTC)
+    known = {} if known is None else known
     per_day = settings.review_retrospect_per_day() if per_day is None else per_day
     percent = settings.review_retrospect_random() if random_percent is None else random_percent
-    done_today = len(_analysed_ids(s, now - datetime.timedelta(days=1)))
+    done_today = len(_analysed_ids(s, now - datetime.timedelta(days=1), known))
     room = per_day - done_today
     if room <= 0:
         return []
-    analysed = set(_analysed_ids(s, now - datetime.timedelta(days=RECENT_DAYS * 5)))
-    candidates = list(
-        s.scalars(
-            select(AgentRun)
-            .where(
-                AgentRun.template_name == TEMPLATE,
-                AgentRun.status.in_(engine.TERMINAL_STATUSES),
-                AgentRun.created >= now - datetime.timedelta(days=RECENT_DAYS),
-            )
-            .order_by(AgentRun.id.desc())
+    window = _analysed_ids(
+        s, now - datetime.timedelta(days=max(SEEN_DAYS, RECENT_DAYS)), known
+    )  # read once for the three uses below
+    analysed = set(window)
+    # Only the id and status of each candidate: a review's spec holds its whole diff.
+    rows = s.execute(
+        select(AgentRun.id, AgentRun.status)
+        .where(
+            AgentRun.template_name == TEMPLATE,
+            AgentRun.status.in_(engine.TERMINAL_STATUSES),
+            AgentRun.created >= now - datetime.timedelta(days=RECENT_DAYS),
         )
-    )
-    candidates = [r for r in candidates if r.id not in analysed]
+        .order_by(AgentRun.id.desc())
+    ).all()
+    candidates = [(i, status) for i, status in rows if i not in analysed]
     seen: set[str] = set()
-    for sigs in signatures(s, _analysed_ids(s, now - datetime.timedelta(days=SEEN_DAYS))).values():
+    for sigs in signatures(s, window).values():
         seen |= sigs
-    errors = signatures(s, [r.id for r in candidates])
-    failed = [(r.id, f"ended {r.status}") for r in candidates if r.status in ("failed", "budget_exhausted")]
+    errors = signatures(s, [i for i, _ in candidates])
+    failed = [(i, f"ended {status}") for i, status in candidates if status in ("failed", "budget_exhausted")]
     chosen = {i for i, _ in failed}
     novel: list[tuple[int, str]] = []
     claimed: set[str] = set()  # two picks of this pass with the same new signature are one pick
-    for r in candidates:
-        fresh = errors.get(r.id, set()) - seen - claimed
-        if r.id not in chosen and fresh:
-            novel.append((r.id, f"new error: {sorted(fresh)[0]}"))
+    for i, _ in candidates:
+        fresh = errors.get(i, set()) - seen - claimed
+        if i not in chosen and fresh:
+            novel.append((i, f"new error: {sorted(fresh)[0]}"))
             claimed |= fresh
-            chosen.add(r.id)
+            chosen.add(i)
     # Most errors first among the new ones: those are the runs that struggled the most.
     novel.sort(key=lambda t: -len(errors.get(t[0], ())))
-    rest = [(r.id, "random sample") for r in candidates if r.id not in chosen and randomly(r.id, percent)]
+    rest = [(i, "random sample") for i, _ in candidates if i not in chosen and randomly(i, percent)]
     return [*failed, *novel, *rest][:room]
 
 
@@ -146,12 +167,13 @@ class AutoRetrospect:
         self.session_factory = session_factory
         self.backoff_s = backoff_s
         self.next_at = 0.0
+        self.known: dict[int, int | None] = {}  # what each analysis analysed, parsed once (`pick`)
         self.thread: threading.Thread | None = None
 
     def _work(self, s: Session, client: llm.LlmClient) -> list[int]:
         done: list[int] = []
         try:
-            for run_id, why in pick(s)[:PER_PASS]:
+            for run_id, why in pick(s, known=self.known)[:PER_PASS]:
                 found = retrospective.analyse(s, run_id, client=client, model=settings.review_retrospect_model())
                 logger.info("retrospective on review run %d (%s): %d reports", run_id, why, len(found))
                 done.append(run_id)
