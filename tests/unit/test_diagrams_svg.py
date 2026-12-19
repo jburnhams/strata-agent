@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief, results, run
+from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief, pairwise_compare, results, run
 from sqlalchemy.orm import Session
 
 from strataagent import artifacts, cli, engine, llm, worker
@@ -392,7 +392,18 @@ def test_the_command_draws_with_the_svg_arm(db_session: Session, tmp_path: Path,
     brief_file.write_text(make_brief().model_dump_json())
     out = tmp_path / "out.svg"
     code = cli.main(
-        ["diagram", str(brief_file), "--arm", "svg", "--font", FONT, "--out", str(out), "--no-retrospective"]
+        [
+            "diagram",
+            str(brief_file),
+            "--arm",
+            "svg",
+            "--font",
+            FONT,
+            "--out",
+            str(out),
+            "--no-retrospective",
+            "--no-judge-review",
+        ]
     )
     assert code == 0
     assert b'id="barn"' in out.read_bytes()
@@ -1000,7 +1011,7 @@ def test_an_unapproved_run_is_a_flagged_row_that_is_never_met_and_is_exported_wi
         criteria=[{"criterion": r, "status": "unmet", "evidence": "none"} for r in BRIEF.criteria()],
     )
     client = AuthorAndJudge([("A", "no")], [[_write(1)], [call(2, "judge")], [stop]])
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [BRIEF],
         arms=["svg"],
@@ -1061,3 +1072,20 @@ def test_a_run_whose_calls_reuse_an_id_is_rebuilt_with_each_calls_own_result(db_
     rebuilt = harness.rebuild_session(db_session, row, spec, root=tmp_path, client=None)
     assert isinstance(rebuilt, svg_harness.SvgSession)
     assert 'id="hen"' in rebuilt.approved
+
+
+def test_a_reverted_same_verdict_that_is_good_enough_settles_only_an_approved_drawing():
+    from strataagent.diagrams.brief import DiagramBrief
+    from strataagent.diagrams.svg_harness import SvgSession
+
+    brief = DiagramBrief.model_validate(
+        {"title": "t", "width": 100, "height": 100, "elements": [], "requirements": ["r"]}
+    )
+    vs = SvgSession(brief=brief, font_files=[], judge_model="m", client=None, source="<svg/>", approved="<svg/>")
+    vs.apply_judgement(kept=False, done=True)  # nothing approved yet: a verdict about nothing settles nothing
+    assert not vs.approved_done
+    vs.apply_judgement(kept=True, done=False)
+    vs.apply_judgement(kept=False, done=True)  # a later step judged "same" and good enough: the approved one is
+    assert vs.approved_done
+    vs.apply_judgement(kept=False, done=False)  # a verdict that settles nothing does not take it back
+    assert vs.approved_done

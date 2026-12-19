@@ -13,6 +13,7 @@ Verdict = Literal["pass", "review", "fail"]
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
+    "additionalProperties": False,  # the Anthropic API refuses an object schema without it
     "required": [
         "makes_sense",
         "language_clear",
@@ -100,7 +101,7 @@ def ask(story: Mapping[str, Any], *, model: str, app: str = "strata-agent") -> d
         model=model,
         priority="low",
         schema=SCHEMA,
-        max_tokens=900,
+        max_tokens=3000,
         temperature=0,
     )
     return parse(answer.get("json") or answer.get("text"))

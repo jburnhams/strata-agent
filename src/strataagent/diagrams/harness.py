@@ -14,7 +14,9 @@ Rules this module enforces so a prompt does not have to:
 - a step that is not `better` is reverted by the harness, and so is one the judge likes that **breaks a position that
   held in the approved drawing**: the judge sees a picture, a number sees a box (`checks.py`);
 - `Complete(done)` needs every requirement accounted for as `met` (the brief's requirements, frozen at the start),
-  a judge verdict that the approved drawing is good enough to stop, and every code check passing on it;
+  a judge verdict that the approved drawing is good enough to stop, and every code check passing on it. When the judge
+  gives the same complaint three times in a row (no progress), the author may end with `Complete(blocked)` instead; the
+  result says `stalled` on that complaint and is never a pass;
 - every state change is replayable from the event ledger, and a judge call is replayed from its recorded outcome, never
   asked again."""
 
@@ -110,6 +112,8 @@ class DiagramResult(ApiModel):
     judgements: int = 0
     judge_cost_usd: float = 0.0
     approved: bool = False
+    # The run ended (status blocked, by the author's own Complete) on a complaint the judge kept repeating, without the judge's approval: what that complaint was.
+    stalled: str = ""
     # No drawing was approved, so `svg_sha256` is the version the code checks like best (see `best_unapproved`): a result to
     # compare, never one the judge accepted.
     unapproved: bool = False
@@ -149,6 +153,9 @@ class DiagramSession:
             self.approved_version = self.version
             self.approved_done = done
         else:
+            self.approved_done = self.approved_done or (
+                done and self.approved_version > 0
+            )  # a "same" verdict that is good enough settles an approved drawing
             self.drawing = self.approved.model_copy(deep=True)
             self.snapshot()
 
@@ -468,7 +475,7 @@ def build_tool_group(vs: DiagramSession) -> ToolGroup:
         vs.judgements += 1
         vs.last = verdict
         kept = verdict.verdict == "better"
-        vs.apply_judgement(kept=kept, done=kept and verdict.done == "yes")
+        vs.apply_judgement(kept=kept, done=judge.settles(verdict.verdict, verdict.done, kept))
         # In the result, so the run's own record says which drawing each verdict accepted.
         accepted = (
             [store_artifact(ctx, vs.approved.to_svg().encode(), kind="diagram_svg", media_type="image/svg+xml")]
@@ -639,6 +646,13 @@ def _font_list(context: dict[str, Any]) -> list[str]:
     return [str(f) for f in cast(list[Any], context.get("font_files") or [])]
 
 
+def judge_cost(s: Session, run_id: int) -> float:
+    """What the judge cost under one drawing run: the pairwise judge's runs and the reviewer's."""
+    return round(
+        judge.spend_note(s, run_id, judge.JUDGE_TEMPLATE) + judge.spend_note(s, run_id, judge.REVIEW_TEMPLATE), 6
+    )
+
+
 def _context(
     brief: DiagramBrief,
     judge_model: str,
@@ -648,6 +662,8 @@ def _context(
     profile: str | None = None,
     start: dict[str, str] | None = None,
     experiment: str | None = None,
+    judge_cites: bool = False,
+    judge_review: bool = False,
 ) -> dict[str, Any]:
     return {
         "workload": WORKLOAD,
@@ -659,6 +675,8 @@ def _context(
         "retrospect": retrospect,
         **({"start": start} if start else {}),
         **({"experiment": experiment} if experiment else {}),
+        **({"judge_cites": True} if judge_cites else {}),
+        **({"judge_review": judge_review} if arm == "svg" else {}),
     }
 
 
@@ -698,13 +716,22 @@ def rebuild_session(
     restart or a parked batch cannot change a drawing the judge already ruled on."""
     c = spec.context
     svg_arm = c.get("arm") == svg_harness.ARM
+    extra: dict[str, Any] = {}
+    if svg_arm:
+        extra["profile"] = str(c.get("profile") or "") or None
+        if c.get("start"):
+            extra["start_xml"] = str(c["start"]["xml"])
+        if c.get("judge_cites"):
+            extra["judge_cites"] = True
+        extra["judge_review"] = bool(
+            c.get("judge_review")
+        )  # a run recorded before the reviewer existed was judged pairwise
     made = (svg_harness.new_session if svg_arm else new_session)(
         DiagramBrief.model_validate(c["brief"]),
         font_files=_font_list(c),
         judge_model=str(c.get("judge_model") or settings.diagram_judge_model()),
         client=client,
-        **({"profile": str(c.get("profile") or "") or None} if svg_arm else {}),
-        **({"start_xml": str(c["start"]["xml"])} if svg_arm and c.get("start") else {}),
+        **extra,
     )
     vs = made
     tools = (
@@ -745,8 +772,13 @@ def rebuild_session(
                 continue
             kept = bool(recorded.get("kept"))
             if recorded.get("verdict") != "reverted":
-                vs.judgements += 1
-            vs.apply_judgement(kept=kept, done=kept and recorded.get("good_enough_to_stop") == "yes")
+                vs.judgements += int(recorded.get("verdicts") or 1)
+            vs.apply_judgement(
+                kept=kept, done=judge.settles(recorded.get("verdict"), recorded.get("good_enough_to_stop"), kept)
+            )
+            if svg_arm and "finding" in recorded:  # the no-progress count is what the verdict recorded
+                cast(Any, vs).last_finding = str(recorded.get("finding") or "")
+                cast(Any, vs).repeats = int(recorded.get("finding_repeats") or 0)
             continue
         arguments = cast(dict[str, Any], call.get("arguments") or {})
         if name == "draw_section":
@@ -930,11 +962,18 @@ def run_diagram(
     start_xml: str | None = None,
     start_model: str | None = None,
     experiment: str | None = None,
+    judge_cites: bool = False,
+    judge_review: bool | None = None,
 ) -> DiagramResult:
     """Draw `brief` to the end (for `high` priority) and record the last approved drawing. `start_xml` (svg arm only) is a first
     drawing by a specialist model, `start_model`, placed as the part `draft` before the author's first turn: it is stored in the
     run's context, so a replay starts from the same drawing. `experiment` names the comparison the run belongs to (kept in the run's
     context, so its runs are found, read back and told apart from product runs by that name)."""
+    if judge_cites and arm != "svg":
+        raise ValueError("A citing judge is for the svg arm.")
+    if judge_review is True and arm != "svg":
+        raise ValueError("A reviewing judge is for the svg arm.")
+    review = arm == "svg" if judge_review is None else judge_review  # the svg arms review unless told not to
     if start_xml and arm != "svg":
         raise ValueError("A starting drawing is for the svg arm: the shapes arm draws from nothing.")
     fonts = resolve_fonts(brief, font_files)
@@ -961,7 +1000,14 @@ def run_diagram(
     client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
     if arm == "svg":
         svg_session = svg_harness.new_session(
-            brief, font_files=fonts, judge_model=judge_name, client=client, profile=profile, start_xml=start_xml
+            brief,
+            font_files=fonts,
+            judge_model=judge_name,
+            client=client,
+            profile=profile,
+            start_xml=start_xml,
+            judge_cites=judge_cites,
+            judge_review=review,
         )
         tools = svg_harness.build_tool_group(svg_session)
     else:
@@ -994,6 +1040,8 @@ def run_diagram(
             profile,
             {"xml": start_xml, "model": start_model or ""} if start_xml else None,
             experiment,
+            judge_cites,
+            review,
         ),
     )
     run = engine.create_run(s, spec)
@@ -1008,6 +1056,14 @@ def run_diagram(
     except (RuntimeError, ValueError, llm.LlmError) as e:
         result.notes.append(f"The after-run analysis failed: {e}")
     return result
+
+
+def _verdicts_in(result: dict[str, Any]) -> int:
+    """How many judge verdicts a recorded judge result stands for (one, or two when the judge was asked again about a repeat)."""
+    try:
+        return int(json.loads(str(result.get("text") or "{}")).get("verdicts") or 1)
+    except (json.JSONDecodeError, ValueError, AttributeError):
+        return 1
 
 
 def finalize(s: Session, run_id: int, *, root: Path | None = None, seconds: float = 0.0) -> DiagramResult:
@@ -1066,12 +1122,22 @@ def finalize(s: Session, run_id: int, *, root: Path | None = None, seconds: floa
         for r in results
         if r.get("name") == "judge" and not r.get("is_error") and '"verdict": "reverted"' not in str(r.get("text"))
     ]
+    last_verdict: dict[str, Any] = {}
+    if judged:
+        try:
+            last_verdict = cast(dict[str, Any], json.loads(str(judged[-1].get("text") or "{}")))
+        except json.JSONDecodeError:
+            last_verdict = {}
+    stalled = (
+        str(last_verdict.get("finding") or "") if last_verdict.get("stalled") and summary.status == "blocked" else ""
+    )
     return DiagramResult(
         run=summary,
+        stalled=stalled,
         svg_sha256=svg.sha256 if svg is not None else None,
         render_sha256=render_sha,
-        judgements=len(judged),
-        judge_cost_usd=judge.spend_note(s, run_id, judge.JUDGE_TEMPLATE),
+        judgements=sum(_verdicts_in(r) for r in judged),
+        judge_cost_usd=judge_cost(s, run_id),
         approved=svg is not None and not unapproved,
         unapproved=unapproved,
         problems=problems,

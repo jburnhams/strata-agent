@@ -1,7 +1,7 @@
 """Run an authoring task of any kind to its end, rebuild one after a restart, and keep every candidate.
 
-The rules a kind cannot opt out of (agent-design §4j): the author and every reader that has a model are different models
-(passed in, never carried in the brief the models read); a reading belongs to one exact text; `Complete(done)` is refused
+The rules a kind cannot opt out of (agent-design §4j): the models are passed in, never carried in the brief the models read
+(one model may fill every role: the prompts differ); a reading belongs to one exact text; `Complete(done)` is refused
 until the gate passes; the result is the last text that passed, stored as a draft; every candidate is kept; every state
 change is replayable from the event ledger (a reader call is replayed from its recorded outcome, never asked again)."""
 
@@ -43,20 +43,12 @@ class AuthoringResult(ApiModel):
 
 
 def check_models(kind: Kind, models: dict[str, str]) -> None:
-    """The author and every reader with a model are different resolved models (agent-design §4h rule 3)."""
+    """Every role the run needs has a model. They may be the same model: the roles have different prompts."""
     if not models.get("author"):
         raise ValueError("`models` must name the author.")
-    names = ["author"]
     for r in kind.readers:
-        if r.model_key:
-            if not models.get(r.model_key):
-                raise ValueError(f"`models` must name a model for {r.model_key} (the {r.name} reader).")
-            names.append(r.model_key)
-    ids = [models[k] for k in names]
-    if len(set(ids)) != len(ids):
-        raise ValueError(
-            f"The author and the readers must be different models (got {dict(zip(names, ids, strict=True))})."
-        )
+        if r.model_key and not models.get(r.model_key):
+            raise ValueError(f"`models` must name a model for {r.model_key} (the {r.name} reader).")
 
 
 def new_session(
@@ -65,12 +57,19 @@ def new_session(
     return Session(kind=kind, brief=dict(brief), models=dict(models), reader_fns=dict(reader_fns or {}))
 
 
-def rebuild_session(run: AgentRun, spec: engine.RunSpec, session: DbSession, client: Any = None) -> Session:
+def rebuild_session(
+    run: AgentRun, spec: engine.RunSpec, session: DbSession, client: Any = None, root: Path | None = None
+) -> Session:
     """Rebuild a run's artifact from its ledger: changes replayed in order, each reading applied from its record."""
     del client
     c = spec.context
     kind = KINDS[str(c["kind"])]
     sess = new_session(kind, cast(dict[str, Any], c["brief"]), cast(dict[str, str], c["models"]))
+    for src in cast(
+        list[dict[str, str]], c.get("sources") or []
+    ):  # the readers' sources, from the artifacts stored at the start
+        _, data = artifacts.read_bytes(session, src["sha256"], root=root)
+        sess.sources[src["name"]] = data.decode("utf-8")
     tools = build_tool_group(sess)
     events = list(session.scalars(select(RunEvent).where(RunEvent.run_id == run.id).order_by(RunEvent.seq.asc())))
     results: dict[str, dict[str, Any]] = {}
@@ -124,7 +123,7 @@ def finalize_run(s: DbSession, run: AgentRun, *, root: Path | None = None) -> Au
     if s.scalars(select(AuthoringRun).where(AuthoringRun.run_id == run.id)).first() is not None:
         return None
     importlib.import_module("strataagent.authoring.kinds")
-    sess = rebuild_session(run, spec, s)
+    sess = rebuild_session(run, spec, s, root=root)
     if sess.passed is not None:
         artifacts.store_text(
             s,
@@ -140,14 +139,47 @@ def finalize_run(s: DbSession, run: AgentRun, *, root: Path | None = None) -> Au
 
 def tools_for_run(run: AgentRun, *, root: Path | None = None, llm_client: llm.LlmClient | None = None) -> ToolGroup:
     """Worker hook: the tool group for an authoring run, with its artifact rebuilt from the ledger."""
-    del root, llm_client
+    del llm_client
     importlib.import_module("strataagent.authoring.kinds")  # registers every kind
 
     s = object_session(run)
     if s is None:
         raise RuntimeError("An authoring run must be attached to a session to rebuild its tools.")
     spec = engine.RunSpec.model_validate_json(run.spec_json)
-    return build_tool_group(rebuild_session(run, spec, s))
+    return build_tool_group(rebuild_session(run, spec, s, root=root))
+
+
+def store_sources(
+    s: Any, kind: Kind, brief: dict[str, Any], sess: Session, root: Path | None
+) -> list[tuple[str, str, str, int]]:
+    """Store each of the kind's sources as an artifact (with where it came from) and hand the texts to the session's
+    readers; returns (name, why, sha256, characters) for the author's first message."""
+    out: list[tuple[str, str, str, int]] = []
+    for src in kind.sources(brief):
+        ref = artifacts.store_text(
+            s,
+            src.text,
+            kind="authoring_source",
+            media_type=src.media_type,
+            meta={"name": src.name, **src.provenance},
+            root=root,
+        )
+        sess.sources[src.name] = src.text
+        out.append((src.name, src.why, ref.sha256, len(src.text)))
+    return out
+
+
+def sources_note(refs: list[tuple[str, str, str, int]]) -> str:
+    if not refs:
+        return ""
+    lines = [
+        f'- {n} ({chars} characters): {why} Read it with Read(ref="artifact://{sha}"); search it with Grep.'
+        for n, why, sha, chars in refs
+    ]
+    return (
+        "\nSources (supporting material you may check the work against; it is all of it that applies, and no more):\n"
+        + "\n".join(lines)
+    )
 
 
 def run_authoring(
@@ -171,10 +203,12 @@ def run_authoring(
     check_models(kind, models)
     client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
     sess = new_session(kind, brief, models, reader_fns)
+    refs = store_sources(s, kind, brief, sess, root)
     tools = build_tool_group(sess)
     user = (
         f"Write this {kind.name} to the brief, then check it until it is done.\nBrief:\n"
         + json.dumps(kind.public(brief), ensure_ascii=False, indent=1)
+        + sources_note(refs)
         + f"\nYou have {max_turns} turns."
     )
     run_spec = engine.RunSpec(
@@ -186,7 +220,13 @@ def run_authoring(
         max_tokens=16_000,
         budgets=engine.RunBudgets(max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=2_000_000),
         criteria=kind.criteria,
-        context={"workload": WORKLOAD, "kind": kind.name, "brief": dict(brief), "models": dict(models)},
+        context={
+            "workload": WORKLOAD,
+            "kind": kind.name,
+            "brief": dict(brief),
+            "models": dict(models),
+            "sources": [{"name": n, "sha256": sha} for n, _, sha, _ in refs],
+        },
     )
     run = engine.create_run(s, run_spec)
     row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)

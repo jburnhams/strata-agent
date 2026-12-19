@@ -3,6 +3,7 @@ import type {
   AgentArmResult,
   BackendInfo,
   ClarifyRecord,
+  ClusterOut,
   EventRecord,
   LearningCandidateOut,
   LearningStatus,
@@ -23,8 +24,11 @@ import {
   initialArms,
   defaultSettings,
   initialEvents,
+  authoringRunDoc,
+  authoringRunRow,
   roundReviewDoc,
   roundReviewRow,
+  initialClusters,
   initialLearnings,
   initialProblems,
   initialReviews,
@@ -42,14 +46,23 @@ const TINY_PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd
   c.charCodeAt(0),
 )
 
+type RunPlanMock = {
+  start_sha256: string | null
+  start_model: string
+  steps: { role: string; model: string; sent: string; answer: string }[]
+  parts: { element: string; run_id: number; sha256: string | null }[]
+}
+
 export const mock = {
   settings: { ...defaultSettings } as Settings,
   runs: [...initialRuns] as RunSummary[],
   pictures: {} as Record<number, { sha256: string; label: string }[]>,
+  plans: {} as Record<number, RunPlanMock>,
   templates: [...initialTemplates] as TemplateRecord[],
   events: { ...initialEvents } as Record<number, EventRecord[]>,
   problems: [...initialProblems] as ProblemReportOut[],
   learnings: [...initialLearnings] as LearningCandidateOut[],
+  clusters: [...initialClusters] as ClusterOut[],
   reviews: [...initialReviews] as ReviewItem[],
   vectorBackends: [...initialVectorBackends] as BackendInfo[],
   vectorItems: [...initialVectorItems] as VectorItemSummary[],
@@ -63,11 +76,13 @@ export function resetMock() {
   mock.settings = { ...defaultSettings }
   mock.runs = [...initialRuns]
   mock.pictures = {}
+  mock.plans = {}
   mock.templates = [...initialTemplates]
   mock.pictures = {}
   mock.events = { ...initialEvents }
   mock.problems = [...initialProblems]
   mock.learnings = [...initialLearnings]
+  mock.clusters = [...initialClusters]
   mock.vectorBackends = [...initialVectorBackends]
   mock.vectorItems = [...initialVectorItems]
   mock.vectorGates = {}
@@ -260,6 +275,7 @@ export const paths = {
   runEvents: '/api/runs/:id/events',
   runChildren: '/api/runs/:id/children',
   runPictures: '/api/runs/:id/pictures',
+  runPlan: '/api/runs/:id/plan',
   runQuestions: '/api/runs/:id/questions',
   runSpinoffs: '/api/runs/:id/spinoffs',
   questionReply: '/api/questions/:id/replies',
@@ -277,8 +293,12 @@ export const paths = {
   vectorAgent: '/api/vectorise/items/:id/agent',
   problems: '/api/problems',
   problem: '/api/problems/:id',
+  authoring: '/api/authoring',
+  authoringRun: '/api/authoring/:id',
   roundReviews: '/api/round-reviews',
   roundReview: '/api/round-reviews/:id',
+  clusters: '/api/clusters',
+  cluster: '/api/clusters/:id',
   learnings: '/api/learnings',
   learning: '/api/learnings/:id',
   reviews: '/api/reviews',
@@ -462,6 +482,11 @@ export const handlers = [
     const id = Number(params.id)
     if (!mock.runs.some(r => r.id === id)) return refused(`There is no run ${String(params.id)}.`, 404)
     return HttpResponse.json(mock.pictures[id] ?? [])
+  }),
+  http.get(at(paths.runPlan), ({ params }) => {
+    const id = Number(params.id)
+    if (!mock.runs.some(r => r.id === id)) return refused(`There is no run ${String(params.id)}.`, 404)
+    return HttpResponse.json(mock.plans[id] ?? { start_sha256: null, start_model: '', steps: [], parts: [] })
   }),
   http.get(at(paths.runQuestions), ({ params }) => {
     const id = Number(params.id)
@@ -816,6 +841,26 @@ export const handlers = [
     mock.problems = mock.problems.map(p => (p.id === id ? updated : p))
     return HttpResponse.json(updated)
   }),
+  http.get(at(paths.authoring), () => HttpResponse.json([authoringRunRow])),
+  http.get(at(paths.authoringRun), ({ params }) =>
+    Number(params.id) === authoringRunRow.id
+      ? HttpResponse.json(authoringRunDoc)
+      : HttpResponse.json({ detail: 'authoring run does not exist' }, { status: 404 }),
+  ),
+
+  http.get(at(paths.clusters), ({ request }) => {
+    const kind = new URL(request.url).searchParams.get('kind') ?? 'problem'
+    return HttpResponse.json(mock.clusters.filter(c => c.kind === kind))
+  }),
+  http.patch(at(paths.cluster), async ({ params, request }) => {
+    const id = Number(params.id)
+    const b = (await request.json()) as { status: string }
+    const found = mock.clusters.find(c => c.id === id)
+    if (!found) return refused(`There is no report cluster ${String(params.id)}.`, 404)
+    const updated: ClusterOut = { ...found, open: ['resolved', 'wontfix', 'rejected', 'promoted'].includes(b.status) ? 0 : found.size }
+    mock.clusters = mock.clusters.map(c => (c.id === id ? updated : c))
+    return HttpResponse.json(updated)
+  }),
   http.get(at(paths.roundReviews), () => HttpResponse.json([roundReviewRow])),
   http.get(at(paths.roundReview), ({ params }) =>
     Number(params.id) === roundReviewRow.run_id
@@ -841,6 +886,7 @@ export const handlers = [
 
 export const benchEmpty = http.get(at(paths.benchRuns), () => HttpResponse.json([]))
 export const problemsEmpty = http.get(at(paths.problems), () => HttpResponse.json([]))
+export const clustersEmpty = http.get(at(paths.clusters), () => HttpResponse.json([]))
 export const learningsEmpty = http.get(at(paths.learnings), () => HttpResponse.json([]))
 
 export const vectorItemsEmpty = http.get(at(paths.vectorItems), () => HttpResponse.json([]))

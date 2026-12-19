@@ -20,7 +20,10 @@ from strataagent.tools import ToolSpec
 log = logging.getLogger(__name__)
 
 # Tools that are off unless a share turns them on.
-DEFAULT_SHARES: dict[str, int] = {"run_python": 0}
+# ReportProblem lets the reviewer file a problem with its own tools or harness (`review_tool_shares ReportProblem=10` offers it to a tenth of
+# the pull requests, or `ReportProblem=10|ReportProblem=30` splits them: see review/choice.py); it is kept to a share because every
+# review that has it spends turns on it, and the after-run analysis (`strata-agent retrospective`) covers the rest.
+DEFAULT_SHARES: dict[str, int] = {"run_python": 0, "ReportProblem": 0}
 # Tools offered and withheld together under one name.
 ALIASES: dict[str, str] = {
     "run_javascript": "run_python",

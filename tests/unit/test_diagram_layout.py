@@ -4,11 +4,11 @@ import json
 from pathlib import Path
 
 import pytest
-from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief
+from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief, pairwise_compare
 from sqlalchemy.orm import Session
 
 from strataagent import llm
-from strataagent.diagrams import arms, layout
+from strataagent.diagrams import layout
 from strataagent.diagrams.brief import JudgeSpec
 from strataagent.models import AgentRun
 
@@ -84,7 +84,7 @@ def test_the_draft_is_one_stored_run_and_an_unreadable_answer_is_asked_again(db_
 
 def test_an_author_started_from_a_layout_sees_it_as_the_draft(db_session: Session, tmp_path: Path):
     client = WithLayout(json.dumps(ANSWER), [("B", "yes"), ("A", "yes")], [[call(1, "judge")], [complete()]])
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief()],
         arms=["svg@layout:some-model"],
@@ -132,6 +132,9 @@ def test_a_specialist_can_draw_from_the_layout_and_the_author_starts_from_that(d
     asked: list[dict[str, object]] = []
 
     def run(role: str, params: dict[str, object], app: str, **kw: object) -> dict[str, object]:
+        assert (
+            not db_session.in_transaction()
+        )  # a specialist may take minutes: no connection sits idle in a transaction meanwhile
         asked.append({"role": role, **params, **kw})
         return {
             "svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="5" height="5" fill="#b04030"/></svg>'
@@ -183,7 +186,7 @@ def test_a_layout_with_a_specialist_is_worded_as_that_drawing_and_every_layout_c
     client.complete = lambda req, _super=client.complete: (  # type: ignore[method-assign]
         llm.LlmResponse(text=next(asked)) if req.system == layout.SYSTEM else _super(req)
     )
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief()],
         arms=["svg@layout:p+svgdraw-x"],
@@ -206,7 +209,7 @@ def test_a_layout_with_a_specialist_is_worded_as_that_drawing_and_every_layout_c
 
 def test_an_arm_with_an_empty_specialist_is_a_block_sketch_like_one_with_none(db_session: Session, tmp_path: Path):
     client = WithLayout(json.dumps(ANSWER), [("B", "yes"), ("A", "yes")], [[call(1, "judge")], [complete()]])
-    rows = arms.compare(
+    rows = pairwise_compare(
         db_session,
         [make_brief()],
         arms=["svg@layout:p+"],

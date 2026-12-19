@@ -13,6 +13,7 @@ They come in two kinds, and the difference matters to what the author does next:
 The same findings give an eval a second number next to "every requirement met": the mean `quality` of the final render."""
 
 import io
+import math
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from typing import Any
@@ -299,10 +300,11 @@ def _line_crossings(root: ET.Element) -> list[Finding]:
         segs.append((el.attrib.get("id") or f"line {len(segs) + 1}", (vals[0], vals[1], vals[2], vals[3])))
     if len(segs) > 80:
         return []
+    mark_max = 0.12 * _canvas_width(root)  # a mark drawn on purpose is small beside the picture; a leader line is long
     crossing: list[tuple[str, str]] = []
     for i, (an, a) in enumerate(segs):
         for bn, b in segs[i + 1 :]:
-            if _cross(a, b):
+            if _cross(a, b) and not _is_mark(a, b, mark_max):
                 crossing.append((an, bn))
     if not crossing:
         return []
@@ -315,6 +317,33 @@ def _line_crossings(root: ET.Element) -> list[Finding]:
             [n for pair in crossing[:3] for n in pair],
         )
     ]
+
+
+def _canvas_width(root: ET.Element) -> float:
+    """The picture's width in its own units (viewBox, else width), 0 when it says neither."""
+    box = root.attrib.get("viewBox", "").replace(",", " ").split()
+    try:
+        return float(box[2]) if len(box) == 4 else float(root.attrib.get("width", "0").removesuffix("px"))
+    except ValueError:
+        return 0.0
+
+
+def _is_mark(a: tuple[float, float, float, float], b: tuple[float, float, float, float], longest: float) -> bool:
+    """Two short lines that cross each other near both their middles and are of like length: a plus or an X drawn on purpose (a cross, a
+    hatch mark, a tick), not a leader that wandered over another. (Found by a run that drew a lamp's cross as one `<path>` to
+    get past the check, learning 9 of 2026-12-18; a path was never flagged, so the same mark as two lines was punished for nothing.)"""
+
+    def along(s: tuple[float, float, float, float]) -> tuple[float, float]:
+        return s[2] - s[0], s[3] - s[1]
+
+    (ax, ay), (bx, by) = along(a), along(b)
+    la, lb = math.hypot(ax, ay), math.hypot(bx, by)
+    denom = ax * by - ay * bx
+    if la == 0 or lb == 0 or denom == 0 or max(la, lb) > longest or min(la, lb) < 0.5 * max(la, lb):
+        return False
+    t = ((b[0] - a[0]) * by - (b[1] - a[1]) * bx) / denom  # where on a the lines meet (0 start, 1 end)
+    u = ((b[0] - a[0]) * ay - (b[1] - a[1]) * ax) / denom  # and on b
+    return 0.3 <= t <= 0.7 and 0.3 <= u <= 0.7
 
 
 def _cross(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
