@@ -39,6 +39,7 @@ class Usage:
     list_cost_usd: float | None = None  # at the list price; None counts as cost_usd
     turns: int = 0
     models: str = ""  # the models that answered (a size group such as `small` is resolved to one)
+    friction: str = ""  # `Errors (retries): tool ...` (review/friction.py); empty when it could not be counted
 
     def line(self, seconds: float | None) -> str:
         """`tokens_in` is the whole prompt, so the cached parts are shown inside it, not beside it."""
@@ -58,7 +59,8 @@ class Usage:
             cost = f"{charged} charged, {at_list} at list price"
         who = f" — {self.models}" if self.models else ""
         when = f" — {_duration(seconds)}" if seconds is not None else ""
-        return f"Tokens: {' · '.join(parts)} — {cost} — {self.turns} turn{'s' if self.turns != 1 else ''}{when}{who}"
+        text = f"Tokens: {' · '.join(parts)} — {cost} — {self.turns} turn{'s' if self.turns != 1 else ''}{when}{who}"
+        return f"{text}\n\n{self.friction}" if self.friction else text
 
 
 def _dollars(usd: float) -> str:

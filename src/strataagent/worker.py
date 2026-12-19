@@ -242,6 +242,7 @@ def tick(
     tools_for_run: Callable[[AgentRun], ToolGroup] | None = None,
     artifact_root: Path | None = None,
     cluster_reports: Callable[[Session, llm.LlmClient | None], object] | None = None,
+    review_retrospect: Callable[[Session, llm.LlmClient | None], object] | None = None,
 ) -> list[engine.RunSummary]:
     """One worker pass: advance parked model jobs and MCP tasks, then drive queued runs. `cluster_reports` (the worker command passes
     `reportclusters.AutoRefresh`) then groups new problem reports and learnings."""
@@ -309,4 +310,6 @@ def tick(
         s.rollback()
     if cluster_reports is not None:
         cluster_reports(s, client)  # reports its own failures and backs off
+    if review_retrospect is not None:
+        review_retrospect(s, client)  # picks its own reviews, on a thread of its own, and backs off after a failure
     return touched

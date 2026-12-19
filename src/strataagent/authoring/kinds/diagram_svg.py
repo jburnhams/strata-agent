@@ -1,13 +1,15 @@
 """The Diagram (SVG) kind: a diagram drawn from a written brief, as an SVG document.
 
 The same task as the svg arm of the diagram task (`strataagent.diagrams.svg_harness`) in its plainest profile
-(`direct_xml`: write the document or patch it, look at the picture, the code checks, one pairwise judge), as a kind of the
+(`direct_xml`: write the document or patch it, look at the picture, the code checks, one judge), as a kind of the
 authoring engine in keep-revert mode. The brief is the diagram task's `DiagramBrief`; the artifact is `{"svg": text}`; a
 patch is exact replacements (`svgsource.patch`). The code checks are the task's own (`svgsource.check_source`: palette,
-words, labels, text layout, universal findings, every element and relation), the judge is the task's own blind pairwise
-judge (`diagrams.judge.judge_step`, both orders, `unverified` when they disagree), shown the two renders, never the SVG.
-Not carried over (each a generic engine tool if it earns it): the part-wise tools, code mode, the profile ladder, section
-sub-agents, the specialist drawing model and the reviewing judge."""
+words, labels, text layout, universal findings, every element and relation), the judge is the task's own reviewing
+judge (`diagrams.review.review_step`: a read-only child run with both sources, the diff, the code's measurements, both renders
+and tools to look closer; chosen over the pairwise judge on the eval of 2026-12-19, which wasted about 20% of judgements as
+`unverified`). Not carried over, on the evidence of the earlier evals (inspect tools worse; layout-first, specialist and
+SVGThinker starts no better than the agent alone; the code-mode profile no better than plain XML at the same cost): the
+part-wise tools, code mode, the profile ladder, section sub-agents and the specialist drawing model."""
 
 from collections.abc import Mapping
 from typing import Any, cast
@@ -16,12 +18,11 @@ from strata_python.svg import SvgValidationError, render
 
 from strataagent import settings
 from strataagent.authoring.kind import Kind, Reader, ReaderContext, Verdict, register
-from strataagent.diagrams import fonts, judge, svgsource
-from strataagent.diagrams import harness as diagram_harness
+from strataagent.diagrams import fonts, harness, judge, review, svgsource
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.redraw.judge import settles
 
-MAX_JUDGEMENTS = diagram_harness.MAX_JUDGEMENTS
+MAX_JUDGEMENTS = harness.MAX_JUDGEMENTS
 
 SYSTEM_PROMPT = """You draw a diagram from a written brief by writing SVG, so it is clean and exact: flat colours, clear shapes,
 readable labels. The brief says what is in it (each element has an id), where things sit, which colours and which words you
@@ -116,42 +117,50 @@ def _png(brief: DiagramBrief, svg: str) -> bytes:
     return render.render_svg_to_png(text, width=brief.width, height=brief.height, font_files=_fonts(brief))
 
 
-def _held(brief: DiagramBrief, svg: str) -> set[str]:
-    text, _root = svgsource.normalise(svg, brief)
-    return {r.sentence for r in svgsource.check_source(text, brief, _fonts(brief)).relations if r.holds}
-
-
 def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: Any, rc: ReaderContext) -> Verdict:
-    """The task's pairwise judge on the working render against the approved one (the blank drawing before any). A position
-    that held in the approved drawing and no longer does is a regression a number can see: no judge is asked."""
+    """The task's reviewing judge on the working drawing against the approved one (the blank drawing before any): a read-only
+    child run with both sources, the diff, what the code measured on each, both renders and tools to look closer (it left 0 of 47
+    judgements unverified where the pairwise judge, shown two PNGs, left 13 of 65: eval 2026-12-19). A position that held in the
+    approved drawing and no longer does is a regression a number can see: no judge is asked."""
     b = _brief(brief)
     now = _svg(artifact)
     before = _svg(approved) if approved is not None else svgsource.empty_source(b)
+    files = _fonts(b)
     try:
-        broken = sorted(_held(b, before) - _held(b, now)) if approved is not None else []
+        now_text, _ = svgsource.normalise(now, b)
+        before_text, _ = svgsource.normalise(before, b)
+        now_report = svgsource.check_source(now_text, b, files)
+        before_report = svgsource.check_source(before_text, b, files)
         candidate, previous = _png(b, now), _png(b, before)
     except (ValueError, SvgValidationError) as e:
         raise ValueError(str(e)) from e
+    broken = (
+        sorted(
+            {r.sentence for r in before_report.relations if r.holds}
+            - {r.sentence for r in now_report.relations if r.holds}
+        )
+        if approved is not None
+        else []
+    )
     if broken:
         return {
             "verdict": "reverted",
             "done": "no",
             "reason": "Your step broke a position the approved drawing had right: " + "; ".join(broken) + ".",
         }
-    cand = diagram_harness.store_artifact(rc.tool, candidate, kind="diagram_render", media_type="image/png")
-    prev = diagram_harness.store_artifact(rc.tool, previous, kind="diagram_render", media_type="image/png")
     try:
-        v = judge.judge_step(
+        v = review.review_step(
             rc.tool,
-            reference_sha=None,
-            previous_sha=prev.sha256,
-            candidate_sha=cand.sha256,
-            rubric=b.rubric(),
+            brief=b,
+            approved=before_text,
+            candidate=now_text,
+            approved_report=before_report,
+            candidate_report=now_report,
+            approved_png=previous,
+            candidate_png=candidate,
+            font_files=files,
             model=model,
             client=rc.client,
-            prompt=judge.JUDGE_PROMPT,
-            template=judge.JUDGE_TEMPLATE,
-            context=b.context(),
         )
     except judge.JudgeFailed as e:
         raise RuntimeError(f"the judge could not run: {e}") from e
@@ -162,7 +171,9 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
         "good_enough_to_stop": v.done,
         "worst_part": v.worst_part,
         "worst_element": v.worst_element,
+        "citation": v.citation,
         "reason": v.reason,
+        **({"ignored_complaint": v.ungrounded} if v.ungrounded else {}),
     }
 
 
@@ -175,6 +186,8 @@ def judge_passes(v: Verdict) -> tuple[bool, list[str]]:
     )
     if v.get("worst_part"):
         why.append(f"worst: {v['worst_part']} ({v.get('worst_element') or 'the picture as a whole'})"[:240])
+    if v.get("ignored_complaint"):
+        why.append(f"a complaint the rubric did not back was set aside: {v['ignored_complaint']}"[:240])
     return kept, why
 
 
@@ -223,7 +236,7 @@ DIAGRAM_SVG = register(
         readers=(
             Reader(
                 "judge",
-                "A second model looks at the two renders (the approved drawing and this one), in both orders, and says whether this one is closer to meeting the requirements, which shape needs work most, and whether the approved drawing is good enough to stop. If not closer, the approved drawing comes back.",
+                "A second model reviews this drawing against the approved one, as a code review reads a diff (sources, diff, measurements, renders, crops), and says whether this one is better, which requirement and shape need work most, and whether the approved drawing is good enough to stop. If not better, the approved drawing comes back.",
                 cast(Any, judge_reader),
                 judge_passes,
                 model_key="judge",

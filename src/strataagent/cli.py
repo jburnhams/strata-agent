@@ -83,7 +83,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_worker(args: argparse.Namespace) -> int:
-    from strataagent import reportclusters
+    from strataagent import reportclusters, reviewretro
     from strataagent.reviewdata import hints
 
     with db.sessions() as new_session:
@@ -93,9 +93,11 @@ def cmd_worker(args: argparse.Namespace) -> int:
             session_factory=None if args.once else new_session,
         )
 
+        retros = reviewretro.AutoRetrospect(session_factory=None if args.once else new_session)
+
         def _pass() -> None:
             with db.session() as s:
-                touched = worker.tick(s, cluster_reports=grouping)
+                touched = worker.tick(s, cluster_reports=grouping, review_retrospect=retros)
             if args.json:
                 print(json.dumps([r.model_dump(mode="json") for r in touched]))
             elif touched:

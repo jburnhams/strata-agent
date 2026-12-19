@@ -1682,6 +1682,44 @@ export interface components {
             /** Total Bytes */
             total_bytes: number | null;
         };
+        /** Friction */
+        Friction: {
+            /**
+             * Agent Errors
+             * @default 0
+             */
+            agent_errors: number;
+            /**
+             * Agent Retries
+             * @default 0
+             */
+            agent_retries: number;
+            /**
+             * Llm Errors
+             * @default 0
+             */
+            llm_errors: number;
+            /**
+             * Llm Retries
+             * @default 0
+             */
+            llm_retries: number;
+            /**
+             * Tool Calls
+             * @default 0
+             */
+            tool_calls: number;
+            /**
+             * Tool Errors
+             * @default 0
+             */
+            tool_errors: number;
+            /**
+             * Tool Retries
+             * @default 0
+             */
+            tool_retries: number;
+        };
         /** GateAction */
         GateAction: {
             /** Operation */
@@ -2121,6 +2159,7 @@ export interface components {
             findings_posted: number;
             /** Findings Total */
             findings_total: number;
+            friction: components["schemas"]["Friction"];
             /** Head Sha */
             head_sha: string;
             /** Id */
@@ -2348,6 +2387,16 @@ export interface components {
              */
             learnings_captured: number;
             /**
+             * Llm Errors
+             * @default 0
+             */
+            llm_errors: number;
+            /**
+             * Llm Retries
+             * @default 0
+             */
+            llm_retries: number;
+            /**
              * Max Tool Result Chars
              * @default 0
              */
@@ -2387,6 +2436,11 @@ export interface components {
              * @default 0
              */
             tool_errors: number;
+            /**
+             * Tool Retries
+             * @default 0
+             */
+            tool_retries: number;
             /**
              * Unread Count
              * @default 0
@@ -2698,6 +2752,14 @@ export interface components {
             review_report_findings: string;
             /** Review Repos */
             review_repos: string[];
+            /** Review Retrospect */
+            review_retrospect: string;
+            /** Review Retrospect Model */
+            review_retrospect_model: string;
+            /** Review Retrospect Per Day */
+            review_retrospect_per_day: string;
+            /** Review Retrospect Random */
+            review_retrospect_random: string;
             /** Review Settle */
             review_settle: string;
             /** Review Since */

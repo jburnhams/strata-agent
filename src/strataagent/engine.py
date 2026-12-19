@@ -162,6 +162,13 @@ class RunDigest(ApiModel):
 
     tool_calls: int = 0
     tool_errors: int = 0
+    tool_retries: int = 0  # a call of the tool that had just failed, made again
+    llm_errors: int = (
+        0  # model calls that failed (overflows and empty answers included, whether or not the turn was asked again)
+    )
+    llm_retries: int = (
+        0  # times a model call was asked again: the client's waits and resends, empty turns, overflow stubs
+    )
     normalisations: int = 0
     rollbacks: int = 0
     cache_collapses: int = 0
@@ -217,6 +224,10 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
     rows = s.scalars(select(RunEvent).where(RunEvent.run_id == run_id).order_by(RunEvent.seq)).all()
     tool_calls = 0
     tool_errors = 0
+    tool_retries = 0
+    llm_errors = 0
+    llm_retries = 0
+    failed_tool = ""
     normalisations = 0
     rollbacks = 0
     cache_collapses = 0
@@ -229,9 +240,13 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
             tool_calls += 1
             if p.get("name") == "rollback":
                 rollbacks += 1
+            if failed_tool and p.get("name") == failed_tool:
+                tool_retries += 1
+                failed_tool = ""
         elif row.kind == "tool_result":
             if p.get("is_error") is True:
                 tool_errors += 1
+                failed_tool = str(p.get("name") or "")
             normalisations += int(p.get("normalisations") or 0)
             tc = int(p.get("text_chars") or len(str(p.get("text") or "")))
             if tc > max_tool_result_chars:
@@ -240,6 +255,15 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
             cache_collapses += 1
         elif row.kind == "context_overflow":
             context_overflows += 1
+            llm_errors += 1
+            llm_retries += 1
+        elif row.kind == "llm_error":
+            llm_errors += 1
+            llm_retries += int(p.get("retries") or 0)
+        elif row.kind == "llm_response":
+            llm_retries += int(p.get("retries") or 0)
+        elif row.kind == "empty_response_retry":
+            llm_retries += 1
         elif row.kind == "monitor_note":
             monitor_notes += 1
 
@@ -260,6 +284,9 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
     return RunDigest(
         tool_calls=tool_calls,
         tool_errors=tool_errors,
+        tool_retries=tool_retries,
+        llm_errors=llm_errors,
+        llm_retries=llm_retries,
         normalisations=normalisations,
         rollbacks=rollbacks,
         cache_collapses=cache_collapses,
@@ -905,6 +932,7 @@ def _apply_response(
             "usage": resp.usage.model_dump(),
             "tool_call_count": len(resp.tool_calls),
             "text_chars": len(resp.text),
+            "retries": resp.retries,
         },
     )
 
@@ -1269,7 +1297,8 @@ MAX_TURN_TOKENS = 65_536  # the most a retried turn may be allowed to write
 def _retry_empty_turn(s: Session, run: AgentRun, state: dict[str, Any], e: llm.LlmError) -> bool:
     """A model answer that is empty (`finish length`: the turn's thinking used up the whole output cap; `finish stop` with nothing said) is not
     repeatable: the same history gets a normal answer the next time. Ask the turn again, with a higher output cap, instead of failing the run and
-    losing its work. True when the turn is to be asked again."""
+    losing its work. True when the turn is to be asked again. Every model-call failure that reaches here is recorded as an `llm_error` event."""
+    _emit(s, run, state, "llm_error", {"error": str(e)[:500], "kind": type(e).__name__, "retries": e.retries})
     if not str(e).startswith("empty response") or int(state.get("empty_retries", 0)) >= MAX_EMPTY_RETRIES:
         return False
     state["empty_retries"] = int(state.get("empty_retries", 0)) + 1
@@ -1460,6 +1489,7 @@ def step_run(
         try:
             job_id = llm_client.submit_async(build_request())
         except llm.LlmError as e:
+            _emit(s, run, state, "llm_error", {"error": str(e)[:500], "kind": type(e).__name__, "retries": e.retries})
             _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
         else:
             run.pending_llm_job_id = job_id

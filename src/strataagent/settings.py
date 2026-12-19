@@ -84,6 +84,8 @@ Lessons (`strata-agent lesson`, docs/lessons.md; the same three-model rule): les
 Round review (`strata-agent round-review`, docs/round-review.md): round_review_model (the reviewer: default the free group, Muse Ember preferred, which takes pictures and tools) and round_review_solver_model (the second opinion that solves each round blind: default `free:gemini-3.8-flash-api`); the two must differ.
   retrospective_model  model that reads a finished run and files what got in its way (`strata-agent retrospective`).
 
+PR review retrospectives (reviewretro.py): review_retrospect (`true` default: the worker analyses the finished PR reviews it picks), review_retrospect_model (default the free group, Muse Ember preferred), review_retrospect_per_day (default 30), review_retrospect_random (percent of the other reviews, default 3). Failed reviews and reviews with a new kind of tool error are picked first.
+
 Report clusters (`strata-agent clusters`, reportclusters.py):
 
   cluster_reports     `true` (default) lets the worker embed new problem reports and learning candidates and group them as they arrive; `false` leaves it to `clusters refresh`.
@@ -284,6 +286,19 @@ def _similarity(value: str) -> str:
     return str(number)
 
 
+def _whole(value: str) -> str:
+    if not value.strip().isdigit():
+        raise ValueError(f"this is a whole number of at least 0, not {value!r}")
+    return str(int(value))
+
+
+def _percent(value: str) -> str:
+    text = _whole(value)
+    if int(text) > 100:
+        raise ValueError(f"a percent is a whole number from 0 to 100, not {value!r}")
+    return text
+
+
 def _base_url(value: str) -> str:
     """Normaliser for `review_details_url`: empty, or an http(s) address without a trailing slash."""
     text = value.strip().rstrip("/")
@@ -340,6 +355,10 @@ SETTINGS = Settings(
         Setting("round_review_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("round_review_solver_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
         Setting("retrospective_model", default="gemini-3.8-flash-api", normalise=non_empty),
+        Setting("review_retrospect", default="true", normalise=boolean),
+        Setting("review_retrospect_model", default="free:muse-ember-1.1-api", normalise=non_empty),
+        Setting("review_retrospect_per_day", default="30", normalise=_whole),
+        Setting("review_retrospect_random", default="3", normalise=_percent),
         Setting("cluster_reports", default="true", normalise=boolean),
         Setting("cluster_similarity", default="0.85", normalise=_similarity),
         Setting("cluster_merge_similarity", default="0.8", normalise=_similarity),
@@ -612,6 +631,26 @@ def lesson_sanity_model() -> str:
 def retrospective_model() -> str:
     """Model that analyses a finished run's record."""
     return SETTINGS.get("retrospective_model")
+
+
+def review_retrospect() -> bool:
+    """Whether the worker analyses the finished PR reviews `reviewretro.pick` chooses."""
+    return SETTINGS.get("review_retrospect") == "true"
+
+
+def review_retrospect_model() -> str:
+    """Model that reads a picked PR review's record."""
+    return SETTINGS.get("review_retrospect_model")
+
+
+def review_retrospect_per_day() -> int:
+    """The most PR reviews analysed in 24 hours."""
+    return int(SETTINGS.get("review_retrospect_per_day"))
+
+
+def review_retrospect_random() -> int:
+    """The percent of the other finished PR reviews analysed, chosen by a hash of the run."""
+    return int(SETTINGS.get("review_retrospect_random"))
 
 
 def cluster_reports() -> bool:

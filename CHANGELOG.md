@@ -2,6 +2,23 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-19 (`claude/review-retrospect-picker`)
+
+**Which finished PR reviews get a retrospective: failed ones, new kinds of tool error, and a small random share** (`review_retrospect*` settings, the worker)
+Jonathan: decide going forward which reviews to analyse, from a sample. The 61-review sample (errors first, 2026-12-19, 117 reports) showed: a review with tool errors files about twice the reports of one without (2.5 against 1.2 a run, more of them serious); failed reviews file few reports but the novel ones (provider quota and API errors); and the common themes saturate (`ReadFile` line forms, `Grep` and `Complete` are 74 of the 117).
+- `reviewretro.py` (**new**): `pick` chooses, newest first within each kind and at most what is left of the day's allowance: every review that failed or ran out of budget; reviews with a tool error whose signature (tool and error text, numbers and quoted parts removed) no review analysed in the last 14 days had, one review per new signature, most errors first; and `review_retrospect_random` percent (default 3) of the rest by a hash of the run id. `AutoRetrospect` is the worker step: every 5 minutes at most, up to 5 analyses a pass, on a thread of its own, a failure waited out for 10 minutes.
+- `settings.py`: `review_retrospect` (default true), `review_retrospect_model` (default the free group, Muse Ember preferred), `review_retrospect_per_day` (30), `review_retrospect_random` (3). `worker.py` (`tick(review_retrospect=...)`), `cli.py` (`worker` passes it).
+- `web/openapi.json`, `web/src/api.generated.ts`, the Settings fixtures and two server tests carry the four new settings.
+- Review fixes: the window of analysed runs is read once per pick (an analysis's spec, with its transcript, once per process, kept by the worker step), candidates are read as id and status only (a review's spec holds its diff), and only analyses of PR reviews count against the daily allowance and the seen errors (a manual retrospective of a diagram run no longer uses it up).
+- A started analysis counts as analysed even when the model failed (as `retrospective.analysed` always did), so a review is never retried in a loop.
+- Tests: `test_reviewretro.py` (signature, the picks and their order, new-error dedupe, the daily allowance, the random share, the worker step with and without a thread, off by setting, back-off, the settings).
+## 2026-12-18 (`claude/review-errors-retries-stats`)
+
+**Review stats: tool, model and agent errors with their retries** (the status comment and the Reviews page)
+Jonathan: a review that finished "clean" after six failed tool calls should read as what it was.
+- `review/friction.py` (**new**): `Friction`, summed from the agent runs of a review's pipeline run (each run's digest, its `llm_error` events, and a second run of the same stage). `review/status.py` adds `Errors (retries): tool 6 (2), model 1 (3), agent 0 (0)` after the token line; `review/listing.py` and `GET /api/reviews` carry `friction` per review; the Reviews page shows it (`web/src/screens/ReviewsScreen.tsx`, fixtures, `openapi.json`, generated types, visual baselines).
+- `llm.py`: `LlmResponse.retries` and `LlmError.retries` count the client's waits and resends (a restart, an overloaded provider, a lost job, a fallback), tallied per calling thread because parallel reviews share one client; `engine.py` records them on the `llm_response` and error events and in the run digest.
+- Docs: `docs/review.md` ("Errors and retries in the review stats"). Tests: `test_review_friction.py`, `test_engine.py`.
 ## 2026-12-18 (`claude/lenient-line-windows`)
 
 **ReadFile accepts a line window however a model writes it** (`[340, 380]`, `(a-b)`, `lines 4-5`, `[4, 5]`)
@@ -17,6 +34,13 @@ Jonathan: a review that found nothing left no trace on the pull request, so a qu
 - `review/pipeline.py`, `tests/utils/review_fixtures.py`: a review with nothing to post posts its summary with "No findings." (the `post_clean` default is on); `docs/review.md` says so.
 - `review/post.py`: when findings existed and every one was held back (repeats, low confidence, the cap), the summary says "No new findings." before the held-back count instead of "No findings." (found in the review of this PR).
 - Tests: `test_review_pipeline.py` (a clean review posts), `test_review_post.py` (all held back says "No new findings.").
+
+## 2026-12-19 (`claude/diagram-review`)
+
+**The diagram kind uses the reviewing judge**
+Jonathan: some of the diagram task's extras are worth porting; no new evals, decide from the data we have.
+- `authoring/kinds/diagram_svg.py` (**kind-specific**): the judge reader is the task's reviewing judge (`diagrams.review.review_step`) instead of the pairwise one: 0 of 47 judgements unverified against 13 of 65 (eval 2026-12-19, `diagram-judge-review`). Decided from the stored evals, nothing re-run: ported only that; not ported, on the earlier ladder and layout evals (inspect tools worse; layout-first, specialist and SVGThinker starts no better than the agent alone; code-mode profile no better than plain XML at the same cost): part tools, code mode, profile ladder, sections, specialist.
+- `docs/authoring.md`, `tests/unit/test_authoring_diagram_svg.py`.
 
 ## 2026-12-19 (`claude/review-report-problem`)
 
