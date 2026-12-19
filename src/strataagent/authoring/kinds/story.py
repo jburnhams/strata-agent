@@ -44,8 +44,9 @@ def shape_problems(artifact: Any) -> list[str]:
 
 
 def canonical(artifact: Any) -> str:
-    body = {k: cast(dict[str, Any], artifact).get(k) for k in ("title", "paragraphs", "questions")}
-    return json.dumps(body, sort_keys=True, ensure_ascii=False)
+    """The whole story: every field is part of the text, so an edit to any of them is a new version (the story task hashed
+    only title, paragraphs and questions; the engine would then have dropped an edit to `reading_level_used`)."""
+    return json.dumps(artifact, sort_keys=True, ensure_ascii=False)
 
 
 def apply_patch(brief: Mapping[str, Any], artifact: Any, patch: dict[str, Any]) -> tuple[Any, list[str]]:

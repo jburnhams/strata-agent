@@ -26,7 +26,8 @@ def test_code_checks_and_shape_are_the_story_tasks():
     assert sk.code_checks(SPEC, STORY) == list(sk.ss.code_checks(SPEC, STORY))
     assert sk.shape_problems(STORY) == []
     assert sk.shape_problems("x")
-    assert json.loads(sk.canonical(STORY)).keys() == {"title", "paragraphs", "questions"}
+    assert json.loads(sk.canonical(STORY)) == STORY
+    assert sk.canonical(STORY) != sk.canonical(STORY | {"reading_level_used": "changed"})
 
 
 def test_a_patch_is_the_story_tasks_edit_and_a_failed_one_changes_nothing():
