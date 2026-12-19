@@ -31,6 +31,14 @@ Jonathan: "Default now", after the comparison on the live database (experiments 
 - Review fix: the two `diagram-arms` CLI tests that script the pairwise judge now pass `--no-judge-review`.
 - `docs/diagrams.md`: the reviewer is the default; the pairwise judge is what `--no-judge-review` and the shapes arm use.
 
+## 2026-12-19 (`claude/stories-kind`)
+
+**The story task is a kind of the authoring engine**
+Jonathan: port stories, lessons, diagrams and redraw onto the one engine (lessons done in #175).
+- `authoring/kinds/story.py` (**new, kind-specific**): brief = the story spec, artifact = the story JSON, patch = the story task's `edit_story`. The code checks, blind judge, sanity reader, structure reader and their pass rules are the story task's own functions. The blind judge's gate (no blocker, every answer as the key) is applied in the reader, since a pass rule sees only the verdict. One model may fill author, judge and sanity (Jonathan, 2026-12-18), the story task still demands three. `strata-agent author story SPEC.json --models author=... judge=... sanity=...`. The story task is unchanged and stays the live path.
+- `stories/harness.py`, `stories/sanity.py` (**generic reader fixes**, found by the first all-Haiku run): the blind judge gets 8000 tokens (strata-python fixes 3500, which a verbose model overruns: an empty answer), the sanity schema is closed for the Anthropic API and gets 3000 tokens (was 900).
+- `tests/unit/test_authoring_story.py` (**new**), `docs/authoring.md` (third kind).
+
 ## 2026-12-19 (`claude/lessons-kind`)
 
 **The lesson task is a kind of the authoring engine**

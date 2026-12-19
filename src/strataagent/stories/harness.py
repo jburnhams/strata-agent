@@ -207,9 +207,14 @@ def new_session(
 
 
 def _models_judge(spec: Mapping[str, Any], story: Mapping[str, Any], model: str) -> dict[str, Any] | None:
+    from strata_python import stories as _ss
     from strata_python.clients import models
 
-    return models.judge_story(spec, story, "strata-agent", priority="low", model=model)
+    # `judge_story` fixes max_tokens at 3500, which a verbose model (Haiku) overruns: an empty answer, "finish max_tokens". The
+    # same call with room for it (strata-python has no parameter for it, so its private one is used).
+    return models._story_answer(  # pyright: ignore[reportPrivateUsage]
+        "judge", _ss.blind_context(dict(spec), dict(story)), "strata-agent", "low", model, None, max_tokens=8000
+    )
 
 
 def _models_sanity(story: Mapping[str, Any], model: str) -> dict[str, Any]:
