@@ -101,6 +101,10 @@ Round spec: the `kind-dossier` (the kind's skills with what the programmes say o
 
 Three **generic engine additions** came with it (any kind may use them): `Kind.criteria_for(brief)` (the acceptance criteria depend on the brief: a diagram's are its requirements), `Kind.render(brief, artifact)` (the artifact as a picture, shown to the author after every `write` and `edit` as an artifact ref it can open with `InspectImage`), and `Reader.wants_context` (the reader is given a `ReaderContext`: the author's tool context and the run's model client, so a judge can store pictures and spawn child runs).
 
+## Code mode (a drawn option)
+
+On a proportion of runs the author also gets `run_python`: a sandbox where `artifact()`, `brief()`, `problems()`, `write(artifact)` and `edit(patch)` are host functions, so it can inspect and change the work in code. The setting `authoring_code_mode` is `off`, `python`, or alternatives like `off|python` (the default), drawn per run with equal chance and recorded in the run's context as `code_mode`, like the review options. A rebuilt run keeps its mode and replays `run_python` calls. It shows which tools an author would like, and runs with and without it can be compared over time. `ReportProblem` is offered to a share of runs, the setting `authoring_report_problem_share` (a percentage, default 15), drawn per run and recorded as `report_problem`; it was in every run before. CLI: `author ... --code-mode off|python`.
+
 ## The Authoring page
 
 `/authoring` lists the runs and `/authoring/:id` shows one: the brief, the models, the sources it was checked against, and every version with its text, the diff from its parent and each reader's summary and problems (`src/strataagent/authoring/saved.py`; read only). A person reads a run here, then adopts a version by hand (for a round spec, `flashtap kinds adopt --spec FILE` in a Flashtap worktree).

@@ -78,6 +78,7 @@ Stories (`strata-agent story`, see docs/stories.md; three different models, so n
   story_model         model that writes and edits (default: the free group, Muse Ember preferred).
   story_judge_model   model that reads the story blind through the `judge-story` role (default: the free group, Iceman preferred).
   story_sanity_model  model that does the last sense and wording check (default: the free group, Gemini Flash preferred).
+Authoring (`strata-agent author`, docs/authoring.md): authoring_code_mode `off|python` (alternatives with equal chance, one drawn for each run and recorded on it: whether the author is given `run_python`).
 Lessons (`strata-agent lesson`, docs/lessons.md; the same three-model rule): lesson_model, lesson_judge_model, lesson_sanity_model, with the story task's defaults.
 
 Round review (`strata-agent round-review`, docs/round-review.md): round_review_model (the reviewer: default the free group, Muse Ember preferred, which takes pictures and tools) and round_review_solver_model (the second opinion that solves each round blind: default `free:gemini-3.8-flash-api`); the two must differ.
@@ -199,6 +200,15 @@ def _large_max_comments(value: str) -> str:
         return _max_comments(value)
     except ValueError:
         raise ValueError(f"review_large_max_comments is a whole number from 1 to 100, or none, not {value!r}") from None
+
+
+def _code_mode(value: str) -> str:
+    """`off` or `python`, or alternatives of them separated by `|`: each authoring run draws one (authoring/runner.py)."""
+    alts = [a.strip() for a in value.split("|")]
+    bad = [a for a in alts if a not in ("off", "python")]
+    if bad:
+        raise ValueError(f"authoring_code_mode is off or python (or alternatives separated by |), not {bad[0]!r}")
+    return "|".join(alts)
 
 
 def _tool_reveal(value: str) -> str:
@@ -348,6 +358,8 @@ SETTINGS = Settings(
             "round_spec_review_solver_model", default="free:nemotron-3.5-super-vl-free-opencode", normalise=non_empty
         ),
         Setting("round_spec_sanity_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
+        Setting("authoring_code_mode", default="off|python", normalise=_code_mode),
+        Setting("authoring_report_problem_share", default="15", normalise=_percent),
         Setting("authoring_flashtap_dir", default="~/code/github/flashtap", normalise=non_empty),
     ],
 )
@@ -561,6 +573,16 @@ def round_spec_review_solver_model() -> str:
 
 def round_spec_sanity_model() -> str:
     return SETTINGS.get("round_spec_sanity_model")
+
+
+def authoring_code_mode() -> str:
+    """Alternatives (`off|python`, equal chance, one drawn for each authoring run and recorded on it) for whether the author is given a code tool."""
+    return SETTINGS.get("authoring_code_mode")
+
+
+def authoring_report_problem_share() -> int:
+    """The percentage of authoring runs that are given ReportProblem (drawn for each run and recorded on it)."""
+    return int(SETTINGS.get("authoring_report_problem_share"))
 
 
 def authoring_flashtap_dir() -> str:

@@ -685,7 +685,7 @@ def cmd_author(a: argparse.Namespace) -> int:
     with db.session() as s:
         try:
             res, artifact = authoring_runner.run_authoring(
-                s, kind, brief, models=models, max_turns=a.max_turns, max_cost_usd=a.max_cost
+                s, kind, brief, models=models, max_turns=a.max_turns, max_cost_usd=a.max_cost, code_mode=a.code_mode
             )
         except (KeyError, ValueError, RuntimeError) as e:
             sys.exit(str(e))
@@ -1763,6 +1763,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     sp.add_argument("--max-turns", type=int, default=24)
     sp.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the author's run")
+    sp.add_argument(
+        "--code-mode",
+        choices=["off", "python"],
+        help="give the author `run_python` (or not); by default each run draws from the authoring_code_mode setting",
+    )
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(fn=cmd_author)
     cl = sub.add_parser(
