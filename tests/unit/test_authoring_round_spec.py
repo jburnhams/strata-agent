@@ -320,3 +320,9 @@ def test_the_kinds_sources_come_from_flashtap_and_the_readers_get_them(monkeypat
     )
     rs.sanity({**BRIEF, "_sources": {"word-table": "| cat | animals |"}}, {"toml": TOML}, "m", None)
     assert "SOURCE word-table:\n| cat | animals |" in asked[0]
+
+
+def test_a_major_words_finding_does_not_fail_the_gate() -> None:
+    from strataagent.authoring.kinds import round_spec
+
+    assert "words" in round_spec.ADVISORY_CATEGORIES

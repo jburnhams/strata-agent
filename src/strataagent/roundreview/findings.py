@@ -20,11 +20,21 @@ Category = Literal[
     "feedback",  # what a tap says is wrong, unkind, misleading or gives nothing
     "distractors",  # wrong tiles that are silly, repetitive or never the slip a learner makes
     "variety",  # the sampled rounds repeat, or show a bias (the answer's position, the same words)
+    "words",  # a fault in the word list itself (picture, name, category, level): carries a `word_change`
     "other",
 ]
+WordChangeKind = Literal["picture", "alias", "category", "level", "remove", "add", "pair"]
 Confidence = Literal["low", "medium", "high"]
 KIND = "kind"  # a finding about the kind as a whole, not one round
 MAX_FINDINGS = 30
+
+
+class WordChange(ApiModel):
+    """A change to Flashtap's word list a reviewer proposes (its docs/words.md): a person adopts it."""
+
+    word: str = Field(min_length=1, description="The word's text as in the word table.")
+    change: WordChangeKind
+    detail: str = Field(min_length=3, description="What to change it to, or what to do (e.g. 'alias peanut, onset p').")
 
 
 class Finding(ApiModel):
@@ -36,6 +46,7 @@ class Finding(ApiModel):
     evidence: str = Field(min_length=5)
     confidence: Confidence = "medium"
     suggestion: str = ""
+    word_change: WordChange | None = None
 
 
 class RoundReport(ApiModel):
@@ -60,6 +71,16 @@ FINDINGS_SCHEMA: dict[str, Any] = {
             },
             "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
             "suggestion": {"type": "string", "description": "The fix, in a sentence (optional)."},
+            "word_change": {
+                "type": "object",
+                "description": "For a fault in the word list (category 'words'): the change you propose to one word.",
+                "properties": {
+                    "word": {"type": "string", "description": "The word as the word table gives it."},
+                    "change": {"type": "string", "enum": list(WordChangeKind.__args__)},  # pyright: ignore[reportAttributeAccessIssue]
+                    "detail": {"type": "string", "description": "What to change it to, or what to do."},
+                },
+                "required": ["word", "change", "detail"],
+            },
         },
         "required": ["round", "severity", "category", "title", "body", "evidence"],
     },

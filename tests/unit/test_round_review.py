@@ -646,3 +646,44 @@ def test_no_transaction_is_held_open_while_the_solver_or_the_speech_model_runs(
     _run(sess, "Listen", db_session, tmp_path, round="counting-L0-s11")
     _run(sess, "Solve", db_session, tmp_path, round="counting-L0-s11")
     assert open_during == ["listen:False", "solve:False"]
+
+
+def test_show_words_is_offered_only_with_a_word_list_and_filters_its_rows(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    assert "ShowWords" not in [s.name for s, _ in harness.build_tool_group(_session(kit_dir))._by_public_name.values()]
+    doc = json.loads((kit_dir / "kit.json").read_text(encoding="utf-8"))
+    doc["words"] = {
+        "how": "Propose a change as a words finding.",
+        "table": "| word | picture | category | level | where | other names |\n| --- | --- | --- | --- | --- | --- |\n"
+        "| nut | noto:peanuts | food | 0 | a starting word | peanut |\n| ship | noto:ship | vehicles | 0 | x | |",
+    }
+    (kit_dir / "kit.json").write_text(json.dumps(doc), encoding="utf-8")
+    sess = _session(kit_dir)
+    both = _run(sess, "ShowWords", db_session, tmp_path).text
+    assert "Propose a change" in both
+    assert "| nut |" in both
+    assert "| ship |" in both
+    only = _run(sess, "ShowWords", db_session, tmp_path, contains="nut").text
+    assert "| nut |" in only
+    assert "| ship |" not in only
+    assert "| word |" in only
+    assert "No word matches" in _run(sess, "ShowWords", db_session, tmp_path, contains="zzz").text
+
+
+def test_a_words_finding_carries_a_word_change_and_the_markdown_shows_it() -> None:
+    f = findings.Finding.model_validate(
+        {
+            "round": "kind",
+            "severity": "minor",
+            "category": "words",
+            "title": "Nut is shown as peanuts",
+            "body": "The picture is peanuts.",
+            "evidence": "word table row nut",
+            "word_change": {"word": "nut", "change": "picture", "detail": "a walnut picture"},
+        }
+    )
+    assert f.word_change is not None
+    assert f.word_change.change == "picture"
+    res = harness.RoundReviewResult.model_construct(run=None, kind="k", rounds=1, summary="s", findings=[f])
+    assert "Word change: nut, picture: a walnut picture" in harness.to_markdown(res)

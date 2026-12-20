@@ -45,7 +45,7 @@ The first message holds the kind's dossier: what it is, the skills it is credite
 the skill needs, and the misconceptions that point at it), where it sits on the pathway, its steps of difficulty with each step's aids,
 and a guide to how rounds work. A kit of sampled rounds (each step at several seeds) is behind your tools.
 
-Tools (all read-only): ListRounds; ShowRound (a round as a learner meets it: no answer, no feedback); Screenshot (the board as drawn:
+Tools (all read-only): ListRounds; ShowWords (when the kit has a word list: the picture words with their picture, category, level and other names); ShowRound (a round as a learner meets it: no answer, no feedback); Screenshot (the board as drawn:
 you see the picture); {listen_tool}Attempt (answer a round as a learner would, to see whether you reach the keyed answer); ShowKey (after your Attempt: the keyed answer, every tile's feedback and
 how each wrong tile was made); Solve (a different model solves the round blind from the text, as a learner at the step might: when
 it disagrees with the key, or is unsure, the round may be ambiguous); Complete.
@@ -63,6 +63,9 @@ How to work:
    credited with, with its aids matched (a `heard` step credits hearing, an `unaided` step credits reading)? Is the first step easy
    enough for a learner who has just reached the kind, and the last not trivially the same as the first? Across seeds, do rounds
    repeat or show a bias (the answer's place, the same words)?
+   If a fault is in the word list and not in the round (a picture that is not the word, two words a learner would take for each other,
+   a word in the wrong category or at the wrong level, another name the picture goes by), look it up with ShowWords and report it in the
+   category `words` with a `word_change` that proposes the fix; the word list is meant to be improved from reviews.
 6. Judge against the curriculum text and the skill's description, not your own taste: a finding is a mismatch with the skill, an
    error, a trick, a level mistake, a speech or visual fault, or a bad wrong tile. Do not report a thing only because it is simple:
    these are for young or beginning learners. Do not report what you cannot show; say what you saw or heard in `evidence`. A kind with
@@ -223,6 +226,23 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
         ]
         return ToolResult(text=json.dumps(rows, ensure_ascii=False))
 
+    def show_words(_c: ToolContext, args: dict[str, Any]) -> ToolResult:
+        w = cast(dict[str, Any], kit.doc.get("words") or {})
+        if not w:
+            return _err("this kit has no word list (the kind draws no picture words).")
+        query = str(args.get("contains") or "").strip().lower()
+        table = str(w.get("table") or "")
+        rows = table.splitlines()
+        head, body = (
+            [r for r in rows if not r.startswith("| ") or r.startswith("| word") or r.startswith("| ---")],
+            [r for r in rows if r.startswith("| ") and not r.startswith("| word") and not r.startswith("| ---")],
+        )
+        if query:
+            body = [r for r in body if query in r.lower()]
+            if not body:
+                return ToolResult(text=f"No word matches {query!r}.")
+        return ToolResult(text=f"{w.get('how', '')}\n\n" + "\n".join([*head, *body]))
+
     def show_round(_c: ToolContext, args: dict[str, Any]) -> ToolResult:
         r = pick(args)
         return r if isinstance(r, ToolResult) else ToolResult(text=kitlib.render_blind(kit, r))
@@ -377,6 +397,8 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
     specs = [
         ToolSpec("ListRounds", "Every sampled round: id, step, heading, and whether you have tried it and seen its screenshot.",
                  {"type": "object", "properties": {}}, list_rounds, read_only=True),
+        ToolSpec("ShowWords", "The picture words the kind can draw (picture, category, level, other names) and how to propose a change; `contains` filters the rows.",
+                 {"type": "object", "properties": {"contains": {"type": "string"}}}, show_words, read_only=True),
         ToolSpec("ShowRound", "A round as a learner meets it: heading, what is said, the big picture, the tiles or pieces, aids. No answer, no feedback.",
                  {"type": "object", "properties": rid_param, "required": ["round"]}, show_round, read_only=True),
         ToolSpec("Screenshot", "The board of a round as drawn, as an image you can see.",
@@ -392,6 +414,8 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
     ]  # fmt: skip
     if not sess.audio:
         specs = [t for t in specs if t.name != "Listen"]
+    if not kit.doc.get("words"):
+        specs = [t for t in specs if t.name != "ShowWords"]
     complete = make_complete_tool(criteria=CRITERIA, check=check_complete)
     props = cast(dict[str, Any], complete.parameters["properties"])
     props["findings"] = fnd.FINDINGS_SCHEMA
@@ -503,6 +527,11 @@ def to_markdown(res: RoundReviewResult) -> str:
             "",
             f"Evidence: {f.evidence}",
             *([f"Suggestion: {f.suggestion}"] if f.suggestion else []),
+            *(
+                [f"Word change: {f.word_change.word}, {f.word_change.change}: {f.word_change.detail}"]
+                if f.word_change
+                else []
+            ),
             "",
         ]
     return "\n".join(lines)
