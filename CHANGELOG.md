@@ -4,6 +4,9 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-20
 
+**Redraw kind has the pixel tools; the old redraw task is removed** (`claude/redraw-pixel-tools`)
+Jonathan: port then delete. `Kind.extra_tools` and `Kind.replayed_tools` (generic engine) let a kind offer its own tools; the Redraw kind offers `colours`, `sample_colour`, `set_white_point`, `trace_parts`, `trace_pattern`, `fit_lattice`, `list_shapes`, `compare` and `check_positions` from `redraw/pixeltools.py` (moved from the old harness, labels now drawn in the bundled font), the ones that change the drawing replayed on a rebuild. Removed: `redraw/harness.py` (`run_redraw`, its tools `add_shape`/`edit_shape`/`remove_shape`/`judge`/`rollback`, `Complete` gate, after-run analysis), the `strata-agent redraw` command and the worker's redraw workload branch; its tests moved to the kind or the library tests. The `strata-agent retrospective` command stays.
+
 **Redraw kind: `text` shapes are drawn** (`claude/redraw-text`)
 Jonathan: look at the text first. In the live run the author said `text` was not usable: the prompt did not list it, and the render was given no font file, so a label drew blank (a render draws a label only in a font it has). The kind now names `text` and renders in the bundled font. The old `strataagent.redraw` harness renders without a font file too and has the same blank-label behaviour.
 

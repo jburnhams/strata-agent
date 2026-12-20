@@ -1,6 +1,6 @@
 # Redrawing a colour still as a clean SVG, and what it asks of the harness
 
-Status: **first version built** (`src/strataagent/redraw/`, see "What is built" at the end); the rest of this note is still the design it follows. Written 2026-12-07 after reading the vectorise harness (`src/strataagent/vectorise/`), `builtins.py`, `gates.py` and the Keel design in [agent-design](https://github.com/jburnhams/agent-design). The design half is [agent-design #26](https://github.com/jburnhams/agent-design/pull/26) (`spec/keel/tools-and-agents.md` §4h, second models that judge).
+Status: **now the Redraw kind of the authoring engine** (`strata-agent author redraw`, [docs/authoring.md](authoring.md); the stand-alone `strata-agent redraw` task and `redraw/harness.py` were removed 2026-12-20, the tools kept in `redraw/pixeltools.py`); the "What is built" section describes the first version and is history; the rest of this note is still the design it follows. Written 2026-12-07 after reading the vectorise harness (`src/strataagent/vectorise/`), `builtins.py`, `gates.py` and the Keel design in [agent-design](https://github.com/jburnhams/agent-design). The design half is [agent-design #26](https://github.com/jburnhams/agent-design/pull/26) (`spec/keel/tools-and-agents.md` §4h, second models that judge).
 
 ## The task, and why it is a new kind of task
 

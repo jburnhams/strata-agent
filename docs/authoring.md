@@ -26,7 +26,7 @@ strataagent/authoring/
   tools.py      the generic tool group built from a Kind
   runner.py     run_authoring(kind, brief): models rule, engine run, result, candidates
   candidates.py the candidate table and its queries
-  kinds/        round_spec.py first, lesson.py second, story.py third, diagram_svg.py fourth; redraw later
+  kinds/        round_spec.py first, lesson.py second, story.py third, diagram_svg.py fourth, redraw.py fifth
 ```
 
 A **Kind** supplies (all plain functions or small dataclasses; the harness never imports a kind by name):
@@ -103,7 +103,7 @@ Three **generic engine additions** came with it (any kind may use them): `Kind.c
 
 ## Fifth kind: a redraw
 
-`author redraw BRIEF.json`: the redraw task (docs/still-redraw.md) in its plainest profile as a keep-revert kind. The brief is `{image: path, brief, criteria, background}`; the picture is read from the path (the run records the path, never the picture, so a private still stays out of repositories) and is shown to the author at the start (the generic `Kind.reference`, stored as an artifact and passed as the run's first image). The artifact is `{"shapes": [...]}` (the shapes of `strata_python.svg.Drawing`, sized as the picture, labels as `text` shapes drawn in the bundled font: a render draws a label only in a font file it is given, and without one the label was silently blank); a patch is `{add, edit, remove}`; the code check is that the drawing renders; the judge is the task's own pairwise judge in both orders (`redraw.judge.judge_step`, models `author` and `judge`, defaults `redraw_model` and `redraw_judge_model`). Not carried over: the pixel tools (`trace_parts`, `trace_pattern`, `check_positions`, colour sampling, `compare`) that made the task cheap in turns, and the after-run retrospective. They are the next thing to port before this kind can replace the task.
+`author redraw BRIEF.json`: the redraw task (docs/still-redraw.md) in its plainest profile as a keep-revert kind. The brief is `{image: path, brief, criteria, background}`; the picture is read from the path (the run records the path, never the picture, so a private still stays out of repositories) and is shown to the author at the start (the generic `Kind.reference`, stored as an artifact and passed as the run's first image). The artifact is `{"shapes": [...]}` (the shapes of `strata_python.svg.Drawing`, sized as the picture, labels as `text` shapes drawn in the bundled font: a render draws a label only in a font file it is given, and without one the label was silently blank); a patch is `{add, edit, remove}`; the code check is that the drawing renders; the judge is the task's own pairwise judge in both orders (`redraw.judge.judge_step`, models `author` and `judge`, defaults `redraw_model` and `redraw_judge_model`). The pixel tools of the old redraw task are the kind's own tools (`Kind.extra_tools`, `redraw/pixeltools.py`): `colours`, `sample_colour`, `set_white_point`, `trace_parts`, `trace_pattern`, `fit_lattice`, `list_shapes`, `compare`, `check_positions`; the ones that change the drawing (`set_white_point`, `trace_parts`, `trace_pattern`, `check_positions`) set it on the session like a `write` and are replayed on a rebuild (`Kind.replayed_tools`). The old task (`strata-agent redraw`, `redraw/harness.py`) was removed on 2026-12-20; its after-run retrospective was not ported (`strata-agent retrospective RUN_ID` is generic and still runs on any run).
 
 ## Code mode (a drawn option)
 
