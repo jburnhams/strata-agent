@@ -72,11 +72,13 @@ def criteria_for(brief: Mapping[str, Any]) -> list[str]:
     return [str(c) for c in cast(list[Any], raw)] if isinstance(raw, list) and raw else list(DEFAULT_CRITERIA)
 
 
-FONT_FAMILY = "Instrument Sans"  # the bundled family: a label is drawn only in a font file the render is given
+FONT_FAMILY = fonts.DEFAULT_FAMILY  # the bundled family: a label is drawn only in a font file the render is given
 
 
 def _fonts() -> list[str]:
-    return fonts.font_files_for(FONT_FAMILY, None, settings.diagram_font())
+    return fonts.font_files_for(
+        FONT_FAMILY, None
+    )  # not `diagram_font`: another face would not be the family the drawing names
 
 
 def _drawing(brief: Mapping[str, Any], artifact: Any) -> Drawing:
