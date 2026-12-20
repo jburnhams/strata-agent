@@ -88,7 +88,11 @@ def rebuild_session(
         call = cast(dict[str, Any], json.loads(ev.payload_json))
         name = str(call.get("name"))
         res = results.get(str(call.get("id")))
-        if res is None or res.get("is_error") or (name not in REPLAYED_TOOLS and name not in readers):
+        if (
+            res is None
+            or res.get("is_error")
+            or (name not in REPLAYED_TOOLS and name not in kind.replayed_tools and name not in readers)
+        ):
             continue
         if name in readers:
             m = re.match(r'\{"passed": (true|false), "done": (true|false)', str(res.get("text") or ""))

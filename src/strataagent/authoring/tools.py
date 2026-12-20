@@ -186,6 +186,8 @@ def build_tool_group(sess: Session) -> ToolGroup:
         ),
         *(_reader_tool(r) for r in kind.readers),
     ]
+    if kind.extra_tools is not None:
+        specs += cast("list[ToolSpec]", kind.extra_tools(sess))
     specs += _code_tools(sess, handle_write_value=_apply_write, handle_edit_value=_apply_edit)
     complete = make_complete_tool(criteria=kind.criteria_of(sess.brief), check=check_complete, check_every_status=True)
     builtins = [t for t in keel_builtin_tools() if sess.report_problem or t.name != "ReportProblem"]

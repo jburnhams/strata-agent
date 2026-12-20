@@ -704,48 +704,6 @@ def cmd_author(a: argparse.Namespace) -> int:
     return 0 if res.approved else 1
 
 
-def cmd_redraw(a: argparse.Namespace) -> int:
-    """Redraw a picture as a clean SVG: the author builds named shapes, a second model judges each step."""
-    from strataagent.redraw import harness as redraw_harness
-
-    src = Path(a.image)
-    if not src.is_file():
-        sys.exit(f"No such image: {src}")
-    with db.session() as s:
-        try:
-            res = redraw_harness.run_redraw(
-                s,
-                src.read_bytes(),
-                brief=a.brief or "",
-                criteria=a.criteria or None,
-                model=a.model,
-                judge_model=a.judge_model,
-                priority=a.priority,
-                max_turns=a.max_turns,
-                max_cost_usd=a.max_cost,
-                background=a.background,
-                retrospect=not a.no_retrospective,
-            )
-        except (KeyError, ValueError, RuntimeError) as e:
-            sys.exit(str(e))
-        if res.svg_sha256 is not None and a.out:
-            from strataagent import artifacts
-
-            _, data = artifacts.read_bytes(s, res.svg_sha256)
-            Path(a.out).write_bytes(data)
-    if a.json:
-        print(res.model_dump_json(indent=1))
-        return 0
-    print(f"  run #{res.run.id} status={res.run.status} judgements={res.judgements} cost=${res.run.cost_usd:.4f}")
-    for note in res.notes:
-        print(f"  {note}")
-    if a.out and res.svg_sha256 is not None:
-        print(f"  wrote {a.out}")
-    for f in res.findings:
-        print(f"  [{f.priority}] {f.subject_kind}:{f.subject_name}: {f.expected}")
-    return 0 if res.svg_sha256 is not None else 1
-
-
 def cmd_diagram(a: argparse.Namespace) -> int:
     """Draw a diagram from a written brief: the author builds named shapes, a second model judges each step."""
     from strata_python.svg import render
@@ -1511,20 +1469,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     ve.set_defaults(fn=cmd_vectorise)
 
     shared.add_set(sub, settings.SETTINGS)
-    rd = sub.add_parser("redraw", help="redraw a picture as a clean SVG, judged by a second model at each step")
-    rd.add_argument("image", help="reference picture (PNG, JPEG, WebP)")
-    rd.add_argument("--brief", help="what the picture is and what matters in it")
-    rd.add_argument("--criteria", action="append", help="a frozen acceptance criterion (repeatable)")
-    rd.add_argument("--out", help="write the last approved SVG here")
-    rd.add_argument("--model", help="author model id (default: redraw_model setting)")
-    rd.add_argument("--judge-model", help="judge model id (default: redraw_judge_model setting)")
-    rd.add_argument("--priority", choices=list(settings.PRIORITIES), default="high")
-    rd.add_argument("--max-turns", type=int, default=40)
-    rd.add_argument("--max-cost", type=float, default=2.0, help="USD budget for the run tree, judge included")
-    rd.add_argument("--background", default="#ffffff")
-    rd.add_argument("--json", action="store_true")
-    rd.add_argument("--no-retrospective", action="store_true", help="skip the after-run analysis")
-    rd.set_defaults(fn=cmd_redraw)
     dg = sub.add_parser("diagram", help="draw a diagram from a written brief, judged by a second model at each step")
     dg.add_argument(
         "brief", help="the diagram brief (JSON: title, size, palette, elements, labels, relations, requirements)"
