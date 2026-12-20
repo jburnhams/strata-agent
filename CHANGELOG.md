@@ -2,6 +2,12 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-20 (`dependabot/npm_and_yarn/web/web-6aca185a30`)
+
+**The web group's bumps build: vite alias follows vite-plus, Storybook 11 gets its builder**
+Jonathan: do the Dependabot upgrades properly. `vite-plus` 1.10 wants `@voidzero-dev/vite-plus-core` 8.4.2000, but the `vite` alias and its override still pinned 8.3.8001, so every `vp` command refused to start; and Storybook 11 imports `@storybook/builder-vite` from `storybook` itself, which npm nested out of reach.
+- `web/package.json`, `web/package-lock.json`: the `vite` alias and its override are `vite-plus-core@8.4.2000`; `@storybook/builder-vite` ^11.0.4 is a dev dependency. Lint, typecheck, the 97 web tests, the Storybook build, `vp build` and `api-types:check` pass.
+
 ## 2026-12-19 (`claude/review-retrospect-picker`)
 
 **Redraw kind on the authoring engine** (`claude/redraw-kind`, generic engine + kind)
