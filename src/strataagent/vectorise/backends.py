@@ -8,12 +8,12 @@ import tempfile
 from pathlib import Path
 from typing import Any, Protocol
 
-import vtracer  # pyright: ignore[reportMissingTypeStubs]
 from PIL import Image
 from strata_python.contracts import ApiModel
 
 from strataagent.vectorise.arm_b import run_arm_b
 from strataagent.vectorise.scene import PolicyName
+from strataagent.vectorise.vtrace import trace_png
 
 
 class TracerPreset(ApiModel):
@@ -97,7 +97,7 @@ class VTracerAdapter:
         ]
 
     def trace(self, source_png: bytes, params: dict[str, Any]) -> str:
-        return vtracer.convert_raw_image_to_svg(source_png, img_format="png", **params)
+        return trace_png(source_png, **params)
 
 
 class PotraceAdapter:  # pragma: no cover - POSIX tool; the Linux leg runs it, Windows has none of these binaries

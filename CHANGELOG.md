@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-20 (`dependabot/uv/python-fce31d1c81`)
+
+**Tracing moves to vtracer 1.0's `Config` API**
+vtracer 1.0 removed `convert_raw_image_to_svg`, so the baseline sweep stopped at `vtracer:default` and the contour fallback could not trace.
+- `pyproject.toml`: the floor is `vtracer>=1.0.0`, the first release with this API.
+- `src/strataagent/vectorise/vtrace.py` (**new**): `config_options` turns a preset's params into `Config` keywords and `trace_png` builds a `vtracer.Config` and calls `convert_bytes`. The presets keep their recorded `colormode` spelling (`binary` stays `binary`, anything else is `color-cluster`); an explicit `clustering` wins.
+- `backends.py` (the vtracer adapter) and `fitters.py` (the contour fallback) both trace through it.
+- `tests/unit/test_vtrace.py` (**new**): `config_options` for both colour modes and `clustering` over `colormode`, plus an end-to-end trace of every preset.
+
 ## 2026-12-20 (`dependabot/npm_and_yarn/web/web-6aca185a30`)
 
 **The web group's bumps build: vite alias follows vite-plus, Storybook 11 gets its builder**

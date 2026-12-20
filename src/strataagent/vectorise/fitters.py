@@ -8,13 +8,13 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-import vtracer  # pyright: ignore[reportMissingTypeStubs]
 from numpy.typing import NDArray
 from PIL import Image
 from strata_python.svg.guard import validate_and_measure_svg
 from strata_python.svg.render import render_svg_to_png
 
 from strataagent.vectorise.scene import SceneComponent, SceneGraph, compile_scene_to_svg, component_param_count
+from strataagent.vectorise.vtrace import trace_png
 
 
 @dataclass(frozen=True)
@@ -376,9 +376,7 @@ def _fallback_candidate_from_svg(
 def _fit_fallback_contour(region: RegionMask, comp_id: str, z_order: int, *, pad: int = 4) -> RegionCandidate:
     """Local contour fallback using `vtracer` on the isolated region mask."""
     png_bytes = _padded_region_png(region, pad=pad)
-    svg = vtracer.convert_raw_image_to_svg(
-        png_bytes, img_format="png", colormode="binary", mode="spline", filter_speckle=1
-    )
+    svg = trace_png(png_bytes, colormode="binary", mode="spline", filter_speckle=1)
     cand = _fallback_candidate_from_svg(region, comp_id, z_order, svg, provenance="fallback:vtracer", pad=pad)
     if cand is not None:
         return cand
