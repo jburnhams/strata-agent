@@ -1,5 +1,6 @@
 """The shared SVG authoring kind is measurable through the ordinary paired diagram comparison."""
 
+import datetime
 import json
 from pathlib import Path
 
@@ -9,6 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from strataagent import engine, llm
+from strataagent.authoring import runner
+from strataagent.authoring.kind import KINDS
 from strataagent.diagrams import arms, authoring_arm, review
 from strataagent.models import AgentRun, AuthoringCandidate, AuthoringRun, RunEvent
 
@@ -168,6 +171,43 @@ def test_shared_arm_reports_stalled_and_unapproved_on_readback(db_session: Sessi
     recovered = authoring_arm.finalize(db_session, row.run_id or 0, root=tmp_path)
     assert recovered.stalled == row.stalled  # the candidate's structured final reading survives malformed bounded text
     assert recovered.judgements == 4
+    # The repeated re-ask also has to recover its two-verdict cost when its own text is unreadable.
+    reask = json.loads(successful[1].payload_json)
+    assert reask["text"].find('"reader_call_count": 2') >= 0
+    reask["text"] = (
+        '{"passed": false, "done": false, "reader_call_count": 2,'  # clipped after the early counter, before the rest of the verdict
+    )
+    successful[1].payload_json = json.dumps(reask)
+    db_session.flush()
+    recovered = authoring_arm.finalize(db_session, row.run_id or 0, root=tmp_path)
+    assert recovered.judgements == 4
+    # A later non-stalled verdict supersedes an earlier complaint rather than reviving it.
+    db_session.add(
+        RunEvent(
+            run_id=row.run_id or 0,
+            seq=max(event.seq for event in successful) + 1,
+            kind="tool_result",
+            payload_json=json.dumps(
+                {
+                    "id": "a4",
+                    "name": "judge",
+                    "text": json.dumps(
+                        {
+                            "passed": False,
+                            "done": False,
+                            "reader_call_count": 1,
+                            "finding_repeats": 0,
+                            "stalled": False,
+                            "finding": "",
+                        }
+                    ),
+                }
+            ),
+            created=datetime.datetime.now(datetime.UTC),
+        )
+    )
+    db_session.flush()
+    assert authoring_arm._judge_stats(db_session, authoring_arm._saved(db_session, row.run_id or 0), "blocked")[1] == ""
 
 
 def test_a_kept_drawing_is_approved_even_when_it_is_not_ready_to_finish(db_session: Session, tmp_path: Path) -> None:
@@ -317,6 +357,67 @@ def test_an_unscored_shared_run_can_be_scored_later(db_session: Session, tmp_pat
     assert scored == [(row.run_id, pytest.approx(0.8), "")]
     reread = arms.rows_from_db(db_session, root=tmp_path, experiment="authoring-score")
     assert reread[0].fidelity == pytest.approx(0.8)
+
+
+def test_ordinary_authoring_runs_are_not_comparison_rows(db_session: Session, tmp_path: Path) -> None:
+    client = ReviewingAuthor(
+        [_verdict()],
+        [
+            [call(1, "write", artifact={"svg": GOOD})],
+            [call(2, "judge")],
+            [complete()],
+        ],
+    )
+    brief = {**make_brief(font_family="Silkscreen").model_dump(), "_font_files": [FONT]}
+    result, _artifact = runner.run_authoring(
+        db_session,
+        KINDS[authoring_arm.KIND],
+        brief,
+        models={"author": "free:author", "judge": "free:judge"},
+        llm_client=client,
+        root=tmp_path,
+        code_mode="off",
+    )
+    assert result.run.template_name == "authoring.diagram_svg"
+    assert arms.rows_from_db(db_session, root=tmp_path) == []
+
+
+def test_a_local_position_revert_is_not_counted_as_a_model_judgement(db_session: Session, tmp_path: Path) -> None:
+    client = ReviewingAuthor(
+        [_verdict("better", "no"), _verdict()],
+        [
+            [call(1, "write", artifact={"svg": GOOD})],
+            [call(2, "judge")],
+            [call(3, "edit", patch={"edits": [{"old": 'x="40" y="80"', "new": 'x="290" y="80"'}]})],
+            [call(4, "judge")],
+            [call(5, "judge")],
+            [complete()],
+        ],
+    )
+    row = arms.compare(
+        db_session,
+        [make_brief()],
+        arms=["author_svg"],
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        retrospect=False,
+        score=False,
+        experiment="authoring-local-revert",
+    )[0]
+    assert row.met
+    assert len(client.reviews) == 2  # the broken-position guard rejects locally, without asking the review model
+    assert row.judgements == 2
+    events = db_session.scalars(
+        select(RunEvent).where(RunEvent.run_id == row.run_id, RunEvent.kind == "tool_result")
+    ).all()
+    reverted = next(event for event in events if '"verdict": "reverted"' in str(json.loads(event.payload_json)["text"]))
+    payload = json.loads(reverted.payload_json)
+    payload["text"] = '{"passed": false, "done": false, "reader_call_count": 1, "verdict": "reverted",'
+    reverted.payload_json = json.dumps(payload)
+    db_session.flush()
+    saved = authoring_arm._saved(db_session, row.run_id or 0)
+    assert authoring_arm._judge_stats(db_session, saved, "done") == (2, "")
 
 
 def test_the_shared_arm_rejects_unsupported_profile_overrides(db_session: Session) -> None:

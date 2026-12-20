@@ -7,6 +7,7 @@ the authoring lifecycle remains separately visible in ``RunSpec.context`` and th
 
 import importlib
 import json
+import re
 from pathlib import Path
 from typing import Any, cast
 
@@ -26,7 +27,7 @@ from strataagent.diagrams.checks import CheckReport
 from strataagent.models import AgentRun, AuthoringCandidate, AuthoringReading, AuthoringRun, RunEvent
 
 ARM = "author_svg"
-TEMPLATE = "authoring.diagram_svg"
+TEMPLATE = "diagram_arm.author_svg"
 KIND = "diagram_svg"
 
 
@@ -80,9 +81,9 @@ def _drawing(
 
 
 def _judge_stats(s: Session, saved: AuthoringRun, status: str) -> tuple[int, str]:
-    """Count verdicts including repeated re-asks; candidates retain the latest reading, the ledger each invocation."""
-    calls = 0
-    stalled = ""
+    """Count model judgements, including re-asks; recovery mirrors the last model verdict, never a stale complaint."""
+    counts: list[int] = []
+    latest: dict[str, Any] | None = None
     events = s.scalars(
         select(RunEvent).where(RunEvent.run_id == saved.run_id, RunEvent.kind == "tool_result").order_by(RunEvent.seq)
     )
@@ -90,28 +91,42 @@ def _judge_stats(s: Session, saved: AuthoringRun, status: str) -> tuple[int, str
         payload = cast(dict[str, Any], json.loads(event.payload_json))
         if payload.get("name") != "judge" or payload.get("is_error"):
             continue
-        detail: dict[str, Any]
+        text = str(payload.get("text") or "")
+        detail: dict[str, Any] | None = None
         try:
-            parsed = json.loads(str(payload.get("text") or "{}"))
-            detail = cast(dict[str, Any], parsed) if isinstance(parsed, dict) else {}
+            parsed = json.loads(text)
+            if isinstance(parsed, dict) and "passed" in parsed:
+                detail = cast(dict[str, Any], parsed)
         except ValueError:
-            detail = {}
-        calls += int(detail.get("reader_call_count") or 1)
-        if status == "blocked" and detail.get("stalled"):
-            stalled = str(detail.get("finding") or "")
-    if status == "blocked" and not stalled:
-        # A very long bounded tool result may not be complete JSON; the candidate's final structured reading still has it.
-        readings = s.scalars(
-            select(AuthoringReading)
-            .join(AuthoringCandidate, AuthoringReading.candidate_id == AuthoringCandidate.id)
-            .where(AuthoringCandidate.authoring_run_id == saved.id, AuthoringReading.reader == "judge")
-            .order_by(AuthoringCandidate.version, AuthoringReading.id)
-        )
-        for reading in readings:
-            detail = cast(dict[str, Any], json.loads(reading.detail_json))
-            if int(detail.get("finding_repeats") or 0) >= REPEATS_STALL:
-                stalled = str(detail.get("finding") or "")
-    return calls, stalled
+            pass
+        if detail is not None and detail.get("verdict") == "reverted":
+            continue  # a computed position regression reverts locally; no second model produced a verdict
+        if detail is None and re.search(r'"verdict"\s*:\s*"reverted"(?:\s*[,}])', text):
+            continue  # retain that distinction even when the bounded ledger clipped the rest of a local reversion
+        latest = detail
+        if detail is None:
+            # The compact result puts this prefix first, so a bounded ledger can retain it even when later text is invalid.
+            match = re.search(r'"reader_call_count"\s*:\s*(\d+)', text)
+            counts.append(int(match.group(1)) if match else 1)
+        else:
+            counts.append(int(detail.get("reader_call_count") or 1))
+    stalled = ""
+    if status == "blocked":
+        if latest is not None:
+            stalled = str(latest.get("finding") or "") if latest.get("stalled") else ""
+        else:
+            # Only an unavailable latest result needs a structured-row fallback; historical stalls cannot beat a later verdict.
+            latest_reading = s.scalars(
+                select(AuthoringReading)
+                .join(AuthoringCandidate, AuthoringReading.candidate_id == AuthoringCandidate.id)
+                .where(AuthoringCandidate.authoring_run_id == saved.id, AuthoringReading.reader == "judge")
+                .order_by(AuthoringCandidate.version.desc(), AuthoringReading.id.desc())
+            ).first()
+            if latest_reading is not None:
+                detail = cast(dict[str, Any], json.loads(latest_reading.detail_json))
+                if int(detail.get("finding_repeats") or 0) >= REPEATS_STALL:
+                    stalled = str(detail.get("finding") or "")
+    return sum(counts), stalled
 
 
 def _result(

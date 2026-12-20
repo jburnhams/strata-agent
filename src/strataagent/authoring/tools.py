@@ -167,11 +167,12 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
                     {
                         "passed": ok,
                         "done": done,
+                        "reader_call_count": detail["reader_call_count"],
+                        "verdict": verdict.get("verdict"),
                         "problems": [x[:240] for x in reasons][:8],
                         "calls_left": max(0, r.max_calls - sess.calls[r.name]),
                         "finding_repeats": repeats,
                         "finding": detail["finding"],
-                        "reader_call_count": detail["reader_call_count"],
                         "stalled": repeats >= REPEATS_STALL,
                         **(
                             {
