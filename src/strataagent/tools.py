@@ -210,6 +210,10 @@ class ToolGroup:
             raise ValueError(f"Duplicate tool name in ToolGroup: {public}")
         self._by_public_name[public] = (spec, ov)
 
+    def get_spec(self, name: str) -> ToolSpec:
+        """Return a tool's resolved definition, for adapters and inspection without mutating its grant."""
+        return self._by_public_name[name][0]
+
     def reveal(self, names: list[str]) -> list[str]:
         """Make the named `deferred` tools visible from the next turn; returns the ones that were deferred (the rest are left alone)."""
         done: list[str] = []

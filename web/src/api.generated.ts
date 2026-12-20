@@ -1639,7 +1639,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "wrong_answer" | "ambiguous" | "gives_away" | "level" | "skill" | "aids" | "speech" | "visual" | "content" | "feedback" | "distractors" | "variety" | "other";
+            category: "wrong_answer" | "ambiguous" | "gives_away" | "level" | "skill" | "aids" | "speech" | "visual" | "content" | "feedback" | "distractors" | "variety" | "words" | "other";
             /**
              * Confidence
              * @default medium
@@ -1665,6 +1665,7 @@ export interface components {
             suggestion: string;
             /** Title */
             title: string;
+            word_change: components["schemas"]["WordChange"] | null;
         };
         /**
          * Folder
@@ -3075,6 +3076,27 @@ export interface components {
             psnr: number;
             /** Ssim */
             ssim: number;
+        };
+        /**
+         * WordChange
+         * @description A change to Flashtap's word list a reviewer proposes (its docs/words.md): a person adopts it.
+         */
+        WordChange: {
+            /**
+             * Change
+             * @enum {string}
+             */
+            change: "picture" | "alias" | "category" | "level" | "remove" | "add" | "pair";
+            /**
+             * Detail
+             * @description What to change it to, or what to do (e.g. 'alias peanut, onset p').
+             */
+            detail: string;
+            /**
+             * Word
+             * @description The word's text as in the word table.
+             */
+            word: string;
         };
         /**
          * GateChannel

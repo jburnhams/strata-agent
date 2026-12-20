@@ -32,6 +32,10 @@ The saved SVG of the `svg` arm is the author's own document (normalised by the X
 
 `strata-agent diagram-arms BRIEF.json... [--runs N] [--out rows.json]` runs every brief through both arms (alternating, so a slow or rate-limited service does not favour one) and prints, per arm, the share of runs that **met the brief** (the run ended `done` and code finds nothing wrong on the approved drawing) with mean cost, turns and judgements. Sample briefs are in `docs/diagram-briefs/` (a hen beside a barn, three plates of two apples, the parts of a plant). This is the seed of the strata-models `diagram` role evals: same primary metric, paired by brief, cost and turns as guards. Nothing has run on a real model yet, so no arm is known to win; the judge's agreement with a person's look at the first diagrams is a separate check (not made here).
 
+## The generic authoring representation of both paths
+
+`author diagram_svg BRIEF.json` keeps the raw SVG form; `author diagram_shapes BRIEF.json` uses `strata_python.svg.Drawing`. Both produce typed candidates on the common authoring engine, pass the task's existing checks and give its reviewing second model source and renders. Selected tools are recorded in `tool_groups` and reconstructed on replay; new representation choices do not force earlier experimental profiles on every run. The high-level `diagram` task stays while outputs are compared. Code consolidation is not itself a measured quality improvement.
+
 ## The svg arm as a coding agent (`claude/diagram-svg-agent`)
 
 Jonathan, 2026-12-14: primitives tools do not help when the model can write SVG itself; treat the author as a coding agent whose code is SVG. So the `svg` arm has what a coding agent has:

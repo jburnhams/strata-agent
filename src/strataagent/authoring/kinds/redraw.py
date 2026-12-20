@@ -26,6 +26,7 @@ from strataagent import artifacts, settings
 from strataagent.authoring.kind import Kind, Reader, ReaderContext, Verdict, register
 from strataagent.authoring.kinds.diagram_svg import judge_done, judge_passes
 from strataagent.authoring.session import Session
+from strataagent.authoring.svg_tools import reference_tools
 from strataagent.diagrams import fonts
 from strataagent.redraw import judge, pixeltools
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
@@ -108,6 +109,16 @@ def _shapes(d: Drawing) -> dict[str, Any]:
     return {"shapes": [s.model_dump(mode="json") for s in d.shapes]}
 
 
+def drawing_from(brief: Mapping[str, Any], artifact: Any) -> Drawing:
+    """Resolve a persisted shape artifact into the shared structured drawing primitive."""
+    return _drawing(brief, artifact)
+
+
+def shapes_artifact(d: Drawing) -> dict[str, Any]:
+    """The durable shape representation of a structured drawing."""
+    return _shapes(d)
+
+
 def shape_problems(artifact: Any) -> list[str]:
     raw: Any = cast(dict[str, Any], artifact).get("shapes") if isinstance(artifact, dict) else None
     if not isinstance(raw, list):
@@ -185,6 +196,7 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
             rubric=criteria_for(brief),
             model=model,
             client=rc.client,
+            repeat_note=judge.RECONSIDER.format(finding=rc.previous_finding) if rc.previous_finding else "",
         )
     except judge.JudgeFailed as e:
         raise RuntimeError(f"the judge could not run: {e}") from e
@@ -279,7 +291,7 @@ REDRAW = register(
         code_checks=code_checks,
         render=render_png,
         reference=reference,
-        extra_tools=extra_tools,
+        extra_tools=reference_tools,
         replayed_tools=PIXEL_CHANGES,
         readers=(
             Reader(
@@ -290,6 +302,7 @@ REDRAW = register(
                 model_key="judge",
                 max_calls=MAX_JUDGEMENTS,
                 done=judge_done,
+                repeat_reask=True,
                 wants_context=True,
             ),
         ),

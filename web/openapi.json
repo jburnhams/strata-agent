@@ -2137,6 +2137,7 @@
        "feedback",
        "distractors",
        "variety",
+       "words",
        "other"
       ],
       "title": "Category",
@@ -2181,6 +2182,16 @@
       "minLength": 3,
       "title": "Title",
       "type": "string"
+     },
+     "word_change": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/WordChange"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "required": [
@@ -2191,7 +2202,8 @@
      "body",
      "evidence",
      "confidence",
-     "suggestion"
+     "suggestion",
+     "word_change"
     ],
     "title": "Finding",
     "type": "object"
@@ -5896,6 +5908,43 @@
      "complexity"
     ],
     "title": "VectorMetrics",
+    "type": "object"
+   },
+   "WordChange": {
+    "description": "A change to Flashtap's word list a reviewer proposes (its docs/words.md): a person adopts it.",
+    "properties": {
+     "change": {
+      "enum": [
+       "picture",
+       "alias",
+       "category",
+       "level",
+       "remove",
+       "add",
+       "pair"
+      ],
+      "title": "Change",
+      "type": "string"
+     },
+     "detail": {
+      "description": "What to change it to, or what to do (e.g. 'alias peanut, onset p').",
+      "minLength": 3,
+      "title": "Detail",
+      "type": "string"
+     },
+     "word": {
+      "description": "The word's text as in the word table.",
+      "minLength": 1,
+      "title": "Word",
+      "type": "string"
+     }
+    },
+    "required": [
+     "word",
+     "change",
+     "detail"
+    ],
+    "title": "WordChange",
     "type": "object"
    },
    "strataagent__continuations__GateChannel-Output": {

@@ -87,4 +87,10 @@ The still is a private family recording. It is imported into the app's own store
 - After the run, `retrospective.py` (generic, also `strata-agent retrospective RUN_ID`) has a model read the record and file problem reports about the tools. The first real runs filed none from inside: `Retrospect` calls recording nothing the normal outcome, the redraw prompt did not mention it, and a run out of turns is told to call only its ending.
 - Models: `redraw_model` (default `claude-haiku-5-5-api`), `redraw_judge_model` and `retrospective_model` (default `gemini-3.8-flash-api`) in settings.
 
+## Shared authoring adapter (2026-12-20)
+
+The redraw kind on `strataagent.authoring` now exposes the reference tools above as a selected `ToolBinding` group. `authoring/svg_tools.py` reuses them behind common revision/ledger code, rather than duplicating the tracing algorithms or an authoring lifecycle. `read_reference`, `reference_size`, `drawing_from` and `shapes_artifact` are the public conversion helpers. On a successful trace the resulting shape list becomes an ordinary candidate, and colour/tuning state is recovered by replaying the real handlers on restart.
+
+`author redraw BRIEF.json` is an optimistic comparison path; this task's own high-level entry point is not retired. Its pairwise second model can receive a repeated-complaint re-ask, and `same` plus good-enough preserves completion of the approved drawing when an equivalent candidate is reverted. The original `strata-agent redraw <image>` path and after-run retrospective still work. Matched workload results, including turns and cost, decide retirement; code sharing alone is not an efficacy result.
+
 Author and judge must be different model ids (`run_redraw` refuses equal ones). Not built yet: a calibration set for the judge (agent-design `eval.md` rule 3), shapes with an arbitrary filled path from stroke fitters (lettering is by `path` shapes the author writes). First real runs (2026-12-08): a drawing the judge passed, after fixing an answer limit that Gemini's thinking used up. The agent-design decision lists the same gaps.
