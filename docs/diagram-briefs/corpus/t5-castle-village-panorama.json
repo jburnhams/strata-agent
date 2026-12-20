@@ -1,0 +1,163 @@
+{
+ "title": "The dragon over the castle village",
+ "width": 1200,
+ "height": 760,
+ "background": "#2a3a6a",
+ "font_family": "Instrument Sans",
+ "palette": {
+  "sky": "#2a3a6a",
+  "sky2": "#e8a070",
+  "moon": "#f6efc0",
+  "hill": "#3a6a4a",
+  "hill2": "#2a5a3a",
+  "stone": "#9a9aa6",
+  "roof": "#a04a3a",
+  "wood": "#7a5030",
+  "dragon": "#4aa070",
+  "fire": "#f0a030",
+  "river": "#4a8ac0",
+  "window": "#f6e07a",
+  "knight": "#c8ccd4",
+  "ink": "#222222"
+ },
+ "elements": [
+  {
+   "id": "moon",
+   "what": "a large pale moon low in the sky on the left"
+  },
+  {
+   "id": "castle",
+   "what": "a stone castle with three towers and flags on a hill at the right"
+  },
+  {
+   "id": "dragon",
+   "what": "a green dragon with open wings flying above the castle, breathing a small flame to the left"
+  },
+  {
+   "id": "village",
+   "what": "five small cottages with red roofs and lit windows in the middle ground on the left"
+  },
+  {
+   "id": "river",
+   "what": "a winding river running from the back of the picture to the front, crossing the whole scene"
+  },
+  {
+   "id": "bridge",
+   "what": "a wooden arched bridge over the river in the middle"
+  },
+  {
+   "id": "knight",
+   "what": "a small knight in armour with a shield on the bridge, looking up at the dragon"
+  },
+  {
+   "id": "hills",
+   "what": "two layers of rolling hills in the distance, the far ones paler"
+  },
+  {
+   "id": "path",
+   "what": "a path from the village over the bridge to the castle gate"
+  },
+  {
+   "id": "stars",
+   "what": "about twenty small stars in the sky"
+  }
+ ],
+ "labels": [],
+ "relations": [
+  {
+   "a": "village",
+   "relation": "left_of",
+   "b": "castle",
+   "tolerance": 6
+  },
+  {
+   "a": "moon",
+   "relation": "above",
+   "b": "village",
+   "tolerance": 6
+  },
+  {
+   "a": "dragon",
+   "relation": "above",
+   "b": "castle",
+   "tolerance": 20
+  },
+  {
+   "a": "bridge",
+   "relation": "left_of",
+   "b": "castle",
+   "tolerance": 6
+  },
+  {
+   "a": "knight",
+   "relation": "inside",
+   "b": "bridge",
+   "tolerance": 30
+  }
+ ],
+ "requirements": [
+  "There is clear depth: far hills paler and smaller, near things larger and darker, with the river leading the eye from the front to the back",
+  "The dragon, the knight and the castle are the three focal points and the dragon's flame lights the scene warmly against the cool night",
+  "It looks like a children's storybook page: friendly shapes, no text, and a lit window in every cottage"
+ ],
+ "spec": {
+  "intent": "A full-page spread for a children's story about a dragon who guards a village; the child should see all the characters and find the knight.",
+  "facts": [
+   "It is evening or night, with a moon and stars",
+   "The knight is small and on the bridge, the dragon large and in the air"
+  ],
+  "checks": [
+   {
+    "id": "depth",
+    "look_for": "three or more clear layers (front, middle, far) with size and colour fading toward the back",
+    "fail_if": "everything the same size and flat",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "characters",
+    "look_for": "dragon, knight and castle each clearly recognisable and in the right place",
+    "fail_if": "any of them missing or unrecognisable",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "river",
+    "look_for": "a river winding continuously from the front to the back and passing under the bridge",
+    "fail_if": "a straight band or no river",
+    "weight": 2,
+    "element": "river"
+   },
+   {
+    "id": "light",
+    "look_for": "warm light from the flame and windows against a cool sky",
+    "fail_if": "no warm accents",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "village",
+    "look_for": "five cottages with roofs and lit windows",
+    "fail_if": "fewer than five or no windows",
+    "weight": 1,
+    "element": "village"
+   },
+   {
+    "id": "friendly",
+    "look_for": "rounded storybook shapes with no scary detail and no text",
+    "fail_if": "stiff or realistic or any text",
+    "weight": 1,
+    "element": ""
+   }
+  ],
+  "composition": "Diagonal flow from the lower left river up to the castle on the right; dragon top right; moon top left.",
+  "style": "Soft storybook flat colour with simple shading by overlapping shapes; no outlines needed.",
+  "common_failures": [
+   "dragon smaller than the knight",
+   "river drawn as a straight stripe",
+   "no depth"
+  ],
+  "good": "A child could point at the knight, the dragon and the moon and tell the story.",
+  "poor": "Coloured blocks."
+ }
+}

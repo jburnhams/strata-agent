@@ -446,6 +446,50 @@ def test_a_tolerated_stage_that_ends_blocked_is_recorded_and_the_pipeline_goes_o
     )
 
 
+def test_a_tolerated_stage_that_fails_on_the_model_service_stops_the_pipeline_and_can_be_carried_on(
+    db_session: Session,
+) -> None:
+    # A reviewer lost to an outage is not a result to keep: posting without its part of the diff would lower recall without a word.
+    pipe = pipelines.Pipeline(
+        name="tolerates-results-not-outages",
+        stages=[
+            _agent("first", tolerate=True),
+            _agent("second", tolerate=True),
+            pipelines.DeterministicStage(name="after", fn=lambda _s, d, _r: {"saw": [d["first"], d["second"]]}),
+        ],
+    )
+    failed = pipelines.start_pipeline(
+        db_session,
+        pipe,
+        {},
+        llm_client=FakeLlm([_complete("done", "one"), llm.LlmInfrastructureError("strata-models is not reachable")]),
+    )
+    assert failed.status == "failed"
+    output = json.loads(failed.output_json or "{}")
+    assert output["stage"] == "second"
+    assert output["outcome"]["failure_kind"] == "infra_failure"  # what the dispatcher reads to ask the review again
+    assert json.loads(failed.state_json)["data"]["first"]["status"] == "done"  # the finished sibling is kept
+
+    # Carried on, the second reviewer continues from its conversation and the first is not run again.
+    done = pipelines.reopen_failed(db_session, failed.id, pipe, llm_client=FakeLlm([_complete("done", "two")]))
+    assert done.status == "done"
+    saw = json.loads(done.output_json or "{}")["saw"]
+    assert [x["summary"] for x in saw] == ["one", "two"]
+
+
+def test_a_tolerated_stage_that_fails_for_another_reason_is_still_recorded(db_session: Session) -> None:
+    pipe = pipelines.Pipeline(
+        name="tolerates-other-failures",
+        stages=[
+            _agent("extra", tolerate=True),
+            pipelines.DeterministicStage(name="after", fn=lambda _s, d, _r: {"saw": d["extra"]}),
+        ],
+    )
+    pr = pipelines.start_pipeline(db_session, pipe, {}, llm_client=FakeLlm([_complete("failed", "gave up")]))
+    assert pr.status == "done"
+    assert json.loads(pr.output_json or "{}")["saw"]["tolerated"] is True
+
+
 def _two_stage_pipeline(calls: dict[str, int], fail_export: list[bool]) -> pipelines.Pipeline:
     def export_stage(_s: Session, data: dict[str, Any], _root: Path | None) -> dict[str, Any]:
         calls["export"] += 1

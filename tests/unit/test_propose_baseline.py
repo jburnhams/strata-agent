@@ -7,9 +7,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from PIL import Image, ImageDraw
+from strata_python.svg import render
 
 from strataagent.vectorise import agent_harness as ah
-from strataagent.vectorise import metrics, render, scene
+from strataagent.vectorise import metrics, scene
 from strataagent.vectorise.agent_harness import VectorSession
 
 

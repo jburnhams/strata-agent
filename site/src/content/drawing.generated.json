@@ -1,0 +1,1215 @@
+{
+ "arms": [
+  {
+   "group": "sandbox",
+   "label": "monty_xml on Monty (before)",
+   "note": "Python sandbox engine, tiers 3 to 5, two runs each",
+   "runs": 36,
+   "left_out": 4,
+   "met": 30,
+   "fidelity": 0.851,
+   "quality": 0.857,
+   "steps": 11.2,
+   "list_cost": 0.0015,
+   "seconds": 289.2
+  },
+  {
+   "group": "sandbox",
+   "label": "monty_xml on Eryx (before)",
+   "note": "",
+   "runs": 36,
+   "left_out": 3,
+   "met": 30,
+   "fidelity": 0.81,
+   "quality": 0.896,
+   "steps": 11.9,
+   "list_cost": 0.0078,
+   "seconds": 192.4
+  },
+  {
+   "group": "sandbox",
+   "label": "monty_strings on Monty",
+   "note": "",
+   "runs": 36,
+   "left_out": 2,
+   "met": 30,
+   "fidelity": 0.812,
+   "quality": 0.872,
+   "steps": 11.8,
+   "list_cost": 0.00802,
+   "seconds": 147.1
+  },
+  {
+   "group": "sandbox",
+   "label": "monty_strings on a subprocess",
+   "note": "",
+   "runs": 36,
+   "left_out": 1,
+   "met": 30,
+   "fidelity": 0.816,
+   "quality": 0.856,
+   "steps": 11.9,
+   "list_cost": 0.00664,
+   "seconds": 204.6
+  },
+  {
+   "group": "sandbox",
+   "label": "monty_strings on Eryx (before)",
+   "note": "",
+   "runs": 36,
+   "left_out": 0,
+   "met": 33,
+   "fidelity": 0.804,
+   "quality": 0.863,
+   "steps": 11.5,
+   "list_cost": 0.00631,
+   "seconds": 199.4
+  },
+  {
+   "group": "sandbox",
+   "label": "monty_xml on Monty (after)",
+   "note": "",
+   "runs": 36,
+   "left_out": 1,
+   "met": 30,
+   "fidelity": 0.835,
+   "quality": 0.891,
+   "steps": 11.9,
+   "list_cost": 0.00736,
+   "seconds": 230.7
+  },
+  {
+   "group": "sandbox",
+   "label": "monty_xml on Eryx (after)",
+   "note": "",
+   "runs": 36,
+   "left_out": 1,
+   "met": 31,
+   "fidelity": 0.798,
+   "quality": 0.857,
+   "steps": 11.3,
+   "list_cost": 0.00763,
+   "seconds": 164.0
+  },
+  {
+   "group": "sandbox",
+   "label": "monty_strings on Eryx (after)",
+   "note": "",
+   "runs": 36,
+   "left_out": 2,
+   "met": 31,
+   "fidelity": 0.832,
+   "quality": 0.878,
+   "steps": 11.9,
+   "list_cost": 0.00811,
+   "seconds": 196.5
+  },
+  {
+   "group": "specialist",
+   "label": "Agent alone",
+   "note": "30 briefs, the author agent against text-to-SVG specialists",
+   "runs": 30,
+   "left_out": 2,
+   "met": 27,
+   "fidelity": 0.855,
+   "quality": 0.893,
+   "steps": 9.4,
+   "list_cost": 0.00556,
+   "seconds": 190.3
+  },
+  {
+   "group": "specialist",
+   "label": "Agent started from SVGThinker-7B's drawing",
+   "note": "",
+   "runs": 30,
+   "left_out": 0,
+   "met": 29,
+   "fidelity": 0.852,
+   "quality": 0.849,
+   "steps": 9.6,
+   "list_cost": 0.00446,
+   "seconds": 81.3
+  },
+  {
+   "group": "specialist",
+   "label": "Agent started from OmniSVG 4B's drawing",
+   "note": "",
+   "runs": 30,
+   "left_out": 5,
+   "met": 23,
+   "fidelity": 0.816,
+   "quality": 0.857,
+   "steps": 10.0,
+   "list_cost": 0.00073,
+   "seconds": 78.1
+  },
+  {
+   "group": "specialist",
+   "label": "SVGThinker-7B alone",
+   "note": "",
+   "runs": 30,
+   "left_out": 0,
+   "met": 0,
+   "fidelity": 0.067,
+   "quality": 0.8,
+   "steps": 0.0,
+   "list_cost": 0.0,
+   "seconds": 27.8
+  },
+  {
+   "group": "specialist",
+   "label": "IntroSVG-7B alone",
+   "note": "",
+   "runs": 30,
+   "left_out": 3,
+   "met": 0,
+   "fidelity": 0.031,
+   "quality": 0.935,
+   "steps": 0.0,
+   "list_cost": 0.0,
+   "seconds": 38.8
+  },
+  {
+   "group": "specialist",
+   "label": "SVGen-coder-7B alone",
+   "note": "",
+   "runs": 30,
+   "left_out": 2,
+   "met": 0,
+   "fidelity": 0.034,
+   "quality": 0.895,
+   "steps": 0.0,
+   "list_cost": 0.0,
+   "seconds": 35.4
+  },
+  {
+   "group": "specialist",
+   "label": "InternSVG-8B alone",
+   "note": "",
+   "runs": 30,
+   "left_out": 17,
+   "met": 0,
+   "fidelity": 0.03,
+   "quality": 0.853,
+   "steps": 0.0,
+   "list_cost": 0.0,
+   "seconds": 14.0
+  },
+  {
+   "group": "specialist",
+   "label": "OmniSVG 4B alone",
+   "note": "",
+   "runs": 30,
+   "left_out": 8,
+   "met": 0,
+   "fidelity": 0.016,
+   "quality": 0.751,
+   "steps": 0.0,
+   "list_cost": 0.0,
+   "seconds": 59.1
+  },
+  {
+   "group": "start",
+   "label": "Agent alone (Haiku author)",
+   "note": "30 briefs, one Haiku author, a plan or start added first",
+   "runs": 30,
+   "left_out": 0,
+   "met": 22,
+   "fidelity": 0.814,
+   "quality": 0.881,
+   "steps": 14.3,
+   "list_cost": 0.0178,
+   "seconds": 423.1
+  },
+  {
+   "group": "start",
+   "label": "Layout sketch",
+   "note": "",
+   "runs": 30,
+   "left_out": 1,
+   "met": 19,
+   "fidelity": 0.804,
+   "quality": 0.873,
+   "steps": 15.6,
+   "list_cost": 0.01779,
+   "seconds": 344.2
+  },
+  {
+   "group": "start",
+   "label": "Layout words drawn by SVGThinker-7B",
+   "note": "",
+   "runs": 30,
+   "left_out": 1,
+   "met": 20,
+   "fidelity": 0.822,
+   "quality": 0.903,
+   "steps": 14.7,
+   "list_cost": 0.01712,
+   "seconds": 521.6
+  },
+  {
+   "group": "start",
+   "label": "SVGThinker-7B's drawing of the whole brief",
+   "note": "",
+   "runs": 30,
+   "left_out": 0,
+   "met": 22,
+   "fidelity": 0.824,
+   "quality": 0.906,
+   "steps": 13.2,
+   "list_cost": 0.01489,
+   "seconds": 352.8
+  },
+  {
+   "group": "start",
+   "label": "Overview written with the spec",
+   "note": "",
+   "runs": 30,
+   "left_out": 0,
+   "met": 20,
+   "fidelity": 0.787,
+   "quality": 0.878,
+   "steps": 14.3,
+   "list_cost": 0.01834,
+   "seconds": 412.4
+  },
+  {
+   "group": "start",
+   "label": "Gold layout (from the agent's own drawings)",
+   "note": "",
+   "runs": 30,
+   "left_out": 0,
+   "met": 21,
+   "fidelity": 0.802,
+   "quality": 0.848,
+   "steps": 14.7,
+   "list_cost": 0.01955,
+   "seconds": 493.1
+  },
+  {
+   "group": "start",
+   "label": "Gold description drawn once by Haiku",
+   "note": "",
+   "runs": 30,
+   "left_out": 1,
+   "met": 22,
+   "fidelity": 0.802,
+   "quality": 0.847,
+   "steps": 14.2,
+   "list_cost": 0.01979,
+   "seconds": 300.0
+  },
+  {
+   "group": "start",
+   "label": "Gold description drawn once by SVGThinker-7B",
+   "note": "",
+   "runs": 30,
+   "left_out": 2,
+   "met": 20,
+   "fidelity": 0.784,
+   "quality": 0.873,
+   "steps": 14.3,
+   "list_cost": 0.01821,
+   "seconds": 301.8
+  },
+  {
+   "group": "start",
+   "label": "Parts drawn by SVGThinker-7B, agent assembles",
+   "note": "",
+   "runs": 30,
+   "left_out": 1,
+   "met": 23,
+   "fidelity": 0.791,
+   "quality": 0.915,
+   "steps": 15.6,
+   "list_cost": 0.01934,
+   "seconds": 1338.0
+  },
+  {
+   "group": "start",
+   "label": "Parts drawn by a full agent each, agent assembles",
+   "note": "",
+   "runs": 30,
+   "left_out": 0,
+   "met": 19,
+   "fidelity": 0.917,
+   "quality": 0.893,
+   "steps": 68.1,
+   "list_cost": 0.05974,
+   "seconds": 729.7
+  },
+  {
+   "group": "judge",
+   "label": "Judge answers plainly",
+   "note": "14 briefs, the judge asked to quote what it saw or not",
+   "runs": 14,
+   "left_out": 0,
+   "met": 2,
+   "fidelity": 0.714,
+   "quality": 0.822,
+   "steps": 25.9,
+   "list_cost": 0.0386,
+   "seconds": 640.0
+  },
+  {
+   "group": "judge",
+   "label": "Judge must cite the drawing",
+   "note": "",
+   "runs": 14,
+   "left_out": 0,
+   "met": 3,
+   "fidelity": 0.747,
+   "quality": 0.808,
+   "steps": 24.4,
+   "list_cost": 0.03513,
+   "seconds": 603.3
+  }
+ ],
+ "model_search": [
+  {
+   "author": "glm-5.3-opencode-go-api",
+   "judge": "claude-haiku-5-5-api",
+   "scorer": "claude-haiku-5-5-api",
+   "n": 9,
+   "fidelity": 0.766,
+   "cost_per_run": 0.0,
+   "value": 0.766
+  },
+  {
+   "author": "glm-5.3-opencode-go-api",
+   "judge": "claude-haiku-5-5-api",
+   "scorer": "gemini-3.8-flash-api",
+   "n": 9,
+   "fidelity": 0.697,
+   "cost_per_run": 0.002,
+   "value": 0.693
+  },
+  {
+   "author": "glm-5.3-opencode-go-api",
+   "judge": "claude-haiku-5-5-api",
+   "scorer": "subq-savant-1.4-api",
+   "n": 4,
+   "fidelity": 0.78,
+   "cost_per_run": 0.0708,
+   "value": 0.638
+  },
+  {
+   "author": "claude-sonnet-5-5-api",
+   "judge": "claude-haiku-5-5-api",
+   "scorer": "claude-haiku-5-5-api",
+   "n": 4,
+   "fidelity": 0.79,
+   "cost_per_run": 0.0844,
+   "value": 0.621
+  },
+  {
+   "author": "glm-5.3-opencode-go-api",
+   "judge": "subq-savant-1.4-api",
+   "scorer": "claude-haiku-5-5-api",
+   "n": 4,
+   "fidelity": 0.74,
+   "cost_per_run": 0.1037,
+   "value": 0.532
+  },
+  {
+   "author": "gemini-3.8-flash-api",
+   "judge": "claude-haiku-5-5-api",
+   "scorer": "claude-haiku-5-5-api",
+   "n": 9,
+   "fidelity": 0.807,
+   "cost_per_run": 0.1956,
+   "value": 0.416
+  },
+  {
+   "author": "gemini-3.8-flash-api",
+   "judge": "claude-sonnet-5-5-api",
+   "scorer": "claude-haiku-5-5-api",
+   "n": 2,
+   "fidelity": 0.856,
+   "cost_per_run": 0.3213,
+   "value": 0.214
+  },
+  {
+   "author": "gemini-3.8-flash-api",
+   "judge": "claude-haiku-5-5-api",
+   "scorer": "subq-savant-1.4-api",
+   "n": 8,
+   "fidelity": 0.284,
+   "cost_per_run": 0.0989,
+   "value": 0.087
+  }
+ ],
+ "gallery": [
+  {
+   "id": "good",
+   "title": "Where the agent draws what the brief asks for",
+   "blurb": "Flat shapes, exact counts, labels in their places. These scored 0.93 to 1.00 on the strict fidelity score, the top of its range.",
+   "entries": [
+    {
+     "image": "gallery/agent__t1-count-the-ducks.png",
+     "brief": "Count the ducks: five in a row",
+     "brief_id": "t1-count-the-ducks",
+     "tier": 1,
+     "arm": "Agent alone",
+     "fidelity": 0.9317,
+     "steps": 5,
+     "seconds": 42.6,
+     "scorer": [
+      {
+       "score": 7,
+       "part": "style",
+       "flaw": "reeds are sharp thin spikes not bold rounded shapes"
+      },
+      {
+       "score": 8,
+       "part": "composition",
+       "flaw": "row sits high near surface and tall reeds crowd right edge"
+      },
+      {
+       "score": 8,
+       "part": "polish",
+       "flaw": "reeds overshoot pond surface and are clipped at bottom"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent__t1-moon-phases-row.png",
+     "brief": "Four phases of the moon",
+     "brief_id": "t1-moon-phases-row",
+     "tier": 1,
+     "arm": "Agent alone",
+     "fidelity": 0.9614,
+     "steps": 5,
+     "seconds": 321.1,
+     "scorer": []
+    },
+    {
+     "image": "gallery/agent__t2-number-line-fractions.png",
+     "brief": "A number line with fractions",
+     "brief_id": "t2-number-line-fractions",
+     "tier": 2,
+     "arm": "Agent alone",
+     "fidelity": 1.0,
+     "steps": 5,
+     "seconds": 15.0,
+     "scorer": []
+    },
+    {
+     "image": "gallery/agent__t3-angle-types.png",
+     "brief": "Types of angle",
+     "brief_id": "t3-angle-types",
+     "tier": 3,
+     "arm": "Agent alone",
+     "fidelity": 0.9667,
+     "steps": 10,
+     "seconds": 353.9,
+     "scorer": [
+      {
+       "score": 8,
+       "part": "composition",
+       "flaw": "uneven spacing and ray lengths"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent__t3-atom-structure.png",
+     "brief": "A lithium atom",
+     "brief_id": "t3-atom-structure",
+     "tier": 3,
+     "arm": "Agent alone",
+     "fidelity": 0.965,
+     "steps": 5,
+     "seconds": 27.3,
+     "scorer": []
+    },
+    {
+     "image": "gallery/agent__t1-shapes-and-names.png",
+     "brief": "Four basic shapes",
+     "brief_id": "t1-shapes-and-names",
+     "tier": 1,
+     "arm": "Agent alone",
+     "fidelity": 0.9679,
+     "steps": 5,
+     "seconds": 17.2,
+     "scorer": []
+    }
+   ]
+  },
+  {
+   "id": "scenes",
+   "title": "Scenes: attractive, and scored down for what the brief asked",
+   "blurb": "A scene looks finished long before it meets every check. The strict scorer marked each of these down (0.53 to 0.86) and named why; read its words under each picture.",
+   "entries": [
+    {
+     "image": "gallery/agent__t5-castle-village-panorama.png",
+     "brief": "The dragon over the castle village",
+     "brief_id": "t5-castle-village-panorama",
+     "tier": 5,
+     "arm": "Agent alone",
+     "fidelity": 0.525,
+     "steps": 28,
+     "seconds": 380.4,
+     "scorer": [
+      {
+       "score": 4,
+       "part": "a river winding continuously from the front to the back and passing under the bridge",
+       "flaw": "river broken behind bridge into odd blob"
+      },
+      {
+       "score": 4,
+       "part": "style",
+       "flaw": "thick black outlines, no soft shading"
+      },
+      {
+       "score": 5,
+       "part": "three or more clear layers (front, middle, far) with size and colour fading toward the back",
+       "flaw": "layers flat, far hills barely paler"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent__t4-enchanted-forest-scene.png",
+     "brief": "The enchanted forest page",
+     "brief_id": "t4-enchanted-forest-scene",
+     "tier": 4,
+     "arm": "Agent alone",
+     "fidelity": 0.6028,
+     "steps": 14,
+     "seconds": 154.5,
+     "scorer": [
+      {
+       "score": 4,
+       "part": "path narrows toward the moon, with overlapping trees giving depth",
+       "flaw": "path broken at horizon, flat layers"
+      },
+      {
+       "score": 4,
+       "part": "The path leads the eye from the girl to the moon through a sense of depth (things further away are smaller)",
+       "flaw": "path stops at horizon, does not lead to moon"
+      },
+      {
+       "score": 5,
+       "part": "It feels magical and calm: glowing fireflies and moonlight, not a flat set of shapes",
+       "flaw": "flat moon and dim fireflies, little glow"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent__t3-gingerbread-scene.png",
+     "brief": "The gingerbread man runs away",
+     "brief_id": "t3-gingerbread-scene",
+     "tier": 3,
+     "arm": "Agent alone",
+     "fidelity": 0.79,
+     "steps": 11,
+     "seconds": 182.8,
+     "scorer": [
+      {
+       "score": 7,
+       "part": "the man is biggest and clearly runs rightward",
+       "flaw": "frontal pose, stride reads as jump not clear rightward run"
+      },
+      {
+       "score": 7,
+       "part": "farmer and cow chase from the left, farmer small and far",
+       "flaw": "farmer runs but cow stands still with straight legs"
+      },
+      {
+       "score": 7,
+       "part": "The man is the biggest figure and clearly running away from the chasers",
+       "flaw": "biggest figure but not clearly running right"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent__t1-fox-and-moon.png",
+     "brief": "A fox looking at the moon",
+     "brief_id": "t1-fox-and-moon",
+     "tier": 1,
+     "arm": "Agent alone",
+     "fidelity": 0.8603,
+     "steps": 8,
+     "seconds": 104.7,
+     "scorer": [
+      {
+       "score": 7,
+       "part": "the fox is recognisable as a fox from its ears, snout and tail, sitting side-on",
+       "flaw": "thin beak-like snout and blocky nose"
+      },
+      {
+       "score": 7,
+       "part": "style",
+       "flaw": "angular fox and off-palette green nose"
+      },
+      {
+       "score": 7,
+       "part": "polish",
+       "flaw": "clunky white chest strip and nose shape"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent__t4-life-cycle-frog.png",
+     "brief": "The life cycle of a frog",
+     "brief_id": "t4-life-cycle-frog",
+     "tier": 4,
+     "arm": "Agent alone",
+     "fidelity": 0.7967,
+     "steps": 6,
+     "seconds": 89.7,
+     "scorer": [
+      {
+       "score": 7,
+       "part": "each stage has the correct body: legs appear in order, tail shrinks",
+       "flaw": "froglet tail sideways like a leaf; legs look tentacle-like"
+      },
+      {
+       "score": 7,
+       "part": "polish",
+       "flaw": "uneven spacing and arrows; odd froglet tail"
+      },
+      {
+       "score": 8,
+       "part": "six stages in a clockwise ring with arrows",
+       "flaw": "open top-left gap, no adult-to-spawn arrow"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent__t2-solar-system-inner.png",
+     "brief": "The four inner planets in order",
+     "brief_id": "t2-solar-system-inner",
+     "tier": 2,
+     "arm": "Agent alone",
+     "fidelity": 0.8217,
+     "steps": 8,
+     "seconds": 47.1,
+     "scorer": [
+      {
+       "score": 6,
+       "part": "style",
+       "flaw": "Decorative stars and cartoon sun flames"
+      },
+      {
+       "score": 7,
+       "part": "polish",
+       "flaw": "Sun label misaligned; blobby Earth continents"
+      },
+      {
+       "score": 8,
+       "part": "sizes are plausibly ordered",
+       "flaw": "Venus slightly larger than Earth"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "labelled",
+   "title": "Labelled diagrams: leader lines that stop on an outline",
+   "blurb": "Simple labelled diagrams (angles, an atom) come out near-perfect. When a label must point at one region inside a drawing, as in the eye and the heart, the agent often stops the line on the outline instead, and the scorer says so.",
+   "entries": [
+    {
+     "image": "gallery/agent__t5-eye-cross-section.png",
+     "brief": "How the human eye focuses light",
+     "brief_id": "t5-eye-cross-section",
+     "tier": 5,
+     "arm": "Agent alone",
+     "fidelity": 0.6208,
+     "steps": 5,
+     "seconds": 112.2,
+     "scorer": [
+      {
+       "score": 3,
+       "part": "the retinal image arrow points down while the object arrow points up",
+       "flaw": "retinal image is only a tiny triangle, not a readable upside-down arrow"
+      },
+      {
+       "score": 3,
+       "part": "The image on the retina is drawn upside down compared with the object",
+       "flaw": "inverted arrow barely visible as small triangle on retina"
+      },
+      {
+       "score": 5,
+       "part": "composition",
+       "flaw": "eye is right of centre, labels in one top row not two neat columns, title missing"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent-svgthinker-7b__t5-eye-cross-section.png",
+     "brief": "How the human eye focuses light",
+     "brief_id": "t5-eye-cross-section",
+     "tier": 5,
+     "arm": "Agent started from SVGThinker-7B",
+     "fidelity": 0.6792,
+     "steps": 11,
+     "seconds": 119.2,
+     "scorer": [
+      {
+       "score": 5,
+       "part": "cornea, iris, pupil, lens, retina and optic nerve in believable positions front to back",
+       "flaw": "retina in two disconnected patches; pupil as solid bar"
+      },
+      {
+       "score": 5,
+       "part": "composition",
+       "flaw": "labels scattered not in two columns; title missing"
+      },
+      {
+       "score": 5,
+       "part": "polish",
+       "flaw": "missing title, uneven labels, broken retina"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent__t3-heart-chambers.png",
+     "brief": "The four chambers of the heart",
+     "brief_id": "t3-heart-chambers",
+     "tier": 3,
+     "arm": "Agent alone",
+     "fidelity": 0.7427,
+     "steps": 15,
+     "seconds": 293.7,
+     "scorer": [
+      {
+       "score": 3,
+       "part": "vena cava into the right atrium, aorta out of the top",
+       "flaw": "aorta hangs free mid-heart, not connected to left ventricle"
+      },
+      {
+       "score": 6,
+       "part": "six labels, each with a leader ending on its own part, none crossing",
+       "flaw": "right atrium and right ventricle leaders stop on wall, not blue chamber"
+      },
+      {
+       "score": 6,
+       "part": "Each label is joined by a line to the right chamber or vessel and no lines cross",
+       "flaw": "no crossings, but right-side leaders miss the blue chambers"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent-svgthinker-7b__t3-heart-chambers.png",
+     "brief": "The four chambers of the heart",
+     "brief_id": "t3-heart-chambers",
+     "tier": 3,
+     "arm": "Agent started from SVGThinker-7B",
+     "fidelity": 0.7365,
+     "steps": 8,
+     "seconds": 79.5,
+     "scorer": [
+      {
+       "score": 5,
+       "part": "six labels, each with a leader ending on its own part, none crossing",
+       "flaw": "leader lines stop at heart outline, not on the chambers"
+      },
+      {
+       "score": 5,
+       "part": "Each label is joined by a line to the right chamber or vessel and no lines cross",
+       "flaw": "labels joined only to heart edge, not to their chamber"
+      },
+      {
+       "score": 6,
+       "part": "polish",
+       "flaw": "leaders stop short and chamber shapes are uneven"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent__t3-parts-of-a-flower.png",
+     "brief": "Cross-section of a flower",
+     "brief_id": "t3-parts-of-a-flower",
+     "tier": 3,
+     "arm": "Agent alone",
+     "fidelity": 0.8792,
+     "steps": 9,
+     "seconds": 299.6,
+     "scorer": [
+      {
+       "score": 8,
+       "part": "two stamens either side with an anther each",
+       "flaw": "filament bases hidden behind ovary"
+      },
+      {
+       "score": 8,
+       "part": "eight labels, each with a leader to its own part, none crossing",
+       "flaw": "style leader crosses right filament"
+      },
+      {
+       "score": 8,
+       "part": "style",
+       "flaw": "unexplained spots on stigma"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent-svgthinker-7b__t4-life-cycle-frog.png",
+     "brief": "The life cycle of a frog",
+     "brief_id": "t4-life-cycle-frog",
+     "tier": 4,
+     "arm": "Agent started from SVGThinker-7B",
+     "fidelity": 0.8517,
+     "steps": 8,
+     "seconds": 91.4,
+     "scorer": [
+      {
+       "score": 7,
+       "part": "style",
+       "flaw": "smiling cartoon faces and blue pond ovals are decorative"
+      },
+      {
+       "score": 8,
+       "part": "each stage has the correct body: legs appear in order, tail shrinks",
+       "flaw": "embryo curl unclear; back legs spindly"
+      },
+      {
+       "score": 8,
+       "part": "polish",
+       "flaw": "uneven arrow spacing; embryo squiggle untidy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "specialists",
+   "title": "The specialists alone: a plausible picture, not the diagram",
+   "blurb": "The same brief given to the strongest text-to-SVG specialist (SVGThinker-7B), and to the others, with only its words (no labels, no sizes). Fidelity 0.00 to 0.21: the labels, counts and relations the brief states are missing.",
+   "entries": [
+    {
+     "image": "gallery/specialist-svgthinker-7b__t1-fox-and-moon.png",
+     "brief": "A fox looking at the moon",
+     "brief_id": "t1-fox-and-moon",
+     "tier": 1,
+     "arm": "SVGThinker-7B alone",
+     "fidelity": 0.2128,
+     "steps": 0,
+     "seconds": 29.8,
+     "scorer": [
+      {
+       "score": 0,
+       "part": "exactly five stars, separate from each other and from the moon",
+       "flaw": "no stars visible, not five"
+      },
+      {
+       "score": 0,
+       "part": "There are exactly five stars and none overlap the moon",
+       "flaw": "zero stars instead of five"
+      },
+      {
+       "score": 1,
+       "part": "the fox sits on top of the hill, not floating or buried",
+       "flaw": "fox floats in air, not sitting on hill"
+      }
+     ]
+    },
+    {
+     "image": "gallery/specialist-svgthinker-7b__t3-heart-chambers.png",
+     "brief": "The four chambers of the heart",
+     "brief_id": "t3-heart-chambers",
+     "tier": 3,
+     "arm": "SVGThinker-7B alone",
+     "fidelity": 0.0,
+     "steps": 0,
+     "seconds": 23.8,
+     "scorer": [
+      {
+       "score": 0,
+       "part": "blue chambers on the picture's left and red on the right",
+       "flaw": "No blue chambers; only a tiny red fragment visible on the right"
+      },
+      {
+       "score": 0,
+       "part": "the left ventricle wall is visibly thicker than the right",
+       "flaw": "No chamber walls visible; solid black fill"
+      },
+      {
+       "score": 0,
+       "part": "atria above their ventricles",
+       "flaw": "Four chambers not distinguishable or positioned"
+      }
+     ]
+    },
+    {
+     "image": "gallery/specialist-svgthinker-7b__t5-eye-cross-section.png",
+     "brief": "How the human eye focuses light",
+     "brief_id": "t5-eye-cross-section",
+     "tier": 5,
+     "arm": "SVGThinker-7B alone",
+     "fidelity": 0.0208,
+     "steps": 0,
+     "seconds": 17.5,
+     "scorer": [
+      {
+       "score": 0,
+       "part": "three rays converge to one point on the retina",
+       "flaw": "no orange rays converge on retina"
+      },
+      {
+       "score": 0,
+       "part": "the retinal image arrow points down while the object arrow points up",
+       "flaw": "object and retinal arrows absent"
+      },
+      {
+       "score": 0,
+       "part": "cornea, iris, pupil, lens, retina and optic nerve in believable positions front to back",
+       "flaw": "cornea iris lens retina nerve unrecognizable and disordered"
+      }
+     ]
+    },
+    {
+     "image": "gallery/specialist-svgthinker-7b__t4-enchanted-forest-scene.png",
+     "brief": "The enchanted forest page",
+     "brief_id": "t4-enchanted-forest-scene",
+     "tier": 4,
+     "arm": "SVGThinker-7B alone",
+     "fidelity": 0.0,
+     "steps": 0,
+     "seconds": 8.4,
+     "scorer": [
+      {
+       "score": 0,
+       "part": "the girl and fox are the clear focus, centred on the path",
+       "flaw": "girl and fox completely absent"
+      },
+      {
+       "score": 0,
+       "part": "path narrows toward the moon, with overlapping trees giving depth",
+       "flaw": "no path, moon or overlapping trees"
+      },
+      {
+       "score": 0,
+       "part": "moonlight and glowing fireflies feel magical and calm",
+       "flaw": "no moonlight or fireflies, just dark void"
+      }
+     ]
+    },
+    {
+     "image": "gallery/specialist-introsvg-7b__t5-eye-cross-section.png",
+     "brief": "How the human eye focuses light",
+     "brief_id": "t5-eye-cross-section",
+     "tier": 5,
+     "arm": "IntroSVG-7B alone",
+     "fidelity": 0.0208,
+     "steps": 0,
+     "seconds": 0.6,
+     "scorer": [
+      {
+       "score": 0,
+       "part": "three rays converge to one point on the retina",
+       "flaw": "no rays, no lens, no convergence on retina"
+      },
+      {
+       "score": 0,
+       "part": "the retinal image arrow points down while the object arrow points up",
+       "flaw": "no object or retinal image arrows"
+      },
+      {
+       "score": 0,
+       "part": "cornea, iris, pupil, lens, retina and optic nerve in believable positions front to back",
+       "flaw": "cornea iris pupil lens retina nerve all absent"
+      }
+     ]
+    },
+    {
+     "image": "gallery/specialist-svgen-coder-7b__t3-heart-chambers.png",
+     "brief": "The four chambers of the heart",
+     "brief_id": "t3-heart-chambers",
+     "tier": 3,
+     "arm": "SVGen-coder-7B alone",
+     "fidelity": 0.0333,
+     "steps": 0,
+     "seconds": 0.0,
+     "scorer": [
+      {
+       "score": 0,
+       "part": "blue chambers on the picture's left and red on the right",
+       "flaw": "entire heart solid blue, no red left chambers"
+      },
+      {
+       "score": 0,
+       "part": "the left ventricle wall is visibly thicker than the right",
+       "flaw": "no chamber walls visible"
+      },
+      {
+       "score": 0,
+       "part": "atria above their ventricles",
+       "flaw": "no separate atria or ventricles"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "plans",
+   "title": "Starting from a drawing: same brief, three starts",
+   "blurb": "The agent alone, the agent started from SVGThinker-7B's drawing, and from OmniSVG's. The starts were quicker in these runs and no better.",
+   "entries": [
+    {
+     "image": "gallery/agent__t4-enchanted-forest-scene.png",
+     "brief": "The enchanted forest page",
+     "brief_id": "t4-enchanted-forest-scene",
+     "tier": 4,
+     "arm": "Agent alone",
+     "fidelity": 0.6028,
+     "steps": 14,
+     "seconds": 154.5,
+     "scorer": [
+      {
+       "score": 4,
+       "part": "path narrows toward the moon, with overlapping trees giving depth",
+       "flaw": "path broken at horizon, flat layers"
+      },
+      {
+       "score": 4,
+       "part": "The path leads the eye from the girl to the moon through a sense of depth (things further away are smaller)",
+       "flaw": "path stops at horizon, does not lead to moon"
+      },
+      {
+       "score": 5,
+       "part": "It feels magical and calm: glowing fireflies and moonlight, not a flat set of shapes",
+       "flaw": "flat moon and dim fireflies, little glow"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent-svgthinker-7b__t4-enchanted-forest-scene.png",
+     "brief": "The enchanted forest page",
+     "brief_id": "t4-enchanted-forest-scene",
+     "tier": 4,
+     "arm": "Agent started from SVGThinker-7B",
+     "fidelity": 0.6139,
+     "steps": 15,
+     "seconds": 154.5,
+     "scorer": [
+      {
+       "score": 4,
+       "part": "path narrows toward the moon, with overlapping trees giving depth",
+       "flaw": "flat cut-out; path stops behind girl"
+      },
+      {
+       "score": 4,
+       "part": "The path leads the eye from the girl to the moon through a sense of depth (things further away are smaller)",
+       "flaw": "straight path ends at girl, no depth to moon"
+      },
+      {
+       "score": 5,
+       "part": "It feels magical and calm: glowing fireflies and moonlight, not a flat set of shapes",
+       "flaw": "glowing elements read as flat discs"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent-omnisvg-4b__t4-enchanted-forest-scene.png",
+     "brief": "The enchanted forest page",
+     "brief_id": "t4-enchanted-forest-scene",
+     "tier": 4,
+     "arm": "Agent started from OmniSVG 4B",
+     "fidelity": 0.6889,
+     "steps": 12,
+     "seconds": 80.8,
+     "scorer": [
+      {
+       "score": 5,
+       "part": "polish",
+       "flaw": "scribbled grass tufts, odd hollows, floating hands"
+      },
+      {
+       "score": 6,
+       "part": "path narrows toward the moon, with overlapping trees giving depth",
+       "flaw": "flat ground bands, path stops at horizon, trees do not overlap"
+      },
+      {
+       "score": 6,
+       "part": "The path leads the eye from the girl to the moon through a sense of depth (things further away are smaller)",
+       "flaw": "path narrows but vanishes at horizon, not reaching moon"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent__t5-mitosis-stages.png",
+     "brief": "The stages of mitosis",
+     "brief_id": "t5-mitosis-stages",
+     "tier": 5,
+     "arm": "Agent alone",
+     "fidelity": 0.91,
+     "steps": 7,
+     "seconds": 931.8,
+     "scorer": [
+      {
+       "score": 8,
+       "part": "condensed X chromosomes in a nucleus in the first cell and attached fibres in the second",
+       "flaw": "prometaphase fibres not clearly attached to each chromosome"
+      },
+      {
+       "score": 8,
+       "part": "Each stage shows the right chromosome arrangement (condensed, attached, lined up, pulled apart, two clusters)",
+       "flaw": "prometaphase fibre attachment imprecise"
+      },
+      {
+       "score": 8,
+       "part": "polish",
+       "flaw": "spindle lines cross loosely and miss some chromosomes"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent-svgthinker-7b__t5-mitosis-stages.png",
+     "brief": "The stages of mitosis",
+     "brief_id": "t5-mitosis-stages",
+     "tier": 5,
+     "arm": "Agent started from SVGThinker-7B",
+     "fidelity": 0.85,
+     "steps": 6,
+     "seconds": 56.5,
+     "scorer": [
+      {
+       "score": 7,
+       "part": "composition",
+       "flaw": "telophase cell smaller and shorter than other four"
+      },
+      {
+       "score": 7,
+       "part": "polish",
+       "flaw": "chromosome drawing style inconsistent in telophase; uneven spindle fibres"
+      },
+      {
+       "score": 8,
+       "part": "V shaped chromatids moving to opposite ends in the fourth cell",
+       "flaw": "right-pole spindle fibres missing"
+      }
+     ]
+    },
+    {
+     "image": "gallery/agent-omnisvg-4b__t5-mitosis-stages.png",
+     "brief": "The stages of mitosis",
+     "brief_id": "t5-mitosis-stages",
+     "tier": 5,
+     "arm": "Agent started from OmniSVG 4B",
+     "fidelity": 0.7983,
+     "steps": 12,
+     "seconds": 66.9,
+     "scorer": [
+      {
+       "score": 7,
+       "part": "two separate clusters and a visible pinch in the last cell",
+       "flaw": "cell much narrower and smaller than others"
+      },
+      {
+       "score": 7,
+       "part": "condensed X chromosomes in a nucleus in the first cell and attached fibres in the second",
+       "flaw": "prophase X chromosomes oversized and tangled"
+      },
+      {
+       "score": 7,
+       "part": "composition",
+       "flaw": "telophase cell not equal size, uneven spacing"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -37,6 +37,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/authoring": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Authoring Runs */
+        get: operations["get_authoring_runs_api_authoring_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/authoring/{authoring_run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Authoring Run */
+        get: operations["get_authoring_run_api_authoring__authoring_run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bench/runs": {
         parameters: {
             query?: never;
@@ -69,6 +103,44 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/clusters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Clusters */
+        get: operations["get_clusters_api_clusters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/clusters/{cluster_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Cluster */
+        get: operations["get_cluster_api_clusters__cluster_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Cluster
+         * @description Set the status of every report in the group (resolve a whole issue at once).
+         */
+        patch: operations["patch_cluster_api_clusters__cluster_id__patch"];
         trace?: never;
     };
     "/api/gates": {
@@ -292,6 +364,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reviews/arms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Review Arms
+         * @description The review configurations used on real pull requests since `since` (default: the day the model split went live), one row each.
+         */
+        get: operations["get_review_arms_api_reviews_arms_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reviews/summary": {
         parameters: {
             query?: never;
@@ -323,6 +415,40 @@ export interface paths {
          * @description Run a failed review again from where it failed: the next poll pass takes it (within half an hour).
          */
         post: operations["post_review_retry_api_reviews__review_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/round-reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Round Reviews */
+        get: operations["get_round_reviews_api_round_reviews_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/round-reviews/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Round Review */
+        get: operations["get_round_review_api_round_reviews__run_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -425,6 +551,23 @@ export interface paths {
         };
         /** Get Run Pictures */
         get: operations["get_run_pictures_api_runs__run_id__pictures_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run Plan */
+        get: operations["get_run_plan_api_runs__run_id__plan_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -866,6 +1009,60 @@ export interface components {
             preset: string;
         };
         /**
+         * ArmRow
+         * @description One row of `rows`, as `GET /api/reviews/arms` sends it (the Arms page).
+         */
+        ArmRow: {
+            /** Changed Lines */
+            changed_lines: number | null;
+            /** Compactions */
+            compactions: number | null;
+            /** Error Kinds */
+            error_kinds: {
+                [key: string]: number;
+            };
+            /** Errors */
+            errors: number;
+            /** Failed */
+            failed: number;
+            /** Finished */
+            finished: number;
+            /** Found */
+            found: number | null;
+            /** List Usd */
+            list_usd: number | null;
+            /** Median Minutes */
+            median_minutes: number | null;
+            /** Model */
+            model: string;
+            /** Peak Context */
+            peak_context: number | null;
+            /** Posted */
+            posted: number | null;
+            /** Prs */
+            prs: number;
+            /** Resolved Share */
+            resolved_share: number | null;
+            /** Retried */
+            retried: number;
+            /** Reviews */
+            reviews: number;
+            /** Served By */
+            served_by: string;
+            /** Size */
+            size: string;
+            /** Stale */
+            stale: number;
+            /** Switches */
+            switches: number | null;
+            /** Third Party */
+            third_party: number | null;
+            /** Tools */
+            tools: string;
+            /** Turns */
+            turns: number | null;
+        };
+        /**
          * ArtifactRef
          * @description Metadata for one stored artifact (returned by tools, API routes and run events).
          */
@@ -889,6 +1086,69 @@ export interface components {
             sha256: string;
             /** Size Bytes */
             size_bytes: number;
+        };
+        /** AuthoringRunDoc */
+        AuthoringRunDoc: {
+            /**
+             * Adoption
+             * @default
+             */
+            adoption: string;
+            /** Brief */
+            brief: {
+                [key: string]: unknown;
+            };
+            /** Candidate List */
+            candidate_list: components["schemas"]["CandidateView"][];
+            /** Candidates */
+            candidates: number;
+            /** Chosen Version */
+            chosen_version: number | null;
+            /** Created */
+            created: string;
+            /** Id */
+            id: number;
+            /** Judgement Mode */
+            judgement_mode: string;
+            /** Kind */
+            kind: string;
+            /** Models */
+            models: {
+                [key: string]: string;
+            };
+            /** Passed Version */
+            passed_version: number | null;
+            /** Proposed Version */
+            proposed_version: number | null;
+            /** Run Id */
+            run_id: number | null;
+            /** Source Names */
+            source_names: string[];
+            /** Status */
+            status: string;
+        };
+        /** AuthoringRunRow */
+        AuthoringRunRow: {
+            /** Candidates */
+            candidates: number;
+            /** Created */
+            created: string;
+            /** Id */
+            id: number;
+            /** Judgement Mode */
+            judgement_mode: string;
+            /** Kind */
+            kind: string;
+            /** Models */
+            models: {
+                [key: string]: string;
+            };
+            /** Passed Version */
+            passed_version: number | null;
+            /** Run Id */
+            run_id: number | null;
+            /** Status */
+            status: string;
         };
         /** AutoGate */
         AutoGate: {
@@ -1045,6 +1305,29 @@ export interface components {
             /** Novel Tp Count */
             novel_tp_count: number;
         };
+        /** CandidateView */
+        CandidateView: {
+            /** Code Problems */
+            code_problems: number;
+            /** Diff */
+            diff: string;
+            /** Parent Version */
+            parent_version: number | null;
+            /** Passed */
+            passed: boolean;
+            /** Produced By */
+            produced_by: string;
+            /** Readings */
+            readings: components["schemas"]["ReadingView"][];
+            /** Scores */
+            scores: {
+                [key: string]: number;
+            };
+            /** Text */
+            text: string;
+            /** Version */
+            version: number;
+        };
         /** ChannelRef */
         ChannelRef: {
             /** Target */
@@ -1177,6 +1460,67 @@ export interface components {
             text: string;
         };
         /**
+         * ClusterOut
+         * @description One group of reports, for the list.
+         */
+        ClusterOut: {
+            /**
+             * Blockers
+             * @default 0
+             */
+            blockers: number;
+            /**
+             * First
+             * Format: date-time
+             */
+            first: string;
+            /**
+             * Groups
+             * @default 1
+             */
+            groups: number;
+            /** Id */
+            id: number;
+            /**
+             * Impairments
+             * @default 0
+             */
+            impairments: number;
+            /** Kind */
+            kind: string;
+            /**
+             * Last
+             * Format: date-time
+             */
+            last: string;
+            /** Member Ids */
+            member_ids: number[];
+            /** Named By Model */
+            named_by_model: boolean;
+            /** Open */
+            open: number;
+            /** Runs */
+            runs: number;
+            /** Size */
+            size: number;
+            /** Subjects */
+            subjects: string[];
+            /** Summary */
+            summary: string;
+            /** Templates */
+            templates: string[];
+            /** Title */
+            title: string;
+        };
+        /**
+         * ClusterStatusIn
+         * @description The status to give every report in a group.
+         */
+        ClusterStatusIn: {
+            /** Status */
+            status: string;
+        };
+        /**
          * Continuation
          * @description An edge from this run's outcome back into the same template (`run-spec.schema.json` `Continuation`).
          */
@@ -1287,6 +1631,41 @@ export interface components {
             /** Seq */
             seq: number;
         };
+        /** Finding */
+        Finding: {
+            /** Body */
+            body: string;
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "wrong_answer" | "ambiguous" | "gives_away" | "level" | "skill" | "aids" | "speech" | "visual" | "content" | "feedback" | "distractors" | "variety" | "other";
+            /**
+             * Confidence
+             * @default medium
+             * @enum {string}
+             */
+            confidence: "low" | "medium" | "high";
+            /** Evidence */
+            evidence: string;
+            /**
+             * Round
+             * @description A round id, or 'kind' for the kind as a whole.
+             */
+            round: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "blocker" | "major" | "minor";
+            /**
+             * Suggestion
+             * @default
+             */
+            suggestion: string;
+            /** Title */
+            title: string;
+        };
         /**
          * Folder
          * @description A folder the app uses, and the disk it is on (None when the folder does not exist yet).
@@ -1302,6 +1681,44 @@ export interface components {
             path: string;
             /** Total Bytes */
             total_bytes: number | null;
+        };
+        /** Friction */
+        Friction: {
+            /**
+             * Agent Errors
+             * @default 0
+             */
+            agent_errors: number;
+            /**
+             * Agent Retries
+             * @default 0
+             */
+            agent_retries: number;
+            /**
+             * Llm Errors
+             * @default 0
+             */
+            llm_errors: number;
+            /**
+             * Llm Retries
+             * @default 0
+             */
+            llm_retries: number;
+            /**
+             * Tool Calls
+             * @default 0
+             */
+            tool_calls: number;
+            /**
+             * Tool Errors
+             * @default 0
+             */
+            tool_errors: number;
+            /**
+             * Tool Retries
+             * @default 0
+             */
+            tool_retries: number;
         };
         /** GateAction */
         GateAction: {
@@ -1607,6 +2024,32 @@ export interface components {
             /** Total Items */
             total_items: number;
         };
+        /**
+         * PlanPart
+         * @description One element drawn on its own by an agent run of its own.
+         */
+        PlanPart: {
+            /** Element */
+            element: string;
+            /** Run Id */
+            run_id: number;
+            /** Sha256 */
+            sha256: string | null;
+        };
+        /**
+         * PlanStep
+         * @description One step before the author's first turn: what a model was sent and what it answered.
+         */
+        PlanStep: {
+            /** Answer */
+            answer: string;
+            /** Model */
+            model: string;
+            /** Role */
+            role: string;
+            /** Sent */
+            sent: string;
+        };
         /** PrincipalRef */
         PrincipalRef: {
             /** Id */
@@ -1661,6 +2104,19 @@ export interface components {
              */
             status: "open" | "triaged" | "resolved" | "wontfix";
         };
+        /** ReadingView */
+        ReadingView: {
+            /** Model */
+            model: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Problems */
+            problems: string[];
+            /** Reader */
+            reader: string;
+            /** Summary */
+            summary: string;
+        };
         /**
          * ReplyRequest
          * @description The schema's `ReplyRequest`, plus `bound_digest` (required on every gate, see the module's opening).
@@ -1703,6 +2159,7 @@ export interface components {
             findings_posted: number;
             /** Findings Total */
             findings_total: number;
+            friction: components["schemas"]["Friction"];
             /** Head Sha */
             head_sha: string;
             /** Id */
@@ -1750,6 +2207,91 @@ export interface components {
             repos: components["schemas"]["RepoCount"][];
             /** Total */
             total: number;
+        };
+        /** RoundReviewDoc */
+        RoundReviewDoc: {
+            /** Blocker */
+            blocker: number;
+            /** Created */
+            created: string;
+            /** Dossier */
+            dossier: {
+                [key: string]: unknown;
+            };
+            /** Finding List */
+            finding_list: components["schemas"]["Finding"][];
+            /** Findings */
+            findings: number;
+            /** Guide */
+            guide: string;
+            /** Kind */
+            kind: string;
+            /** Major */
+            major: number;
+            /** Minor */
+            minor: number;
+            /** Model */
+            model: string;
+            /** Name */
+            name: string;
+            /** Round List */
+            round_list: components["schemas"]["RoundView"][];
+            /** Rounds */
+            rounds: number;
+            /** Run Id */
+            run_id: number;
+            /** Summary */
+            summary: string;
+        };
+        /** RoundReviewRow */
+        RoundReviewRow: {
+            /** Blocker */
+            blocker: number;
+            /** Created */
+            created: string;
+            /** Findings */
+            findings: number;
+            /** Kind */
+            kind: string;
+            /** Major */
+            major: number;
+            /** Minor */
+            minor: number;
+            /** Model */
+            model: string;
+            /** Name */
+            name: string;
+            /** Rounds */
+            rounds: number;
+            /** Run Id */
+            run_id: number;
+            /** Summary */
+            summary: string;
+        };
+        /** RoundView */
+        RoundView: {
+            /** Heading */
+            heading: string;
+            /** Id */
+            id: string;
+            /** Key */
+            key: string;
+            /** Level */
+            level: number | null;
+            /** Mechanic */
+            mechanic: string;
+            /** Said */
+            said: components["schemas"]["SaidView"][];
+            /** Seen */
+            seen: string;
+            /** Shot */
+            shot: string | null;
+            /** Solver */
+            solver: {
+                [key: string]: unknown;
+            } | null;
+            /** Tried Right */
+            tried_right: boolean | null;
         };
         /**
          * RunBudgets
@@ -1845,6 +2387,16 @@ export interface components {
              */
             learnings_captured: number;
             /**
+             * Llm Errors
+             * @default 0
+             */
+            llm_errors: number;
+            /**
+             * Llm Retries
+             * @default 0
+             */
+            llm_retries: number;
+            /**
              * Max Tool Result Chars
              * @default 0
              */
@@ -1885,6 +2437,11 @@ export interface components {
              */
             tool_errors: number;
             /**
+             * Tool Retries
+             * @default 0
+             */
+            tool_retries: number;
+            /**
              * Unread Count
              * @default 0
              */
@@ -1899,6 +2456,23 @@ export interface components {
             label: string;
             /** Sha256 */
             sha256: string;
+        };
+        /**
+         * RunPlan
+         * @description The starting picture, the steps before the author's first turn and the parts of one diagram run (all empty for a run that started blank).
+         */
+        RunPlan: {
+            /** Parts */
+            parts: components["schemas"]["PlanPart"][];
+            /**
+             * Start Model
+             * @default
+             */
+            start_model: string;
+            /** Start Sha256 */
+            start_sha256: string | null;
+            /** Steps */
+            steps: components["schemas"]["PlanStep"][];
         };
         /**
          * RunSummary
@@ -1954,6 +2528,19 @@ export interface components {
              * Format: date-time
              */
             updated: string;
+        };
+        /** SaidView */
+        SaidView: {
+            /** Before Answer */
+            before_answer: boolean;
+            /** Clips */
+            clips: string[];
+            /** Heard */
+            heard: string | null;
+            /** Line */
+            line: string;
+            /** Seconds */
+            seconds: number | null;
         };
         /**
          * ServiceStatus
@@ -2085,6 +2672,22 @@ export interface components {
         };
         /** StrataAgentSettings */
         StrataAgentSettings: {
+            /** Authoring Code Mode */
+            authoring_code_mode: string;
+            /** Authoring Flashtap Dir */
+            authoring_flashtap_dir: string;
+            /** Authoring Model */
+            authoring_model: string;
+            /** Authoring Report Problem Share */
+            authoring_report_problem_share: string;
+            /** Cluster Merge Similarity */
+            cluster_merge_similarity: string;
+            /** Cluster Reports */
+            cluster_reports: string;
+            /** Cluster Similarity */
+            cluster_similarity: string;
+            /** Cluster Title Model */
+            cluster_title_model: string;
             /** Default Model */
             default_model: string;
             /**
@@ -2092,6 +2695,20 @@ export interface components {
              * @enum {string}
              */
             default_priority: "high" | "normal" | "low";
+            /** Diagram Font */
+            diagram_font: string;
+            /** Diagram Judge Model */
+            diagram_judge_model: string;
+            /** Diagram Model */
+            diagram_model: string;
+            /** Diagram Retrospective Model */
+            diagram_retrospective_model: string;
+            /** Lesson Judge Model */
+            lesson_judge_model: string;
+            /** Lesson Model */
+            lesson_model: string;
+            /** Lesson Sanity Model */
+            lesson_sanity_model: string;
             /** Models Url */
             models_url: string;
             /** Redraw Judge Model */
@@ -2100,6 +2717,14 @@ export interface components {
             redraw_model: string;
             /** Retrospective Model */
             retrospective_model: string;
+            /** Review Compaction */
+            review_compaction: string;
+            /** Review Context Cope */
+            review_context_cope: string;
+            /** Review Context Limits */
+            review_context_limits: string;
+            /** Review Context Route */
+            review_context_route: string;
             /** Review Data Model */
             review_data_model: string;
             /** Review Details Url */
@@ -2123,14 +2748,51 @@ export interface components {
             review_passes: string;
             /** Review Post */
             review_post: string;
+            /** Review Report Findings */
+            review_report_findings: string;
             /** Review Repos */
             review_repos: string[];
+            /** Review Retrospect */
+            review_retrospect: string;
+            /** Review Retrospect Model */
+            review_retrospect_model: string;
+            /** Review Retrospect Per Day */
+            review_retrospect_per_day: string;
+            /** Review Retrospect Random */
+            review_retrospect_random: string;
             /** Review Settle */
             review_settle: string;
             /** Review Since */
             review_since: string;
+            /** Review Split Chars */
+            review_split_chars: string;
+            /** Review Tool Reveal */
+            review_tool_reveal: string;
+            /** Review Tool Shares */
+            review_tool_shares: string;
             /** Review Workers */
             review_workers: string;
+            /** Round Review Model */
+            round_review_model: string;
+            /** Round Review Solver Model */
+            round_review_solver_model: string;
+            /** Round Spec Review Model */
+            round_spec_review_model: string;
+            /** Round Spec Review Solver Model */
+            round_spec_review_solver_model: string;
+            /** Round Spec Sanity Model */
+            round_spec_sanity_model: string;
+            /**
+             * Sandbox Runner
+             * @enum {string}
+             */
+            sandbox_runner: "auto" | "monty" | "subprocess" | "eryx" | "quickjs";
+            /** Story Judge Model */
+            story_judge_model: string;
+            /** Story Model */
+            story_model: string;
+            /** Story Sanity Model */
+            story_sanity_model: string;
         };
         /** StrataAgentSystemInfo */
         StrataAgentSystemInfo: {
@@ -2511,6 +3173,57 @@ export interface operations {
             };
         };
     };
+    get_authoring_runs_api_authoring_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthoringRunRow"][];
+                };
+            };
+        };
+    };
+    get_authoring_run_api_authoring__authoring_run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                authoring_run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthoringRunDoc"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_bench_runs_api_bench_runs_get: {
         parameters: {
             query?: never;
@@ -2549,6 +3262,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BenchRunDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_clusters_api_clusters_get: {
+        parameters: {
+            query?: {
+                kind?: "problem" | "learning";
+                min_size?: number;
+                only_open?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_cluster_api_clusters__cluster_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_cluster_api_clusters__cluster_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cluster_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClusterStatusIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterOut"];
                 };
             };
             /** @description Validation Error */
@@ -2971,6 +3783,11 @@ export interface operations {
                 order?: "asc" | "desc";
                 after?: string | null;
                 limit?: number;
+                model?: string | null;
+                served_by?: string;
+                tools?: string;
+                size?: string;
+                since?: string | null;
             };
             header?: never;
             path?: never;
@@ -2998,12 +3815,49 @@ export interface operations {
             };
         };
     };
+    get_review_arms_api_reviews_arms_get: {
+        parameters: {
+            query?: {
+                since?: string | null;
+                by_size?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArmRow"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_reviews_summary_api_reviews_summary_get: {
         parameters: {
             query?: {
                 repo?: string | null;
                 number?: number | null;
                 q?: string | null;
+                model?: string | null;
+                served_by?: string;
+                tools?: string;
+                size?: string;
+                since?: string | null;
             };
             header?: never;
             path?: never;
@@ -3049,6 +3903,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_round_reviews_api_round_reviews_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundReviewRow"][];
+                };
+            };
+        };
+    };
+    get_round_review_api_round_reviews__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoundReviewDoc"];
                 };
             };
             /** @description Validation Error */
@@ -3289,6 +4194,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunPicture"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_plan_api_runs__run_id__plan_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunPlan"];
                 };
             };
             /** @description Validation Error */

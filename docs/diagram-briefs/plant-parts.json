@@ -1,0 +1,25 @@
+{
+  "title": "The parts of a flowering plant",
+  "width": 520,
+  "height": 480,
+  "background": "#fdfdf8",
+  "palette": {"flower": "#e8508c", "centre": "#f0c020", "stem": "#3f8a3a", "leaf": "#5ab04c", "soil": "#7a5230", "root": "#c8a878", "ink": "#202020"},
+  "elements": [
+    {"id": "flower", "what": "a pink flower head with petals around a yellow centre, at the top"},
+    {"id": "stem", "what": "a thin green vertical stem from the flower down to the soil"},
+    {"id": "leaf", "what": "one green leaf growing out of the side of the stem, halfway up"},
+    {"id": "soil", "what": "a band of brown soil across the lower part of the picture"},
+    {"id": "root", "what": "light brown roots spreading down inside the soil from the bottom of the stem"}
+  ],
+  "labels": ["flower", "stem", "leaf", "root"],
+  "relations": [
+    {"a": "flower", "relation": "above", "b": "leaf", "tolerance": 4},
+    {"a": "leaf", "relation": "above", "b": "soil", "tolerance": 4},
+    {"a": "root", "relation": "inside", "b": "soil", "tolerance": 6}
+  ],
+  "requirements": [
+    "The flower, stem, leaf and roots are joined up as one plant",
+    "The roots are under the ground, inside the soil band",
+    "Each of the four labels points at (sits beside) its own part and does not cover anything"
+  ]
+}

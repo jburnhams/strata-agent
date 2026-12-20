@@ -1,3 +1,6 @@
+import re
+from typing import Any
+
 import pytest
 from strata_python.clients import models as sm
 from strata_python.http_server import ScriptedServer
@@ -156,19 +159,33 @@ def test_the_client_waits_out_an_unreachable_service_but_not_an_error_answer():
 
 
 @pytest.mark.parametrize(
-    ("message", "waited"),
-    [("HTTP 503: overloaded", len(llm.StrataModelsClient.RETRY_WAITS_S)), ("HTTP 400: bad request", 0)],
+    ("message", "waited", "outage"),
+    [
+        ("HTTP 503: overloaded", len(llm.StrataModelsClient.RETRY_WAITS_S), True),  # waited out, then an outage
+        ("OpenCode API 503: Inference admission is unavailable", len(llm.StrataModelsClient.RETRY_WAITS_S), True),
+        (
+            "HTTP 500: internal error",
+            0,
+            True,
+        ),  # not waited for, but still the provider's trouble and not the reviewer's
+        ("HTTP 429: rate limited", 0, True),
+        ("HTTP 400: bad request", 0, False),  # the call's own fault: a plain failure
+    ],
 )
-def test_the_client_waits_out_an_overloaded_provider_only(message: str, waited: int, monkeypatch: pytest.MonkeyPatch):
+def test_the_client_waits_out_an_overloaded_provider_only(
+    message: str, waited: int, outage: bool, monkeypatch: pytest.MonkeyPatch
+):
     def refuse(*_a: object, **_k: object) -> None:
         raise sm.JobFailed(message)
 
     monkeypatch.setattr(sm, "chat", refuse)  # the provider is the external here
     waits: list[float] = []
     client = llm.StrataModelsClient(sleep=waits.append)
-    with pytest.raises(llm.LlmError, match="HTTP"):
+    with pytest.raises(llm.LlmError, match=re.escape(message)) as raised:
         client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}]))
     assert len(waits) == waited
+    # An exhausted outage is infrastructure (the engine records `infra_failure`, so a tolerated reviewer stops the review and is carried on).
+    assert isinstance(raised.value, llm.LlmInfrastructureError) is outage
 
 
 def test_a_call_that_outlasts_the_wait_is_followed_not_resent(monkeypatch: pytest.MonkeyPatch):
@@ -506,3 +523,147 @@ def test_an_answer_to_a_named_model_has_nothing_to_prefer():
         {"text": "ok"},  # an older service
     ):
         assert llm._from_chat_answer(sm.ChatAnswer.from_json(raw), raw).served_by == ""  # pyright: ignore[reportPrivateUsage]
+
+
+def _answer() -> dict[str, object]:
+    return {
+        "id": "x",
+        "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+        "usage": {},
+    }
+
+
+def _timeouts(monkeypatch: pytest.MonkeyPatch, outcomes: list[BaseException | dict[str, object]]) -> list[int]:
+    """strata-python's own `_call` with `urlopen` scripted: each call takes the next outcome, an exception to raise or an answer."""
+    import io
+    import json
+    from contextlib import contextmanager
+
+    calls: list[int] = []
+
+    @contextmanager
+    def fake_urlopen(*_a: object, **_k: object):
+        calls.append(1)
+        out = outcomes.pop(0)
+        if isinstance(out, BaseException):
+            raise out
+        yield io.BytesIO(json.dumps(out).encode())
+
+    monkeypatch.setattr(sm.urllib.request, "urlopen", fake_urlopen)
+    return calls
+
+
+def _chat(waits: list[float]) -> str:
+    client = llm.StrataModelsClient(sleep=waits.append)
+    return client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}])).text
+
+
+def test_the_kind_of_timeout_is_read_from_what_strata_python_replaced(monkeypatch: pytest.MonkeyPatch):
+    import urllib.error
+
+    _timeouts(
+        monkeypatch, [urllib.error.URLError(TimeoutError("timed out")), TimeoutError("timed out"), OSError("boom")]
+    )
+    kinds: list[str | None] = []
+    for _ in range(3):
+        with pytest.raises(sm.Unavailable) as e:
+            sm.chat([{"role": "user", "content": "x"}], app="t", timeout=1.0, base_url="http://x")
+        kinds.append(llm.StrataModelsClient.timeout_kind(e.value))
+    assert kinds == ["connect", "response", None]
+    assert (
+        llm.StrataModelsClient.timeout_kind(sm.Unavailable("strata-models is not reachable at http://x: timed out"))
+        is None
+    )
+
+
+def test_a_response_timeout_is_asked_again_once_and_then_fails(monkeypatch: pytest.MonkeyPatch):
+    waits: list[float] = []
+    calls = _timeouts(monkeypatch, [TimeoutError("timed out"), _answer()])
+    assert _chat(waits) == "ok"
+    assert len(calls) == 2
+    assert waits == [llm.StrataModelsClient.RETRY_WAITS_S[0]]
+    calls = _timeouts(monkeypatch, [TimeoutError("timed out"), TimeoutError("timed out"), _answer()])
+    with pytest.raises(llm.LlmInfrastructureError, match="timed out"):
+        _chat([])
+    assert len(calls) == 2
+
+
+def test_a_connect_timeout_follows_the_standard_policy_even_when_it_took_long(monkeypatch: pytest.MonkeyPatch):
+    import urllib.error
+
+    clock = [0.0]
+    monkeypatch.setattr(llm.time, "monotonic", lambda: clock[0])
+    outcomes: list[BaseException | dict[str, object]] = [urllib.error.URLError(TimeoutError("timed out"))] * 3 + [
+        _answer()
+    ]
+    calls = _timeouts(monkeypatch, outcomes)
+    waits: list[float] = []
+
+    def sleep(w: float) -> None:
+        waits.append(w)
+        clock[0] += 100.0  # each attempt "took" 100 s: slow, yet a connect timeout is retried all the same
+
+    client = llm.StrataModelsClient(sleep=sleep)
+    assert client.complete(llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}])).text == "ok"
+    assert len(calls) == 4
+    assert waits == list(llm.StrataModelsClient.RETRY_WAITS_S[:3])
+
+
+def test_a_named_model_that_refuses_for_quota_is_asked_again_as_its_fallback(monkeypatch: pytest.MonkeyPatch):
+    from strata_python.clients import models as sm
+
+    asked: list[str] = []
+    refusal = "opencode 5h has 10% left (the reserve is 10%), resets 22:00: the call is not made; use another model"
+
+    def chat(_messages: object, **kw: Any) -> dict[str, Any]:
+        asked.append(kw["model"])
+        if kw["model"] == "glm":
+            raise sm.JobFailed(refusal)
+        return {
+            "model": "m",
+            "strata": {"model": "iceman", "group": "free", "tried": []},
+            "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+        }
+
+    monkeypatch.setattr(sm, "chat", chat)
+    client = llm.StrataModelsClient(sleep=lambda _s: None)
+    request = llm.LlmRequest(model=llm.with_fallback("glm", "free"), messages=[{"role": "user", "content": "x"}])
+    resp = client.complete(request)
+    assert asked == ["glm", "free"]
+    assert resp.served_by == "iceman"
+    # later turns stay with the model that answered; before any answer the pair is sent as it is
+    assert llm.preferring(request.model, resp.served_by) == "free:iceman"
+    assert llm.preferring(request.model, "") == "glm>free"
+
+
+def test_another_failure_of_a_named_model_is_not_moved_to_its_fallback(monkeypatch: pytest.MonkeyPatch):
+    from strata_python.clients import models as sm
+
+    asked: list[str] = []
+
+    def chat(_messages: object, **kw: Any) -> dict[str, Any]:
+        asked.append(kw["model"])
+        raise sm.JobFailed("HTTP 400: bad request")
+
+    monkeypatch.setattr(sm, "chat", chat)
+    client = llm.StrataModelsClient(sleep=lambda _s: None)
+    with pytest.raises(llm.LlmError, match="bad request"):
+        client.complete(llm.LlmRequest(model="glm>free", messages=[{"role": "user", "content": "x"}]))
+    assert asked == ["glm"]
+
+
+def test_a_named_model_that_is_out_of_service_is_asked_again_as_its_fallback(monkeypatch: pytest.MonkeyPatch):
+    from strata_python.clients import models as sm
+
+    asked: list[str] = []
+
+    def chat(_messages: object, **kw: Any) -> dict[str, Any]:
+        asked.append(kw["model"])
+        if kw["model"] == "glm":
+            raise sm.JobFailed("HTTP 500: upstream broke")
+        return {"model": "m", "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}
+
+    monkeypatch.setattr(sm, "chat", chat)
+    client = llm.StrataModelsClient(sleep=lambda _s: None)
+    assert client.complete(llm.LlmRequest(model="glm>free", messages=[{"role": "user", "content": "x"}])).text == "ok"
+    assert asked == ["glm", "free"]

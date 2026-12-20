@@ -1,5 +1,7 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -286,14 +288,14 @@ def test_a_back_test_does_not_supersede_the_current_heads_unfinished_review(
     [
         (["package.json", "package-lock.json"], "only dependency files changed"),
         (["web/pnpm-lock.yaml", "uv.lock", "requirements-dev.txt"], "only dependency files changed"),
-        (["README.md", "docs/design/overview.png"], "only documentation changed"),
-        (["uv.lock", "CHANGELOG.md"], "only dependency and documentation files changed"),
+        (["README.md", "docs/design/overview.png"], None),  # documentation is reviewed
+        (["uv.lock", "CHANGELOG.md"], None),
         (["src/app.py", "README.md"], None),
         (["package.json", "src/app.js"], None),
         ([], None),
     ],
 )
-def test_files_reason_skips_dependency_only_and_documentation_only_changes(
+def test_files_reason_skips_dependency_only_changes_and_reviews_documentation(
     paths: list[str], reason: str | None
 ) -> None:
     assert dispatcher.files_reason(paths) == reason
@@ -349,14 +351,14 @@ def test_poll_leaves_heads_committed_before_since_alone_and_records_them(
     assert "before the review start" in kept[0].detail
 
 
-def test_a_rename_of_source_into_documentation_is_still_reviewed(
+def test_a_rename_of_source_into_a_dependency_file_is_still_reviewed(
     http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
 ) -> None:
     script_pr(http_server, remote)
     http_server.route(
         "GET",
         f"/repos/{REPO}/pulls/7/files",
-        [{"filename": "docs/notes.md", "previous_filename": "src/app.py", "status": "renamed"}],
+        [{"filename": "pyproject.toml", "previous_filename": "src/app.py", "status": "renamed"}],
     )
     rt = runtime(http_server, remote, tmp_path)
     row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])))
@@ -419,10 +421,26 @@ def test_poll_asks_again_for_a_review_that_failed_on_infrastructure_a_few_times_
 
     for _ in range(dispatcher.INFRA_RETRIES):
         fail_head(infra)
+        failed = dispatcher.find(db_session, REPO, 7, pull.head_sha)
+        assert failed is not None
+        assert dispatcher._infra_retries_left(db_session, failed)  # what the PR's comment promises ("tried again")
         rows = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm(read_then_complete([])))
         assert [r.status for r in rows] == ["done"]
     fail_head(infra)  # asked for the allowed number of times already: it stays failed
+    spent = dispatcher.find(db_session, REPO, 7, pull.head_sha)
+    assert spent is not None
+    assert not dispatcher._infra_retries_left(db_session, spent)  # so the comment says to ask again by hand
     assert dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm()) == []
+
+
+def test_a_failed_retry_count_does_not_stop_the_comment_being_finished(
+    monkeypatch: pytest.MonkeyPatch, db_session: Session
+) -> None:
+    def broken(*_: object) -> bool:
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(dispatcher, "_infra_retries_left", broken)
+    assert dispatcher._retry_promised(db_session, cast(Any, SimpleNamespace(repo=REPO, number=7))) is False
 
 
 def test_a_retry_chosen_from_a_stale_view_does_not_replace_a_fresher_attempt(

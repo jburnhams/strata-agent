@@ -19,6 +19,7 @@ lower bound and is reported as such; the clean set is where a posted finding is 
 
 import contextlib
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -26,7 +27,9 @@ import sqlite3
 import stat
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -36,8 +39,9 @@ from sqlalchemy.orm import Session
 
 from strataagent import llm
 from strataagent.models import RdReplay
+from strataagent.review import findings
 from strataagent.review.profiles import PROFILES
-from strataagent.reviewdata import archive
+from strataagent.reviewdata import archive, hints
 from strataagent.reviewdata.golden import GoldFinding, PrLabels
 
 ARM_VERSION = "r1"
@@ -57,9 +61,17 @@ class Arm:
     max_comments: int | None
     large_max_comments: int | None = None
     large_prs: bool = True
+    report_findings: bool = False
+    compaction: tuple[int, int] | None = None
+    max_tokens: int | None = None  # a carried-on review's output cap per turn, when the arm changes it (`resume.py`)
+    uncapped: bool = False  # no cap on a reviewer's findings or on the comments posted: what an eval of how many findings a reviewer makes needs
+    hints: str = ""  # a kind of `hints.KINDS`: the pull request's hint file is shown to the reviewer as the repository's conventions
+    tool_shares: tuple[
+        tuple[str, int], ...
+    ] = ()  # review/shares.py: tools the arm offers to a share of heads (a withheld tool stays withheld on a resume)
 
     def config(self) -> dict[str, Any]:
-        return {
+        cfg: dict[str, Any] = {
             "version": ARM_VERSION,
             "name": self.name,
             "model": self.model,
@@ -67,12 +79,55 @@ class Arm:
             "max_comments": self.max_comments,
             "large_max_comments": self.large_max_comments,
             "large_prs": self.large_prs,
+            **({"compaction": list(self.compaction)} if self.compaction else {}),
+            **({"uncapped": True} if self.uncapped else {}),
+            **({"max_tokens": self.max_tokens} if self.max_tokens else {}),
+            **(
+                {"report_findings": True} if self.report_findings else {}
+            ),  # absent when off, so earlier arms keep their configuration
         }
+        if self.tool_shares:
+            cfg["tool_shares"] = dict(self.tool_shares)  # left out when empty, so earlier arms keep their configuration
+        if self.hints:
+            cfg["hints"] = self.hints  # left out when empty: the results of the arms without hints stay as they were
+        return cfg
 
 
 def arms(model: str) -> dict[str, Arm]:
-    """The named arms: one per review profile (`review/profiles.py`), on `model` (the free `small` group while it is free)."""
-    return {n: Arm(n, model, p.passes, p.max_comments, p.large_max_comments) for n, p in PROFILES.items()}
+    """The named arms: one per review profile (`review/profiles.py`), on `model` (the free `small` group while it is free).
+
+    `u-*` arms are for measuring how many findings a reviewer makes: the `normal` profile with no cap on a reviewer's findings or on the comments
+    posted (`u-normal` the plain `Complete`, `u-report` with `ReportFindings`, `u-compact-*` with history compaction at three strengths: characters
+    before it starts, turns kept whole)."""
+    table = {n: Arm(n, model, p.passes, p.max_comments, p.large_max_comments) for n, p in PROFILES.items()}
+
+    def u(name: str, **over: Any) -> Arm:
+        return Arm(name, model, 1, None, None, uncapped=True, **over)
+
+    for arm in (
+        u("u-normal"),
+        u("u-report", report_findings=True),
+        u("u-compact-light", compaction=(160_000, 8)),
+        u("u-compact-mid", compaction=(80_000, 4)),
+        u("u-compact-full", compaction=(30_000, 2)),
+        u(
+            "r-plain"
+        ),  # `r-*`: a failed review carried on (`resume.py`), the same compaction strengths as above, `r-plain` with none
+        u("r-light", compaction=(160_000, 8)),
+        u("r-mid", compaction=(80_000, 4)),
+        u("r-full", compaction=(30_000, 2)),
+        u("r-big", max_tokens=65_536),  # no compaction, a four times higher output cap per turn
+    ):
+        table[arm.name] = arm
+    base = table["normal"]
+    for kind in (
+        "similar",
+        "themes",
+    ):  # the normal profile with what reviewers said on earlier pull requests (`hints.py`)
+        table[f"normal-{kind}"] = Arm(
+            f"normal-{kind}", model, base.passes, base.max_comments, base.large_max_comments, hints=kind
+        )
+    return table
 
 
 def clean_text(body: str) -> str:
@@ -226,6 +281,21 @@ def checkout(
 # ---- one replay ----------------------------------------------------------------------------------------------------
 
 
+def hint_sha(text: str) -> str:
+    """A short identity of a hint's text, kept in the result so a result made with other hints (or none) is not taken for this one."""
+    return hashlib.sha256(text.encode()).hexdigest()[:12] if text else ""
+
+
+def current(path: Path, hint: str | None) -> bool:
+    """Whether a finished result is the one to keep: for a hint arm (`hint` is its text, "" when there is none) it must
+    have been made with that same hint; for any other arm (`hint` None) a finished result is enough."""
+    if not finished(path):
+        return False
+    if hint is None:
+        return True
+    return json.loads(path.read_text()).get("hint_sha", "") == hint_sha(hint)
+
+
 def finished(path: Path) -> bool:
     """Whether a result file holds a review that ran (done or skipped): a failed one is tried again."""
     try:
@@ -300,6 +370,9 @@ def run_one(
                 )
             )
             row["head"] = pr.head_sha
+            hint = hints.read_hint(out_dir, arm.hints, repo, number) if arm.hints else ""
+            row["hint_sha"] = hint_sha(hint)
+            result_path(out_dir, arm.name, repo, number, repeat).with_suffix(".score.json").unlink(missing_ok=True)
             out = bench.run_bench_task(
                 session,
                 env={"RB_PR_JSON": str(pr_json), "RB_REPO": str(tree), "RB_AGENT": f"replay-{arm.name}"},
@@ -310,6 +383,11 @@ def run_one(
                 max_comments=arm.max_comments,
                 large_prs=arm.large_prs,
                 large_max_comments=arm.large_max_comments,
+                report_findings=arm.report_findings,
+                tool_shares=dict(arm.tool_shares),
+                compaction=arm.compaction,
+                max_findings=None if arm.uncapped else findings.MAX_FINDINGS,
+                conventions=hint,
             )
         row["findings"] = out.get("findings", [])
         row["usage"] = out.get("usage", {})
@@ -370,11 +448,10 @@ def parse_matches(text: str, n_gold: int, n_posted: int) -> dict[int, list[int]]
     return out
 
 
-def score_one(client: llm.LlmClient, model: str, target: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
-    """The score of one result file against its target's gold. A run that did not finish has no score (`scored: false`)."""
+def _score_base(target: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     gold = cast(list[dict[str, Any]], target.get("gold") or [])
     posted = cast(list[dict[str, Any]], result.get("findings") or [])
-    base: dict[str, Any] = {
+    return {
         "repo": result["repo"],
         "number": result["number"],
         "repeat": result["repeat"],
@@ -386,20 +463,32 @@ def score_one(client: llm.LlmClient, model: str, target: dict[str, Any], result:
         "posted": len(posted),
         "scored": False,
     }
+
+
+def match_request(model: str, target: dict[str, Any], result: dict[str, Any]) -> llm.LlmRequest | None:
+    """The matcher's question for one result, or None when there is nothing to ask (a failed run, no gold or no posted findings)."""
+    gold = cast(list[dict[str, Any]], target.get("gold") or [])
+    posted = cast(list[dict[str, Any]], result.get("findings") or [])
+    if result["status"] == "failed" or not (gold and posted):
+        return None
+    return llm.LlmRequest(
+        model=model,
+        system=MATCH_PROMPT,
+        messages=[{"role": "user", "content": match_prompt(gold, posted)}],
+        max_tokens=600,
+        app="strata-agent-review-replay",
+    )
+
+
+def score_answer(target: dict[str, Any], result: dict[str, Any], answer: str | None) -> dict[str, Any]:
+    """The score of one result given the matcher's answer text (None when nothing was asked). A run that did not finish has
+    no score (`scored: false`)."""
+    gold = cast(list[dict[str, Any]], target.get("gold") or [])
+    posted = cast(list[dict[str, Any]], result.get("findings") or [])
+    base = _score_base(target, result)
     if result["status"] == "failed":
         return base
-    matched: dict[int, list[int]] = {}
-    if gold and posted:
-        r = client.complete(
-            llm.LlmRequest(
-                model=model,
-                system=MATCH_PROMPT,
-                messages=[{"role": "user", "content": match_prompt(gold, posted)}],
-                max_tokens=600,
-                app="strata-agent-review-replay",
-            )
-        )
-        matched = parse_matches(r.text, len(gold), len(posted))
+    matched = parse_matches(answer, len(gold), len(posted)) if answer is not None else {}
     base.update(
         {
             "scored": True,
@@ -412,6 +501,12 @@ def score_one(client: llm.LlmClient, model: str, target: dict[str, Any], result:
         }
     )
     return base
+
+
+def score_one(client: llm.LlmClient, model: str, target: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """The score of one result file against its target's gold. A run that did not finish has no score (`scored: false`)."""
+    req = match_request(model, target, result)
+    return score_answer(target, result, client.complete(req).text if req else None)
 
 
 def report(scores: list[dict[str, Any]]) -> dict[str, Any]:
@@ -455,7 +550,9 @@ def load_results(out_dir: Path, arm: str | None = None) -> list[dict[str, Any]]:
     for p in sorted(out_dir.glob(f"{arm or '*'}/*.json")):
         if p.name.endswith(".score.json"):
             continue
-        out.append(json.loads(p.read_text()))
+        row: Any = json.loads(p.read_text())
+        if isinstance(row, dict) and "arm" in row and "repo" in row:  # a result file, not a cache kept beside them
+            out.append(cast(dict[str, Any], row))
     return out
 
 
@@ -466,6 +563,14 @@ def load_targets(out_dir: Path) -> dict[tuple[str, int], dict[str, Any]]:
     return {(r["repo"], int(r["number"])): r for r in rows}
 
 
+def _score_error(target: dict[str, Any], res: dict[str, Any], e: Exception) -> dict[str, Any]:
+    return {
+        **_score_base(target, res),
+        "gold_high": 0,
+        "error": str(e)[:200],
+    }
+
+
 def score_dir(
     client: llm.LlmClient,
     model: str,
@@ -473,45 +578,101 @@ def score_dir(
     *,
     arm: str | None = None,
     redo: bool = False,
+    workers: int = 1,
+    bulk: bool = False,
+    poll_s: float = 5.0,
+    wait_s: float = 6 * 3600,
     progress: Callable[[int, int], None] | None = None,
 ) -> list[dict[str, Any]]:
-    """Score every result under `out_dir` that has no `.score.json` yet (`redo`: all), writing each next to its result."""
+    """Score every result under `out_dir` that has no `.score.json` yet (`redo`: all), writing each next to its result.
+    The matcher calls are independent, so `workers` of them run at once; scores come back in the order of the results,
+    and `progress` is told as each one finishes. One call that fails, whatever the error, is that result's error score
+    (not written: the next run asks again) and the others go on.
+    With `bulk` every question is submitted first, as a job of low priority, and answered afterwards: strata-models then
+    sees them together and sends them through a vendor's batch API when the model has one (half price), or queues them
+    for the free models, which have none. The job ids are kept in `<out>/score-jobs.json` until every answer is in, so a
+    run that is stopped and started again follows the jobs it had submitted and does not pay for them twice; a job that
+    has not answered after `wait_s` is that result's error score."""
     tgt = load_targets(out_dir)
-    scores: list[dict[str, Any]] = []
     results = load_results(out_dir, arm)
+    slots: list[dict[str, Any] | None] = [None] * len(results)
+    todo: list[tuple[int, dict[str, Any], dict[str, Any], Path]] = []
     for i, res in enumerate(results):
         sp = result_path(out_dir, res["arm"]["name"], res["repo"], res["number"], res["repeat"]).with_suffix(
             ".score.json"
         )
         if sp.exists() and not redo:
-            scores.append(json.loads(sp.read_text()))
+            slots[i] = json.loads(sp.read_text())
             continue
         target = tgt.get((res["repo"], int(res["number"])))
-        if target is None:
-            continue
-        try:
-            sc: dict[str, Any] = score_one(client, model, target, res)
-        except (ValueError, llm.LlmError) as e:
-            sc = {
-                "repo": res["repo"],
-                "number": res["number"],
-                "repeat": res["repeat"],
-                "arm": res["arm"]["name"],
-                "sets": target.get("sets") or [],
-                "status": res["status"],
-                "gold": len(target.get("gold") or []),
-                "gold_high": 0,
-                "posted": len(res.get("findings") or []),
-                "scored": False,
-                "error": str(e)[:200],
-            }
-            scores.append(sc)  # not written: the next run asks again
-            continue
+        if target is not None:
+            todo.append((i, res, target, sp))
+
+    def finish(
+        item: tuple[int, dict[str, Any], dict[str, Any], Path], answer: str | None
+    ) -> tuple[int, dict[str, Any]]:
+        i, res, target, sp = item
+        sc = score_answer(target, res, answer)
         sp.write_text(json.dumps(sc, indent=1))
-        scores.append(sc)
-        if progress:
-            progress(i + 1, len(results))
-    return scores
+        return i, sc
+
+    def failed(item: tuple[int, dict[str, Any], dict[str, Any], Path], e: Exception) -> tuple[int, dict[str, Any]]:
+        return item[0], _score_error(item[2], item[1], e)  # not written: the next run asks again
+
+    def one(item: tuple[int, dict[str, Any], dict[str, Any], Path]) -> tuple[int, dict[str, Any]]:
+        try:
+            req = match_request(model, item[2], item[1])
+            return finish(item, client.complete(req).text if req else None)
+        except (ValueError, llm.LlmError) as e:
+            return failed(item, e)
+
+    jobs_file = out_dir / "score-jobs.json"
+    jobs: dict[str, int] = json.loads(jobs_file.read_text()) if bulk and jobs_file.exists() else {}
+    early: dict[int, tuple[int, dict[str, Any]]] = {}
+
+    def submit(item: tuple[int, dict[str, Any], dict[str, Any], Path]) -> None:
+        i, res, target, sp = item
+        key = str(sp)
+        try:
+            req = match_request(model, target, res)
+            if req is None:
+                early[i] = finish(item, None)
+            elif key not in jobs:
+                jobs[key] = client.submit_async(req.model_copy(update={"priority": "low"}))
+        except (ValueError, llm.LlmError) as e:
+            early[i] = failed(item, e)
+
+    def answered(item: tuple[int, dict[str, Any], dict[str, Any], Path]) -> tuple[int, dict[str, Any]]:
+        if item[0] in early:
+            return early[item[0]]
+        deadline = time.monotonic() + wait_s
+        try:
+            while (r := client.poll_async(jobs[str(item[3])])) is None:
+                if time.monotonic() > deadline:
+                    raise llm.LlmError(f"no answer from job {jobs[str(item[3])]} after {int(wait_s)} s")
+                time.sleep(poll_s)
+            return finish(item, r.text)
+        except (ValueError, llm.LlmError) as e:
+            jobs.pop(str(item[3]), None)  # a lost or failed job is asked again by the next run
+            return failed(item, e)
+
+    done = len(results) - len(todo)
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        if bulk:
+            for item in todo:  # all submitted before any is collected
+                submit(item)
+            if jobs:
+                jobs_file.write_text(json.dumps(jobs, sort_keys=True))
+        futures = [pool.submit(answered if bulk else one, item) for item in todo]
+        for fut in as_completed(futures):
+            i, sc = fut.result()
+            slots[i] = sc
+            done += 1
+            if progress:
+                progress(done, len(results))
+    if bulk:
+        jobs_file.unlink(missing_ok=True)  # every answer is in (a failed one is asked again by the next run)
+    return [sc for sc in slots if sc is not None]
 
 
 # ---- the database ----------------------------------------------------------------------------------------------------

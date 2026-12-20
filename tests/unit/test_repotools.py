@@ -20,7 +20,14 @@ def call(spec: ToolSpec, db_session: Session, **args: object) -> ToolResult:
 
 
 def test_the_tool_set_is_not_tied_to_reviews(view: repotools.RepoView) -> None:
-    assert [t.name for t in repotools.repo_tools(view)] == ["ReadFile", "Grep", "Definition", "Outline", "ListFiles"]
+    assert [t.name for t in repotools.repo_tools(view)] == [
+        "ReadFile",
+        "Grep",
+        "Definition",
+        "Outline",
+        "ListFiles",
+        "History",
+    ]
 
 
 def test_read_file_takes_several_paths_in_one_call(view: repotools.RepoView, db_session: Session) -> None:
@@ -123,3 +130,30 @@ def test_the_python_outline_reaches_definitions_under_a_condition_and_deeper_nes
     src = "if True:\n    def a():\n        pass\nclass C:\n    class D:\n        def m(self):\n            def inner():\n                pass\n"
     sigs = [sig for _a, _b, _d, sig in repotools._py_outline(src) or []]  # pyright: ignore[reportPrivateUsage]
     assert sigs == ["def a():", "class C:", "class D:", "def m(self):", "def inner():"]
+
+
+def test_list_files_with_a_pattern_finds_files_in_every_folder(view: repotools.RepoView, db_session: Session) -> None:
+    spec = repotools.make_list_files(view)
+    everywhere = call(spec, db_session, pattern="**/*.py").text
+    assert "src/app.py  (" in everywhere
+    assert "README.md" not in everywhere
+    assert "README.md" in call(spec, db_session, pattern="**/*.md").text  # `**/` also matches no folder at all
+    assert "src/app.py" in call(spec, db_session, pattern="src/*.py").text
+    assert "app.py" in call(spec, db_session, pattern="*.py", path="src").text  # relative to path
+    assert "app.py" in call(spec, db_session, pattern="*.py", path="./src/").text  # any spelling of the folder
+    assert "src/app.py" not in call(spec, db_session, pattern="*.py").text  # `*` stays in one folder
+    assert "src/app.py" in call(spec, db_session, pattern="  **/*.py  ").text  # padding is ignored
+    none = call(spec, db_session, pattern="**/*.nope")
+    assert not none.is_error
+    assert "No file matches" in none.text
+    assert call(spec, db_session, pattern="*", path="../x").is_error  # still confined
+
+
+def test_a_pattern_that_matches_too_many_files_says_so(
+    view: repotools.RepoView, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(repotools, "MAX_FOUND", 1)
+    out = call(repotools.make_list_files(view), db_session, pattern="**/*")
+    assert out.truncated
+    assert "more files match" in out.text
+    assert len(out.text.splitlines()) == 2

@@ -1,0 +1,90 @@
+{
+ "title": "A number line with fractions",
+ "width": 820,
+ "height": 260,
+ "background": "#ffffff",
+ "palette": {
+  "line": "#222222",
+  "mark": "#3c6ae8",
+  "ink": "#222222",
+  "hi": "#e8503c"
+ },
+ "elements": [
+  {
+   "id": "axis",
+   "what": "a long horizontal number line from 0 to 1"
+  },
+  {
+   "id": "ticks",
+   "what": "tick marks at 0, 1/4, 1/2, 3/4 and 1, evenly spaced"
+  },
+  {
+   "id": "dot",
+   "what": "a red dot on 3/4"
+  }
+ ],
+ "labels": [
+  "0",
+  "1/4",
+  "1/2",
+  "3/4",
+  "1"
+ ],
+ "relations": [
+  {
+   "a": "dot",
+   "relation": "above",
+   "b": "axis",
+   "tolerance": 30
+  }
+ ],
+ "requirements": [
+  "The five ticks are evenly spaced",
+  "Each label is centred under its tick",
+  "The dot sits exactly over the 3/4 tick"
+ ],
+ "spec": {
+  "intent": "Teach fractions on a number line.",
+  "facts": [
+   "Ticks at 0, 1/4, 1/2, 3/4, 1 are equally spaced; the dot is at 3/4."
+  ],
+  "checks": [
+   {
+    "id": "spacing",
+    "look_for": "five ticks evenly spaced",
+    "fail_if": "uneven",
+    "weight": 3,
+    "element": "ticks"
+   },
+   {
+    "id": "dot",
+    "look_for": "the dot sits exactly over the 3/4 tick",
+    "fail_if": "over another tick or between",
+    "weight": 3,
+    "element": "dot"
+   },
+   {
+    "id": "labels",
+    "look_for": "each label centred under its tick",
+    "fail_if": "off-centre or wrong",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "line",
+    "look_for": "one straight line with ends at 0 and 1",
+    "fail_if": "broken or slanted",
+    "weight": 2,
+    "element": "axis"
+   }
+  ],
+  "composition": "Line centred with generous margin.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "dot at 2/4",
+   "labels too close"
+  ],
+  "good": "crisp even ticks.",
+  "poor": "ticks unevenly placed."
+ }
+}

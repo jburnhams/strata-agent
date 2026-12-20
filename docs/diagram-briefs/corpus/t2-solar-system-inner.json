@@ -1,0 +1,120 @@
+{
+ "title": "The four inner planets in order",
+ "width": 860,
+ "height": 320,
+ "background": "#0a0e24",
+ "palette": {
+  "sun": "#f6b01c",
+  "mercury": "#a8a098",
+  "venus": "#e8c880",
+  "earth": "#3a7ad8",
+  "mars": "#c8502c",
+  "ink": "#e8e8f0",
+  "orbit": "#44486a"
+ },
+ "elements": [
+  {
+   "id": "sun",
+   "what": "a big yellow sun cut off by the left edge"
+  },
+  {
+   "id": "mercury",
+   "what": "the smallest planet, grey"
+  },
+  {
+   "id": "venus",
+   "what": "a pale gold planet, a little bigger than mercury"
+  },
+  {
+   "id": "earth",
+   "what": "a blue and green planet"
+  },
+  {
+   "id": "mars",
+   "what": "a red planet, smaller than earth"
+  }
+ ],
+ "labels": [
+  "Sun",
+  "Mercury",
+  "Venus",
+  "Earth",
+  "Mars"
+ ],
+ "relations": [
+  {
+   "a": "sun",
+   "relation": "left_of",
+   "b": "mercury",
+   "tolerance": 4
+  },
+  {
+   "a": "mercury",
+   "relation": "left_of",
+   "b": "venus",
+   "tolerance": 4
+  },
+  {
+   "a": "venus",
+   "relation": "left_of",
+   "b": "earth",
+   "tolerance": 4
+  },
+  {
+   "a": "earth",
+   "relation": "left_of",
+   "b": "mars",
+   "tolerance": 4
+  }
+ ],
+ "requirements": [
+  "Planets are in order of distance from the sun, left to right",
+  "Relative sizes are plausible (mercury smallest, earth and venus similar)",
+  "Labels sit under their bodies and do not overlap each other"
+ ],
+ "spec": {
+  "intent": "Show the order of the inner planets.",
+  "facts": [
+   "Order from the sun: Mercury, Venus, Earth, Mars.",
+   "Mercury is the smallest; Venus and Earth are similar in size; Mars is smaller than Earth."
+  ],
+  "checks": [
+   {
+    "id": "order",
+    "look_for": "planets in the right order left to right",
+    "fail_if": "any swapped",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "sizes",
+    "look_for": "sizes are plausibly ordered",
+    "fail_if": "mercury larger than earth or mars larger than venus",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "distinct",
+    "look_for": "each planet is a different colour and recognisable",
+    "fail_if": "two look the same",
+    "weight": 2,
+    "element": ""
+   },
+   {
+    "id": "labels",
+    "look_for": "each name under its own planet, no overlap",
+    "fail_if": "overlap or wrong name",
+    "weight": 3,
+    "element": ""
+   }
+  ],
+  "composition": "A line of planets from the sun at the left.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "sun not cut off at the edge",
+   "planets all equal size"
+  ],
+  "good": "clean order, sizes right.",
+  "poor": "planets in wrong order."
+ }
+}

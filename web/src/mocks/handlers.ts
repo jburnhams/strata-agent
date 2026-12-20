@@ -3,6 +3,7 @@ import type {
   AgentArmResult,
   BackendInfo,
   ClarifyRecord,
+  ClusterOut,
   EventRecord,
   LearningCandidateOut,
   LearningStatus,
@@ -18,9 +19,16 @@ import type {
 } from '../api'
 import type { components } from '../api.generated'
 import {
+  armReviews,
   benchRun,
+  initialArms,
   defaultSettings,
   initialEvents,
+  authoringRunDoc,
+  authoringRunRow,
+  roundReviewDoc,
+  roundReviewRow,
+  initialClusters,
   initialLearnings,
   initialProblems,
   initialReviews,
@@ -38,14 +46,23 @@ const TINY_PNG = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd
   c.charCodeAt(0),
 )
 
+type RunPlanMock = {
+  start_sha256: string | null
+  start_model: string
+  steps: { role: string; model: string; sent: string; answer: string }[]
+  parts: { element: string; run_id: number; sha256: string | null }[]
+}
+
 export const mock = {
   settings: { ...defaultSettings } as Settings,
   runs: [...initialRuns] as RunSummary[],
   pictures: {} as Record<number, { sha256: string; label: string }[]>,
+  plans: {} as Record<number, RunPlanMock>,
   templates: [...initialTemplates] as TemplateRecord[],
   events: { ...initialEvents } as Record<number, EventRecord[]>,
   problems: [...initialProblems] as ProblemReportOut[],
   learnings: [...initialLearnings] as LearningCandidateOut[],
+  clusters: [...initialClusters] as ClusterOut[],
   reviews: [...initialReviews] as ReviewItem[],
   vectorBackends: [...initialVectorBackends] as BackendInfo[],
   vectorItems: [...initialVectorItems] as VectorItemSummary[],
@@ -59,11 +76,13 @@ export function resetMock() {
   mock.settings = { ...defaultSettings }
   mock.runs = [...initialRuns]
   mock.pictures = {}
+  mock.plans = {}
   mock.templates = [...initialTemplates]
   mock.pictures = {}
   mock.events = { ...initialEvents }
   mock.problems = [...initialProblems]
   mock.learnings = [...initialLearnings]
+  mock.clusters = [...initialClusters]
   mock.vectorBackends = [...initialVectorBackends]
   mock.vectorItems = [...initialVectorItems]
   mock.vectorGates = {}
@@ -233,7 +252,12 @@ export function approvalFixture(
       { id: 'approve', label: 'Approve' },
       { id: 'decline', label: 'Decline' },
     ],
-    action: { operation: 'push', target: 'origin/main', steps: 'git push origin HEAD:main', staged_paths: ['notes.md'] },
+    action: {
+      operation: 'push',
+      target: 'origin/main',
+      steps: 'git push origin HEAD:main',
+      staged_paths: ['notes.md'],
+    },
     execute_run_id: executeRunId,
     answer: null,
     option_id: state === 'resolved' ? 'approve' : null,
@@ -251,6 +275,7 @@ export const paths = {
   runEvents: '/api/runs/:id/events',
   runChildren: '/api/runs/:id/children',
   runPictures: '/api/runs/:id/pictures',
+  runPlan: '/api/runs/:id/plan',
   runQuestions: '/api/runs/:id/questions',
   runSpinoffs: '/api/runs/:id/spinoffs',
   questionReply: '/api/questions/:id/replies',
@@ -268,10 +293,17 @@ export const paths = {
   vectorAgent: '/api/vectorise/items/:id/agent',
   problems: '/api/problems',
   problem: '/api/problems/:id',
+  authoring: '/api/authoring',
+  authoringRun: '/api/authoring/:id',
+  roundReviews: '/api/round-reviews',
+  roundReview: '/api/round-reviews/:id',
+  clusters: '/api/clusters',
+  cluster: '/api/clusters/:id',
   learnings: '/api/learnings',
   learning: '/api/learnings/:id',
   reviews: '/api/reviews',
   reviewsSummary: '/api/reviews/summary',
+  reviewArms: '/api/reviews/arms',
   benchRuns: '/api/bench/runs',
   benchRun: '/api/bench/runs/:id',
 } as const
@@ -285,6 +317,7 @@ function filteredReviews(url: URL): ReviewItem[] {
   const status = get('status')
   const q = (get('q') ?? '').toLowerCase()
   const number = get('number')
+  const model = get('model')
   const sort = get('sort') ?? 'updated'
   const sign = get('order') === 'asc' ? 1 : -1
   const key = (r: ReviewItem): string | number =>
@@ -302,23 +335,35 @@ function filteredReviews(url: URL): ReviewItem[] {
     .filter(r => (status ? r.status === status : !['replaced', 'superseded'].includes(r.status)))
     .filter(r => !repo || r.repo.toLowerCase().includes(repo.toLowerCase()))
     .filter(r => !number || r.number === Number(number))
+    .filter(r => !model || (model.startsWith('glm') && armReviews.includes(r.id)))
     .filter(r => !q || r.repo.toLowerCase().includes(q) || r.detail.toLowerCase().includes(q) || r.head_sha.startsWith(q))
     .sort((a, b) => (key(a) < key(b) ? -sign : key(a) > key(b) ? sign : sign * (a.id - b.id)))
 }
 
 export const handlers = [
+  http.get(at(paths.reviewArms), ({ request }) => {
+    const bySize = new URL(request.url).searchParams.get('by_size') === 'true'
+    return HttpResponse.json(bySize ? initialArms.map(a => ({ ...a, size: '100-499' })) : initialArms)
+  }),
   http.get(at(paths.reviewsSummary), ({ request }) => {
     const withoutStatus = new URL(request.url)
     withoutStatus.searchParams.delete('status') // the status counts are of every status: only the other filters narrow them
     const rows = filteredReviews(withoutStatus)
     const count = <K extends string>(by: (r: ReviewItem) => K) =>
-      [...new Set(rows.map(by))].map(k => ({ k, n: rows.filter(r => by(r) === k).length }))
+      [...new Set(rows.map(by))].map(k => ({
+        k,
+        n: rows.filter(r => by(r) === k).length,
+      }))
     return HttpResponse.json({
       total: rows.length,
-      by_status: count(r => r.status).map(({ k, n }) => ({ status: k, count: n })),
-      repos: [...new Set(mock.reviews.map(r => r.repo))]
-        .sort()
-        .map(r => ({ repo: r, count: mock.reviews.filter(x => x.repo === r).length })),
+      by_status: count(r => r.status).map(({ k, n }) => ({
+        status: k,
+        count: n,
+      })),
+      repos: [...new Set(mock.reviews.map(r => r.repo))].sort().map(r => ({
+        repo: r,
+        count: mock.reviews.filter(x => x.repo === r).length,
+      })),
     })
   }),
   http.get(at(paths.reviews), ({ request }) => {
@@ -327,14 +372,30 @@ export const handlers = [
     const limit = Number(url.searchParams.get('limit') ?? 50)
     const start = Number(url.searchParams.get('after') ?? 0)
     const items = rows.slice(start, start + limit)
-    return HttpResponse.json({ items, next: start + limit < rows.length ? String(start + limit) : null, total: rows.length })
+    return HttpResponse.json({
+      items,
+      next: start + limit < rows.length ? String(start + limit) : null,
+      total: rows.length,
+    })
   }),
   http.get(at(paths.benchRuns), () => HttpResponse.json([benchRun.run])),
   http.get(at(paths.benchRun), ({ params }) =>
     Number(params.id) === benchRun.run.id ? HttpResponse.json(benchRun) : refused(`no benchmark run ${String(params.id)}`, 404),
   ),
-  http.get(at(paths.health), () => HttpResponse.json({ ok: true, version: systemStatus.version, commit: systemStatus.commit })),
-  http.get(at(paths.system), () => HttpResponse.json({ ...systemStatus, runs: mock.runs.length, templates: mock.templates.length })),
+  http.get(at(paths.health), () =>
+    HttpResponse.json({
+      ok: true,
+      version: systemStatus.version,
+      commit: systemStatus.commit,
+    }),
+  ),
+  http.get(at(paths.system), () =>
+    HttpResponse.json({
+      ...systemStatus,
+      runs: mock.runs.length,
+      templates: mock.templates.length,
+    }),
+  ),
   http.get(at(paths.settings), () => HttpResponse.json(mock.settings)),
   http.put(at(paths.settings), async ({ request }) => {
     const body = (await request.json()) as Partial<Settings>
@@ -385,7 +446,11 @@ export const handlers = [
         run_id: id,
         seq: 1,
         kind: 'run_started',
-        payload: { model: entry.model, priority: entry.priority, template: entry.template_name },
+        payload: {
+          model: entry.model,
+          priority: entry.priority,
+          template: entry.template_name,
+        },
         created: entry.created,
       },
     ]
@@ -417,6 +482,11 @@ export const handlers = [
     const id = Number(params.id)
     if (!mock.runs.some(r => r.id === id)) return refused(`There is no run ${String(params.id)}.`, 404)
     return HttpResponse.json(mock.pictures[id] ?? [])
+  }),
+  http.get(at(paths.runPlan), ({ params }) => {
+    const id = Number(params.id)
+    if (!mock.runs.some(r => r.id === id)) return refused(`There is no run ${String(params.id)}.`, 404)
+    return HttpResponse.json(mock.plans[id] ?? { start_sha256: null, start_model: '', steps: [], parts: [] })
   }),
   http.get(at(paths.runQuestions), ({ params }) => {
     const id = Number(params.id)
@@ -452,12 +522,19 @@ export const handlers = [
     const review = mock.reviews[i]
     if (!review) return refused(`There is no review ${String(params.id)}.`, 404)
     if (review.status !== 'failed') return refused(`Review ${review.id} is ${review.status}: only a failed review can be retried.`, 409)
-    const asked = { ...review, detail: `requested: retry asked for on the Reviews page; it failed with: ${review.detail}` }
+    const asked = {
+      ...review,
+      detail: `requested: retry asked for on the Reviews page; it failed with: ${review.detail}`,
+    }
     mock.reviews[i] = asked
     return HttpResponse.json(asked)
   }),
   http.post(at(paths.questionReply), async ({ params, request }) => {
-    const body = (await request.json()) as { bound_digest: string; option_id: string | null; text: string | null }
+    const body = (await request.json()) as {
+      bound_digest: string
+      option_id: string | null
+      text: string | null
+    }
     const gate = Object.values(mock.questions)
       .flat()
       .find(g => g.id === Number(params.id))
@@ -480,7 +557,15 @@ export const handlers = [
     mock.runs = mock.runs.map(r => (r.id === gate.run_id ? { ...r, status: executes ? 'done' : 'queued' } : r))
     if (executes && asking) {
       // The child the server queues: it exists (so the link opens) and has not started.
-      const child: RunSummary = { ...asking, id: 9, status: 'queued', parent_run_id: asking.id, turns: 0, outcome: null, digest: null }
+      const child: RunSummary = {
+        ...asking,
+        id: 9,
+        status: 'queued',
+        parent_run_id: asking.id,
+        turns: 0,
+        outcome: null,
+        digest: null,
+      }
       mock.runs = [child, ...mock.runs]
     }
     return HttpResponse.json(answered)
@@ -543,14 +628,23 @@ export const handlers = [
     const id = Number(params.id)
     const item = mock.vectorItems.find(i => i.id === id)
     if (!item) return refused(`There is no vectorisation item #${String(params.id)}.`, 404)
-    return HttpResponse.json({ item, candidates: mock.vectorCandidates[id] ?? [] })
+    return HttpResponse.json({
+      item,
+      candidates: mock.vectorCandidates[id] ?? [],
+    })
   }),
   http.post(at(paths.vectorSweep), ({ params }) => {
     const id = Number(params.id)
     const item = mock.vectorItems.find(i => i.id === id)
     if (!item) return refused(`There is no vectorisation item #${String(params.id)}.`, 404)
     const existing = mock.vectorCandidates[id] ?? []
-    const next = existing.length > 0 ? existing : (initialVectorCandidates[1] ?? []).map(c => ({ ...c, item_id: id }))
+    const next =
+      existing.length > 0
+        ? existing
+        : (initialVectorCandidates[1] ?? []).map(c => ({
+            ...c,
+            item_id: id,
+          }))
     mock.vectorCandidates[id] = next
     const updated: VectorItemSummary = {
       ...item,
@@ -668,7 +762,11 @@ export const handlers = [
           acted_on: true,
         },
       ],
-      resolution: { reply_id: replyId, outcome: gate.decision === 'approve' ? 'continue' : 'decline', run_id: null },
+      resolution: {
+        reply_id: replyId,
+        outcome: gate.decision === 'approve' ? 'continue' : 'decline',
+        run_id: null,
+      },
       expires_at: gate.expires,
       created_at: gate.expires,
       pipeline_run_id: gate.pipeline_run_id,
@@ -681,7 +779,10 @@ export const handlers = [
     const id = Number(params.id)
     const item = mock.vectorItems.find(i => i.id === id)
     if (!item) return refused(`There is no vectorisation item #${String(params.id)}.`, 404)
-    const b = (await request.json()) as { arm: AgentArmResult['arm']; require_approval?: boolean }
+    const b = (await request.json()) as {
+      arm: AgentArmResult['arm']
+      require_approval?: boolean
+    }
     const runId = Math.max(0, ...mock.runs.map(r => r.id)) + 1
     const run: RunSummary = {
       ...(mock.runs[0] as RunSummary),
@@ -694,7 +795,14 @@ export const handlers = [
     }
     mock.runs = [run, ...mock.runs]
     const base = (initialVectorCandidates[1] ?? [])[0] as VectorCandidateRecord
-    const candidate: VectorCandidateRecord = { ...base, id: 900 + runId, item_id: id, backend: b.arm, preset: 'clean', pareto: true }
+    const candidate: VectorCandidateRecord = {
+      ...base,
+      id: 900 + runId,
+      item_id: id,
+      backend: b.arm,
+      preset: 'clean',
+      pareto: true,
+    }
     mock.vectorCandidates[id] = [candidate, ...(mock.vectorCandidates[id] ?? [])]
     if (b.require_approval) {
       mock.vectorGates[id] = [
@@ -733,6 +841,32 @@ export const handlers = [
     mock.problems = mock.problems.map(p => (p.id === id ? updated : p))
     return HttpResponse.json(updated)
   }),
+  http.get(at(paths.authoring), () => HttpResponse.json([authoringRunRow])),
+  http.get(at(paths.authoringRun), ({ params }) =>
+    Number(params.id) === authoringRunRow.id
+      ? HttpResponse.json(authoringRunDoc)
+      : HttpResponse.json({ detail: 'authoring run does not exist' }, { status: 404 }),
+  ),
+
+  http.get(at(paths.clusters), ({ request }) => {
+    const kind = new URL(request.url).searchParams.get('kind') ?? 'problem'
+    return HttpResponse.json(mock.clusters.filter(c => c.kind === kind))
+  }),
+  http.patch(at(paths.cluster), async ({ params, request }) => {
+    const id = Number(params.id)
+    const b = (await request.json()) as { status: string }
+    const found = mock.clusters.find(c => c.id === id)
+    if (!found) return refused(`There is no report cluster ${String(params.id)}.`, 404)
+    const updated: ClusterOut = { ...found, open: ['resolved', 'wontfix', 'rejected', 'promoted'].includes(b.status) ? 0 : found.size }
+    mock.clusters = mock.clusters.map(c => (c.id === id ? updated : c))
+    return HttpResponse.json(updated)
+  }),
+  http.get(at(paths.roundReviews), () => HttpResponse.json([roundReviewRow])),
+  http.get(at(paths.roundReview), ({ params }) =>
+    Number(params.id) === roundReviewRow.run_id
+      ? HttpResponse.json(roundReviewDoc)
+      : HttpResponse.json({ detail: 'run has no saved round review' }, { status: 404 }),
+  ),
   http.get(at(paths.learnings), ({ request }) => {
     const url = new URL(request.url)
     const runIdParam = url.searchParams.get('run_id')
@@ -752,6 +886,7 @@ export const handlers = [
 
 export const benchEmpty = http.get(at(paths.benchRuns), () => HttpResponse.json([]))
 export const problemsEmpty = http.get(at(paths.problems), () => HttpResponse.json([]))
+export const clustersEmpty = http.get(at(paths.clusters), () => HttpResponse.json([]))
 export const learningsEmpty = http.get(at(paths.learnings), () => HttpResponse.json([]))
 
 export const vectorItemsEmpty = http.get(at(paths.vectorItems), () => HttpResponse.json([]))

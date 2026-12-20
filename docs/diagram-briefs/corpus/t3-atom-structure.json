@@ -1,0 +1,107 @@
+{
+ "title": "A lithium atom",
+ "width": 720,
+ "height": 560,
+ "background": "#0e1630",
+ "palette": {
+  "nuc_p": "#e8402c",
+  "nuc_n": "#9aa0b0",
+  "elec": "#3ac0f0",
+  "orbit": "#5a6490",
+  "ink": "#e8e8f0"
+ },
+ "elements": [
+  {
+   "id": "nucleus",
+   "what": "a small cluster at the centre of exactly 3 red protons and 4 grey neutrons, touching"
+  },
+  {
+   "id": "shell1",
+   "what": "a thin inner circular orbit"
+  },
+  {
+   "id": "shell2",
+   "what": "a thin larger outer circular orbit"
+  },
+  {
+   "id": "e1",
+   "what": "an electron on the inner orbit"
+  },
+  {
+   "id": "e2",
+   "what": "a second electron on the inner orbit, opposite the first"
+  },
+  {
+   "id": "e3",
+   "what": "one electron on the outer orbit"
+  }
+ ],
+ "labels": [
+  "proton",
+  "neutron",
+  "electron"
+ ],
+ "relations": [
+  {
+   "a": "nucleus",
+   "relation": "inside",
+   "b": "shell1",
+   "tolerance": 2
+  },
+  {
+   "a": "shell1",
+   "relation": "inside",
+   "b": "shell2",
+   "tolerance": 2
+  }
+ ],
+ "requirements": [
+  "Exactly 3 protons, 4 neutrons and 3 electrons, easy to count",
+  "Two electrons are on the inner orbit and one on the outer, each centred on its orbit line",
+  "Each label has a leader line to one example particle"
+ ],
+ "spec": {
+  "intent": "Show a lithium atom's structure exactly.",
+  "facts": [
+   "Lithium has 3 protons, 4 neutrons and 3 electrons: 2 in the first shell and 1 in the second."
+  ],
+  "checks": [
+   {
+    "id": "counts",
+    "look_for": "3 protons, 4 neutrons and 3 electrons exactly, countable",
+    "fail_if": "any count wrong",
+    "weight": 3,
+    "element": "nucleus"
+   },
+   {
+    "id": "shells",
+    "look_for": "two electrons on the inner shell and one on the outer, each on its orbit line",
+    "fail_if": "wrong shell or off the line",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "nucleus",
+    "look_for": "tight cluster at the centre",
+    "fail_if": "scattered",
+    "weight": 2,
+    "element": "nucleus"
+   },
+   {
+    "id": "leaders",
+    "look_for": "each of three labels has a leader to one particle",
+    "fail_if": "wrong target",
+    "weight": 2,
+    "element": ""
+   }
+  ],
+  "composition": "Concentric circles centred in the picture.",
+  "style": "Clean textbook diagram for ages 8 to 12: flat colour, thin even lines, labels in one font and size, nothing decorative.",
+  "common_failures": [
+   "a fourth electron",
+   "protons and neutrons the same colour"
+  ],
+  "good": "a correct, countable atom.",
+  "poor": "wrong counts."
+ }
+}

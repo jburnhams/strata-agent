@@ -24,6 +24,9 @@ def make_runtime(
 ) -> ReviewRuntime:
     """The runtime for this machine. `GITHUB_TOKEN` (or `GH_TOKEN`) is read by the client; without it only public
     repositories can be read and nothing can be posted."""
+    shares_opts = settings.review_tool_shares_options()
+    reveal_opts = settings.review_tool_reveal_options()
+    cope_opts = settings.review_context_cope_options()
     gh = ReviewGitHub(user_agent="strata-agent-review")
     return ReviewRuntime(
         gh=gh,
@@ -37,6 +40,17 @@ def make_runtime(
         max_comments=settings.review_max_comments(),
         large_prs=settings.review_large(),
         large_max_comments=settings.review_large_max_comments(),
+        report_findings=settings.review_report_findings(),
+        compaction=settings.review_compaction(),
+        split_chars=settings.review_split_chars(),
+        tool_shares=shares_opts[0],
+        tool_reveal=reveal_opts[0],
+        tool_shares_alts=shares_opts if len(shares_opts) > 1 else [],
+        tool_reveal_alts=reveal_opts if len(reveal_opts) > 1 else [],
+        context_cope=cope_opts[0],
+        context_cope_alts=cope_opts if len(cope_opts) > 1 else [],
+        context_limits=settings.review_context_limits(),
+        context_route=settings.review_context_route(),
     )
 
 

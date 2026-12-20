@@ -15,10 +15,14 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from strataagent import channels, clarify, engine, gates, llm, mcp_client, settings, spinoffs
+from strataagent.authoring import runner as authoring_runner
 from strataagent.builtins import keel_builtin_tools, make_ask_user_tool
 from strataagent.continuations import statuses_for
+from strataagent.diagrams import harness as diagram_harness
+from strataagent.lessons import harness as lesson_harness
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.redraw import harness as redraw_harness
+from strataagent.stories import harness as story_harness
 from strataagent.tools import ToolGroup, ToolOverride, make_complete_tool
 from strataagent.vectorise import agent_harness
 
@@ -88,6 +92,22 @@ def default_tools_for_run(
         group = redraw_harness.tools_for_run(run, root=artifact_root, llm_client=llm_client)
         _attach_mcp_tools(group, spec, run)
         return group
+    if spec.context.get("workload") == diagram_harness.WORKLOAD:
+        group = diagram_harness.tools_for_run(run, root=artifact_root, llm_client=llm_client)
+        _attach_mcp_tools(group, spec, run)
+        return group
+    if spec.context.get("workload") == authoring_runner.WORKLOAD:
+        group = authoring_runner.tools_for_run(run, root=artifact_root, llm_client=llm_client)
+        _attach_mcp_tools(group, spec, run)
+        return group
+    if spec.context.get("workload") == story_harness.WORKLOAD:
+        group = story_harness.tools_for_run(run, root=artifact_root, llm_client=llm_client)
+        _attach_mcp_tools(group, spec, run)
+        return group
+    if spec.context.get("workload") == lesson_harness.WORKLOAD:
+        group = lesson_harness.tools_for_run(run, root=artifact_root, llm_client=llm_client)
+        _attach_mcp_tools(group, spec, run)
+        return group
     if spec.context.get("workload") == agent_harness.WORKLOAD:
         group = agent_harness.tools_for_vectorise_run(run, root=artifact_root, llm_client=llm_client)
         _attach_mcp_tools(group, spec, run)
@@ -152,9 +172,11 @@ def _finish(
     """Summarise `run`, first recording a finished workload run's result (a vectorisation candidate) when it has one."""
     if run.status in engine.TERMINAL_STATUSES and not _superseded(s, run):
         agent_harness.finalize_run(s, run, root=artifact_root)
+        authoring_runner.finalize_run(s, run, root=artifact_root)
         if llm_client is not None:
             try:
                 redraw_harness.analyse_once(s, run, client=llm_client, root=artifact_root)
+                diagram_harness.analyse_once(s, run, client=llm_client, root=artifact_root)
             except (RuntimeError, ValueError, llm.LlmError):
                 logger.warning("The after-run analysis of run %s failed", run.id, exc_info=True)
     return engine.summarize_run(run)
@@ -219,8 +241,11 @@ def tick(
     llm_client: llm.LlmClient | None = None,
     tools_for_run: Callable[[AgentRun], ToolGroup] | None = None,
     artifact_root: Path | None = None,
+    cluster_reports: Callable[[Session, llm.LlmClient | None], object] | None = None,
+    review_retrospect: Callable[[Session, llm.LlmClient | None], object] | None = None,
 ) -> list[engine.RunSummary]:
-    """One worker pass: advance parked model jobs and MCP tasks, then drive queued runs."""
+    """One worker pass: advance parked model jobs and MCP tasks, then drive queued runs. `cluster_reports` (the worker command passes
+    `reportclusters.AutoRefresh`) then groups new problem reports and learnings."""
     client = llm_client or default_client()
     touched: list[engine.RunSummary] = []
     resolver = _resolve_tools_for_run(tools_for_run, artifact_root, client)
@@ -283,4 +308,8 @@ def tick(
     except Exception:  # a bad spin-off row must not stop the worker; it is retried on the next pass
         logger.exception("advancing spin-off pipeline runs failed; carrying on")
         s.rollback()
+    if cluster_reports is not None:
+        cluster_reports(s, client)  # reports its own failures and backs off
+    if review_retrospect is not None:
+        review_retrospect(s, client)  # picks its own reviews, on a thread of its own, and backs off after a failure
     return touched

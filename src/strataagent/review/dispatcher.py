@@ -27,7 +27,8 @@ from strata_python.github import PullRequest
 
 from strataagent import llm, pipelines
 from strataagent.models import AgentRun, PipelineRun, PrReview
-from strataagent.review import followup, queue
+from strataagent.review import followup, modelshare, queue
+from strataagent.review.friction import friction_of
 from strataagent.review.pipeline import (
     HeadMoved,
     ReviewRuntime,
@@ -99,8 +100,8 @@ def skip_reason(
     return None if (pinned or large or not check_size) else size_reason(pr.additions + pr.deletions, pr.changed_files)
 
 
-# What a "dependency-only" or "documentation-only" change touches: the manifests and lockfiles package managers rewrite, and prose.
-# A PR whose every file is one of these (or a mix of the two) has nothing for a code review to say.
+# What a "dependency-only" change touches: the manifests and lockfiles package managers rewrite. A PR whose every file is one of these has
+# nothing for a code review to say. Documentation-only changes are reviewed (owner, 2026-12-16: they often contain bugs too).
 _DEPENDENCY_FILES = frozenset(
     [
         "package.json",
@@ -136,10 +137,6 @@ _DEPENDENCY_FILES = frozenset(
         "mise.toml",
     ]
 )
-_DOC_SUFFIXES = (".md", ".mdx", ".rst", ".txt", ".adoc", ".png", ".jpg", ".jpeg", ".gif", ".svg")
-_DOC_NAMES = frozenset(
-    ["license", "licence", "copying", "notice", "authors", "contributors", "changelog", "codeowners"]
-)
 
 
 def _is_dependency(path: str) -> bool:
@@ -147,20 +144,11 @@ def _is_dependency(path: str) -> bool:
     return name in _DEPENDENCY_FILES or (name.startswith("requirements") and name.endswith(".txt"))
 
 
-def _is_doc(path: str) -> bool:
-    name = path.rsplit("/", 1)[-1].lower()
-    return name in _DOC_NAMES or name.endswith(_DOC_SUFFIXES) or path.lower().startswith(("docs/", "doc/"))
-
-
 def files_reason(paths: list[str]) -> str | None:
-    """Why a PR is not reviewed given what it touches: only dependency manifests and lockfiles, or only documentation, or both."""
-    if not paths or not all(_is_dependency(p) or _is_doc(p) for p in paths):
-        return None
-    deps = any(_is_dependency(p) for p in paths)
-    docs = any(not _is_dependency(p) for p in paths)
-    if deps and docs:
-        return "only dependency and documentation files changed"
-    return "only dependency files changed" if deps else "only documentation changed"
+    """Why a PR is not reviewed given what it touches: only dependency manifests and lockfiles. Documentation is reviewed."""
+    if paths and all(_is_dependency(p) for p in paths):
+        return "only dependency files changed"
+    return None
 
 
 def find(s: Session, repo: str, number: int, head_sha: str) -> PrReview | None:
@@ -315,7 +303,14 @@ def review_pr(
         if (
             row is not None
             and said
-            and ReviewStatus(rt.gh, repo, number, head, rt.model, prior_head_sha=prior_sha).not_reviewing(reason)
+            and ReviewStatus(
+                rt.gh,
+                repo,
+                number,
+                head,
+                modelshare.label(rt, repo, number),
+                prior_head_sha=prior_sha,
+            ).not_reviewing(reason)
         ):
             row.noted_at = _now()
             s.commit()
@@ -401,7 +396,7 @@ def _run_review(
             repo,
             number,
             head,
-            rt.model,
+            modelshare.label(rt, repo, number),
             prior_head_sha=prior.last_head_sha if prior is not None else "",
             details_base=rt.details_url,
         )
@@ -461,6 +456,7 @@ def _run_review(
                     result=_result(s, row),
                     details_url=_details_url(s, rt, row),
                     detail_passes=_passes(s, row),
+                    retry_pending=_retry_promised(s, row),
                 )
                 if noted:
                     try:
@@ -603,6 +599,26 @@ def _retry_infrastructure(s: Session, row: PrReview) -> bool:
     updated = row.updated if row.updated.tzinfo else row.updated.replace(tzinfo=datetime.UTC)
     if _now() - updated < INFRA_RETRY_AFTER:
         return False
+    return _infra_retries_left(s, row)
+
+
+def _retry_promised(s: Session, row: PrReview) -> bool:
+    """What the PR's comment may promise: a lookup that fails must not stop the comment being finished, and when unsure it is the manual instruction that is never wrong, so False."""
+    try:
+        return _infra_retries_left(s, row)
+    except Exception:
+        s.rollback()
+        log.warning(
+            "could not count the retries of %s#%s; the comment will not promise one",
+            row.repo,
+            row.number,
+            exc_info=True,
+        )
+        return False
+
+
+def _infra_retries_left(s: Session, row: PrReview) -> bool:
+    """Whether the poller will still ask again for this outage-failed review (the age wait aside): the budget is `INFRA_RETRIES` earlier attempts at the head."""
     earlier = s.scalar(
         select(func.count())
         .select_from(PrReview)
@@ -647,7 +663,16 @@ def _usage(s: Session, row: PrReview) -> Usage | None:
         float(t[5]),
         int(t[6]),
         ", ".join(sorted(str(m) for m in models)),
+        _friction_line(s, row.pipeline_run_id),
     )
+
+
+def _friction_line(s: Session, pipeline_run_id: int) -> str:
+    try:
+        return friction_of(s, pipeline_run_id).line()
+    except Exception:  # a courtesy line: never the reason a review's comment is not written
+        s.rollback()
+        return ""
 
 
 BACKFILL_PER_PASS = (
@@ -672,9 +697,14 @@ def _backfill_notes(
         said += 1
         prior = followup.find_prior_session(s, repo, pr.number, pr.head_sha)
         prior_sha = prior.last_head_sha if prior is not None else ""
-        if ReviewStatus(rt.gh, repo, pr.number, pr.head_sha, rt.model, prior_head_sha=prior_sha).not_reviewing(
-            row.detail
-        ):
+        if ReviewStatus(
+            rt.gh,
+            repo,
+            pr.number,
+            pr.head_sha,
+            modelshare.label(rt, repo, pr.number),
+            prior_head_sha=prior_sha,
+        ).not_reviewing(row.detail):
             row.noted_at = _now()
             s.commit()
 
@@ -889,7 +919,14 @@ def enqueue_pass(
                     ahead = queue.ahead_of(s, repo, pr.number)
                     prior = followup.find_prior_session(s, repo, pr.number, pr.head_sha)
                     prior_sha = prior.last_head_sha if prior is not None else ""
-                    ReviewStatus(rt.gh, repo, pr.number, pr.head_sha, rt.model, prior_head_sha=prior_sha).queued(ahead)
+                    ReviewStatus(
+                        rt.gh,
+                        repo,
+                        pr.number,
+                        pr.head_sha,
+                        modelshare.label(rt, repo, pr.number),
+                        prior_head_sha=prior_sha,
+                    ).queued(ahead)
                 except Exception as e:  # the comment is a courtesy: the PR is queued whether or not it is said
                     log.warning("could not say that %s#%s is queued: %s", repo, pr.number, e)
     if rt.post_reviews:

@@ -1,0 +1,5 @@
+runs/
+work/
+*.out
+*.log
+__pycache__/

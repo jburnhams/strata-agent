@@ -15,6 +15,9 @@ class Profile:
     passes: int
     max_comments: int | None  # None: no limit
     large_max_comments: int | None  # for a pull request over the size limits (review/large.py)
+    # A diff over this many characters is split between reviewers instead of read (twice): 0, never, in both profiles. 18000 was measured as the
+    # same recall as two passes at a quarter to a third more turns (docs/review.md, "Mid-size pull requests"), so no profile uses it.
+    split_chars: int = 0
 
 
 PROFILES: dict[str, Profile] = {

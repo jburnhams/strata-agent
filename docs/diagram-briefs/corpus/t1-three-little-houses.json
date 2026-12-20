@@ -1,0 +1,102 @@
+{
+ "title": "The three little pigs' houses",
+ "width": 780,
+ "height": 320,
+ "background": "#cfe8f4",
+ "palette": {
+  "straw": "#e8c860",
+  "wood": "#9a6a38",
+  "brick": "#b8402c",
+  "roof": "#6a3a28",
+  "grass": "#8ac060",
+  "door": "#4a2a1c"
+ },
+ "elements": [
+  {
+   "id": "house1",
+   "what": "a house of straw: a yellow-gold square body with a straw-coloured roof and a door"
+  },
+  {
+   "id": "house2",
+   "what": "a house of wood: a brown body with plank lines, a roof and a door"
+  },
+  {
+   "id": "house3",
+   "what": "a house of bricks: a red body with a brick pattern, a roof, a door and a chimney"
+  },
+  {
+   "id": "grass",
+   "what": "grass along the bottom"
+  }
+ ],
+ "labels": [],
+ "relations": [
+  {
+   "a": "house1",
+   "relation": "left_of",
+   "b": "house2",
+   "tolerance": 4
+  },
+  {
+   "a": "house2",
+   "relation": "left_of",
+   "b": "house3",
+   "tolerance": 4
+  },
+  {
+   "a": "house1",
+   "relation": "same_row",
+   "b": "house3",
+   "tolerance": 10
+  }
+ ],
+ "requirements": [
+  "Three houses in a row, left to right straw, wood, brick",
+  "The three materials are told apart at a glance",
+  "Only the brick house has a chimney"
+ ],
+ "spec": {
+  "intent": "Illustrate the three pigs' houses so a child can tell straw, wood and brick apart.",
+  "facts": [
+   "Straw is yellow and loose, wood has plank lines, brick has a brick pattern; only the brick house has a chimney."
+  ],
+  "checks": [
+   {
+    "id": "materials",
+    "look_for": "each house shows its material (straw texture, planks, bricks) at a glance",
+    "fail_if": "two houses look alike",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "order",
+    "look_for": "straw, wood, brick from left to right",
+    "fail_if": "order differs",
+    "weight": 3,
+    "element": ""
+   },
+   {
+    "id": "chimney",
+    "look_for": "only the brick house has a chimney",
+    "fail_if": "chimneys on the others or none on brick",
+    "weight": 2,
+    "element": "house3"
+   },
+   {
+    "id": "row",
+    "look_for": "the houses stand on one ground line, similar in size",
+    "fail_if": "one floats or is far larger",
+    "weight": 2,
+    "element": ""
+   }
+  ],
+  "composition": "Three houses evenly spaced across grass.",
+  "style": "Friendly picture-book style for ages 4 to 7: flat colour, bold simple shapes, no tiny detail.",
+  "common_failures": [
+   "materials only differ by colour",
+   "chimney on every house"
+  ],
+  "good": "three charming houses with distinct textures.",
+  "poor": "three identical houses in different colours."
+ }
+}

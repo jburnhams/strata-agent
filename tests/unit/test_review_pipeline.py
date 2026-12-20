@@ -56,6 +56,7 @@ def test_a_review_is_posted_on_the_head_it_read(
         "Definition",
         "Outline",
         "ListFiles",
+        "History",
         "FileDiff",
         "Complete",
     ]
@@ -73,7 +74,7 @@ def test_without_post_the_review_is_recorded_and_nothing_is_sent(
     assert posts(http_server) == []
 
 
-def test_a_clean_review_posts_nothing_unless_asked(
+def test_a_clean_review_posts_its_summary_unless_switched_off(
     http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
 ) -> None:
     script_pr(http_server, remote)
@@ -84,6 +85,7 @@ def test_a_clean_review_posts_nothing_unless_asked(
     assert (row.status, row.detail, row.findings_total) == ("done", "clean", 0)
     assert posts(http_server) == []
     loud = runtime(http_server, remote, tmp_path, post_reviews=True, post_clean=True)
+    assert pipeline.ReviewRuntime.__dataclass_fields__["post_clean"].default is True  # production default
     # Asked again on the same head, the review is a second look at it: it reads the PR's threads (there are none) like any follow-up.
     empty = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}
     http_server.route("POST", "/graphql", {"data": {"repository": {"pullRequest": {"reviewThreads": empty}}}})
@@ -91,6 +93,7 @@ def test_a_clean_review_posts_nothing_unless_asked(
     assert again is not None
     assert again.detail == "posted"
     assert len(posts(http_server)) == 1
+    assert "No findings." in str(posts(http_server)[0].body)
 
 
 def test_a_finding_that_repeats_an_existing_comment_is_held_back(
@@ -210,7 +213,15 @@ def test_review_stage_lifts_the_default_token_limits(
     rt = runtime(http_server, remote, tmp_path)
     spec = pipeline.review_stage(rt).build_spec({"envelope": "x", "repo": REPO, "number": 1, "head_sha": remote.head})
     assert spec.max_tokens == 16_384  # the engine default of 2048 ended turns with no tool call
-    assert spec.budgets.max_tokens_in == 3_000_000  # the default 500k stopped a large PR at 20 calls
+    assert spec.budgets.max_tokens_in == max(
+        3_000_000, spec.budgets.max_turns * pipeline.REVIEW_INPUT_TOKENS_PER_TURN
+    )  # the default 500k stopped a large PR at 20 calls
+    long = pipeline.review_stage(rt, turns=lambda _d: 100).build_spec(
+        {"envelope": "x", "repo": REPO, "number": 1, "head_sha": remote.head}
+    )
+    assert (
+        long.budgets.max_tokens_in == 100 * pipeline.REVIEW_INPUT_TOKENS_PER_TURN
+    )  # grows with the turns a large PR's reviewer may take
 
 
 def test_a_dry_run_of_a_closed_pr_is_done_not_stale(
@@ -447,3 +458,41 @@ def test_the_details_link_is_the_review_agents_run_page_in_the_check_and_the_com
     assert f"({url})" in comments[-1]
     rt.details_url = ""
     assert dispatcher._details_url(db_session, rt, row) == ""  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_tool_with_no_share_is_withheld_and_the_run_records_the_draw(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    rt = runtime(http_server, remote, tmp_path, post_reviews=False, tool_shares={"History": 0, "Grep": 100})
+    fake = FakeLlm(read_then_complete([FINDING]))
+    assert dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake) is not None
+    names = [t["function"]["name"] for t in fake.requests[0].tools]
+    assert "History" not in names
+    assert {"ReadFile", "Grep", "Complete"} <= set(names)
+    assert names[-1] == "Complete"
+    assert "History gives" not in fake.requests[0].system  # a withheld tool's note is not in the prompt
+
+
+def test_report_problem_is_withheld_from_a_review_unless_its_share_draws_it(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    fake = FakeLlm(read_then_complete([FINDING]))
+    rt = runtime(http_server, remote, tmp_path, post_reviews=False)
+    assert dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake) is not None
+    assert "ReportProblem" not in [t["function"]["name"] for t in fake.requests[0].tools]
+    assert "ReportProblem files a problem" not in fake.requests[0].system
+
+
+def test_report_problem_is_offered_with_its_note_to_a_review_its_share_draws(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    fake = FakeLlm(read_then_complete([FINDING]))
+    rt = runtime(http_server, remote, tmp_path, post_reviews=False, tool_shares={"ReportProblem": 100})
+    assert dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake) is not None
+    names = [t["function"]["name"] for t in fake.requests[0].tools]
+    assert "ReportProblem" in names
+    assert names[-1] == "Complete"
+    assert "ReportProblem files a problem" in fake.requests[0].system

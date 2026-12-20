@@ -1,0 +1,23 @@
+{
+  "title": "A hen beside a barn",
+  "width": 600,
+  "height": 360,
+  "background": "#e8f0d8",
+  "palette": {"barn": "#b04030", "roof": "#702818", "hen": "#f0e0c0", "beak": "#e0a020", "door": "#402010", "ink": "#202020", "grass": "#a8c878"},
+  "elements": [
+    {"id": "grass", "what": "a strip of grass along the bottom"},
+    {"id": "barn", "what": "a red barn: a square body with a darker triangular roof and a tall dark door"},
+    {"id": "hen", "what": "a small cream hen with a round body, a head, a yellow beak and two legs"}
+  ],
+  "labels": ["hen", "barn"],
+  "relations": [
+    {"a": "hen", "relation": "left_of", "b": "barn", "tolerance": 6},
+    {"a": "hen", "relation": "apart", "b": "barn", "tolerance": 6},
+    {"a": "hen", "relation": "inside", "b": "grass", "tolerance": 60}
+  ],
+  "requirements": [
+    "The hen is clearly smaller than the barn",
+    "The hen stands on the grass to the left of the barn, not overlapping it",
+    "Each label sits next to the thing it names and is easy to read"
+  ]
+}

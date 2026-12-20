@@ -24,7 +24,8 @@ from strata_python.github import PullRequest, Review, ReviewComment
 from strataagent import llm
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.review import dispatcher, post
-from strataagent.review.config import ReviewConfig
+from strataagent.review import findings as findings_mod
+from strataagent.review.config import RepoConfig, ReviewConfig
 from strataagent.review.findings import Finding, parse_findings
 from strataagent.review.github import ReviewGitHub
 from strataagent.review.pipeline import DEFAULT_LARGE_MAX_COMMENTS, ReviewRuntime
@@ -111,10 +112,14 @@ def bench_extras(run: PipelineRun) -> dict[str, Any]:
     what pooling did, and the split of a large pull request, so a result can be re-pooled or cut without a new review."""
     state = cast(dict[str, Any], json.loads(run.state_json or "{}").get("data", {}))
     out: dict[str, Any] = {k: state[k] for k in ("candidates", "pool") if k in state}
+    out.update(
+        {k: state[k] for k in ("diff_chars", "files") if k in state}
+    )  # the size of the pull request, for results by size (bench/bysize.py)
     lg = state.get("large")
     if isinstance(lg, dict):  # a large pull request: how it was split
         plan = cast(dict[str, Any], cast(dict[str, Any], lg).get("plan") or {})
         out["large"] = {
+            "why": cast(dict[str, Any], lg).get("why"),
             "total_chars": plan.get("total_chars"),
             "groups": [
                 {"index": g["index"], "files": len(g["paths"]), "chars": g["chars"], "pages": g["pages"]}
@@ -125,6 +130,11 @@ def bench_extras(run: PipelineRun) -> dict[str, Any]:
 
 
 INFRA_RETRY_WAIT_S = 60.0
+
+
+def review_config(nwo: str, conventions: str = "") -> ReviewConfig:
+    """The review configuration of a back-test: no checks, and the repository's `conventions` (shown in the review's opening message) when given."""
+    return ReviewConfig(repos={nwo: RepoConfig(conventions=conventions)} if conventions else {})
 
 
 def run_bench_task(
@@ -139,6 +149,15 @@ def run_bench_task(
     max_comments: int | None = post.DEFAULT_MAX_COMMENTS,
     large_prs: bool = True,
     large_max_comments: int | None = DEFAULT_LARGE_MAX_COMMENTS,
+    report_findings: bool = False,
+    sandbox: bool = False,
+    tool_shares: dict[str, int] | None = None,
+    tool_reveal: dict[str, str] | None = None,
+    compaction: tuple[int, int] | None = None,
+    max_findings: int | None = findings_mod.MAX_FINDINGS,
+    resume_failed: bool = False,
+    split_chars: int = 0,
+    conventions: str = "",
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
@@ -147,7 +166,7 @@ def run_bench_task(
     gh = BenchGitHub({**pr_json, "head": head}, Path(env["RB_REPO"]))
     rt = ReviewRuntime(
         gh=gh,
-        cfg=ReviewConfig(),
+        cfg=review_config(nwo, conventions),
         workroot=workdir or workroot() / "bench",
         model=model,
         post_reviews=False,
@@ -156,6 +175,13 @@ def run_bench_task(
         max_comments=max_comments,
         large_prs=large_prs,
         large_max_comments=large_max_comments,
+        report_findings=report_findings,
+        sandbox=sandbox,
+        tool_shares=dict(tool_shares or {}),
+        tool_reveal=dict(tool_reveal or {}),
+        compaction=compaction,
+        max_findings=max_findings,
+        split_chars=split_chars,
     )
     # The checkout is fetched by SHA from a local path: git refuses a SHA that is not an advertised ref unless told otherwise.
     os.environ.setdefault("GIT_CONFIG_COUNT", "1")
@@ -164,7 +190,12 @@ def run_bench_task(
     # A task cut off earlier in this database (its process was killed) is carried on from the agent run's ledger, not started again;
     # nothing else drives a task's own database, so a lease its dead process held is cleared.
     earlier = dispatcher.find(s, nwo, number, head)
-    if earlier is not None and dispatcher.resumable(s, earlier):
+    if resume_failed and earlier is not None and dispatcher.resumable_failed(s, rt, earlier):
+        # A failed review put in this database on purpose (`reviewdata/resume.py`): carried on from the stage it failed at, not started again.
+        row = dispatcher.review_pr(
+            s, rt, nwo, number, llm_client=llm_client, replace_row=earlier.id, allow_closed=True, at_sha=head
+        )
+    elif earlier is not None and dispatcher.resumable(s, earlier):
         dispatcher.release_leases(s, earlier)
         row = dispatcher.review_pr(
             s, rt, nwo, number, llm_client=llm_client, replace_row=earlier.id, allow_closed=True, at_sha=head
@@ -214,5 +245,12 @@ def run_bench_task(
         "max_comments": max_comments,
         "large_prs": large_prs,
         "large_max_comments": large_max_comments,
+        "report_findings": report_findings,
+        "sandbox": sandbox,
+        "tool_shares": dict(tool_shares or {}),
+        "tool_reveal": dict(tool_reveal or {}),
+        "compaction": list(compaction) if compaction else None,
+        "max_findings": max_findings,
+        "split_chars": split_chars,
         **extras,
     }

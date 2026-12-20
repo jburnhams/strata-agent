@@ -61,6 +61,47 @@ class RunBudgets(ApiModel):
     consecutive_error_note_threshold: int = 3
 
 
+class Compaction(ApiModel):
+    """When and how hard a run's history is compacted: once the messages hold `trigger_chars` characters (about a quarter as many tokens), every tool
+    result older than the last `keep_turns` assistant turns and longer than `min_chars` becomes a stub that names the call, shows a short preview
+    and says how to read it in full (`Read` on its `artifact://` ref). The model can always expand one; nothing is lost, only moved out of the prompt."""
+
+    trigger_chars: int = Field(ge=1_000)
+    keep_turns: int = Field(default=4, ge=1)
+    min_chars: int = Field(default=1_200, ge=200)
+
+
+class ContextRung(ApiModel):
+    """One model of a context ladder and the context it is trusted with, in tokens."""
+
+    model: str
+    limit: int = Field(ge=1_000)
+
+
+CopeName = Literal["compact", "switch", "compact+switch"]
+
+
+class ContextPolicy(ApiModel):
+    """How a run copes as its context grows (the tokens of each request, measured from the model's own usage report), against `limit`, the context
+    the run's model is trusted with (a policy, often below its window: Haiku 5.5 charges five times above 100k tokens).
+
+    `compact`: once a request reaches `compact_at` of the limit, old tool results become stubs (`compact_history`, the model can read any back).
+    `switch`: once a request reaches `switch_at` of the limit, the rest of the run is asked of the next model of `ladder` (larger limit), the
+    conversation carried over as it is. `compact+switch`: compact first; switch when compaction has already run `repeat_compactions` times within
+    `repeat_window` turns (it is not keeping up) or the context is still over `switch_at` after it. A run on the top model of the ladder cannot switch: `switch` then does
+    nothing and the other two methods still compact."""
+
+    cope: CopeName
+    limit: int = Field(ge=1_000)
+    ladder: list[ContextRung] = Field(default_factory=lambda: [])
+    compact_at: float = Field(default=0.8, gt=0, le=1)
+    switch_at: float = Field(default=0.9, gt=0, le=1.5)
+    repeat_compactions: int = Field(default=2, ge=1)
+    repeat_window: int = Field(default=6, ge=1)
+    keep_turns: int = Field(default=4, ge=1)
+    min_chars: int = Field(default=1_200, ge=200)
+
+
 class RunSpec(ApiModel):
     """Pinned configuration for one agent run."""
 
@@ -74,6 +115,10 @@ class RunSpec(ApiModel):
     budgets: RunBudgets = Field(default_factory=RunBudgets)
     criteria: list[str] = Field(default_factory=list)
     max_tokens: int | None = None
+    # Compacts the history as it grows (`Compaction`); None keeps it whole, as before.
+    compaction: Compaction | None = None
+    # Copes with a growing context by measured size: compacts, switches to a larger model, or both (`ContextPolicy`); None leaves it to `compaction`.
+    context_policy: ContextPolicy | None = None
     # Keel memory.md §3c: when True, create_run appends human-promoted LearningCandidates for this template to the
     # frozen system_prompt snapshot so prompt caching stays stable across turns.
     inject_promoted_learnings: bool = False
@@ -117,6 +162,13 @@ class RunDigest(ApiModel):
 
     tool_calls: int = 0
     tool_errors: int = 0
+    tool_retries: int = 0  # a call of the tool that had just failed, made again
+    llm_errors: int = (
+        0  # model calls that failed (overflows and empty answers included, whether or not the turn was asked again)
+    )
+    llm_retries: int = (
+        0  # times a model call was asked again: the client's waits and resends, empty turns, overflow stubs
+    )
     normalisations: int = 0
     rollbacks: int = 0
     cache_collapses: int = 0
@@ -172,6 +224,10 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
     rows = s.scalars(select(RunEvent).where(RunEvent.run_id == run_id).order_by(RunEvent.seq)).all()
     tool_calls = 0
     tool_errors = 0
+    tool_retries = 0
+    llm_errors = 0
+    llm_retries = 0
+    failed_tool = ""
     normalisations = 0
     rollbacks = 0
     cache_collapses = 0
@@ -184,9 +240,13 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
             tool_calls += 1
             if p.get("name") == "rollback":
                 rollbacks += 1
+            if failed_tool and p.get("name") == failed_tool:
+                tool_retries += 1
+                failed_tool = ""
         elif row.kind == "tool_result":
             if p.get("is_error") is True:
                 tool_errors += 1
+                failed_tool = str(p.get("name") or "")
             normalisations += int(p.get("normalisations") or 0)
             tc = int(p.get("text_chars") or len(str(p.get("text") or "")))
             if tc > max_tool_result_chars:
@@ -195,6 +255,15 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
             cache_collapses += 1
         elif row.kind == "context_overflow":
             context_overflows += 1
+            llm_errors += 1
+            llm_retries += 1
+        elif row.kind == "llm_error":
+            llm_errors += 1
+            llm_retries += int(p.get("retries") or 0)
+        elif row.kind == "llm_response":
+            llm_retries += int(p.get("retries") or 0)
+        elif row.kind == "empty_response_retry":
+            llm_retries += 1
         elif row.kind == "monitor_note":
             monitor_notes += 1
 
@@ -215,6 +284,9 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
     return RunDigest(
         tool_calls=tool_calls,
         tool_errors=tool_errors,
+        tool_retries=tool_retries,
+        llm_errors=llm_errors,
+        llm_retries=llm_retries,
         normalisations=normalisations,
         rollbacks=rollbacks,
         cache_collapses=cache_collapses,
@@ -391,6 +463,139 @@ def _stub_trailing_tool_batch(
             msg["content"] = artifacts.format_stub(ref, artifacts.preview_text(content))
             stubbed += 1
     return stubbed
+
+
+# What a run's context policy keeps in its state; a continued run (after an infrastructure failure) keeps it too, so it carries on with the model it had.
+CONTEXT_STATE_KEYS = (
+    "model_now",
+    "limit_now",
+    "ctx_peak",
+    "ctx_last",
+    "switches",
+)  # not `compact_turns`: turn numbers restart in a new run
+
+
+def carry_context(old: dict[str, Any], state: dict[str, Any]) -> None:
+    """Copy what a run's context policy keeps (`CONTEXT_STATE_KEYS`) from the state of the run it continues or retries into the new run's state."""
+    for key in CONTEXT_STATE_KEYS:
+        if key in old:
+            state[key] = old[key]
+
+
+def context_of(usage: llm.LlmUsage) -> int:
+    """The tokens of one request, from its usage report: the provider's input count includes what it read from its cache, and a few report the cache
+    separately instead, so the larger of the two readings."""
+    return max(usage.tokens_in, usage.cache_read + usage.cache_write)
+
+
+def _next_rung(policy: ContextPolicy, state: dict[str, Any]) -> ContextRung | None:
+    """The model above the one this run is on now, if the ladder has one with a larger limit."""
+    now = int(state.get("limit_now") or policy.limit)
+    return next((r for r in sorted(policy.ladder, key=lambda r: r.limit) if r.limit > now), None)
+
+
+def cope_with_context(
+    s: Session,
+    run: AgentRun,
+    state: dict[str, Any],
+    policy: ContextPolicy,
+    *,
+    artifact_root: Path | None,
+) -> None:
+    """Before a request: look at how large the last one was and compact, switch up the ladder, or both (`ContextPolicy`)."""
+    last = int(state.get("ctx_last") or 0)
+    limit = int(state.get("limit_now") or policy.limit)
+    turn = run.turns
+    recent = [t for t in cast(list[int], state.get("compact_turns") or []) if turn - t < policy.repeat_window]
+    stubbed = 0
+    if "compact" in policy.cope and last >= policy.compact_at * limit:
+        stubbed = compact_history(
+            s,
+            run.id,
+            state["messages"],
+            Compaction(trigger_chars=1_000, keep_turns=policy.keep_turns, min_chars=policy.min_chars),
+            artifact_root=artifact_root,
+            force=True,
+        )
+        if stubbed:
+            recent.append(turn)
+            _emit(
+                s,
+                run,
+                state,
+                "compaction",
+                {"stubbed_results": stubbed, "turns": turn, "context": last, "limit": limit},
+            )
+    state["compact_turns"] = recent
+    if "switch" not in policy.cope:
+        return
+    over = last >= policy.switch_at * limit
+    # `switch` alone moves up as soon as the context is near the limit; with compaction it moves up when compaction keeps being needed (it is not
+    # keeping up) or has nothing left to stub while the context is still near the limit.
+    due = over if policy.cope == "switch" else len(recent) >= policy.repeat_compactions or (over and not stubbed)
+    rung = _next_rung(policy, state) if due else None
+    if rung is None:
+        return
+    before = str(state.get("model_now") or run.model)
+    state["model_now"], state["limit_now"], state["compact_turns"] = rung.model, rung.limit, []
+    state["served_by"] = ""  # the new model is asked by its own name, then preferred once it answers (llm.preferring)
+    moves = cast(list[dict[str, Any]], state.get("switches") or [])
+    state["switches"] = [*moves, {"turn": turn, "from": before, "to": rung.model, "context": last}]
+    _emit(
+        s,
+        run,
+        state,
+        "context_switch",
+        {"from": before, "to": rung.model, "context": last, "limit": limit, "new_limit": rung.limit, "turns": turn},
+    )
+
+
+def compact_history(
+    s: Session,
+    run_id: int,
+    messages: list[dict[str, Any]],
+    policy: Compaction,
+    *,
+    artifact_root: Path | None,
+    force: bool = False,
+) -> int:
+    """Stub the old, long tool results once the history is over the policy's size (or at once with `force`, when the caller has measured the
+    context itself); returns how many were stubbed (0 when under the trigger)."""
+    if not force and sum(len(str(m.get("content") or "")) for m in messages) < policy.trigger_chars:
+        return 0
+    assistants = [i for i, m in enumerate(messages) if m.get("role") == "assistant"]
+    if len(assistants) <= policy.keep_turns:
+        return 0
+    cutoff = assistants[-policy.keep_turns]
+    calls: dict[str, str] = {}
+    for m in messages[:cutoff]:
+        for tc in cast(list[dict[str, Any]], m.get("tool_calls") or []):
+            fn = cast(dict[str, Any], tc.get("function") or {})
+            calls[str(tc.get("id"))] = f"{fn.get('name')}({str(fn.get('arguments') or '')[:200]})"
+    done = 0
+    for m in messages[:cutoff]:
+        content = m.get("content")
+        if (
+            m.get("role") != "tool"
+            or not isinstance(content, str)
+            or len(content) < policy.min_chars
+            or content.startswith(("<artifact ", "[Compacted result of"))
+        ):
+            continue
+        ref = artifacts.store_text(
+            s,
+            content,
+            kind="tool_output",
+            produced_by_run_id=run_id,
+            meta={"reason": "compaction", "tool_call_id": m.get("tool_call_id")},
+            root=artifact_root,
+        )
+        head = calls.get(str(m.get("tool_call_id")), "an earlier call")
+        m["content"] = f"[Compacted result of {head}, {len(content):,} chars]\n" + artifacts.format_stub(
+            ref, artifacts.preview_text(content, head_lines=3, tail_lines=2)
+        )
+        done += 1
+    return done
 
 
 def _materialise_messages(
@@ -603,6 +808,7 @@ def continue_run(s: Session, previous: AgentRun, *, commit: bool = True) -> Agen
     for key in ("final_turn_steered", "unread", "served_by"):
         if key in old:
             state[key] = old[key]
+    carry_context(old, state)
     state["continued_from"] = previous.id
     _emit(s, run, state, "run_continued", {"from_run": previous.id, "turns_before": previous.turns})
     run.state_json = json.dumps(state)
@@ -687,6 +893,9 @@ def _apply_response(
     )  # before cost_usd moves: a run begun before the column counts its earlier turns at what they cost
     run.cost_usd = round(run.cost_usd + resp.usage.cost_usd, 6)
     state["overflow_retried"] = False
+    seen = context_of(resp.usage)
+    state["ctx_last"] = seen
+    state["ctx_peak"] = max(int(state.get("ctx_peak") or 0), seen)
 
     tracker = llm.CacheTracker()
     tracker.established_tokens = int(state.get("cache_established", 0))
@@ -707,6 +916,9 @@ def _apply_response(
             },
         )
 
+    state.pop(
+        "empty_retries", None
+    )  # the turn was answered: the next one starts with the spec's output cap and a full retry allowance
     _emit(
         s,
         run,
@@ -720,6 +932,7 @@ def _apply_response(
             "usage": resp.usage.model_dump(),
             "tool_call_count": len(resp.tool_calls),
             "text_chars": len(resp.text),
+            "retries": resp.retries,
         },
     )
 
@@ -784,6 +997,9 @@ def _apply_tool_calls(
     not_exclusive = continuation.get("not_exclusive", len(calls) > 1 and any(tc.name in exclusive for tc in calls))
     allow_bookkeeping = not bool(state.get("final_turn_bookkeeping_done"))
     bookkeeping_recorded = bool(continuation.get("bookkeeping"))
+    ending_rejected = (
+        False  # an ending tool was called and refused (its verification failed): the model may fix and call it again
+    )
     streaks: dict[str, int] = cast(dict[str, int], state.setdefault("tool_error_streaks", {}))
     note_threshold = spec.budgets.consecutive_error_note_threshold
     triggered_monitors: list[tuple[str, int]] = continuation.get("monitors", [])
@@ -856,6 +1072,8 @@ def _apply_tool_calls(
                 triggered_monitors.append((tc.name, streaks[tc.name]))
         elif res.outcome is None:
             streaks[tc.name] = 0
+        if res.is_error and tc.name in tools.ending_names() and res.ending_status is None:
+            ending_rejected = True
         if not res.is_error and tools.is_final_turn_bookkeeping(tc.name):
             bookkeeping_recorded = True
         is_read = res.read_only if res.read_only is not None else tools.is_read_only(tc.name)
@@ -877,6 +1095,7 @@ def _apply_tool_calls(
                 "normalisations": res.normalisations,
                 "artifacts": [a.sha256 for a in res.artifacts],
                 "image_refs": all_images,
+                **({"audio_refs": list(res.audio_refs)} if res.audio_refs else {}),
                 "ending_status": res.ending_status,
                 "text_chars": len(res.text),
                 # What the model was told, clipped: without it the ledger shows that a tool ran but not what it
@@ -967,7 +1186,13 @@ def _apply_tool_calls(
         )
 
     if state.get("final_turn_steered") and run.status not in TERMINAL_STATUSES:
-        if bookkeeping_recorded and allow_bookkeeping and tools.ending_names():
+        if ending_rejected and int(state.get("final_turn_repairs", 0)) < MAX_FINAL_REPAIRS:
+            # The final turn's ending call was refused by its verification (a missing field, a reply a resolution needs): the refusal says what to
+            # fix, and the run has no turn left to fix it in, so one more final turn is given (up to `MAX_FINAL_REPAIRS`) instead of losing the review.
+            state["final_turn_repairs"] = int(state.get("final_turn_repairs", 0)) + 1
+            state["final_turn_awaiting_ending"] = True
+            _emit(s, run, state, "final_turn_repair", {"repair": state["final_turn_repairs"]})
+        elif bookkeeping_recorded and allow_bookkeeping and tools.ending_names():
             # Final-turn bookkeeping (e.g. Retrospect / ReportProblem) succeeded: reserve one completion-only turn
             # so the model can still submit its ending summary/status without conflicting with terminal_not_exclusive.
             state["final_turn_bookkeeping_done"] = True
@@ -1062,6 +1287,35 @@ def _end_lease(s: Session, run_id: int, token: str) -> None:
     if held is None:
         s.rollback()
         raise RunClaimLost(run_id)
+
+
+MAX_FINAL_REPAIRS = 2  # extra final turns for an ending call refused by its verification
+MAX_EMPTY_RETRIES = 2  # a turn the model answered with nothing is asked again this many times before the run fails
+MAX_TURN_TOKENS = 65_536  # the most a retried turn may be allowed to write
+
+
+def _retry_empty_turn(s: Session, run: AgentRun, state: dict[str, Any], e: llm.LlmError) -> bool:
+    """A model answer that is empty (`finish length`: the turn's thinking used up the whole output cap; `finish stop` with nothing said) is not
+    repeatable: the same history gets a normal answer the next time. Ask the turn again, with a higher output cap, instead of failing the run and
+    losing its work. True when the turn is to be asked again. Every model-call failure that reaches here is recorded as an `llm_error` event."""
+    _emit(s, run, state, "llm_error", {"error": str(e)[:500], "kind": type(e).__name__, "retries": e.retries})
+    if not str(e).startswith("empty response") or int(state.get("empty_retries", 0)) >= MAX_EMPTY_RETRIES:
+        return False
+    state["empty_retries"] = int(state.get("empty_retries", 0)) + 1
+    if state.get("final_turn_steered"):
+        # The budget is already used up: the next admission goes through only for a turn that is waiting for its ending call, so this one is marked so.
+        state["final_turn_awaiting_ending"] = True
+    _emit(s, run, state, "empty_response_retry", {"error": str(e), "retry": state["empty_retries"]})
+    return True
+
+
+def _turn_max_tokens(spec: RunSpec, state: dict[str, Any]) -> int | None:
+    """The output cap of this turn: the spec's, doubled for each time this turn has come back empty (up to `MAX_TURN_TOKENS`; one above that is kept)."""
+    retries = int(state.get("empty_retries", 0))
+    if spec.max_tokens is None and not retries:
+        return None
+    base = spec.max_tokens or 4096  # a spec with no cap runs at the service's own; a retried turn is given a real one
+    return min(base * 2**retries, max(base, MAX_TURN_TOKENS))  # a spec already above the ceiling keeps its own cap
 
 
 def _llm_failure_outcome(e: llm.LlmError) -> dict[str, Any]:
@@ -1159,7 +1413,10 @@ def step_run(
             return run
         except llm.LlmError as e:
             run.pending_llm_job_id = None
-            _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
+            if _retry_empty_turn(s, run, state, e):
+                run.status = "running"
+            else:
+                _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
             run.state_json = json.dumps(state)
             run.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
@@ -1177,6 +1434,12 @@ def step_run(
 
     run.status = "running"
     _patch_dangling_tool_calls(state["messages"])
+    if spec.context_policy is not None:
+        cope_with_context(s, run, state, spec.context_policy, artifact_root=artifact_root)
+    if spec.compaction is not None:
+        stubbed = compact_history(s, run.id, state["messages"], spec.compaction, artifact_root=artifact_root)
+        if stubbed:
+            _emit(s, run, state, "compaction", {"stubbed_results": stubbed, "turns": run.turns})
 
     exhausted = _admit(s, run, state, spec, "model_request")
     if exhausted is not None:
@@ -1211,14 +1474,14 @@ def step_run(
 
     def build_request() -> llm.LlmRequest:
         return llm.LlmRequest(
-            model=llm.preferring(spec.model, str(state.get("served_by") or "")),
+            model=llm.preferring(str(state.get("model_now") or spec.model), str(state.get("served_by") or "")),
             priority=spec.priority,
             system=str(state.get("effective_system_prompt") or spec.system_prompt),
             messages=_materialise_messages(s, state["messages"], artifact_root=artifact_root),
             # Keep advertised tool schemas byte-identical across every turn so the prompt cache never collapses on
             # final-turn steer; `endings_only` and `allow_final_turn_bookkeeping` are enforced at execution time.
             tools=tools.advertised_schemas(),
-            max_tokens=spec.max_tokens,
+            max_tokens=_turn_max_tokens(spec, state),
             run_id=run.id,
         )
 
@@ -1226,6 +1489,7 @@ def step_run(
         try:
             job_id = llm_client.submit_async(build_request())
         except llm.LlmError as e:
+            _emit(s, run, state, "llm_error", {"error": str(e)[:500], "kind": type(e).__name__, "retries": e.retries})
             _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
         else:
             run.pending_llm_job_id = job_id
@@ -1254,7 +1518,8 @@ def step_run(
             return run
         except llm.LlmError as e:
             _end_lease(s, run.id, token)
-            _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
+            if not _retry_empty_turn(s, run, state, e):
+                _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
             run.state_json = json.dumps(state)
             run.updated = datetime.datetime.now(datetime.UTC)
             s.commit()

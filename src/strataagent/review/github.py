@@ -83,8 +83,8 @@ mutation($threadId: ID!) {
 # from a command (the script that minted it) once it is this old.
 TOKEN_MAX_AGE_S = 45 * 60
 _TOKEN = re.compile(
-    r"[A-Za-z0-9_\-]{20,}"
-)  # what a GitHub token looks like (ghs_..., github_pat_...): the first word the command printed
+    r"(?:gh[a-z]_|github_pat_)[A-Za-z0-9_.\-]{16,}|[A-Za-z0-9_\-]{20,}"
+)  # what a GitHub token looks like: ghs_... / github_pat_... (an installation token has dots in it since December 2026, 380+ characters), or one plain word
 
 
 class ReviewGitHub(GitHub):

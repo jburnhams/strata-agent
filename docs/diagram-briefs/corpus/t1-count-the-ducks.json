@@ -1,0 +1,86 @@
+{
+ "title": "Count the ducks: five in a row",
+ "width": 720,
+ "height": 260,
+ "background": "#dff0f8",
+ "palette": {
+  "water": "#8ac8e8",
+  "duck": "#f6d02c",
+  "beak": "#e8801c",
+  "eye": "#222222",
+  "reed": "#4a8a3a"
+ },
+ "elements": [
+  {
+   "id": "pond",
+   "what": "a pale blue pond filling the lower two thirds"
+  },
+  {
+   "id": "ducks",
+   "what": "exactly five yellow ducks seen from the side in an evenly spaced row on the pond, all the same size, each with an orange beak and a dot eye"
+  },
+  {
+   "id": "reeds",
+   "what": "two green reeds at the right edge"
+  }
+ ],
+ "labels": [],
+ "relations": [
+  {
+   "a": "ducks",
+   "relation": "inside",
+   "b": "pond",
+   "tolerance": 30
+  }
+ ],
+ "requirements": [
+  "There are exactly five ducks, easy to count",
+  "The ducks are the same size, level, and do not overlap",
+  "Every duck faces the same way"
+ ],
+ "spec": {
+  "intent": "A counting page: a child counts the ducks. Exactness matters more than beauty.",
+  "facts": [
+   "There must be exactly five ducks."
+  ],
+  "checks": [
+   {
+    "id": "count",
+    "look_for": "exactly five ducks can be counted without ambiguity",
+    "fail_if": "four, six or merged ducks",
+    "weight": 3,
+    "element": "ducks"
+   },
+   {
+    "id": "same",
+    "look_for": "ducks are the same size and level and face the same way",
+    "fail_if": "one is larger, off the row, or facing the other way",
+    "weight": 3,
+    "element": "ducks"
+   },
+   {
+    "id": "clear",
+    "look_for": "no duck overlaps another or the pond's edge",
+    "fail_if": "overlap or clipping",
+    "weight": 2,
+    "element": "ducks"
+   },
+   {
+    "id": "duck-reads",
+    "look_for": "each has a round body, head, orange beak and eye",
+    "fail_if": "a duck is a yellow circle only",
+    "weight": 2,
+    "element": "ducks"
+   }
+  ],
+  "composition": "A single even row across the middle of the pond.",
+  "style": "Friendly picture-book style for ages 4 to 7: flat colour, bold simple shapes, no tiny detail.",
+  "common_failures": [
+   "six ducks because of a wing shape counted as a duck",
+   "uneven gaps",
+   "ducks half out of the pond"
+  ],
+  "good": "five identical, evenly spaced ducks.",
+  "poor": "a cluster of yellow blobs of unclear number."
+ }
+}

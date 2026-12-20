@@ -37,13 +37,25 @@ Answer with one JSON object and nothing else:
 {"closer": "A" | "B" | "same", "good_enough": "yes" | "no", "worst_part": "what most needs work", "reason": "why, in two sentences at most"}"""
 
 
+def settles(verdict: object, done: object, kept: bool) -> bool:
+    """Whether a verdict makes the approved drawing "good enough to stop". A kept step that is good enough does. So does a step
+    judged "same" (the judge could not tell it from the approved drawing) that is good enough: the approved drawing is, then,
+    and reverting the step does not take that back. A worse or unverified step says nothing about the approved drawing."""
+    return done == "yes" and (kept or verdict == "same")
+
+
 class Judgement(ApiModel):
     """The outcome of judging one step."""
 
     verdict: Verdict
     done: Done
     worst_part: str = ""
+    # A judge with no reference (a diagram judged against its brief) also names the shape that most needs work.
+    worst_element: str = ""
     reason: str = ""
+    # With a citing judge: the requirement line the complaint rests on, and the complaint when it cited none (not counted).
+    citation: str = ""
+    ungrounded: str = ""
     cost_usd: float = 0.0
     child_run_ids: list[int] = Field(default_factory=lambda: [])
 
@@ -69,29 +81,69 @@ def parse_verdict(text: str) -> dict[str, Any]:
     return data
 
 
+def _norm(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def ground(payload: dict[str, Any], rubric: list[str]) -> dict[str, Any]:
+    """A verdict from a judge that has to cite: a complaint (good_enough "no") counts only when its `citation` is a line of the
+    rubric it was given (copied, case and spacing aside; a quoted part of a line of at least 12 characters also counts). A complaint
+    that cites nothing the judge was told is dropped: it is recorded as `ungrounded`, its worst_part is cleared and the order's
+    good_enough becomes "yes" (nothing in the brief is broken)."""
+    cited = _norm(str(payload.get("citation") or ""))
+    lines = [_norm(r) for r in rubric]
+    grounded = bool(cited) and any(cited == line or (len(cited) >= 12 and cited in line) for line in lines)
+    if payload.get("good_enough") == "no" and not grounded:
+        return {
+            **payload,
+            "good_enough": "yes",
+            "ungrounded": str(payload.get("worst_part") or payload.get("reason") or ""),
+            "worst_part": "",
+            "worst_element": "",
+            "citation": "",
+        }
+    return payload
+
+
 def _ask(
     ctx: ToolContext,
     *,
-    reference_sha: str,
+    reference_sha: str | None,
     a_sha: str,
     b_sha: str,
     rubric: list[str],
     model: str,
     client: llm.LlmClient,
+    prompt: str = JUDGE_PROMPT,
+    template: str = JUDGE_TEMPLATE,
+    context: str = "",
+    cite: bool = False,
 ) -> tuple[dict[str, Any], int, float]:
-    """One verdict from one model call, kept as a child run so its cost and words are on the record; one retry."""
+    """One verdict from one model call, kept as a child run so its cost and words are on the record; one retry.
+
+    With a `reference_sha` the judge compares two drawings to a reference picture; without one (a diagram drawn to a
+    written brief) the `rubric` is all it has to go on, and `context` says what the picture is meant to show."""
     criteria = "\n".join(f"- {c}" for c in rubric) or "- It reads as the same picture, redrawn cleanly."
-    task = (
-        "Image 1 is the REFERENCE, image 2 is drawing A, image 3 is drawing B.\n"
-        f"What the redraw has to get right:\n{criteria}"
-    )
+    if reference_sha is None:
+        task = (
+            "Image 1 is drawing A, image 2 is drawing B.\n"
+            + (f"{context}\n" if context else "")
+            + f"What the picture has to get right:\n{criteria}"
+        )
+        images = [a_sha, b_sha]
+    else:
+        task = (
+            "Image 1 is the REFERENCE, image 2 is drawing A, image 3 is drawing B.\n"
+            f"What the redraw has to get right:\n{criteria}"
+        )
+        images = [reference_sha, a_sha, b_sha]
     spec = engine.RunSpec(
-        template_name=JUDGE_TEMPLATE,
-        system_prompt=JUDGE_PROMPT,
+        template_name=template,
+        system_prompt=prompt,
         model=model,
         priority="high",
         initial_user_message=task,
-        initial_image_refs=[reference_sha, a_sha, b_sha],
+        initial_image_refs=images,
         # Room for a thinking model to think and still answer.
         max_tokens=8000,
         budgets=engine.RunBudgets(max_turns=1, max_cost_usd=0.5),
@@ -109,7 +161,8 @@ def _ask(
         if row.status != "done":
             raise JudgeFailed(str(outcome.get("error") or f"the judge run ended {row.status}"))
         try:
-            return parse_verdict(str(outcome.get("summary") or "")), row.id, cost
+            verdict = parse_verdict(str(outcome.get("summary") or ""))
+            return (ground(verdict, rubric) if cite else verdict), row.id, cost
         except ValueError as e:
             problem = str(e)
     raise JudgeFailed(problem)
@@ -118,13 +171,17 @@ def _ask(
 def judge_step(
     ctx: ToolContext,
     *,
-    reference_sha: str,
+    reference_sha: str | None,
     previous_sha: str,
     candidate_sha: str,
     rubric: list[str],
     model: str,
     client: llm.LlmClient,
     root: Path | None = None,
+    prompt: str = JUDGE_PROMPT,
+    template: str = JUDGE_TEMPLATE,
+    context: str = "",
+    cite: bool = False,
 ) -> Judgement:
     """Judge `candidate` against `previous` for closeness to the reference, in both orders (§4h rule 4).
 
@@ -140,6 +197,10 @@ def judge_step(
         rubric=rubric,
         model=model,
         client=client,
+        prompt=prompt,
+        template=template,
+        context=context,
+        cite=cite,
     )
     second, id2, cost2 = _ask(
         ctx,
@@ -149,6 +210,10 @@ def judge_step(
         rubric=rubric,
         model=model,
         client=client,
+        prompt=prompt,
+        template=template,
+        context=context,
+        cite=cite,
     )
     ids = [id1, id2]
     cost = round(cost1 + cost2, 6)
@@ -169,6 +234,9 @@ def judge_step(
         verdict=verdict,
         done=done,
         worst_part=str(first.get("worst_part") or second.get("worst_part") or ""),
+        worst_element=str(first.get("worst_element") or second.get("worst_element") or ""),
+        citation="" if both_good else str(first.get("citation") or second.get("citation") or ""),
+        ungrounded=str(first.get("ungrounded") or second.get("ungrounded") or ""),
         reason=str(first.get("reason") or "")
         if verdict != "unverified"
         else f"Order 1: {first.get('reason')} Order 2: {second.get('reason')}",
@@ -177,11 +245,9 @@ def judge_step(
     )
 
 
-def spend_note(session: Session, run_id: int) -> float:
+def spend_note(session: Session, run_id: int, template: str = JUDGE_TEMPLATE) -> float:
     """Total cost of the judge runs under one drawing run, for a summary."""
     total = 0.0
-    for child in session.query(AgentRun).filter(
-        AgentRun.parent_run_id == run_id, AgentRun.template_name == JUDGE_TEMPLATE
-    ):
+    for child in session.query(AgentRun).filter(AgentRun.parent_run_id == run_id, AgentRun.template_name == template):
         total += child.cost_usd
     return round(total, 6)

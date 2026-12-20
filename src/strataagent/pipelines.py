@@ -62,8 +62,12 @@ class AgentStage:
     # run's would be, and None means run it. For stages that exist only in some runs (a second look, the groups of a large pull request).
     skip: Callable[[dict[str, Any]], dict[str, Any] | None] | None = None
     # A run that ends in anything but `done` (after any retries) is recorded as the stage's outcome and the pipeline goes on, instead of stopping
-    # with that status: for one of several stages whose siblings' results are still worth having.
+    # with that status: for one of several stages whose siblings' results are still worth having. An infrastructure failure (the model service
+    # was down or erroring) is not such a result: it stops the pipeline like an untolerated stage, so it is carried on from there (`reopen_failed`)
+    # and, past that, asked again as a whole, instead of the review posting with a reviewer's part of the diff silently unread.
     tolerate: bool = False
+    # Adds to a run's outcome what its tools recorded along the way (the findings `ReportFindings` kept), even when the run did not finish.
+    collect: Callable[[Session, AgentRun, dict[str, Any]], dict[str, Any]] | None = None
     # Starts the stage's run from an earlier conversation instead of the stage's `initial_user_message`: None (or a hook that returns None) is the usual start.
     start: Callable[[Session, dict[str, Any]], StageStart | None] | None = None
 
@@ -369,6 +373,9 @@ def _schedule_retry(
         retry_state = json.loads(retry.state_json)
         if engine.MCP_SNAPSHOTS_KEY in old:
             retry_state[engine.MCP_SNAPSHOTS_KEY] = old[engine.MCP_SNAPSHOTS_KEY]
+        engine.carry_context(
+            old, retry_state
+        )  # a review that moved up the model ladder is retried on the model it had reached
         retry.state_json = json.dumps(retry_state)
         _checkpoint_attempt(pr, state, retry)
     return True
@@ -507,12 +514,14 @@ def advance_pipeline(
             s.commit()
             return pr
         outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
+        if stage.collect is not None:
+            outcome = stage.collect(s, run, outcome)
         if run.status != "done" and _schedule_retry(s, pr, pstate, stage, run, outcome):
             s.commit()
             if pr.status == "blocked":
                 return pr
             continue
-        if run.status != "done" and not stage.tolerate:
+        if run.status != "done" and (not stage.tolerate or outcome.get("failure_kind") == "infra_failure"):
             pr.status = run.status
             output = {"stage": stage.name, "run_id": run.id, "outcome": outcome}
             if outcome.get("error") == "expired_task_handle":

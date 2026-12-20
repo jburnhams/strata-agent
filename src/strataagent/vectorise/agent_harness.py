@@ -19,12 +19,14 @@ from typing import Any, Literal, cast
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, object_session
 from strata_python.contracts import ApiModel
+from strata_python.svg import guard as svg_guard
+from strata_python.svg import render
 
 from strataagent import artifacts, engine, gates, llm, mcp_client, settings, store
 from strataagent.builtins import keel_builtin_tools, make_spawn_subagent_tool
 from strataagent.models import AgentRun, PipelineRun, RunEvent, VectorCandidate, VectorItem
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
-from strataagent.vectorise import arm_b, fitters, metrics, render, residuals, scene, svg_guard, sweep
+from strataagent.vectorise import arm_b, fitters, metrics, residuals, scene, sweep
 
 WORKLOAD = "vectorise"
 # State-changing tools whose successful calls are replayed to rebuild a session from the event ledger.

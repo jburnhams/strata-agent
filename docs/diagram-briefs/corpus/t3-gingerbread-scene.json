@@ -1,0 +1,119 @@
+{
+ "title": "The gingerbread man runs away",
+ "width": 860,
+ "height": 460,
+ "background": "#f6e8c8",
+ "palette": {
+  "biscuit": "#c8883c",
+  "icing": "#ffffff",
+  "field": "#9ac860",
+  "fox": "#e07a2c",
+  "river": "#5aa0d8",
+  "ink": "#222222",
+  "sky": "#cfe8f4",
+  "cow": "#f0f0e8",
+  "patch": "#222222"
+ },
+ "elements": [
+  {
+   "id": "man",
+   "what": "a gingerbread man running to the right: white icing smile, three buttons, arms out"
+  },
+  {
+   "id": "farmer",
+   "what": "a farmer chasing, small, far behind on the left, with a hat"
+  },
+  {
+   "id": "cow",
+   "what": "a cow with black patches, left of the man"
+  },
+  {
+   "id": "fox",
+   "what": "a fox waiting beside the river on the right"
+  },
+  {
+   "id": "river",
+   "what": "a blue river along the right edge"
+  },
+  {
+   "id": "field",
+   "what": "a green field"
+  }
+ ],
+ "labels": [],
+ "relations": [
+  {
+   "a": "farmer",
+   "relation": "left_of",
+   "b": "cow",
+   "tolerance": 4
+  },
+  {
+   "a": "cow",
+   "relation": "left_of",
+   "b": "man",
+   "tolerance": 4
+  },
+  {
+   "a": "man",
+   "relation": "left_of",
+   "b": "fox",
+   "tolerance": 4
+  },
+  {
+   "a": "fox",
+   "relation": "left_of",
+   "b": "river",
+   "tolerance": 20
+  }
+ ],
+ "requirements": [
+  "The man is the biggest figure and clearly running away from the chasers",
+  "The scene reads left to right as chase to danger",
+  "The fox looks sly and sits by the river"
+ ],
+ "spec": {
+  "intent": "A story page: the gingerbread man runs away with a danger ahead.",
+  "facts": [
+   "The gingerbread man has icing, buttons and a smile; the farmer and cow chase; a sly fox waits at the river."
+  ],
+  "checks": [
+   {
+    "id": "hero",
+    "look_for": "the man is biggest and clearly runs rightward",
+    "fail_if": "he stands still or is small",
+    "weight": 3,
+    "element": "man"
+   },
+   {
+    "id": "chase",
+    "look_for": "farmer and cow chase from the left, farmer small and far",
+    "fail_if": "they are ahead or the same size",
+    "weight": 2,
+    "element": "farmer"
+   },
+   {
+    "id": "fox",
+    "look_for": "a sly fox waits by the river on the right",
+    "fail_if": "fox at the left or away from water",
+    "weight": 3,
+    "element": "fox"
+   },
+   {
+    "id": "story",
+    "look_for": "reads left to right as chase to danger",
+    "fail_if": "no sense of story",
+    "weight": 2,
+    "element": ""
+   }
+  ],
+  "composition": "Chase moves rightward across the page.",
+  "style": "Friendly picture-book style for ages 4 to 7: flat colour, bold simple shapes, no tiny detail.",
+  "common_failures": [
+   "man facing left",
+   "farmer same size as man"
+  ],
+  "good": "a lively page with a clear threat.",
+  "poor": "static figures."
+ }
+}

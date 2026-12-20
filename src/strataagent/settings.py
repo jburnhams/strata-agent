@@ -15,7 +15,8 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
                       poller on for many repositories does not review their backlog. Empty (default) means no limit.
   review_details_url  base address of this app as a reader reaches it (`https://omarchy.example/strata-agent`): a finished review's check run and
                       status comment link to `<base>/runs/<run id>`, the run's transcript, tokens and events. Empty (default): no link.
-  review_model        model for the review run (default: the chat role's model).
+  review_model        model for the real review harness (the poller, `review run`, @mentions, follow-ups): default the `small` group, so it follows whichever small
+                      model strata-models puts first. Ids separated by `|` (`small|glm-5.3-opencode-go-api`) split the pull requests between models with equal chance, drawn once per PR (review/modelshare.py, review/choice.py). `review bench` (evals) does not use it: it runs on the `free` group only (docs/review.md).
   review_llm_timeout  seconds one model call may take in a review (default 1800).
   review_settle       seconds a pull request must stay unchanged before its head is reviewed (default 120).
   review_workers      how many heads `review poll` reviews at once (default 12, the 12 calls Ember allows at once; a review mostly waits for the model).
@@ -24,7 +25,30 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_max_comments the most comments one review posts: a whole number from 1 to 100, or `none` for no limit (default 15).
   review_large        `true` (default) reviews a pull request over 1,500 changed lines or 40 files by splitting it between reviewers, each reading
                       its share in pages; `false` skips it, as before 2026-12-11 (docs/review.md, "Large pull requests").
+  review_split_chars  a pull request under the size limits whose diff is over this many characters is split between reviewers (as a large one
+                      is) instead of read by one reviewer: 0 (default) is off, in every profile; 18000 is the size measured (docs/review.md, "Mid-size pull requests").
+  (Any of the three below may be alternatives separated by `|`, e.g. `History=100|`: each pull request uses one, chosen with equal chance, so options are tried on
+  real reviews over time and compared afterwards; review/choice.py.)
+  review_tool_shares  `name=percent` pairs (`History=50,run_python=10`): the share of pull requests whose reviewer is offered each named tool, so a new tool can
+                      be A/B tested on live reviews. A tool with no share is always offered; `run_python` (Python in a sandbox over the checkout, read-only) is off
+                      until given one. The draw is a hash of the pull request and the tool, so every pass, group and follow-up review of it agrees, a re-run decides
+                      the same way, tools are drawn independently and raising a share only adds pull requests. Runs record `tool_draws` in their context (docs/review.md).
+  review_tool_reveal  `name=brief` or `name=deferred` pairs (`run_python=brief,History=deferred`): tools shown in stages. `brief` offers the tool with a one-line
+                      description and gives the full one with its first result; `deferred` hides it until the reviewer asks (`RevealTools`) or calls it. Default none
+                      (review/reveal.py). Runs record `tool_reveal` in their context.
   review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default: no limit).
+  review_report_findings  `true` gives every reviewer (a single review, each pass, each group of a large one) a `ReportFindings` tool (a few findings per call, each with a ref) so a finding is
+                      kept as soon as it is made; `false` (default) ends with all findings in `Complete`. Off until measured (docs/review.md).
+  review_compaction   `off` (default), or `<characters>:<turns>` such as `120000:4`: once the review's messages hold that many characters, tool results older
+                      than that many turns become stubs the model can `Read` back (engine.Compaction). Off until measured. `context:<tokens>` is a safety net
+                      for a model of that context size: compaction starts at 60 % of it (about 4 characters a token), 4 turns kept.
+  review_context_cope `off` (default), `compact`, `switch` or `compact+switch`: how a review copes as its measured context nears its model's limit (review_context_limits). `compact` stubs
+                      old tool results at 80 % of the limit; `switch` moves the rest of the run to the next model up the limits at 90 %; `compact+switch` compacts, then switches when
+                      compaction keeps being needed. Alternatives (`compact|switch|compact+switch`) are drawn once per pull request, like review_model, and recorded (review/context.py).
+  review_context_limits  `model=tokens` pairs: the context each review model is trusted with (a policy, not its window). Default `claude-haiku-5-5-api=100000,glm-5.3-opencode-go-api=150000,small=200000`;
+                      a model not named has 150000. The models above a run's own are where `switch` goes, smallest first.
+  review_context_route  `true` scales each review_model alternative's chance by how likely the pull request's review is to stay under that model's limit (lines and files changed predict it
+                      weakly: it shifts the draw, it does not choose); `false` (default) draws with equal chance.
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
   review_diff_format  `numbered` (each new-file line carries its number) or `unified` (git's own text).
 
@@ -39,7 +63,36 @@ Redraw (`strata-agent redraw`, see docs/still-redraw.md):
   redraw_judge_model  model that judges each step; a different model from the one that draws, by default the cheaper
                       hosted model with the same role (a larger or paid model needs a stated reason).
 
-  retrospective_model  model that reads a finished run and files what got in its way (`strata-agent retrospective`)."""
+Diagrams (`strata-agent diagram`, see docs/diagrams.md; a picture drawn to a written brief):
+
+  diagram_model       model that draws: the free group, Muse Ember 1.1 first (free, takes pictures and tools; it is free only until 2026-12-15 and then leaves the free groups by itself, the next free model taking over).
+  diagram_judge_model model that judges each step, a different one from the author (default `free:nemotron-3.5-super-vl-free-opencode`, free, takes pictures).
+  diagram_retrospective_model  model that reads a finished diagram run (default: the free group, Muse Ember preferred).
+                      A diagram run only uses the free groups (`free`, `free:<model>`, `free-small`...); a paid model is refused unless `--allow-paid`.
+  sandbox_runner  sandbox agents' code tools run Python in: auto (Monty, else a subprocess), monty, subprocess, eryx or quickjs
+  diagram_font        path of a .ttf or .otf file the renderer draws labels in, instead of the bundled font for the brief's family (Instrument
+                      Sans, flashtap's face, the default; or Geist, strata-react's). The renderer never uses system fonts. `--font` overrides it.
+
+Stories (`strata-agent story`, see docs/stories.md; three different models, so nothing grades itself):
+
+  story_model         model that writes and edits (default: the free group, Muse Ember preferred).
+  story_judge_model   model that reads the story blind through the `judge-story` role (default: the free group, Iceman preferred).
+  story_sanity_model  model that does the last sense and wording check (default: the free group, Gemini Flash preferred).
+Authoring (`strata-agent author`, docs/authoring.md): authoring_code_mode `off|python` (alternatives with equal chance, one drawn for each run and recorded on it: whether the author is given `run_python`).
+Lessons (`strata-agent lesson`, docs/lessons.md; the same three-model rule): lesson_model, lesson_judge_model, lesson_sanity_model, with the story task's defaults.
+
+Round review (`strata-agent round-review`, docs/round-review.md): round_review_model (the reviewer: default the free group, Muse Ember preferred, which takes pictures and tools) and round_review_solver_model (the second opinion that solves each round blind: default `free:gemini-3.8-flash-api`); the two must differ.
+  retrospective_model  model that reads a finished run and files what got in its way (`strata-agent retrospective`).
+
+PR review retrospectives (reviewretro.py): review_retrospect (`true` default: the worker analyses the finished PR reviews it picks), review_retrospect_model (default the free group, Muse Ember preferred), review_retrospect_per_day (default 30), review_retrospect_random (percent of the other reviews, default 3). Failed reviews and reviews with a new kind of tool error are picked first.
+
+Report clusters (`strata-agent clusters`, reportclusters.py):
+
+  cluster_reports     `true` (default) lets the worker embed new problem reports and learning candidates and group them as they arrive; `false` leaves it to `clusters refresh`.
+  cluster_similarity  how alike two groups must be on average to be one (cosine, 0.5 to 0.99, default 0.85: measured on 405 problem reports, docs/progress.md).
+  cluster_merge_similarity  how alike the titles and summaries of two named groups must be on average for them to be shown as one issue (default 0.8:
+                      on 47 named groups it joined 13 groups of the one missing-chat-role bug and kept the rest apart).
+  cluster_title_model model that names a group (default `claude-haiku-5-5-api`; a group is named from a few of its members, in batches)."""
 
 import datetime
 import math
@@ -96,11 +149,97 @@ def _max_comments(value: str) -> str:
     return str(n)
 
 
+CONTEXT_FRACTION = 0.6  # of a model's context at which `review_compaction = context:<tokens>` starts compacting
+CONTEXT_KEEP_TURNS = 4
+
+
+def _compaction(value: str) -> str:
+    """`off`, or `<characters>:<turns>` (for example `120000:4`): see `engine.Compaction`."""
+    text = value.strip().lower()
+    if text == "off":
+        return text
+    if text.startswith("context:"):
+        try:
+            tokens = int(text.removeprefix("context:"))
+        except ValueError:
+            raise ValueError(f"review_compaction context:<tokens> needs a whole number, not {value!r}") from None
+        if tokens < 1000:
+            raise ValueError("review_compaction context:<tokens> needs at least 1000 tokens")
+        return f"{int(tokens * 4 * CONTEXT_FRACTION)}:{CONTEXT_KEEP_TURNS}"
+    try:
+        chars, turns = (int(x) for x in text.split(":"))
+    except ValueError:
+        raise ValueError(
+            f"review_compaction is `off` or <characters>:<turns kept>, such as 120000:4, not {value!r}"
+        ) from None
+    if chars < 1000 or turns < 1:
+        raise ValueError("review_compaction needs at least 1000 characters and 1 turn kept")
+    return f"{chars}:{turns}"
+
+
+def _review_model(value: str) -> str:
+    from strataagent.review import modelshare  # local: review imports settings
+
+    return modelshare.canonical(value.strip())
+
+
+def _context_cope(value: str) -> str:
+    from strataagent.review import context  # local: review imports settings
+
+    return context.canonical_cope(value.strip() or "off")
+
+
+def _context_limits(value: str) -> str:
+    from strataagent.review import context
+
+    return context.canonical_limits(value) if value.strip() else ""
+
+
 def _large_max_comments(value: str) -> str:
     try:
         return _max_comments(value)
     except ValueError:
         raise ValueError(f"review_large_max_comments is a whole number from 1 to 100, or none, not {value!r}") from None
+
+
+def _code_mode(value: str) -> str:
+    """`off` or `python`, or alternatives of them separated by `|`: each authoring run draws one (authoring/runner.py)."""
+    alts = [a.strip() for a in value.split("|")]
+    bad = [a for a in alts if a not in ("off", "python")]
+    if bad:
+        raise ValueError(f"authoring_code_mode is off or python (or alternatives separated by |), not {bad[0]!r}")
+    return "|".join(alts)
+
+
+def _tool_reveal(value: str) -> str:
+    """`name=brief|deferred` pairs, as the setting keeps them, or alternatives of them separated by `|` (review/reveal.py, review/choice.py)."""
+    from strataagent.review import choice, reveal
+
+    return choice.canonical(value, reveal.canonical)
+
+
+def _tool_shares(value: str) -> str:
+    """`name=percent` pairs, as the setting keeps them, or alternatives of them separated by `|` (review/shares.py, review/choice.py)."""
+    from strataagent.review import choice, shares
+
+    return choice.canonical(value, shares.canonical)
+
+
+def _split_chars(value: str) -> str:
+    try:
+        n = int(value.strip())
+    except ValueError:
+        raise ValueError(
+            f"review_split_chars is 0 (off) or a number of characters from 5000 to 150000, not {value!r}"
+        ) from None
+    if n != 0 and not 5_000 <= n <= 150_000:
+        raise ValueError(f"review_split_chars is 0 (off) or a number of characters from 5000 to 150000, not {value!r}")
+    return str(n)
+
+
+def valid_split_chars(value: str) -> int:
+    """`review_split_chars` as a number, by the setting's own rule (0, or 5000 to 150000); for a command-line override."""
+    return int(_split_chars(value))
 
 
 def _workers(value: str) -> str:
@@ -126,6 +265,29 @@ def _since(value: str) -> str:
     return text
 
 
+def _similarity(value: str) -> str:
+    try:
+        number = float(value)
+    except ValueError:
+        raise ValueError(f"similarity is a number from 0.5 to 0.99, not {value!r}") from None
+    if not 0.5 <= number <= 0.99:
+        raise ValueError(f"similarity is a number from 0.5 to 0.99, not {value!r}")
+    return str(number)
+
+
+def _whole(value: str) -> str:
+    if not value.strip().isdigit():
+        raise ValueError(f"this is a whole number of at least 0, not {value!r}")
+    return str(int(value))
+
+
+def _percent(value: str) -> str:
+    text = _whole(value)
+    if int(text) > 100:
+        raise ValueError(f"a percent is a whole number from 0 to 100, not {value!r}")
+    return text
+
+
 def _base_url(value: str) -> str:
     """Normaliser for `review_details_url`: empty, or an http(s) address without a trailing slash."""
     text = value.strip().rstrip("/")
@@ -147,7 +309,7 @@ SETTINGS = Settings(
         ListSetting("review_repos", sep=","),
         Setting("review_since", default="", normalise=_since),
         Setting("review_details_url", default="", normalise=_base_url),
-        Setting("review_model", default="claude-haiku-5-5-api", normalise=non_empty),
+        Setting("review_model", default="small", normalise=_review_model),
         Setting("review_llm_timeout", default="1800", normalise=_timeout_seconds),
         Setting("review_settle", default="120", normalise=_settle_seconds),
         Setting("review_workers", default="12", normalise=_workers),
@@ -155,12 +317,50 @@ SETTINGS = Settings(
         Setting("review_max_comments", default="15", normalise=_max_comments),
         Setting("review_large", default="true", normalise=boolean),
         Setting("review_large_max_comments", default="none", normalise=_large_max_comments),
+        Setting("review_report_findings", default="false", normalise=boolean),
+        Setting("review_tool_shares", default="", normalise=_tool_shares),
+        Setting("review_tool_reveal", default="", normalise=_tool_reveal),
+        Setting("review_compaction", default="off", normalise=_compaction),
+        Setting("review_context_cope", default="off", normalise=_context_cope),
+        Setting("review_context_limits", default="", normalise=_context_limits),
+        Setting("review_context_route", default="false", normalise=boolean),
+        Setting("review_split_chars", default="0", normalise=_split_chars),
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
         Setting("review_data_model", default="small", normalise=non_empty),
         Setting("redraw_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("redraw_judge_model", default="gemini-3.8-flash-api", normalise=non_empty),
+        Setting("diagram_model", default="free:muse-ember-1.1-api", normalise=non_empty),
+        Setting("diagram_judge_model", default="free:nemotron-3.5-super-vl-free-opencode", normalise=non_empty),
+        Setting("diagram_retrospective_model", default="free:muse-ember-1.1-api", normalise=non_empty),
+        Setting("diagram_font", default=""),
+        Setting("sandbox_runner", default="auto", choices=["auto", "monty", "subprocess", "eryx", "quickjs"]),
+        Setting("story_model", default="free:muse-ember-1.1-api", normalise=non_empty),
+        Setting("story_judge_model", default="free:iceman-contributor-free-opencode-api", normalise=non_empty),
+        Setting("story_sanity_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
+        Setting("lesson_model", default="free:muse-ember-1.1-api", normalise=non_empty),
+        Setting("lesson_judge_model", default="free", normalise=non_empty),
+        Setting("lesson_sanity_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
+        Setting("round_review_model", default="free:muse-ember-1.1-api", normalise=non_empty),
+        Setting("round_review_solver_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
         Setting("retrospective_model", default="gemini-3.8-flash-api", normalise=non_empty),
+        Setting("review_retrospect", default="true", normalise=boolean),
+        Setting("review_retrospect_model", default="free:muse-ember-1.1-api", normalise=non_empty),
+        Setting("review_retrospect_per_day", default="30", normalise=_whole),
+        Setting("review_retrospect_random", default="3", normalise=_percent),
+        Setting("cluster_reports", default="true", normalise=boolean),
+        Setting("cluster_similarity", default="0.85", normalise=_similarity),
+        Setting("cluster_merge_similarity", default="0.8", normalise=_similarity),
+        Setting("cluster_title_model", default="claude-haiku-5-5-api", normalise=non_empty),
+        Setting("authoring_model", default="claude-sonnet-5-5-api", normalise=non_empty),
+        Setting("round_spec_review_model", default="claude-haiku-5-5-api", normalise=non_empty),
+        Setting(
+            "round_spec_review_solver_model", default="free:nemotron-3.5-super-vl-free-opencode", normalise=non_empty
+        ),
+        Setting("round_spec_sanity_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
+        Setting("authoring_code_mode", default="off|python", normalise=_code_mode),
+        Setting("authoring_report_problem_share", default="15", normalise=_percent),
+        Setting("authoring_flashtap_dir", default="~/code/github/flashtap", normalise=non_empty),
     ],
 )
 
@@ -218,10 +418,61 @@ def review_large() -> bool:
     return SETTINGS.get("review_large") == "true"
 
 
+def review_compaction() -> tuple[int, int] | None:
+    """The review's compaction as (characters, turns kept), or None when off."""
+    value = SETTINGS.get("review_compaction")
+    if value == "off":
+        return None
+    chars, turns = value.split(":")
+    return int(chars), int(turns)
+
+
+def review_report_findings() -> bool:
+    """Whether every reviewer reports findings as they go (`ReportFindings`) instead of all in `Complete`."""
+    return SETTINGS.get("review_report_findings") == "true"
+
+
 def review_large_max_comments() -> int | None:
     """Comments a large pull request posts at most; None is no limit."""
     value = SETTINGS.get("review_large_max_comments")
     return None if value == "none" else int(value)
+
+
+def review_context_cope_options() -> list[str]:
+    """The alternatives of the context-coping setting, one per `|`; `["off"]` by default."""
+    from strataagent.review import context
+
+    return context.parse_cope(SETTINGS.get("review_context_cope") or "off")
+
+
+def review_context_limits() -> list[tuple[str, int]]:
+    """The context each review model is trusted with, smallest first (review/context.py)."""
+    from strataagent.review import context
+
+    return context.parse_limits(SETTINGS.get("review_context_limits") or context.DEFAULT_LIMITS)
+
+
+def review_context_route() -> bool:
+    return SETTINGS.get("review_context_route") == "true"
+
+
+def review_tool_reveal_options() -> list[dict[str, str]]:
+    """The alternatives of the staging setting, one per `|` (review/choice.py); one when it has none."""
+    from strataagent.review import choice, reveal
+
+    return [reveal.parse(a) for a in choice.split(SETTINGS.get("review_tool_reveal"))]
+
+
+def review_tool_shares_options() -> list[dict[str, int]]:
+    """The alternatives of the shares setting, one per `|` (review/choice.py); one when it has none."""
+    from strataagent.review import choice, shares
+
+    return [shares.parse(a) for a in choice.split(SETTINGS.get("review_tool_shares"))]
+
+
+def review_split_chars() -> int:
+    """Diffs over this many characters are split between reviewers even under the size limits; 0 is off."""
+    return int(SETTINGS.get("review_split_chars"))
 
 
 def review_passes() -> int:
@@ -236,6 +487,13 @@ def review_workers() -> int:
 
 def review_data_model() -> str:
     return SETTINGS.get("review_data_model")
+
+
+def is_free_group(model: str) -> bool:
+    """Whether a model id asks for one of strata-models' free groups: `free`, `free-small`..., or `free:<model key>` /
+    `free-medium:<model key>` (the named model first, any other free model after it). Evals and diagram runs use only these unless told to spend."""
+    group = model.split(":", 1)[0]
+    return group == "free" or group.startswith("free-")
 
 
 def review_model() -> str:
@@ -256,11 +514,149 @@ def redraw_model() -> str:
     return SETTINGS.get("redraw_model")
 
 
+def diagram_model() -> str:
+    """Model that draws in a diagram run."""
+    return SETTINGS.get("diagram_model")
+
+
+def round_review_model() -> str:
+    return SETTINGS.get("round_review_model")
+
+
+def round_review_solver_model() -> str:
+    return SETTINGS.get("round_review_solver_model")
+
+
+def diagram_judge_model() -> str:
+    """Model that judges each step of a diagram run (a different model from the drawer)."""
+    return SETTINGS.get("diagram_judge_model")
+
+
+def diagram_retrospective_model() -> str:
+    """Model that reads a finished diagram run and files what got in its way."""
+    return SETTINGS.get("diagram_retrospective_model")
+
+
+def diagram_font() -> str:
+    """A font file the diagram renderer draws labels in, or empty."""
+    return SETTINGS.get("diagram_font")
+
+
+def sandbox_runner() -> str:
+    """Sandbox the code tools of agent runs use (`sandbox.py`): `auto` (Monty, else a subprocess), `monty` or `subprocess`."""
+    return SETTINGS.get("sandbox_runner")
+
+
 def redraw_judge_model() -> str:
     """Model that judges each step of a redraw run (a different model from the drawer)."""
     return SETTINGS.get("redraw_judge_model")
 
 
+def story_model() -> str:
+    """Model that writes and edits a story."""
+    return SETTINGS.get("story_model")
+
+
+def authoring_model() -> str:
+    """The author of an authored artifact (`strata-agent author`, docs/authoring.md)."""
+    return SETTINGS.get("authoring_model")
+
+
+def round_spec_review_model() -> str:
+    """The reviewer in the Round spec kind (Jonathan, 2026-12-17: Haiku only for round reviews)."""
+    return SETTINGS.get("round_spec_review_model")
+
+
+def round_spec_review_solver_model() -> str:
+    return SETTINGS.get("round_spec_review_solver_model")
+
+
+def round_spec_sanity_model() -> str:
+    return SETTINGS.get("round_spec_sanity_model")
+
+
+def authoring_code_mode() -> str:
+    """Alternatives (`off|python`, equal chance, one drawn for each authoring run and recorded on it) for whether the author is given a code tool."""
+    return SETTINGS.get("authoring_code_mode")
+
+
+def authoring_report_problem_share() -> int:
+    """The percentage of authoring runs that are given ReportProblem (drawn for each run and recorded on it)."""
+    return int(SETTINGS.get("authoring_report_problem_share"))
+
+
+def authoring_flashtap_dir() -> str:
+    """A Flashtap checkout with its venv and `web/node_modules`: the Round spec kind runs its CLI and screenshot script."""
+    import pathlib
+
+    return str(pathlib.Path(SETTINGS.get("authoring_flashtap_dir")).expanduser())
+
+
+def story_judge_model() -> str:
+    """Model that reads a story blind (the `judge-story` role)."""
+    return SETTINGS.get("story_judge_model")
+
+
+def story_sanity_model() -> str:
+    """Model that does the sanity check on a finished story."""
+    return SETTINGS.get("story_sanity_model")
+
+
+def lesson_model() -> str:
+    """Model that writes a lesson."""
+    return SETTINGS.get("lesson_model")
+
+
+def lesson_judge_model() -> str:
+    """Model that checks a lesson's claims against the curriculum passages."""
+    return SETTINGS.get("lesson_judge_model")
+
+
+def lesson_sanity_model() -> str:
+    """Model that does the sanity check on a finished lesson."""
+    return SETTINGS.get("lesson_sanity_model")
+
+
 def retrospective_model() -> str:
     """Model that analyses a finished run's record."""
     return SETTINGS.get("retrospective_model")
+
+
+def review_retrospect() -> bool:
+    """Whether the worker analyses the finished PR reviews `reviewretro.pick` chooses."""
+    return SETTINGS.get("review_retrospect") == "true"
+
+
+def review_retrospect_model() -> str:
+    """Model that reads a picked PR review's record."""
+    return SETTINGS.get("review_retrospect_model")
+
+
+def review_retrospect_per_day() -> int:
+    """The most PR reviews analysed in 24 hours."""
+    return int(SETTINGS.get("review_retrospect_per_day"))
+
+
+def review_retrospect_random() -> int:
+    """The percent of the other finished PR reviews analysed, chosen by a hash of the run."""
+    return int(SETTINGS.get("review_retrospect_random"))
+
+
+def cluster_reports() -> bool:
+    """Whether the worker groups new reports by itself."""
+    return SETTINGS.get("cluster_reports") == "true"
+
+
+def cluster_similarity() -> float:
+    """Average cosine similarity above which two groups of reports are one."""
+    return float(SETTINGS.get("cluster_similarity"))
+
+
+def cluster_merge_similarity() -> float:
+    """Average similarity of two named groups' titles and summaries above which they are one issue."""
+    return float(SETTINGS.get("cluster_merge_similarity"))
+
+
+def cluster_title_model() -> str:
+    """Model that names a group of reports."""
+    return SETTINGS.get("cluster_title_model")

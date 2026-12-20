@@ -12,12 +12,20 @@ dependencies = [
     "numpy>=2.4.6",
     "pillow>=13.0.0",
     # The shared server code (settings, web serving, CLI commands, contracts, the database, the test plugin and the gate).
-    # It brings FastAPI, uvicorn and pydantic at the versions it was tested with; [db] adds SQLAlchemy, Alembic and psycopg.
+    # It brings FastAPI, uvicorn and pydantic at the versions it was tested with; [db] adds SQLAlchemy, Alembic and psycopg; [svg] adds the SVG drawing model, guard and renderer (resvg-py, pillow).
     # While 0.x a minor release may break, so cap below the next minor; dependabot moves the lock inside the range.
-    "resvg-py>=0.5.0",
-    "strata-python[db]>=0.7.15,<0.8",
+    "pydantic-monty>=1.7.0",
+    "strata-python[db,svg]>=1.0.9,<2",
     "tzdata; sys_platform == 'win32'",   # IANA timezone database, needed on Windows for zoneinfo
     "vtracer>=0.6.15",
+    "xmlschema>=4.3.2",
+]
+
+[project.optional-dependencies]
+# Other engines for the code-running tools (`sandbox_runner` setting: eryx, quickjs); Monty is the default and needs nothing here.
+engines = [
+    "pyeryx>=0.17.1; python_version >= '3.12'",  # no wheel for 3.11; eryx: full CPython in WebAssembly (the import name is `eryx`; PyPI's plain `eryx` is another project)
+    "quickjs-rs>=0.4.0",    # QuickJS in WebAssembly, driven from Python: the model writes JavaScript
 ]
 
 [project.scripts]
@@ -73,6 +81,7 @@ fail_under = 95
 
 [tool.ruff]
 line-length = 120
+extend-exclude = ["bench"]  # research driver scripts (bench/README.md): not held to the app's strict style
 target-version = "py311"
 
 [tool.ruff.lint]
@@ -83,6 +92,9 @@ ignore = ["E501"]        # the formatter wraps code; long comments and docstring
 "pytest.importorskip".msg = "Do not skip when a dependency is missing: install it (locally and in CI) and let the test fail if it is not there. A deliberate skip is a marker with a reason, see AGENTS.md (Testing)."
 
 [tool.ruff.lint.per-file-ignores]
+"src/strataagent/xmlinspect.py" = ["RUF001", "RUF002"]    # the tree format uses × and box-drawing characters on purpose
+"tests/unit/test_xmlinspect.py" = ["RUF001", "RUF002"]
+"tests/unit/test_diagrams_svg.py" = ["RUF001"]
 "tests/**" = ["S101", "S104", "S105", "S106", "S108", "S603", "S607"]    # asserts, fake secrets, tmp paths, subprocess of our own CLI
 
 [tool.pyright]

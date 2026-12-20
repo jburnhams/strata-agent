@@ -14,9 +14,11 @@ from strata_python import cli as shared
 from strata_python.tasks import Ticker
 
 from strataagent import __version__, db, engine, llm, settings, store, worker
+from strataagent.models import ReportCluster
 from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, TeamRule
 from strataagent.review import dispatcher as review_dispatcher
 from strataagent.review import queue as review_queue
+from strataagent.review import reveal, shares
 from strataagent.review import runtime as review_runtime
 from strataagent.reviewdata import cli as review_data_cli
 from strataagent.vectorise import agent_harness as vec_agent
@@ -26,6 +28,8 @@ from strataagent.vectorise import sweep as vec_sweep
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
+
+    from strataagent.diagrams.arms import ArmRow, ArmSummary
 
 
 def run_server(host: str, port: int) -> None:
@@ -79,27 +83,39 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_worker(args: argparse.Namespace) -> int:
-    def _pass() -> None:
-        with db.session() as s:
-            touched = worker.tick(s)
-        if args.json:
-            print(json.dumps([r.model_dump(mode="json") for r in touched]))
-        elif touched:
-            for r in touched:
-                print(f"  #{r.id:<4} {r.status:<12} turns={r.turns} job={r.pending_llm_job_id}")
+    from strataagent import reportclusters, reviewretro
+    from strataagent.reviewdata import hints
 
-    if args.once:
-        _pass()
-        return 0
-    ticker = Ticker(  # pragma: no cover - long-running loop
-        max(0.1, float(args.poll_s)), _pass, name="strata-agent-worker", immediately=True
-    )
-    ticker.start()  # pragma: no cover
-    try:  # pragma: no cover
-        threading.Event().wait()
-    except KeyboardInterrupt:  # pragma: no cover
-        ticker.stop()
-    return 0  # pragma: no cover
+    with db.sessions() as new_session:
+        # The grouping waits on the models service's GPU queue, so it runs on a thread of its own (one at a time) instead of holding the pass.
+        grouping = reportclusters.AutoRefresh(
+            hints.strata_embedder(base_url=settings.models_url(), app=reportclusters.EMBED_APP),
+            session_factory=None if args.once else new_session,
+        )
+
+        retros = reviewretro.AutoRetrospect(session_factory=None if args.once else new_session)
+
+        def _pass() -> None:
+            with db.session() as s:
+                touched = worker.tick(s, cluster_reports=grouping, review_retrospect=retros)
+            if args.json:
+                print(json.dumps([r.model_dump(mode="json") for r in touched]))
+            elif touched:
+                for r in touched:
+                    print(f"  #{r.id:<4} {r.status:<12} turns={r.turns} job={r.pending_llm_job_id}")
+
+        if args.once:
+            _pass()
+            return 0
+        ticker = Ticker(  # pragma: no cover - long-running loop
+            max(0.1, float(args.poll_s)), _pass, name="strata-agent-worker", immediately=True
+        )
+        ticker.start()  # pragma: no cover
+        try:  # pragma: no cover
+            threading.Event().wait()
+        except KeyboardInterrupt:  # pragma: no cover
+            ticker.stop()
+        return 0  # pragma: no cover
 
 
 def cmd_runs(args: argparse.Namespace) -> int:
@@ -161,6 +177,14 @@ def cmd_templates(args: argparse.Namespace) -> int:
     return 0
 
 
+def _split_chars_arg(value: str) -> int:
+    """The setting's own rule (0, or 5000 to 150000 characters), so a benchmark arm cannot record a value the product refuses."""
+    try:
+        return settings.valid_split_chars(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+
+
 def cmd_review_bench(a: argparse.Namespace) -> int:
     """`review bench`: one benchmark task from the RB_* variables, findings written to RB_OUT (docs/review.md, Benchmark)."""
     import os
@@ -173,13 +197,19 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
         sys.exit(f"review bench needs {', '.join(missing)} (see ReviewBench's AGENT_CONTRACT.md)")
     from strataagent.review.profiles import profile
 
+    model = a.model or "free"
+    if not a.allow_paid and not settings.is_free_group(model):
+        sys.exit(
+            f"review bench runs evals on a free group only, not {model!r}: use `free`, `free-small`, `free:<model>` "
+            "or pass --allow-paid to spend money on purpose."
+        )
     chosen = profile(a.profile)
     client: llm.LlmClient = llm.StrataModelsClient(settings.models_url(), timeout=settings.review_llm_timeout())
     with db.session() as s:
         out = bench.run_bench_task(
             s,
             env=env,
-            model=a.model or settings.review_model(),
+            model=model,
             llm_client=client,
             enforce_size=not a.no_size_limit,
             passes=a.passes or chosen.passes,
@@ -190,6 +220,15 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
             large_max_comments=chosen.large_max_comments
             if a.large_max_comments is None
             else (None if a.large_max_comments == 0 else a.large_max_comments),
+            split_chars=chosen.split_chars if a.split_chars is None else a.split_chars,
+            sandbox=a.sandbox,
+            tool_shares=settings.review_tool_shares_options()[0]
+            if a.tool_shares is None
+            else shares.parse(a.tool_shares),
+            tool_reveal=settings.review_tool_reveal_options()[0]
+            if a.tool_reveal is None
+            else reveal.parse(a.tool_reveal),
+            report_findings=a.report_findings,
         )
     Path(env["RB_OUT"]).write_text(json.dumps(out, indent=1))
     print(f"  {len(out['findings'])} finding(s) -> {env['RB_OUT']}")
@@ -483,6 +522,188 @@ def cmd_vectorise(args: argparse.Namespace) -> int:
     return 0  # pragma: no cover
 
 
+def cmd_lesson_specs(a: argparse.Namespace) -> int:
+    """Write one lesson spec per factual or conceptual skill of a curriculum export, ready for `lesson`."""
+    from strata_python import lessonspec
+
+    try:
+        graph = lessonspec.load_curriculum(a.curriculum)
+        specs = (
+            [lessonspec.build_spec(graph, a.skill)] if a.skill else lessonspec.build_specs(graph, subjects=a.subject)
+        )
+    except (OSError, ValueError) as e:
+        sys.exit(str(e))
+    if a.band:
+        specs = [sp for sp in specs if sp.band in a.band]
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    for sp in specs:
+        (out / f"{sp.skill}.json").write_text(json.dumps(sp.to_dict(), ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"  wrote {len(specs)} lesson specs to {out}")
+    return 0
+
+
+def cmd_round_review(a: argparse.Namespace) -> int:
+    """Review each kit of a kind of Flashtap round: findings, written to --out as <kind>.json and <kind>.md."""
+    from strataagent.roundreview import harness as rr
+
+    out = Path(a.out) if a.out else None
+    if out:
+        out.mkdir(parents=True, exist_ok=True)
+    try:  # read once, before any run: a typo is an error, not a traceback halfway through the kits
+        note_files = [Path(f).read_text(encoding="utf-8").strip() for f in a.note_file]
+    except OSError as e:
+        sys.exit(f"--note-file: {e}")
+    bad = 0
+    for kit in map(Path, a.kits):
+        with db.session() as s:
+            try:
+                res = rr.run_round_review(
+                    s,
+                    kit,
+                    model=a.model,
+                    solver_model=a.solver_model,
+                    max_turns=a.max_turns,
+                    max_cost_usd=a.max_cost,
+                    audio=a.audio,
+                    extra_notes=[*a.note, *note_files],
+                )
+            except (KeyError, ValueError, RuntimeError) as e:
+                sys.exit(str(e))
+        if out and res.summary:
+            (out / f"{res.kind}.json").write_text(res.model_dump_json(indent=1), encoding="utf-8")
+            (out / f"{res.kind}.md").write_text(rr.to_markdown(res), encoding="utf-8")
+        bad += not res.summary
+        if a.json:
+            print(res.model_dump_json(indent=1))
+        else:
+            by = {sev: sum(1 for f in res.findings if f.severity == sev) for sev in ("blocker", "major", "minor")}
+            print(
+                f"  {res.kind}: run #{res.run.id} status={res.run.status} findings={len(res.findings)} "
+                f"(blocker {by['blocker']}, major {by['major']}, minor {by['minor']}) cost=${res.run.cost_usd:.4f}"
+            )
+            for n in res.notes:
+                print(f"    {n}")
+    return 1 if bad else 0
+
+
+def cmd_lesson(a: argparse.Namespace) -> int:
+    """Write a lesson for each spec: the author iterates until the code checks, the curriculum judge and the sanity reader pass."""
+    from strataagent.lessons import harness as lesson_harness
+
+    out = Path(a.out) if a.out else None
+    if out:
+        out.mkdir(parents=True, exist_ok=True)
+    approved = 0
+    for src in map(Path, a.specs):
+        if not src.is_file():
+            sys.exit(f"No such spec: {src}")
+        spec = json.loads(src.read_text(encoding="utf-8"))
+        with db.session() as s:
+            try:
+                res, lesson = lesson_harness.run_lesson(
+                    s,
+                    spec,
+                    model=a.model,
+                    judge_model=a.judge_model,
+                    sanity_model=a.sanity_model,
+                    priority=a.priority,
+                    max_turns=a.max_turns,
+                    max_cost_usd=a.max_cost,
+                )
+            except (KeyError, ValueError, RuntimeError) as e:
+                sys.exit(str(e))
+        if lesson is not None and out:
+            (out / f"{spec.get('skill', src.stem)}.json").write_text(
+                json.dumps(lesson, ensure_ascii=False, indent=1), encoding="utf-8"
+            )
+        approved += res.approved
+        if a.json:
+            print(res.model_dump_json(indent=1))
+        else:
+            print(
+                f"  {src.name}: run #{res.run.id} status={res.run.status} approved={res.approved} judgements={res.judgements} "
+                f"sanity={res.sanity_runs} unchecked={','.join(res.unchecked_claims) or '-'} cost=${res.run.cost_usd:.4f}"
+            )
+            for n in res.notes:
+                print(f"    {n}")
+    return 0 if approved == len(a.specs) else 1
+
+
+def cmd_story(a: argparse.Namespace) -> int:
+    """Write a story to a spec: the author iterates until the code checks, a blind judge, a sanity reader and a structure reading all pass."""
+    from strataagent.stories import harness as story_harness
+
+    src = Path(a.spec)
+    if not src.is_file():
+        sys.exit(f"No such spec: {src}")
+    spec = json.loads(src.read_text(encoding="utf-8"))
+    with db.session() as s:
+        try:
+            res, story = story_harness.run_story(
+                s,
+                spec,
+                model=a.model,
+                judge_model=a.judge_model,
+                sanity_model=a.sanity_model,
+                priority=a.priority,
+                max_turns=a.max_turns,
+                max_cost_usd=a.max_cost,
+            )
+        except (KeyError, ValueError, RuntimeError) as e:
+            sys.exit(str(e))
+    if story is not None and a.out:
+        Path(a.out).write_text(json.dumps(story, ensure_ascii=False, indent=1), encoding="utf-8")
+    if a.json:
+        print(res.model_dump_json(indent=1))
+        return 0 if res.approved else 1
+    print(
+        f"  run #{res.run.id} status={res.run.status} judgements={res.judgements} sanity={res.sanity_runs} structure={res.structure_runs} cost=${res.run.cost_usd:.4f}"
+    )
+    for note in res.notes:
+        print(f"  {note}")
+    print("  approved: all four checks passed" if res.approved else "  not approved")
+    return 0 if res.approved else 1
+
+
+def cmd_author(a: argparse.Namespace) -> int:
+    """Write an artifact of any registered kind to a brief (docs/authoring.md): the author iterates until the kind's checks pass."""
+    import importlib
+
+    from strataagent.authoring import runner as authoring_runner
+    from strataagent.authoring.kind import KINDS
+
+    importlib.import_module("strataagent.authoring.kinds")
+    if a.kind not in KINDS:
+        sys.exit(f"No such kind: {a.kind} (one of {', '.join(sorted(KINDS))})")
+    kind = KINDS[a.kind]
+    src = Path(a.brief)
+    if not src.is_file():
+        sys.exit(f"No such brief: {src}")
+    brief = json.loads(src.read_text(encoding="utf-8"))
+    models = {**kind.default_models(), **dict(x.split("=", 1) for x in a.models)}
+    with db.session() as s:
+        try:
+            res, artifact = authoring_runner.run_authoring(
+                s, kind, brief, models=models, max_turns=a.max_turns, max_cost_usd=a.max_cost, code_mode=a.code_mode
+            )
+        except (KeyError, ValueError, RuntimeError) as e:
+            sys.exit(str(e))
+    if artifact is not None and a.out:
+        Path(a.out).write_text(json.dumps(artifact, ensure_ascii=False, indent=1), encoding="utf-8")
+    if a.json:
+        print(res.model_dump_json(indent=1))
+        return 0 if res.approved else 1
+    print(
+        f"  run #{res.run.id} authoring run #{res.authoring_run_id} status={res.run.status} candidates={res.candidates} "
+        f"calls={res.calls} cost=${res.run.cost_usd:.4f}"
+    )
+    for note in res.notes:
+        print(f"  {note}")
+    print("  approved: every check passed" if res.approved else "  not approved")
+    return 0 if res.approved else 1
+
+
 def cmd_redraw(a: argparse.Namespace) -> int:
     """Redraw a picture as a clean SVG: the author builds named shapes, a second model judges each step."""
     from strataagent.redraw import harness as redraw_harness
@@ -525,6 +746,400 @@ def cmd_redraw(a: argparse.Namespace) -> int:
     return 0 if res.svg_sha256 is not None else 1
 
 
+def cmd_diagram(a: argparse.Namespace) -> int:
+    """Draw a diagram from a written brief: the author builds named shapes, a second model judges each step."""
+    from strata_python.svg import render
+
+    from strataagent.diagrams import harness as diagram_harness
+    from strataagent.diagrams.brief import DiagramBrief
+
+    src = Path(a.brief)
+    if not src.is_file():
+        sys.exit(f"No such brief: {src}")
+    try:
+        brief = DiagramBrief.model_validate_json(src.read_text())
+    except ValueError as e:
+        sys.exit(f"The brief is not valid: {e}")
+    with db.session() as s:
+        try:
+            res = diagram_harness.run_diagram(
+                s,
+                brief,
+                judge_review=a.judge_review,
+                model=a.model,
+                judge_model=a.judge_model,
+                allow_paid=a.allow_paid,
+                arm=a.arm,
+                profile=a.profile,
+                font_files=a.font or None,
+                priority=a.priority,
+                max_turns=a.max_turns,
+                max_cost_usd=a.max_cost,
+                retrospect=not a.no_retrospective,
+            )
+        except (KeyError, ValueError, RuntimeError) as e:
+            sys.exit(str(e))
+        if res.svg_sha256 is not None and a.out:
+            from strataagent import artifacts
+
+            _, data = artifacts.read_bytes(s, res.svg_sha256)
+            Path(a.out).write_bytes(data)
+            if a.png:
+                fonts = diagram_harness.resolve_fonts(brief, a.font or None)
+                Path(a.png).write_bytes(render.render_svg_to_png(data.decode(), font_files=fonts))
+    if a.json:
+        print(res.model_dump_json(indent=1))
+        return 0 if res.svg_sha256 is not None and not res.problems else 1
+    print(f"  run #{res.run.id} status={res.run.status} judgements={res.judgements} cost=${res.run.cost_usd:.4f}")
+    for note in res.notes:
+        print(f"  {note}")
+    for problem in res.problems:
+        print(f"  code check: {problem}")
+    if a.out and res.svg_sha256 is not None:
+        print(f"  wrote {a.out}")
+    for f in res.findings:
+        print(f"  [{f.priority}] {f.subject_kind}:{f.subject_name}: {f.expected}")
+    return 0 if res.svg_sha256 is not None and not res.problems else 1
+
+
+def _tier_of(file: Path) -> int | None:
+    """The difficulty tier a corpus brief file names (`t<tier>-<slug>.json`)."""
+    n = file.name
+    return int(n[1]) if len(n) > 2 and n[0] == "t" and n[1].isdigit() and n[2] == "-" else None
+
+
+def _print_arm_tables(rows: "list[ArmRow]") -> None:
+    """Quality and cost side by side per arm, overall and per difficulty tier: met share, mean quality, list cost per run
+    and per success, tokens, agent steps and tool calls over the run tree, and `*` for the arms nothing else beats on quality and cost together."""
+    from strataagent.diagrams import arms
+
+    def table(title: str, summary: "list[ArmSummary]") -> None:
+        print(title)
+        print(
+            f"  {'arm':20} {'met':>9} {'fidelity':>8} {'quality':>8} {'$/run':>9} {'$/met':>9} {'tokens':>8} {'steps':>6} {'tools':>6}"
+        )
+        for x in summary:
+            per_met = f"{x.list_cost_per_met_usd:.4f}" if x.list_cost_per_met_usd is not None else "-"
+            quality = f"{x.mean_quality:.2f}" if x.mean_quality is not None else "-"
+            fid = f"{x.mean_fidelity:.2f}" if x.mean_fidelity is not None else "-"
+            print(
+                f"{'*' if x.on_frontier else ' '} {x.arm:20} {x.met:>3}/{x.runs:<3}{x.met_share:>4.0%} {fid:>8} {quality:>8} "
+                f"{x.mean_list_cost_usd:>9.4f} {per_met:>9} {x.mean_tokens:>8} {x.mean_steps:>6} {x.mean_tool_calls:>6}"
+                + (f"  ({x.failed_to_run} did not run)" if x.failed_to_run else "")
+                + (f"  ({x.infra_failures} left out: model service down)" if x.infra_failures else "")
+            )
+        print()
+
+    table("All briefs (list-price cost; * = on the quality and cost frontier)", arms.summarise(rows))
+    for tier in sorted({r.tier for r in rows if r.tier is not None}):
+        table(f"Tier {tier}", arms.summarise(rows, tier=tier))
+
+
+def cmd_diagram_export(a: argparse.Namespace) -> int:
+    """Write the final drawing of every run of the named experiments, one folder per arm (see `diagrams/export.py`)."""
+    from strataagent.diagrams import export
+
+    briefs = {
+        json.loads(f.read_text())["title"]: f.stem
+        for f in sorted(Path(a.corpus).rglob("*.json"))
+        if f.name != "index.json"
+    }
+    with db.session() as s:
+        renames: dict[tuple[str, str], str] = {}
+        for item in cast(list[str], a.rename or []):
+            key, _, new = item.partition("=")
+            experiment, _, arm = key.partition(":")
+            if not (experiment and arm and new):
+                raise SystemExit(f"--rename {item!r}: give EXPERIMENT:ARM=NEW, each part non-empty.")
+            renames[(experiment, arm)] = new
+        manifest = export.export(s, a.experiment, Path(a.out), briefs, rename=renames)
+    print(f"{len(manifest['drawings'])} drawings of {len(manifest['briefs'])} briefs in {a.out}")
+    return 0
+
+
+def cmd_diagram_overview(a: argparse.Namespace) -> int:
+    """Write a copy of a corpus folder in which every brief has a layout overview, written by a model that reads the whole specification."""
+    from strataagent import llm, settings
+    from strataagent.diagrams import overview
+
+    tiers = {t.strip() for t in str(a.tier).split(",")} if a.tier else None
+    client = llm.StrataModelsClient(base_url=settings.models_url())
+    with db.session() as s:
+        done = overview.add_to_corpus(
+            s,
+            Path(a.corpus),
+            Path(a.out),
+            model=a.model,
+            client=client,
+            tiers=tiers,
+            experiment=a.experiment,
+            drawings=Path(a.drawings) if a.drawings else None,
+        )
+    print(f"{len(done)} briefs with an overview in {a.out}")
+    return 0
+
+
+def cmd_diagram_report(a: argparse.Namespace) -> int:
+    """Re-read the diagram runs in the database (or a result file) as quality and cost tables, per arm and per tier."""
+    from strataagent.diagrams import arms
+
+    with db.session() as s:
+        rows = arms.rows_from_db(s, experiment=a.experiment)
+    tiers: dict[str, int] = {}
+    for f in sorted(Path(a.corpus).glob("t*.json")) if a.corpus else []:
+        tier = _tier_of(f)
+        if tier is not None:
+            tiers[json.loads(f.read_text())["title"]] = tier
+    for r in rows:
+        r.tier = tiers.get(r.brief)
+    if a.out:
+        summary = arms.summarise(rows)
+        Path(a.out).write_text(
+            json.dumps(
+                {
+                    "rows": [r.model_dump(mode="json") for r in rows],
+                    "summary": [x.model_dump(mode="json") for x in summary],
+                },
+                indent=1,
+            )
+        )
+    _print_arm_tables(rows)
+    return 0
+
+
+def cmd_diagram_score(a: argparse.Namespace) -> int:
+    """Give every finished diagram run that has no fidelity score one (the strict vision scorer, `diagrams/fidelity.py`)."""
+    from strataagent.diagrams import arms
+
+    with db.session() as s:
+        try:
+            got = arms.score_unscored(s, model=a.model, allow_paid=a.allow_paid)
+        except ValueError as e:
+            sys.exit(str(e))
+    for run_id, value, error in got:
+        print(f"  run #{run_id}: " + (f"fidelity {value:.2f}" if value is not None else f"not scored: {error}"))
+    print(f"scored {sum(1 for _, v, _ in got if v is not None)} of {len(got)}")
+    return 0 if all(v is not None for _, v, _ in got) else 1
+
+
+def cmd_diagram_search(a: argparse.Namespace) -> int:
+    """Find which author, judge and scorer models do best together by simulated annealing (diagrams/search.py), not by running every combination."""
+    from strataagent.diagrams import harness, search
+    from strataagent.diagrams.brief import DiagramBrief
+
+    files: list[Path] = []
+    tiers: set[str] = {t.strip() for t in str(a.tier).split(",")} if a.tier else set()
+    for name in a.briefs:
+        src = Path(name)
+        files += (
+            [f for f in sorted(src.glob("*.json")) if f.name != "index.json" and (not tiers or f.name[1:2] in tiers)]
+            if src.is_dir()
+            else [src]
+        )
+    briefs: list[DiagramBrief] = []
+    for src in files:
+        try:
+            briefs.append(DiagramBrief.model_validate_json(src.read_text()))
+        except (OSError, ValueError) as e:
+            sys.exit(f"{src} is not a valid brief: {e}")
+    if not briefs:
+        sys.exit("No briefs.")
+
+    def models(v: str) -> tuple[str, ...]:
+        return tuple(m.strip() for m in v.split(",") if m.strip())
+
+    from strata_python import search as shared
+
+    scorers = models(a.scorers or a.judges)
+    space = search.space(models(a.authors), models(a.judges), scorers)
+    if a.reference in scorers:
+        print(
+            f"note: the reference scorer {a.reference} is also one of the scorers searched; its own scores are used as they are"
+        )
+    if not a.allow_paid and not harness.is_free_group(
+        a.reference
+    ):  # the reference spends a call per drawing like any scorer
+        sys.exit(
+            f"The reference model {a.reference!r} is not in a free group: use a free model, or pass --allow-paid to spend money on purpose."
+        )
+    ev = search.evaluator(
+        briefs,
+        reference=a.reference,
+        experiment=a.experiment,
+        allow_paid=a.allow_paid,
+        workers=a.parallel,
+        max_turns=a.max_turns,
+        max_cost_usd=a.run_cost,
+        arm=a.arm,
+    )
+    try:
+        records, trail = shared.anneal(
+            space,
+            [b.title for b in briefs],
+            ev,
+            steps=a.steps,
+            probe=a.probe,
+            top_up=a.top_up,
+            margin=a.margin,
+            cost_weight=a.cost_weight,
+            t0=a.temperature,
+            cooling=a.cooling,
+            seed=a.seed,
+            max_cost=a.max_cost,
+            log=print,
+        )
+    except ValueError as e:
+        sys.exit(str(e))
+    ranked = shared.ranking(records, cost_weight=a.cost_weight)
+    print()
+    print("ranking (reference fidelity; own gap = the combination's scorer's distance from the reference):")
+    for r in ranked:
+        gap = r.gap()
+        print(
+            f"  {r.mean or 0:.3f} on {r.n:2}  {search.label(r.point)}  ${r.cost_per_run or 0:.4f}/run (total ${r.cost:.3f}, measuring ${r.overhead:.3f})"
+            + (f"  own gap {gap:.3f}" if gap is not None else "")
+        )
+    if a.out:
+        Path(a.out).write_text(
+            json.dumps(
+                {
+                    "experiment": a.experiment,
+                    "reference": a.reference,
+                    "seed": a.seed,
+                    "combos": [
+                        {
+                            "author": r.point[0],
+                            "judge": r.point[1],
+                            "scorer": r.point[2],
+                            "mean": r.mean,
+                            "n": r.n,
+                            "cost": r.cost,
+                            "measuring_cost": r.overhead,
+                            "cost_per_run": r.cost_per_run,
+                            "value": r.value(a.cost_weight),
+                            "fidelity": r.values,
+                            "own": r.aux,
+                            "gap": r.gap(),
+                        }
+                        for r in shared.ranking(records, min_n=0, cost_weight=a.cost_weight)
+                    ],
+                    "steps": [
+                        {
+                            "index": t.index,
+                            "combo": search.label(t.point),
+                            "briefs": t.items,
+                            "value": t.value,
+                            "accepted": t.accepted,
+                            "temperature": t.temperature,
+                            "best": search.label(t.best) if t.best else None,
+                        }
+                        for t in trail
+                    ],
+                },
+                indent=1,
+            )
+        )
+    return 0
+
+
+def cmd_diagram_arms(a: argparse.Namespace) -> int:
+    """Run the same briefs through the chosen arms (default shapes and svg; `--ladder` for the five-step ladder) and say which met them more often."""
+    from strataagent.diagrams import arms
+    from strataagent.diagrams.brief import DiagramBrief
+
+    briefs: list[DiagramBrief] = []
+    files: list[Path] = []
+    tier_of_title: dict[str, int] = {}
+    for name in a.briefs:
+        src = Path(name)
+        if src.is_dir():  # a corpus folder: every brief in it, optionally only some tiers (file names start t<tier>-)
+            tiers: set[str] = {t.strip() for t in str(a.tier).split(",")} if a.tier else set()
+            files += [
+                f for f in sorted(src.glob("*.json")) if f.name != "index.json" and (not tiers or f.name[1:2] in tiers)
+            ]
+        else:
+            files.append(src)
+    if a.look:
+        from strataagent.diagrams import looks
+
+        try:
+            looks.resolve(a.look)
+        except ValueError as e:
+            sys.exit(f"--look: {e}")
+    for src in files:
+        if not src.is_file():
+            sys.exit(f"No such brief: {src}")
+        try:
+            brief = DiagramBrief.model_validate_json(src.read_text())
+            briefs.append(brief.with_look(a.look) if a.look else brief)
+        except ValueError as e:
+            sys.exit(f"{src} is not a valid brief: {e}")
+        tier = _tier_of(src)
+        if tier is not None:
+            tier_of_title[briefs[-1].title] = tier
+    chosen: list[str] = list(arms.LADDER) if a.ladder else (a.arms.split(",") if a.arms else ["shapes", "svg"])
+    for arm in chosen:
+        if arms.specialist_model(arm) is not None:
+            continue
+        try:
+            arms.parse_arm(arm)
+        except ValueError as e:
+            sys.exit(str(e))
+    earlier: list[ArmRow] = []
+    with db.session() as s, db.sessions() as session_factory:
+        if a.resume:  # carry on: runs already in the database count, and only the missing ones run
+            earlier = [
+                r
+                for r in arms.rows_from_db(s, experiment=a.experiment)
+                if not r.infra and r.brief in {b.title for b in briefs}
+            ]
+        rows = arms.compare(
+            s,
+            briefs,
+            arms=chosen,
+            runs=a.runs,
+            model=a.model,
+            judge_model=a.judge_model,
+            allow_paid=a.allow_paid,
+            font_files=a.font or None,
+            max_turns=a.max_turns,
+            max_cost_usd=a.max_cost,
+            retrospect=False,
+            score=not a.no_score,
+            score_model=a.score_model,
+            workers=a.parallel,
+            session_factory=session_factory,
+            skip={(r.brief, r.arm, r.repeat) for r in earlier},
+            experiment=a.experiment,
+            judge_cites=a.judge_cites,
+            judge_review=a.judge_review,
+        )
+    rows = [*earlier, *rows]
+    for r in rows:
+        r.tier = tier_of_title.get(r.brief)
+    summary = arms.summarise(rows)
+    if a.out:
+        Path(a.out).write_text(
+            json.dumps(
+                {
+                    "rows": [r.model_dump(mode="json") for r in rows],
+                    "summary": [x.model_dump(mode="json") for x in summary],
+                },
+                indent=1,
+            )
+        )
+    for r in rows:
+        mark = (
+            "met"
+            if r.met
+            else ("error: " + r.error if r.error else f"not met ({r.status}; {len(r.problems)} code problems)")
+        ) + (f" (not scored: {r.score_error})" if r.score_error else "")
+        print(f"  {r.brief[:40]:40} {r.arm:20} #{r.repeat} {mark}  turns={r.turns} cost=${r.cost_usd:.4f}")
+    print()
+    _print_arm_tables(rows)
+    return 0
+
+
 def cmd_retrospective(a: argparse.Namespace) -> int:
     """Have a model read a run's record and file what got in its way as problem reports."""
     from strataagent import llm, retrospective
@@ -542,6 +1157,59 @@ def cmd_retrospective(a: argparse.Namespace) -> int:
         print(f"[{f.priority}] {f.subject_kind}:{f.subject_name}\n  {f.problem}\n  would help: {f.expected}")
     if not found:
         print("Nothing found.")
+    return 0
+
+
+def cmd_clusters(a: argparse.Namespace) -> int:
+    """List the groups of problem reports or learnings; `refresh` first embeds what is new, regroups and names."""
+    from strataagent import llm, reportclusters
+    from strataagent.reviewdata import hints
+
+    if a.action == "refresh":
+        client = None if a.no_names else llm.StrataModelsClient(base_url=settings.models_url())
+        embedder = hints.strata_embedder(base_url=settings.models_url(), app=reportclusters.EMBED_APP)
+        with db.session() as s:
+            try:
+                results = reportclusters.refresh(
+                    s, embedder=embedder, similarity=a.similarity, client=client, title_model=a.model
+                )
+            except (RuntimeError, ValueError) as e:
+                sys.exit(f"error: {e}")
+        for r in results:
+            print(f"{r.kind}: {r.reports} reports in {r.clusters} groups ({r.embedded} embedded, {r.named} named)")
+        return 0
+    if a.action in ("resolve", "reopen", "set-status"):
+        if a.id is None:
+            sys.exit(f"error: {a.action} needs a group id")
+        if a.action == "set-status" and a.status is None:
+            sys.exit("error: set-status needs --status")
+        with db.session() as s:
+            group = s.get(ReportCluster, a.id)
+            if group is None:
+                sys.exit(f"error: no report cluster {a.id}")
+            # resolve and reopen mean the status that fits the group's kind: a problem is resolved or open, a learning is rejected or a candidate
+            fits = {
+                "problem": {"resolve": "resolved", "reopen": "open"},
+                "learning": {"resolve": "rejected", "reopen": "candidate"},
+            }
+            status = fits[group.kind].get(a.action) or str(a.status)
+            try:
+                changed = reportclusters.set_cluster_status(s, a.id, status)
+            except (KeyError, ValueError) as e:
+                sys.exit(f"error: {e}")
+        print(f"group #{a.id}: {changed} reports set to {status}")
+        return 0
+    with db.session() as s:
+        groups = reportclusters.list_clusters(s, a.kind, min_size=a.min_size, only_open=a.open)
+    if a.json:
+        print(json.dumps([g.model_dump(mode="json") for g in groups], indent=2))
+        return 0
+    for g in groups:
+        who = "named" if g.named_by_model else "auto"
+        print(
+            f"#{g.id}\t{g.size} reports\t{g.open} open\t{g.blockers} blockers\t{g.runs} runs\t[{who}] {g.title}"
+            + (f"\n\t{g.summary}" if g.summary else "")
+        )
     return 0
 
 
@@ -715,7 +1383,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     rb = rsub.add_parser(
         "bench", help="review one ReviewBench task (RB_* variables, AGENT_CONTRACT.md) and write its findings file"
     )
-    rb.add_argument("--model", help="override the review_model setting")
+    rb.add_argument(
+        "--model",
+        help="reviewer model for the eval: a free group only (`free`, `free-small`, `free:<model>`); default `free`. Not the review_model setting, which is the real harness",
+    )
+    rb.add_argument(
+        "--allow-paid", action="store_true", help="let the eval use a model that is not on a free group (spends money)"
+    )
     rb.add_argument(
         "--profile",
         choices=["normal", "extended"],
@@ -738,6 +1412,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="override the profile's comment limit for a large pull request (0: no limit)",
     )
     rb.add_argument(
+        "--split-chars",
+        type=_split_chars_arg,
+        metavar="N",
+        help="override the profile's split size: a diff over N characters is split between reviewers (0: never, the default of every profile; 18000 is the size measured)",
+    )
+    rb.add_argument(
         "--no-large",
         action="store_true",
         help="review a pull request over the size limits as one piece (with --no-size-limit) instead of splitting it between reviewers",
@@ -746,6 +1426,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--no-size-limit",
         action="store_true",
         help="review large diffs too (the product skips them): measures the reviewer alone",
+    )
+    rb.add_argument(
+        "--sandbox",
+        action="store_true",
+        help="give the reviewer `run_python`: Python in the sandbox with the repository tools as functions (review/codetools.py; experiment)",
+    )
+    rb.add_argument(
+        "--tool-shares",
+        metavar="NAME=PERCENT,...",
+        help="offer each named tool to this share of pull request heads, drawn per head (review/shares.py), e.g. History=50; default: the review_tool_shares setting",
+    )
+    rb.add_argument(
+        "--tool-reveal",
+        metavar="NAME=brief|deferred,...",
+        help="show each named tool in stages (review/reveal.py): `brief` is a one-line description until first use, `deferred` loads it on request; default: the review_tool_reveal setting",
+    )
+    rb.add_argument(
+        "--report-findings",
+        action="store_true",
+        help="give every reviewer `ReportFindings` (findings recorded as they are made, each with a timestamp in the run's events), not only a large pull request's",
     )
     rb.set_defaults(fn=cmd_review_bench)
     ri = rsub.add_parser("bench-import", help="store a judged ReviewBench run folder in the records")
@@ -825,6 +1525,273 @@ def main(argv: Sequence[str] | None = None) -> int:
     rd.add_argument("--json", action="store_true")
     rd.add_argument("--no-retrospective", action="store_true", help="skip the after-run analysis")
     rd.set_defaults(fn=cmd_redraw)
+    dg = sub.add_parser("diagram", help="draw a diagram from a written brief, judged by a second model at each step")
+    dg.add_argument(
+        "brief", help="the diagram brief (JSON: title, size, palette, elements, labels, relations, requirements)"
+    )
+    dg.add_argument("--out", help="write the last approved SVG here")
+    dg.add_argument("--png", help="with --out: also write its render here")
+    dg.add_argument(
+        "--font",
+        action="append",
+        help="a .ttf/.otf file labels are drawn in (repeatable; default: the diagram_font setting, else the bundled font for the brief's font_family)",
+    )
+    dg.add_argument("--model", help="author model id (default: diagram_model setting)")
+    dg.add_argument("--judge-model", help="judge model id (default: diagram_judge_model setting)")
+    dg.add_argument(
+        "--arm",
+        choices=["shapes", "svg"],
+        default="shapes",
+        help="how the author draws: with shape tools (default), or by writing the SVG itself, whole or a part at a time",
+    )
+    dg.add_argument(
+        "--allow-paid",
+        action="store_true",
+        help="allow a model outside the free groups (diagrams use only free ones by default)",
+    )
+    dg.add_argument("--priority", choices=list(settings.PRIORITIES), default="high")
+    dg.add_argument(
+        "--profile",
+        help="svg arm: what the author is given (diagrams/profiles.py): full (default), direct_xml, monty_strings, monty_xml, monty_domain, monty_inspect",
+    )
+    dg.add_argument("--max-turns", type=int, default=30)
+    dg.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the run tree, judge included")
+    dg.add_argument("--json", action="store_true")
+    dg.add_argument("--no-retrospective", action="store_true", help="skip the after-run analysis")
+    dg.add_argument(
+        "--judge-review",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="svg arm: the judge is a reviewer with the source and crops (the default); --no-judge-review is the pairwise judge",
+    )
+    dg.set_defaults(fn=cmd_diagram)
+    ds_ = sub.add_parser(
+        "diagram-search",
+        help="find the best author, judge and scorer models by simulated annealing over random combinations, not a full grid",
+    )
+    ds_.add_argument("briefs", nargs="+", help="diagram brief files, or a corpus folder")
+    ds_.add_argument("--tier", help="with a corpus folder: only these difficulty tiers, e.g. 3,4")
+    ds_.add_argument("--experiment", required=True, help="name kept on every run (as NAME/author+judge+scorer)")
+    ds_.add_argument("--authors", required=True, help="comma-separated author model ids")
+    ds_.add_argument("--judges", required=True, help="comma-separated judge model ids (a vision model, not the author)")
+    ds_.add_argument("--scorers", help="comma-separated scorer model ids (default: the judges)")
+    ds_.add_argument(
+        "--reference", required=True, help="the one fixed vision model that scores every combination's drawings alike"
+    )
+    ds_.add_argument(
+        "--arm", default="svg:monty_xml", help="the arm every combination draws with (default svg:monty_xml)"
+    )
+    ds_.add_argument("--steps", type=int, default=12, help="annealing steps (each evaluates one combination)")
+    ds_.add_argument("--probe", type=int, default=4, help="briefs a new combination is first tried on")
+    ds_.add_argument("--top-up", type=int, default=8, help="more briefs given to one that is not clearly behind")
+    ds_.add_argument(
+        "--margin", type=float, default=0.10, help="how far behind the best a probe may be and still get more briefs"
+    )
+    ds_.add_argument(
+        "--cost-weight",
+        type=float,
+        default=0.0,
+        help="fidelity given up per USD of list cost per run: the search maximises mean fidelity less this times the cost of a run (0: fidelity only; cost is reported either way)",
+    )
+    ds_.add_argument("--temperature", type=float, default=0.10, help="starting temperature, in fidelity units")
+    ds_.add_argument("--cooling", type=float, default=0.85, help="temperature multiplier per step")
+    ds_.add_argument("--seed", type=int, default=0)
+    ds_.add_argument("--parallel", type=int, default=3, help="how many runs at once")
+    ds_.add_argument("--max-turns", type=int, default=30)
+    ds_.add_argument("--run-cost", type=float, default=1.0, help="most one run may spend, USD")
+    ds_.add_argument("--max-cost", type=float, help="stop the search when this much has been spent, USD")
+    ds_.add_argument("--allow-paid", action="store_true")
+    ds_.add_argument("--out", help="write the ranking and the steps here (JSON)")
+    ds_.set_defaults(fn=cmd_diagram_search)
+    da = sub.add_parser(
+        "diagram-arms", help="run the same briefs through both diagram arms (shape tools, written SVG) and compare"
+    )
+    da.add_argument(
+        "briefs", nargs="+", help="diagram brief files, or a folder of them (see docs/diagram-briefs/, corpus/)"
+    )
+    da.add_argument(
+        "--tier", help="with a corpus folder: only these difficulty tiers, e.g. 3,4 (docs/diagram-briefs/corpus/)"
+    )
+    da.add_argument(
+        "--look",
+        help="draw every brief in this look (replaces the brief's own colours; see diagrams/looks.py); use a separate database per look",
+    )
+    da.add_argument(
+        "--experiment",
+        help="a name for this comparison, kept on every run it makes (diagram-report --experiment NAME reads them back; "
+        "--resume carries on only that experiment's runs)",
+    )
+    da.add_argument("--runs", type=int, default=1, help="runs per brief per arm")
+    da.add_argument(
+        "--resume",
+        action="store_true",
+        help="carry on a stopped comparison: runs already in the database count, only the missing ones run",
+    )
+    da.add_argument(
+        "--no-score", action="store_true", help="skip the strict fidelity score of each drawing (one model call)"
+    )
+    da.add_argument("--score-model", help="the model that scores each drawing (default: the judge model)")
+    da.add_argument("--parallel", type=int, default=1, help="how many runs at once (each has its own database session)")
+    da.add_argument(
+        "--arms",
+        help="comma-separated arms: shapes, svg (everything), or svg:<profile> (default: shapes,svg); profiles are in diagrams/profiles.py",
+    )
+    da.add_argument(
+        "--ladder",
+        action="store_true",
+        help="the ladder: svg:direct_xml (baseline), monty_strings, monty_xml, monty_domain, monty_inspect",
+    )
+    da.add_argument("--out", help="write every row and the summary here (JSON)")
+    da.add_argument("--font", action="append", help="a .ttf/.otf file labels are drawn in (repeatable)")
+    da.add_argument("--model", help="author model id (default: diagram_model setting)")
+    da.add_argument("--judge-model", help="judge model id (default: diagram_judge_model setting)")
+    da.add_argument(
+        "--judge-cites",
+        action="store_true",
+        help="svg arms: the judge must cite the requirement line behind each complaint; an uncited complaint does not count",
+    )
+    da.add_argument(
+        "--judge-review",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="svg arms: the judge is a reviewer with the SVG source, the diff, measurements and high-resolution crops "
+        "(the default); --no-judge-review is the pairwise look at two PNGs",
+    )
+    da.add_argument("--allow-paid", action="store_true", help="allow a model outside the free groups")
+    da.add_argument("--max-turns", type=int, default=30)
+    da.add_argument("--max-cost", type=float, default=1.0, help="USD budget per run, judge included")
+    da.set_defaults(fn=cmd_diagram_arms)
+    dr = sub.add_parser(
+        "diagram-report",
+        help="re-read the diagram runs in the database as quality and cost tables, per arm and per tier",
+    )
+    dr.add_argument("--experiment", help="only the runs of the comparison made with this --experiment name")
+    dr.add_argument("--corpus", help="the corpus folder, to assign each brief its difficulty tier")
+    dr.add_argument("--out", help="also write the rows and summaries as JSON")
+    dr.set_defaults(fn=cmd_diagram_report)
+    dx = sub.add_parser(
+        "diagram-export",
+        help="write the drawings of experiments' diagram runs as files (SVG, PNG, manifest) for blind judging elsewhere",
+    )
+    dx.add_argument("--experiment", action="append", required=True, help="an experiment name (repeatable)")
+    dx.add_argument("--corpus", required=True, help="the corpus folder: briefs are named by their file")
+    dx.add_argument("--out", required=True, help="the folder to write one folder per arm and manifest.json into")
+    dx.add_argument(
+        "--rename",
+        action="append",
+        help="EXPERIMENT:ARM=NEW: call an experiment's arm NEW (repeatable), to keep one arm of two experiments apart",
+    )
+    dx.set_defaults(fn=cmd_diagram_export)
+    do = sub.add_parser(
+        "diagram-overview",
+        help="copy a corpus folder with a layout overview written into every brief (a model reads the whole specification)",
+    )
+    do.add_argument("corpus", help="the corpus folder")
+    do.add_argument("--out", required=True, help="the folder to write the briefs with overviews into")
+    do.add_argument("--model", required=True, help="the model that writes the overviews")
+    do.add_argument("--tier", help="only these tiers, comma separated (file names start t<tier>-)")
+    do.add_argument("--experiment", help="tag the overview runs with this experiment name")
+    do.add_argument(
+        "--drawings", help="a folder of finished <brief>.svg drawings: write each overview backwards from its drawing"
+    )
+    do.set_defaults(fn=cmd_diagram_overview)
+    ds = sub.add_parser("diagram-score", help="score finished diagram runs that have no fidelity score yet")
+    ds.add_argument("--model", help="the scoring model (default: the judge model)")
+    ds.add_argument("--allow-paid", action="store_true", help="allow a scoring model that is not on a free group")
+    ds.set_defaults(fn=cmd_diagram_score)
+
+    sp = sub.add_parser(
+        "lesson-specs", help="write a lesson spec for each factual or conceptual skill of a curriculum export"
+    )
+    sp.add_argument("curriculum", help="the curriculum folder (subjects/, mappings/), a learning-research style export")
+    sp.add_argument("--out", required=True, help="folder to write one <skill>.json spec into")
+    sp.add_argument("--skill", help="only this skill id")
+    sp.add_argument("--subject", action="append", default=[], help="only this subject folder (repeatable)")
+    sp.add_argument("--band", action="append", default=[], help="only this band, such as L0.3 (repeatable)")
+    sp.set_defaults(fn=cmd_lesson_specs)
+    sp = sub.add_parser(
+        "round-review", help="review a kind of Flashtap round from its kit (`flashtap kinds kit`): findings per kind"
+    )
+    sp.add_argument("kits", nargs="+", help="kit folders, each holding kit.json")
+    sp.add_argument("--out", help="folder to write <kind>.json and <kind>.md into")
+    sp.add_argument("--model", help="reviewer model id (default: round_review_model setting)")
+    sp.add_argument("--solver-model", help="solver model id (default: round_review_solver_model setting)")
+    sp.add_argument("--max-turns", type=int, default=80)
+    sp.add_argument("--max-cost", type=float, default=2.0, help="USD budget for each review")
+    sp.add_argument("--json", action="store_true")
+    sp.add_argument(
+        "--audio",
+        action="store_true",
+        help="also review the audio (Listen): off by default, what matters is what a round is told to say; "
+        "for a kind that would benefit. Pre-recorded sounds and clips under half a second are never listened to",
+    )
+    sp.add_argument("--note", action="append", default=[], help="an instruction to the reviewer (repeatable)")
+    sp.add_argument(
+        "--note-file", action="append", default=[], help="a file of instructions to the reviewer (repeatable)"
+    )
+    sp.set_defaults(fn=cmd_round_review)
+    sp = sub.add_parser("lesson", help="write a lesson for each spec, iterating until three separate checks pass")
+    sp.add_argument("specs", nargs="+", help="lesson spec files (from lesson-specs)")
+    sp.add_argument("--out", help="folder to write each passing lesson into as <skill>.json")
+    sp.add_argument("--model", help="author model id (default: lesson_model setting)")
+    sp.add_argument("--judge-model", help="curriculum judge model id (default: lesson_judge_model setting)")
+    sp.add_argument("--sanity-model", help="sanity checker model id (default: lesson_sanity_model setting)")
+    sp.add_argument("--priority", choices=["high"], default="high", help="a lesson run is synchronous: high only")
+    sp.add_argument("--max-turns", type=int, default=16)
+    sp.add_argument("--max-cost", type=float, default=1.0, help="USD budget for each run")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_lesson)
+    sp = sub.add_parser("story", help="write a listening story to a spec, iterating until four separate checks pass")
+    sp.add_argument("spec", help="the story spec (JSON), as the strata-models story roles take it")
+    sp.add_argument("--out", help="write the passing story JSON here")
+    sp.add_argument("--model", help="author model id (default: story_model setting)")
+    sp.add_argument("--judge-model", help="blind judge model id (default: story_judge_model setting)")
+    sp.add_argument("--sanity-model", help="sanity checker model id (default: story_sanity_model setting)")
+    sp.add_argument("--priority", choices=["high"], default="high", help="a story run is synchronous: high only")
+    sp.add_argument("--max-turns", type=int, default=24)
+    sp.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the run")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_story)
+    sp = sub.add_parser(
+        "author", help="write an artifact of any kind to a brief; every candidate is kept (docs/authoring.md)"
+    )
+    sp.add_argument("kind", help="the kind (round_spec)")
+    sp.add_argument("brief", help="the brief (JSON), as the kind takes it")
+    sp.add_argument("--out", help="write the passing artifact JSON here")
+    sp.add_argument(
+        "--models", nargs="*", default=[], metavar="ROLE=MODEL", help="override a role's model (author, review, sanity)"
+    )
+    sp.add_argument("--max-turns", type=int, default=24)
+    sp.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the author's run")
+    sp.add_argument(
+        "--code-mode",
+        choices=["off", "python"],
+        help="give the author `run_python` (or not); by default each run draws from the authoring_code_mode setting",
+    )
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_author)
+    cl = sub.add_parser(
+        "clusters", help="group problem reports or learnings that say the same thing (list, refresh, resolve)"
+    )
+    cl.add_argument(
+        "action",
+        nargs="?",
+        default="list",
+        choices=["list", "refresh", "resolve", "reopen", "set-status"],
+        help="list (default); refresh embeds new reports, regroups and names; resolve/reopen/set-status change every report of group ID (resolve and reopen use the status that fits the kind: resolved/open for problems, rejected/candidate for learnings)",
+    )
+    cl.add_argument("id", nargs="?", type=int, help="group id, for resolve, reopen and set-status")
+    cl.add_argument("--kind", choices=["problem", "learning"], default="problem")
+    cl.add_argument("--min-size", type=int, default=1, help="only groups of at least this many reports")
+    cl.add_argument("--open", action="store_true", help="only groups with reports still to deal with")
+    cl.add_argument("--status", help="for set-status: the status to give every report of the group")
+    cl.add_argument(
+        "--similarity", type=float, help="refresh: average similarity to merge (default: cluster_similarity)"
+    )
+    cl.add_argument("--model", help="refresh: model that names groups (default: cluster_title_model)")
+    cl.add_argument("--no-names", action="store_true", help="refresh: embed and group only, no naming model")
+    cl.add_argument("--json", action="store_true")
+    cl.set_defaults(fn=cmd_clusters)
     rt = sub.add_parser("retrospective", help="have a model read a finished run and file what got in its way")
     rt.add_argument("run_id", type=int)
     rt.add_argument("--model", help="model id (default: retrospective_model setting)")

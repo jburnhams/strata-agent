@@ -571,9 +571,11 @@ def gate_followup(
     reconcile_ids: Sequence[str],
     args: dict[str, Any],
     carried: Mapping[int, dict[str, Any]] | None = None,
+    *,
+    max_findings: int | None = findings_mod.MAX_FINDINGS,
 ) -> list[str]:
     """Completion gate for a follow-up review: validates new findings, thread reconciliation and the answers about carried findings."""
-    problems = findings_mod.gate(full_diff, args)
+    problems = findings_mod.gate(full_diff, args, max_findings=max_findings)
     problems += carried_problems(full_diff, carried or {}, args.get("carried_updates"))
     found, _ = findings_mod.parse_findings(args.get("findings"))
     if interdiff is not None and NEW_FINDINGS_SCOPE == "delta":

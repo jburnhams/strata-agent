@@ -42,3 +42,16 @@ def test_zero_turns_the_settle_wait_off_but_a_zero_timeout_is_refused():
     assert settings.review_settle() == 0
     with pytest.raises(ValueError, match="more than zero"):
         settings.SETTINGS.save({"review_llm_timeout": "0"})
+
+
+@pytest.mark.parametrize("name", ["cluster_similarity", "cluster_merge_similarity"])
+@pytest.mark.parametrize("bad", ["abc", "nan", "inf", "0.2", "1.5"])
+def test_a_clustering_threshold_must_be_a_number_between_a_half_and_nearly_one(name: str, bad: str):
+    with pytest.raises(ValueError, match=r"0\.5 to 0\.99"):
+        settings.SETTINGS.save({name: bad})
+
+
+def test_a_clustering_threshold_in_range_is_kept():
+    settings.SETTINGS.save({"cluster_similarity": "0.9", "cluster_merge_similarity": "0.75"})
+    assert settings.cluster_similarity() == 0.9
+    assert settings.cluster_merge_similarity() == 0.75

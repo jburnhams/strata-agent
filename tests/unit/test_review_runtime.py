@@ -141,3 +141,16 @@ def test_make_runtime_takes_the_details_address_from_the_setting() -> None:
 def test_the_details_address_must_be_a_plain_http_address(bad: str) -> None:
     with pytest.raises(ValueError, match="review_details_url"):
         settings.SETTINGS.save({"review_details_url": bad})
+
+
+def test_the_real_harness_defaults_to_the_small_group() -> None:
+    assert settings.SETTINGS.get("review_model") == "small"
+
+
+def test_bench_evals_refuse_a_paid_model_unless_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    for k in ("RB_PR_JSON", "RB_REPO", "RB_OUT"):
+        monkeypatch.setenv(k, "/nonexistent")
+    with pytest.raises(SystemExit, match="free group only"):
+        cli.main(["review", "bench", "--model", "claude-haiku-5-5-api"])
+    with pytest.raises(SystemExit, match="free group only"):
+        cli.main(["review", "bench", "--model", "small"])

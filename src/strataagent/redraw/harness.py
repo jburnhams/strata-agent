@@ -29,14 +29,14 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 from strata_python.contracts import ApiModel
+from strata_python.svg import Drawing, Shape, render, validate_shape
+from strata_python.svg import guard as svg_guard
 
 from strataagent import artifacts, engine, llm, retrospective, settings, store
 from strataagent.builtins import keel_builtin_tools
 from strataagent.models import AgentRun, RunEvent
 from strataagent.redraw import colour, compare, judge, lattice, motifs, overlay, parts
-from strataagent.redraw.drawing import Drawing, Shape, validate_shape
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
-from strataagent.vectorise import render, svg_guard
 
 WORKLOAD = "redraw"
 TEMPLATE = "redraw.draw"
@@ -140,6 +140,9 @@ class RedrawSession:
             self.approved_version = self.version
             self.approved_done = done
         else:
+            self.approved_done = self.approved_done or (
+                done and self.approved_version > 0
+            )  # a "same" verdict that is good enough settles an approved drawing
             self.drawing = self.approved.model_copy(deep=True)
             self.snapshot()
 
@@ -735,7 +738,7 @@ def build_tool_group(vs: RedrawSession) -> ToolGroup:
         vs.judgements += 1
         vs.last = verdict
         kept = verdict.verdict == "better"
-        vs.apply_judgement(kept=kept, done=kept and verdict.done == "yes")
+        vs.apply_judgement(kept=kept, done=judge.settles(verdict.verdict, verdict.done, kept))
         # In the result, so the run's own record says which drawing each verdict accepted.
         accepted = (
             [_store(ctx, vs.approved.to_svg().encode(), kind="redraw_svg", media_type="image/svg+xml")] if kept else []
@@ -1079,7 +1082,9 @@ def rebuild_session(
             vs.judgements += 1
             vs.apply_judgement(
                 kept=bool(recorded.get("kept")),
-                done=recorded.get("good_enough_to_stop") == "yes" and bool(recorded.get("kept")),
+                done=judge.settles(
+                    recorded.get("verdict"), recorded.get("good_enough_to_stop"), bool(recorded.get("kept"))
+                ),
             )
             continue
         arguments = cast(dict[str, Any], call.get("arguments") or {})

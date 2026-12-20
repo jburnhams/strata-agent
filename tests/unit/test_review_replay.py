@@ -35,11 +35,19 @@ class Matcher:
 
 def test_arms_follow_the_review_profiles() -> None:
     table = replay.arms("small")
-    assert set(table) == {"normal", "extended"}
+    assert {"normal", "extended", "normal-similar", "normal-themes"} <= set(table)
     assert table["normal"].passes == 1
     assert table["extended"].passes == 2
     assert table["extended"].max_comments is None
     assert table["normal"].config()["model"] == "small"
+    u = table["u-report"]
+    assert u.uncapped
+    assert u.max_comments is None
+    assert u.large_max_comments is None
+    assert u.report_findings
+    assert table["u-compact-mid"].compaction == (80_000, 4)
+    assert "uncapped" in u.config()
+    assert "uncapped" not in table["normal"].config()  # an earlier arm keeps its configuration
     assert table["normal"].config()["version"] == replay.ARM_VERSION
 
 
@@ -292,6 +300,162 @@ def test_score_dir_scores_new_results_once_and_reports_errors(tmp_path: Path) ->
     assert (
         json.loads(path.with_suffix(".score.json").read_text())["scored"] is True
     )  # an error is not saved over a score
+
+
+def test_score_dir_scores_in_parallel_and_keeps_the_order(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    rows = []
+    for n in range(1, 7):
+        rows.append({"repo": "ada/app", "number": n, "sets": ["findings"], "gold": GOLD, "fix": None})
+        path = replay.result_path(out, "normal", "ada/app", n, 0)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({**result(FINDINGS), "number": n}))
+    (out / "targets.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    m = Matcher('{"matches": [{"gold": 1, "posted": [1]}]}')
+    seen: list[int] = []
+    scores = replay.score_dir(m, "small", out, workers=4, progress=lambda i, n: seen.append(i))
+    assert [s["number"] for s in scores] == [1, 2, 3, 4, 5, 6]
+    assert all(s["gold_matched"] == 1 for s in scores)
+    assert len(m.asked) == 6
+    assert seen == [1, 2, 3, 4, 5, 6]
+    assert all(
+        replay.result_path(out, "normal", "ada/app", n, 0).with_suffix(".score.json").exists() for n in range(1, 7)
+    )
+
+
+def test_score_dir_bulk_submits_everything_at_low_priority_then_collects(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    rows = []
+    for n in range(1, 5):
+        rows.append({"repo": "ada/app", "number": n, "sets": ["findings"], "gold": GOLD, "fix": None})
+        path = replay.result_path(out, "normal", "ada/app", n, 0)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({**result(FINDINGS), "number": n}))
+    (out / "targets.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+    class Bulk(Matcher):
+        def __init__(self) -> None:
+            super().__init__('{"matches": [{"gold": 1, "posted": [1]}]}')
+            self.sent: list[llm.LlmRequest] = []
+            self.polled: dict[int, int] = {}
+
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            raise AssertionError("bulk scoring submits, it does not call")
+
+        def submit_async(self, req: llm.LlmRequest) -> int:
+            self.sent.append(req)
+            return len(self.sent)
+
+        def poll_async(self, job_id: int) -> llm.LlmResponse | None:
+            self.polled[job_id] = self.polled.get(job_id, 0) + 1
+            if self.polled[job_id] == 1:
+                return None  # not yet
+            return llm.LlmResponse(text=self.text)
+
+    m = Bulk()
+    scores = replay.score_dir(m, "small", out, workers=2, bulk=True, poll_s=0)
+    assert len(m.sent) == 4
+    assert {r.priority for r in m.sent} == {"low"}
+    assert [s["number"] for s in scores] == [1, 2, 3, 4]
+    assert all(s["gold_matched"] == 1 for s in scores)
+
+
+def _bulk_dir(tmp_path: Path, n: int = 4) -> Path:
+    out = tmp_path / "out"
+    out.mkdir(parents=True)
+    rows = []
+    for k in range(1, n + 1):
+        rows.append({"repo": "ada/app", "number": k, "sets": ["findings"], "gold": GOLD, "fix": None})
+        path = replay.result_path(out, "normal", "ada/app", k, 0)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({**result(FINDINGS), "number": k}))
+    (out / "targets.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return out
+
+
+def test_score_dir_bulk_submits_every_job_before_it_polls_any(tmp_path: Path) -> None:
+    out = _bulk_dir(tmp_path)
+    events: list[str] = []
+
+    class Order(Matcher):
+        def submit_async(self, req: llm.LlmRequest) -> int:
+            events.append("submit")
+            return len(events)
+
+        def poll_async(self, job_id: int) -> llm.LlmResponse | None:
+            events.append("poll")
+            return llm.LlmResponse(text=self.text)
+
+    replay.score_dir(Order('{"matches": []}'), "small", out, workers=2, bulk=True, poll_s=0)
+    assert events[:4] == ["submit"] * 4
+    assert "submit" not in events[4:]
+
+
+def test_one_bad_call_is_that_result_s_error_score_and_the_others_go_on(tmp_path: Path) -> None:
+    out = _bulk_dir(tmp_path)
+
+    class Flaky(Matcher):
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            if "#2" in str(req.messages[0]["content"]) or len(self.asked) == 1:
+                self.asked.append("x")
+                raise ValueError("a malformed reply")  # e.g. a pydantic error out of the client
+            self.asked.append("y")
+            return llm.LlmResponse(text=self.text)
+
+    scores = replay.score_dir(Flaky('{"matches": []}'), "small", out, workers=1)
+    assert len(scores) == 4
+    assert sum(1 for s in scores if s["scored"]) == 3
+    assert next(s for s in scores if not s["scored"])["error"] == "a malformed reply"
+    assert len(list((out / "normal").glob("*.score.json"))) == 3  # the failed one is not written
+
+    class BadBulk(Matcher):
+        def submit_async(self, req: llm.LlmRequest) -> int:
+            if len(self.asked) == 0:
+                self.asked.append("x")
+                raise ValueError("bad submit")
+            return 7
+
+        def poll_async(self, job_id: int) -> llm.LlmResponse | None:
+            raise llm.LlmError("job lost")
+
+    out2 = _bulk_dir(tmp_path / "b")
+    scores = replay.score_dir(BadBulk("{}"), "small", out2, workers=2, bulk=True, poll_s=0)
+    assert len(scores) == 4
+    assert not any(s["scored"] for s in scores)
+    assert {s["error"] for s in scores} == {"bad submit", "job lost"}
+
+
+def test_bulk_job_ids_are_kept_while_collecting_and_a_stalled_job_gives_up(tmp_path: Path) -> None:
+    out = _bulk_dir(tmp_path, 2)
+    seen: list[dict[str, int]] = []
+
+    class Stall(Matcher):
+        def submit_async(self, req: llm.LlmRequest) -> int:
+            return 100 + len(self.asked) + (self.asked.append("s") or 0)
+
+        def poll_async(self, job_id: int) -> llm.LlmResponse | None:
+            seen.append(json.loads((out / "score-jobs.json").read_text()))
+            return None  # never answers
+
+    scores = replay.score_dir(Stall("{}"), "small", out, bulk=True, poll_s=0, wait_s=0)
+    assert not any(s["scored"] for s in scores)
+    assert all("no answer from job" in s["error"] for s in scores)
+    assert len(seen[0]) == 2  # both ids were on disk before the first poll
+    assert not (out / "score-jobs.json").exists()  # and are dropped at the end: the next run asks again
+
+    class Resume(Matcher):
+        def submit_async(self, req: llm.LlmRequest) -> int:
+            raise AssertionError("a job that was already submitted is followed, not submitted again")
+
+        def poll_async(self, job_id: int) -> llm.LlmResponse | None:
+            return llm.LlmResponse(text=self.text)
+
+    sp = [replay.result_path(out, "normal", "ada/app", k, 0).with_suffix(".score.json") for k in (1, 2)]
+    (out / "score-jobs.json").write_text(json.dumps({str(sp[0]): 5, str(sp[1]): 6}))
+    done = replay.score_dir(Resume('{"matches": []}'), "small", out, bulk=True, poll_s=0)
+    assert all(s["scored"] for s in done)
 
 
 def test_store_results_keeps_replays_and_scores_in_the_database_once(tmp_path: Path, db_session: Session) -> None:

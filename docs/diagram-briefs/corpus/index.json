@@ -1,0 +1,212 @@
+[
+ {
+  "file": "t1-fox-and-moon.json",
+  "tier": 1,
+  "kind": "story",
+  "elements": 4,
+  "labels": 0
+ },
+ {
+  "file": "t1-water-cycle-simple.json",
+  "tier": 1,
+  "kind": "science",
+  "elements": 6,
+  "labels": 3
+ },
+ {
+  "file": "t1-count-the-ducks.json",
+  "tier": 1,
+  "kind": "education",
+  "elements": 3,
+  "labels": 0
+ },
+ {
+  "file": "t1-moon-phases-row.json",
+  "tier": 1,
+  "kind": "science",
+  "elements": 4,
+  "labels": 4
+ },
+ {
+  "file": "t1-three-little-houses.json",
+  "tier": 1,
+  "kind": "story",
+  "elements": 4,
+  "labels": 0
+ },
+ {
+  "file": "t1-shapes-and-names.json",
+  "tier": 1,
+  "kind": "education",
+  "elements": 4,
+  "labels": 4
+ },
+ {
+  "file": "t2-plant-cell.json",
+  "tier": 2,
+  "kind": "science",
+  "elements": 6,
+  "labels": 5
+ },
+ {
+  "file": "t2-solar-system-inner.json",
+  "tier": 2,
+  "kind": "science",
+  "elements": 5,
+  "labels": 5
+ },
+ {
+  "file": "t2-goldilocks-bears.json",
+  "tier": 2,
+  "kind": "story",
+  "elements": 4,
+  "labels": 3
+ },
+ {
+  "file": "t2-number-line-fractions.json",
+  "tier": 2,
+  "kind": "education",
+  "elements": 3,
+  "labels": 5
+ },
+ {
+  "file": "t2-food-chain.json",
+  "tier": 2,
+  "kind": "science",
+  "elements": 5,
+  "labels": 4
+ },
+ {
+  "file": "t2-bear-hunt-map.json",
+  "tier": 2,
+  "kind": "story",
+  "elements": 6,
+  "labels": 5
+ },
+ {
+  "file": "t3-heart-chambers.json",
+  "tier": 3,
+  "kind": "science",
+  "elements": 8,
+  "labels": 6
+ },
+ {
+  "file": "t3-rock-cycle.json",
+  "tier": 3,
+  "kind": "science",
+  "elements": 9,
+  "labels": 8
+ },
+ {
+  "file": "t3-parts-of-a-flower.json",
+  "tier": 3,
+  "kind": "education",
+  "elements": 8,
+  "labels": 8
+ },
+ {
+  "file": "t3-gingerbread-scene.json",
+  "tier": 3,
+  "kind": "story",
+  "elements": 6,
+  "labels": 0
+ },
+ {
+  "file": "t3-atom-structure.json",
+  "tier": 3,
+  "kind": "science",
+  "elements": 6,
+  "labels": 3
+ },
+ {
+  "file": "t3-angle-types.json",
+  "tier": 3,
+  "kind": "education",
+  "elements": 4,
+  "labels": 4
+ },
+ {
+  "file": "t4-digestive-system.json",
+  "tier": 4,
+  "kind": "science",
+  "elements": 10,
+  "labels": 9
+ },
+ {
+  "file": "t4-circuit-diagram.json",
+  "tier": 4,
+  "kind": "science",
+  "elements": 5,
+  "labels": 4
+ },
+ {
+  "file": "t4-life-cycle-frog.json",
+  "tier": 4,
+  "kind": "science",
+  "elements": 7,
+  "labels": 6
+ },
+ {
+  "file": "t4-enchanted-forest-scene.json",
+  "tier": 4,
+  "kind": "story",
+  "elements": 8,
+  "labels": 0
+ },
+ {
+  "file": "t4-water-molecule-states.json",
+  "tier": 4,
+  "kind": "science",
+  "elements": 4,
+  "labels": 3
+ },
+ {
+  "file": "t4-animal-classification-tree.json",
+  "tier": 4,
+  "kind": "education",
+  "elements": 10,
+  "labels": 10
+ },
+ {
+  "file": "t5-mitosis-stages.json",
+  "tier": 5,
+  "kind": "science",
+  "elements": 6,
+  "labels": 6
+ },
+ {
+  "file": "t5-eye-cross-section.json",
+  "tier": 5,
+  "kind": "science",
+  "elements": 10,
+  "labels": 8
+ },
+ {
+  "file": "t5-periodic-table-20.json",
+  "tier": 5,
+  "kind": "science",
+  "elements": 21,
+  "labels": 47
+ },
+ {
+  "file": "t5-castle-village-panorama.json",
+  "tier": 5,
+  "kind": "story",
+  "elements": 10,
+  "labels": 0
+ },
+ {
+  "file": "t5-plate-boundaries.json",
+  "tier": 5,
+  "kind": "science",
+  "elements": 8,
+  "labels": 10
+ },
+ {
+  "file": "t5-ocean-food-web.json",
+  "tier": 5,
+  "kind": "science",
+  "elements": 12,
+  "labels": 16
+ }
+]

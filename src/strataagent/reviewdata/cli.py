@@ -1,8 +1,10 @@
 """`strata-agent review-data`: collect, screen and judge reviews of our pull requests; show what the store holds."""
 
 import argparse
+import datetime
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -11,11 +13,24 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import case, func, select
+from sqlalchemy.orm import Session
 
 from strataagent import db, llm, settings
 from strataagent.models import RdItem, RdPr, RdReviewRun
 from strataagent.review.github import ReviewGitHub
-from strataagent.reviewdata import archive, collect, enrich, golden, replay, router, triage
+from strataagent.reviewdata import (
+    archive,
+    collect,
+    compare,
+    enrich,
+    golden,
+    hints,
+    replay,
+    resume,
+    router,
+    studystore,
+    triage,
+)
 from strataagent.reviewdata.features import as_dict
 
 # Left out of the default repository list: a repository whose pull requests are not ours to learn from.
@@ -245,6 +260,59 @@ def cmd_stats(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_compare(a: argparse.Namespace) -> int:
+    """The review configurations used on real pull requests, side by side (`compare.py`): replaces a benchmark run."""
+    since = compare.parse_since(a.since) if a.since else compare.since_default()
+    with db.session() as s:
+        table = compare.rows(
+            compare.build(s, since=since, ours=a.ours, third=set(a.third) if a.third else None, by_size=a.by_size)
+        )
+    if a.json:
+        print(json.dumps(table, indent=1))
+    else:
+        print(compare.render(table))
+    return 0
+
+
+def peak_rows(s: Session, since: datetime.datetime) -> list[tuple[int, int, bool, int]]:
+    """`(lines, files, glm, peak)` of each finished review since `since` that recorded its peak context: what `context.fit` fits."""
+    prs = {(p.repo, p.number): p for p in s.scalars(select(RdPr))}
+    data: list[tuple[int, int, bool, int]] = []
+    for r in s.scalars(select(RdReviewRun).where(RdReviewRun.created >= since, RdReviewRun.status == "done")):
+        pr = prs.get((r.repo, r.number))
+        if pr is not None and r.peak_context:
+            data.append(
+                (
+                    pr.additions + pr.deletions,
+                    pr.changed_files,
+                    "glm" in compare.arm_of(r.config_json)[0],
+                    r.peak_context,
+                )
+            )
+    return data
+
+
+def cmd_peak_fit(a: argparse.Namespace) -> int:
+    """Refit the peak-context predictor (`review/context.py`) on the finished reviews that recorded a peak, and print it beside the one in use."""
+    from strataagent.review import context
+
+    since = compare.parse_since(a.since) if a.since else compare.since_default()
+    with db.session() as s:
+        data = peak_rows(s, since)
+    result = context.fit(data)
+    current = {"version": context.VERSION, "coef": context.COEF, "shift": context.SHIFT, "sigma": context.SIGMA}
+    if a.json:
+        print(json.dumps({"fitted": result, "current": current}, indent=1))
+    elif result is None:
+        print(f"{len(data)} reviews with a recorded peak since {since:%Y-%m-%d}: too few (or no GLM ones) to fit")
+    else:
+        print(f"fitted on {result['n']} reviews: R2 {result['r2']}, sigma {result['sigma']}")
+        print(f"  fitted  {result['coef']} {result['shift']}")
+        print(f"  in use  {current['coef']} {current['shift']} sigma {current['sigma']} ({current['version']})")
+        print("To adopt it, edit COEF/SHIFT/SIGMA in review/context.py and bump VERSION.")
+    return 0
+
+
 def cmd_golden(a: argparse.Namespace) -> int:
     """Label every pull request from its judged reviews and what became of them (`golden.py`): print the summary, and
     with `--out` write one JSON line per labelled pull request."""
@@ -290,9 +358,38 @@ def cmd_replay(a: argparse.Namespace) -> int:
             labels,
             sets=tuple(a.set or ["findings", "clean"]),
             repos=set(a.repo) if a.repo else None,
-            limit=a.limit,
+            limit=0 if (a.large or a.prs) else a.limit,
             seed=a.seed,
         )
+        if a.large:  # only pull requests over the size limits, the ones a split review reads in pages
+            from strataagent.review.pipeline import MAX_REVIEW_FILES, MAX_REVIEW_LINES
+
+            size = {
+                r[0]: (r[1] + r[2], r[3])
+                for r in s.execute(select(RdPr.id, RdPr.additions, RdPr.deletions, RdPr.changed_files))
+            }
+            chosen = [
+                lab
+                for lab in chosen
+                if size.get(lab.pr_id, (0, 0))[0] > MAX_REVIEW_LINES
+                or size.get(lab.pr_id, (0, 0))[1] > MAX_REVIEW_FILES
+            ]
+            chosen = chosen[: a.limit] if a.limit else chosen
+        if a.min_gold:  # the pull requests the other reviewers raised many findings on: where one `Complete` holding all of them is the question
+            chosen = [
+                lab
+                for lab in chosen
+                if len([f for f in lab.findings if not f.own and f.grade != "rejected"]) >= a.min_gold
+            ]
+        if a.prs:  # only these pull requests: a JSON list of [repo, number]; the limit then counts these
+            wanted = {(r, int(n)) for r, n in json.loads(Path(a.prs).read_text())}
+            chosen = [lab for lab in chosen if (lab.repo, lab.number) in wanted]
+            missing = wanted - {(lab.repo, lab.number) for lab in chosen}
+            if missing:
+                print(
+                    f"{len(missing)} of the {len(wanted)} pull requests in {a.prs} are not in the replay set (sets, merged, repository)"
+                )
+            chosen = chosen[: a.limit] if a.limit else chosen
         ids = {f.item_id for lab in chosen for f in lab.findings if not f.own}
         texts = {r[0]: r[1] for r in s.execute(select(RdItem.id, RdItem.body).where(RdItem.id.in_(ids)))} if ids else {}
     out.mkdir(parents=True, exist_ok=True)
@@ -305,7 +402,11 @@ def cmd_replay(a: argparse.Namespace) -> int:
         for r in range(a.repeats)
         for lab in chosen
         for n in a.arm
-        if not replay.finished(replay.result_path(out, n, lab.repo, lab.number, r))
+        if not replay.current(
+            replay.result_path(out, n, lab.repo, lab.number, r),
+            hints.read_hint(out, table[n].hints, lab.repo, lab.number) if table[n].hints else None,
+        )
+        and not (a.only_hinted and table[n].hints and not hints.read_hint(out, table[n].hints, lab.repo, lab.number))
     ]
     print(
         f"{len(chosen)} pull requests, {len(jobs)} replays to run ({len(a.arm) * len(chosen) * a.repeats - len(jobs)} already done)"
@@ -380,6 +481,99 @@ def cmd_replay_import(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_replay_hints(a: argparse.Namespace) -> int:
+    """Write the hint files the `normal-similar` and `normal-themes` arms read, for every pull request in the targets file:
+    what reviewers said on the earlier pull requests of the same repository (`hints.py`)."""
+    out, _ = _replay_dirs(a)
+    kinds: list[str] = list(a.kind or hints.KINDS)
+    targets = replay.load_targets(out)
+    if not targets:
+        sys.exit(f"no targets under {out}: run `review-data replay --dry-run` first")
+    model = a.model or settings.review_data_model()
+    client = llm.StrataModelsClient(settings.models_url(), timeout=300)
+    with db.session() as s:
+        created = {(r.repo, r.number): r.created for r in s.scalars(select(RdPr))}
+        inputs = hints.load_inputs(s, targets)
+    emb = None
+    if a.stored_embeddings:
+        with db.session() as s:
+            stored, _ = studystore.load_embeddings(s, a.embed_model, targets)
+        if all(k in stored.prs for k in targets if k in inputs):
+            emb = stored
+            print(f"using the {len(stored.prs)} stored diff vectors of {a.embed_model}", flush=True)
+        else:
+            print("the stored vectors do not cover every pull request: embedding them again", flush=True)
+    if emb is None:
+        print(f"embedding the diffs and findings of {len(targets)} pull requests with {a.embed_model}", flush=True)
+        emb = hints.build_embeddings(inputs, targets, hints.strata_embedder(a.embed_model, settings.models_url()))
+    cache_file = (
+        out / "hints" / "cache" / f"themes-rules-{re.sub(r'[^A-Za-z0-9._-]', '_', model)}.json"
+    )  # not `hints/*.json`: `load_results` reads `<folder>/*.json`
+    cache = hints.load_cache(cache_file)
+    made = hints.write_hints(out, kinds, targets, created, emb, hints.asker(client, model), cache)
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    cache_file.write_text(json.dumps(cache, indent=1, sort_keys=True))
+    for kind, n in made.items():
+        print(f"{kind}: {n} of {len(targets)} pull requests have a hint")
+    return 0
+
+
+def cmd_store_embeddings(a: argparse.Namespace) -> int:
+    """Embed the diff, the title and file list of every pull request in the targets file, and each high/medium gold finding,
+    and keep the vectors in `rd_embeddings` (`studystore.py`) so a later study does not have to embed them again."""
+    out, _ = _replay_dirs(a)
+    targets = replay.load_targets(out)
+    if not targets:
+        sys.exit(f"no targets under {out}: run `review-data replay --dry-run` first")
+    with db.session() as s:
+        inputs = hints.load_inputs(s, targets)
+    embedder = hints.strata_embedder(a.embed_model, settings.models_url())
+    print(f"embedding {len(targets)} pull requests with {a.embed_model}", flush=True)
+    emb = hints.build_embeddings(inputs, targets, embedder)
+    keys = sorted(k for k in targets if k in inputs)
+    texts = [studystore.intent_text(inputs[k][0], inputs[k][1]) for k in keys]
+    vecs = hints.embed(texts, embedder)
+    intents = {k: hints.unit(v) for k, v in zip(keys, vecs, strict=True)}
+    with db.session() as s:
+        n = studystore.save_embeddings(s, emb, intents, a.embed_model)
+        s.commit()
+    print(", ".join(f"{k}: {v} stored or changed" for k, v in n.items()))
+    return 0
+
+
+def cmd_store_hints(a: argparse.Namespace) -> int:
+    """Keep the hint files the hint arms read in `rd_hints`, next to the replays made with them."""
+    out, _ = _replay_dirs(a)
+    with db.session() as s:
+        n = studystore.save_hints(s, out)
+        s.commit()
+    if not any((out / "hints" / k).is_dir() for k in hints.KINDS):
+        sys.exit(f"no hint files under {out / 'hints'}: run `review-data replay-hints` first")
+    print(", ".join(f"{k}: {v} stored or changed" for k, v in n.items()))
+    return 0
+
+
+def cmd_store_analysis(a: argparse.Namespace) -> int:
+    """Keep the report of an analysis (a router run, a feature audit, a repeat study) in `rd_analyses` under a new name."""
+    report = Path(os.path.expanduser(a.file)).read_text()
+    params: dict[str, Any] = {}
+    wanted: list[str] = a.param or []
+    for kv in wanted:
+        k, sep, v = kv.partition("=")
+        if not sep:
+            sys.exit(f"--param wants name=value, not {kv!r}")
+        params[k] = v
+    result = json.loads(Path(os.path.expanduser(a.result)).read_text()) if a.result else None
+    with db.session() as s:
+        try:
+            studystore.save_analysis(s, a.name, a.kind, report, params, result)
+        except ValueError as e:
+            sys.exit(str(e))
+        s.commit()
+    print(f"stored analysis {a.name} ({len(report)} characters)")
+    return 0
+
+
 def cmd_replay_one(a: argparse.Namespace) -> int:
     """One replay, in its own process and scratch database (called by `replay`)."""
     if os.environ.get("STRATA_DB_LIVE"):
@@ -411,11 +605,93 @@ def cmd_replay_one(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_resume_failed(a: argparse.Namespace) -> int:
+    """Carry the failed reviews (an empty response: the output cap, or a stop with nothing said) on under each named `r-*` arm, one subprocess each in
+    its own scratch database: whether compaction would have saved them. Reads the live database for the failed runs, writes nothing to it."""
+    out, repos = _replay_dirs(a)
+    table = replay.arms(a.model or settings.review_data_model())
+    unknown = [n for n in a.arm if n not in table]
+    if unknown:
+        sys.exit(f"unknown arm {unknown}: use one of {', '.join(table)}")
+    with db.session() as s:
+        ids = a.run_id or [r.id for r in resume.failed_runs(s, since_days=a.days)]
+        dumps: dict[int, Path] = {}
+        dumps_meta: dict[int, tuple[str, int]] = {}
+        for i in ids:
+            try:
+                dump = resume.export_run(s, i)
+                dumps[i] = resume.keep(out, dump)
+                dumps_meta[i] = (str(dump["repo"]), int(dump["number"]))
+            except ValueError as e:  # a run with no review row (a back-test, a follow-up): nothing to carry on
+                print(f"  run {i} skipped: {e}")
+        ids = list(dumps)
+    jobs = [
+        (n, i)
+        for i in ids
+        for n in a.arm
+        if not replay.finished(replay.result_path(out, n, str(dumps_meta[i][0]), int(dumps_meta[i][1]), i))
+    ]  # a resume that finished is not done again
+    print(f"{len(ids)} failed runs, {len(jobs)} resumes")
+    if a.dry_run:
+        return 0
+
+    def one(job: tuple[str, int]) -> int:
+        arm, run_id = job
+        folder = out / "work" / f"{arm}-run{run_id}"
+        home = folder / "home"
+        home.mkdir(parents=True, exist_ok=True)
+        env = {
+            **os.environ,
+            "STRATA_AGENT_HOME": str(home),
+            "STRATA_AGENT_DATA": str(home),
+            "STRATA_MODELS_URL": settings.models_url(),
+        }
+        env.pop("STRATA_DB_LIVE", None)
+        env.pop("STRATA_DB_DATABASE", None)
+        cmd = [
+            sys.executable, "-c", "import sys; from strataagent.cli import main; sys.exit(main(sys.argv[1:]))",
+            "review-data", "resume-one", "--arm", arm, "--dump", str(dumps[run_id]),
+            "--out-dir", str(out), "--repos-dir", str(repos), "--model", a.model or settings.review_data_model(),
+        ]  # fmt: skip
+        done = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)  # noqa: S603
+        print(done.stdout.strip() or done.stderr.strip()[-200:], flush=True)
+        if not done.returncode:
+            shutil.rmtree(folder, ignore_errors=True)
+        return done.returncode
+
+    with ThreadPoolExecutor(max_workers=max(1, a.workers)) as pool:
+        list(pool.map(one, jobs))
+    return 0
+
+
+def cmd_resume_one(a: argparse.Namespace) -> int:
+    """One failed review carried on, in its own scratch database (called by `resume-failed`)."""
+    if os.environ.get("STRATA_DB_LIVE"):
+        sys.exit("resume-one refuses to run against the live database")
+    out, repos = _replay_dirs(a)
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+    gh = ReviewGitHub(token, user_agent="strata-agent-review-replay")
+    client = llm.StrataModelsClient(settings.models_url(), timeout=settings.review_llm_timeout())
+    arm = replay.arms(a.model)[a.arm]
+    dump = json.loads(Path(a.dump).read_text())
+    with db.session() as s:
+        row = resume.resume_one(
+            arm=arm, dump=dump, out_dir=out, repos_dir=repos, gh=gh, client=client, session=s, token=token,
+            scratch=out / "work" / f"{a.arm}-run{dump['run_id']}" / "scratch",
+        )  # fmt: skip
+    print(
+        f"{row['repo']}#{row['number']} run {dump['run_id']} [{a.arm}] {row['status']}: {len(row['findings'])} finding(s) {row['detail']}"
+    )
+    return 0
+
+
 def cmd_replay_score(a: argparse.Namespace) -> int:
     """Score the result files in the folder against their gold findings (one model call each) and print the report."""
     out, _ = _replay_dirs(a)
     client = llm.StrataModelsClient(settings.models_url(), timeout=300)
-    scores = replay.score_dir(client, a.model or settings.review_data_model(), out, arm=a.arm, redo=a.redo)
+    scores = replay.score_dir(
+        client, a.model or settings.review_data_model(), out, arm=a.arm, redo=a.redo, workers=a.workers, bulk=a.bulk
+    )
     _store_replays(out, scorer=a.model or settings.review_data_model())
     rep = replay.report(scores)
     if a.json:
@@ -553,11 +829,52 @@ def add_parser(sub: Any) -> None:
     )
     rp.add_argument("--repo", action="append", help="only this repository (repeatable)")
     rp.add_argument("--limit", type=int, default=0, help="the first N pull requests in the seeded order (0: all)")
+    rp.add_argument(
+        "--large",
+        action="store_true",
+        help="only pull requests over the size limits (the ones reviewed in pages); --limit then counts these",
+    )
+    rp.add_argument("--min-gold", type=int, default=0, help="only pull requests with at least this many gold findings")
+    rp.add_argument("--prs", help="only the pull requests in this JSON file, a list of [repo, number]")
     rp.add_argument("--seed", type=int, default=7)
     rp.add_argument("--repeats", type=int, default=1)
     rp.add_argument("--workers", type=int, default=6)
+    rp.add_argument(
+        "--only-hinted",
+        action="store_true",
+        help="skip a hint arm's replay of a pull request that has no hint (it would be the plain review again)",
+    )
     rp.add_argument("--dry-run", action="store_true")
     rp.set_defaults(fn=cmd_replay)
+    rh = rsub.add_parser(
+        "replay-hints",
+        help="write what reviewers said on earlier pull requests of the same repository, for the hint arms of `replay`",
+    )
+    replay_dirs(rh)
+    rh.add_argument("--kind", action="append", choices=hints.KINDS, help="similar and/or themes (default: both)")
+    rh.add_argument("--embed-model", default=hints.EMBED_MODEL)
+    rh.add_argument(
+        "--stored-embeddings",
+        action="store_true",
+        help="use the vectors `store-embeddings` kept instead of embedding the pull requests again",
+    )
+    rh.set_defaults(fn=cmd_replay_hints)
+    se = rsub.add_parser(
+        "store-embeddings", help="embed the pull requests of the targets file and keep the vectors in the database"
+    )
+    replay_dirs(se)
+    se.add_argument("--embed-model", default=hints.EMBED_MODEL)
+    se.set_defaults(fn=cmd_store_embeddings)
+    sh = rsub.add_parser("store-hints", help="keep the hint files of the hint arms in the database")
+    replay_dirs(sh)
+    sh.set_defaults(fn=cmd_store_hints)
+    sa = rsub.add_parser("store-analysis", help="keep the report of an analysis in the database, under a new name")
+    sa.add_argument("name")
+    sa.add_argument("--kind", required=True, choices=studystore.ANALYSIS_KINDS)
+    sa.add_argument("--file", required=True, help="the report the analysis printed")
+    sa.add_argument("--param", action="append", help="name=value of a parameter of the run (repeatable)")
+    sa.add_argument("--result", help="a JSON file with the analysis's numbers")
+    sa.set_defaults(fn=cmd_store_analysis)
     r1 = rsub.add_parser("replay-one", help="one replay in a scratch database (used by `replay`)")
     replay_dirs(r1)
     r1.add_argument("--arm", required=True)
@@ -565,10 +882,38 @@ def add_parser(sub: Any) -> None:
     r1.add_argument("--number", type=int, required=True)
     r1.add_argument("--repeat", type=int, default=0)
     r1.set_defaults(fn=cmd_replay_one)
+    rf = rsub.add_parser(
+        "resume-failed", help="carry the failed reviews (empty response) on under each r-* arm, nothing posted"
+    )
+    replay_dirs(rf)
+    rf.add_argument("--arm", action="append", required=True)
+    rf.add_argument(
+        "--run-id",
+        type=int,
+        action="append",
+        help="a failed agent run (repeatable; default: every empty-response failure)",
+    )
+    rf.add_argument("--days", type=int, default=10)
+    rf.add_argument("--workers", type=int, default=4)
+    rf.add_argument("--dry-run", action="store_true")
+    rf.set_defaults(fn=cmd_resume_failed)
+    r2 = rsub.add_parser(
+        "resume-one", help="one failed review carried on in a scratch database (used by `resume-failed`)"
+    )
+    replay_dirs(r2)
+    r2.add_argument("--arm", required=True)
+    r2.add_argument("--dump", required=True)
+    r2.set_defaults(fn=cmd_resume_one)
     rs = rsub.add_parser("replay-score", help="score replay results against the gold findings and print the report")
     replay_dirs(rs)
     rs.add_argument("--arm")
     rs.add_argument("--redo", action="store_true", help="score again what already has a score")
+    rs.add_argument("--workers", type=int, default=8, help="matcher calls at once (the model service queues them)")
+    rs.add_argument(
+        "--bulk",
+        action="store_true",
+        help="submit every matcher call first, at low priority, so strata-models can batch them (half price on a model with a batch API)",
+    )
     rs.add_argument("--json", action="store_true")
     rs.set_defaults(fn=cmd_replay_score)
     ar = rsub.add_parser("archive", help="keep every review run (prompts, settings, findings, cost) in rd_runs")
@@ -598,6 +943,31 @@ def add_parser(sub: Any) -> None:
     ro.add_argument("--boot", type=int, default=1000)
     ro.add_argument("--json", action="store_true")
     ro.set_defaults(fn=cmd_router)
+    cp = rsub.add_parser(
+        "compare", help="our review configurations on real pull requests: time, cost, findings, third-party findings"
+    )
+    cp.add_argument(
+        "--since", help="ISO date or time (UTC) to start from; default the day the review_model split went live"
+    )
+    cp.add_argument("--ours", default=compare.OURS, help="the login our reviews are posted under")
+    cp.add_argument(
+        "--third",
+        action="append",
+        help="count only this third-party reviewer's findings (repeatable); default all others",
+    )
+    cp.add_argument(
+        "--by-size",
+        action="store_true",
+        help="split every arm by the pull request's changed lines (<100, 100-499, 500-1999, 2000+)",
+    )
+    cp.add_argument("--json", action="store_true")
+    cp.set_defaults(fn=cmd_compare)
+    pf = rsub.add_parser("peak-fit", help="refit the peak-context predictor on the reviews that recorded their peak")
+    pf.add_argument(
+        "--since", help="ISO date or time (UTC) to start from; default the day the review_model split went live"
+    )
+    pf.add_argument("--json", action="store_true")
+    pf.set_defaults(fn=cmd_peak_fit)
     st = rsub.add_parser("stats", help="what the store holds")
     st.add_argument("--top", type=int, default=25)
     st.add_argument("--json", action="store_true")

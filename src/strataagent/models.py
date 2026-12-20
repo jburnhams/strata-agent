@@ -15,6 +15,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     String,
     Text,
@@ -228,6 +229,56 @@ class LearningCandidate(Base):
     status: Mapped[str] = mapped_column(String(16), default="candidate")
     created: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
+    )
+
+
+class ReportCluster(Base):
+    """A group of problem reports, or of learning candidates, that say the same thing (`reportclusters.py`).
+
+    The grouping is recomputed from the stored vectors on every refresh, so a row is an identity kept across refreshes (the
+    members overlap), not a fixed set: `title`, `summary` and `title_size` say what the title was written for, and it is
+    written again when the group has grown well past that."""
+
+    __tablename__ = "report_clusters"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    kind: Mapped[str] = mapped_column(String(12), index=True)  # problem | learning
+    title: Mapped[str] = mapped_column(String(200), default="")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    title_source: Mapped[str] = mapped_column(String(8), default="auto")  # auto (a member's subject) | model
+    title_size: Mapped[int] = mapped_column(Integer, default=0)  # members when a model last wrote the title
+    # Another group that says the same thing in other words (found by comparing the named groups' titles and summaries, the
+    # second level): this group is shown inside it. Always the lowest id of the set, so the id a page links to is the oldest.
+    merged_into: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("report_clusters.id", ondelete="SET NULL"), nullable=True, index=True, default=None
+    )
+    created: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
+    )
+    updated: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
+    )
+
+
+class ReportVector(Base):
+    """The embedding of one problem report or learning candidate and the cluster it is in (`reportclusters.py`).
+
+    Little-endian float32 bytes, like `rd_embeddings`; `model` is the embedding model, because vectors of two models are
+    not comparable. `text_sha` is the text that was embedded, so a changed text is embedded again."""
+
+    __tablename__ = "report_vectors"
+    __table_args__ = (UniqueConstraint("kind", "item_id", "model"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    kind: Mapped[str] = mapped_column(String(12), index=True)
+    item_id: Mapped[int] = mapped_column(Integer)
+    model: Mapped[str] = mapped_column(String(60))
+    text_sha: Mapped[str] = mapped_column(String(16))
+    dim: Mapped[int] = mapped_column(Integer)
+    vector: Mapped[bytes] = mapped_column(LargeBinary)
+    cluster_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("report_clusters.id", ondelete="SET NULL"), nullable=True, index=True, default=None
     )
 
 
@@ -634,6 +685,10 @@ class RdReviewRun(Base):
     cost_usd: Mapped[float] = mapped_column(Float)
     list_cost_usd: Mapped[float] = mapped_column(Float)
     seconds: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
+    # The largest request the review sent (`engine.context_of`), and how often its history was compacted or its model switched up the ladder; None before the columns.
+    peak_context: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    compactions: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    switches: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
 
 
 class RdSync(Base):
@@ -759,3 +814,136 @@ class RdRun(Base):
     updated: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     code_ref: Mapped[str] = mapped_column(String(40), default="")  # strata-agent commit that ran it, when known
     note: Mapped[str] = mapped_column(Text, default="")
+
+
+class RdEmbedding(Base):
+    """A vector kept from the review-technique studies (`reviewdata/hints.py`): the diff of a pull request (`kind` "diff": the
+    normalised mean of its chunk vectors), its title and file list ("intent") or one gold finding ("finding", `ref` the
+    `rd_items` id). Stored as little-endian float32 bytes so a later study reads them without asking the model service again."""
+
+    __tablename__ = "rd_embeddings"
+    __table_args__ = (UniqueConstraint("kind", "repo", "number", "ref", "model"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    kind: Mapped[str] = mapped_column(String(12))  # diff | intent | finding
+    repo: Mapped[str] = mapped_column(String(200), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    ref: Mapped[str] = mapped_column(String(40))  # "" for a pull request, the item id for a finding
+    model: Mapped[str] = mapped_column(String(60))
+    dim: Mapped[int] = mapped_column(Integer)
+    vector: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class RdHint(Base):
+    """The hint a replay arm showed the reviewer for one pull request (`reviewdata/hints.py`): what reviewers said on earlier
+    pull requests of the repository (`kind` "similar") or the rules written from their recurring findings ("themes"). Kept
+    with the replays so a result can be read next to the text it was made with; `sha` is the identity `rd_replays` records."""
+
+    __tablename__ = "rd_hints"
+    __table_args__ = (UniqueConstraint("repo", "number", "kind"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    repo: Mapped[str] = mapped_column(String(200), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(12))
+    sha: Mapped[str] = mapped_column(String(12))
+    text: Mapped[str] = mapped_column(Text)
+
+
+class RdAnalysis(Base):
+    """The output of one analysis of the review data (a router run, a feature audit, a repeat study, a paired comparison):
+    the command and its parameters, the report it printed and, when the analysis made one, its numbers as JSON. Added
+    to, never rewritten: a rerun is a new row (`name` is unique), so the studies stay comparable."""
+
+    __tablename__ = "rd_analyses"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    kind: Mapped[str] = mapped_column(String(24), index=True)  # router | feature-audit | repeat-study | hints | other
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    params_json: Mapped[str] = mapped_column(Text)
+    report: Mapped[str] = mapped_column(Text)
+    result_json: Mapped[str] = mapped_column(Text, default="")
+
+
+class AuthoringRun(Base):
+    """One authoring run of any kind (docs/authoring.md): the brief, the models and how it ended."""
+
+    __tablename__ = "authoring_runs"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - SQLAlchemy reads it from the class
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    kind: Mapped[str] = mapped_column(String(64), index=True)
+    brief_sha256: Mapped[str] = mapped_column(String(64), index=True)
+    brief_json: Mapped[str] = mapped_column(Text)
+    models_json: Mapped[str] = mapped_column(Text)
+    judgement_mode: Mapped[str] = mapped_column(String(16))
+    run_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("runs.id"), nullable=True, index=True, default=None)
+    status: Mapped[str] = mapped_column(String(32), default="finished")
+    passed_candidate_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    created: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
+    )
+
+
+class AuthoringCandidate(Base):
+    """One version of the artifact a run made: its parent, the patch that made it and where it came from."""
+
+    __tablename__ = "authoring_candidates"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - SQLAlchemy reads it from the class
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    authoring_run_id: Mapped[int] = mapped_column(Integer, ForeignKey("authoring_runs.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    parent_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    artifact_sha256: Mapped[str] = mapped_column(String(64))
+    artifact_json: Mapped[str] = mapped_column(Text)
+    patch_json: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    produced_by: Mapped[str] = mapped_column(String(32), default="author_write")  # author_write, author_patch, revert
+    code_problems: Mapped[int] = mapped_column(Integer, default=0)
+    passed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+class AuthoringReading(Base):
+    """One reader's verdict on one exact candidate (a rescore reuses it)."""
+
+    __tablename__ = "authoring_readings"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - SQLAlchemy reads it from the class
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    candidate_id: Mapped[int] = mapped_column(Integer, ForeignKey("authoring_candidates.id"), index=True)
+    reader: Mapped[str] = mapped_column(String(64))
+    ok: Mapped[bool] = mapped_column(Boolean)
+    model: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
+    detail_json: Mapped[str] = mapped_column(Text, default="{}")
+
+
+class AuthoringScore(Base):
+    """A number a candidate is ranked by: computed by code or judged by a reader."""
+
+    __tablename__ = "authoring_scores"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - SQLAlchemy reads it from the class
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    candidate_id: Mapped[int] = mapped_column(Integer, ForeignKey("authoring_candidates.id"), index=True)
+    category: Mapped[str] = mapped_column(String(64))
+    value: Mapped[float] = mapped_column(Float)
+    source: Mapped[str] = mapped_column(String(16), default="computed")  # computed or judged
+
+
+class AuthoringChoice(Base):
+    """The candidate proposed for a run (best total) and the one a person chose, with what adopting it did."""
+
+    __tablename__ = "authoring_choices"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - SQLAlchemy reads it from the class
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    authoring_run_id: Mapped[int] = mapped_column(Integer, ForeignKey("authoring_runs.id"), index=True)
+    proposed_candidate_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    chosen_candidate_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    chosen_by: Mapped[str] = mapped_column(String(120), default="")
+    adoption: Mapped[str] = mapped_column(Text, default="")
+    created: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
+    )
