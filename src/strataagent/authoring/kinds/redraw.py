@@ -14,6 +14,7 @@ are the next thing to port if this kind is to replace it."""
 import io
 import json
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -24,9 +25,13 @@ from strata_python.svg import guard as svg_guard
 from strataagent import artifacts, settings
 from strataagent.authoring.kind import Kind, Reader, ReaderContext, Verdict, register
 from strataagent.authoring.kinds.diagram_svg import judge_done, judge_passes
+from strataagent.authoring.session import Session
 from strataagent.diagrams import fonts
-from strataagent.redraw import judge
-from strataagent.redraw.harness import DEFAULT_CRITERIA, MAX_JUDGEMENTS
+from strataagent.redraw import judge, pixeltools
+from strataagent.tools import ToolContext, ToolResult, ToolSpec
+
+DEFAULT_CRITERIA = ["The drawing reads as the same picture as the reference, redrawn cleanly."]
+MAX_JUDGEMENTS = 12
 
 SYSTEM_PROMPT = """You redraw a reference picture as a clean SVG built from named shapes. You are not copying noise: the
 reference may be soft, grainy or colour-shifted, and the result should read as the same picture, cleanly redrawn. You were shown
@@ -36,15 +41,21 @@ Shapes, bottom to top, each {id, kind, params, fill, stroke?, stroke_width?, opa
 rx, ry}; polygon {points: [[x, y], ...]}; path {d: 'M 0 0 L 10 10 ...'}; tile {motif: {kind, params} drawn around (0, 0), origin,
 a, b, clip: [x, y, w, h]} repeats a motif on a lattice; scatter {motif, points: [[x, y, scale?, '#hex'?]]}.
 
-How to work. Turns are limited, so do several things in one turn.
-1. `write` a first drawing of every large part you can see: {"shapes": [...]}. Look at the picture each change returns.
-2. Change what reads wrong with `edit`: {"add": [shapes], "edit": [{"id": ..., "fill": ..., "params": {...}, "dx": ..., "z": ...}],
-   "remove": [ids]}. `params` are merged key by key.
-3. Call `judge`: a second model decides whether the drawing is closer to the reference than the last approved one, in both orders.
-   If not, the harness puts the approved drawing back, so try something different. It says what needs work most and whether the
-   approved drawing is good enough to stop.
+How to work. Turns are limited, so do several things in one turn and use the list forms.
+1. First turn: one `trace_parts` call naming every part you can see, with its box: the patterned ground ('pattern'), each sheet
+   ('plain', and 'white': true on one that should be white), each picture ('flat'), each block of lettering ('ink'). Do not zoom or
+   sample first: it draws everything in place and keeps close-ups of every part in view. (Or `write` a first drawing yourself.)
+2. Look at the picture each change returns, then call `judge`: a second model decides whether the drawing is closer to the reference
+   than the last approved one, in both orders. If not, the harness puts the approved drawing back, so try something different. It
+   says what needs work most and whether the approved drawing is good enough to stop.
+3. Fix only what reads wrong: `edit` ({"add": [shapes], "edit": [{"id", "fill", "params": {...}, "dx", "z"}], "remove": [ids]};
+   params merge key by key) for colours and moves; trace a part again with other `colours` or a better box; where traced lettering
+   is rough, add clean `path` strokes or `text` shapes and let `judge` pick. `check_positions` (apply=true) nudges shapes onto the
+   reference; its scores are hints, not the verdict. `colours`, `sample_colour`, `fit_lattice`, `compare` (with `regions`) and
+   `list_shapes` look at the reference and your drawing; `set_white_point` undoes a colour cast; `trace_pattern` draws a repeat.
 4. As soon as `judge` says good enough to stop, call `Complete`; do not polish further. Account for every criterion with the
-   evidence you saw, using its text exactly as given."""
+   evidence you saw, using its text exactly as given.
+"""
 
 
 def _image(brief: Mapping[str, Any]) -> bytes:
@@ -187,6 +198,53 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
     }
 
 
+PIXEL_TOOLS = (
+    "colours",
+    "sample_colour",
+    "set_white_point",
+    "trace_parts",
+    "trace_pattern",
+    "fit_lattice",
+    "list_shapes",
+    "compare",
+    "check_positions",
+)
+PIXEL_CHANGES = ("set_white_point", "trace_parts", "trace_pattern", "check_positions")  # replayed on a rebuild
+
+
+def extra_tools(sess: Session) -> list[ToolSpec]:
+    """The pixel tools, working on the session's drawing: each one sees the artifact as it stands and a change it makes is set
+    on the session like a `write` (so it is a version, a candidate and replayed on a rebuild)."""
+    brief = sess.brief
+    width, height = _size(brief)
+    data = _image(brief)
+    vs = pixeltools.RedrawSession(
+        reference_png=data,
+        reference_sha="",
+        width=width,
+        height=height,
+        drawing=_drawing(brief, sess.artifact or {"shapes": []}),
+    )
+
+    sess.state["redraw"] = vs
+
+    def wrap(spec: ToolSpec) -> ToolSpec:
+        def handler(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+            vs.drawing = _drawing(brief, sess.artifact or {"shapes": []})
+            vs.version = max(sess.version, 1)
+            res = spec.handler(ctx, args)
+            if spec.name in PIXEL_CHANGES and not res.is_error:
+                now = _shapes(vs.drawing)
+                if now != (sess.artifact or {"shapes": []}):
+                    sess.set_artifact(now)
+                    sess.record_if_passed()
+            return res
+
+        return replace(spec, handler=handler)
+
+    return [wrap(t) for t in pixeltools.build_pixel_specs(vs) if t.name in PIXEL_TOOLS]
+
+
 def default_models() -> dict[str, str]:
     return {"author": settings.redraw_model(), "judge": settings.redraw_judge_model()}
 
@@ -221,6 +279,8 @@ REDRAW = register(
         code_checks=code_checks,
         render=render_png,
         reference=reference,
+        extra_tools=extra_tools,
+        replayed_tools=PIXEL_CHANGES,
         readers=(
             Reader(
                 "judge",

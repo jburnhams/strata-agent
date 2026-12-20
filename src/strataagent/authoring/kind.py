@@ -93,6 +93,12 @@ class Kind:
     reference: Callable[[Brief], tuple[bytes, str] | None] | None = (
         None  # a picture the work is made to match (bytes, media type): stored and shown to the author at the start
     )
+    extra_tools: Callable[[Any], list[Any]] | None = (
+        None  # the kind's own tools for a session (`ToolSpec`s): a handler that changes the artifact sets it on the session
+    )
+    replayed_tools: tuple[
+        str, ...
+    ] = ()  # names of extra tools whose calls a rebuild replays (those that change the artifact)
     min_versions_before_giving_up: int = 0  # a blocked/failed `Complete` is refused until this many versions were tried
 
     def criteria_of(self, brief: Brief) -> list[str]:

@@ -61,6 +61,7 @@ class Session:
         False  # ReportProblem is offered (a share of runs, drawn for the run, recorded in its context)
     )
     code_mode: str = "off"  # `python`: the author is given `run_python` (drawn for the run, recorded in its context)
+    state: dict[str, Any] = field(default_factory=lambda: {})  # a kind's own working state for its extra tools
     code: Any = None  # the sandbox's CodeSession, opened with the tools
     client: Any = None  # the run's model client, for a reader that needs the run (`Reader.wants_context`)
 

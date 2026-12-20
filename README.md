@@ -34,7 +34,7 @@ export GITHUB_TOKEN=...                       # read PRs; also needed to post (n
 - **Listening stories** ([docs/stories.md](docs/stories.md)): an author model writes a short read-aloud story to a spec and iterates until the code checks, a blind judge (another model) and a sanity reader (a third) all pass the exact text; `strata-agent story spec.json`.
 - **Code sandbox** (`sandbox.py`): any run can be given `run_python` (a persistent REPL: state survives between calls) and `get_python_docs`, running in a sandbox (Monty, else a bubblewrap subprocess; swappable behind `Runner`, setting `sandbox_runner`), with the output handed to the task. Diagrams use it first.
 - **Diagrams from a brief** ([docs/diagrams.md](docs/diagrams.md)): draws a picture from a written brief (elements, labels, palette, positions, requirements) with named shapes; code checks the render, a second model judges each step.
-- **Colour still redraw** ([docs/still-redraw.md](docs/still-redraw.md)): builds a clean SVG from a video still step by step, using a second model to judge whether each edit improves the render.
+- **Colour still redraw** ([docs/still-redraw.md](docs/still-redraw.md)): builds a clean SVG from a video still step by step, using a second model to judge whether each edit improves the render (`strata-agent author redraw`, a kind of the authoring engine).
 
 ## Quick start
 

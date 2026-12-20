@@ -21,7 +21,6 @@ from strataagent.continuations import statuses_for
 from strataagent.diagrams import harness as diagram_harness
 from strataagent.lessons import harness as lesson_harness
 from strataagent.models import AgentRun, PipelineRun
-from strataagent.redraw import harness as redraw_harness
 from strataagent.stories import harness as story_harness
 from strataagent.tools import ToolGroup, ToolOverride, make_complete_tool
 from strataagent.vectorise import agent_harness
@@ -88,10 +87,6 @@ def default_tools_for_run(
 ) -> ToolGroup:
     """Tool group for a run: rebuilt from its workload context (vectorisation) + optional MCP servers, else Keel built-ins."""
     spec = engine.RunSpec.model_validate_json(run.spec_json)
-    if spec.context.get("workload") == redraw_harness.WORKLOAD:
-        group = redraw_harness.tools_for_run(run, root=artifact_root, llm_client=llm_client)
-        _attach_mcp_tools(group, spec, run)
-        return group
     if spec.context.get("workload") == diagram_harness.WORKLOAD:
         group = diagram_harness.tools_for_run(run, root=artifact_root, llm_client=llm_client)
         _attach_mcp_tools(group, spec, run)
@@ -175,7 +170,6 @@ def _finish(
         authoring_runner.finalize_run(s, run, root=artifact_root)
         if llm_client is not None:
             try:
-                redraw_harness.analyse_once(s, run, client=llm_client, root=artifact_root)
                 diagram_harness.analyse_once(s, run, client=llm_client, root=artifact_root)
             except (RuntimeError, ValueError, llm.LlmError):
                 logger.warning("The after-run analysis of run %s failed", run.id, exc_info=True)
