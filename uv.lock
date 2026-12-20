@@ -1717,7 +1717,7 @@ requires-dist = [
     { name = "quickjs-rs", marker = "extra == 'engines'", specifier = ">=0.4.0" },
     { name = "strata-python", extras = ["db", "svg"], specifier = ">=1.0.9,<2" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
-    { name = "vtracer", specifier = ">=0.6.15" },
+    { name = "vtracer", specifier = ">=1.0.0" },
     { name = "xmlschema", specifier = ">=4.3.2" },
 ]
 provides-extras = ["engines"]
