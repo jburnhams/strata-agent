@@ -9,6 +9,10 @@ Jonathan: do the Dependabot upgrades properly. vtracer 1.0 removed `convert_raw_
 - `src/strataagent/vectorise/vtrace.py` (**new**): `trace_png` builds a `vtracer.Config` and calls `convert_bytes`. The presets keep their recorded `colormode` spelling (`binary` stays `binary`, anything else is `color-cluster`); an explicit `clustering` wins.
 - `backends.py` (the vtracer adapter) and `fitters.py` (the contour fallback) both trace through it.
 - `tests/unit/test_vtrace.py` (**new**): both colour modes, every vtracer preset, and `clustering` over `colormode`.
+## 2026-12-20
+
+**Redraw kind: `text` shapes are drawn** (`claude/redraw-text`)
+Jonathan: look at the text first. In the live run the author said `text` was not usable: the prompt did not list it, and the render was given no font file, so a label drew blank (a render draws a label only in a font it has). The kind now names `text` and renders in the bundled font. The old `strataagent.redraw` harness renders without a font file too and has the same blank-label behaviour.
 
 ## 2026-12-19 (`claude/review-retrospect-picker`)
 
