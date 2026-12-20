@@ -9,19 +9,20 @@ check this does not make."""
 
 import json
 import statistics
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import llm, settings
-from strataagent.diagrams import fidelity, harness, profiles, specialist
+from strataagent import artifacts, llm, settings
+from strataagent.diagrams import components, fidelity, gold, harness, layout, profiles, specialist
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun, RunEvent
 
@@ -98,6 +99,11 @@ class ArmRow(ApiModel):
     # The scorer could not score a run that did run: not the arm's failure, so it is not `error` (which leaves the run out of the
     # arm's means); the run keeps its cost and quality and has no fidelity.
     score_error: str = ""
+    # The judge approved no drawing: the row is the drawn version the code checks like best, so it is a result to compare and
+    # never a met brief.
+    unapproved: bool = False
+    # The author stopped on a complaint the judge kept repeating (no progress): not a met brief, and not a miss of the same kind.
+    stalled: str = ""
 
 
 class ArmSummary(ApiModel):
@@ -134,9 +140,10 @@ def _require_free_scorer(name: str, allow_paid: bool) -> None:
 
 
 def _infra_failure(res: harness.DiagramResult) -> str | None:
-    """The error of a run that failed on infrastructure, else None."""
+    """The error of a run that failed on infrastructure, or before the author took a single turn (a model that cannot be used
+    for the role, a tool group that cannot be built): nothing was drawn, so it says nothing about the arm. Else None."""
     outcome: dict[str, Any] = res.run.outcome or {}
-    if res.run.status == "failed" and outcome.get("failure_kind") == "infra_failure":
+    if res.run.status == "failed" and (outcome.get("failure_kind") == "infra_failure" or res.run.turns == 0):
         return str(outcome.get("error") or "infrastructure failure")
     return None
 
@@ -204,6 +211,8 @@ def compare(
     score_model: str | None = None,
     specialist_run: Callable[..., dict[str, Any]] | None = None,
     experiment: str | None = None,
+    judge_cites: bool = False,
+    judge_review: bool | None = None,
 ) -> list[ArmRow]:
     """Run every brief through every arm `runs` times. Arms alternate within a brief so a service that slows down or
     rate limits does not favour one arm. A run that cannot start or breaks is a row with `error` and `met` False (it
@@ -213,11 +222,17 @@ def compare(
     rows come back in the order the runs were listed, whatever order they finished in. `skip` is `(brief title, arm,
     repeat)` triples already done, left out of the plan (resuming). `score` has a strict vision model score each approved
     drawing against the brief's own checks afterwards (`fidelity.py`; `score_model` defaults to the judge model); a run
-    with no approved drawing scores 0.
+    with no drawing at all scores 0 (one the judge approved nothing in is scored on its best-checking version, flagged `unapproved`).
 
     A `specialist:<model>` arm is that specialist model's own drawing of the brief (no author, no judge), checked and scored like
     the others; `svg:<profile>@<model>` has the author start from such a drawing. `specialist_run` asks the models (default: the
     strata-models service). `experiment` tags every run with that name in its context (see `rows_from_db`)."""
+    if judge_review is True and any(parse_arm(a)[0] != "svg" for a in arms):
+        raise ValueError(
+            "--judge-review is for svg arms: a shapes arm has no source to review. Leave the shapes arms out (or leave the flag unset: the svg arms review, the shapes arm judges pairwise)."
+        )
+    if judge_cites and any(parse_arm(a)[0] != "svg" for a in arms):
+        raise ValueError("--judge-cites is for svg arms: a shapes arm has no citing judge. Leave the shapes arms out.")
     if score:
         _require_free_scorer(score_model or judge_model or settings.diagram_judge_model(), allow_paid)
     plan = [
@@ -231,16 +246,20 @@ def compare(
 
     def one(row: ArmRow, db_session: Session) -> ArmRow:
         start_xml: str | None = None
+        layout_runs: list[int] = []
         start_model = split_start(row.arm)[1]
+        author_brief = by_title[row.brief]  # what the author reads (a gold arm takes the description out of it)
 
         def _run(kind: Literal["shapes", "svg"], profile: str | None) -> harness.DiagramResult:
             return harness.run_diagram(
                 db_session,
-                by_title[row.brief],
+                author_brief,
                 arm=kind,
                 profile=profile,
                 model=model,
                 judge_model=judge_model,
+                judge_cites=judge_cites,
+                judge_review=judge_review,
                 allow_paid=allow_paid,
                 font_files=font_files,
                 max_turns=max_turns,
@@ -275,7 +294,90 @@ def compare(
                 return row
         try:
             kind, profile = parse_arm(row.arm)
-            if start_model is not None:
+            if start_model is not None and start_model.startswith(layout.PREFIX):
+                db_session.commit()  # the model may take a while: no transaction held open meanwhile
+                planner, _, drawer = start_model.removeprefix(layout.PREFIX).partition(layout.SPLIT)
+                start_xml, planned = layout.draft(
+                    db_session,
+                    by_title[row.brief],
+                    model=planner,
+                    specialist_model=drawer or None,
+                    run=specialist_run or (specialist.runner() if drawer else None),
+                    client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
+                    root=root,
+                    experiment=experiment,
+                )
+                layout_runs = [int(i) for i in cast(list[Any], planned.get("run_ids") or [])]
+            elif start_model is not None and start_model.startswith(gold.PREFIX):
+                db_session.commit()
+                start_xml, drawn = gold.draft(
+                    db_session,
+                    by_title[row.brief],
+                    model=start_model.removeprefix(gold.PREFIX),
+                    client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
+                    root=root,
+                    experiment=experiment,
+                    run=specialist_run
+                    or (specialist.runner() if gold.is_specialist(start_model.removeprefix(gold.PREFIX)) else None),
+                )
+                layout_runs = [int(i) for i in cast(list[Any], drawn.get("run_ids") or [])]
+                author_brief = author_brief.model_copy(
+                    update={"overview": ""}
+                )  # the author never reads the description
+            elif start_model is not None and start_model.startswith((components.PREFIX, components.FULL_PREFIX)):
+                db_session.commit()
+                full = start_model.startswith(components.FULL_PREFIX)
+                planner, _, drawer = start_model.removeprefix(
+                    components.PREFIX if not full else components.FULL_PREFIX
+                ).partition("+")
+                whole = by_title[row.brief]
+                part_runs: list[int] = []
+
+                def draw_part(sub: DiagramBrief) -> str | None:
+                    """One part's own agent run on its one-element brief; its final drawing (approved, else the best it had)."""
+                    done = harness.run_diagram(
+                        db_session,
+                        sub,
+                        arm=kind,
+                        profile=profile,
+                        model=model,
+                        judge_model=judge_model,
+                        judge_cites=judge_cites,
+                        judge_review=judge_review,
+                        allow_paid=allow_paid,
+                        font_files=font_files,
+                        max_turns=components.PART_TURNS,
+                        max_cost_usd=max_cost_usd,
+                        llm_client=llm_client,
+                        root=root,
+                        retrospect=False,
+                        experiment=experiment,
+                    )
+                    part_runs.append(done.run.id)
+                    ref = harness.latest_approved(db_session, done.run.id) or harness.latest_unapproved(
+                        db_session, done.run.id
+                    )
+                    return artifacts.read_bytes(db_session, ref.sha256, root=root)[1].decode("utf-8") if ref else None
+
+                try:
+                    start_xml, built = components.assemble(
+                        db_session,
+                        whole,
+                        planner=planner,
+                        drawer=drawer,
+                        client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
+                        root=root,
+                        experiment=experiment,
+                        full=full,
+                        run=specialist_run or (specialist.runner() if drawer else None),
+                        draw_part=None if drawer else draw_part,
+                    )
+                except (ValueError, RuntimeError) as e:
+                    if part_runs:  # no author run exists to link them to: name them, so their cost is not lost
+                        raise type(e)(f"{e} (part agent runs made: {part_runs})") from e
+                    raise
+                layout_runs = [int(i) for i in cast(list[Any], built.get("run_ids") or [])] + part_runs
+            elif start_model is not None:
                 from strataagent.diagrams import specialist_eval  # imports ArmRow from here
 
                 start_xml = specialist_eval.stored_draft(db_session, by_title[row.brief], start_model, root=root)
@@ -297,6 +399,12 @@ def compare(
         if down is not None:
             row.run_id, row.error, row.infra, row.status = res.run.id, down, True, res.run.status
             return row
+        for made in (
+            layout_runs
+        ):  # the layout calls are part of what the arm cost: link them to the author's run for `tree_cost`
+            if (layout_row := db_session.get(AgentRun, made)) is not None:
+                layout_row.parent_run_id = res.run.id
+        db_session.commit()
         row.run_id = res.run.id
         row.status = res.run.status
         row.problems = res.problems
@@ -307,7 +415,9 @@ def compare(
         spent = tree_cost(db_session, res.run.id)
         row.list_cost_usd, row.tokens, row.seconds = spent.list_usd, spent.tokens, spent.seconds
         row.steps, row.tool_calls = spent.steps, spent.tool_calls
-        row.met = res.run.status == "done" and res.approved and not res.problems
+        row.met = res.run.status == "done" and res.approved and not res.problems and not res.stalled
+        row.unapproved = res.unapproved
+        row.stalled = res.stalled
         if score:
             _score(row, res, db_session)
         return row
@@ -325,15 +435,39 @@ def compare(
         except (RuntimeError, ValueError, llm.LlmError) as e:  # the scorer failing is not the arm's fault
             row.score_error = str(e)
 
+    @contextmanager
+    def shared() -> Generator[Session]:
+        try:
+            yield s
+        except DBAPIError:
+            s.rollback()  # the connection is gone: the session starts clean for the next attempt
+            raise
+
+    def with_db_retries(row: ArmRow, fresh: Callable[[], AbstractContextManager[Session]]) -> ArmRow:
+        """`one(row)`, asked again (INFRA_RETRIES times) when the database cut the connection (a transaction left idle too long, a
+        restart): that says nothing about the arm, so past the retries it is an infra row. Each attempt has a session clean of the
+        last (a new one in parallel runs; the shared one after a rollback in serial runs). A cut after the author's run was made
+        (the row has its `run_id`) is not asked again, which would pay for the whole run twice: the row is an infra row that keeps
+        the run id, and the run can be read back with `rows_from_db`."""
+        attempt = 0
+        while True:
+            try:
+                with fresh() as own:
+                    return one(row, own)
+            except DBAPIError as e:
+                attempt += 1
+                if row.run_id is not None or attempt > INFRA_RETRIES:
+                    row.error, row.infra = f"{type(e).__name__}: {str(e).splitlines()[0]}", True
+                    return row
+
     if workers <= 1:
-        return [one(row, s) for row in plan]
+        return [with_db_retries(row, shared) for row in plan]
     if session_factory is None:
         raise ValueError("Running more than one at once needs a session_factory: each run has its own session.")
 
     def in_own_session(row: ArmRow) -> ArmRow:
         try:  # a worker that breaks is a row that did not run, not the end of the comparison
-            with session_factory() as own:
-                return one(row, own)
+            return with_db_retries(row, session_factory)
         except Exception as e:
             row.error = f"{type(e).__name__}: {e}"
             return row
@@ -416,7 +550,7 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
         .where(
             AgentRun.parent_run_id.is_(None),
             AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE]),
-            AgentRun.status.in_(["done", "failed", "budget_exhausted"]),
+            AgentRun.status.in_(["done", "failed", "budget_exhausted", "blocked"]),
         )
         .order_by(AgentRun.id)
     )
@@ -440,7 +574,7 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
         n = seen[(brief, arm)] = seen.get((brief, arm), 0) + 1
         row = ArmRow(brief=brief, arm=arm, repeat=n, run_id=run.id, status=run.status)
         outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
-        if run.status == "failed" and outcome.get("failure_kind") == "infra_failure":
+        if run.status == "failed" and (outcome.get("failure_kind") == "infra_failure" or run.turns == 0):
             row.infra, row.error = True, str(outcome.get("error") or "infrastructure failure")
             rows.append(row)
             continue
@@ -451,7 +585,9 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
         else:
             row.problems, row.quality, row.judgements = res.problems, res.quality, res.judgements
             row.turns, row.cost_usd = res.run.turns, res.run.cost_usd
-            row.met = res.run.status == "done" and res.approved and not res.problems
+            row.met = res.run.status == "done" and res.approved and not res.problems and not res.stalled
+            row.unapproved = res.unapproved
+            row.stalled = res.stalled
             if res.render_sha256 is None:
                 row.fidelity = 0.0
             else:
@@ -480,8 +616,8 @@ def score_unscored(
     allow_paid: bool = False,
 ) -> list[tuple[int, float | None, str]]:
     """Score the finished diagram runs that have no fidelity yet (runs from before scoring, or whose scorer failed):
-    `(run id, score, error)` for each one tried. A run with no approved drawing is not asked about, it scores 0 in the
-    tables. `only` limits it to those run ids. The scorer must be on a free group unless `allow_paid`; a run whose brief cannot be read
+    `(run id, score, error)` for each one tried. A run with no drawing at all is not asked about, it scores 0 in the tables; one the judge
+    approved nothing in is scored on its unapproved fallback drawing. `only` limits it to those run ids. The scorer must be on a free group unless `allow_paid`; a run whose brief cannot be read
     is reported as an error for that run and the rest go on."""
     from strataagent import engine
     from strataagent.diagrams import specialist_eval, svg_harness
@@ -495,7 +631,7 @@ def score_unscored(
         .where(
             AgentRun.parent_run_id.is_(None),
             AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE]),
-            AgentRun.status.in_(["done", "budget_exhausted"]),
+            AgentRun.status.in_(["done", "budget_exhausted", "blocked", "failed"]),
         )
         .order_by(AgentRun.id)
     )

@@ -14,11 +14,12 @@ from strata_python import cli as shared
 from strata_python.tasks import Ticker
 
 from strataagent import __version__, db, engine, llm, settings, store, worker
+from strataagent.models import ReportCluster
 from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, TeamRule
 from strataagent.review import dispatcher as review_dispatcher
 from strataagent.review import queue as review_queue
+from strataagent.review import reveal, shares
 from strataagent.review import runtime as review_runtime
-from strataagent.review import shares
 from strataagent.reviewdata import cli as review_data_cli
 from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
@@ -82,27 +83,39 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_worker(args: argparse.Namespace) -> int:
-    def _pass() -> None:
-        with db.session() as s:
-            touched = worker.tick(s)
-        if args.json:
-            print(json.dumps([r.model_dump(mode="json") for r in touched]))
-        elif touched:
-            for r in touched:
-                print(f"  #{r.id:<4} {r.status:<12} turns={r.turns} job={r.pending_llm_job_id}")
+    from strataagent import reportclusters, reviewretro
+    from strataagent.reviewdata import hints
 
-    if args.once:
-        _pass()
-        return 0
-    ticker = Ticker(  # pragma: no cover - long-running loop
-        max(0.1, float(args.poll_s)), _pass, name="strata-agent-worker", immediately=True
-    )
-    ticker.start()  # pragma: no cover
-    try:  # pragma: no cover
-        threading.Event().wait()
-    except KeyboardInterrupt:  # pragma: no cover
-        ticker.stop()
-    return 0  # pragma: no cover
+    with db.sessions() as new_session:
+        # The grouping waits on the models service's GPU queue, so it runs on a thread of its own (one at a time) instead of holding the pass.
+        grouping = reportclusters.AutoRefresh(
+            hints.strata_embedder(base_url=settings.models_url(), app=reportclusters.EMBED_APP),
+            session_factory=None if args.once else new_session,
+        )
+
+        retros = reviewretro.AutoRetrospect(session_factory=None if args.once else new_session)
+
+        def _pass() -> None:
+            with db.session() as s:
+                touched = worker.tick(s, cluster_reports=grouping, review_retrospect=retros)
+            if args.json:
+                print(json.dumps([r.model_dump(mode="json") for r in touched]))
+            elif touched:
+                for r in touched:
+                    print(f"  #{r.id:<4} {r.status:<12} turns={r.turns} job={r.pending_llm_job_id}")
+
+        if args.once:
+            _pass()
+            return 0
+        ticker = Ticker(  # pragma: no cover - long-running loop
+            max(0.1, float(args.poll_s)), _pass, name="strata-agent-worker", immediately=True
+        )
+        ticker.start()  # pragma: no cover
+        try:  # pragma: no cover
+            threading.Event().wait()
+        except KeyboardInterrupt:  # pragma: no cover
+            ticker.stop()
+        return 0  # pragma: no cover
 
 
 def cmd_runs(args: argparse.Namespace) -> int:
@@ -209,7 +222,12 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
             else (None if a.large_max_comments == 0 else a.large_max_comments),
             split_chars=chosen.split_chars if a.split_chars is None else a.split_chars,
             sandbox=a.sandbox,
-            tool_shares=settings.review_tool_shares() if a.tool_shares is None else shares.parse(a.tool_shares),
+            tool_shares=settings.review_tool_shares_options()[0]
+            if a.tool_shares is None
+            else shares.parse(a.tool_shares),
+            tool_reveal=settings.review_tool_reveal_options()[0]
+            if a.tool_reveal is None
+            else reveal.parse(a.tool_reveal),
             report_findings=a.report_findings,
         )
     Path(env["RB_OUT"]).write_text(json.dumps(out, indent=1))
@@ -532,12 +550,23 @@ def cmd_round_review(a: argparse.Namespace) -> int:
     out = Path(a.out) if a.out else None
     if out:
         out.mkdir(parents=True, exist_ok=True)
+    try:  # read once, before any run: a typo is an error, not a traceback halfway through the kits
+        note_files = [Path(f).read_text(encoding="utf-8").strip() for f in a.note_file]
+    except OSError as e:
+        sys.exit(f"--note-file: {e}")
     bad = 0
     for kit in map(Path, a.kits):
         with db.session() as s:
             try:
                 res = rr.run_round_review(
-                    s, kit, model=a.model, solver_model=a.solver_model, max_turns=a.max_turns, max_cost_usd=a.max_cost
+                    s,
+                    kit,
+                    model=a.model,
+                    solver_model=a.solver_model,
+                    max_turns=a.max_turns,
+                    max_cost_usd=a.max_cost,
+                    audio=a.audio,
+                    extra_notes=[*a.note, *note_files],
                 )
             except (KeyError, ValueError, RuntimeError) as e:
                 sys.exit(str(e))
@@ -637,6 +666,44 @@ def cmd_story(a: argparse.Namespace) -> int:
     return 0 if res.approved else 1
 
 
+def cmd_author(a: argparse.Namespace) -> int:
+    """Write an artifact of any registered kind to a brief (docs/authoring.md): the author iterates until the kind's checks pass."""
+    import importlib
+
+    from strataagent.authoring import runner as authoring_runner
+    from strataagent.authoring.kind import KINDS
+
+    importlib.import_module("strataagent.authoring.kinds")
+    if a.kind not in KINDS:
+        sys.exit(f"No such kind: {a.kind} (one of {', '.join(sorted(KINDS))})")
+    kind = KINDS[a.kind]
+    src = Path(a.brief)
+    if not src.is_file():
+        sys.exit(f"No such brief: {src}")
+    brief = json.loads(src.read_text(encoding="utf-8"))
+    models = {**kind.default_models(), **dict(x.split("=", 1) for x in a.models)}
+    with db.session() as s:
+        try:
+            res, artifact = authoring_runner.run_authoring(
+                s, kind, brief, models=models, max_turns=a.max_turns, max_cost_usd=a.max_cost, code_mode=a.code_mode
+            )
+        except (KeyError, ValueError, RuntimeError) as e:
+            sys.exit(str(e))
+    if artifact is not None and a.out:
+        Path(a.out).write_text(json.dumps(artifact, ensure_ascii=False, indent=1), encoding="utf-8")
+    if a.json:
+        print(res.model_dump_json(indent=1))
+        return 0 if res.approved else 1
+    print(
+        f"  run #{res.run.id} authoring run #{res.authoring_run_id} status={res.run.status} candidates={res.candidates} "
+        f"calls={res.calls} cost=${res.run.cost_usd:.4f}"
+    )
+    for note in res.notes:
+        print(f"  {note}")
+    print("  approved: every check passed" if res.approved else "  not approved")
+    return 0 if res.approved else 1
+
+
 def cmd_redraw(a: argparse.Namespace) -> int:
     """Redraw a picture as a clean SVG: the author builds named shapes, a second model judges each step."""
     from strataagent.redraw import harness as redraw_harness
@@ -698,6 +765,7 @@ def cmd_diagram(a: argparse.Namespace) -> int:
             res = diagram_harness.run_diagram(
                 s,
                 brief,
+                judge_review=a.judge_review,
                 model=a.model,
                 judge_model=a.judge_model,
                 allow_paid=a.allow_paid,
@@ -777,8 +845,37 @@ def cmd_diagram_export(a: argparse.Namespace) -> int:
         if f.name != "index.json"
     }
     with db.session() as s:
-        manifest = export.export(s, a.experiment, Path(a.out), briefs)
+        renames: dict[tuple[str, str], str] = {}
+        for item in cast(list[str], a.rename or []):
+            key, _, new = item.partition("=")
+            experiment, _, arm = key.partition(":")
+            if not (experiment and arm and new):
+                raise SystemExit(f"--rename {item!r}: give EXPERIMENT:ARM=NEW, each part non-empty.")
+            renames[(experiment, arm)] = new
+        manifest = export.export(s, a.experiment, Path(a.out), briefs, rename=renames)
     print(f"{len(manifest['drawings'])} drawings of {len(manifest['briefs'])} briefs in {a.out}")
+    return 0
+
+
+def cmd_diagram_overview(a: argparse.Namespace) -> int:
+    """Write a copy of a corpus folder in which every brief has a layout overview, written by a model that reads the whole specification."""
+    from strataagent import llm, settings
+    from strataagent.diagrams import overview
+
+    tiers = {t.strip() for t in str(a.tier).split(",")} if a.tier else None
+    client = llm.StrataModelsClient(base_url=settings.models_url())
+    with db.session() as s:
+        done = overview.add_to_corpus(
+            s,
+            Path(a.corpus),
+            Path(a.out),
+            model=a.model,
+            client=client,
+            tiers=tiers,
+            experiment=a.experiment,
+            drawings=Path(a.drawings) if a.drawings else None,
+        )
+    print(f"{len(done)} briefs with an overview in {a.out}")
     return 0
 
 
@@ -1014,6 +1111,8 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             session_factory=session_factory,
             skip={(r.brief, r.arm, r.repeat) for r in earlier},
             experiment=a.experiment,
+            judge_cites=a.judge_cites,
+            judge_review=a.judge_review,
         )
     rows = [*earlier, *rows]
     for r in rows:
@@ -1058,6 +1157,59 @@ def cmd_retrospective(a: argparse.Namespace) -> int:
         print(f"[{f.priority}] {f.subject_kind}:{f.subject_name}\n  {f.problem}\n  would help: {f.expected}")
     if not found:
         print("Nothing found.")
+    return 0
+
+
+def cmd_clusters(a: argparse.Namespace) -> int:
+    """List the groups of problem reports or learnings; `refresh` first embeds what is new, regroups and names."""
+    from strataagent import llm, reportclusters
+    from strataagent.reviewdata import hints
+
+    if a.action == "refresh":
+        client = None if a.no_names else llm.StrataModelsClient(base_url=settings.models_url())
+        embedder = hints.strata_embedder(base_url=settings.models_url(), app=reportclusters.EMBED_APP)
+        with db.session() as s:
+            try:
+                results = reportclusters.refresh(
+                    s, embedder=embedder, similarity=a.similarity, client=client, title_model=a.model
+                )
+            except (RuntimeError, ValueError) as e:
+                sys.exit(f"error: {e}")
+        for r in results:
+            print(f"{r.kind}: {r.reports} reports in {r.clusters} groups ({r.embedded} embedded, {r.named} named)")
+        return 0
+    if a.action in ("resolve", "reopen", "set-status"):
+        if a.id is None:
+            sys.exit(f"error: {a.action} needs a group id")
+        if a.action == "set-status" and a.status is None:
+            sys.exit("error: set-status needs --status")
+        with db.session() as s:
+            group = s.get(ReportCluster, a.id)
+            if group is None:
+                sys.exit(f"error: no report cluster {a.id}")
+            # resolve and reopen mean the status that fits the group's kind: a problem is resolved or open, a learning is rejected or a candidate
+            fits = {
+                "problem": {"resolve": "resolved", "reopen": "open"},
+                "learning": {"resolve": "rejected", "reopen": "candidate"},
+            }
+            status = fits[group.kind].get(a.action) or str(a.status)
+            try:
+                changed = reportclusters.set_cluster_status(s, a.id, status)
+            except (KeyError, ValueError) as e:
+                sys.exit(f"error: {e}")
+        print(f"group #{a.id}: {changed} reports set to {status}")
+        return 0
+    with db.session() as s:
+        groups = reportclusters.list_clusters(s, a.kind, min_size=a.min_size, only_open=a.open)
+    if a.json:
+        print(json.dumps([g.model_dump(mode="json") for g in groups], indent=2))
+        return 0
+    for g in groups:
+        who = "named" if g.named_by_model else "auto"
+        print(
+            f"#{g.id}\t{g.size} reports\t{g.open} open\t{g.blockers} blockers\t{g.runs} runs\t[{who}] {g.title}"
+            + (f"\n\t{g.summary}" if g.summary else "")
+        )
     return 0
 
 
@@ -1286,6 +1438,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="offer each named tool to this share of pull request heads, drawn per head (review/shares.py), e.g. History=50; default: the review_tool_shares setting",
     )
     rb.add_argument(
+        "--tool-reveal",
+        metavar="NAME=brief|deferred,...",
+        help="show each named tool in stages (review/reveal.py): `brief` is a one-line description until first use, `deferred` loads it on request; default: the review_tool_reveal setting",
+    )
+    rb.add_argument(
         "--report-findings",
         action="store_true",
         help="give every reviewer `ReportFindings` (findings recorded as they are made, each with a timestamp in the run's events), not only a large pull request's",
@@ -1401,6 +1558,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     dg.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the run tree, judge included")
     dg.add_argument("--json", action="store_true")
     dg.add_argument("--no-retrospective", action="store_true", help="skip the after-run analysis")
+    dg.add_argument(
+        "--judge-review",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="svg arm: the judge is a reviewer with the source and crops (the default); --no-judge-review is the pairwise judge",
+    )
     dg.set_defaults(fn=cmd_diagram)
     ds_ = sub.add_parser(
         "diagram-search",
@@ -1482,6 +1645,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     da.add_argument("--font", action="append", help="a .ttf/.otf file labels are drawn in (repeatable)")
     da.add_argument("--model", help="author model id (default: diagram_model setting)")
     da.add_argument("--judge-model", help="judge model id (default: diagram_judge_model setting)")
+    da.add_argument(
+        "--judge-cites",
+        action="store_true",
+        help="svg arms: the judge must cite the requirement line behind each complaint; an uncited complaint does not count",
+    )
+    da.add_argument(
+        "--judge-review",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="svg arms: the judge is a reviewer with the SVG source, the diff, measurements and high-resolution crops "
+        "(the default); --no-judge-review is the pairwise look at two PNGs",
+    )
     da.add_argument("--allow-paid", action="store_true", help="allow a model outside the free groups")
     da.add_argument("--max-turns", type=int, default=30)
     da.add_argument("--max-cost", type=float, default=1.0, help="USD budget per run, judge included")
@@ -1501,7 +1676,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     dx.add_argument("--experiment", action="append", required=True, help="an experiment name (repeatable)")
     dx.add_argument("--corpus", required=True, help="the corpus folder: briefs are named by their file")
     dx.add_argument("--out", required=True, help="the folder to write one folder per arm and manifest.json into")
+    dx.add_argument(
+        "--rename",
+        action="append",
+        help="EXPERIMENT:ARM=NEW: call an experiment's arm NEW (repeatable), to keep one arm of two experiments apart",
+    )
     dx.set_defaults(fn=cmd_diagram_export)
+    do = sub.add_parser(
+        "diagram-overview",
+        help="copy a corpus folder with a layout overview written into every brief (a model reads the whole specification)",
+    )
+    do.add_argument("corpus", help="the corpus folder")
+    do.add_argument("--out", required=True, help="the folder to write the briefs with overviews into")
+    do.add_argument("--model", required=True, help="the model that writes the overviews")
+    do.add_argument("--tier", help="only these tiers, comma separated (file names start t<tier>-)")
+    do.add_argument("--experiment", help="tag the overview runs with this experiment name")
+    do.add_argument(
+        "--drawings", help="a folder of finished <brief>.svg drawings: write each overview backwards from its drawing"
+    )
+    do.set_defaults(fn=cmd_diagram_overview)
     ds = sub.add_parser("diagram-score", help="score finished diagram runs that have no fidelity score yet")
     ds.add_argument("--model", help="the scoring model (default: the judge model)")
     ds.add_argument("--allow-paid", action="store_true", help="allow a scoring model that is not on a free group")
@@ -1526,6 +1719,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     sp.add_argument("--max-turns", type=int, default=80)
     sp.add_argument("--max-cost", type=float, default=2.0, help="USD budget for each review")
     sp.add_argument("--json", action="store_true")
+    sp.add_argument(
+        "--audio",
+        action="store_true",
+        help="also review the audio (Listen): off by default, what matters is what a round is told to say; "
+        "for a kind that would benefit. Pre-recorded sounds and clips under half a second are never listened to",
+    )
+    sp.add_argument("--note", action="append", default=[], help="an instruction to the reviewer (repeatable)")
+    sp.add_argument(
+        "--note-file", action="append", default=[], help="a file of instructions to the reviewer (repeatable)"
+    )
     sp.set_defaults(fn=cmd_round_review)
     sp = sub.add_parser("lesson", help="write a lesson for each spec, iterating until three separate checks pass")
     sp.add_argument("specs", nargs="+", help="lesson spec files (from lesson-specs)")
@@ -1549,6 +1752,46 @@ def main(argv: Sequence[str] | None = None) -> int:
     sp.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the run")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(fn=cmd_story)
+    sp = sub.add_parser(
+        "author", help="write an artifact of any kind to a brief; every candidate is kept (docs/authoring.md)"
+    )
+    sp.add_argument("kind", help="the kind (round_spec)")
+    sp.add_argument("brief", help="the brief (JSON), as the kind takes it")
+    sp.add_argument("--out", help="write the passing artifact JSON here")
+    sp.add_argument(
+        "--models", nargs="*", default=[], metavar="ROLE=MODEL", help="override a role's model (author, review, sanity)"
+    )
+    sp.add_argument("--max-turns", type=int, default=24)
+    sp.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the author's run")
+    sp.add_argument(
+        "--code-mode",
+        choices=["off", "python"],
+        help="give the author `run_python` (or not); by default each run draws from the authoring_code_mode setting",
+    )
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(fn=cmd_author)
+    cl = sub.add_parser(
+        "clusters", help="group problem reports or learnings that say the same thing (list, refresh, resolve)"
+    )
+    cl.add_argument(
+        "action",
+        nargs="?",
+        default="list",
+        choices=["list", "refresh", "resolve", "reopen", "set-status"],
+        help="list (default); refresh embeds new reports, regroups and names; resolve/reopen/set-status change every report of group ID (resolve and reopen use the status that fits the kind: resolved/open for problems, rejected/candidate for learnings)",
+    )
+    cl.add_argument("id", nargs="?", type=int, help="group id, for resolve, reopen and set-status")
+    cl.add_argument("--kind", choices=["problem", "learning"], default="problem")
+    cl.add_argument("--min-size", type=int, default=1, help="only groups of at least this many reports")
+    cl.add_argument("--open", action="store_true", help="only groups with reports still to deal with")
+    cl.add_argument("--status", help="for set-status: the status to give every report of the group")
+    cl.add_argument(
+        "--similarity", type=float, help="refresh: average similarity to merge (default: cluster_similarity)"
+    )
+    cl.add_argument("--model", help="refresh: model that names groups (default: cluster_title_model)")
+    cl.add_argument("--no-names", action="store_true", help="refresh: embed and group only, no naming model")
+    cl.add_argument("--json", action="store_true")
+    cl.set_defaults(fn=cmd_clusters)
     rt = sub.add_parser("retrospective", help="have a model read a finished run and file what got in its way")
     rt.add_argument("run_id", type=int)
     rt.add_argument("--model", help="model id (default: retrospective_model setting)")

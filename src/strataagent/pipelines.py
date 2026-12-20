@@ -373,6 +373,9 @@ def _schedule_retry(
         retry_state = json.loads(retry.state_json)
         if engine.MCP_SNAPSHOTS_KEY in old:
             retry_state[engine.MCP_SNAPSHOTS_KEY] = old[engine.MCP_SNAPSHOTS_KEY]
+        engine.carry_context(
+            old, retry_state
+        )  # a review that moved up the model ladder is retried on the model it had reached
         retry.state_json = json.dumps(retry_state)
         _checkpoint_attempt(pr, state, retry)
     return True

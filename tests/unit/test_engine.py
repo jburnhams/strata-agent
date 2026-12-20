@@ -508,6 +508,7 @@ def test_consecutive_tool_errors_monitor_injects_note_and_resets_on_success(db_s
     digest = engine.compute_run_digest(db_session, run.id)
     assert digest.monitor_notes == 1
     assert digest.high_friction is True
+    assert (digest.tool_errors, digest.tool_retries) == (3, 3)  # each call of the tool after a failure is a retry
 
     # Overflow recovery must still stub oversized trailing tool results even when a monitor_note follows them.
     msgs: list[dict[str, Any]] = [
@@ -893,3 +894,32 @@ def test_an_empty_answer_on_the_final_turn_is_asked_again(db_session: Session, t
     )
     assert finished.status == "done"
     assert len(fake.requests) == 3
+
+
+def test_a_run_over_its_context_limit_switches_model_and_keeps_the_new_one(db_session: Session, tmp_path: Path) -> None:
+    def work(i: int, tokens: int) -> llm.LlmResponse:
+        return llm.LlmResponse(
+            text="",
+            served_by="m1",
+            usage=llm.LlmUsage(tokens_in=tokens),
+            tool_calls=[llm.LlmToolCall(id=f"w{i}", name="work", arguments={})],
+        )
+
+    done = llm.LlmResponse(
+        served_by="big",
+        usage=llm.LlmUsage(tokens_in=50_000),
+        tool_calls=[llm.LlmToolCall(id="d", name="Complete", arguments={"status": "done", "summary": "ok"})],
+    )
+    tools = _work_and_complete_tools()
+    policy = engine.ContextPolicy(cope="switch", limit=100_000, ladder=[engine.ContextRung(model="big", limit=400_000)])
+    spec = engine.RunSpec(model="small", initial_user_message="go", system_prompt="s", context_policy=policy)
+    run = engine.create_run(db_session, spec)
+    fake = FakeLlm([work(1, 20_000), work(2, 95_000), done])
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    assert [r.model for r in fake.requests] == ["small", "small:m1", "big"]
+    state = json.loads(db_session.get(AgentRun, run.id).state_json)  # type: ignore[union-attr]
+    assert state["model_now"] == "big"
+    assert state["ctx_peak"] == 95_000
+    assert state["limit_now"] == 400_000
+    again = engine.continue_run(db_session, db_session.get(AgentRun, run.id))  # type: ignore[arg-type]
+    assert json.loads(again.state_json)["model_now"] == "big"  # a continued run keeps the model it moved to

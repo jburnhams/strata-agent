@@ -39,6 +39,7 @@ class Usage:
     list_cost_usd: float | None = None  # at the list price; None counts as cost_usd
     turns: int = 0
     models: str = ""  # the models that answered (a size group such as `small` is resolved to one)
+    friction: str = ""  # `Errors (retries): tool ...` (review/friction.py); empty when it could not be counted
 
     def line(self, seconds: float | None) -> str:
         """`tokens_in` is the whole prompt, so the cached parts are shown inside it, not beside it."""
@@ -58,7 +59,8 @@ class Usage:
             cost = f"{charged} charged, {at_list} at list price"
         who = f" — {self.models}" if self.models else ""
         when = f" — {_duration(seconds)}" if seconds is not None else ""
-        return f"Tokens: {' · '.join(parts)} — {cost} — {self.turns} turn{'s' if self.turns != 1 else ''}{when}{who}"
+        text = f"Tokens: {' · '.join(parts)} — {cost} — {self.turns} turn{'s' if self.turns != 1 else ''}{when}{who}"
+        return f"{text}\n\n{self.friction}" if self.friction else text
 
 
 def _dollars(usd: float) -> str:
@@ -93,6 +95,16 @@ class ReviewStatus:
     _run_id: int = field(default=0, init=False)
     _started: float | None = field(default=None, init=False)
     _followup_mode: str = field(default="", init=False)
+
+    @property
+    def by(self) -> str:
+        """`automated, <model>`, or just `automated` where the model is not known yet (a head queued or skipped before its pull request was sized, with
+        review_context_route on: the model is drawn once the size is known)."""
+        return f"automated, {self.model}" if self.model else "automated"
+
+    @property
+    def tag(self) -> str:
+        return f" ({self.model})" if self.model else ""
 
     @property
     def _upsert_marker(self) -> str:
@@ -213,20 +225,20 @@ class ReviewStatus:
         self._last_edit = self._started = self.clock()
         if self._is_followup:
             self._write(
-                f"👀 Follow-up review of {self._head} (since {self._prior}, automated, {self.model}). "
+                f"👀 Follow-up review of {self._head} (since {self._prior}, {self.by}). "
                 "Checking changes and open threads."
             )
             self._check(
                 "in_progress",
                 f"Follow-up review of {self.head_sha[:8]}",
-                f"Automated follow-up review by strata-agent ({self.model}) is checking the changes since {self._prior} and the open threads.",
+                f"Automated follow-up review by strata-agent{self.tag} is checking the changes since {self._prior} and the open threads.",
             )
         else:
-            self._write(f"👀 Reviewing {self._head} (automated, {self.model}). Reading the diff.")
+            self._write(f"👀 Reviewing {self._head} ({self.by}). Reading the diff.")
             self._check(
                 "in_progress",
                 f"Reviewing {self.head_sha[:8]}",
-                f"Automated review by strata-agent ({self.model}) is reading the diff.",
+                f"Automated review by strata-agent{self.tag} is reading the diff.",
             )
 
     def followup_plan(
@@ -285,7 +297,7 @@ class ReviewStatus:
         if reviewers > 1:
             threads_part += f"; split between {reviewers} reviewers"
         self._last_edit = self.clock()
-        self._write(f"👀 Follow-up review of {self._head} (automated, {self.model}): {scope}; {threads_part}.")
+        self._write(f"👀 Follow-up review of {self._head} ({self.by}): {scope}; {threads_part}.")
         self._check("in_progress", f"Follow-up review of {self.head_sha[:8]}", f"{scope}; {threads_part}.")
 
     def _live_url(self) -> str:
@@ -308,14 +320,12 @@ class ReviewStatus:
         if self._is_followup:
             mode = self._followup_mode or f"since {self._prior}"
             self._write(
-                f"👀 Follow-up review of {self._head} ({mode}, automated, {self.model}). "
+                f"👀 Follow-up review of {self._head} ({mode}, {self.by}). "
                 f"{self.calls} tool calls so far.{latest}{link}"
             )
             title = f"Follow-up review of {self.head_sha[:8]}"
         else:
-            self._write(
-                f"👀 Reviewing {self._head} (automated, {self.model}). {self.calls} tool calls so far.{latest}{link}"
-            )
+            self._write(f"👀 Reviewing {self._head} ({self.by}). {self.calls} tool calls so far.{latest}{link}")
             title = f"Reviewing {self.head_sha[:8]}"
         self._check("in_progress", title, f"{self.calls} tool calls so far.{latest}", details_url=url)
 
@@ -389,13 +399,13 @@ class ReviewStatus:
             mode = self._followup_mode or f"since {self._prior}"
             if status == "done" and posted:
                 text = (
-                    f"Follow-up review of {head} ({mode}, automated, {self.model}): "
+                    f"Follow-up review of {head} ({mode}, {self.by}): "
                     f"{posted} comment{'s' if posted != 1 else ''} posted in the review above{thread_tail}."
                 )
             elif status == "done" and thread_parts:
-                text = f"Follow-up review of {head} ({mode}, automated, {self.model}): {', '.join(thread_parts)}; no new comments."
+                text = f"Follow-up review of {head} ({mode}, {self.by}): {', '.join(thread_parts)}; no new comments."
             elif status == "done":
-                text = f"Follow-up review of {head} ({mode}, automated, {self.model}): nothing to post" + (
+                text = f"Follow-up review of {head} ({mode}, {self.by}): nothing to post" + (
                     f" ({findings} finding(s) held back)." if findings else "."
                 )
             elif status in ("skipped", "stale"):
@@ -408,11 +418,11 @@ class ReviewStatus:
                     text += _OUTAGE_RETRY if retry_pending else _OUTAGE_GAVE_UP
         else:
             if status == "done" and posted:
-                text = f"Reviewed {head} (automated, {self.model}): {posted} comment{'s' if posted != 1 else ''} posted in the review above{thread_tail}."
+                text = f"Reviewed {head} ({self.by}): {posted} comment{'s' if posted != 1 else ''} posted in the review above{thread_tail}."
             elif status == "done" and thread_parts:
-                text = f"Reviewed {head} (automated, {self.model}): {', '.join(thread_parts)}; no new comments."
+                text = f"Reviewed {head} ({self.by}): {', '.join(thread_parts)}; no new comments."
             elif status == "done":
-                text = f"Reviewed {head} (automated, {self.model}): nothing to post" + (
+                text = f"Reviewed {head} ({self.by}): nothing to post" + (
                     f" ({findings} finding(s) held back)." if findings else "."
                 )
             elif status == "stale" and detail.startswith("PR is now open"):

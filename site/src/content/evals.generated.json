@@ -1,0 +1,2499 @@
+[
+ {
+  "id": "EVAL-DIAGRAM-LAYOUT-START",
+  "area": "drawing",
+  "title": "Giving the diagram author a plan first (a layout sketch, a specialist's drawing of the layout, an overview in the brief, or a layout taken from its own finished drawing) did not beat the author starting from a blank picture",
+  "headline": "On 30 briefs with one Haiku author, SubQ judge and Haiku scorer, the author alone met 22 of 30 at a mean strict fidelity of 0.814; started from a layout sketch it met 19 (0.804), from SVGThinker-7B's drawing of the layout words 20 (0.822), with an overview written with the spec 20 (0.787), with a layout described backwards from its own finished drawings 21 (0.802), and from SVGThinker-7B's drawing of the whole brief 22 (0.824). The differences are inside the noise of one run per brief.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-17",
+  "hypothesis": "HYP-DIAGRAM-SPECIALIST-SVG",
+  "dataset": "the 30 diagram and illustration briefs of strata-agent's corpus (docs/diagram-briefs/corpus, tiers 1 to 5)",
+  "n": 30,
+  "split": "each brief drawn once per arm; arms compared on the same briefs; runs that were blocked or out of budget are counted as not met",
+  "model": "author and layout planner: Claude Haiku 5.5 through the model service; judge: SubQ Savant 1.4; scorer: Claude Haiku 5.5 (the same for every arm); specialist for the layout-words arm and the SVGThinker start: SVGThinker-7B. GLM 5.3 was tried as the author and cannot be used: the model service rejects the picture messages the agent sends it.",
+  "arms": [
+   "agent alone (svg:monty_xml, blank start)",
+   "layout sketch (a planner model places one simple shape per element from the author-visible brief; the author starts from it)",
+   "layout words drawn by SVGThinker-7B (the sketch described in words, drawn by the specialist; the author starts from that)",
+   "SVGThinker-7B's drawing of the whole brief as the start",
+   "overview in the brief (a model that reads the whole brief including the judge's specification writes a plan of where things go; the author reads it as part of its task)",
+   "gold layout (a description of layout, shapes and colours written backwards from the agent's own finished drawings, with no labels or detail, given as the overview)"
+  ],
+  "intervention": "A plan is added before the author's first turn, as a drawing in the part `draft` or as text in the brief; the author, judge, scorer and budgets do not change. The gold arm is not a method: it takes the layout from the agent's own earlier result, to show how much any layout could give.",
+  "results": [
+   {
+    "metric": "briefs_met",
+    "unit": "runs out of 30 whose approved drawing passed the brief's checks",
+    "direction": "higher",
+    "values": {
+     "agent": 22,
+     "layout_sketch": 19,
+     "layout_words_svgthinker_7b": 20,
+     "svgthinker_7b_start": 22,
+     "overview_in_brief": 20,
+     "gold_layout": 21
+    },
+    "derived": "Runs recorded 30, 29, 29, 30, 30 and 30 in the order listed (one layout run in the sketch arm and one in the layout-words arm did not start)."
+   },
+   {
+    "metric": "mean_fidelity",
+    "unit": "strict vision score against the brief's own checks, 0 to 1 (scored runs only, 24, 24, 22, 25, 24 and 26 of the 30)",
+    "direction": "higher",
+    "values": {
+     "agent": 0.814,
+     "layout_sketch": 0.804,
+     "layout_words_svgthinker_7b": 0.822,
+     "svgthinker_7b_start": 0.824,
+     "overview_in_brief": 0.787,
+     "gold_layout": 0.802
+    }
+   },
+   {
+    "metric": "mean_wall_seconds",
+    "unit": "seconds of the whole run tree (the layout calls are counted from the review fix of strata-agent 151 on; the runs in this table were made before that and do not include them)",
+    "direction": "lower",
+    "values": {
+     "agent": 423,
+     "layout_sketch": 344,
+     "layout_words_svgthinker_7b": 522,
+     "svgthinker_7b_start": 353,
+     "overview_in_brief": 412,
+     "gold_layout": 493
+    }
+   }
+  ],
+  "failures": "Blocked and budget-exhausted runs and runs the scorer could not score (up to 8 of 30 per arm) are why the fidelity counts are below 30. The runs shared a rate-limited judge and other queued jobs, so wall times are not comparable between arms and are not attributed to the intervention.",
+  "limitations": [
+   "One run per brief per arm: a difference of a few briefs or of 0.03 in fidelity is within what a rerun changes, and none of the arms can be called better or worse than the agent alone from this table.",
+   "The author, judge and scorer differ from the earlier specialist runs (Haiku, SubQ and Haiku against a free group), so the 0.814 of the agent alone here is not comparable with the 0.855 recorded in EVAL-DIAGRAM-SPECIALISTS.",
+   "The overview was written from the full brief including the judge's specification, so it is author-visible information the author normally does not have; it states a plan, no check or fact, but this was not audited.",
+   "The gold layout is described from the agent's own earlier drawing, so it carries what that run got right; it is an upper bound for what a layout can give, not a method.",
+   "Fidelity is the strict score against the brief's checks; no person has judged the pictures yet (`diagram-arms-blind` in strata-models holds all arms, their layout steps and the intermediate pictures)."
+  ],
+  "reproducibility": "Runs are in the strata-agent database under the experiment tags layout-start-2, layout-start-2-overview and layout-start-2-gold (the earlier layout-start and agent-glm tags hold the failed GLM author runs); `strata-agent diagram-report --experiment NAME` reads one back; `diagram-export --rename` writes the drawings, the starting pictures and the layout steps, and strata-models `scripts/evals/diagram_arms_blind.py` loads them into the eval `diagram-arms-blind`."
+ },
+ {
+  "id": "EVAL-REVIEW-SANDBOX-AND-TOOLS",
+  "area": "review",
+  "title": "A Python sandbox gave the review agent no recall gain, and what it wrote was turned into plain tool options at no loss",
+  "headline": "On 57 ReviewBench PRs no sandbox engine raised recall over the plain tools (eryx 38.4 to 39.5 %, Monty 35.5 to 39.6 %, QuickJS 38.2 %, plain tools 37.4 to 40.6 % on earlier and later code states, so only the three first-screen engines, run on identical tools and wording, are a paired comparison; judge noise about 2 points); eryx made the fewest tool errors (8 to 13 % against 22 to 28 %). Reading what the sandbox was used for produced batch, glob, history, block and grep options; with them in the plain tools the sandbox calls fell from 295 to 197 and git cells from 43 to 22, at recall within noise and fewer turns.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-16",
+  "hypothesis": "HYP-REVIEW-CODE-SANDBOX",
+  "dataset": "57 ReviewBench PRs, TypeScript 10, Python 10, Go 10, C# 10, JavaScript 9, Rust 8; one run per PR per arm, the same PRs in every arm",
+  "n": 57,
+  "split": "none; arms are compared on the same PRs",
+  "model": "muse-ember-1.1-api (reviewer and judge)",
+  "arms": [
+   "plain_tools",
+   "plain_tools_batch",
+   "plain_tools_batch_glob",
+   "plain_tools_new_options",
+   "sandbox_monty",
+   "sandbox_eryx",
+   "sandbox_quickjs",
+   "sandbox_eryx_batch_glob",
+   "sandbox_eryx_new_options"
+  ],
+  "intervention": "The reviewer gets run_python (read-only Python over the checkout, no processes, no network, no writes; the repository tools as host functions and the tool docs as a function) on one of three engines: Monty, eryx (full CPython in WebAssembly) or QuickJS (JavaScript). Then the plain tools gain, one set at a time, what the sandbox cells showed the model building: reads and patterns batches, ListFiles with a glob, then History (commits, blame, a commit, message search, pickaxe), ReadFile lines and match and revision, Grep options (glob, case, word, output modes, multiline, before and after, revision). The same prompt, caps and model in every arm; each arm run from a frozen worktree of the code under test.",
+  "results": [
+   {
+    "metric": "recall",
+    "unit": "share of known issues",
+    "direction": "higher",
+    "values": {
+     "plain_tools": 0.406,
+     "plain_tools_batch": 0.384,
+     "plain_tools_batch_glob": 0.396,
+     "plain_tools_new_options": 0.374,
+     "sandbox_monty": 0.396,
+     "sandbox_eryx": 0.395,
+     "sandbox_quickjs": 0.382,
+     "sandbox_eryx_batch_glob": 0.389,
+     "sandbox_eryx_new_options": 0.37
+    },
+    "derived": "Arms come from runs on different code states, so only some are paired: sandbox_monty, sandbox_eryx and sandbox_quickjs (39.6, 39.5, 38.2) ran the same tools and wording; with the tool docs as a function and the batch tools merged eryx scored 38.4 and Monty 35.5; plain_tools_batch_glob and sandbox_eryx_batch_glob (39.6 and 38.9) and plain_tools_new_options and sandbox_eryx_new_options (37.4 and 37.0) ran on the same code. The plain_tools run (40.6) is on an earlier code state than the sandbox arms above. Identical runs differ by about 2 points, so none of these differences is established."
+   },
+   {
+    "metric": "precision",
+    "unit": "share of findings",
+    "direction": "higher",
+    "values": {
+     "plain_tools": 0.944,
+     "plain_tools_batch_glob": 0.919,
+     "plain_tools_new_options": 0.897,
+     "sandbox_eryx_batch_glob": 0.895,
+     "sandbox_eryx_new_options": 0.901
+    }
+   },
+   {
+    "metric": "tool_error_share_of_sandbox_calls",
+    "unit": "share of run_python calls that errored",
+    "direction": "lower",
+    "values": {
+     "sandbox_monty": 0.28,
+     "sandbox_eryx": 0.13,
+     "sandbox_quickjs": 0.22
+    },
+    "derived": "With the tool docs as a function and the batch tools merged: eryx 8 %, Monty 25 %. The engines were compared with the same tools and wording."
+   },
+   {
+    "metric": "turns_per_review",
+    "unit": "turns",
+    "direction": "lower",
+    "values": {
+     "plain_tools": 13.9,
+     "plain_tools_batch": 13.0,
+     "plain_tools_batch_glob": 12.0,
+     "plain_tools_new_options": 11.6,
+     "sandbox_eryx_batch_glob": 14.1,
+     "sandbox_eryx_new_options": 14.1
+    }
+   },
+   {
+    "metric": "cost_per_review",
+    "unit": "USD at list price",
+    "direction": "lower",
+    "values": {
+     "plain_tools": 0.0137,
+     "plain_tools_batch": 0.0132,
+     "plain_tools_batch_glob": 0.0123,
+     "plain_tools_new_options": 0.0122,
+     "sandbox_eryx_batch_glob": 0.0139,
+     "sandbox_eryx_new_options": 0.0129
+    },
+    "derived": "Cost per review only compares runs on the same code: cache hit rate was 93 to 95 % on these; an earlier 60 % baseline was not comparable and is not used."
+   },
+   {
+    "metric": "sandbox_calls",
+    "unit": "run_python calls over 57 PRs",
+    "direction": "lower",
+    "values": {
+     "sandbox_eryx_batch_glob": 295,
+     "sandbox_eryx_new_options": 197
+    },
+    "derived": "Cells that touched git fell from 43 to 22. In the last run 81 % of the 197 cells read raw files with open() (26 % three or more files in one cell), about 15 % checked names defined against used across files, 14 % tallied across files, 7 % extracted multi-line blocks, 4 % checked JSON or TOML invariants, 10 % tried to import or run the project or call a subprocess (refused)."
+   },
+   {
+    "metric": "use_of_the_new_tool_options",
+    "unit": "calls over 57 PRs in the plain-tools run with the new options",
+    "direction": "higher",
+    "values": {
+     "history_calls": 53,
+     "grep_output_mode_calls": 50,
+     "grep_at_calls": 13,
+     "readfile_at_calls": 8,
+     "readfile_match_calls": 1
+    },
+    "derived": "History calls: a commit 24, a log 18, message or pickaxe search 10, blame 1. The earlier batch run used reads on about 70 % of ReadFile calls and patterns on about 55 % of Grep calls; ListFiles with a pattern on 20 of 96 ListFiles calls."
+   }
+  ],
+  "failures": "Two early runs mixed code states because a worktree was edited while an arm ran from it; they were discarded and every later arm ran from a frozen worktree. On Monty 28 % of calls errored, the most of the three engines, mostly on Python features it lacks; the owner chose to add eryx and QuickJS rather than only add instructions.",
+  "limitations": [
+   "One run per PR per arm; judge noise between identical runs is about 2 recall points, so none of the recall differences here is established, and a gain of one to two points from a sandbox could not have been seen.",
+   "The arms on different code states are not paired with each other; the plain-tools baseline moved from 40.6 % to 37.4 % over the three states without the sandbox, which the judge noise explains.",
+   "Same-family reviewer and judge (Muse Ember), as in the other ReviewBench records.",
+   "The tools built from the screens were not tested one at a time; they were adopted as bug fixes and features, with a recurrence check (do sandbox cells doing the same thing disappear) rather than an arm.",
+   "The sandbox arms used the engine and wording of their date; Monty with the earliest wording is not the same as Monty with the last."
+  ],
+  "reproducibility": "Run folders, scores and the analysis scripts (cell classification, batch use, tool-call counts) are in the owner's private results directories; progress.md copies the numbers. The sandbox is strata-agent review/codetools.py and sandbox.py (engines selectable with sandbox_runner), the arms ran with review bench --sandbox."
+ },
+ {
+  "id": "EVAL-DIAGRAM-SPECIALISTS",
+  "area": "drawing",
+  "title": "Specialist text-to-SVG models drew pictures but not the diagram the brief asks for; started from one of their drawings the author agent was no better, only quicker in this run",
+  "headline": "On 30 briefs, five specialist text-to-SVG models alone scored a mean strict fidelity of 0.016 to 0.067 against the brief's own checks, where strata-agent's author agent alone scored 0.855 (27 of 30 met) and the same agent started from SVGThinker-7B's drawing 0.852 (29 of 30 met, in 81 seconds a run against 190). The specialists draw a plausible picture but not the labels, relations and requirements a diagram brief states. Among the specialists themselves, a local vision judge preferred SVGThinker-7B to each of the other four on most briefs (the best of them, IntroSVG-7B, won 6 against it, lost 16 and tied 8), and SVGThinker-7B was the only one to return a valid, complete SVG on every brief.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-16",
+  "hypothesis": "HYP-DIAGRAM-SPECIALIST-SVG",
+  "dataset": "the 30 diagram and illustration briefs of strata-agent's corpus (docs/diagram-briefs/corpus, tiers 1 to 5)",
+  "n": 30,
+  "split": "each brief drawn once per arm; arms compared on the same briefs; the specialist-alone and svg-draw-briefs comparisons are one drawing per brief per model",
+  "model": "specialists: SVGThinker-7B, IntroSVG-7B, SVGen-coder-7B, InternSVG-8B and OmniSVG 1.1 4B run locally through the model service; author agent: the free group (Muse Ember at the time); judge and scorer: a free vision model (Nemotron) for the agent comparison, the local Qwen 3.5 9B vision model for the specialist-against-specialist pairs",
+  "arms": [
+   "agent (svg:monty_xml, no starting drawing)",
+   "agent started from SVGThinker-7B's drawing",
+   "agent started from OmniSVG 1.1 4B's drawing",
+   "specialist alone (five models)"
+  ],
+  "intervention": "A specialist arm asks the model for one SVG of the brief (words only, with labels and sizes removed from the prompt), fits it to the brief's canvas and palette, and scores it like an author's drawing. A start arm hands that drawing to the author agent as a removable `draft` group and lets it refine or replace it. A stored specialist drawing is reused by every start arm instead of asked for again.",
+  "results": [
+   {
+    "metric": "mean_fidelity",
+    "unit": "strict vision score against the brief's own checks, 0 to 1 (a brief without a drawing is not counted for that model)",
+    "direction": "higher",
+    "values": {
+     "agent": 0.855,
+     "agent_from_svgthinker_7b": 0.852,
+     "specialist_svgthinker_7b": 0.067,
+     "specialist_introsvg_7b": 0.031,
+     "specialist_svgen_coder_7b": 0.034,
+     "specialist_internsvg_8b": 0.03,
+     "specialist_omnisvg_4b": 0.016
+    },
+    "derived": "Specialist drawings counted: 30 for SVGThinker-7B and 13 for InternSVG-8B (the others lost rows to a database timeout during a long model load, since fixed), 22 for OmniSVG. Illustrations (corpus briefs without a diagram layout) scored 0.797 for the agent started from a draft against 0.794 for the agent alone. The agent run counts are from the batch tagged specialist-vs-agent and specialist-start; the specialist counts are as stored."
+   },
+   {
+    "metric": "briefs_met",
+    "unit": "runs out of 30 whose approved drawing passed the brief's checks",
+    "direction": "higher",
+    "values": {
+     "agent": 27,
+     "agent_from_svgthinker_7b": 29
+    },
+    "derived": "Mean steps (agent turns over the run tree) 9.4 for the agent and 9.6 started from a draft; mean wall time 190 and 81 seconds. The two batches ran at different times against a rate-limited free model, so the time difference is not attributed to the draft."
+   },
+   {
+    "metric": "briefs_won_against_svgthinker_7b",
+    "unit": "briefs out of 30 on which a local vision judge preferred the model's drawing to SVGThinker-7B's (118 of 120 pairs judged; two failed on the token limit)",
+    "direction": "higher",
+    "values": {
+     "introsvg_7b": 6,
+     "svgen_coder_7b": 5,
+     "internsvg_8b": 4,
+     "omnisvg_4b": 3
+    },
+    "derived": "Lost and tied: IntroSVG-7B 16 and 8, SVGen-coder-7B 15 and 10, InternSVG-8B 15 and 10, OmniSVG 17 and 9. Valid and complete SVG (checked mechanically): SVGThinker-7B 100 and 100 percent, IntroSVG-7B 100 and 80, SVGen-coder-7B 80 and 46.7, InternSVG-8B 100 and 46.7, OmniSVG 70 and 70. Seconds per drawing (as the eval reports them) 27.8, 62.2, 45.6, 74.9, 63.6 in that order; OmniSVG's first load took 598 seconds."
+   }
+  ],
+  "failures": "InternSVG and OmniSVG specialist rows and the agent-from-draft rows for them failed twice on a Postgres idle-in-transaction timeout while a large model loaded (fixed by committing before the model is asked) and then on the free model's daily quota (900 calls a day, limits reported as a wait of about 15,000 seconds); those are not model failures and the arms are missing rows. StarVector 8B did not load on a 12 GB card and was dropped. Image-to-SVG specialists (Unlimited-SVG, RefineSVG-7B) were added to the model service but not yet run in their eval.",
+  "limitations": [
+   "One drawing per brief per arm; the agent figures come from the free group at different times, and the free model's quota ended runs for two of the start arms.",
+   "The local vision judge agreed with itself on only 69 percent of order-swapped pairs and no person has judged yet: the specialist-against-specialist ranking is weak evidence. A blind human eval (`diagram-arms-blind` in strata-models) is ready for it.",
+   "The fidelity score is strict against the brief's checks (labels, relations, requirements); a specialist that draws a good picture without the labels scores near zero, which is the brief's point but says little about the picture alone.",
+   "The agent arms used a free model that may leave the free group; they are rerun on one paid small-group author so every arm shares an author (not done at the time of this record)."
+  ],
+  "reproducibility": "Runs are in the strata-agent database under the experiment tags specialist-vs-agent, specialist-vs-agent-2, specialist-start and specialist-start-2; `strata-agent diagram-report --experiment NAME` reads one back and `diagram-export` writes the drawings and the spec for judging. The svg-draw-briefs eval outputs and judgments are in the strata-models database (`strata-models eval report svg-draw-briefs`)."
+ },
+ {
+  "id": "EVAL-REVIEW-HINTS-AND-REPEATS",
+  "area": "review",
+  "title": "Hints drawn from earlier pull requests' findings did not raise review recall, and the \"extended helps on this PR\" label does not repeat between runs",
+  "headline": "On the owner's own pull requests replayed on the free group, adding the findings of earlier similar pull requests (normal-similar, 322 PRs) or recurring themes of earlier findings (normal-themes, 92 PRs) as repository conventions did not change recall of high-severity gold findings against plain normal (similar 0.101 against 0.102, themes 0.067 against 0.079; both paired intervals include zero). A repeat study of three runs per arm on 204 PRs found extended better than normal on average (recall 0.403 against 0.354, difference +0.048, 95 percent interval +0.013 to +0.086), but the PRs where one run showed extended ahead did not stay ahead in two further runs (27 of 88 did), so the per-PR label a router would learn is mostly noise.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-15",
+  "hypothesis": "HYP-REVIEW-CONFIG-SELECTION",
+  "dataset": "the owner's own merged pull requests of the router study (1,389 replayed, high-severity gold from other reviewers confirmed by the judge); the repeat study used the 240 PRs where a normal or extended run had matched a high or medium gold finding, 204 of which have a high gold finding and all three runs of both arms scored",
+  "n": 322,
+  "split": "paired by pull request; hints use only pull requests created before the one reviewed (themes, before the first of its month)",
+  "model": "free group of the model service (reviewer and matcher); bge-m3 embeddings",
+  "arms": [
+   "normal",
+   "extended",
+   "normal_similar",
+   "normal_themes"
+  ],
+  "intervention": "Normal is one pass with at most 15 comments; extended is two independent passes pooled, with no comment limit. normal-similar adds up to three earlier pull requests of the same repository whose diff embedding is within cosine 0.45 of this one, with their gold findings, to the repository conventions; normal-themes clusters the repository's earlier gold findings (cosine 0.72, at least three findings from two pull requests) and adds up to eight rules written from the clusters. The hint arms are otherwise the normal profile. Repeat study: normal and extended, three runs each.",
+  "results": [
+   {
+    "metric": "recall_of_high_gold_paired_with_plain_normal",
+    "unit": "share of high-severity gold findings matched, per pull request, averaged",
+    "direction": "higher",
+    "values": {
+     "normal_similar": 0.101,
+     "normal_similar_plain_normal_same_prs": 0.102,
+     "normal_themes": 0.067,
+     "normal_themes_plain_normal_same_prs": 0.079
+    },
+    "derived": "normal-similar: 322 PRs, 23 better, 24 worse, mean difference 0.000 (bootstrap interval -0.028 to +0.027). normal-themes: 92 PRs (themes need a repository history), 8 better, 5 worse, mean -0.012 (interval -0.056 to +0.028). Share of posted findings that match a gold one is 0.060 and 0.062 for the hint arms over their own PR sets against 0.055 for normal over all PRs (not paired, not comparable). Cost per PR 0.0087 and 0.0082 is lower than normal's 0.023 only because the arms were run on the cheaper free group days later (calculated by the replay report)."
+   },
+   {
+    "metric": "recall_of_high_gold_three_runs_per_arm",
+    "unit": "share of high-severity gold findings matched, per pull request, averaged over three runs",
+    "direction": "higher",
+    "values": {
+     "normal": 0.354,
+     "extended": 0.403
+    },
+    "derived": "Difference +0.048 over 204 PRs (bootstrap 95 percent interval +0.013 to +0.086); extended ahead on 99, behind on 58, equal on 47 by the three-run mean. The same PR varies between runs of one arm by a mean standard deviation of 0.155 (normal) and 0.164 (extended). The PRs are the ones where an earlier run found something, so the recall is higher than over all PRs."
+   },
+   {
+    "metric": "does_the_label_repeat",
+    "unit": "pull requests",
+    "direction": "higher",
+    "values": {
+     "run_zero_says_extended_ahead": 88,
+     "still_ahead_in_runs_one_and_two": 27
+    },
+    "derived": "Mean difference in the held-out runs for those 88 PRs is +0.034, about the overall +0.048: choosing the PRs by run 0 selects no PR where extended is reliably better. Single-run labels are unstable, so they give a router nothing reliable to learn from; this does not rule out a conditional benefit that a different signal or more runs per PR could find."
+   }
+  ],
+  "failures": "An earlier hints run (2026-12-13) wrote no hint files because the units did not receive the database setting; the numbers here are the reruns. An earlier reading of the hint arms (320 and 91 PRs) counted gold findings of high and medium severity; this record counts high severity only, which is why the PR counts are 322 and 92. 30 of the original 1,389 replays failed on infrastructure errors and were retried.",
+  "limitations": [
+   "Free-group reviewer and matcher, not the ReviewBench models; recall near 0.1 leaves little to detect: a gain of a few points would not show in 322 PRs.",
+   "Hints use gold findings of earlier PRs of the same repository, mostly from review bots; repositories with little history have no hint (normal-themes covers 92 PRs).",
+   "The repeat study is restricted to PRs where an earlier run already found a gold finding, which inflates recall and may understate how often both arms find nothing.",
+   "Hints were added as repository conventions in the opening message; other placements (a separate message, the tool results) were not tried."
+  ],
+  "reproducibility": "Results and scores are under a scratch folder and, for replays and scores, in the strata-agent database (`rd_replays`); the analysis outputs are repeat-study.txt and hints-paired.txt under a scratch folder on the owner's machine; the arms, hint builder and replay options are in strata-agent PR 112."
+ },
+ {
+  "id": "EVAL-DIAGRAM-SANDBOX-ENGINES",
+  "area": "drawing",
+  "title": "The Python sandbox engine did not change how well the diagram agent drew; making `await` optional and adding hints cut the code tool's failed calls from about a quarter to a tenth",
+  "headline": "On 18 briefs of difficulty tiers 3 to 5, two runs each (36 runs per batch), the diagram author met 30 to 33 of 36 briefs with a mean fidelity of 0.80 to 0.85 on every engine and profile tried (Monty, subprocess, Eryx), so the engine did not separate them. What did differ was how often the code tool failed: 17 of 64 calls (monty_xml on Monty), 12 of 48 (on Eryx) and 13 of 61 (monty_strings on Eryx) before, and 5 of 51, 6 of 61 and 3 of 38 after the sandbox accepted `await` or no `await` on any engine and put a one-line remedy on the failures models meet most.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-15",
+  "hypothesis": "HYP-DIAGRAM-SANDBOX-ENGINE",
+  "dataset": "the diagram brief corpus of strata-agent (docs/diagram-briefs/corpus), tiers 3 to 5, 18 briefs",
+  "n": 36,
+  "split": "the same briefs and repeats for every batch; batches tagged sandbox-* (before the change) and sandbox2-* (after)",
+  "model": "author on the free group of the model service (Muse Ember at the time), judge and strict scorer on free models",
+  "arms": [
+   "monty_xml on Monty",
+   "monty_xml on Eryx",
+   "monty_strings on Monty",
+   "monty_strings on the subprocess runner",
+   "monty_strings on Eryx"
+  ],
+  "intervention": "Two author profiles (code that builds the drawing as XML or as strings, `monty_xml` and `monty_strings`) run on each Python engine in turn, and the sandbox then changed: `await` optional on every engine (host functions and the functions that call them awaited automatically on Eryx, awaits on plain functions dropped, awaits stripped elsewhere) and a one-line remedy appended to the failures models met most (file access, a callable passed to `re.sub`, `globals`/`eval`/`open`, keyword arguments to `emit`, timeouts). The batches were rerun after the change for the three cases that had failed on habits.",
+  "results": [
+   {
+    "metric": "briefs_met",
+    "unit": "runs out of 36 whose approved drawing passed the brief's checks",
+    "direction": "higher",
+    "values": {
+     "monty_xml_monty_before": 30,
+     "monty_xml_monty_after": 30,
+     "monty_xml_eryx_before": 30,
+     "monty_xml_eryx_after": 31,
+     "monty_strings_monty": 30,
+     "monty_strings_subprocess": 30,
+     "monty_strings_eryx_before": 33,
+     "monty_strings_eryx_after": 31
+    },
+    "derived": "No engine or profile is ahead by more than three runs in 36; the failures were mostly truncated tool-call JSON from the free author and the step budget on the hardest briefs, not the engine (hand-read, not counted)."
+   },
+   {
+    "metric": "mean_fidelity",
+    "unit": "strict vision score of the approved drawing against the brief's own checks, 0 to 1 (a run with no approved drawing scores 0)",
+    "direction": "higher",
+    "values": {
+     "monty_xml_monty_before": 0.851,
+     "monty_xml_monty_after": 0.835,
+     "monty_xml_eryx_before": 0.81,
+     "monty_xml_eryx_after": 0.798,
+     "monty_strings_monty": 0.812,
+     "monty_strings_subprocess": 0.816,
+     "monty_strings_eryx_before": 0.804,
+     "monty_strings_eryx_after": 0.832
+    }
+   },
+   {
+    "metric": "wall_seconds_per_run",
+    "unit": "seconds over the run tree, mean",
+    "direction": "lower",
+    "values": {
+     "monty_xml_monty_before": 289,
+     "monty_xml_monty_after": 231,
+     "monty_xml_eryx_before": 192,
+     "monty_xml_eryx_after": 164
+    },
+    "derived": "Eryx runs were faster than Monty runs in both batches, but the batches ran at different times against a rate-limited free model, so the difference is not attributed to the engine."
+   },
+   {
+    "metric": "failed_run_python_call_rate",
+    "unit": "share of `run_python` calls in the batch that the tool answered with an error (calculated from the counts in derived)",
+    "direction": "lower",
+    "values": {
+     "monty_xml_monty_before": 0.27,
+     "monty_xml_monty_after": 0.1,
+     "monty_xml_eryx_before": 0.25,
+     "monty_xml_eryx_after": 0.1,
+     "monty_strings_monty_before": 0.2,
+     "monty_strings_subprocess_before": 0.03,
+     "monty_strings_eryx_before": 0.21,
+     "monty_strings_eryx_after": 0.08
+    },
+    "derived": "Failed of all calls: monty_xml on Monty 17 of 64 then 5 of 51; on Eryx 12 of 48 then 6 of 61; monty_strings on Monty 9 of 46, on the subprocess runner 1 of 30, on Eryx 13 of 61 then 3 of 38. Before the change a hand reading of the monty_xml on Monty failures found 3 caused by the code and 14 by a brief rule the tool refused; on Eryx 5 and 7. The subprocess runner failed least, probably because it lets more code run than the in-process engines (it runs the code in a separate confined process that can write files inside its own sandbox directory), a looser capability set it is kept for only as the fallback."
+   }
+  ],
+  "failures": "The Monty sandbox cannot call a callable as the replacement of `re.sub`, use `globals`, or write to `/tmp`; the Eryx sandbox failed once on an `await` of a plain function and once on a 10 second limit. Batches for three profile-engine pairs were not rerun after the change, only the three that had failed on habits. Counts of failed calls include refusals the brief itself causes, which no engine change removes.",
+  "limitations": [
+   "One free author model, one run of each batch after the change; a difference of one to three briefs in 36 is within what rerunning the same batch gives, so no engine is ranked.",
+   "The free model's quota and truncation limits dominated the failures on the hardest briefs, which hides what the engine itself adds.",
+   "The before and after batches ran hours apart; the after batches also used a changed sandbox, so their fidelity is not a controlled comparison with the earlier ones.",
+   "The failed-call counts were tallied from the run events in the database after the fact and the before-change classification into code and brief-rule failures was done by reading, not by a rule."
+  ],
+  "reproducibility": "Runs are in the strata-agent database with the experiment tags sandbox-xml-monty, sandbox-xml-eryx, sandbox-strings-monty, sandbox-strings-subprocess, sandbox-strings-eryx (before) and sandbox2-xml-monty, sandbox2-xml-eryx, sandbox2-strings-eryx (after); `strata-agent diagram-report --experiment NAME` reads one back and `diagram-arms` with `STRATA_AGENT_SANDBOX_RUNNER` set runs one. Failed-call counts come from the `tool_result` events named `run_python` of those runs."
+ },
+ {
+  "id": "EVAL-REVIEW-ROUTER-REPLAYS",
+  "area": "review",
+  "title": "No feature set, embeddings included, picks a significantly better review configuration per pull request than always using the extended profile",
+  "headline": "On 1,380 of the owner's own pull requests replayed under the normal and extended profiles on the free group, rules, ridge regression and shallow XGBoost on 246 pull-request features (and on bge-m3 embeddings of the diff) did not beat always using extended on unseen repositories (on the forward-in-time split the rules router was 0.0018 F1 above fixed extended, inside the noise); an oracle that picked the better arm per PR would gain about 0.024 F1, so the gap exists but the features do not find it. Most of that gap is likely luck of single runs: 735 of 965 PRs with a high or medium gold finding and both arms measured found nothing under either arm (counts in this record are from the 2026-12-14 scoring snapshot before 30 failed replays were retried; after that, 974 PRs have both arms and such a finding).",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-14",
+  "hypothesis": "HYP-REVIEW-CONFIG-SELECTION",
+  "dataset": "1,389 of the owner's own merged pull requests in 54 repositories that have at least one known review finding or are clean; each replayed once under normal and once under extended; 1,380 had a measured outcome for at least one arm; gold findings are the high and medium ones other reviewers raised and the judge confirmed",
+  "n": 1380,
+  "split": "repository-grouped folds (unseen repositories, 1,380 PRs) and the latest 20 percent in time (forward in time, 276 PRs); related PRs stay together",
+  "model": "free group of the model service (reviewer); the same group matches posted findings to gold",
+  "arms": [
+   "normal",
+   "extended",
+   "fixed_extended",
+   "rules_router",
+   "ridge_router",
+   "xgboost_router",
+   "oracle_best_arm_per_pr",
+   "ridge_on_embeddings",
+   "xgboost_on_embeddings",
+   "rules_router_on_embeddings",
+   "embedding_routers_ridge_and_xgboost_on_intent_diff_and_both_embeddings",
+   "normal_and_extended_fixed_replay_arms"
+  ],
+  "intervention": "Normal is one pass with at most 15 comments; extended is two independent passes pooled, no comment limit. Router features were the 246 numeric pull-request features the review data store keeps (size, file kinds, patch statistics, repository history); the embedding variants add 24 principal components each of bge-m3 vectors of the title and file list and of the diff in chunks. The router chooses the arm whose predicted F1 is higher.",
+  "results": [
+   {
+    "metric": "f1_unseen_repositories",
+    "unit": "F1 of posted findings against gold high/medium findings",
+    "direction": "higher",
+    "values": {
+     "fixed_extended": 0.0462,
+     "rules_router": 0.0447,
+     "ridge_router": 0.0439,
+     "xgboost_router": 0.0448,
+     "oracle_best_arm_per_pr": 0.0702
+    },
+    "derived": "Recall: fixed 0.118, rules 0.111, ridge 0.097, XGBoost 0.097, oracle 0.143. Cost per PR at list price: fixed 0.0348, rules 0.0330, ridge 0.0264, XGBoost 0.0248, oracle 0.0281 (calculated by the replay report)."
+   },
+   {
+    "metric": "f1_forward_in_time",
+    "unit": "F1 of posted findings against gold high/medium findings",
+    "direction": "higher",
+    "values": {
+     "fixed_extended": 0.0553,
+     "rules_router": 0.0571,
+     "ridge_router": 0.0486,
+     "xgboost_router": 0.0471,
+     "oracle_best_arm_per_pr": 0.0784
+    },
+    "derived": "Rules is +0.0018 on 276 PRs, inside the noise; ridge and XGBoost choose the cheaper normal arm for most PRs (208 and 259 of 276) and lose recall (0.066 and 0.062 against 0.086)."
+   },
+   {
+    "metric": "f1_with_embedding_features_unseen_repositories",
+    "unit": "F1 of posted findings against gold high/medium findings",
+    "direction": "higher",
+    "values": {
+     "title_and_file_list_embedding_ridge": 0.0435,
+     "title_and_file_list_embedding_xgboost": 0.045,
+     "diff_embedding_ridge": 0.0435,
+     "diff_embedding_xgboost": 0.045,
+     "both_embeddings_ridge": 0.044,
+     "both_embeddings_xgboost": 0.045,
+     "fixed_extended": 0.0462
+    },
+    "derived": "The rules router picked the fixed arm for every PR on embedding features alone, so its F1 equals fixed extended (0.0462, the last entry, repeated for comparison). Adding all 246 base features to the embeddings gave the rules router 0.0447, as with base features alone (the `everything` section of emb-router-high.txt)."
+   },
+   {
+    "metric": "replay_recall_by_profile",
+    "unit": "share of high and medium gold findings matched",
+    "direction": "higher",
+    "values": {
+     "normal": 0.097,
+     "extended": 0.118
+    },
+    "derived": "Recall over the 1,231 (normal) and 1,220 (extended) scored PRs that have gold findings of any severity (score-final.txt reports these counts for the overall recall of 0.089 and 0.113 and gives the high and medium figure without its own count). The 965 below is a different population: PRs with at least one high or medium gold finding and both arms measured; the two counts are not parts of one partition and cannot be combined by inclusion-exclusion. Cost per PR 0.0248 and 0.0348 USD; findings posted per clean PR 3.08 and 4.03."
+   },
+   {
+    "metric": "which_prs_extended_helps",
+    "unit": "pull requests",
+    "direction": "higher",
+    "values": {
+     "extended_better": 101,
+     "extended_worse": 56,
+     "equal": 808
+    },
+    "derived": "Of 965 PRs with a high or medium gold finding and both arms measured (the snapshot before the retries; 974 after); 735 of the equal ones found nothing under either arm. Mean gain of extended 0.052 gold findings per PR (calculated). Each arm ran once per PR, so many differences are sampling noise."
+   },
+   {
+    "metric": "feature_screening",
+    "unit": "features",
+    "direction": "lower",
+    "values": {
+     "tested": 234,
+     "significant_after_correction": 0
+    },
+    "derived": "Each of the 246 features against \"extended better than normal\", after leaving out 12 that are constant or empty on the 965 screened PRs (234 tested): the smallest permutation p-value was 0.003, and no feature has a Benjamini-Hochberg q below 0.1; 17 feature pairs correlate above 0.95. Extended-better and extended-worse PRs have similar sizes; the worse group has more gold from one review bot and more concurrency findings, which reflects who reviewed the PR."
+   }
+  ],
+  "failures": "The first runs on 1,251 PRs and the embedding variants of 2026-12-13 are not recorded: the background jobs did not receive the database setting, so the router saw no features and every learned policy equalled the fixed arm exactly. The numbers above are the reruns with features.",
+  "limitations": [
+   "One run per PR per arm: the benefit of extended on a single PR is mostly noise, so a router trained on it learns little; a repeat study (three runs per arm on the 240 PRs where a normal or extended run matched a high or medium gold finding: 231 of them have both arms measured, the 965 screened PRs minus the 735 that found nothing give 230 at the earlier snapshot, and 9 have one arm only) is the proposed fix.",
+   "Reviewer and matcher are free-group models, not the models of the ReviewBench rounds; recall of 0.1 is low because the gold includes findings other review bots raised that the free reviewer rarely finds.",
+   "Gold depends on which bots reviewed a repository, so repository-level differences confound the label.",
+   "Only two arms (normal and extended) were measured on all PRs; the other arms of the ReviewBench rounds exist on 112 PRs, too few for a router.",
+   "F1 trades recall for precision; a recall-first objective was not tried."
+  ],
+  "reproducibility": "The replay results, scores and router outputs are under a scratch folder and a scratch folder on the owner's machine and, for replays and scores, in the strata-agent database (`rd_replays`). The embedding and screening scripts are in the owner's working directory and have not been committed."
+ },
+ {
+  "id": "EVAL-REVIEWBENCH-RESUME",
+  "area": "review",
+  "title": "Updating a review of an updated PR by resuming it costs a fifth of the turns of a fresh review at the same recall; allowing new findings anywhere in the diff was not shown to help",
+  "headline": "On 10 PRs with a real earlier push, the update turn of a resumed review took 4.7 turns and $0.010 against 21.2 turns and $0.025 for a fresh review of the final head, with recall 10.6 % against 9.5 % and precision 70.4 % against 81.3 %; resume and a fresh agent that is only handed the earlier findings (compact) differed by 0.5 recall points. On 23 PRs, allowing new findings anywhere in the diff scored recall 19.8 % against 19.1 % for new findings only on the changed lines (better on 4 PRs, worse on 2, level on 17).",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-13",
+  "hypothesis": "HYP-REVIEW-RESUME",
+  "dataset": "ReviewBench PRs whose own history has an earlier commit M such that the later commits change 5 to 35 % of the lines (nearest 20 %). Four arms ran the 24 test-set tasks that were not too large: 19 finished in all four, of which 10 had such a commit and were scored. For resume against resume plus anywhere, 25 PRs of the test set and the dev indices had such a commit in the resume arm and 25 in the other, 24 of them the same PRs in both; one of those the judge refused twice (HTTP 422) and was dropped from both arms, leaving 23 scored PRs",
+  "n": 23,
+  "split": "round 1 reviews the PR as it stood at M; round 2 is the update to the final head; both are scored on the final head with the unmodified ReviewBench judge",
+  "model": "free model group (reviewer, resumed conversation kept on the model that answered first); muse-ember-1.1-api (judge)",
+  "arms": [
+   "full_fresh_review_of_final_head",
+   "compact_carry_findings_fresh_agent",
+   "resume_conversation_and_carry_findings",
+   "resume_and_new_findings_anywhere"
+  ],
+  "intervention": "Round 1 findings are carried into round 2 as `<unposted_findings>`; the reviewer answers each (still valid with its new line, fixed, or wrong). `compact` gives that to a fresh agent; `resume` continues the round 1 conversation with one update message (the interdiff and the earlier findings); `resume_and_new_findings_anywhere` also lets new findings be on any line of the diff, not only the lines the update changed.",
+  "results": [
+   {
+    "metric": "recall",
+    "unit": "share of known issues",
+    "direction": "higher",
+    "values": {
+     "full_fresh_review_of_final_head": 0.095,
+     "compact_carry_findings_fresh_agent": 0.101,
+     "resume_conversation_and_carry_findings": 0.106,
+     "resume_and_new_findings_anywhere": 0.113
+    },
+    "derived": "10 PRs scored by all four arms. Pooled grounded recall by the ReviewBench scorer; the differences between the arms are under one point and not significant at this n. Absolute recall is low because the model group is the free one."
+   },
+   {
+    "metric": "precision",
+    "unit": "share of findings",
+    "direction": "higher",
+    "values": {
+     "full_fresh_review_of_final_head": 0.813,
+     "compact_carry_findings_fresh_agent": 0.704,
+     "resume_conversation_and_carry_findings": 0.704,
+     "resume_and_new_findings_anywhere": 0.767
+    },
+    "derived": "10 PRs; findings 71, 52, 52 and 51."
+   },
+   {
+    "metric": "turns_of_the_second_review",
+    "unit": "turns per PR",
+    "direction": "lower",
+    "values": {
+     "full_fresh_review_of_final_head": 21.2,
+     "compact_carry_findings_fresh_agent": 8.3,
+     "resume_conversation_and_carry_findings": 4.7,
+     "resume_and_new_findings_anywhere": 5.2
+    },
+    "derived": "10 PRs. The full arm is one review of the final head; the others are the update after a first review, whose own cost (the same in the three arms) is not included. Cost per PR of that second review: $0.0253, $0.0126, $0.0104, $0.0112 (list price of the model that answered)."
+   },
+   {
+    "metric": "recall_scope_comparison",
+    "unit": "share of known issues",
+    "direction": "higher",
+    "values": {
+     "resume_conversation_and_carry_findings": 0.191,
+     "resume_and_new_findings_anywhere": 0.198
+    },
+    "derived": "23 PRs. Paired by PR, anywhere was better on 4, worse on 2 and level on 17; mean paired difference +0.8 points. Precision 80.5 % against 78.1 %, turns 4.6 against 5.4, composite score 0.270 against 0.279."
+   }
+  ],
+  "failures": "Half of the benchmark PRs have no usable earlier push (a single commit, or no split of 5 to 35 %) and cannot be scored. One PR could not be judged (HTTP 422 twice) and was dropped from both arms. An earlier plan that held back files of the final diff as the earlier push (synthetic) was dropped for real histories.",
+  "limitations": [
+   "One run per PR per arm; the paired standard error of recall at this n is several points, so differences under about 7 points are not detectable. The first table has 10 PRs and the scope comparison 23.",
+   "The earlier push is a real earlier commit of the PR, not a review that was interrupted: interruption (stopping the first review when the PR is pushed to) is not measured here.",
+   "Same-family reviewer and judge (Muse Ember 1.1 judged; the reviewer was the free group, whose first answering model varied).",
+   "The update is small by construction (5 to 35 % of the lines); a large update uses the split and is not measured here."
+  ],
+  "reproducibility": "Driver and per-run files are in the owner's scratch space (not published); the code is strata-agent #105 (merge commit above). Where the data is (read 2026-12-14 from the strata-agent database with `select run_name, count(*), count(distinct repo||'#'||number) from rd_runs where run_name ~ '^r2?-' group by run_name`; the database and the scratch folder are not in this repository): six runs are archived with their traces in `rd_runs`, as run name: rows (PRs with at least one row) = r-compact: 35 (15), r-full: 21 (13), r-resume: 39 (15), r-wide: 36 (15), r2-resume: 22 (11), r2-wide: 22 (11). A row is one agent run (the first review, an update turn or a work stage w1 to w5), so a PR has several rows, and the PR counts are PRs attempted, not the 19 finished and 10 scored (four arms) or 23 scored (the scope comparison) of the workload above, which come from the judged folders. Scores exist only in those judged folders (`scoring/results.details.json` under `judged/{compact,full,resume,wide}` and `judged2/{resume,wide}` inside the scratch space named above); none is in `bench_runs`, so a score cannot be recomputed from the database alone."
+ },
+ {
+  "id": "EVAL-REVIEWBENCH-REPO-GUIDE",
+  "area": "review",
+  "title": "No repository review guide beat the spread between two guide-less runs on 57 ReviewBench PRs",
+  "headline": "Two guide-less control runs on the free group differed by 6.5 recall points on the same PRs (40.7 % and 37.0 %, t 1.9); the five guides of 6,000 characters scored between -9.2 and +5.1 points against one control or the other, all within or near that spread except the coupling guide against the first control (-9.2, t -2.2, a different model mix). The deterministic index guide, rerun on Ember (97 % of turns), scored 41.2 %.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-13",
+  "hypothesis": "HYP-REVIEW-REPO-GUIDE",
+  "dataset": "57 ReviewBench PRs in six languages (TypeScript 10, Python 10, Go 10, C# 10, JavaScript 9, Rust 8), one run per PR per arm; guides built from each PR's base tree only",
+  "n": 57,
+  "split": "none",
+  "model": "the free model group of the model service (mix of vendors; the ledger records which model answered each call); guides written by the same group (Ember on 171 of 183 calls, one Nemotron entry on the rest); judge Ember",
+  "arms": [
+   "control_no_guide",
+   "control_no_guide_repeat",
+   "index_guide",
+   "excerpts_guide",
+   "conventions_guide",
+   "risks_guide",
+   "coupling_guide"
+  ],
+  "intervention": "A 6,000-character guide in the reviewer's first message: the repository's own instruction and architecture text (excerpts), or one written by a model from the file tree, those documents, manifests and the top of the ten largest source files with a different prompt each (conventions: invariants and idioms; risks: scoped review questions by directory; coupling: what must change together). Reviews are one pass with no finding cap.",
+  "results": [
+   {
+    "metric": "recall",
+    "unit": "share of known issues",
+    "direction": "higher",
+    "values": {
+     "control_no_guide": 0.407,
+     "control_no_guide_repeat": 0.37,
+     "index_guide": 0.412,
+     "excerpts_guide": 0.387,
+     "conventions_guide": 0.39,
+     "risks_guide": 0.399,
+     "coupling_guide": 0.357
+    },
+    "derived": "repeat control against the first: -6.5 (t -1.89, 56 PRs; the spread between two guide-less runs, with a different model mix: see limitations). Index guide, answered by Ember on 97 % of turns: 41.2 % against 40.7 % for the first control (aggregate), and +5.1 (t 1.39, 56 PRs) against the repeat. Paired against the first control over the same PRs: excerpts -3.7 (t -1.22), conventions -3.2 (t -1.23), risks -2.2 (t -0.76, 56 PRs), coupling -9.2 (t -2.24, 56 PRs; answered by Ember 49 %, Savant 32 %, Nemotron 19 % of turns, so the model mix is a confounder)"
+   },
+   {
+    "metric": "precision",
+    "unit": "share of findings",
+    "direction": "higher",
+    "values": {
+     "control_no_guide": 0.9,
+     "control_no_guide_repeat": 0.937,
+     "index_guide": 0.941,
+     "excerpts_guide": 0.929,
+     "conventions_guide": 0.913,
+     "risks_guide": 0.907,
+     "coupling_guide": 0.914
+    }
+   },
+   {
+    "metric": "cost_per_review",
+    "unit": "USD at list price",
+    "direction": "lower",
+    "values": {
+     "control_no_guide": 0.0139,
+     "control_no_guide_repeat": 0.0127,
+     "index_guide": 0.0137,
+     "excerpts_guide": 0.0103,
+     "conventions_guide": 0.0103,
+     "risks_guide": 0.0098,
+     "coupling_guide": 0.0215
+    }
+   }
+  ],
+  "failures": "The first control (53 PRs) was answered by Ember 36 %, beam-contributor 30 % and Gemini Flash 30 % and scored recall 19.2 %; the first index run was answered 99 % by beam-contributor and posted 0.25 findings a PR. Neither is a guide result and both are excluded. Control 3, the index rerun, risks and coupling each completed 56 or 57 of 57 PRs.",
+  "limitations": [
+   "The guides were compared against two controls that differ from each other by 6.5 points (t 1.9): against the first control the guides are -2.2 to -3.7 (index 41.2 % against 40.7 % aggregate), against the repeat +3.3 to +5.1 (coupling -1.7). The repeat control had Ember on 79 % of turns, the first on 92 %. No guide effect is distinguishable from that spread.",
+   "One run per PR; the paired recall difference has a standard error of about 3 points, so a difference under about 7 points is not detectable; the coupling comparison (56 PRs) has a larger one, about 4.1 points (-9.2 at t -2.24), so that threshold does not apply to it.",
+   "The model mix differs between arms (Ember 49 to 97 % of turns) and between time windows, and the control ran earlier than the guide arms; per-model recall was not computed. The cost difference may reflect the mix; the record does not separate the mix from the guide's effect on cost.",
+   "Only small PRs, only one guide size (6,000 characters), no augmentation with accepted feedback, no PRs chosen for repository-specific defects, and no stale or contradictory guide arm as the hypothesis specifies.",
+   "The guides of our own repositories were generated but not evaluated: there is no gold set for them.",
+   "The `reviewer_model` stored on the imported `bench_runs` rows (gd-*) was set by hand to muse-ember-1.1-api; the runs were answered by a mix of Ember, Savant and Nemotron, which is recorded per turn in `rd_runs`."
+  ],
+  "reproducibility": "Runs (Ember-judged, folders runs/NAME-je): gd-none-r1 (excluded), gd-none-r2 (control), gd-none-r3 (repeat control), gd-index (excluded), gd-index-b, gd-excerpts, gd-conventions, gd-risks, gd-coupling. All nine are imported in the owner's the owner's machine Postgres database (database the owner's machine, table strataagent.bench_runs, rows 112 to 120, names NAME-je, with the models that answered recorded per review in each findings file). Scripts (guide builder, arm runner) and the paired tables are in the owner's private results repository, agent-eval/round9-guides."
+ },
+ {
+  "id": "EVAL-REVIEWBENCH-MID-SPLIT-RULE",
+  "area": "review",
+  "title": "Two passes up to 18 000 diff characters and a split above scored the same recall as two passes everywhere, a quarter to a third more turns",
+  "headline": "On 57 small PRs the rule scored recall 55.7 % against 52.4 % for two passes (paired +0.9, t 0.26) and on 54 held-out PRs 48.3 % against 47.6 % (+0.7, t 0.17); precision was 4.1 points higher on the held-out set (t 2.4) and level on the 57; turns were 33 % higher on the 57 and 28 % higher on the held-out set.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-13",
+  "hypothesis": "HYP-REVIEW-REPEATED-DISCOVERY",
+  "dataset": "57 ReviewBench PRs in six languages (TypeScript 10, Python 10, Go 10, C# 10, JavaScript 9, Rust 8) and 54 held-out PRs that are not among the 57 (TypeScript and Python mostly); one run per PR per arm, paired by PR",
+  "n": 111,
+  "split": "18 000 characters was chosen from the size breakdown of the 57 (EVAL-REVIEWBENCH-PASSES); the 54 are the held-out check",
+  "model": "muse-ember-1.1-api (reviewer and judge)",
+  "arms": [
+   "two_independent_passes",
+   "two_passes_up_to_18k_split_above"
+  ],
+  "intervention": "The extended profile: two independent passes pooled, no comment limit. The rule adds a split: a diff over 18 000 characters is cut into contiguous groups of about 15 000 characters (at least two), one reviewer per group, findings pooled, no extra passes; a one-file diff keeps the two passes.",
+  "results": [
+   {
+    "metric": "recall",
+    "unit": "share of known issues",
+    "direction": "higher",
+    "values": {
+     "two_independent_passes": 0.524,
+     "two_passes_up_to_18k_split_above": 0.557
+    },
+    "derived": "the 57 PRs, all reviewed by both arms. Paired +0.9 points (t 0.26) over the 57; the split PRs alone +4.0 (30 PRs), the others -2.5 (27 PRs), neither significant. Table values are pooled shares (known issues covered over known issues); paired figures are means of per-PR differences, so the two need not agree in size."
+   },
+   {
+    "metric": "recall_held_out",
+    "unit": "share of known issues",
+    "direction": "higher",
+    "values": {
+     "two_independent_passes": 0.476,
+     "two_passes_up_to_18k_split_above": 0.483
+    },
+    "derived": "54 held-out PRs; 52 were reviewed by both arms after discarding incomplete reviews, and 50 of those have a known issue and enter the paired recall difference. Paired +0.7 points (t 0.17); of the 50, the split PRs alone -3.6 (23 PRs) and the others +4.4 (27 PRs), neither significant. Table values are pooled shares (known issues covered over known issues); paired figures are means of per-PR differences, so the two need not agree in size."
+   },
+   {
+    "metric": "precision",
+    "unit": "share of findings",
+    "direction": "higher",
+    "values": {
+     "two_independent_passes": 0.904,
+     "two_passes_up_to_18k_split_above": 0.916
+    },
+    "derived": "57 PRs: pooled 90.4 % to 91.6 %, paired -0.0 points over the 57 (the mean of per-PR differences; PRs with no findings in one arm count as no difference). Held-out set: pooled 89.1 % to 91.4 %, paired +4.1 points (t 2.4) over the 50 PRs with a precision in both arms; the pooled and paired figures differ because a PR with few findings weighs the same in a mean as one with many."
+   },
+   {
+    "metric": "turns_per_review",
+    "unit": "turns",
+    "direction": "lower",
+    "values": {
+     "two_independent_passes": 26.8,
+     "two_passes_up_to_18k_split_above": 35.6
+    },
+    "derived": "57 PRs: +33 % (paired +8.9 turns, t 3.4); held-out 24.2 to 30.9: +28 % (+6.8, t 3.2). Dollar costs are not comparable between the runs: the cache hit rate of the model service went from 63 % to 92 % between them."
+   }
+  ],
+  "failures": "The rule is no gain on recall. The split beat two passes on the 57 only on the PRs it split (+4.0) and lost on the held-out set (-3.6), so the direction is not stable. The first round of the new runs lost a group reviewer or the second pass on about half the reviews during a model-service outage; those were discarded and re-run until whole. A split that landed on one group (a diff just over the threshold) gave one reviewer and no second pass; the final code always makes two groups.",
+  "limitations": [
+   "One run per PR per arm; the paired standard error of recall is about 3.5 points, so a difference under about 7 points is not detectable.",
+   "The two-pass arm for the 57 is the earlier run (2026-12-11) under a healthier model service and a lower cache hit rate; the held-out two-pass arm ran with the rule.",
+   "The held-out PRs were chosen as those of the earlier development sets not among the 57, so they are not a random sample of the benchmark.",
+   "A failed group reviewer or second pass is tolerated by the pipeline; the runs here are whole after discarding the incomplete ones, but the earlier large-PR and split runs on the experimental branch kept no per-stage record to check.",
+   "Same-family reviewer and judge (Muse Ember 1.1).",
+   "The `reviewer_model` stored on the imported `bench_runs` rows (s-*) was set by hand to muse-ember-1.1-api; check per-turn models in `rd_runs` before comparing costs."
+  ],
+  "reproducibility": "Scripts and per-run tables are in the owner's private results repository (round 9); the code is strata-agent #107. Judged run folders were imported into the strata-agent database on 2026-12-14 (`bench_runs`, `bench_prs`; reviewer traces in `rd_runs` by run name) so they can be analysed further."
+ },
+ {
+  "id": "EVAL-REVIEW-REPORT-COMPACTION",
+  "area": "review",
+  "title": "History compaction and a ReportFindings tool left recall on large PRs at 0.21 to 0.23; compaction cost 1.6 to 2.5 times the plain review and ReportFindings 1.13 times",
+  "headline": "On 12 large PRs with 25 or more gold findings, uncapped, on the free model group, recall against gold was 0.21 to 0.23 in every arm; compaction cost 1.6 to 2.5 times the plain review and ReportFindings 1.13 times, so neither is on by default.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-13",
+  "hypothesis": "HYP-REVIEW-LONG-CONTEXT",
+  "dataset": "12 stored large PRs with 25 or more gold findings",
+  "n": 12,
+  "split": "none",
+  "model": "the free model group of the model service (mix of vendors); judge as in the replay scorer",
+  "arms": [
+   "u_normal",
+   "u_report",
+   "u_compact_full",
+   "u_compact_light",
+   "u_compact_mid"
+  ],
+  "intervention": "ReportFindings: a few findings per call linked by refs, with Complete still taking findings. Compaction: old tool results replaced by artifact:// stubs the model can Read again, off, or by characters and turns, or by a share of the model's context (60 %). Findings caps were set so the arms ran uncapped.",
+  "results": [
+   {
+    "metric": "recall",
+    "unit": "share of gold findings (344 gold over 12 PRs)",
+    "direction": "higher",
+    "values": {
+     "u_normal": 0.23,
+     "u_report": 0.215,
+     "u_compact_full": 0.209,
+     "u_compact_light": 0.221,
+     "u_compact_mid": 0.218
+    },
+    "derived": "matched / gold: 79, 74, 72, 76 and 75 of 344, summed over the 12 PRs (read 2026-12-14 from rd_replays score_json, arms u-*; every row done and scored). The PR description gives the range 0.21 to 0.23."
+   },
+   {
+    "metric": "recall_on_high_severity_gold",
+    "unit": "share of high-severity gold findings",
+    "direction": "higher",
+    "values": {
+     "u_normal": 0.304,
+     "u_report": 0.29,
+     "u_compact_full": 0.29,
+     "u_compact_light": 0.295,
+     "u_compact_mid": 0.304
+    }
+   },
+   {
+    "metric": "precision",
+    "unit": "share of posted findings that matched a gold finding",
+    "direction": "higher",
+    "values": {
+     "u_normal": 0.196,
+     "u_report": 0.131,
+     "u_compact_full": 0.2,
+     "u_compact_light": 0.15,
+     "u_compact_mid": 0.147
+    },
+    "derived": "matching posted / posted: 42/214, 28/213, 40/200, 33/220 and 31/211"
+   },
+   {
+    "metric": "turns_per_review",
+    "unit": "turns",
+    "direction": "lower",
+    "values": {
+     "u_normal": 53.5,
+     "u_report": 59.2,
+     "u_compact_full": 97.8,
+     "u_compact_light": 72.3,
+     "u_compact_mid": 91.9
+    }
+   },
+   {
+    "metric": "cost_per_review",
+    "unit": "USD at list price",
+    "direction": "lower",
+    "values": {
+     "u_normal": 0.0475,
+     "u_report": 0.0539,
+     "u_compact_full": 0.078,
+     "u_compact_light": 0.1098,
+     "u_compact_mid": 0.1169
+    },
+    "derived": "relative to u_normal (calculated): 1.13, 1.64, 2.31 and 2.46, the 1.6 to 2.5 times of the PR description for the three compaction arms; the free group was charged nothing, these are list-price costs"
+   },
+   {
+    "metric": "input_tokens_cached_share",
+    "unit": "share of prompt tokens read from cache",
+    "direction": "higher",
+    "values": {
+     "u_normal": 0.73,
+     "u_report": 0.8,
+     "u_compact_full": 0.67,
+     "u_compact_light": 0.59,
+     "u_compact_mid": 0.64
+    }
+   }
+  ],
+  "failures": "The empty-response failures came from per-turn output (Savant reasoning tokens against the 16,384 output cap), not from history size.",
+  "limitations": [
+   "12 PRs and one run per arm; recall differences of 0.02 are well inside the noise.",
+   "Per-arm numbers are summed over the 12 PRs from the replay score rows; no paired test was run. With 344 gold findings the recall spread of 0.021 (7 findings) is inside what one rerun would move; the precision differences are larger (ReportFindings 0.131 against 0.196 plain) but unrepeated.",
+   "Free group answers by a mix of models; per-arm model mix not separated.",
+   "The compact-* and non-u arms are mostly unscored in the database (2 to 52 rows each)."
+  ],
+  "reproducibility": "The five arms (compact-full is u-compact-full with compaction [30000 characters, 2 turns]; light and mid are the other thresholds in the arm settings) are rows of `rd_replays` (arms u-normal, u-report, u-compact-full, u-compact-light, u-compact-mid; 12 rows each, all done and scored). Replay rows are in the strata-agent database (`rd_replays`, arms compact-full, compact-light, compact-mid, u-compact-*, u-normal, u-report, normal-report; scored: only the u-* arms, 12 PRs) with their traces archived in `rd_runs`."
+ },
+ {
+  "id": "EVAL-REVIEWBENCH-LARGE-PR",
+  "area": "review",
+  "title": "Splitting a very large PR into contiguous groups, one reviewer each, with no comment limit raised recall from 27 % to 47 % over a paged single reviewer",
+  "headline": "On 55 PRs over the size gate (1 500 changed lines or 40 files) a contiguous split with no comment limit scored recall 46.7 % and precision 96.0 % against 27.3 % and 90.9 % for one paged reviewer (paired +16.3, t 6.55) at $0.14 against $0.055; a limit of 10 comments erased the gain.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-12",
+  "hypothesis": "HYP-REVIEW-LARGE-PARTITION",
+  "dataset": "55 ReviewBench PRs over the size gate (1 500 changed lines or 40 files), none in the test corpus; one run per PR per arm, the same PRs in every arm; paired by PR; known issues per PR in the benchmark go up to 114 (median 22, p90 61)",
+  "n": 55,
+  "split": "none",
+  "model": "muse-ember-1.1-api (reviewer and judge)",
+  "arms": [
+   "paged_single_reviewer_no_limit",
+   "contiguous_split_no_limit",
+   "directory_split_no_limit",
+   "linked_split_no_limit",
+   "contiguous_split_plus_contract_reviewer_no_limit",
+   "contiguous_split_plus_generic_reviewer_no_limit",
+   "paged_single_reviewer_limit_10",
+   "paged_risk_ordered_limit_10",
+   "whole_pr_single_reviewer_limit_10",
+   "contiguous_split_limit_10",
+   "contiguous_split_role_grid_limit_10",
+   "contiguous_split_proximity_merge_limit_20"
+  ],
+  "intervention": "A large PR is read in pages (60 000 characters each, a DiffPage tool for the rest). Paged single: one reviewer reads every page. Splits: the files, in patch order (contiguous), grouped by directory or by linked producers and consumers, are cut into at most 8 groups; one reviewer per group, whose findings are limited to its own files, pooled. Roles: an extra whole-PR reviewer for contracts that cross groups, a generic extra reviewer, or a grid of local and global roles. Whole-PR single: the diff in one message (4 of 55 failed as too large). Paged-risk: pages ordered by file risk. Proximity merge: candidates within 3 lines merged and the best kept up to the limit.",
+  "results": [
+   {
+    "metric": "recall",
+    "unit": "share of known issues",
+    "direction": "higher",
+    "values": {
+     "paged_single_reviewer_no_limit": 0.273,
+     "contiguous_split_no_limit": 0.467,
+     "directory_split_no_limit": 0.427,
+     "linked_split_no_limit": 0.434,
+     "contiguous_split_plus_contract_reviewer_no_limit": 0.479,
+     "contiguous_split_plus_generic_reviewer_no_limit": 0.507,
+     "paged_single_reviewer_limit_10": 0.245,
+     "paged_risk_ordered_limit_10": 0.263,
+     "whole_pr_single_reviewer_limit_10": 0.229,
+     "contiguous_split_limit_10": 0.224,
+     "contiguous_split_role_grid_limit_10": 0.229,
+     "contiguous_split_proximity_merge_limit_20": 0.339
+    },
+    "derived": "paired against the paged single reviewer with no limit (points, t): contiguous +16.3 (6.55), directory +10.8 (3.64), linked +14.6 (3.43), plus contract reviewer +18.3 (6.08), plus generic reviewer +19.2 (6.76). Against the contiguous split: contract reviewer +2.1 (0.86), generic reviewer +3.0 (1.41), directory -5.5 (-2.22), linked -1.6 (-0.43). At limit 10 against the paged single reviewer: whole-PR single -1.3 (-0.58), risk-ordered +2.6 (0.93), contiguous -1.9 (-0.75); the directory and linked splits at limit 10 (22.6 % both) are in the results repository, not declared as arms here. Proximity merge at limit 20 against the contiguous split at 10: +11.4 (7.28); against no limit: -9.6 (-6.10)."
+   },
+   {
+    "metric": "precision",
+    "unit": "share of findings",
+    "direction": "higher",
+    "values": {
+     "paged_single_reviewer_no_limit": 0.909,
+     "contiguous_split_no_limit": 0.96,
+     "directory_split_no_limit": 0.958,
+     "linked_split_no_limit": 0.953,
+     "contiguous_split_plus_contract_reviewer_no_limit": 0.939,
+     "contiguous_split_plus_generic_reviewer_no_limit": 0.939
+    }
+   },
+   {
+    "metric": "cost_per_review",
+    "unit": "USD at list price",
+    "direction": "lower",
+    "values": {
+     "paged_single_reviewer_no_limit": 0.0553,
+     "contiguous_split_no_limit": 0.1396,
+     "directory_split_no_limit": 0.1388,
+     "linked_split_no_limit": 0.145,
+     "contiguous_split_plus_contract_reviewer_no_limit": 0.1997,
+     "contiguous_split_plus_generic_reviewer_no_limit": 0.1841,
+     "contiguous_split_role_grid_limit_10": 0.4694
+    }
+   },
+   {
+    "metric": "gain_of_split_by_pr_size",
+    "unit": "recall points of the contiguous split over the paged single reviewer (both with no limit), paired",
+    "direction": "higher",
+    "table": {
+     "columns": [
+      "size_quartile",
+      "gain"
+     ],
+     "rows": [
+      [
+       "smallest quarter",
+       4.5
+      ],
+      [
+       "second",
+       15.3
+      ],
+      [
+       "third",
+       20.5
+      ],
+      [
+       "largest quarter",
+       25.5
+      ]
+     ]
+    },
+    "derived": "quartiles of the 55 PRs by diff size; about 14 PRs each. Findings per PR with no limit: median 22, p75 36, p90 61, maximum 114."
+   }
+  ],
+  "failures": "A limit of 10 comments made every arm look alike (22 to 26 %): the benchmark holds many more than 10 real issues on a very large PR, so the cap, not the reviewer, set the score. The role grid cost $0.47 a PR for no gain. A whole-PR reviewer for contracts added 2.1 points (t 0.9) at 43 % more cost; the generic extra reviewer 3.0 (t 1.4) at 32 % more, so the extra role gain is not separable from a second look. Directory grouping lost 5.5 points to contiguous (t -2.2). Proximity merging at a limit of 20 kept 34 % of known issues where no limit kept 47 %.",
+  "limitations": [
+   "One run per PR per arm; the largest arms differ by 2 to 3 points, below the noise at n 55.",
+   "The benchmark scores every real finding, so recall with no limit rewards posting 28 comments a PR; whether a maintainer wants that many is not measured (the live default is no limit, a setting limits it).",
+   "The judge matcher failed intermittently on PRs with about 56 or more findings (a single call listing every finding); failures were retried until every PR scored. It is the unmodified ReviewBench judge.",
+   "Grouping by directory and by linked producers and consumers may behave differently on repositories where related files are not neighbours; the contiguous order won here because patch order keeps a change and its tests together.",
+   "Same-family reviewer and judge (Muse Ember 1.1).",
+   "The no-cap, uncapped and proximity-grouped variants (the L-* runs with nocap, uncapped and prox in their names) kept only their findings, no traces: the strata-agent database has their scores and findings where they were judged, but no settings, prompts or cost per run."
+  ],
+  "reproducibility": "Scripts and per-run tables are in the owner's private results repository; the live design is strata-agent main after #85 and the other arms are on the pinned research branch. Judged run folders were imported into the strata-agent database on 2026-12-14 (`bench_runs`, `bench_prs`; reviewer traces in `rd_runs` by run name) so they can be analysed further."
+ },
+ {
+  "id": "EVAL-REVIEWBENCH-FREE-GROUP",
+  "area": "review",
+  "title": "A single review pass on the free model group scored within noise of the Ember baseline at under half the cost",
+  "headline": "On all 57 PRs one pass on the free group scored recall 40.2 % and precision 91.1 % at about $0.012 a review against the Ember baseline 41.6 % and 92.7 % at $0.026 (paired recall -3.2, t -0.9); a first run completed 39 PRs (40.9 %, -2.8) and the 18 that failed on a data-policy refusal completed on a re-run.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-12",
+  "hypothesis": "HYP-REVIEW-SINGLE-STAGE",
+  "dataset": "57 ReviewBench PRs in six languages (TypeScript 10, Python 10, Go 10, C# 10, JavaScript 9, Rust 8); all 57 completed after a re-run of the 18 that failed the first time; paired with the baseline over the 57",
+  "n": 57,
+  "split": "none",
+  "model": "the free model group of the model service (a mix of vendors; the service ledger records which model answered each call)",
+  "arms": [
+   "baseline_ember_single_pass",
+   "free_group_single_pass"
+  ],
+  "intervention": "The same review, prompt and tools; the model is chosen per call by the service from a group of free models, to spread load and collect data across vendors.",
+  "results": [
+   {
+    "metric": "recall",
+    "unit": "share of known issues",
+    "direction": "higher",
+    "values": {
+     "baseline_ember_single_pass": 0.416,
+     "free_group_single_pass": 0.402
+    },
+    "derived": "paired over the 57 PRs: -3.2 points, t -0.87 (the first 39 PRs alone: -2.8, t -0.6)"
+   },
+   {
+    "metric": "precision",
+    "unit": "share of findings",
+    "direction": "higher",
+    "values": {
+     "baseline_ember_single_pass": 0.927,
+     "free_group_single_pass": 0.911
+    },
+    "derived": "paired over the 57 PRs: -1.2 points, t -0.46 (the first 39 alone: -3.5, t -1.2)"
+   },
+   {
+    "metric": "cost_per_review",
+    "unit": "USD at list price",
+    "direction": "lower",
+    "values": {
+     "baseline_ember_single_pass": 0.0263,
+     "free_group_single_pass": 0.0115
+    }
+   }
+  ],
+  "failures": "The first run completed 39 of 57 PRs: 18 failed on an OpenRouter refusal (404 under the data policy) from two Nemotron entries, removed from the group afterwards; the re-run completed them. In the re-run the group answered mostly through Savant and Ember (853 and about 530 calls in two hours), with two OpenRouter Gemma entries tried 41 times and rate-limited every time, so the number is the group as it stood, not a Gemma result.",
+  "limitations": [
+   "One run per PR; 57 PRs; the paired recall difference has a standard error of about 3.7 points, so a difference under about 7 points is not detectable.",
+   "A mix of models per call: the number is the group, not any one model. Per-model recall was not computed.",
+   "The re-run used a different mix of models from the first run (the group changes with limits and removals), so the 18 re-run PRs and the first 39 were not served by the same models.",
+   "Cost is at list price for the models that answered; the group is free to the owner.",
+   "The `reviewer_model` stored on the imported `bench_runs` row (h-free) was set by hand to muse-ember-1.1-api; the free group answered with a mix of models, recorded per turn in `rd_runs`."
+  ],
+  "reproducibility": "Scripts and per-run tables are in the owner's private results repository. Judged run folders were imported into the strata-agent database on 2026-12-14 (`bench_runs`, `bench_prs`; reviewer traces in `rd_runs` by run name) so they can be analysed further."
+ },
+ {
+  "id": "EVAL-REVIEWBENCH-SMALL-OPTIONS",
+  "area": "review",
+  "title": "Reference lookup, base-file reads, rare-name seeding, appeal of dropped findings and version evidence each stayed within noise of the baseline on 57 PRs",
+  "headline": "On 57 PRs in six languages none of five review changes moved recall by more than 3.6 points either way (all paired t under 1.7); an appeal pass and a version check raised precision 2.5 points (t 1.2, 1.4); only a name-count seeding control lost (-2.5 points).",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-11",
+  "hypothesis": "HYP-REVIEW-SYMBOL-REFERENCES",
+  "dataset": "57 ReviewBench PRs, TypeScript 10, Python 10, Go 10, C# 10, JavaScript 9, Rust 8, none in the test corpus; one run per PR per arm, the same PRs in every arm; paired by PR",
+  "n": 57,
+  "split": "none",
+  "model": "muse-ember-1.1-api (reviewer and judge)",
+  "arms": [
+   "baseline_prompt_v6",
+   "references_tool",
+   "base_file_read_tool",
+   "seed_rare_names_idf8",
+   "seed_rare_names_idf",
+   "seed_name_count_control",
+   "appeal_of_dropped_findings",
+   "version_evidence_instruction"
+  ],
+  "intervention": "Each arm adds one thing to the baseline review. references: a revision-pinned references query beside Definition. base_read: a numbered read of a file at the PR base. seed: unchanged files mentioning distinctive diff names put in the first message (idf8 ignores a name found in more than eight files and weights the rest by 1 over the file count; idf weights without the cutoff; count orders by how many names match, the control). appeal: a fresh reviewer examines each dropped candidate with its rejection reason. version: a conditional check of version evidence before a compatibility finding.",
+  "results": [
+   {
+    "metric": "recall",
+    "unit": "share of known issues",
+    "direction": "higher",
+    "values": {
+     "baseline_prompt_v6": 0.416,
+     "references_tool": 0.419,
+     "base_file_read_tool": 0.412,
+     "seed_rare_names_idf8": 0.419,
+     "seed_rare_names_idf": 0.409,
+     "seed_name_count_control": 0.376,
+     "appeal_of_dropped_findings": 0.411,
+     "version_evidence_instruction": 0.408
+    },
+    "derived": "paired against the baseline (points, t): references +1.7 (0.55), base read -0.1 (-0.04), seed idf8 +3.6 (1.69; a repeat run +1.6, 0.59), seed idf +1.6 (0.50), seed count -2.5 (-0.94), appeal -0.8 (-0.35), version -0.2 (-0.07)."
+   },
+   {
+    "metric": "precision",
+    "unit": "share of findings",
+    "direction": "higher",
+    "values": {
+     "baseline_prompt_v6": 0.927,
+     "references_tool": 0.944,
+     "base_file_read_tool": 0.924,
+     "seed_rare_names_idf8": 0.94,
+     "seed_rare_names_idf": 0.935,
+     "seed_name_count_control": 0.937,
+     "appeal_of_dropped_findings": 0.945,
+     "version_evidence_instruction": 0.95
+    },
+    "derived": "paired: references +1.8 (t 0.9), appeal +2.5 (1.2), version +2.5 (1.4), seed idf8 +1.7 (1.1); none significant."
+   },
+   {
+    "metric": "cost_per_review",
+    "unit": "USD at list price",
+    "direction": "lower",
+    "values": {
+     "baseline_prompt_v6": 0.0263,
+     "references_tool": 0.0247,
+     "base_file_read_tool": 0.0275,
+     "seed_rare_names_idf8": 0.0261,
+     "seed_rare_names_idf": 0.0279,
+     "seed_name_count_control": 0.0247,
+     "appeal_of_dropped_findings": 0.0258,
+     "version_evidence_instruction": 0.0251
+    }
+   }
+  ],
+  "failures": "No arm raised recall beyond the noise. Reading files at the base added 1.4 turns and 85 000 input tokens a review for no recall. Seeding by name count, the control for the idf weighting, lost 2.5 points; the idf8 seeding gained 3.6 on the first run and 1.6 on a repeat, so its effect is between zero and a few points.",
+  "limitations": [
+   "One run per PR per arm (seed idf8 twice); the noise floor of a single run is about 1.3 points, so a gain under about 3 points is not detectable, and the paired t of the largest gain (seed idf8, 1.69) is below the 2 needed.",
+   "The 57 PRs are mostly modest diffs; a reference lookup or base read could matter more on cross-file contract breaks that the benchmark holds few of.",
+   "The caller-check and focused-test hypotheses were not run; run-test was left out because CI already runs the tests and sandboxed execution has no leaderboard evidence behind it.",
+   "Same-family reviewer and judge (Muse Ember 1.1)."
+  ],
+  "reproducibility": "Scripts and per-run tables are in the owner's private results repository; the arm code is the pinned research branch. Judged run folders were imported into the strata-agent database on 2026-12-14 (`bench_runs`, `bench_prs`; reviewer traces in `rd_runs` by run name) so they can be analysed further."
+ },
+ {
+  "id": "EVAL-REVIEWBENCH-PASSES",
+  "area": "review",
+  "title": "A second independent review pass adds about ten points of recall on any PR over about 11 000 diff characters; a third adds nothing; a second look told what the first read does not do better",
+  "headline": "On 57 PRs in six languages two independent passes took recall from 41.6 % to 52.4 % (paired +10.3, t 2.76) at 1.9 times the cost; a third pass added 0.4 points; second looks with a different brief added 2.9 to 3.9 points (not significant).",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-11",
+  "hypothesis": "HYP-REVIEW-REPEATED-DISCOVERY",
+  "dataset": "57 ReviewBench PRs, TypeScript 10, Python 10, Go 10, C# 10, JavaScript 9, Rust 8, none in the test corpus; one run per PR per arm, the same PRs in every arm; paired by PR",
+  "n": 57,
+  "split": "none (the set was not used to choose the prompt; passes were specified before the run)",
+  "model": "muse-ember-1.1-api (reviewer and judge)",
+  "arms": [
+   "single_pass_baseline",
+   "two_independent_passes_no_comment_limit",
+   "three_independent_passes_no_comment_limit",
+   "second_look_generic",
+   "second_look_names_unread_files",
+   "two_passes_split_diff_over_15k_chars"
+  ],
+  "intervention": "The baseline is the strata-agent main review (prompt v6): one reviewer, up to 15 comments. Independent passes are the same prompt, model and tools run again on the same PR and pooled (findings within 3 lines merged, no comment limit). The second look is a second pass told what the first found: generic (find what was missed) or naming the changed files the first pass never read. Split: a diff over 15 000 characters is cut into contiguous groups, one reviewer per group, the findings pooled.",
+  "results": [
+   {
+    "metric": "recall",
+    "unit": "share of known issues",
+    "direction": "higher",
+    "values": {
+     "single_pass_baseline": 0.416,
+     "two_independent_passes_no_comment_limit": 0.524,
+     "three_independent_passes_no_comment_limit": 0.528,
+     "second_look_generic": 0.438,
+     "second_look_names_unread_files": 0.433,
+     "two_passes_split_diff_over_15k_chars": 0.538
+    },
+    "derived": "paired differences against the baseline over the PRs both finished (points, paired t): two passes +10.3 (2.76), three passes +11.0 (3.72), generic second look +3.9 (1.48), coverage second look +2.9 (1.04), split +8.4 (2.25). Split against two passes: -2.0 (t -0.62)."
+   },
+   {
+    "metric": "precision",
+    "unit": "share of findings",
+    "direction": "higher",
+    "values": {
+     "single_pass_baseline": 0.927,
+     "two_independent_passes_no_comment_limit": 0.904,
+     "three_independent_passes_no_comment_limit": 0.904,
+     "second_look_generic": 0.937,
+     "second_look_names_unread_files": 0.936,
+     "two_passes_split_diff_over_15k_chars": 0.946
+    },
+    "derived": "split against two passes +4.2 points (paired t 2.78); split against the baseline +3.1 (t 1.8)."
+   },
+   {
+    "metric": "cost_per_review",
+    "unit": "USD at list price",
+    "direction": "lower",
+    "values": {
+     "single_pass_baseline": 0.0263,
+     "two_independent_passes_no_comment_limit": 0.0513,
+     "three_independent_passes_no_comment_limit": 0.0709,
+     "second_look_generic": 0.0561,
+     "second_look_names_unread_files": 0.0465,
+     "two_passes_split_diff_over_15k_chars": 0.064
+    }
+   },
+   {
+    "metric": "gain_of_two_passes_by_diff_size",
+    "unit": "recall points over one pass (paired)",
+    "direction": "higher",
+    "table": {
+     "columns": [
+      "diff_characters",
+      "gain_two_passes",
+      "gain_split"
+     ],
+     "rows": [
+      [
+       "up to 11k",
+       0.7,
+       -5.4
+      ],
+      [
+       "11k to 18k",
+       15.0,
+       7.2
+      ],
+      [
+       "18k to 42k",
+       15.2,
+       19.5
+      ],
+      [
+       "over 42k",
+       11.2,
+       13.1
+      ]
+     ]
+    },
+    "derived": "quartiles of the 57 PRs by diff size; about 14 PRs each, so every cell is noisy (the split gain over 42k has t 1.7, over 18k to 42k t 2.6)."
+   }
+  ],
+  "failures": "A second look that is told what the first pass found (generic or naming unread files) cost 77 to 113 % more for 2.9 to 3.9 points, within the noise; two plain independent passes did better because the second reviewer does not anchor on the first answer. A third pass added 0.4 points over two (0.7 in paired terms, not significant). On PRs under about 11 000 diff characters a second pass added 0.7 points: the first pass already reads everything.",
+  "limitations": [
+   "One run per PR per arm; the noise floor of a single run is about 1.3 points of recall, and a quartile has about 14 PRs, so the size breakdown only shows the shape.",
+   "The switch from two passes to a split near 18 000 characters is suggested by the quartiles but was not tested as a rule; it needs a larger sample.",
+   "Precision is the share of findings matching a known issue or judged a real novel one; two passes lowered it 2.3 points, not significant.",
+   "Same-family reviewer and judge (Muse Ember 1.1); Ember was free until 2026-12-15, and cost is at list price.",
+   "The judge is the ReviewBench judge code unmodified; its matcher failed intermittently on PRs with about 56 or more findings and was retried.",
+   "The reviewer runs of the no-cap, k1 and k2 variants (h-repeat2-nocap, h-repeat3-nocap, h-repeat3-k1, h-repeat3-k2) kept only their findings, no traces: the strata-agent database has their scores and findings (`bench_runs`) but no settings, prompts or cost per run (`rd_runs`)."
+  ],
+  "reproducibility": "Scripts (arm runner, paired comparison, size breakdown) and per-run tables are in the owner's private results repository; the arm code is the pinned research branch. Judged run folders were imported into the strata-agent database on 2026-12-14 (`bench_runs`, `bench_prs`; reviewer traces in `rd_runs` by run name) so they can be analysed further."
+ },
+ {
+  "id": "EVAL-REVIEWBENCH-READ-LESS",
+  "area": "review",
+  "title": "A reading paragraph and two lookup tools cut a review's turns, cost and request size at about equal recall; other efficiency ideas did not",
+  "headline": "On 57 PRs in six languages the change took turns from 15.0 to 12.8 and cost per review from $0.0279 to $0.0231 (-17 %) with recall unchanged (41.6 % both) and precision 1.9 points lower; a 150-line read window, outline-first reads, delta reads and a running findings list did not help.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-10",
+  "hypothesis": "HYP-REVIEW-SINGLE-STAGE",
+  "dataset": "57 ReviewBench PRs, TypeScript 10, Python 10, Go 10, C# 10, JavaScript 9, Rust 8, none in the test corpus or its repositories; one run per PR per arm, the same PRs in every arm",
+  "n": 57,
+  "split": "none (iterated earlier on separate dev sets; screened on 3 PRs x 4 runs)",
+  "model": "muse-ember-1.1-api (reviewer and judge)",
+  "arms": [
+   "reviewer_prompt_v3",
+   "read_less_definition_outline_grep_context",
+   "window_150_lenient_tools",
+   "wider_scope_performance_accessibility_api"
+  ],
+  "intervention": "reviewer_prompt_v3 is the baseline. wider_scope_performance_accessibility_api adds performance, accessibility and API-consistency findings to the prompt. read_less adds Definition and Outline tools, grep context lines and a prompt paragraph saying results are re-sent every turn so read what is needed; window_150 also shortens the default ReadFile window from 400 to 150 lines.",
+  "results": [
+   {
+    "metric": "turns_per_review",
+    "unit": "turns",
+    "direction": "lower",
+    "values": {
+     "reviewer_prompt_v3": 15.0,
+     "read_less_definition_outline_grep_context": 12.8,
+     "window_150_lenient_tools": 13.5,
+     "wider_scope_performance_accessibility_api": 13.7
+    },
+    "derived": "means over all PRs each arm finished (57, 55, 56, 56). Paired over the 55 PRs both baseline and read_less finished: 14.8 to 12.8, -2.0 turns, paired t -2.8"
+   },
+   {
+    "metric": "cost_per_review",
+    "unit": "USD at list price",
+    "direction": "lower",
+    "values": {
+     "reviewer_prompt_v3": 0.0279,
+     "read_less_definition_outline_grep_context": 0.0231
+    },
+    "derived": "-17 % on the table means (calculated); paired over the 55 shared PRs $0.0277 to $0.0232, -16 %, paired t -3.4"
+   },
+   {
+    "metric": "input_tokens_per_request",
+    "unit": "tokens (mean over PRs of prompt tokens per turn)",
+    "direction": "lower",
+    "values": {
+     "reviewer_prompt_v3": 38200,
+     "read_less_definition_outline_grep_context": 34100
+    },
+    "derived": "paired over the 55 shared PRs, -11 % (calculated), paired t -3.6"
+   },
+   {
+    "metric": "recall",
+    "unit": "share of known issues",
+    "direction": "higher",
+    "values": {
+     "reviewer_prompt_v3": 0.416,
+     "read_less_definition_outline_grep_context": 0.416,
+     "window_150_lenient_tools": 0.409,
+     "wider_scope_performance_accessibility_api": 0.41
+    }
+   },
+   {
+    "metric": "precision",
+    "unit": "share of findings",
+    "direction": "higher",
+    "values": {
+     "reviewer_prompt_v3": 0.919,
+     "read_less_definition_outline_grep_context": 0.9
+    }
+   }
+  ],
+  "failures": "None of the other arms improved on the baseline. On the screens: outline-first reads scored 0.299 and delta reads 0.297 against 0.333, a running findings list 0.340 (no gain beyond the noise) at 20 turns, a wider diff context 0.316. The 150-line window scored +12 % on the dev set and lost on the test set (-3 %) and on a fresh set (-7 %).",
+  "limitations": [
+   "One run per PR; 8 to 10 PRs per language, so a language difference below about 5 points is not detectable.",
+   "The models call the new tools rarely (about one Outline and under one Definition call a run), so the paragraph is probably most of the effect; tools and paragraph were not separated.",
+   "Measured on the v3 prompt; on the current main prompt (v3 plus a later change that lowers recall by 6.2 points, paired t -2.4) the same change scored 0.481 against 0.449 (recall 36.5 % to 39.6 %: +3.1 points aggregate, +2.4 paired, not significant); that later line also saved 3.4 turns and 17 % of the cost against v3. Numbers in docs/review-prompt-changes.md of the same repository.",
+   "Precision fell from 91.9 % to 90.0 % on the baseline prompt (not tested for significance); on the current main prompt the change raised it from 90.8 % to 94.0 %.",
+   "Same-family reviewer and judge."
+  ],
+  "reproducibility": "Scripts, per-run tables and the sample-size analysis are in the owner's private results repository; progress.md copies the numbers. Judged run folders were imported into the strata-agent database on 2026-12-14 (`bench_runs`, `bench_prs`; reviewer traces in `rd_runs` by run name) so they can be analysed further."
+ },
+ {
+  "id": "EVAL-REVIEWBENCH-PROMPT-CONTENT",
+  "area": "review",
+  "title": "Three generic checks, language and file-kind blocks and ten principles from a repository's review history each left recall within noise on 61 TypeScript and Python PRs",
+  "headline": "Paired against the merged prompt on 57 to 59 PRs, three generic lines scored recall 38.4 % against 35.8 % (the paired difference was -4.6 points, t -1.0, because the arms finished different PRs), language and file-kind blocks 37.2 % (+1.2, t 0.5) and ten principles from 645 CodeRabbit comments 36.1 % (+0.3, t 0.1) with precision 83.1 % against 85.7 %; Python recall was 39 % in every arm.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-10",
+  "hypothesis": "HYP-REVIEW-LANGUAGE-PROMPT",
+  "dataset": "all 61 eligible TypeScript and Python ReviewBench PRs, one run per PR per arm; 59, 57, 59 and 58 finished in the four arms",
+  "n": 61,
+  "split": "none",
+  "model": "muse-ember-1.1-api (reviewer and judge)",
+  "arms": [
+   "none_merged_prompt",
+   "generic_three_lines",
+   "generic_plus_language_and_file_kind_blocks",
+   "generic_plus_ten_principles"
+  ],
+  "intervention": "Guidance appended to the system prompt. generic: three lines (sibling consistency, test strength, false claims). full: generic plus blocks chosen by the share of changed lines in each language and file kind. principles: generic plus ten principles written from 645 CodeRabbit comments on merged PRs across ten of the owner's repositories (175 Major, 469 Minor), clustered into recurring themes (validate at the boundary, claim work atomically, a failure leaves work recoverable, limits count the total, cached values are keyed by every factor, defaults and formats keep existing data working, and similar).",
+  "results": [
+   {
+    "metric": "recall",
+    "unit": "share of known issues",
+    "direction": "higher",
+    "values": {
+     "none_merged_prompt": 0.358,
+     "generic_three_lines": 0.384,
+     "generic_plus_language_and_file_kind_blocks": 0.372,
+     "generic_plus_ten_principles": 0.361
+    },
+    "derived": "paired against none: generic -4.6 points (t -1.0), full +1.2 (t 0.5), principles +0.3 (t 0.1, from the thread of 2026-12-10); the aggregate and paired signs differ for generic because the arms finished different PRs"
+   },
+   {
+    "metric": "precision",
+    "unit": "share of findings",
+    "direction": "higher",
+    "values": {
+     "none_merged_prompt": 0.857,
+     "generic_three_lines": 0.913,
+     "generic_plus_language_and_file_kind_blocks": 0.87,
+     "generic_plus_ten_principles": 0.831
+    }
+   },
+   {
+    "metric": "turns_per_review",
+    "unit": "turns",
+    "direction": "lower",
+    "values": {
+     "none_merged_prompt": 12.0,
+     "generic_three_lines": 12.5,
+     "generic_plus_language_and_file_kind_blocks": 12.1,
+     "generic_plus_ten_principles": 11.7
+    }
+   },
+   {
+    "metric": "cost_per_review",
+    "unit": "USD at list price",
+    "direction": "lower",
+    "values": {
+     "none_merged_prompt": 0.0219,
+     "generic_three_lines": 0.0229,
+     "generic_plus_language_and_file_kind_blocks": 0.0226,
+     "generic_plus_ten_principles": 0.0233
+    }
+   }
+  ],
+  "failures": "None of the variants moved recall detectably: the headline differences come from which PRs finished in each arm. What the reviewer misses on these PRs is mostly individual, PR-specific points, not a missing category a prompt can name. None adopted. A fourth run, the same prompt with no size limit on the 55 oversized PRs, was cancelled by the owner before it started; the size figures (28 % of PRs and 43 % of known issues over the size limit) come from the same thread and have no table.",
+  "limitations": [
+   "One run per PR per arm; the noise floor of a single run is about 1.3 points, but the arms finished 57 to 59 different PRs, so aggregate and paired differences disagree in sign for the generic arm.",
+   "TypeScript and Python only; the 57-PR six-language runs (EVAL-REVIEWBENCH-READ-LESS, Round 4) show recall by language within about 5 points of each other, and they contain no language-block arm.",
+   "The language blocks were selected by the share of changed lines per language and file kind, not by the edited operation or the package runtime; this tests the hypothesis' selection only in its simplest form, with no length-matched generic control beyond the generic arm.",
+   "The principles were mined from the owner's own repositories, which are not ReviewBench repositories; leakage is unlikely but the overlap was not checked.",
+   "Same-family reviewer and judge."
+  ],
+  "reproducibility": "Arms tsp-none, tsp-generic, tsp-full and tsp-principles (judged folders tsp-*-je) are in the owner's private results repository (agent-eval/README.md, Round 7; scripts, tables and the guidance text, no raw findings) and, imported 2026-12-08 to 2026-12-11, in the strata-agent database (`bench_runs`, `bench_prs`; traces in `rd_runs` by run name). The counts reconcile (read 2026-12-14 from the run folders, `rd_runs` and `bench_runs`). Of the 61 PRs in the set, per arm none / generic / full / principles: reviewed 59 / 57 / 59 / 58 (the log's table; also the `done` rows of `rd_runs`); skipped by the product size rule 1 / 1 / 1 / 1 (the same PR, wiyco/review-insights#31, 1,596 changed lines by the pipeline's count against a 1,500-line manifest filter, exported as an empty findings file); failed 0 / 1 / 0 / 1 (Meta stalled for 300 s: chief-clancy#216 in generic, tablo-legacy-m3u#30 in principles; the `failed` rows of `rd_runs`); never started 1 / 2 / 1 / 1 (NightHawkATL/ntp-dashboard#96 in every arm and one more PR in generic: the runner's local clone step failed before the review began, so no run row exists). `bench_runs.pr_count` is the number of findings files, reviewed plus the one skipped PR: 60 / 58 / 60 / 59. The log's table counts reviewed PRs only."
+ },
+ {
+  "id": "EVAL-REVIEWBENCH-CONTRACT-LINE",
+  "area": "review",
+  "title": "Adding the conditional changed-contract check to the single-stage review prompt cost 6.2 points of recall on 57 PRs attempted (56 paired), for 3.4 fewer turns; it was reverted",
+  "headline": "Against the v3 prompt on 57 PRs in six languages (the line arm finished 56, so the paired figures are over 56), v3 plus the changed-contract line scored recall 36.5 % against 41.6 % (paired -6.2 points, t -2.4) with precision 90.8 % against 91.9 %, 11.6 turns against 15.0 and $0.0230 against $0.0279; v3 plus only the reading change scored 40.4 % (-1.3, t -0.5), so the line, not the reading change, carried the loss.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-10",
+  "hypothesis": "HYP-REVIEW-CALLERS",
+  "dataset": "57 ReviewBench PRs in six languages (TypeScript 10, Python 10, Go 10, C# 10, JavaScript 9, Rust 8), none in the test corpus or its repositories; one run per PR per arm, the same PRs in every arm; paired by PR",
+  "n": 57,
+  "split": "none",
+  "model": "muse-ember-1.1-api (reviewer and judge)",
+  "arms": [
+   "v3_prompt",
+   "v3_plus_changed_contract_line",
+   "v3_plus_line_plus_reading_change",
+   "v3_plus_reading_change"
+  ],
+  "intervention": "The v4 line is the conditional check in the Method paragraph: when a changed return value, accepted input or error can break an unchanged consumer, use the diff first, then search for uses and batch narrow reads of relevant callers (spec/review.md §4 Changed contracts). The reading change adds a Reading paragraph, the Definition and Outline tools and grep context (EVAL-REVIEWBENCH-READ-LESS). The decision rule after the first table was recall first (owner, 2026-12-10).",
+  "results": [
+   {
+    "metric": "recall",
+    "unit": "share of known issues",
+    "direction": "higher",
+    "values": {
+     "v3_prompt": 0.416,
+     "v3_plus_changed_contract_line": 0.365,
+     "v3_plus_line_plus_reading_change": 0.396,
+     "v3_plus_reading_change": 0.404
+    },
+    "derived": "paired against v3: the line -6.2 points (t -2.4, 56 PRs), the line plus reading change -3.3 (t -1.4), reading change alone -1.3 (t -0.5); line plus reading change against the line alone +2.4 (t 1.0)"
+   },
+   {
+    "metric": "precision",
+    "unit": "share of findings",
+    "direction": "higher",
+    "values": {
+     "v3_prompt": 0.919,
+     "v3_plus_changed_contract_line": 0.908,
+     "v3_plus_line_plus_reading_change": 0.94,
+     "v3_plus_reading_change": 0.887
+    }
+   },
+   {
+    "metric": "turns_per_review",
+    "unit": "turns",
+    "direction": "lower",
+    "values": {
+     "v3_prompt": 15.0,
+     "v3_plus_changed_contract_line": 11.6,
+     "v3_plus_line_plus_reading_change": 12.9,
+     "v3_plus_reading_change": 12.2
+    }
+   },
+   {
+    "metric": "cost_per_review",
+    "unit": "USD at list price",
+    "direction": "lower",
+    "values": {
+     "v3_prompt": 0.0279,
+     "v3_plus_changed_contract_line": 0.023,
+     "v3_plus_line_plus_reading_change": 0.0236,
+     "v3_plus_reading_change": 0.0238
+    }
+   },
+   {
+    "metric": "composite_score",
+    "unit": "ReviewBench-style composite (efficiency a quarter of it), kept for the record only",
+    "direction": "higher",
+    "values": {
+     "v3_prompt": 0.491,
+     "v3_plus_changed_contract_line": 0.449,
+     "v3_plus_line_plus_reading_change": 0.481,
+     "v3_plus_reading_change": 0.478
+    }
+   }
+  ],
+  "failures": "The arms finished 57, 56, 56 and 56 PRs. The line shortened reviews (3.4 fewer turns, 17 % cheaper): the reviewer read fewer files and found fewer known issues, so the saving came out of recall. The result is for the single-stage finder on one model; the multi-stage bugs finder carries the same sentence and was not run.",
+  "limitations": [
+   "One run per PR per arm; the noise floor of a single run is about 1.3 points of recall, so the -6.2 is outside it, but it is one run and one model family (same-family reviewer and judge).",
+   "The benchmark holds few cross-file contract breaks, so a caller check could matter more on a set chosen for them; the hypothesis' held-out design with guarded callers and clean controls was not run.",
+   "The comparison also moved the prompt's length and its stopping behaviour (fewer turns); which of the two reduced recall was not separated."
+  ],
+  "reproducibility": "Arms lang-base, lang-main, lang-adopt and lang-v3read (judged folders lang-*-je) are in the owner's private results repository (agent-eval/README.md, Rounds 5 and 6) and, imported 2026-12-08 to 2026-12-11, in the strata-agent database (`bench_runs`, `bench_prs`; reviewer traces in `rd_runs` by run name). The v4 line was reverted in strata-agent #73; docs/review-prompt-changes.md there lists v4 to v6."
+ },
+ {
+  "id": "EVAL-REVIEWBENCH-ROLLING-CACHE",
+  "area": "review",
+  "title": "A cache breakpoint on the conversation tail raised Haiku's cache-read share on review runs from 4.5 % to 82 %",
+  "headline": "The stable prefix was kept still but never marked cacheable beyond system and tools; marking the conversation tail cut cost per review by 32 %.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-09",
+  "hypothesis": "HYP-STABLE-PREFIX",
+  "dataset": "ReviewBench test corpus, 19 of 25 PRs reviewed (6 skipped by the size limit)",
+  "n": 19,
+  "split": "none",
+  "model": "claude-haiku-5-5-api",
+  "arms": [
+   "before_conversation_breakpoint",
+   "after_conversation_breakpoint"
+  ],
+  "intervention": "The model gateway marked cache_control on the last block of the last message of every multi-message request (system and last tool were already marked).",
+  "results": [
+   {
+    "metric": "cache_read_share",
+    "unit": "share of input tokens",
+    "direction": "higher",
+    "values": {
+     "before_conversation_breakpoint": 0.045,
+     "after_conversation_breakpoint": 0.82
+    },
+    "derived": "before is 3,443,641 of 77,216,309 input tokens over 224 earlier Haiku review runs (a different run set from the 19 PRs); after is one 19-PR run"
+   },
+   {
+    "metric": "cache_read_share_provider_automatic",
+    "unit": "share of input tokens",
+    "direction": "higher",
+    "values": {
+     "muse_ember_no_explicit_breakpoint": 0.7
+    },
+    "derived": "the same 19 test PRs reviewed by Muse Ember 1.1, which caches by itself (strata-agent progress log, 2026-12-09); a different model, so context only"
+   },
+   {
+    "metric": "cost_per_review",
+    "unit": "USD",
+    "direction": "lower",
+    "values": {
+     "before_conversation_breakpoint": 0.0238,
+     "after_conversation_breakpoint": 0.0161
+    },
+    "derived": "-32 % (calculated)"
+   }
+  ],
+  "failures": "None in the cost. Recall moved 14.3 % to 12.9 % in the same two runs; that is within the run-to-run noise measured elsewhere in the log.",
+  "limitations": [
+   "One run per arm on 19 PRs; the baseline cache share comes from a larger earlier run set, not from a rerun of the same PRs.",
+   "Turns also rose from 6.4 to 7.7 between the two runs, so part of the cost change is the cache and part is the run."
+  ],
+  "reproducibility": "Scripts and per-run numbers are in the owner's private results repository; the log entry cited above copies them."
+ },
+ {
+  "id": "EVAL-REVIEWBENCH-PROMPT-V3",
+  "area": "review",
+  "title": "A wider finder scope with batched reads raised ReviewBench recall by about a quarter and cut turns by about a third",
+  "headline": "On the held-out test PRs the composite score went from 0.332 to 0.403 (recall 24.5 % to 30.9 %, turns 18.1 to 11.2) with precision unchanged.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-09",
+  "hypothesis": "HYP-REVIEW-SINGLE-STAGE",
+  "dataset": "ReviewBench dev set (24 PRs of the full corpus) and its 25-PR test corpus (19 reviewed)",
+  "n": 43,
+  "split": "dev for iterating, test held out",
+  "model": "muse-ember-1.1-api (reviewer and judge)",
+  "arms": [
+   "prompt_before",
+   "prompt_v3"
+  ],
+  "intervention": "The reviewer core also asks for missing declarations, reliability gaps, false docs, maintainability and test gaps (minor when small), a pass over every changed file, batched reads and a turn target of about 12.",
+  "results": [
+   {
+    "metric": "composite_score_test",
+    "unit": "score",
+    "direction": "higher",
+    "values": {
+     "prompt_before": 0.332,
+     "prompt_v3": 0.403
+    }
+   },
+   {
+    "metric": "recall_test",
+    "unit": "share of known issues",
+    "direction": "higher",
+    "values": {
+     "prompt_before": 0.245,
+     "prompt_v3": 0.309
+    }
+   },
+   {
+    "metric": "turns_test",
+    "unit": "turns per review",
+    "direction": "lower",
+    "values": {
+     "prompt_before": 18.1,
+     "prompt_v3": 11.2
+    }
+   },
+   {
+    "metric": "composite_score_dev",
+    "unit": "score",
+    "direction": "higher",
+    "values": {
+     "prompt_before": 0.351,
+     "prompt_v3": 0.43
+    }
+   },
+   {
+    "metric": "cost_per_review_test",
+    "unit": "USD at list price",
+    "direction": "lower",
+    "values": {
+     "prompt_before": 0.026,
+     "prompt_v3": 0.018
+    }
+   },
+   {
+    "metric": "precision_test",
+    "unit": "share of findings",
+    "direction": "higher",
+    "values": {
+     "prompt_before": 0.912,
+     "prompt_v3": 0.906
+    }
+   }
+  ],
+  "failures": "Precision did not move on the test set (91.2 % to 90.6 %). The benchmark rewards small findings (about three quarters of its known issues are low severity); a product that posts every comment may not want them.",
+  "limitations": [
+   "One run per arm and set; four repeats of three dev PRs gave a score spread of about 0.05 to 0.08, so gains under about 10 % are inside the noise.",
+   "Scope and turn wording changed together, so neither effect is attributable alone.",
+   "The judge is the same model family as the reviewer; on the baseline findings it agreed with a Haiku judge on 44 of 46."
+  ],
+  "reproducibility": "Scripts and per-run numbers are in the owner's private results repository; the log entry cited above copies them."
+ },
+ {
+  "id": "EVAL-REVIEW-ONESHOT-CHEAP",
+  "area": "review",
+  "title": "No cheap, free or local model found more than 10 of 43 hand-checked known bugs in a one-shot review; the best was Haiku, one file per call (10, or 9 with a second check)",
+  "headline": "Against 43 bugs that CodeRabbit marked Major, hand-checked, the best one-shot reviewer found 10 (23 %, Wilson 95 % 13 to 38 %; Haiku, one file per call, asked to list more) and 9 with a second check (21 %); on whole diffs Haiku found 7 (16 %) and Sonnet 5 (12 %); the automatic file-and-line score overstated hits by two to three times.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-08",
+  "hypothesis": "HYP-REVIEW-SINGLE-STAGE",
+  "dataset": "21 PRs (whole diff) and 30 files (one file's diff) from the owner's repositories, each containing a bug that CodeRabbit marked Major; 43 known bugs",
+  "n": 43,
+  "split": "none",
+  "model": "claude-haiku (recall prompt, two-step), claude-sonnet (v2), Gemini 3.8 Flash (paid), Gemini Flash-Lite (free), Gemini Hydrogen on the owner's AI Pro plan; local models pending",
+  "arms": [
+   "file_haiku_recall",
+   "file_haiku_two_step",
+   "file_haiku_checklist_v2",
+   "file_hydrogen",
+   "diff_haiku_recall",
+   "diff_haiku_two_step",
+   "diff_haiku_checklist_v2",
+   "diff_sonnet_v2",
+   "diff_hydrogen",
+   "diff_flash_lite_free"
+  ],
+  "intervention": "A one-shot review call over a whole diff or one file, no tools; haiku-recall adds a system prompt asking for up to 10 findings, two-step adds a second call per item (suspects and the code within 30 lines, score 1 to 5, keep 3 or more). The owner's rule: reviews are only worth it if cheap and effective.",
+  "results": [
+   {
+    "metric": "known_bugs_found_hand_checked",
+    "unit": "bugs of 43",
+    "direction": "higher",
+    "values": {
+     "file_haiku_recall": 10,
+     "file_haiku_two_step": 9,
+     "file_haiku_checklist_v2": 7,
+     "file_hydrogen": 5,
+     "diff_haiku_recall": 7,
+     "diff_haiku_two_step": 6,
+     "diff_haiku_checklist_v2": 5,
+     "diff_sonnet_v2": 5,
+     "diff_hydrogen": 4,
+     "diff_flash_lite_free": 0
+    },
+    "derived": "found = a finding within 10 lines that describes the bug CodeRabbit described; one Claude judge, only line-window hits read plus one clear match at another line; Wilson 95 % intervals on 43 bugs ignore clustering by PR and overlap across the top rows, so no ordering among them is established. The paid Flash arms were not read (at most 2)."
+   },
+   {
+    "metric": "automatic_score",
+    "unit": "share of known bugs matched by file plus 10 lines",
+    "direction": "higher",
+    "values": {
+     "file_haiku_recall": 0.65,
+     "file_haiku_two_step": 0.51,
+     "file_haiku_checklist_v2": 0.37,
+     "file_hydrogen": 0.19,
+     "diff_haiku_recall": 0.47,
+     "diff_haiku_two_step": 0.26,
+     "diff_haiku_checklist_v2": 0.26,
+     "diff_sonnet_v2": 0.4,
+     "diff_hydrogen": 0.19,
+     "diff_flash_lite_free": 0.0
+    }
+   },
+   {
+    "metric": "cost_per_item",
+    "unit": "USD",
+    "direction": "lower",
+    "values": {
+     "file_haiku_recall": 0.0007,
+     "file_haiku_two_step": 0.0009,
+     "file_haiku_checklist_v2": 0.0006,
+     "diff_haiku_recall": 0.0014,
+     "diff_haiku_two_step": 0.0017,
+     "diff_haiku_checklist_v2": 0.0015,
+     "diff_sonnet_v2": 0.019
+    }
+   }
+  ],
+  "failures": "Claude refused the analysis-first prompts (17 of 21 whole diffs and 22 of 30 files); Gemini 3.8 Flash spent its 8,000 output tokens on thinking so the analysis-first prompts mostly returned no JSON (12 and 18 of 21); the registry model for Hydrogen was dead and the run used an override; free Flash-Lite answered 503 on 35 of 51 calls. The dataset numbers every diff header after the first file, which is cosmetic.",
+  "limitations": [
+   "Every file holds a known bug, so noise on clean files is unmeasured.",
+   "One judge (Claude) and one hand reading; 43 bugs; intervals overlap.",
+   "Not the ReviewBench protocol: the known bugs are CodeRabbit Major comments on the owner's own PRs, not the benchmark's golden findings, so figures here are not comparable with the 41 to 55 % recall of the ReviewBench arms.",
+   "Local models were pending (queued behind a video job on the GPU) at the time of the note; their results, if any, are not recorded here."
+  ],
+  "reproducibility": "The note is in the owner's private docs repository; the dataset driver, spec overrides and second step are on the owner's machine (strata-models data/evals/specs/review-oneshot*.toml and a working folder); no run folders are in the strata-agent database because these runs did not go through the review pipeline."
+ },
+ {
+  "id": "EVAL-VEC-V8-V8B",
+  "area": "vectorisation",
+  "title": "Haiku harness before/after: per-region quality gaps, ranking and paging in inspect_scene",
+  "headline": "Per-region gaps and ranking: mean IoU 0.9459 to 0.9496, turns 16 to 13, cost $0.01163 to $0.0101, on 4 images.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-02",
+  "hypothesis": "HYP-TOOL-FEEDBACK",
+  "dataset": "four 19th-century wood engravings from a scanned book (figures 115, 118, 121, 122)",
+  "n": 4,
+  "split": "none; not held out",
+  "model": "claude-haiku-5-5-api",
+  "arms": [
+   "v8",
+   "v8b"
+  ],
+  "intervention": "v8b added per-region IoU gaps, a ranked top_improvable_regions list and paging to inspect_scene; v8 and v8b ran on the same four images.",
+  "results": [
+   {
+    "metric": "mean_iou",
+    "unit": "proportion (IoU, as reported)",
+    "direction": "higher",
+    "values": {
+     "v8": 0.9459,
+     "v8b": 0.9496
+    },
+    "derived": "difference +0.0037, calculated from the two reported means"
+   },
+   {
+    "metric": "total_cost",
+    "unit": "USD",
+    "direction": "lower",
+    "values": {
+     "v8": 0.01163,
+     "v8b": 0.0101
+    },
+    "derived": "-13.2%, calculated from the two reported totals"
+   },
+   {
+    "metric": "total_turns",
+    "unit": "turns",
+    "direction": "lower",
+    "values": {
+     "v8": 16,
+     "v8b": 13
+    },
+    "derived": "-18.8%, calculated from the two reported totals"
+   },
+   {
+    "metric": "completed_runs",
+    "unit": "runs of 4",
+    "direction": "higher",
+    "values": {
+     "v8": 4,
+     "v8b": 4
+    }
+   }
+  ],
+  "failures": "0 errors and 0 cache collapses reported in both runs.",
+  "limitations": [
+   "Four images, one run each: no repetition, no variance estimate, no interval.",
+   "Both runs used the same four images the change was developed against; nothing was held out.",
+   "The v8b change bundles three tool changes (per-region gaps, ranking, paging); their contributions are not separated.",
+   "Per-image outputs and run artifacts are not published, so only the summary and the three items above can be inspected.",
+   "IoU measures raster overlap, not editability or simplicity of the SVG.",
+   "Haiku was compared with itself and with Potrace, not with a frontier model."
+  ],
+  "reproducibility": "Narrative log only. No run manifest or artifact links were recorded; this is a provenance gap."
+ },
+ {
+  "id": "EVAL-VEC-V6-LENIENT-BATCH",
+  "area": "vectorisation",
+  "title": "Six-fixture Haiku trial after lenient batch tool inputs and self-correcting errors",
+  "headline": "After lenient batch inputs, all 6 runs completed; total cost fell from $0.01563 to $0.01095.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-02",
+  "hypothesis": "HYP-TOOL-BATCHING",
+  "dataset": "six synthetic starter fixtures",
+  "n": 6,
+  "split": "none; not held out",
+  "model": "claude-haiku-5-5-api",
+  "arms": [
+   "step1_baseline",
+   "v6"
+  ],
+  "intervention": "propose_reconstructions, detect_hatching and split_region accept one id or a batch; apply_candidate accepts an atomic ordered batch; rollback errors list available versions.",
+  "results": [
+   {
+    "metric": "total_cost",
+    "unit": "USD",
+    "direction": "lower",
+    "values": {
+     "step1_baseline": 0.01563,
+     "v6": 0.01095
+    },
+    "derived": "-29.9%, calculated from the two reported totals"
+   },
+   {
+    "metric": "total_turns",
+    "unit": "turns",
+    "direction": "lower",
+    "values": {
+     "v6": 24
+    }
+   },
+   {
+    "metric": "completed_runs",
+    "unit": "runs of 6",
+    "direction": "higher",
+    "values": {
+     "v6": 6
+    }
+   },
+   {
+    "metric": "mean_iou",
+    "unit": "proportion (IoU, as reported)",
+    "direction": "higher",
+    "values": {
+     "v6": 0.9437
+    }
+   },
+   {
+    "metric": "tool_errors",
+    "unit": "count",
+    "direction": "lower",
+    "values": {
+     "v6": 0
+    }
+   }
+  ],
+  "failures": "None reported in this trial.",
+  "limitations": [
+   "The baseline is the log's earlier \"Step 1\" run, not a rerun, and other changes landed in between; the cost difference cannot be attributed to batching alone.",
+   "Six synthetic fixtures, one run each; no interval.",
+   "Batch use was observed on 4 of 6 fixtures (propose_reconstructions) and 2 of 6 (apply_candidate), so the other items cannot show an effect."
+  ],
+  "reproducibility": "Narrative log only."
+ },
+ {
+  "id": "EVAL-CACHE-FINAL-TURN",
+  "area": "vectorisation",
+  "title": "Final-turn steer mutated the tool list and collapsed the prompt cache; fixed and re-run",
+  "headline": "One 2,158-token cache collapse traced to the final-turn steer changing the tool list; after the fix, 0 collapses.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-02",
+  "hypothesis": "HYP-STABLE-PREFIX",
+  "dataset": "three synthetic fixtures (near_parallel, dots_and_specks, hatch_patch)",
+  "n": 3,
+  "split": "none",
+  "model": "claude-haiku-5-5-api",
+  "arms": [
+   "before_fix",
+   "after_fix"
+  ],
+  "intervention": "engine.py kept the tools array byte-identical on every turn and enforced endings-only at execution time instead of by changing the schema list.",
+  "results": [
+   {
+    "metric": "cache_collapse_tokens",
+    "unit": "tokens",
+    "direction": "lower",
+    "values": {
+     "before_fix": 2158
+    },
+    "derived": "one observed collapse on near_parallel; after-fix count reported as 0 collapses"
+   },
+   {
+    "metric": "cache_collapses_after_fix",
+    "unit": "count",
+    "direction": "lower",
+    "values": {
+     "after_fix": 0
+    }
+   }
+  ],
+  "failures": "The defect itself: one 2,158-token cache collapse on near_parallel.",
+  "limitations": [
+   "One observed incident and one verification run; shows the detector and fix work in one case, nothing about frequency."
+  ],
+  "reproducibility": "Narrative log only."
+ },
+ {
+  "id": "EVAL-RETROSPECT-AB",
+  "area": "vectorisation",
+  "title": "Retrospect tool wording A/B on two light models",
+  "headline": "Adding \"only if\" caveats to the tool wording dropped signal recall from 2 of 2 to 0 of 2 on both models.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-01",
+  "hypothesis": "HYP-LEARNINGS-REUSE",
+  "dataset": "scripted situations: signal-capture and routine-skip cases, run on two models (12 calls over three variants; the split into situations is inferred from the reported 4/4 and 2/2 counts)",
+  "n": 12,
+  "split": "none",
+  "model": "claude-haiku-5-5-api and gemini-3.5-flash-lite-api",
+  "arms": [
+   "V0_current",
+   "caveat_in_tool_description",
+   "caveat_in_system_prompt"
+  ],
+  "intervention": "Adding \"only if / skip\" caveats to the tool description or the system prompt.",
+  "results": [
+   {
+    "metric": "correct_calls",
+    "unit": "calls of 4 (V0)",
+    "direction": "higher",
+    "values": {
+     "V0_current": 4
+    }
+   },
+   {
+    "metric": "signal_recall",
+    "unit": "calls of 2 per variant",
+    "direction": "higher",
+    "values": {
+     "caveat_variants_both_models": 0,
+     "V0_current": 2
+    }
+   }
+  ],
+  "failures": "Both caveat variants dropped signal recall to 0 of 2 on both models.",
+  "limitations": [
+   "12 calls total, $0.00352; a toy-sized test that supports keeping the current wording and nothing broader.",
+   "The log does not record the exact scripted situations; the per-variant call counts above are inferred from 12 calls over three variants and two models."
+  ],
+  "reproducibility": "Narrative log only."
+ },
+ {
+  "id": "EVAL-MEMORY-LOOP-V4",
+  "area": "vectorisation",
+  "title": "Promoted learnings injected into later runs: turns and cost",
+  "headline": "Injecting promoted learnings cut turns and cost by 33% to 39% across two fixtures and two models.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-01",
+  "hypothesis": "HYP-LEARNINGS-REUSE",
+  "dataset": "junction_cross and hatch_patch fixtures",
+  "n": 6,
+  "split": "none",
+  "model": "claude-haiku-5-5-api and gemini-3.5-flash-lite-api",
+  "arms": [
+   "without_learnings",
+   "with_promoted_learnings"
+  ],
+  "intervention": "Promoted learnings written by earlier runs were injected into the prompt of later runs.",
+  "results": [
+   {
+    "metric": "turns_and_cost_reduction",
+    "unit": "percent",
+    "direction": "higher",
+    "range": [
+     33,
+     39
+    ],
+    "derived": "range as reported across the two fixtures and two models; per-run values not recorded"
+   }
+  ],
+  "failures": "0 errors, 0 cache collapses reported.",
+  "limitations": [
+   "Six runs in total across two models and two fixtures: roughly one run per cell.",
+   "Which learnings were promoted, and by whom, is not recorded in the summary, so selection effects cannot be ruled out.",
+   "The learnings were drawn from the same fixtures they were then tested on."
+  ],
+  "reproducibility": "Narrative log only."
+ },
+ {
+  "id": "EVAL-VEC-NOV30-DEPLOYED",
+  "area": "vectorisation",
+  "title": "Deployed trial: direct SVG (arm C) vs Arm B harness steered by Haiku (arm G) vs Potrace, six items",
+  "headline": "The harness beat direct drawing on all 6 items (e.g. 0.817 vs 0.279 IoU) and lost to Potrace on all 6 (0.939).",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-11-30",
+  "hypothesis": "HYP-HARNESS-VS-DIRECT",
+  "dataset": "two synthetic fixtures and four scanned engraving figures (scaled to 768 px)",
+  "n": 6,
+  "split": "none; not held out",
+  "model": "claude-haiku-5-5-api",
+  "arms": [
+   "arm_c_direct",
+   "arm_g_harness",
+   "potrace_tight"
+  ],
+  "intervention": "Same items, three ways of producing an SVG; at most 10 turns, priority high, after the day's bug fixes.",
+  "results": [
+   {
+    "metric": "iou_by_item",
+    "unit": "proportion (IoU)",
+    "direction": "higher",
+    "table": [
+     {
+      "item": "junction_cross",
+      "arm_c": 0.279,
+      "arm_g": 0.817,
+      "potrace": 0.939,
+      "arm_c_segments": 11,
+      "arm_g_segments": 74
+     },
+     {
+      "item": "circle_and_arc",
+      "arm_c": 0.656,
+      "arm_g": 0.957,
+      "potrace": 0.973,
+      "arm_c_segments": 6,
+      "arm_g_segments": 32
+     },
+     {
+      "item": "punch_fig145",
+      "arm_c": 0.194,
+      "arm_g": 0.794,
+      "potrace": 0.898,
+      "arm_c_segments": 65,
+      "arm_g_segments": 40688
+     },
+     {
+      "item": "punch_fig88",
+      "arm_c": 0.136,
+      "arm_g": 0.742,
+      "potrace": 0.839,
+      "arm_c_segments": 78,
+      "arm_g_segments": 44059,
+      "arm_g_note": "blocked"
+     },
+     {
+      "item": "punch_fig110",
+      "arm_c": 0.113,
+      "arm_g": 0.7,
+      "potrace": 0.819,
+      "arm_c_segments": 60,
+      "arm_g_segments": 36609,
+      "arm_g_note": "blocked"
+     },
+     {
+      "item": "punch_fig221",
+      "arm_c": 0.474,
+      "arm_g": 0.927,
+      "potrace": 0.965,
+      "arm_c_segments": 43,
+      "arm_g_segments": 14496
+     }
+    ]
+   },
+   {
+    "metric": "cost_per_run",
+    "unit": "USD",
+    "direction": "lower",
+    "range": [
+     0.0008,
+     0.0049
+    ],
+    "derived": "range over runs as reported; per-run values not recorded"
+   }
+  ],
+  "failures": "Two engraving runs ended blocked. Arm G output on the scans had 14,496 to 44,059 segments, against 32 to 74 on the synthetic items.",
+  "limitations": [
+   "One run per cell; no repetition or interval.",
+   "Potrace beat arm G on every item, so in this trial the harness did not reach the traditional baseline.",
+   "Segment counts of tens of thousands mean the arm G SVGs are not simple or editable; IoU alone flatters them.",
+   "Faults found earlier the same day were fixed before this table; it is a snapshot of that day's build, not of a stable system.",
+   "Opus arms (D, H) are not in this table."
+  ],
+  "reproducibility": "Narrative log only. No run manifest recorded."
+ },
+ {
+  "id": "EVAL-FMT-TOKENS",
+  "area": "formats",
+  "title": "Token cost of twelve ways to render a table",
+  "headline": "The same 50 rows: 1,789 tokens as TSV, 4,230 as pretty JSON (2.36 times).",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-10-13",
+  "hypothesis": "HYP-RESULT-FORMAT",
+  "dataset": "synthetic rows: 8 columns, ids, names with commas and quotes, categoricals, timestamps, a nullable float, a bool and free text with commas, quotes, newlines and tabs; about 8% null revenue",
+  "n": 50,
+  "split": "none; deterministic measurement, not a model run",
+  "model": "none (tokenizer count)",
+  "arms": [
+   "tsv",
+   "csv",
+   "columnar_json",
+   "jsonl_arrays",
+   "pipe",
+   "markdown_table",
+   "fixed_width",
+   "kv_blocks",
+   "json_minified",
+   "jsonl",
+   "record_blocks",
+   "json_pretty"
+  ],
+  "intervention": "Same 50 rows rendered each way; tokens counted with o200k_base.",
+  "results": [
+   {
+    "metric": "tokens_by_format",
+    "unit": "tokens (o200k_base)",
+    "direction": "lower",
+    "table": [
+     {
+      "format": "csv (RFC 4180 quoting, empty null)",
+      "tokens": 1758,
+      "vs_tsv": 0.98
+     },
+     {
+      "format": "tsv (sanitised, \"-\" for null)",
+      "tokens": 1789,
+      "vs_tsv": 1.0
+     },
+     {
+      "format": "pipe-delimited",
+      "tokens": 1854,
+      "vs_tsv": 1.04
+     },
+     {
+      "format": "columnar json",
+      "tokens": 1908,
+      "vs_tsv": 1.07
+     },
+     {
+      "format": "jsonl, header array then one array per row",
+      "tokens": 1916,
+      "vs_tsv": 1.07
+     },
+     {
+      "format": "markdown table",
+      "tokens": 2092,
+      "vs_tsv": 1.17
+     },
+     {
+      "format": "fixed-width, space-padded",
+      "tokens": 1993,
+      "vs_tsv": 1.11
+     },
+     {
+      "format": "key: value blocks, nulls omitted",
+      "tokens": 2936,
+      "vs_tsv": 1.64
+     },
+     {
+      "format": "json, array of objects, minified",
+      "tokens": 2919,
+      "vs_tsv": 1.63
+     },
+     {
+      "format": "jsonl, one object per row",
+      "tokens": 2967,
+      "vs_tsv": 1.66
+     },
+     {
+      "format": "record blocks (## Record N)",
+      "tokens": 3264,
+      "vs_tsv": 1.82
+     },
+     {
+      "format": "json, array of objects, pretty-printed",
+      "tokens": 4230,
+      "vs_tsv": 2.36
+     }
+    ]
+   }
+  ],
+  "failures": "None; a count cannot fail. One earlier claim was corrected: quoted CSV was 2% cheaper than sanitised TSV, not dearer.",
+  "limitations": [
+   "Token counts use OpenAI tokenizers (o200k_base, cl100k_base), not Claude's; the direction transfers, the margins may not.",
+   "One synthetic table shape. Ratios held at 5, 50 and 500 rows (pretty JSON 2.22x to 2.36x), but other column mixes were not tried.",
+   "The ratios are reported by the research note; the script that produced them is in evals/formats/ but was not re-run for this publication."
+  ],
+  "reproducibility": "Script and synthetic data generator are in evals/formats/. Not yet re-run from this repository."
+ },
+ {
+  "id": "EVAL-FMT-NULL-LITERAL",
+  "area": "formats",
+  "title": "What a null is written as: cost by delimiter on sparse tables",
+  "headline": "The whole 50x30, 90%-null table costs 2,210 tokens with empty nulls and 4,117 with a dash.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-10-13",
+  "hypothesis": "HYP-RESULT-FORMAT",
+  "dataset": "synthetic 50-row tables: 8 columns at 8% null, and 30 columns at 60% and 90% null",
+  "n": 50,
+  "split": "none",
+  "model": "none (tokenizer count)",
+  "arms": [
+   "empty",
+   "dash",
+   "NULL",
+   "NA",
+   "empty_set_symbol"
+  ],
+  "intervention": "Same data, null written five ways, under tab, pipe and comma delimiters.",
+  "results": [
+   {
+    "metric": "tokens_tsv_by_null_literal",
+    "unit": "tokens (o200k_base)",
+    "direction": "lower",
+    "table": [
+     {
+      "table": "50x30, 60% null",
+      "empty": 3576,
+      "dash": 4743,
+      "null_word": 4040,
+      "na": 4771
+     },
+     {
+      "table": "50x30, 90% null",
+      "empty": 2210,
+      "dash": 4117,
+      "null_word": 3124,
+      "na": null
+     }
+    ]
+   }
+  ],
+  "failures": "None.",
+  "limitations": [
+   "Token counts use OpenAI tokenizers (o200k_base, cl100k_base), not Claude's; the direction transfers, the margins may not.",
+   "The 90%-null NA cell was not reported in the research note and is left null here, not zero.",
+   "The cheapest non-empty literal differs by delimiter and is tokenizer-specific, so it should be re-measured on the target model."
+  ],
+  "reproducibility": "Script in evals/formats/. Not yet re-run from this repository."
+ },
+ {
+  "id": "EVAL-FMT-ESCAPING",
+  "area": "formats",
+  "title": "What JSON string-escaping and base64 cost on common payloads",
+  "headline": "A JSON string costs 11% to 22% more tokens than raw text; base64 costs 2.58 to 3.61 times.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-10-13",
+  "hypothesis": "HYP-RESULT-FORMAT",
+  "dataset": "files from the research repository (prose, a grammar, synthetic JSON records, TypeScript)",
+  "n": 7,
+  "split": "none",
+  "model": "none (tokenizer count)",
+  "arms": [
+   "raw",
+   "json_escaped",
+   "double_escaped",
+   "base64"
+  ],
+  "intervention": "Each payload counted raw and after each encoding.",
+  "results": [
+   {
+    "metric": "tokens_raw_vs_encoded",
+    "unit": "tokens (o200k_base)",
+    "direction": "lower",
+    "table": [
+     {
+      "payload": "Markdown prose",
+      "raw": 4833,
+      "encoded": 5352,
+      "ratio": 1.11,
+      "encoding": "JSON string"
+     },
+     {
+      "payload": "Lark grammar",
+      "raw": 248,
+      "encoded": 287,
+      "ratio": 1.16,
+      "encoding": "JSON string"
+     },
+     {
+      "payload": "Synthetic JSON records, 50 rows",
+      "raw": 2302,
+      "encoded": 2803,
+      "ratio": 1.22,
+      "encoding": "JSON string"
+     },
+     {
+      "payload": "TypeScript with tabs, regex, template literals",
+      "raw": 1512,
+      "encoded": 1838,
+      "ratio": 1.22,
+      "encoding": "JSON string"
+     },
+     {
+      "payload": "the same TypeScript",
+      "raw": 1512,
+      "encoded": 2235,
+      "ratio": 1.48,
+      "encoding": "double-encoded JSON"
+     },
+     {
+      "payload": "the same TypeScript",
+      "raw": 1512,
+      "encoded": 3904,
+      "ratio": 2.58,
+      "encoding": "base64"
+     },
+     {
+      "payload": "Markdown prose",
+      "raw": 4833,
+      "encoded": 17456,
+      "ratio": 3.61,
+      "encoding": "base64"
+     }
+    ]
+   }
+  ],
+  "failures": "None.",
+  "limitations": [
+   "Token counts use OpenAI tokenizers (o200k_base, cl100k_base), not Claude's; the direction transfers, the margins may not.",
+   "Seven payloads from one repository; the character mix drives the ratio and a different corpus would move it.",
+   "Line-number framing, measured at 1.13x on prose, is the comparison the design uses; it was not measured on code."
+  ],
+  "reproducibility": "Method is in the research note (a short tiktoken script). Not in evals/formats/ and not re-run from this repository: a provenance gap."
+ },
+ {
+  "id": "EVAL-FMT-ACCURACY",
+  "area": "formats",
+  "title": "Does the table format change what a model gets right? 24 questions, 9 formats, 6 models",
+  "headline": "Format moved scores little; the model moved them a lot. Two-filter counts: 0 of 130 for three models, 67 of 70 for two.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-10-13",
+  "hypothesis": "HYP-RESULT-FORMAT",
+  "dataset": "one synthetic table, 120 rows x 8 columns; 24 questions with Python-computed answers (6 numeric lookups, 4 categorical lookups, 5 two-filter counts, 3 null counts, 3 argmax-in-group, 3 filtered bool counts)",
+  "n": 24,
+  "split": "none; same table for every cell",
+  "model": "command-a-03-2025, gemma-4-31b (two hosts), laguna-s-2.1, glm-5.3-flash, kimi-k3",
+  "arms": [
+   "tsv_dash",
+   "tsv_empty",
+   "csv",
+   "pipe",
+   "md_table",
+   "json_min",
+   "json_columnar",
+   "kv_blocks",
+   "aligned"
+  ],
+  "intervention": "Each format given as the table, all 24 questions in one request, temperature 0, one run per cell.",
+  "results": [
+   {
+    "metric": "correct_by_model_and_format",
+    "unit": "questions correct of 24",
+    "direction": "higher",
+    "table": [
+     {
+      "format": "tsv, \"-\" null",
+      "command_a": 10,
+      "gemma_nvidia": 15,
+      "gemma_ollama": 15,
+      "laguna": 10,
+      "glm": 23,
+      "kimi": 23
+     },
+     {
+      "format": "tsv, empty null",
+      "command_a": 13,
+      "gemma_nvidia": 15,
+      "gemma_ollama": null,
+      "laguna": 10,
+      "glm": 24,
+      "kimi": 21
+     },
+     {
+      "format": "csv",
+      "command_a": 13,
+      "gemma_nvidia": 14,
+      "gemma_ollama": 15,
+      "laguna": 11,
+      "glm": null,
+      "kimi": 24
+     },
+     {
+      "format": "pipe",
+      "command_a": 15,
+      "gemma_nvidia": 15,
+      "gemma_ollama": 15,
+      "laguna": 11,
+      "glm": 23,
+      "kimi": 21
+     },
+     {
+      "format": "markdown table",
+      "command_a": 12,
+      "gemma_nvidia": 15,
+      "gemma_ollama": 15,
+      "laguna": null,
+      "glm": null,
+      "kimi": 24
+     },
+     {
+      "format": "json, minified",
+      "command_a": 10,
+      "gemma_nvidia": 14,
+      "gemma_ollama": 14,
+      "laguna": 12,
+      "glm": null,
+      "kimi": 24
+     },
+     {
+      "format": "json, columnar",
+      "command_a": 11,
+      "gemma_nvidia": 16,
+      "gemma_ollama": 15,
+      "laguna": 10,
+      "glm": 23,
+      "kimi": 24
+     },
+     {
+      "format": "key: value blocks",
+      "command_a": 12,
+      "gemma_nvidia": 15,
+      "gemma_ollama": 15,
+      "laguna": 11,
+      "glm": 24,
+      "kimi": 24
+     },
+     {
+      "format": "fixed-width",
+      "command_a": 12,
+      "gemma_nvidia": 14,
+      "gemma_ollama": 14,
+      "laguna": 14,
+      "glm": null,
+      "kimi": 24
+     }
+    ]
+   },
+   {
+    "metric": "correct_by_question_type",
+    "unit": "correct / asked, summed over formats a model answered",
+    "direction": "higher",
+    "table": [
+     {
+      "question": "numeric lookup",
+      "command_a": "52/54",
+      "gemma_nvidia": "54/54",
+      "laguna": "48/48",
+      "glm": "30/30",
+      "kimi": "54/54"
+     },
+     {
+      "question": "categorical lookup",
+      "command_a": "36/36",
+      "gemma_nvidia": "36/36",
+      "laguna": "31/32",
+      "glm": "20/20",
+      "kimi": "36/36"
+     },
+     {
+      "question": "argmax in a group",
+      "command_a": "6/27",
+      "gemma_nvidia": "18/27",
+      "laguna": "8/24",
+      "glm": "15/15",
+      "kimi": "25/27"
+     },
+     {
+      "question": "null count in a group",
+      "command_a": "5/27",
+      "gemma_nvidia": "16/27",
+      "laguna": "1/24",
+      "glm": "14/15",
+      "kimi": "27/27"
+     },
+     {
+      "question": "filtered bool count",
+      "command_a": "9/27",
+      "gemma_nvidia": "9/27",
+      "laguna": "1/24",
+      "glm": "13/15",
+      "kimi": "25/27"
+     },
+     {
+      "question": "two-filter count",
+      "command_a": "0/45",
+      "gemma_nvidia": "0/45",
+      "laguna": "0/40",
+      "glm": "25/25",
+      "kimi": "42/45"
+     }
+    ]
+   }
+  ],
+  "failures": "A missing value (null in the table) is a batch that returned no reply, not a wrong answer: of the 54 cells, 6 are missing for the six models shown. Other free-tier runs returned nothing usable and are not shown (quota exhaustion, HTTP 403 from this environment, empty replies).",
+  "limitations": [
+   "One dataset, one run per cell, 24 questions: a 1-question difference is noise.",
+   "None of the models is an Anthropic model.",
+   "Strong models were near ceiling (96 to 97.5%), leaving little room to see a format effect.",
+   "Batched questions: an answer can be affected by the other 23 in the request.",
+   "Models and hosts were whatever free tiers allowed; the chosen set is not a sample of anything."
+  ],
+  "reproducibility": "Script and the NVIDIA-hosted kimi-k3 result file are in evals/formats/; other usable result files are there too. Not re-run from this repository."
+ }
+]

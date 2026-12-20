@@ -112,6 +112,9 @@ def bench_extras(run: PipelineRun) -> dict[str, Any]:
     what pooling did, and the split of a large pull request, so a result can be re-pooled or cut without a new review."""
     state = cast(dict[str, Any], json.loads(run.state_json or "{}").get("data", {}))
     out: dict[str, Any] = {k: state[k] for k in ("candidates", "pool") if k in state}
+    out.update(
+        {k: state[k] for k in ("diff_chars", "files") if k in state}
+    )  # the size of the pull request, for results by size (bench/bysize.py)
     lg = state.get("large")
     if isinstance(lg, dict):  # a large pull request: how it was split
         plan = cast(dict[str, Any], cast(dict[str, Any], lg).get("plan") or {})
@@ -149,6 +152,7 @@ def run_bench_task(
     report_findings: bool = False,
     sandbox: bool = False,
     tool_shares: dict[str, int] | None = None,
+    tool_reveal: dict[str, str] | None = None,
     compaction: tuple[int, int] | None = None,
     max_findings: int | None = findings_mod.MAX_FINDINGS,
     resume_failed: bool = False,
@@ -174,6 +178,7 @@ def run_bench_task(
         report_findings=report_findings,
         sandbox=sandbox,
         tool_shares=dict(tool_shares or {}),
+        tool_reveal=dict(tool_reveal or {}),
         compaction=compaction,
         max_findings=max_findings,
         split_chars=split_chars,
@@ -243,6 +248,7 @@ def run_bench_task(
         "report_findings": report_findings,
         "sandbox": sandbox,
         "tool_shares": dict(tool_shares or {}),
+        "tool_reveal": dict(tool_reveal or {}),
         "compaction": list(compaction) if compaction else None,
         "max_findings": max_findings,
         "split_chars": split_chars,

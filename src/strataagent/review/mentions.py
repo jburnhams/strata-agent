@@ -31,7 +31,7 @@ from strata_python.gitrepo import checkout
 from strataagent import engine, llm
 from strataagent.models import PrReviewTrigger
 from strataagent.review import diff as diff_mod
-from strataagent.review import followup, status
+from strataagent.review import followup, modelshare, status
 from strataagent.review.outbound import rewrite_outbound
 from strataagent.review.pipeline import MAX_DIFF_CHARS, ReviewRuntime, remove_tree, workdir_for
 from strataagent.review.tools import (
@@ -247,6 +247,15 @@ def answer_question(
         pr_diff = diff_mod.build_diff(co, fmt=rt.diff_format)
         pr_diff.fit(MAX_DIFF_CHARS)
         ws = ReviewWorkspace(co=co, diff=pr_diff, checks={}, numbered=rt.numbered_tools, require_isolation=True)
+        model = modelshare.pick_for(
+            rt,
+            {
+                "repo": pr.repo,
+                "number": pr.number,
+                "pr_lines": pr.additions + pr.deletions,
+                "pr_files": pr.changed_files,
+            },
+        )
         envelope = build_qa_envelope(
             pr,
             pr_diff,
@@ -257,7 +266,7 @@ def answer_question(
         )
         spec = engine.RunSpec(
             template_name=QA_TEMPLATE_NAME,
-            model=rt.model,
+            model=model,
             priority="high",
             system_prompt=QA_SYSTEM_PROMPT,
             initial_user_message=envelope,
@@ -280,7 +289,7 @@ def answer_question(
         body, _ = rewrite_outbound(
             raw_answer,
             mention_allow=rt.cfg.mention_allow,
-            disclosure=qa_disclosure_line(rt.model, pr.head_sha),
+            disclosure=qa_disclosure_line(model, pr.head_sha),
         )
         reply_id: int | None = None
         if rt.post_reviews:

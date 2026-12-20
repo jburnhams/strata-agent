@@ -1,6 +1,7 @@
 """`strata-agent review-data`: collect, screen and judge reviews of our pull requests; show what the store holds."""
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -12,11 +13,24 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import case, func, select
+from sqlalchemy.orm import Session
 
 from strataagent import db, llm, settings
 from strataagent.models import RdItem, RdPr, RdReviewRun
 from strataagent.review.github import ReviewGitHub
-from strataagent.reviewdata import archive, collect, enrich, golden, hints, replay, resume, router, studystore, triage
+from strataagent.reviewdata import (
+    archive,
+    collect,
+    compare,
+    enrich,
+    golden,
+    hints,
+    replay,
+    resume,
+    router,
+    studystore,
+    triage,
+)
 from strataagent.reviewdata.features import as_dict
 
 # Left out of the default repository list: a repository whose pull requests are not ours to learn from.
@@ -243,6 +257,59 @@ def cmd_stats(a: argparse.Namespace) -> int:
     print("findings by reviewer:")
     for r in reviewers:
         print(f"  {r['reviewer']:<34}{r['findings']:>6}  valid={r['valid_yes']}  resolved={r['resolved']}")
+    return 0
+
+
+def cmd_compare(a: argparse.Namespace) -> int:
+    """The review configurations used on real pull requests, side by side (`compare.py`): replaces a benchmark run."""
+    since = compare.parse_since(a.since) if a.since else compare.since_default()
+    with db.session() as s:
+        table = compare.rows(
+            compare.build(s, since=since, ours=a.ours, third=set(a.third) if a.third else None, by_size=a.by_size)
+        )
+    if a.json:
+        print(json.dumps(table, indent=1))
+    else:
+        print(compare.render(table))
+    return 0
+
+
+def peak_rows(s: Session, since: datetime.datetime) -> list[tuple[int, int, bool, int]]:
+    """`(lines, files, glm, peak)` of each finished review since `since` that recorded its peak context: what `context.fit` fits."""
+    prs = {(p.repo, p.number): p for p in s.scalars(select(RdPr))}
+    data: list[tuple[int, int, bool, int]] = []
+    for r in s.scalars(select(RdReviewRun).where(RdReviewRun.created >= since, RdReviewRun.status == "done")):
+        pr = prs.get((r.repo, r.number))
+        if pr is not None and r.peak_context:
+            data.append(
+                (
+                    pr.additions + pr.deletions,
+                    pr.changed_files,
+                    "glm" in compare.arm_of(r.config_json)[0],
+                    r.peak_context,
+                )
+            )
+    return data
+
+
+def cmd_peak_fit(a: argparse.Namespace) -> int:
+    """Refit the peak-context predictor (`review/context.py`) on the finished reviews that recorded a peak, and print it beside the one in use."""
+    from strataagent.review import context
+
+    since = compare.parse_since(a.since) if a.since else compare.since_default()
+    with db.session() as s:
+        data = peak_rows(s, since)
+    result = context.fit(data)
+    current = {"version": context.VERSION, "coef": context.COEF, "shift": context.SHIFT, "sigma": context.SIGMA}
+    if a.json:
+        print(json.dumps({"fitted": result, "current": current}, indent=1))
+    elif result is None:
+        print(f"{len(data)} reviews with a recorded peak since {since:%Y-%m-%d}: too few (or no GLM ones) to fit")
+    else:
+        print(f"fitted on {result['n']} reviews: R2 {result['r2']}, sigma {result['sigma']}")
+        print(f"  fitted  {result['coef']} {result['shift']}")
+        print(f"  in use  {current['coef']} {current['shift']} sigma {current['sigma']} ({current['version']})")
+        print("To adopt it, edit COEF/SHIFT/SIGMA in review/context.py and bump VERSION.")
     return 0
 
 
@@ -876,6 +943,31 @@ def add_parser(sub: Any) -> None:
     ro.add_argument("--boot", type=int, default=1000)
     ro.add_argument("--json", action="store_true")
     ro.set_defaults(fn=cmd_router)
+    cp = rsub.add_parser(
+        "compare", help="our review configurations on real pull requests: time, cost, findings, third-party findings"
+    )
+    cp.add_argument(
+        "--since", help="ISO date or time (UTC) to start from; default the day the review_model split went live"
+    )
+    cp.add_argument("--ours", default=compare.OURS, help="the login our reviews are posted under")
+    cp.add_argument(
+        "--third",
+        action="append",
+        help="count only this third-party reviewer's findings (repeatable); default all others",
+    )
+    cp.add_argument(
+        "--by-size",
+        action="store_true",
+        help="split every arm by the pull request's changed lines (<100, 100-499, 500-1999, 2000+)",
+    )
+    cp.add_argument("--json", action="store_true")
+    cp.set_defaults(fn=cmd_compare)
+    pf = rsub.add_parser("peak-fit", help="refit the peak-context predictor on the reviews that recorded their peak")
+    pf.add_argument(
+        "--since", help="ISO date or time (UTC) to start from; default the day the review_model split went live"
+    )
+    pf.add_argument("--json", action="store_true")
+    pf.set_defaults(fn=cmd_peak_fit)
     st = rsub.add_parser("stats", help="what the store holds")
     st.add_argument("--top", type=int, default=25)
     st.add_argument("--json", action="store_true")

@@ -12,6 +12,7 @@ Which arm draws better is not decided by argument: `scripts/diagram_arms.py` run
 import io
 import json
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -28,6 +29,7 @@ from strataagent.diagrams import (
     lint,
     looks,
     profiles,
+    review,
     script,
     sections,
     specialist,
@@ -133,6 +135,13 @@ class SvgSession:
     judgements: int = 0
     approved_done: bool = False
     last: judge.Judgement | None = None
+    # No progress: the judge's last complaint (as `judge.finding_key`) and how many times in a row it came back (0: new).
+    last_finding: str = ""
+    repeats: int = 0
+    judge_cites: bool = (
+        False  # the judge must cite the requirement behind each complaint (an uncited one does not count)
+    )
+    judge_review: bool = False  # the judge is a reviewer with the source and tools (diagrams/review.py)
     code: sandbox.CodeSession = field(default_factory=script.new_session)
     profile: profiles.Profile = field(default_factory=lambda: profiles.get(None))
     _reports: dict[str, checks.CheckReport] = field(default_factory=lambda: {})
@@ -148,6 +157,9 @@ class SvgSession:
             self.approved_version = self.version
             self.approved_done = done
         else:
+            self.approved_done = self.approved_done or (
+                done and self.approved_version > 0
+            )  # a "same" verdict that is good enough settles an approved drawing
             self.source = self.approved
             self.snapshot()
 
@@ -193,6 +205,20 @@ def diff_pngs(before: bytes, after: bytes) -> tuple[bytes, float, list[int] | No
     return out.getvalue(), float(changed.mean()), box
 
 
+def _progress_note(repeats: int) -> str:
+    if repeats >= judge.REPEATS_STALL:
+        return (
+            f"The judge has now given this same complaint {repeats + 1} times in a row: the last changes did not move it. Either try "
+            "a quite different way of meeting it, or, if it cannot be met (the requirement is not in the brief, or the brief rules "
+            "the fix out), call Complete with status blocked and say in the summary what is left and why. That is recorded as stopped "
+            "on a repeated complaint, not as a pass."
+        )
+    return (
+        "The judge gave the same complaint as last time. Either your change did not address it (do something different), or "
+        "the complaint may not hold: check that the requirement it names is in the brief and really broken."
+    )
+
+
 def new_session(
     brief: DiagramBrief,
     *,
@@ -201,6 +227,8 @@ def new_session(
     client: llm.LlmClient | None,
     profile: str | None = None,
     start_xml: str | None = None,
+    judge_cites: bool = False,
+    judge_review: bool = False,
 ) -> SvgSession:
     """A session on the blank drawing, or on one that already holds `start_xml` (a part `draft`: a specialist model's first try,
     which the author keeps, changes or removes like any part it wrote itself)."""
@@ -217,6 +245,8 @@ def new_session(
         approved=blank,
         code=script.new_session(shapes=chosen.shapes_library),
         profile=chosen,
+        judge_cites=judge_cites,
+        judge_review=judge_review,
     )
     s.snapshots[1] = blank
     return s
@@ -524,7 +554,14 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             return ToolResult(text=f"Error: {e} Nothing was started.", is_error=True)
 
         def child_tools(sb: DiagramBrief) -> tuple[ToolGroup, Callable[[], str]]:
-            child = new_session(sb, font_files=vs.font_files, judge_model=vs.judge_model, client=vs.client)
+            child = new_session(
+                sb,
+                font_files=vs.font_files,
+                judge_model=vs.judge_model,
+                client=vs.client,
+                judge_cites=vs.judge_cites,
+                judge_review=vs.judge_review,
+            )
             return build_tool_group(child, section=True), lambda: child.source
 
         outcomes = sections.run_sections(
@@ -811,30 +848,82 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
                     }
                 )
             )
-        cand_ref = harness.store_artifact(ctx, candidate, kind="diagram_render", media_type="image/png")
-        prev_ref = harness.store_artifact(ctx, previous, kind="diagram_render", media_type="image/png")
-        try:
-            verdict = judge.judge_step(
-                ctx,
-                reference_sha=None,
-                previous_sha=prev_ref.sha256,
-                candidate_sha=cand_ref.sha256,
-                rubric=vs.brief.rubric(),
-                model=vs.judge_model,
-                client=vs.client,
-                prompt=judge.JUDGE_PROMPT,
-                template=judge.JUDGE_TEMPLATE,
-                context=vs.brief.context(),
-            )
-        except judge.JudgeFailed as e:
-            return ToolResult(
-                text=f"Error: the judge could not run: {e}. Your drawing is unchanged and not yet approved.",
-                is_error=True,
-            )
-        vs.judgements += 1
+        if vs.judge_review:
+            # A reviewer, not a pairwise look: it has the source, the diff, the measurements and high-resolution crops, so a small
+            # real edit is visible to it. One verdict, no swapped order, so no "unverified" and no reconsidering pass.
+            try:
+                verdict = review.review_step(
+                    ctx,
+                    brief=vs.brief,
+                    approved=vs.approved,
+                    candidate=vs.source,
+                    approved_report=vs.report(vs.approved),
+                    candidate_report=now,
+                    approved_png=previous,
+                    candidate_png=candidate,
+                    font_files=vs.font_files,
+                    model=vs.judge_model,
+                    client=vs.client,
+                    cite=vs.judge_cites,
+                )
+            except judge.JudgeFailed as e:
+                return ToolResult(
+                    text=f"Error: the judge could not run: {e}. Your drawing is unchanged and not yet approved.",
+                    is_error=True,
+                )
+            verdicts = 1
+            key = judge.finding_key(verdict)
+            again = judge.same_finding(key, vs.last_finding)
+        else:
+            cand_ref = harness.store_artifact(ctx, candidate, kind="diagram_render", media_type="image/png")
+            prev_ref = harness.store_artifact(ctx, previous, kind="diagram_render", media_type="image/png")
+            try:
+                verdict = judge.judge_step(
+                    ctx,
+                    reference_sha=None,
+                    previous_sha=prev_ref.sha256,
+                    candidate_sha=cand_ref.sha256,
+                    rubric=vs.brief.rubric(),
+                    model=vs.judge_model,
+                    client=vs.client,
+                    prompt=judge.CITED_PROMPT if vs.judge_cites else judge.JUDGE_PROMPT,
+                    template=judge.JUDGE_TEMPLATE,
+                    context=vs.brief.context(),
+                    cite=vs.judge_cites,
+                )
+            except judge.JudgeFailed as e:
+                return ToolResult(
+                    text=f"Error: the judge could not run: {e}. Your drawing is unchanged and not yet approved.",
+                    is_error=True,
+                )
+            key = judge.finding_key(verdict)
+            again = judge.same_finding(key, vs.last_finding)
+            verdicts = 1
+            if again and vs.repeats + 1 >= judge.REPEATS_RECONSIDER and vs.repeats + 1 < judge.REPEATS_STALL:
+                # The same complaint a second time in a row: ask the judge to look again and say it differently, once.
+                with suppress(judge.JudgeFailed):  # on failure the first verdict stands
+                    verdict = judge.judge_step(
+                        ctx,
+                        reference_sha=None,
+                        previous_sha=prev_ref.sha256,
+                        candidate_sha=cand_ref.sha256,
+                        rubric=vs.brief.rubric(),
+                        model=vs.judge_model,
+                        client=vs.client,
+                        prompt=judge.CITED_PROMPT if vs.judge_cites else judge.JUDGE_PROMPT,
+                        template=judge.JUDGE_TEMPLATE,
+                        context=vs.brief.context() + "\n" + judge.RECONSIDER.format(finding=vs.last_finding),
+                        cite=vs.judge_cites,
+                    )
+                    verdicts = 2  # the second verdict is a judge call of its own: it counts against the cap
+                key = judge.finding_key(verdict)
+                again = judge.same_finding(key, vs.last_finding)
+        vs.repeats = vs.repeats + 1 if again else 0
+        vs.last_finding = key
+        vs.judgements += verdicts
         vs.last = verdict
         kept = verdict.verdict == "better"
-        vs.apply_judgement(kept=kept, done=kept and verdict.done == "yes")
+        vs.apply_judgement(kept=kept, done=judge.settles(verdict.verdict, verdict.done, kept))
         accepted = (
             [harness.store_artifact(ctx, vs.approved.encode(), kind="diagram_svg", media_type="image/svg+xml")]
             if kept
@@ -850,7 +939,17 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
                     "good_enough_to_stop": verdict.done,
                     "worst_part": verdict.worst_part,
                     "worst_element": verdict.worst_element,
+                    **({"citation": verdict.citation} if verdict.citation else {}),
+                    **({"ignored_complaint": verdict.ungrounded} if verdict.ungrounded else {}),
                     "reason": verdict.reason,
+                    "finding": key,
+                    **({"verdicts": verdicts} if verdicts > 1 else {}),
+                    **(
+                        {"finding_repeats": vs.repeats, "note_on_progress": _progress_note(vs.repeats)}
+                        if vs.repeats
+                        else {}
+                    ),
+                    **({"stalled": True} if vs.repeats >= judge.REPEATS_STALL else {}),
                     "code_problems_left": outstanding,
                     "quality": universal.quality(vs.report(vs.approved if kept else None).findings),
                     "approved_version": vs.approved_version,

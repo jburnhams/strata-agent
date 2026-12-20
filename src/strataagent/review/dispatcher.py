@@ -27,7 +27,8 @@ from strata_python.github import PullRequest
 
 from strataagent import llm, pipelines
 from strataagent.models import AgentRun, PipelineRun, PrReview
-from strataagent.review import followup, queue
+from strataagent.review import followup, modelshare, queue
+from strataagent.review.friction import friction_of
 from strataagent.review.pipeline import (
     HeadMoved,
     ReviewRuntime,
@@ -302,7 +303,14 @@ def review_pr(
         if (
             row is not None
             and said
-            and ReviewStatus(rt.gh, repo, number, head, rt.model, prior_head_sha=prior_sha).not_reviewing(reason)
+            and ReviewStatus(
+                rt.gh,
+                repo,
+                number,
+                head,
+                modelshare.label(rt, repo, number),
+                prior_head_sha=prior_sha,
+            ).not_reviewing(reason)
         ):
             row.noted_at = _now()
             s.commit()
@@ -388,7 +396,7 @@ def _run_review(
             repo,
             number,
             head,
-            rt.model,
+            modelshare.label(rt, repo, number),
             prior_head_sha=prior.last_head_sha if prior is not None else "",
             details_base=rt.details_url,
         )
@@ -655,7 +663,16 @@ def _usage(s: Session, row: PrReview) -> Usage | None:
         float(t[5]),
         int(t[6]),
         ", ".join(sorted(str(m) for m in models)),
+        _friction_line(s, row.pipeline_run_id),
     )
+
+
+def _friction_line(s: Session, pipeline_run_id: int) -> str:
+    try:
+        return friction_of(s, pipeline_run_id).line()
+    except Exception:  # a courtesy line: never the reason a review's comment is not written
+        s.rollback()
+        return ""
 
 
 BACKFILL_PER_PASS = (
@@ -680,9 +697,14 @@ def _backfill_notes(
         said += 1
         prior = followup.find_prior_session(s, repo, pr.number, pr.head_sha)
         prior_sha = prior.last_head_sha if prior is not None else ""
-        if ReviewStatus(rt.gh, repo, pr.number, pr.head_sha, rt.model, prior_head_sha=prior_sha).not_reviewing(
-            row.detail
-        ):
+        if ReviewStatus(
+            rt.gh,
+            repo,
+            pr.number,
+            pr.head_sha,
+            modelshare.label(rt, repo, pr.number),
+            prior_head_sha=prior_sha,
+        ).not_reviewing(row.detail):
             row.noted_at = _now()
             s.commit()
 
@@ -897,7 +919,14 @@ def enqueue_pass(
                     ahead = queue.ahead_of(s, repo, pr.number)
                     prior = followup.find_prior_session(s, repo, pr.number, pr.head_sha)
                     prior_sha = prior.last_head_sha if prior is not None else ""
-                    ReviewStatus(rt.gh, repo, pr.number, pr.head_sha, rt.model, prior_head_sha=prior_sha).queued(ahead)
+                    ReviewStatus(
+                        rt.gh,
+                        repo,
+                        pr.number,
+                        pr.head_sha,
+                        modelshare.label(rt, repo, pr.number),
+                        prior_head_sha=prior_sha,
+                    ).queued(ahead)
                 except Exception as e:  # the comment is a courtesy: the PR is queued whether or not it is said
                     log.warning("could not say that %s#%s is queued: %s", repo, pr.number, e)
     if rt.post_reviews:

@@ -81,6 +81,7 @@ fail_under = 95
 
 [tool.ruff]
 line-length = 120
+extend-exclude = ["bench"]  # research driver scripts (bench/README.md): not held to the app's strict style
 target-version = "py311"
 
 [tool.ruff.lint]

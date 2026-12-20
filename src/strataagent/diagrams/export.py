@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from strata_python.svg import render
 
 from strataagent import artifacts, engine
-from strataagent.diagrams import arms, fidelity, harness, specialist_eval, svg_harness
+from strataagent.diagrams import arms, fidelity, harness, plan, specialist_eval, svg_harness
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun
 
@@ -45,26 +45,40 @@ def _arm(spec: engine.RunSpec) -> str | None:
     return name + "@" + str(started.get("model") or "") if started else name
 
 
-def _drawing(s: Session, run: AgentRun, fonts: list[str], root: Path | None) -> tuple[str, bytes] | None:
-    """(svg text, png) of a run's final drawing, or None when it has none: a specialist's stored drawing, or the last drawing an author's
-    judge approved, rendered here (no replay of the run: it is only its picture that is wanted)."""
+def _drawing(s: Session, run: AgentRun, fonts: list[str], root: Path | None) -> tuple[str, bytes, bool] | None:
+    """(svg text, png, unapproved) of a run's final drawing, or None when it has none: a specialist's stored drawing, or the last
+    drawing an author's judge approved, rendered here (no replay of the run: it is only its picture that is wanted). A run the
+    judge approved nothing in gives its stored best-checking version, flagged unapproved."""
+    unapproved = False
     if run.template_name == specialist_eval.TEMPLATE:
         shas = specialist_eval.svg_shas(s, run)
         sha = shas[0] if shas else None
     else:
         ref = harness.latest_approved(s, run.id)
+        if ref is None:
+            ref = harness.latest_unapproved(s, run.id)
+            unapproved = ref is not None
         sha = ref.sha256 if ref is not None else None
     if sha is None:
         return None
     text = artifacts.read_bytes(s, sha, root=root)[1].decode("utf-8")
-    return text, render.render_svg_to_png(text, font_files=fonts)
+    return text, render.render_svg_to_png(text, font_files=fonts), unapproved
 
 
 def export(
-    s: Session, experiments: list[str], out: Path, briefs: dict[str, str], *, root: Path | None = None
+    s: Session,
+    experiments: list[str],
+    out: Path,
+    briefs: dict[str, str],
+    *,
+    root: Path | None = None,
+    rename: dict[tuple[str, str], str] | None = None,
 ) -> dict[str, Any]:
     """Write every finished drawing of the experiments' runs under `out/<arm label>/<brief stem>.{svg,png}` (the latest run of an arm
-    on a brief wins) and `out/manifest.json`. `briefs` maps a brief's title to its stem (corpus file name). Returns the manifest."""
+    on a brief wins) and `out/manifest.json`. `briefs` maps a brief's title to its stem (corpus file name). Returns the manifest. An arm
+    that began from a picture (a specialist's, or a layout sketch) also gets `<stem>.start.svg/.png` beside its drawing, and each drawing
+    lists the steps before the author's first turn. `rename` maps (experiment, arm label) to another label, so one arm of the same kind in
+    two experiments (the plain agent with and without an overview in its brief) stays two arms."""
     out.mkdir(parents=True, exist_ok=True)
     specs: dict[str, Any] = {}
     latest: dict[tuple[str, str], dict[str, Any]] = {}
@@ -76,12 +90,14 @@ def export(
             .where(
                 AgentRun.parent_run_id.is_(None),
                 AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE]),
-                AgentRun.status.in_(["done", "budget_exhausted"]),
+                AgentRun.status.in_(["done", "budget_exhausted", "blocked", "failed"]),
             )
             .order_by(AgentRun.id)
         )
     ]
     skipped: list[dict[str, Any]] = []
+    helpers = list(s.scalars(select(AgentRun).where(AgentRun.template_name.in_(plan.HELPERS)).order_by(AgentRun.id)))
+    s.commit()
     for run_id, _template, spec_json in todo:
         spec = engine.RunSpec.model_validate_json(spec_json)
         name = spec.context.get("experiment")
@@ -96,6 +112,11 @@ def export(
             got = _drawing(s, run, fonts, root)
             got_fidelity = fidelity.stored(s, run_id, brief)
             spent = arms.tree_cost(s, run_id)
+            steps = plan.steps_before(helpers, run_id, spec, brief)
+            started = cast(dict[str, Any], spec.context.get("start") or {})
+            start_xml = str(started.get("xml") or "")
+            start_xml = plan.start_document(brief, start_xml)
+            start_png = render.render_svg_to_png(start_xml, font_files=fonts) if start_xml else None
         except (
             KeyError,
             ValueError,
@@ -108,17 +129,24 @@ def export(
         s.commit()  # nothing is held open while the next drawing renders
         if got is None:
             continue
-        svg, png = got
-        folder = out / label(arm)
+        svg, png, unapproved = got
+        arm_label = (rename or {}).get((str(name), label(arm)), label(arm))
+        folder = out / arm_label
         folder.mkdir(exist_ok=True)
         (folder / f"{stem}.svg").write_text(svg, encoding="utf-8")
         (folder / f"{stem}.png").write_bytes(png)
-        specs[stem] = brief.model_dump(mode="json")
-        latest[(label(arm), stem)] = {  # the latest run of an arm on a brief wins
-            "arm": label(arm),
+        if start_xml and start_png is not None:
+            (folder / f"{stem}.start.svg").write_text(start_xml, encoding="utf-8")
+            (folder / f"{stem}.start.png").write_bytes(start_png)
+        specs[stem] = brief.model_copy(update={"overview": ""}).model_dump(mode="json")
+        latest[(arm_label, stem)] = {  # the latest run of an arm on a brief wins
+            "arm": arm_label,
+            "start": bool(start_xml),
+            "before": steps,
             "brief": stem,
             "run_id": run_id,
             "experiment": name,
+            "unapproved": unapproved,  # the judge approved nothing: this is the best-checking version it drew
             "fidelity": got_fidelity.score if got_fidelity is not None else None,
             "seconds": spent.seconds,
             "steps": spent.steps,

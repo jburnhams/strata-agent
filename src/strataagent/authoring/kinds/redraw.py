@@ -1,0 +1,226 @@
+"""The Redraw kind: a reference picture redrawn as a clean SVG built from named shapes.
+
+The same task as `strataagent.redraw` in its plainest profile (shapes added, edited and removed by the author, the picture
+seen after each change, the task's own pairwise judge asked in both orders) as a kind of the authoring engine in keep-revert
+mode. The brief is `{"image": path, "brief": text, "criteria": [...], "background": "#fff"}`; the picture is read from the
+path when a run starts and again by the judge (the path, not the picture, is what the run records, so a private still stays
+out of the repository). The artifact is `{"shapes": [...]}` (the shapes of `strata_python.svg.Drawing`, bottom to top, sized
+as the picture); a patch is `{"add": [...], "edit": [{"id", ...changes}], "remove": [ids]}`.
+
+Not carried over, so a result here is the author's own drawing: the pixel tools (`trace_parts`, `trace_pattern`,
+`check_positions`, colour sampling, `compare`) and the retrospective. They are what made the redraw task cheap in turns, and they
+are the next thing to port if this kind is to replace it."""
+
+import io
+import json
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, cast
+
+from PIL import Image
+from strata_python.svg import Drawing, Shape, render
+from strata_python.svg import guard as svg_guard
+
+from strataagent import artifacts, settings
+from strataagent.authoring.kind import Kind, Reader, ReaderContext, Verdict, register
+from strataagent.authoring.kinds.diagram_svg import judge_done, judge_passes
+from strataagent.redraw import judge
+from strataagent.redraw.harness import DEFAULT_CRITERIA, MAX_JUDGEMENTS
+
+SYSTEM_PROMPT = """You redraw a reference picture as a clean SVG built from named shapes. You are not copying noise: the
+reference may be soft, grainy or colour-shifted, and the result should read as the same picture, cleanly redrawn. You were shown
+the reference at the start; coordinates are its pixels, origin top-left; colours are hex like #c8b89a.
+
+Shapes, bottom to top, each {id, kind, params, fill, stroke?, stroke_width?, opacity?}: rect {x, y, w, h, rx?}; ellipse {cx, cy,
+rx, ry}; polygon {points: [[x, y], ...]}; path {d: 'M 0 0 L 10 10 ...'}; tile {motif: {kind, params} drawn around (0, 0), origin,
+a, b, clip: [x, y, w, h]} repeats a motif on a lattice; scatter {motif, points: [[x, y, scale?, '#hex'?]]}.
+
+How to work. Turns are limited, so do several things in one turn.
+1. `write` a first drawing of every large part you can see: {"shapes": [...]}. Look at the picture each change returns.
+2. Change what reads wrong with `edit`: {"add": [shapes], "edit": [{"id": ..., "fill": ..., "params": {...}, "dx": ..., "z": ...}],
+   "remove": [ids]}. `params` are merged key by key.
+3. Call `judge`: a second model decides whether the drawing is closer to the reference than the last approved one, in both orders.
+   If not, the harness puts the approved drawing back, so try something different. It says what needs work most and whether the
+   approved drawing is good enough to stop.
+4. As soon as `judge` says good enough to stop, call `Complete`; do not polish further. Account for every criterion with the
+   evidence you saw, using its text exactly as given."""
+
+
+def _image(brief: Mapping[str, Any]) -> bytes:
+    return Path(str(brief["image"])).expanduser().read_bytes()
+
+
+def reference(brief: Mapping[str, Any]) -> tuple[bytes, str]:
+    return _image(brief), "image/png"
+
+
+def _size(brief: Mapping[str, Any]) -> tuple[int, int]:
+    with Image.open(io.BytesIO(_image(brief))) as im:
+        return im.size
+
+
+def public(brief: Mapping[str, Any]) -> dict[str, Any]:
+    """What the author is told of the brief: the picture is shown, not named by its path."""
+    out = {k: v for k, v in brief.items() if not k.startswith("_") and k != "image"}
+    out["size"] = "x".join(str(n) for n in _size(brief))
+    return out
+
+
+def criteria_for(brief: Mapping[str, Any]) -> list[str]:
+    raw: Any = brief.get("criteria")
+    return [str(c) for c in cast(list[Any], raw)] if isinstance(raw, list) and raw else list(DEFAULT_CRITERIA)
+
+
+def _drawing(brief: Mapping[str, Any], artifact: Any) -> Drawing:
+    width, height = _size(brief)
+    raw: list[Any] = cast(dict[str, Any], artifact).get("shapes", []) if isinstance(artifact, dict) else []
+    return Drawing(
+        width=width,
+        height=height,
+        background=str(brief.get("background") or "#ffffff"),
+        shapes=[Shape.model_validate(s) for s in raw],
+    )
+
+
+def _shapes(d: Drawing) -> dict[str, Any]:
+    return {"shapes": [s.model_dump(mode="json") for s in d.shapes]}
+
+
+def shape_problems(artifact: Any) -> list[str]:
+    raw: Any = cast(dict[str, Any], artifact).get("shapes") if isinstance(artifact, dict) else None
+    if not isinstance(raw, list):
+        return ['the artifact is an object {"shapes": [...]}']
+    out: list[str] = []
+    for i, s in enumerate(cast(list[Any], raw)):
+        try:
+            Shape.model_validate(s)
+        except ValueError as e:
+            out.append(f"shape {i}: {e}"[:300])
+    return out
+
+
+def canonical(artifact: Any) -> str:
+    return json.dumps(artifact, sort_keys=True, ensure_ascii=False)
+
+
+def apply_patch(brief: Mapping[str, Any], artifact: Any, patch: dict[str, Any]) -> tuple[Any, list[str]]:
+    if not any(patch.get(k) for k in ("add", "edit", "remove")):
+        return artifact, ["pass 'add', 'edit' and/or 'remove'"]
+    try:
+        d = _drawing(brief, artifact)
+        for sid in cast(list[Any], patch.get("remove") or []):
+            d.remove(str(sid))
+        for change in cast(list[dict[str, Any]], patch.get("edit") or []):
+            d.edit(str(change["id"]), {k: v for k, v in change.items() if k != "id"})
+        for raw in cast(list[dict[str, Any]], patch.get("add") or []):
+            shape = Shape.model_validate({"id": d.next_id(), **raw})
+            d.add(shape, at=cast("int | None", raw.get("at")))
+        d.to_svg()
+    except (ValueError, KeyError, TypeError) as e:
+        return artifact, [str(e)[:400]]
+    return _shapes(d), []
+
+
+def _png(brief: Mapping[str, Any], artifact: Any) -> bytes:
+    d = _drawing(brief, artifact)
+    svg = d.to_svg()
+    svg_guard.validate_and_measure_svg(svg, pure_vector=True)
+    return render.render_svg_to_png(svg, width=d.width, height=d.height)
+
+
+def code_checks(brief: Mapping[str, Any], artifact: Any) -> list[tuple[str, str]]:
+    try:
+        _png(brief, artifact)
+    except Exception as e:  # a drawing that cannot be rendered is the one thing the code can say is wrong
+        return [("drawing", str(e)[:300])]
+    return []
+
+
+def render_png(brief: Mapping[str, Any], artifact: Any) -> tuple[bytes, str]:
+    return _png(brief, artifact), "image/png"
+
+
+def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: Any, rc: ReaderContext) -> Verdict:
+    """The task's pairwise judge on the working drawing against the approved one (a blank drawing before any), both orders."""
+    ctx = rc.tool
+
+    def store(data: bytes, kind: str) -> str:
+        return artifacts.store_bytes(
+            ctx.session,
+            data,
+            kind=kind,
+            media_type="image/png",
+            produced_by_run_id=ctx.run_id,
+            root=ctx.artifact_root,
+        ).sha256
+
+    try:
+        v = judge.judge_step(
+            ctx,
+            reference_sha=store(_image(brief), "authoring_reference"),
+            previous_sha=store(_png(brief, approved if approved is not None else {"shapes": []}), "authoring_render"),
+            candidate_sha=store(_png(brief, artifact), "authoring_render"),
+            rubric=criteria_for(brief),
+            model=model,
+            client=rc.client,
+        )
+    except judge.JudgeFailed as e:
+        raise RuntimeError(f"the judge could not run: {e}") from e
+    kept = v.verdict == "better"
+    return {
+        "verdict": v.verdict,
+        "done": "yes" if judge.settles(v.verdict, v.done, kept) else "no",
+        "good_enough_to_stop": v.done,
+        "worst_part": v.worst_part,
+        "reason": v.reason,
+    }
+
+
+def default_models() -> dict[str, str]:
+    return {"author": settings.redraw_model(), "judge": settings.redraw_judge_model()}
+
+
+REDRAW = register(
+    Kind(
+        name="redraw",
+        system_prompt=SYSTEM_PROMPT,
+        criteria=list(DEFAULT_CRITERIA),
+        criteria_for=criteria_for,
+        mode="keep_revert",
+        artifact_description='The whole drawing as {"shapes": [...]}, bottom to top.',
+        artifact_schema={
+            "type": "object",
+            "properties": {"shapes": {"type": "array", "items": {"type": "object"}}},
+            "required": ["shapes"],
+        },
+        patch_description="Changes to the shapes: add (shapes, each with optional id and at), edit (each with id and changes), remove (ids).",
+        patch_schema={
+            "type": "object",
+            "properties": {
+                "add": {"type": "array", "items": {"type": "object"}},
+                "edit": {"type": "array", "items": {"type": "object"}},
+                "remove": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+        canonical=canonical,
+        public=public,
+        default_models=default_models,
+        shape_problems=shape_problems,
+        apply_patch=apply_patch,
+        code_checks=code_checks,
+        render=render_png,
+        reference=reference,
+        readers=(
+            Reader(
+                "judge",
+                "A second model compares this drawing with the approved one against the reference, in both orders, and says whether this one is closer, what needs work most, and whether the approved drawing is good enough to stop. If not closer, the approved drawing comes back.",
+                cast(Any, judge_reader),
+                judge_passes,
+                model_key="judge",
+                max_calls=MAX_JUDGEMENTS,
+                done=judge_done,
+                wants_context=True,
+            ),
+        ),
+    )
+)

@@ -2,6 +2,364 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-19 (`claude/review-retrospect-picker`)
+
+**Redraw kind on the authoring engine** (`claude/redraw-kind`, generic engine + kind)
+`strata-agent author redraw BRIEF.json` runs the redraw task's plain profile (shapes added, edited and removed; render shown after each change; the task's pairwise judge in both orders) as a keep-revert kind. Generic: `Kind.reference(brief)` is stored and shown to the author as the run's first image. Not carried over: the pixel tools and the retrospective.
+
+**Which finished PR reviews get a retrospective: failed ones, new kinds of tool error, and a small random share** (`review_retrospect*` settings, the worker)
+Jonathan: decide going forward which reviews to analyse, from a sample. The 61-review sample (errors first, 2026-12-19, 117 reports) showed: a review with tool errors files about twice the reports of one without (2.5 against 1.2 a run, more of them serious); failed reviews file few reports but the novel ones (provider quota and API errors); and the common themes saturate (`ReadFile` line forms, `Grep` and `Complete` are 74 of the 117).
+- `reviewretro.py` (**new**): `pick` chooses, newest first within each kind and at most what is left of the day's allowance: every review that failed or ran out of budget; reviews with a tool error whose signature (tool and error text, numbers and quoted parts removed) no review analysed in the last 14 days had, one review per new signature, most errors first; and `review_retrospect_random` percent (default 3) of the rest by a hash of the run id. `AutoRetrospect` is the worker step: every 5 minutes at most, up to 5 analyses a pass, on a thread of its own, a failure waited out for 10 minutes.
+- `settings.py`: `review_retrospect` (default true), `review_retrospect_model` (default the free group, Muse Ember preferred), `review_retrospect_per_day` (30), `review_retrospect_random` (3). `worker.py` (`tick(review_retrospect=...)`), `cli.py` (`worker` passes it).
+- `web/openapi.json`, `web/src/api.generated.ts`, the Settings fixtures and two server tests carry the four new settings.
+- Review fixes: the window of analysed runs is read once per pick (an analysis's spec, with its transcript, once per process, kept by the worker step), candidates are read as id and status only (a review's spec holds its diff), and only analyses of PR reviews count against the daily allowance and the seen errors (a manual retrospective of a diagram run no longer uses it up).
+- A started analysis counts as analysed even when the model failed (as `retrospective.analysed` always did), so a review is never retried in a loop.
+- Tests: `test_reviewretro.py` (signature, the picks and their order, new-error dedupe, the daily allowance, the random share, the worker step with and without a thread, off by setting, back-off, the settings).
+## 2026-12-18 (`claude/review-errors-retries-stats`)
+
+**Review stats: tool, model and agent errors with their retries** (the status comment and the Reviews page)
+Jonathan: a review that finished "clean" after six failed tool calls should read as what it was.
+- `review/friction.py` (**new**): `Friction`, summed from the agent runs of a review's pipeline run (each run's digest, its `llm_error` events, and a second run of the same stage). `review/status.py` adds `Errors (retries): tool 6 (2), model 1 (3), agent 0 (0)` after the token line; `review/listing.py` and `GET /api/reviews` carry `friction` per review; the Reviews page shows it (`web/src/screens/ReviewsScreen.tsx`, fixtures, `openapi.json`, generated types, visual baselines).
+- `llm.py`: `LlmResponse.retries` and `LlmError.retries` count the client's waits and resends (a restart, an overloaded provider, a lost job, a fallback), tallied per calling thread because parallel reviews share one client; `engine.py` records them on the `llm_response` and error events and in the run digest.
+- Docs: `docs/review.md` ("Errors and retries in the review stats"). Tests: `test_review_friction.py`, `test_engine.py`.
+## 2026-12-18 (`claude/lenient-line-windows`)
+
+**ReadFile accepts a line window however a model writes it** (`[340, 380]`, `(a-b)`, `lines 4-5`, `[4, 5]`)
+Jonathan: be lenient where the intent is clear, strict with a helpful error otherwise. The retrospective of 61 PR reviews found 24 reports of `ReadFile` refusing `[a, b]`-style windows, each costing a turn.
+- `repogit.parse_window` (**new**): the one parser for a `lines` argument: `120-160`, `120:160`, `L120-L160`, `120-`, `120`, with optional brackets or parentheses or a `lines` prefix, the integer 120 and the list `[120, 160]`. `repotools._window` (ReadFile) and `repogit._line_range` (blame) both use it, so a spelling that works in one works in the other.
+- A window that parses as nothing (a list of three, strings, a dict) is refused with the caller's own value in the message; it no longer reads the whole file silently.
+- Tests: `test_repogit.py` (every spelling, `[4]`, `120-`, invalid values refused, blame with the new spellings).
+
+## 2026-12-18 (`claude/post-clean-review-summary`)
+
+**The review summary is posted even when there are no findings** (`ReviewRuntime.post_clean` now defaults on)
+Jonathan: a review that found nothing left no trace on the pull request, so a quiet PR looked the same as one the reviewer never reached.
+- `review/pipeline.py`, `tests/utils/review_fixtures.py`: a review with nothing to post posts its summary with "No findings." (the `post_clean` default is on); `docs/review.md` says so.
+- `review/post.py`: when findings existed and every one was held back (repeats, low confidence, the cap), the summary says "No new findings." before the held-back count instead of "No findings." (found in the review of this PR).
+- Tests: `test_review_pipeline.py` (a clean review posts), `test_review_post.py` (all held back says "No new findings.").
+
+## 2026-12-19 (`claude/diagram-review`)
+
+**The diagram kind uses the reviewing judge**
+Jonathan: some of the diagram task's extras are worth porting; no new evals, decide from the data we have.
+- `authoring/kinds/diagram_svg.py` (**kind-specific**): the judge reader is the task's reviewing judge (`diagrams.review.review_step`) instead of the pairwise one: 0 of 47 judgements unverified against 13 of 65 (eval 2026-12-19, `diagram-judge-review`). Decided from the stored evals, nothing re-run: ported only that; not ported, on the earlier ladder and layout evals (inspect tools worse; layout-first, specialist and SVGThinker starts no better than the agent alone; code-mode profile no better than plain XML at the same cost): part tools, code mode, profile ladder, sections, specialist.
+- `docs/authoring.md`, `tests/unit/test_authoring_diagram_svg.py`.
+
+## 2026-12-19 (`claude/review-report-problem`)
+
+
+**Authoring runs offer code mode on a proportion of runs** (generic engine)
+Jonathan: code mode shows what tools an agent would like, so offer it on some runs as the review agent does. The setting `authoring_code_mode` (`off|python` by default) is drawn per run and recorded in the run context; `run_python` has host functions to read and change the artifact. ReportProblem, which was in every run, is now offered to a share of runs too (`authoring_report_problem_share`, default 15%), drawn and recorded the same way.
+
+
+**The PR reviewer can file problems with its own tools, for a share of reviews** (`review_tool_shares ReportProblem=10`)
+Jonathan: do we have problems raised from the code review agents? There were none: the PR review agent (1,521 runs) had no `ReportProblem` tool, no prompt about it, and no after-run analysis. A first `retrospective` run over 61 recent reviews (errors first) filed 117 reports (`ReadFile` line ranges written as `[340, 380]`, `Complete` refusing findings on files outside the diff, many narrow `Grep`s). Use the per-option shares to turn it on for a part of the reviews going forward.
+- `review/shares.py`: `ReportProblem` is a default-off tool (`DEFAULT_SHARES`), like `run_python`; `strata-agent set review_tool_shares ReportProblem=10` offers it to about a tenth of the pull requests (drawn once per pull request, recorded in the run's `tool_draws`), and alternatives split them (`ReportProblem=10|ReportProblem=30`, `review/choice.py`).
+- `review/pipeline.py`: the review's tools include `make_report_problem_tool()` before `Complete`; the share withholds it from the rest. `review/toolnotes.py`: its prompt note (what to report, not code defects, evidence, two or three at most) is added only when the tool is offered.
+- Tests: `test_review_shares.py` (default off, share, note), `test_review_pipeline.py` (withheld by default, offered with its note under a share); two existing shares tests count the new default.
+- Not turned on: the setting stays as it was until Jonathan picks the share.
+
+## 2026-12-19 (`claude/txn-probe`)
+
+**A layout arm no longer holds a database transaction open while a specialist draws**
+The layout step read its run back and then asked the specialist model (up to 15 minutes to load and draw) with that read's transaction still open, so the database's 2 minute idle-in-transaction limit cut the connection (seen on the SVGThinker layout arms). It commits first, like every other model call. A probe over all 316 diagram tests found no other model call made inside a transaction.
+
+## 2026-12-19 (`claude/diagram-kind`)
+
+**The svg diagram arm is a kind of the authoring engine, and the engine learns three things for it**
+Jonathan: port diagrams onto the one engine.
+- `authoring/kinds/diagram_svg.py` (**new, kind-specific**): the svg arm in its plainest profile as a keep-revert kind. Brief = `DiagramBrief`, artifact = `{"svg"}`, the task's code checks and its blind pairwise judge. `strata-agent author diagram_svg BRIEF.json --models author=... judge=...`. The diagram task is unchanged and stays the live path; the part-wise tools, code mode, profiles, sections, specialist and reviewing judge are not carried over.
+- `authoring/kind.py`, `session.py`, `tools.py`, `runner.py` (**generic engine**): `Kind.criteria_for(brief)` (criteria that depend on the brief), `Kind.render` (the author is shown the artifact as a picture after every change), `Reader.wants_context` (a reader gets the run's tool context and model client). The session keeps the run's client, also after a rebuild by the worker.
+- `tests/unit/test_authoring_diagram_svg.py` (**new**), a generic-engine test in `test_authoring.py`, `docs/authoring.md` (fourth kind and the three additions).
+
+## 2026-12-19 (`claude/diagram-judge-review`)
+
+**The diagram judge as a reviewer: the SVG is the code, so the judge reads the diff** (`--judge-review`, svg arms, off by default)
+Jonathan: the drawing loop is write, edit, review, repeat; the judge should have the full SVG if it wants it, plus a high-resolution render it can crop.
+- `diagrams/review.py` (**new**): `review_step` runs a read-only reviewer child run (`diagram.review`) given the list the picture must get right, the element-by-element diff, what the code checks measured on the approved and the candidate drawing, both renders, and refs to the two sources, the line diff and two high-resolution renders. Tools: `Read`, `Grep`, `InspectXml`, `InspectImage` (any crop of a high-resolution render) and `Complete`. It returns the same `Judgement` the pairwise judge does; one verdict, no swapped order, so no `unverified`; a reply that is no verdict is asked for once more. With `--judge-cites` a complaint that copies no line of the list is dropped.
+- `diagrams/svg_harness.py` (`handle_judge`, `SvgSession.judge_review`, `new_session`, section child sessions), `diagrams/harness.py` (`_context` records `judge_review`, so a replay rebuilds the same session; `run_diagram` refuses it off the svg arm), `diagrams/arms.py`, `cli.py` (`strata-agent diagrams ... --judge-review`).
+- Why: the pairwise judge sees two PNGs only, so small real edits (a font size, an invented arrow removed) come back `same` or, when the two orders disagree, `unverified`, and are reverted; its complaints sometimes contradict the brief or a measurement. Not measured yet: the arm is compared with the pairwise judge on the corpus before it becomes the default.
+- `harness.judge_cost`: the run's `judge_cost_usd` counts the reviewer's child runs as well as the pairwise judge's (the review of this PR found the reviewer's spend was left out).
+- Tests: `test_diagram_review.py` (verdict parsing, the diff and measurement text, keep, revert, citing, a retry, two failures, the arm check, child runs recorded).
+
+## 2026-12-18 (`claude/cluster-nonblocking`)
+
+**The report grouping no longer holds up the worker while it waits for the GPU**
+Found at the first deploy of #170: the worker's grouping step embedded 405 reports through strata-models, where the low-priority `text-embed` job waited behind a running video-enhance job (up to two hours), and the worker's pass, which also drives queued runs, waited with it. Grouping was switched off (`strata-agent set cluster_reports false`) until this deploys.
+- `merge_named`: embeds first and only then resets `merged_into` and deletes stale group vectors, so a failed embed (the commit before the wait made the earlier writes permanent) leaves the previous merge links as they were; test `test_a_failed_embed_leaves_the_earlier_merge_links_alone`.
+- `reportclusters.AutoRefresh(session_factory=...)`: the refresh runs on a thread of its own, one at a time; a pass starts it and returns, and a pass that finds it still running does nothing. A failure (including one opening the session or in the cheap checks) is logged and waited out as before. Without a factory it still runs inside the pass (tests, `worker --once`).
+- `cli.cmd_worker` passes the shared session factory (`db.sessions()`) for the long-running worker.
+- Review round: the transaction is ended before the embedder is called (`_store_vectors` commits, then reads its rows again), so the database's idle-in-transaction timeout cannot kill a refresh that waits hours in the GPU queue; the worker wiring is tested (`worker` without `--once` passes a session factory) and so is a failing check inside the thread. Not changed: on the SQLite fallback the grouping thread and the pass use two engines (a locked write is logged and backed off, as any grouping failure is); the live store is Postgres.
+- Tests: the pass returns while the embedder blocks and no second refresh starts; a failing refresh, a session that cannot open and a failing check each back off.
+
+## 2026-12-19 (`claude/judge-review-default`)
+
+**The reviewing judge is the default for the svg arm** (`--no-judge-review` for the pairwise judge)
+Jonathan: "Default now", after the comparison on the live database (experiments `judge-review-2026-12-19/pairwise` and `/review`): every run met its brief with either judge, but the pairwise judge wasted about 1 judgement in 4 (13 `unverified`, 3 `same`, 1 `worse` of 65; the reviewer: none `unverified`, 1 `same` of 47) at similar quality and cost.
+- `diagrams/harness.py` (`run_diagram(judge_review=None)`: unset means the svg arm reviews and the shapes arm judges pairwise; the context records the resolved value for every svg run; a replay of a run recorded before this reads a missing value as pairwise, so old runs replay as they ran), `diagrams/arms.py` (unset passes through; asking for it on a shapes arm still raises), `cli.py` (`diagram` and `diagram-arms` take `--judge-review/--no-judge-review`).
+- Tests: `test_diagram_review.py` (the default, the opt-out, the old-run replay); `tests/utils/diagram_support.py` (`run` and the new `pairwise_compare` opt out, because the other diagram tests script the pairwise judge).
+- Review fix: the two `diagram-arms` CLI tests that script the pairwise judge now pass `--no-judge-review`.
+- `docs/diagrams.md`: the reviewer is the default; the pairwise judge is what `--no-judge-review` and the shapes arm use.
+
+## 2026-12-19 (`claude/stories-kind`)
+
+**The story task is a kind of the authoring engine**
+Jonathan: port stories, lessons, diagrams and redraw onto the one engine (lessons done in #175).
+- `authoring/kinds/story.py` (**new, kind-specific**): brief = the story spec, artifact = the story JSON, patch = the story task's `edit_story`. The code checks, blind judge, sanity reader, structure reader and their pass rules are the story task's own functions. The blind judge's gate (no blocker, every answer as the key) is applied in the reader, since a pass rule sees only the verdict. One model may fill author, judge and sanity (Jonathan, 2026-12-18), the story task still demands three. `strata-agent author story SPEC.json --models author=... judge=... sanity=...`. The story task is unchanged and stays the live path.
+- `stories/harness.py`, `stories/sanity.py` (**generic reader fixes**, found by the first all-Haiku run): the blind judge gets 8000 tokens (strata-python fixes 3500, which a verbose model overruns: an empty answer), the sanity schema is closed for the Anthropic API and gets 3000 tokens (was 900).
+- `tests/unit/test_authoring_story.py` (**new**), `docs/authoring.md` (third kind).
+
+## 2026-12-19 (`claude/lessons-kind`)
+
+**The lesson task is a kind of the authoring engine**
+Jonathan: port stories, lessons, diagrams and redraw onto the one engine; lessons first.
+- `authoring/kinds/lesson.py` (**new, kind-specific**): brief = the lesson spec, artifact = the lesson JSON, patch = exact replacement in it. The code checks, the curriculum judge, the sanity reader and their pass rules are the lesson task's own functions, so a lesson passes here when it passes there (the judge's coverage of every claim, wrong version and example is applied in the reader; the code check also requires `status` to be `draft`). The one difference is deliberate: one model may fill author, judge and sanity (Jonathan, 2026-12-18), the lesson task still demands three. `strata-agent author lesson SPEC.json --models author=... judge=... sanity=...` (one model may fill all three). The lesson task's harness is unchanged and stays the live path; its readers got the fixes below.
+- `lessons/readers.py` (**generic reader fixes**, found by the first all-Haiku run): the sanity schema is closed (`additionalProperties: false`, the Anthropic API refuses an open object), the sanity reader gets 3000 tokens (was 900) and the judge 6000 (was 2500; a verbose model was cut off mid-JSON).
+- Live run, all Haiku, animal diets: run 1 failed on those two reader faults (nothing to do with the lesson); run 2 passed the gate (8 versions) with a four-claim lesson that has no code problems. The old stored lesson runs were not kept (per-run homes), so there is nothing to replay; the check is the same spec through both paths.
+- `tests/unit/test_authoring_lesson.py` (**new**), `docs/authoring.md` (second kind).
+
+## 2026-12-18 (`claude/draw-harness-fixes`)
+
+**Two harness bugs behind the biggest open problem reports of the diagram draw runs** (24 reports on the label refusal, 38 on `Complete`)
+Jonathan: look at the biggest problem clusters, then fix the real ones.
+- Section labels (`brief.py`: `DiagramBrief.element_labels`, `section`): a section sub-agent was told "The brief lists no labels, so draw no text" unless the parent listed labels, so a tile whose description says "box 1 H" could not carry `1` or `H` (periodic-table runs). A section now prints the brief's labels its own elements name, as whole words or phrases (`1` is not found in `10`; a label of two characters or fewer must match in case), plus any it is given.
+- `Complete` gate (`redraw/judge.py` `settles`; `apply_judgement` in the redraw, shapes and svg harnesses and their replays): a step the judge could not tell from the approved drawing (`same`) and called good enough was reverted and its "good enough" thrown away, so `Complete` was refused with "did not say the approved drawing is good enough to stop" although the judge said so. Such a verdict now settles an approved drawing; `worse` and `unverified` still do not, and nothing approved yet is never settled.
+- `docs/diagram-briefs/corpus/t5-periodic-table-20.json`: the colour key now names its seven families (the palette has seven; the brief said six and had no `Metalloid` label).
+- Triage on the live service: the 185 `diagram.specialist` "model has no chat role" reports were made on 15 Dec while specialist arms were first built; since #125 a specialist's drawing is a bare recorded run, so they were marked resolved.
+- Tests: `test_redraw.py` (a reverted `same` verdict settles; `settles` table), `test_diagrams_svg.py` (the svg session), `test_diagram_profiles.py` (section labels).
+
+## 2026-12-18 (`claude/authoring-page`)
+
+**An Authoring page: every version an authoring run wrote, what each reader said and what changed**
+Jonathan: the candidates page was the next open item after the Round spec kind went live.
+- `authoring/saved.py`, `GET /api/authoring` and `/api/authoring/{id}`: runs with their result, and a run's brief (hidden keys removed), models, the sources it was checked against, each version with its text, a unified diff from its parent, each reader's summary and problems (findings listed as `severity (category): title`), scores and the proposed or chosen version.
+- Web: Authoring in the nav, `/authoring` (list) and `/authoring/:id` (versions, readings, diffs); read only, adoption stays a person's (`flashtap kinds adopt`). `openapi.json` and generated types follow.
+- Tests: `test_authoring.py` (a saved run read back, a reading's shape, 404), `web/tests/integration/AuthoringScreen.test.tsx`. No visual baselines: the Round reviews page has none either.
+
+## 2026-12-18 (`claude/cluster-reports`)
+
+**Problem reports and learnings grouped by what they say, so one issue is one line** (`strata-agent clusters`, the Issues page, the worker)
+Jonathan: see whether embeddings cluster the retrospective findings well (strata-models has a role for it), and if so make it automatic.
+- Measured first on the 405 open problem reports (docs/progress.md, 2026-12-18): bge-m3 `text-embed` vectors, average-link at 0.85 cosine similarity, read by hand: each large group was one issue. About 150 reports were one bug (a model with no chat role assigned to `diagram.specialist`), but spread over about 15 groups because they name different models and pictures.
+- **new** `reportclusters.py`: `average_link` (a pure function of the vectors, so it does not depend on the order reports arrived in: a greedy nearest-centre step was measured and did), `match_identities` (a regrouped group keeps the id and title of the old group it shares most members with), `embed_missing`, `regroup`, `name_clusters` (a model names groups of two or more from their six members nearest the centre, ten groups to a call, and again when a group has grown to 1.5 times the size its title was written for), `merge_named` (the second level: titles and summaries of named groups are embedded and grouped at 0.8, the oldest group of a set is the issue, the others carry `merged_into`; on the 405 reports 169 landed in one issue and the rest stayed apart), `list_clusters` / `get_cluster` / `set_cluster_status` (resolve an issue's reports in one go) and `AutoRefresh`, the worker's step (works only when a report has no vector or a group needs a name; after a failure it waits ten minutes).
+- `models.py`: **new** `ReportCluster` and `ReportVector` (float32 bytes like `rd_embeddings`; also holds the second level's vectors under kind `group`); **new** migration `report_clusters_and_vectors`. Nothing is added to `problem_reports` or `learning_candidates`.
+- `settings.py`: **new** `cluster_reports` (default true), `cluster_similarity` (0.85), `cluster_merge_similarity` (0.8), `cluster_title_model` (`claude-haiku-5-5-api`).
+- `worker.tick(cluster_reports=...)`; `cli.cmd_worker` passes `AutoRefresh`, so the running worker groups new reports as they arrive. Tests that call `tick` do not, so none needs a model service.
+- `cli.py`: **new** `strata-agent clusters [list|refresh|resolve|reopen|set-status]`. `server/app.py`: **new** `GET /api/clusters`, `GET` and `PATCH /api/clusters/{id}`. `reviewdata/hints.strata_embedder` takes an `app` name.
+- `web/`: **new** Issues page (`ClustersScreen`, Problems and Learnings tabs, a row action resolves or rejects the whole issue), nav entry, mock handlers, fixtures, story, integration test; `api.generated.ts` and `openapi.json` regenerated. The visual baselines for the new story are not made here (`update-visual-baselines.yml` writes them on the CI runner).
+- Review round (one automated review): `clusters resolve`/`reopen` use the status that fits the group's kind (rejected/candidate for learnings) and say which id is missing; `merge_named` no longer deletes the other kind's group vectors (and cleans up with fewer than two named groups) and shares `_store_vectors` with `embed_missing`; a naming answer that skips a group counts as a failure so the worker backs off instead of asking every pass; `pending` and `unnamed` are counts, not a read of every report, and sit inside `AutoRefresh`'s guard; tests for the `_similarity` setting, the nearest-centre title, ten-group batches, both kinds, and the status the Learnings tab sends.
+- Not done: a learnings run on real data (the live store has 10 candidates, too few to judge); linking an issue to the PR that fixed it; showing an issue's member reports on its own page (the Problems page lists them).
+
+## 2026-12-18 (`claude/learnings-fixes`)
+
+**The ten candidate learnings, fixed where they come from** (story runs, artifact tools, the line-crossing check)
+Jonathan: address the learnings, that is, fix them in the appropriate places (nine were rejected as learnings because they are harness behaviour, not facts to put in a prompt).
+- Learnings 5-8 (story runs, 14 Dec; problems 20, 21, 22, 24, 25, 26): a model said `judge`, `sanity` and `structure` were not granted and called `Read` with made-up refs instead. They are granted (run 945's prompt lists them). `stories/harness.py`: `write_story`, `edit_story` and `check` answer with `next` ("Code checks are clean. Now call the tools `judge`, `sanity` and `structure` (no arguments) in one turn") when the code checks are clean and a check is still needed; the system prompt says they are tools of their own, called by name with no arguments, and that `Read` and `Grep` cannot run them.
+- Learnings 2-3 (`Grep` with no ref; problem 9): `artifacts.parse_artifact_ref` adds `REF_HINT` to an empty or invalid ref: "Read and Grep open an artifact by the ref a tool result gave you; other tools (a checker such as `judge`) are called by their own name." This is on the error every model reads next, in every harness.
+- Learning 1 (sanity budget; no matching problem): the budgets were already in each result (`sanity_left`); the system prompt now states them (judge 8, sanity 6, structure 6, from the constants) and says to finish the visible fixes before asking again.
+- Learning 4 (the judge asked for 14-16 word key-fact sentences against a limit of 10; problem 10): the cause was in the spec (see the correction below); the author is also told to write key facts inside the words-per-sentence limit from the first draft, plain, with the subject named.
+- Learning 9 (a cross drawn as one `<path>` to dodge "lines cross"; problem 244 is a related report): `diagrams/universal._is_mark` does not count two short lines (at most 12% of the picture's width, within a factor of two of each other) that cross near both their middles: a plus or X drawn on purpose. Long lines, and a line that meets another near its end, still count. `_canvas_width` reads the viewBox or width.
+- **Correction to the line above on learning 4:** the judge did not ask for long sentences. Run 911's spec had key facts of 13 to 16 words against a limit of 10 and the rule is that a key fact is stated unchanged in its own sentence, so the spec contradicted itself (the code check only tests the `must_say` words, so it passed until the judge read the whole fact). `stories/harness.spec_problems` lists such facts and `run_story` refuses the spec before any turn is spent; the spec's maker (the model-written specgen) must shorten them.
+- Learning 10 (Flashtap Matching, steps 0-1, the big picture is the target tile): Jonathan confirmed the picture-to-picture match is intended at those steps; rejected, no change.
+- Tests: `test_stories.py` (the `next` hint, the prompt), `test_artifacts.py` (the hint on every refused ref), `test_diagram_universal.py` (marks and `_canvas_width`).
+
+## 2026-12-18 (`claude/judge-stall`)
+
+**No progress: the same complaint again makes the judge look again, and a third time lets the author stop** (svg arms)
+Jonathan: a run needs a way to see it is stuck: when the judge gives the same finding as last time, reprompt it to reconsider or rephrase, or let the author complete saying no more progress is possible.
+- `judge.finding_key` / `same_finding`: a complaint (a verdict that is not good enough) is the same as the last when its words match in order, or are at least 80% alike, and neither adds or drops a negation (a reversal is not a repeat).
+- The second time in a row, the judge is asked once more (same pictures, told its last complaint and to look again and say it differently, or call it good enough if it is met or not on the list) and the author is told to do something different or check the complaint holds. The third time the result says `stalled`: the author may end with `Complete(blocked)` (not `done`, whose gate still needs every requirement met and the judge's go-ahead) saying what is left and why. Kept in the judge result (`finding`, `finding_repeats`, `verdicts`) so a replay restores the count; the extra verdict counts against the judgement cap and in `DiagramResult.judgements`.
+- `DiagramResult.stalled` and `ArmRow.stalled` name the complaint a run stopped on; such a run is `blocked`, never `met`, and told apart from a plain give-up and from a budget stop by that complaint.
+
+## 2026-12-18 (`claude/arms-db-retry`)
+
+**A database connection cut during an arm run is asked again, and past the retries is an infra row**
+Jonathan: two rows of the last experiments died on `IdleInTransactionSessionTimeout` and were never retried (only a failed model call was).
+- `arms.compare`, on a `DBAPIError` (the server ended the connection: a transaction left idle past its limit, a restart), tries it again `INFRA_RETRIES` times (on a new session when parallel; the shared one after a rollback when serial); after that the row is `infra` (left out of the arm's denominators) instead of a miss. A cut after the author's run was made is not asked again (that would pay for the whole run twice): the row is `infra` with its `run_id`, readable with `rows_from_db`.
+- Not done: finding what holds a transaction open for over two minutes (the live server's limit) during a slow model call; the retry only makes the comparison survive it.
+## 2026-12-18 (`claude/judge-cites`)
+
+**A judge that must cite: a complaint counts only when it quotes a requirement** (`diagram-arms --judge-cites`, svg arms)
+Jonathan: of the briefs no arm gets accepted, two were blocked by judge complaints the brief never asked for (a key entry for a grey, links the brief does not list); try a judge that has to cite the rule or part of the spec behind each finding.
+- `diagrams/judge.CITED_PROMPT`: the judge copies the line of "what the picture has to get right" that its worst part breaks into `citation`, and says good enough when it cannot.
+- `redraw/judge.ground`: after each order's answer, a complaint (`good_enough` "no") whose citation is not a line of the rubric it was given (case and spacing aside; a quoted part of at least 12 characters counts) is dropped: that order says good enough, `worst_part` is cleared and the complaint is kept as `ungrounded` (shown to the author as `ignored_complaint`). `Judgement` gains `citation` and `ungrounded`.
+- The flag is kept in the run's context (`judge_cites`), so a replay judges the same way; section sub-agents inherit it. Off by default; for the shapes arm it is refused.
+## 2026-12-17 (`claude/run-plan-page`)
+
+**The run page shows what a diagram run started from: the starting picture, the steps before its first turn, and the parts**
+Jonathan: the agent page should show the intermediate steps and the images and descriptions used.
+- `GET /api/runs/{id}/plan` (`diagrams/plan.py`): the starting drawing (the part `draft` the author began from, rendered on the brief's canvas and stored once), the steps before the first turn (the layout a planner wrote, the descriptions of the parts, the overview, or the description a one-go drawing came from: what each model was sent and answered) and the parts drawn by agents of their own (their final drawing and a link to each run). Empty for a run that started blank. The steps are found through the runs linked to the author's run, or, for runs made before they were linked, by the brief and the experiment.
+- The run page has a section "Plan before the first turn" (hidden when there is nothing); `diagram-export` takes its starting picture and steps from the same code, and its manifest `before` now also covers the parts and gold arms.
+## 2026-12-18 (`claude/site-update-svg-review`)
+
+
+- Features are now shown as implemented, partial, prototype or not started, following agent-design's stricter rule (every clause of the accepted design found in code and tested): 0 implemented, 12 partial, 13 prototype, 4 not started. The Architecture page lists what each non-complete feature is missing (the records' new `missing` lists); the overview, the gaps document and the generator follow.
+
+**GitHub Pages: full details of the code review and SVG drawing work, data driven, with the pictures**
+Asked for (owner): update the GitHub pages with full details of the recent work, the code reviews and the SVG drawing; give details of all the evals and findings, make it data driven, and include many examples from the SVG work, good and bad.
+- `site/src/pages/MemoryPage.tsx`: new "Designed but not built" section: the adopted memory design (stores, notes, search, moderation, consolidation) has no code; only capture, the after-run retrospective and promotion exist. The generated data now includes the three new memory feature records and the corrections to the older ones (agent-design pull request 65); the overview's feature counts and the site test follow the data instead of fixed numbers.
+- `site/scripts/build_data.py` (**new**): writes `site/src/content/evals.generated.json` (30 evaluation records from agent-design, machine paths removed), `features.generated.json` (29 implementation records), and `drawing.generated.json` (28 experiment arms from the `diagram-report --out` files, the model-search table, and a gallery of 29 pictures from a `diagram-export` with each run's fidelity and the strict scorer's own words, read from the run database). The pictures are reduced and copied to `site/public/gallery/` (**new**, 1.8 MB).
+- `site/src/pages/DrawingPage.tsx` (**new**, route `/drawing`): the task and the five-stage run, why a strict score, the 29 pictures in five groups (where it works; scenes scored down; labelled diagrams whose leader lines stop on an outline; specialists alone; same brief from three starts), the experiment tables (specialists, plans and starts, sandbox engines, judge that cites), the model search, the three evaluation records in full, and what is not known (no person has judged the pictures; the author changed between batches).
+- `site/src/pages/EvalsPage.tsx`: all 30 records with a filter, each with its setup, every metric as bars or a table, failures and limits; a table of what each of 20 evaluations changed and what the repository did (8 adopted, 1 reverted, the rest left off or not adopted); the first back-test kept under "Where it started" with its caveats brought up to date.
+- `site/src/pages/ReviewPage.tsx`: what changed after the first version (profiles, large-PR split, resume, options drawn per pull request, tools from sandbox use, context routing), the evidence (two bar charts and nine record cards), and the review data store (6,450 pull requests, 17,893 items, 757 strata-agent runs, findings by reviewer with the caveats); the tool table now includes History and the current ReadFile, Grep and ListFiles options.
+- `site/src/pages/ArchitecturePage.tsx`, `OverviewPage.tsx`, `siteData.ts`: feature counts and rows are read from the records (**of 29: 0 implemented, 12 partial, 13 prototypes, 4 not started**, under agent-design's stricter rule; the page said 15 of 23 from 2026-12-09), the overview says what the engine now does (drawing, authoring), recent findings replace the three December first-week ones, `FINDINGS` (new) holds the finding and decision rows, the footer says which pages are generated.
+- `site/src/components/charts.tsx`, `EvalCard.tsx`, `src/content/evals.ts`, `drawing.ts` (**new**); `site/tests/site.test.tsx` covers the new page and the generated content.
+- `site/src/pages/MemoryPage.tsx` (**new**, route `/memory`; asked for after the first push): the memory loop (ReportProblem, Retrospect, RunDigest, promotion and injection), the three trial findings (reuse -33% to -39% turns and cost on six runs; caveat wording 2/2 to 0/2; agents do not report what they do not call a bug), and the live counts from the records on 2026-12-18 (187 retrospective runs, 10 candidate learnings and none promoted, 376 problem reports all open, nearly half of them one setup fault), with the honest reading that triage, not capture, is the bottleneck. `MEMORY_DATA` in `siteData.ts` holds the snapshot.
+- Agent against design (asked for after the first push): `site/scripts/build_data.py --decisions` writes `decisions.generated.json` (35 records) and the features file now carries design status, evidence level and the full note; the Architecture page has a new "design against the code" section (a design-status by implementation-status by evidence table, the 11 features not fully built with what is missing, the 8 decisions that cite no feature record, and every decision with its features and evaluations). `--gaps-doc docs/agent-design-gaps.md` refreshed that doc's counts (it said 15 of 23 from 2026-12-04; the records now say 13 implemented, 9 prototypes, 2 not started of 24) and rewrote its feature table; its decisions section is marked as older.
+- `AGENTS.md`, `README.md`: how to regenerate the data and the rules for the gallery.
+- Not in the pictures or tables, because no record holds them: the first tool-ladder result (its database was not kept) and the live review configuration comparison (too few reviews per arm yet). The layout record (`EVAL-DIAGRAM-LAYOUT-START`) is from an open agent-design pull request (#60) and is marked so on the page.
+
+## 2026-12-18 (`claude/round-spec-sanity`)
+
+**Authoring: one model may fill every role; the sanity reading no longer fails on what a template cannot fix**
+Jonathan: the different-models rule is too strict and unevidenced; Haiku (or Gemini Flash, GLM 5.3) for these runs.
+- `runner.check_models` only requires a model for the author and each reader; the same model may fill all of them (the roles have different prompts). docs/authoring.md and the tests follow.
+- Harness: a kind may set `min_versions_before_giving_up`; `Complete(failed|blocked)` is then refused (with what to do) until that many versions were tried. Round spec sets 3: a Haiku author gave up after one version, wrongly saying the spec could not change `show`. `make_complete_tool(check_every_status=)` runs the kind's check for every status.
+- Round spec kind: review findings in the categories speech, distractors, variety, visual and other (the pool's words and pictures and the one template every word shares; no spec edit cures them) no longer fail the review; the sanity reading passes when its four answers (clear, nothing given away, feedback teaches, safe and true) all hold, whatever else it doubts (Haiku failed a spec on household objects and a "van" label, which are the pool's). The author prompt lists what cures the usual findings (`show = ""`, a `wrong` line without {label}).
+- Sources (generic): `Kind.sources(brief)` names supporting material from another repository; the harness stores each as an artifact, lists it in the author's first message with why it is relevant and its `artifact://` ref (the author uses `Read` and `Grep`, no new tool), gives a reader the sources it names as `_sources`, and records them in the run's context. Round spec (specific): Flashtap's `kinds sources` supplies the kind dossier and the word table; the prompts tell the author to read them first and the wording check to check words against the table (needs flashtap 0.119.0).
+- Round spec kind: the sanity prompt does not fail a plural or article slip that only some words cause (the prompt is one template for every word), and the author is told not to chase it. The sanity answer allows 3000 tokens (Haiku ran out at 900). The sanity schema sets `additionalProperties: false` (the Anthropic API refused it without, so a Haiku sanity reader never ran). The first live run failed only on "Where is the scissors?".
+
+## 2026-12-18 (`claude/round-spec-kind`)
+
+**The first real authoring kind: a Flashtap round written as a spec file, and `strata-agent author`**
+Jonathan: convert the rounds to specs, then agents to create, edit and judge them; one engine for every kind (docs/authoring.md).
+- `authoring/kinds/round_spec.py`: brief `{mode, request}`; artifact `{"toml": ...}`; patch = exact replacements. The code check is Flashtap's sweep (`flashtap kinds check --spec`, 300 seeds per step); readers: `review` (kit and screenshots made from the candidate, from a throwaway server that draws it (`FLASHTAP_SPEC_FILES`), then the round-review agent; a blocker or major finding fails it) and `sanity` (a model reads sample rounds and the lines each tap says, for children). Models passed in: author, review (Haiku), sanity, all different. Needs a Flashtap checkout with its venv and `web/node_modules` (`authoring_flashtap_dir`).
+- `strata-agent author KIND BRIEF.json [--models ROLE=MODEL ...] [--out F]`; settings `authoring_model` (default Sonnet), `round_spec_review_model` (Haiku), `round_spec_review_solver_model`, `round_spec_sanity_model`, `authoring_flashtap_dir`.
+- `web/openapi.json` and `test_server.py` follow the five new settings.
+- `tests/unit/test_authoring_round_spec.py` (patches, verdict rules, the sweep's answer, kit and screenshot steps with the processes doubled) and the command in `test_authoring.py`.
+- Adoption (the Flashtap PR that adds the file, bumps the template version and re-records parity) is a person's and is not built yet.
+
+## 2026-12-17 (`claude/gold-start`)
+
+**Gold start: a description of the finished picture drawn once, as the author's starting drawing** (arm `svg@gold:<model>`)
+Jonathan: the gold layout is meant to show the potential of a good initial layout: describe the final drawing simply (main shapes, layout, colours), draw that in one go with an LLM and with a specialist, and start the agent from it.
+- `diagrams/gold.py`: the brief's `overview` (written backwards from a finished drawing with `diagram-overview --drawings`) is drawn once by `<model>` (a name starting `svgdraw-` is a specialist; any other an LLM asked for the SVG, one stored `diagram.gold-draw` run, one retry) and fitted as the part `draft`; the author is told it is a one-go drawing with no labels and little detail. The description itself is taken out of the brief the author reads, and the drawing call is linked to the author's run for its cost. Not a method (the description comes from a result): the bound on what a good start gives.
+
+## 2026-12-17 (`claude/components`)
+
+**The picture built from its parts: each element described and drawn on its own, the author assembles** (arms `svg@parts:<planner>[+<specialist>]`, `svg@partsfull:...`)
+Jonathan: break each spec into component parts, a specialist for each (or a full agent each, from a generated sub-spec), pass the outputs to the agent to assemble, combined with a layout.
+- `diagrams/components.py`: the planner places each element in a box (`layout.py`); one stored `diagram.components` run writes a self-contained description of every element (no neighbours, background or words); each element is drawn alone, by the specialist after `+` (fitted into its box as `draft__<id>`) or, with no specialist, by a full agent run of its own on a one-element brief that stays in the box (the arm's author and judge, 8 turns); the parts become the group `draft` the author starts from and is told to assemble. An element that cannot be drawn is left to the author.
+- `parts:` writes the descriptions from the brief the author reads; `partsfull:` from the whole brief, the judge's specification included (the answer key: an upper bound, not a method).
+- Every layout, description and part-agent run is linked to the author's run, so the arm's cost, seconds and steps include them.
+## 2026-12-17 (`claude/authoring-engine`)
+
+**One authoring engine for any kind of artifact, with candidates kept (v1, no real kind yet)**
+Jonathan: universal create/edit/judge agents, where only the spec and inputs differ (stories, lessons, redraw, diagrams, then Flashtap round specs); design in `docs/authoring.md`, pattern in agent-design §4j.
+- `src/strataagent/authoring/`: `kind.py` (a `Kind`: brief, artifact and patch form, code checks, `Reader`s, score, judgement mode `gate` or `keep_revert`; `register`), `session.py` (the artifact, the latest reading of each reader on its hash, the gate, the last passing text, the approved version in keep-revert mode), `tools.py` (write, edit, check, one tool for each reader, `Complete` behind the gate), `runner.py` (`run_authoring(kind, brief, models=...)`: the author and every reader with a model must differ, passed in and never shown to the models; rebuild from the ledger; result stored as a draft artifact), `candidates.py` (every candidate saved with parent, patch, readings, scores; the passing one with the best total proposed; `choose` records a person's pick), `kinds/` (empty: the kinds register here).
+- `models.py` and a migration: `authoring_runs`, `authoring_candidates`, `authoring_readings`, `authoring_scores`, `authoring_choices`. `worker.py` rebuilds a run with workload `authoring`.
+- Review fixes: `runner.finalize_run`, called from the worker's `_finish`, keeps the candidates and the draft of a run the worker finished after a restart (`run_authoring` never saw it end); a rebuilt reading carries the ledger's recorded summary of the verdict, not an empty one; the proposal test now has two passing candidates and a higher-scoring failing one.
+- `tests/unit/test_authoring.py`: 14 tests with two fake kinds (gate, keep-revert): the gate, a stale reading after an edit, a run that never passed, reader budgets, the models rule, hidden brief keys, revert, proposal and choice, rebuild after a restart, a reader asked with no transaction held open.
+- `docs/authoring.md`: status updated. The story and lesson harnesses are untouched; they port later, one at a time, once the engine reproduces their gate decisions.
+
+## 2026-12-17 (`claude/layout-start`)
+
+**An overview in the brief, written with the spec or backwards from a drawing, and an export that keeps the intermediate pictures**
+Jonathan: try writing a simple layout overview with the spec as part of the brief; and work backwards from the agent's finished drawings to a layout description as the best case; and show the layout prompts, intermediate and final results in the strata-models evals.
+- `DiagramBrief.overview` (empty by default): shown to the author in `to_text` as "Layout overview".
+- `diagrams/overview.py` and `strata-agent diagram-overview CORPUS --out DIR --model M [--tier] [--experiment] [--drawings DIR]`: copies the corpus with an overview in each brief, from one stored run each. Written with the whole brief (the judge's specification included; the overview states a plan, no check or fact), or with `--drawings` backwards from a finished SVG, from the drawing alone, no labels or details.
+- Review fixes (layout arms): the layout calls are linked to the author's run so `tree_cost` counts them in the arm's cost, seconds and steps; a `layout:<planner>+<specialist>` arm tells the author the draft is that specialist's drawing (not a block sketch); a line block may run left or up; a shape outside `SHAPES` is a box; an unknown fill is the ink (as the specialist path does).
+- `diagram-export --rename EXPERIMENT:ARM=NEW`; the export writes `<brief>.start.svg/.png` for an arm that began from a picture (a specialist's or a layout sketch), and each drawing's manifest entry has `start` and `before` (the layout the planner wrote and the words a specialist drew from, or the overview and what wrote it); a brief's `overview` is left out of the exported spec.
+
+## 2026-12-17 (`claude/round-review-judge-scalar`)
+
+**Round review: a place answer may name a lone piece without a list**
+Asked for (owner): more round reviews. Solvers answered an Order round with `{"first": "n0", ...}`; the judge read the string as a list of characters, so every blind solve of every place round "disagreed with the key".
+- `roundreview/kit.py` `judge`: a string for a place counts as that one piece.
+- `roundreview/harness.py`: Solve and Listen commit before their slow model call. Slow reviewers and solvers (Muse Ember, Gemini) held the step's transaction open past the 120 s idle-in-transaction timeout, so the server ended the session and the run stayed `running`.
+
+## 2026-12-17 (`claude/context-routing`)
+
+**Context-aware reviews: limits per model, size-weighted routing, and compact / switch / compact then switch**
+Asked for (owner): route probabilistically on key features, give each model a context limit (lower for Haiku), compact when approaching it, switch to a larger-context model for the rest of the run when compaction keeps being needed, and randomise the cope method over real reviews so they can be compared.
+- `engine.py`: `ContextPolicy` (cope, limit, ladder of larger-limit models, thresholds); before each request `cope_with_context` reads the last answer's measured context (`context_of`: the provider's input count already includes cache reads) and compacts at 80 % of the limit (stubs old tool results, `compact_history(force=True)`), switches one rung up at 90 % (`switch`), or after repeated compactions or when nothing is left to stub (`compact+switch`). The model moved to, the limit, the peak and the switches are kept in run state and survive a continued run; events `compaction` and `context_switch`.
+- `review/context.py`: the limits table (default Haiku 100k, GLM 150k, `small` 200k), cope parsing, the peak predictor (ln peak on ln lines and ln files, a GLM shift; fitted on 441 reviews, R2 about 0.1, so weak) and `pick_weighted`.
+- Settings: `review_context_cope` (`off` default; `a|b` alternatives drawn once per pull request, hashed like the other options), `review_context_limits`, `review_context_route` (scales each `review_model` alternative's chance by its chance of staying under its limit, floor 5 %; a model is never excluded).
+- Recording: `rd_review_runs.peak_context`, `compactions`, `switches` (migration `3b9c1d5e7a24`); the configuration records the drawn cope and, when routing, the model the run really drew. The Review configurations page and `review-data compare` gain peak (median k tokens), compactions and switches columns and show the cope in the tools label. `review-data peak-fit` refits the predictor from the store.
+- Status comments name the model only when it is known before the pull request is sized.
+- `docs/review.md`, `tests/unit/test_review_context.py`, `tests/unit/test_engine.py`, `tests/unit/test_review_compare.py`.
+
+## 2026-12-17 (`claude/review-compare`)
+
+**`strata-agent review-data compare`: the review configurations used on real pull requests, side by side**
+Asked for (owner): with evals off, judge options from real reviews: which combinations were used and their time, cost, findings count and third-party findings.
+- `src/strataagent/reviewdata/compare.py`, `cli.py`: one row per arm (model asked for, model that served it, tool shares/reveal drawn): reviews, pull requests, failed, median minutes, mean turns, list cost, findings found and posted, third-party inline findings on the same head, share of ours resolved, mean changed lines; `--by-size` splits by changed lines; `--json`, `--since`, `--third`.
+- Failure columns: failed (ended failed), stale (the head moved), errors (agent runs that ended in an error, by kind: quota refusal, outage, empty answer, context, other), retried (errors a later attempt recovered).
+- Web: a Review configurations page (`/reviews/arms`, `GET /api/reviews/arms`) with the same columns; a row links to the Reviews page filtered to that arm (`model`, `served_by`, `tools`, `size`, `since` on `GET /api/reviews` and `/summary`), and the failed count to its failed reviews.
+- `docs/review-data.md`, `tests/unit/test_review_compare.py`, `web/tests/integration/ArmsScreen.test.tsx`.
+
+## 2026-12-16 (`claude/round-review-audio-optin`)
+
+**Round review: audio is opt-in, and notes at every level.** Jonathan: pre-recorded sounds like /t/ are known correct and tiny clips are mishard, so the model should not listen to them; sounds should not go to the model by default (a voice fault is a separate concern, what matters is what the round is told to say); where a kind would benefit audio can be included; and the prompt should take optional instructions at different levels.
+- `roundreview/harness.py`: `audio` (default off) removes the `Listen` tool, its gate and its prompt text (`system_prompt(audio)`); with it, `Listen` skips `source: recorded` lines and clips under `MIN_LISTEN_SECONDS` (0.5 s), and neither is demanded by the gate (`_listenable`).
+- `roundreview/kit.py`: `notes_block` (run, kit, step notes into the first message), round and step notes and "pre-recorded: known correct" in `render_blind`. `cli.py`: `--audio`, `--note`, `--note-file`.
+- `docs/round-review.md`; `tests/unit/test_round_review.py` (6 new). Flashtap's kit adds `source` (flashtap #207).
+## 2026-12-16 (`claude/model-fallback`)
+
+**A named model can carry a fallback (`glm-5.3-opencode-go-api>free`): when it refuses for quota, or is out of service, the call is asked again of the fallback group**
+GLM reviews failed for hours with "OpenCode quota is at its reserve" because strata-models never moves a named model, and `medium:glm` could reach a paid model.
+- `src/strataagent/llm.py`: `with_fallback`/`split_fallback`; `StrataModelsClient.complete` retries once on the fallback after a quota refusal or an infrastructure failure (other failures are raised); `preferring` keeps later turns on the fallback's model once it has answered.
+- `docs/review.md`, `tests/unit/test_llm.py`.
+
+## 2026-12-16 (`claude/bench-scripts`)
+
+**The ReviewBench driver scripts live in the repository**
+Asked for (owner): the scripts that ran the review experiments belong in strata-agent with a how-to.
+- `bench/` (**new**): `arm2.sh`, `fill4.sh`, `rejudge8.sh`, `judge-ember.sh`, `score.py`, `paired.py`, `bysize.py`, `by_language.py`, the set index files and `README.md`; paths come from `REVIEWBENCH` (default `~/code/reviewbench`) and the code under test defaults to this repository. `docs/review.md`.
+- `src/strataagent/review/bench.py`: the findings file also carries `diff_chars` and `files` (the pull request's size) for `bench/bysize.py`; review findings fixed in the scripts (headers, the duplicated list-price formula, per-run PR counts, an empty size bucket, the README's account of `fill4.sh`). `tests/unit/test_review_bench.py`.
+- Evaluation runs are off for now (no free tokens): options are tried on real reviews with `a|b` alternatives.
+
+## 2026-12-16 (`claude/retry-api-503`)
+
+**A provider's "API 503" is waited out like "HTTP 503"**
+GLM 5.3 reviews failed in a burst on 2026-12-16 with `OpenCode API 503: Inference admission is unavailable` and were recorded failed with no wait, because only "HTTP 503" and "answered 503" counted as the provider being busy.
+- `src/strataagent/llm.py`: "API 503" counts too, and so does a provider's "API 429/5xx" as an outage (infrastructure: the review is carried on, not recorded failed). `tests/unit/test_llm.py`.
+
+## 2026-12-17 (`claude/layout-start`)
+
+**A layout sketch can be the author's starting drawing: `svg@layout:<model>`**
+Asked for (owner): specialist drawings are poor alone yet the agent does better starting from one than from a blank page, so try the arrangement alone: one model call turns the brief into where each element goes, in simple shapes, and the author refines that.
+- `src/strataagent/diagrams/layout.py` (**new**): `task_text` (the brief as the author reads it, never the judge's specification), `parse` (lenient JSON, one block per element id), `to_svg`, `draft` (one `diagram.layout` run per attempt, one retry, fitted to the canvas at its own scale as the part `draft`).
+- `src/strataagent/diagrams/arms.py`: an arm `svg@layout:<model>` (or `svg:<profile>@layout:<model>`) starts from that model's layout; `src/strataagent/diagrams/harness.py` words the author's first message for a sketch rather than a specialist's picture.
+- `svg@layout:<model>+<specialist>`: the layout is turned into words (each element, how big, where) and that specialist draws the picture from them; the author starts from that drawing.
+- `tests/unit/test_diagram_layout.py`.
+
+## 2026-12-16 (`claude/replay-fidelity`)
+
+**A run is rebuilt from its ledger even when its model reuses call ids or a result was cut short; a run that failed before its first turn is infrastructure, not a miss**
+Found in the model search: every drawing a Gemini author made scored 0 and the GLM runs (a model id with no chat role) scored 0 too.
+- `src/strataagent/diagrams/harness.py` (`rebuild_session`): a call takes the next result recorded under its id, in order, instead of the last one, so a model that numbers its calls from the start each turn no longer gets an earlier call's refused write replayed against a later call's success ("write_svg failed on replay"); a `run_python` result the ledger kept cut short has no digest to compare, so the check is skipped instead of failing the rebuild.
+- `src/strataagent/diagrams/arms.py`: a run that failed with no turns is infrastructure (`_infra_failure`, rows rebuilt from the database), left out of its arm's means and the search's scores instead of counting as 0.
+- `tests/unit/test_diagrams_svg.py`, `tests/unit/test_diagram_arms.py`.
+
+## 2026-12-16 (`claude/unapproved-fallback`)
+
+**A diagram run the judge approved nothing in now returns its best-checking drawing, flagged unapproved**
+Asked for (owner): when the author stops blocked, failed or out of budget, still use its best result, and flag it as unapproved. (A run with approved drawings already returns the last approved one, which the judge only moves forward on an improvement.)
+- `src/strataagent/diagrams/harness.py`: `best_unapproved` picks, of the versions the run drew, the one the code checks find least wrong (problems plus missing elements; the latest wins a tie; a page with none of the brief's elements is no result) and stores it as `diagram_svg_unapproved`; `finalize` uses it when nothing was approved (`DiagramResult.unapproved`, a note starting "UNAPPROVED", `approved` stays false), `latest_unapproved` reads it back.
+- `src/strataagent/diagrams/arms.py`: `ArmRow.unapproved`; blocked runs are rebuilt and scored like the others (a row with an unapproved drawing is never `met`). `src/strataagent/diagrams/export.py`: blocked and failed runs are exported, the manifest marks each drawing `unapproved`.
+- Review fixes: a replay that diverges no longer loses the result (no fallback instead); the fallback is recorded in the run's outcome (not by artifact kind, which an identical drawing from another run would keep) and worked out once; a blank page is no result even for a brief with no elements; the budget note no longer claims an approved drawing; docstrings and `docs/diagrams.md` updated.
+- `tests/unit/test_diagrams_svg.py`: the fallback, the drew-nothing case, rows, rebuilt rows and the export flag, and a run that cannot be replayed.
+
+## 2026-12-16 (`claude/review-model-split`)
+
+**`review_model` can split the live reviews between models**
+Asked for (owner): try the non-free GLM 5.3 through the OpenCode API on live reviews as well. Read as an A/B on a share of pull requests next to the `small` group, not a replacement; the live setting is unchanged until the owner says.
+- `src/strataagent/review/modelshare.py` (**new**): `parse`, `canonical`, `pick`. `review_model` is one id (as before) or ids separated by `|` (`small|glm-5.3-opencode-go-api`), drawn with equal chance once per pull request by `review/choice.py` (a hash of the repository and number), so its passes, follow-ups and resumed reviews agree and a re-run decides the same way.
+- `src/strataagent/review/pipeline.py`, `dispatcher.py`, `mentions.py`: the model is picked per pull request where `rt.model` was read (the agent run, the resume check, the posted review's model, the status comments, @mention answers). `src/strataagent/settings.py`: the setting validates and normalises weighted values. `src/strataagent/reviewdata/live.py`: the recorded configuration (and its `config_id`) carries the model the pull request drew, and the drawn tool shares and staging for a split, so the arms of any split are told apart in `rd_review_runs` (review finding).
+- `tests/unit/test_review_modelshare.py`; `docs/review.md`.
+- Recurrence check: compare findings and cost by the model each run recorded (`rd_review_runs.config_json`), over many real reviews; no evaluation runs. GLM 5.3's review quality is unmeasured.
+
+## 2026-12-16 (`claude/review-reveal`)
+
+**Tools can be shown in stages: revealed by a condition, on request, or expanded at first use**
+Asked for (owner): trial reveal, in two kinds: tools that appear only once something exists (an artifact reader once an artifact is present), and ones the agent asks for or that have a short entry expanded on request or first use.
+- `src/strataagent/tools.py`: `ToolSpec.brief` (one-line description until first use; the first result carries the full one), `ToolResult.reveal` (a call reveals named tools: the conditional kind), `ToolGroup.reveal/deferred/describe`, the `deferred` visibility now works (a call to a deferred tool loads it and answers with how to call it), `make_reveal_tool` (`RevealTools`, lists the deferred tools with their entries and loads those asked for).
+- `src/strataagent/review/reveal.py` (**new**), `pipeline.py`, `runtime.py`, `bench.py`, `cli.py` (`review bench --tool-reveal`), `settings.py` (`review_tool_reveal`, `name=brief|deferred` pairs, default none): the review trial; runs record `tool_reveal` in their context. Web openapi/types/fixtures.
+- `tests/unit/test_tool_reveal.py`.
+- **Any option can be alternatives** (owner, same day: no more eval runs, options are tried on real pull requests and compared afterwards): `a|b|c` in `review_tool_shares` and `review_tool_reveal`, each pull request drawing one with equal chance, once, from a hash of the repository, number and option (`src/strataagent/review/choice.py`, `pipeline.shares_for/reveal_for`, `settings.review_tool_*_options`, `runtime.py`); an empty alternative is the option's default (`run_python=brief|` is half staged, half not). The runs record `tool_shares` and `tool_reveal` as drawn. `tests/unit/test_review_choice.py`.
+- Cost: a revealed tool changes the tool list once, so the prompt cache misses once. Tried on real pull requests with alternatives (below), not in evaluation runs.
+
 ## 2026-12-16 (`claude/review-docs-only`)
 
 **Documentation-only pull requests are reviewed**
@@ -38,6 +396,12 @@ Asked for: change the real review harness to the small model group and keep eval
 - `src/strataagent/cli.py`: `review bench --model` defaults to `free` and refuses a model not on a free group unless `--allow-paid`.
 - `tests/unit/test_review_runtime.py` (default; paid and `small` refused by bench), `tests/unit/test_review_profiles.py` (bench passes `free` by default, a named free model, and a paid one only with `--allow-paid`), `tests/unit/test_server.py` (default in the settings answer), `docs/review.md` (Benchmark section). `is_free_group` moved from `src/strataagent/diagrams/harness.py` to `src/strataagent/settings.py` so the review bench does not import the diagram harness.
 - Not an arm.
+
+## 2026-12-16 (`claude/review-sandbox-record`)
+
+**Record the sandbox trial and the tools built from it**
+Asked for: results and changes written up (here, then in agent-design).
+- `docs/progress.md`: entry "What the reviewer does in a Python sandbox, and the tools that came from it": engines, baselines, what the sandbox was used for, the tools built, the results with them, the decisions. Documentation only.
 
 ## 2026-12-16 (`claude/round-review`)
 

@@ -18,6 +18,7 @@ error answers ({detail, payload}), and the web app's pages. Keel Core routes:
     DELETE /api/runs/{id}                 remove a run and its events
     GET    /api/runs/{id}/events          ordered RunEvent ledger for a run
     GET    /api/runs/{id}/trace           traces.jsonl export
+    GET    /api/runs/{id}/plan            a diagram run's starting picture, the steps before its first turn and its parts
     GET    /api/runs/{id}/questions       the run's clarify gates (what `AskUser` asked), newest first
     GET    /api/runs/{id}/spinoffs        the work the run proposed, and what became of each (answer an approval at /api/gates)
     POST   /api/questions/{id}/replies    answer one (bound to its `bound_digest`); the run resumes
@@ -30,9 +31,12 @@ error answers ({detail, payload}), and the web app's pages. Keel Core routes:
     GET    /api/round-reviews/{run_id}    one review with its kit, pictures and clips
     GET    /api/artifacts/{sha256}        artifact metadata
     GET    /api/artifacts/{sha256}/raw    raw artifact bytes with media_type
+    GET    /api/clusters                  groups of problem reports (`kind=problem`) or learnings (`kind=learning`) that say the same thing, most open blockers first
+    GET    /api/clusters/{id}             one group; PATCH sets the status of all its reports at once
     GET    /api/bench/runs                imported ReviewBench runs, the latest first
     GET    /api/bench/runs/{id}           one run: breakdowns, findings and what was missed"""
 
+import datetime
 import os
 from collections.abc import Sequence
 from typing import Annotated
@@ -52,14 +56,18 @@ from strataagent import (
     engine,
     gate_api,
     gates,
+    reportclusters,
     settings,
     spinoffs,
     store,
     system,
     worker,
 )
+from strataagent.authoring import saved as authoring_saved
+from strataagent.diagrams import plan
 from strataagent.review import bench_results
 from strataagent.review import listing as review_listing
+from strataagent.reviewdata import compare as review_compare
 from strataagent.roundreview import saved as round_saved
 from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
@@ -69,6 +77,25 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
 LANDING = os.path.join(HERE, "landing.html")
 COMMIT = web.source_commit(__file__)  # None when installed from a wheel
+
+
+def _since(raw: str | None) -> datetime.datetime:
+    """An ISO date or time (UTC) from a query string; the day the review_model split went live when there is none."""
+    if not raw:
+        return review_compare.since_default()
+    try:
+        return review_compare.parse_since(raw)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"since is an ISO date or time, not {raw!r}") from None
+
+
+def _arm_ids(
+    s: Session, *, model: str | None, served_by: str, tools: str, size: str, since: str | None
+) -> set[int] | None:
+    """The reviews of one configuration (a row of the Arms page) when `model` is named; else None, which filters nothing."""
+    if not model:
+        return None
+    return review_compare.review_ids(s, since=_since(since), model=model, served_by=served_by, tools=tools, size=size)
 
 
 def create_app() -> FastAPI:
@@ -142,6 +169,10 @@ def create_app() -> FastAPI:
     def get_run_pictures(run_id: int, s: DbSession) -> list[store.RunPicture]:
         return store.run_pictures(s, run_id)
 
+    @app.get("/api/runs/{run_id}/plan")
+    def get_run_plan(run_id: int, s: DbSession) -> plan.RunPlan:
+        return plan.run_plan(s, run_id)
+
     @app.get("/api/runs/{run_id}/questions")
     def get_run_questions(run_id: int, s: DbSession) -> list[clarify.ClarifyRecord]:
         return clarify.list_for_run(s, run_id)
@@ -183,6 +214,14 @@ def create_app() -> FastAPI:
     @app.get("/api/round-reviews/{run_id}")
     def get_round_review(run_id: int, s: DbSession) -> round_saved.RoundReviewDoc:
         return round_saved.get_review(s, run_id)
+
+    @app.get("/api/authoring")
+    def get_authoring_runs(s: DbSession) -> list[authoring_saved.AuthoringRunRow]:
+        return authoring_saved.list_runs(s)
+
+    @app.get("/api/authoring/{authoring_run_id}")
+    def get_authoring_run(authoring_run_id: int, s: DbSession) -> authoring_saved.AuthoringRunDoc:
+        return authoring_saved.get_run(s, authoring_run_id)
 
     @app.get("/api/vectorise/backends")
     def get_vectorise_backends() -> list[vec_backends.BackendInfo]:
@@ -238,10 +277,24 @@ def create_app() -> FastAPI:
         order: review_listing.Order = "desc",
         after: str | None = None,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        model: str | None = None,
+        served_by: str = "?",
+        tools: str = "",
+        size: str = "",
+        since: str | None = None,
     ) -> Page[review_listing.ReviewItem]:
+        ids = _arm_ids(s, model=model, served_by=served_by, tools=tools, size=size, since=since)
         return review_listing.list_reviews(  # a cursor this list did not give out is a ValueError: the app's handler answers 400
-            s, repo=repo, status=status, number=number, q=q, sort=sort, order=order, after=after, limit=limit
+            s, repo=repo, status=status, number=number, q=q, sort=sort, order=order, after=after, limit=limit, ids=ids
         )
+
+    @app.get("/api/reviews/arms")
+    def get_review_arms(s: DbSession, since: str | None = None, by_size: bool = False) -> list[review_compare.ArmRow]:
+        """The review configurations used on real pull requests since `since` (default: the day the model split went live), one row each."""
+        return [
+            review_compare.ArmRow(**row)
+            for row in review_compare.rows(review_compare.build(s, since=_since(since), by_size=by_size))
+        ]
 
     @app.post("/api/reviews/{review_id}/retry")
     def post_review_retry(review_id: int, s: DbSession) -> review_listing.ReviewItem:
@@ -255,9 +308,18 @@ def create_app() -> FastAPI:
 
     @app.get("/api/reviews/summary")
     def get_reviews_summary(
-        s: DbSession, repo: str | None = None, number: int | None = None, q: str | None = None
+        s: DbSession,
+        repo: str | None = None,
+        number: int | None = None,
+        q: str | None = None,
+        model: str | None = None,
+        served_by: str = "?",
+        tools: str = "",
+        size: str = "",
+        since: str | None = None,
     ) -> review_listing.ReviewSummary:
-        return review_listing.summarise(s, repo=repo, number=number, q=q)
+        ids = _arm_ids(s, model=model, served_by=served_by, tools=tools, size=size, since=since)
+        return review_listing.summarise(s, repo=repo, number=number, q=q, ids=ids)
 
     @app.get("/api/gates")
     def get_gates(
@@ -314,6 +376,33 @@ def create_app() -> FastAPI:
         s: DbSession,
     ) -> store.ProblemReportOut:
         return store.update_problem_status(s, problem_id, b.status)
+
+    @app.get("/api/clusters")
+    def get_clusters(
+        s: DbSession,
+        kind: reportclusters.Kind = "problem",
+        min_size: int = 1,
+        only_open: bool = False,
+    ) -> list[reportclusters.ClusterOut]:
+        return reportclusters.list_clusters(s, kind, min_size=min_size, only_open=only_open)
+
+    @app.get("/api/clusters/{cluster_id}")
+    def get_cluster(cluster_id: int, s: DbSession) -> reportclusters.ClusterOut:
+        try:
+            return reportclusters.get_cluster(s, cluster_id)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e.args[0])) from e
+
+    @app.patch("/api/clusters/{cluster_id}")
+    def patch_cluster(cluster_id: int, b: reportclusters.ClusterStatusIn, s: DbSession) -> reportclusters.ClusterOut:
+        """Set the status of every report in the group (resolve a whole issue at once)."""
+        try:
+            reportclusters.set_cluster_status(s, cluster_id, b.status)
+            return reportclusters.get_cluster(s, cluster_id)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e.args[0])) from e
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
 
     @app.get("/api/learnings")
     def get_learnings(

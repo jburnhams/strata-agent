@@ -6,12 +6,14 @@ One row per PR head (`pr_reviews`), with what the review cost summed from its ag
 import datetime
 from typing import Any, Literal
 
+from pydantic import Field
 from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel, Page
 from strata_python.db import keyset
 
 from strataagent.models import AgentRun, PrReview
+from strataagent.review.friction import Friction, friction_by_pipeline
 
 SortKey = Literal["updated", "created", "repo", "number", "status", "findings", "posted", "cost"]
 Order = Literal["asc", "desc"]
@@ -38,6 +40,7 @@ class ReviewItem(ApiModel):
     turns: int = 0
     cost_usd: float = 0.0
     list_cost_usd: float = 0.0
+    friction: Friction = Field(default_factory=Friction)  # errors and retries of the review's runs (review/friction.py)
     created: datetime.datetime
     updated: datetime.datetime
     noted_at: datetime.datetime | None = None
@@ -87,8 +90,12 @@ def _utc(when: datetime.datetime | None) -> datetime.datetime | None:
     return when if when is None or when.tzinfo else when.replace(tzinfo=datetime.UTC)
 
 
-def _filters(*, repo: str | None, status: str | None, number: int | None, q: str | None) -> list[ColumnElement[bool]]:
+def _filters(
+    *, repo: str | None, status: str | None, number: int | None, q: str | None, ids: set[int] | None = None
+) -> list[ColumnElement[bool]]:
     where: list[ColumnElement[bool]] = []
+    if ids is not None:
+        where.append(PrReview.id.in_(ids))
     if repo:
         where.append(PrReview.repo == repo if "/" in repo else PrReview.repo.ilike(f"%{_like(repo)}%", escape="\\"))
     if status:
@@ -145,8 +152,10 @@ def list_reviews(
     order: Order = "desc",
     after: str | None = None,
     limit: int = 50,
+    ids: set[int] | None = None,
 ) -> Page[ReviewItem]:
-    """One page of reviews, filtered and sorted. `repo` is an exact `owner/name` or, without a slash, part of one."""
+    """One page of reviews, filtered and sorted. `repo` is an exact `owner/name` or, without a slash, part of one; `ids` limits the list to
+    those reviews (the ones of one configuration, `reviewdata/compare.py`)."""
     costs = _costs()
     columns: dict[str, Any] = {
         "updated": PrReview.updated,
@@ -158,14 +167,14 @@ def list_reviews(
         "posted": PrReview.findings_posted,
         "cost": func.coalesce(costs.c.list_cost, 0.0),
     }
-    where = _filters(repo=repo, status=status, number=number, q=q)
+    where = _filters(repo=repo, status=status, number=number, q=q, ids=ids)
     base = (
         select(PrReview, costs.c.run_id, costs.c.turns, costs.c.cost, costs.c.list_cost)
         .outerjoin(costs, costs.c.pipeline_run_id == PrReview.pipeline_run_id)
         .where(and_(*where))
     )
     total = s.scalar(select(func.count()).select_from(PrReview).where(and_(*where))) or 0
-    return keyset.page(
+    page = keyset.page(
         s,
         base,
         key=columns[sort],
@@ -180,6 +189,11 @@ def list_reviews(
         ),  # the cost key is read through the join
         total=int(total),
     )
+    counted = friction_by_pipeline(s, [it.pipeline_run_id for it in page.items if it.pipeline_run_id is not None])
+    for it in page.items:
+        if it.pipeline_run_id in counted:
+            it.friction = counted[it.pipeline_run_id]
+    return page
 
 
 class RetryRefused(ValueError):
@@ -203,10 +217,12 @@ def request_retry(s: Session, review_id: int) -> ReviewItem:
     return next(i for i in items if i.id == review_id)
 
 
-def summarise(s: Session, *, repo: str | None = None, number: int | None = None, q: str | None = None) -> ReviewSummary:
+def summarise(
+    s: Session, *, repo: str | None = None, number: int | None = None, q: str | None = None, ids: set[int] | None = None
+) -> ReviewSummary:
     """The counts the filter bar shows: by status under the repo, number and text filters, and every repository with its count (none of the
     filters applied, so a repository can be chosen whatever is typed in the search box)."""
-    where = _filters(repo=repo, status=None, number=number, q=q)
+    where = _filters(repo=repo, status=None, number=number, q=q, ids=ids)
     by_status = s.execute(
         select(PrReview.status, func.count())
         .where(and_(*where))

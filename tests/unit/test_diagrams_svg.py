@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief, results, run
+from diagram_support import FONT, AuthorAndJudge, call, complete, make_brief, pairwise_compare, results, run
 from sqlalchemy.orm import Session
 
 from strataagent import artifacts, cli, engine, llm, worker
@@ -392,7 +392,18 @@ def test_the_command_draws_with_the_svg_arm(db_session: Session, tmp_path: Path,
     brief_file.write_text(make_brief().model_dump_json())
     out = tmp_path / "out.svg"
     code = cli.main(
-        ["diagram", str(brief_file), "--arm", "svg", "--font", FONT, "--out", str(out), "--no-retrospective"]
+        [
+            "diagram",
+            str(brief_file),
+            "--arm",
+            "svg",
+            "--font",
+            FONT,
+            "--out",
+            str(out),
+            "--no-retrospective",
+            "--no-judge-review",
+        ]
     )
     assert code == 0
     assert b'id="barn"' in out.read_bytes()
@@ -945,3 +956,136 @@ def test_a_change_says_so_when_the_code_checks_could_not_run(
     first = json.loads(str(results(db_session, res.run.id)[0]["text"]))
     assert first["brief_checks"] == {"ok": None, "unavailable": "render failed"}
     assert "checks" not in first
+
+
+def test_a_run_the_judge_approved_nothing_in_returns_its_best_checking_version_flagged_unapproved(
+    db_session: Session, tmp_path: Path
+):
+    stop = call(
+        9,
+        "Complete",
+        status="blocked",
+        summary="the judge never approved it",
+        criteria=[{"criterion": r, "status": "unmet", "evidence": "none"} for r in BRIEF.criteria()],
+    )
+    client = AuthorAndJudge([("A", "no")], [[_write(1)], [call(2, "judge")], [stop]])
+    res = _run(db_session, tmp_path, client)
+    assert res.run.status == "blocked", res
+    assert not res.approved
+    assert res.unapproved
+    assert res.svg_sha256 is not None
+    assert res.render_sha256 is not None
+    assert any("UNAPPROVED" in n for n in res.notes)
+    _, svg = artifacts.read_bytes(db_session, res.svg_sha256, root=tmp_path)
+    assert b'id="hen"' in svg
+    assert harness.latest_approved(db_session, res.run.id) is None
+    stored = harness.latest_unapproved(db_session, res.run.id)
+    assert stored is not None
+    assert stored.sha256 == res.svg_sha256
+
+
+def test_a_run_that_drew_nothing_has_no_result_at_all(db_session: Session, tmp_path: Path):
+    stop = call(
+        9,
+        "Complete",
+        status="blocked",
+        summary="nothing drawn",
+        criteria=[{"criterion": r, "status": "unmet", "evidence": "none"} for r in BRIEF.criteria()],
+    )
+    res = _run(db_session, tmp_path, AuthorAndJudge([], [[stop]]))
+    assert not res.approved
+    assert not res.unapproved
+    assert res.svg_sha256 is None
+
+
+def test_an_unapproved_run_is_a_flagged_row_that_is_never_met_and_is_exported_with_the_flag(
+    db_session: Session, tmp_path: Path
+):
+    from strataagent.diagrams import arms, export
+
+    stop = call(
+        9,
+        "Complete",
+        status="blocked",
+        summary="the judge never approved it",
+        criteria=[{"criterion": r, "status": "unmet", "evidence": "none"} for r in BRIEF.criteria()],
+    )
+    client = AuthorAndJudge([("A", "no")], [[_write(1)], [call(2, "judge")], [stop]])
+    rows = pairwise_compare(
+        db_session,
+        [BRIEF],
+        arms=["svg"],
+        score=False,
+        llm_client=client,
+        root=tmp_path,
+        font_files=[FONT],
+        experiment="e",
+    )
+    assert rows[0].status == "blocked"
+    assert rows[0].unapproved
+    assert not rows[0].met
+    again = arms.rows_from_db(db_session, root=tmp_path)
+    assert again[0].unapproved
+    assert not again[0].met
+    manifest = export.export(db_session, ["e"], tmp_path / "out", {BRIEF.title: "t1-hen"}, root=tmp_path)
+    assert [d["unapproved"] for d in manifest["drawings"]] == [True]
+    label = manifest["drawings"][0]["arm"]
+    assert (tmp_path / "out" / label / "t1-hen.svg").read_text().startswith("<svg")
+    # worked out once: the second look reads what the first recorded
+    assert harness.latest_unapproved(db_session, rows[0].run_id or 0) is not None
+
+
+def test_a_run_that_cannot_be_replayed_still_has_a_result_without_the_fallback(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    stop = call(
+        9,
+        "Complete",
+        status="blocked",
+        summary="no",
+        criteria=[{"criterion": r, "status": "unmet", "evidence": "none"} for r in BRIEF.criteria()],
+    )
+    client = AuthorAndJudge([("A", "no")], [[_write(1)], [call(2, "judge")], [stop]])
+    res = _run(db_session, tmp_path, client)
+
+    def diverged(*a: object, **kw: object) -> object:
+        raise RuntimeError("Could not rebuild the drawing: a script printed different output on replay.")
+
+    monkeypatch.setattr(harness, "rebuild_session", diverged)
+    row = db_session.get_one(AgentRun, res.run.id)
+    row.outcome_json = json.dumps({k: v for k, v in json.loads(row.outcome_json or "{}").items() if k != "unapproved"})
+    db_session.flush()
+    again = harness.finalize(db_session, res.run.id, root=tmp_path)
+    assert not again.unapproved
+    assert again.svg_sha256 is None
+
+
+def test_a_run_whose_calls_reuse_an_id_is_rebuilt_with_each_calls_own_result(db_session: Session, tmp_path: Path):
+    refused = GOOD.replace("#b04030", "#123456")  # outside the palette: refused, an error result
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")], [[_write(1, refused)], [_write(1)], [call(3, "judge")], [complete()]]
+    )
+    res = _run(db_session, tmp_path, client)
+    assert res.run.status == "done", res
+    row = db_session.get_one(AgentRun, res.run.id)
+    spec = engine.RunSpec.model_validate_json(row.spec_json)
+    rebuilt = harness.rebuild_session(db_session, row, spec, root=tmp_path, client=None)
+    assert isinstance(rebuilt, svg_harness.SvgSession)
+    assert 'id="hen"' in rebuilt.approved
+
+
+def test_a_reverted_same_verdict_that_is_good_enough_settles_only_an_approved_drawing():
+    from strataagent.diagrams.brief import DiagramBrief
+    from strataagent.diagrams.svg_harness import SvgSession
+
+    brief = DiagramBrief.model_validate(
+        {"title": "t", "width": 100, "height": 100, "elements": [], "requirements": ["r"]}
+    )
+    vs = SvgSession(brief=brief, font_files=[], judge_model="m", client=None, source="<svg/>", approved="<svg/>")
+    vs.apply_judgement(kept=False, done=True)  # nothing approved yet: a verdict about nothing settles nothing
+    assert not vs.approved_done
+    vs.apply_judgement(kept=True, done=False)
+    vs.apply_judgement(kept=False, done=True)  # a later step judged "same" and good enough: the approved one is
+    assert vs.approved_done
+    vs.apply_judgement(kept=False, done=False)  # a verdict that settles nothing does not take it back
+    assert vs.approved_done

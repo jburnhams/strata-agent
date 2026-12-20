@@ -11,6 +11,7 @@ pipeline run's state, which is also the record of what the review saw."""
 
 import contextlib
 import logging
+import math
 import os
 import secrets
 import shutil
@@ -26,8 +27,22 @@ from strata_python.gitrepo import Checkout, checkout
 from strata_python.http import HttpError
 
 from strataagent import engine, pipelines
-from strataagent.builtins import make_read_tool
-from strataagent.review import codetools, followup, interrupt, large, passes, post, reported, shares, toolnotes
+from strataagent.builtins import make_read_tool, make_report_problem_tool
+from strataagent.review import (
+    choice,
+    codetools,
+    context,
+    followup,
+    interrupt,
+    large,
+    modelshare,
+    passes,
+    post,
+    reported,
+    reveal,
+    shares,
+    toolnotes,
+)
 from strataagent.review import findings as findings_mod
 from strataagent.review.config import ReviewConfig
 from strataagent.review.diff import (
@@ -43,7 +58,7 @@ from strataagent.review.github import ReviewGitHub
 from strataagent.review.outbound import rewrite_outbound
 from strataagent.review.status import MARKER, ReviewStatus, annotation_level, watch_tools
 from strataagent.review.tools import ReviewWorkspace, make_report_findings, review_tools
-from strataagent.tools import ToolGroup
+from strataagent.tools import ToolGroup, ToolSpec
 
 log = logging.getLogger(__name__)
 
@@ -89,7 +104,7 @@ class ReviewRuntime:
     diff_format: DiffFormat = "numbered"
     numbered_tools: bool = True
     min_confidence: Confidence = "medium"
-    post_clean: bool = False
+    post_clean: bool = True
     max_turns: int = 40
     max_cost_usd: float = 3.0
     # Independent review passes whose findings are pooled (review/passes.py): 1 is the single pass; 2 costs about 1.8 times as much for
@@ -109,6 +124,17 @@ class ReviewRuntime:
     sandbox: bool = False
     # The share (0 to 100) of pull request heads that are offered each named tool, drawn once per head and tool (review/shares.py); a tool not named is always offered.
     tool_shares: dict[str, int] = field(default_factory=dict[str, int])
+    # Tools shown in stages (review/reveal.py): `brief` gives a one-line description until first use, `deferred` loads the tool on request; named tools only.
+    tool_reveal: dict[str, str] = field(default_factory=dict[str, str])
+    # Alternatives for the two above when a setting gives several (`a|b`, review/choice.py): each pull request uses one, drawn per pull request; empty means `tool_shares` / `tool_reveal` as they are.
+    tool_shares_alts: list[dict[str, int]] = field(default_factory=list[dict[str, int]])
+    tool_reveal_alts: list[dict[str, str]] = field(default_factory=list[dict[str, str]])
+    # How a review copes as its context nears the model's limit (review/context.py): `off`, `compact`, `switch` or `compact+switch`; alternatives are
+    # drawn once per pull request. `context_limits` is the ladder of models and the context each is trusted with; `context_route` weights the model draw.
+    context_cope: str = "off"
+    context_cope_alts: list[str] = field(default_factory=list[str])
+    context_limits: list[tuple[str, int]] = field(default_factory=list[tuple[str, int]])
+    context_route: bool = False
     # (characters, turns kept): compact a review's history as it grows (engine.Compaction); None keeps it whole.
     compaction: tuple[int, int] | None = None
     # The most findings one reviewer may report (`findings.MAX_FINDINGS`); None is no cap, for a benchmark that measures how many it finds.
@@ -128,6 +154,47 @@ class ReviewRuntime:
     statuses: dict[tuple[str, int, str], ReviewStatus] = field(
         default_factory=lambda: dict[tuple[str, int, str], ReviewStatus]()
     )
+
+
+def shares_for(rt: ReviewRuntime, data: dict[str, Any]) -> dict[str, int]:
+    """The tool shares this pull request's reviews use: its draw among the alternatives, else the one setting."""
+    return choice.pick(rt.tool_shares_alts, data, "tool_shares") if rt.tool_shares_alts else rt.tool_shares
+
+
+def reveal_for(rt: ReviewRuntime, data: dict[str, Any]) -> dict[str, str]:
+    """The tool staging this pull request's reviews use: its draw among the alternatives, else the one setting."""
+    return choice.pick(rt.tool_reveal_alts, data, "tool_reveal") if rt.tool_reveal_alts else rt.tool_reveal
+
+
+def cope_for(rt: ReviewRuntime, data: dict[str, Any]) -> str:
+    """How this pull request's reviews cope with a growing context: its draw among the alternatives, else the one setting."""
+    alts = getattr(rt, "context_cope_alts", None)  # a runtime built without __init__ (tests) lacks the list
+    return choice.pick(alts, data, "context_cope") if alts else getattr(rt, "context_cope", "off")
+
+
+def context_limits(rt: ReviewRuntime) -> list[tuple[str, int]]:
+    return rt.context_limits or context.parse_limits(context.DEFAULT_LIMITS)
+
+
+def context_policy_for(rt: ReviewRuntime, data: dict[str, Any]) -> engine.ContextPolicy | None:
+    """The context policy of this pull request's reviews: its drawn model's limit, the models above it, and the way it copes (None for `off`)."""
+    return context.policy_for(modelshare.pick_for(rt, data), cope_for(rt, data), context_limits(rt))
+
+
+def context_facts(rt: ReviewRuntime, data: dict[str, Any]) -> dict[str, Any]:
+    """What the run records about its context routing: the limit it was held to and the peak the pull request's size predicted for its model."""
+    model = modelshare.pick_for(rt, data)
+    facts: dict[str, Any] = {"context_limit": context.limit_of(model, context_limits(rt))}
+    size = context.size_of(data)
+    if size is not None:
+        facts["predicted_peak"] = round(math.exp(context.predict(size, model)))
+    return facts
+
+
+def group_of(rt: ReviewRuntime, tools: list[ToolSpec], data: dict[str, Any]) -> ToolGroup:
+    """The reviewer's tools as a group, with the staging this pull request drew (review/reveal.py) applied, if any."""
+    staged = reveal_for(rt, data)
+    return reveal.apply(tools, staged) if staged else ToolGroup(tools)
 
 
 def offered(now: dict[str, int], data: dict[str, Any]) -> dict[str, bool]:
@@ -403,7 +470,18 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         workdir = workdir_for(rt, repo, number, expected, int(data.get("attempt", 0)))
         remove_tree(workdir)
         workdir.parent.mkdir(parents=True, exist_ok=True)
-        base = {**data, "workdir": str(workdir), "pr_base_sha": pr.base_sha, "merge_base": ""}
+        base = {
+            **data,
+            "workdir": str(workdir),
+            "pr_base_sha": pr.base_sha,
+            "merge_base": "",
+            "pr_lines": pr.additions
+            + pr.deletions,  # what the model draw knows of the pull request's size (review/context.py)
+            "pr_files": pr.changed_files,
+        }
+        status = rt.statuses.get((repo, number, expected))
+        if status is not None and not status.model:  # the status line says which model once the draw (sized) is known
+            status.model = modelshare.pick_for(rt, base)
         co = checkout(rt.gh.clone_url(repo), expected, pr.base_sha, workdir, token=rt.gh.fresh_token() or None)
         base["merge_base"] = co.base_sha
         ws = _workspace(rt, base)
@@ -554,11 +632,11 @@ def review_stage(
         if is_followup and turns is None:
             max_turns = min(max_turns, followup.followup_turns(data))
         prompt = (system(data) if system else SYSTEM_PROMPT) + (followup.FOLLOWUP_RULES if is_followup else "")
-        now = shares.effective(rt.tool_shares, force=["run_python"] if rt.sandbox else [])
+        now = shares.effective(shares_for(rt, data), force=["run_python"] if rt.sandbox else [])
         prompt += toolnotes.text(now, data)  # the notes of the tools this review is offered (run_python, History)
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
-            model=rt.model,
+            model=modelshare.pick_for(rt, data),
             priority="high",
             system_prompt=prompt,
             initial_user_message=message(data) if message else str(data["envelope"]),
@@ -569,6 +647,7 @@ def review_stage(
             compaction=engine.Compaction(trigger_chars=rt.compaction[0], keep_turns=rt.compaction[1])
             if rt.compaction
             else None,
+            context_policy=context_policy_for(rt, data),
             budgets=engine.RunBudgets(
                 max_turns=max_turns,
                 max_cost_usd=rt.max_cost_usd,
@@ -584,6 +663,10 @@ def review_stage(
                 "tool_draws": offered(
                     now, data
                 ),  # which tools this review was offered, for the runs to be told apart afterwards
+                "tool_shares": shares_for(rt, data),
+                "tool_reveal": reveal_for(rt, data),
+                "context_cope": cope_for(rt, data),
+                **context_facts(rt, data),
             },
         )
 
@@ -616,14 +699,17 @@ def review_stage(
         )
         if sc is not None and sc.pages and len(sc.pages) > 1:
             tools.insert(-1, large.make_diff_page(sc.pages))  # before `Complete`, which stays last
-        if rt.compaction:
+        if rt.compaction or cope_for(rt, data) != "off":
             tools.insert(-1, make_read_tool())  # reads back a compacted result by its artifact ref
         if rt.report_findings:
             tools.insert(-1, make_report_findings(ws.diff, max_findings=rt.max_findings))
-        now = shares.effective(rt.tool_shares, force=["run_python"] if rt.sandbox else [])
+        now = shares.effective(shares_for(rt, data), force=["run_python"] if rt.sandbox else [])
         if codetools.chosen(now, data):
             for spec in reversed(codetools.make_run_python(ws)):
                 tools.insert(-1, spec)  # before `Complete`, which stays last
+        tools.insert(
+            -1, make_report_problem_tool()
+        )  # withheld by its share (default 0) from every review but the drawn ones
         tools = shares.apply(tools, now, data)
         status = rt.statuses.get((str(data["repo"]), int(data["number"]), str(data["head_sha"])))
         if status is not None:
@@ -634,14 +720,14 @@ def review_stage(
             tools = interrupt.watch_head(
                 tools, rt.gh, str(data["repo"]), int(data["number"]), str(data["head_sha"]), every_s=rt.watch_head_s
             )
-        return ToolGroup(tools)
+        return group_of(rt, tools, data)
 
     def start(s: Session, data: dict[str, Any]) -> pipelines.StageStart | None:
         fu = cast(dict[str, Any] | None, data.get("followup"))
         run_id = fu.get("resume_run_id") if fu is not None else None
         if not run_id:
             return None
-        return followup.resume_start(s, int(run_id), str(data["envelope"]), model=rt.model)
+        return followup.resume_start(s, int(run_id), str(data["envelope"]), model=modelshare.pick_for(rt, data))
 
     return pipelines.AgentStage(
         name=name,
@@ -954,7 +1040,7 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             report,
             [] if pinned else rt.gh.review_comments(repo, number),
             head_sha=head,
-            model=rt.model,
+            model=modelshare.pick_for(rt, data),
             mention_allow=rt.cfg.mention_allow,
             min_confidence=rt.min_confidence,
             max_comments=rt.large_max_comments if _is_large(data) else rt.max_comments,

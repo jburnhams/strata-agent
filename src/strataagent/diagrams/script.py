@@ -172,8 +172,39 @@ KIT_BASE = KIT[:_SPLIT_FROM] + KIT[_SPLIT_TO:]  # imports, the seed, esc, n and 
 KIT_SHAPES = KIT[_SPLIT_FROM:_SPLIT_TO]  # el, g, rect, ... mix: the domain library
 
 
+# What the drawing model tries that does not work in the sandbox, and what to do instead: appended to a failed call's error.
+HINTS: sandbox.Hints = (
+    (
+        ("PermissionError", "Read-only file system"),
+        "Files cannot be written here: return a file with save_artifact(name, content), or send SVG to the drawing with emit(...).",
+    ),
+    (
+        ("callable replacement",),
+        "re.sub takes a replacement string here, not a function: use a loop over re.finditer, or str methods.",
+    ),
+    (
+        (
+            "name 'globals' is not defined",
+            "name 'locals' is not defined",
+            "name 'eval' is not defined",
+            "name 'exec' is not defined",
+            "name 'open' is not defined",
+        ),
+        "That built-in is not available in the sandbox; keep what you need in plain variables.",
+    ),
+    (
+        ("emit() got an unexpected keyword",),
+        "emit takes SVG text only, each part with its own id: emit(g('hen', ...)), not keyword arguments.",
+    ),
+    (
+        ("timed out", "ran longer than", "the time or memory limit"),
+        "A call has a time limit: do less per call (fewer shapes, a smaller loop), or split the work over calls.",
+    ),
+)
+
+
 def new_session(*, shapes: bool = True) -> sandbox.CodeSession:
-    return sandbox.CodeSession(KIT if shapes else KIT_BASE)
+    return sandbox.CodeSession(KIT if shapes else KIT_BASE, hints=HINTS)
 
 
 def split_output(output: str) -> tuple[list[str], str]:

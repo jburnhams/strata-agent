@@ -105,6 +105,7 @@ def _session(kit_dir: Path, **kw: Any) -> harness.ReviewSession:
     return harness.ReviewSession(
         kit=kitlib.load(kit_dir),
         solver_model="solver",
+        audio=kw.get("audio", True),
         listen_fn=kw.get("listen", lambda p: "how many foxes are there"),
         solve_fn=kw.get(
             "solve", lambda prompt, model: {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"}
@@ -272,7 +273,7 @@ def test_a_review_is_refused_until_the_gate_passes_then_ends_with_its_findings(
     ]  # fmt: skip
     res = harness.run_round_review(
         db_session, kit_dir, model="reviewer", solver_model="solver", llm_client=Reviewer(steps), root=tmp_path,
-        listen_fn=lambda p: "how many foxes are there",
+        listen_fn=lambda p: "how many foxes are there", audio=True,
         solve_fn=lambda prompt, model: {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"},
         max_turns=8,
     )  # fmt: skip
@@ -425,7 +426,12 @@ def test_the_cli_reviews_a_kit_and_writes_json_and_markdown(
         [done],
     ]  # fmt: skip
 
+    given: list[Any] = []
+    note_file = tmp_path / "notes.txt"
+    note_file.write_text("  from a file  \n", encoding="utf-8")
+
     def fake(s: Session, kit: Any, **kw: Any) -> Any:
+        given.append(kw["extra_notes"])
         kw.update(
             llm_client=Reviewer(steps), root=tmp_path, listen_fn=lambda p: "x",
             solve_fn=lambda prompt, model: {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"},
@@ -434,8 +440,27 @@ def test_the_cli_reviews_a_kit_and_writes_json_and_markdown(
 
     monkeypatch.setattr(harness, "run_round_review", fake)
     out = tmp_path / "out"
-    got = run_cli(cli.main, "round-review", str(kit_dir), "--out", str(out), "--model", "a", "--solver-model", "b")
+    got = run_cli(
+        cli.main,
+        "round-review",
+        str(kit_dir),
+        "--out",
+        str(out),
+        "--model",
+        "a",
+        "--solver-model",
+        "b",
+        "--audio",
+        "--note",
+        "be brief",
+        "--note-file",
+        str(note_file),
+    )
     assert got.code == 0, got.out
+    assert given == [["be brief", "from a file"]]
+    missing = run_cli(cli.main, "round-review", str(kit_dir), "--note-file", str(tmp_path / "typo.txt"), check=False)
+    assert missing.code != 0
+    assert "--note-file" in missing.out
     assert "counting: run #" in got.out
     assert "findings=0" in got.out
     assert json.loads((out / "counting.json").read_text(encoding="utf-8"))["summary"] == "Fine."
@@ -489,6 +514,135 @@ def test_a_place_round_takes_each_piece_once() -> None:
     r = _place_round()
     assert kitlib.judge(r, {"a": ["p1"], "b": ["p2"]})[0] is True
     assert kitlib.judge(r, {"a": ["p1"], "b": ["p1"]})[0] is False
+    assert kitlib.judge(r, {"a": "p1", "b": "p2"})[0] is True  # a lone piece named without a list
     r["key"]["places"][0]["holds"] = 2
     r["key"]["places"][0]["takes"] = ["p1", "p2"]
     assert kitlib.judge(r, {"a": ["p1", "p1"], "b": ["p2"]})[0] is False
+
+
+def test_audio_is_off_by_default_with_no_listen_tool_gate_or_prompt_text(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    sess = _session(kit_dir, audio=False)
+    assert sess.more()[0].startswith("Solve")  # no Listen demand
+    assert "Listen" in harness.system_prompt(True)
+    assert "Listen" not in harness.system_prompt(False)
+    assert "not report voice quality" in harness.system_prompt(False)
+    assert _run(sess, "Listen", db_session, tmp_path, round="counting-L0-s11").is_error  # no such tool
+    assert not _run(_session(kit_dir), "Listen", db_session, tmp_path, round="counting-L0-s11").is_error
+
+
+def test_recorded_sounds_and_clips_under_half_a_second_are_not_listened_to_nor_demanded(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    sess = _session(kit_dir)
+    for r in sess.kit.rounds[:2]:
+        r["said"][0]["source"] = "recorded"
+    note = json.loads(_run(sess, "Listen", db_session, tmp_path, round="counting-L0-s11").text)[0]["note"]
+    assert "pre-recorded" in note
+    assert not sess.listened
+    assert sess.listens == 0
+    sess.kit.rounds[0]["said"][0]["source"] = "generated"
+    sess.kit.rounds[0]["said"][0]["seconds"] = 0.16
+    note = json.loads(_run(sess, "Listen", db_session, tmp_path, round="counting-L0-s11").text)[0]["note"]
+    assert "under 0.5 s" in note
+    assert sess.listens == 0
+    # such lines do not count as something the reviewer must listen to
+    assert harness._listenable({"clips": ["a"], "before_answer": True, "source": "recorded", "seconds": 2}) is False  # pyright: ignore[reportPrivateUsage]
+    assert harness._listenable({"clips": ["a"], "before_answer": True, "seconds": 0.2}) is False  # pyright: ignore[reportPrivateUsage]
+    assert harness._listenable({"clips": ["a"], "before_answer": True, "seconds": 1.2}) is True  # pyright: ignore[reportPrivateUsage]
+
+
+def test_notes_reach_the_reviewer_at_every_level(kit_dir: Path) -> None:
+    k = kitlib.load(kit_dir)
+    k.doc["notes"] = ["kit-wide"]
+    k.kind["levels"][1]["notes"] = ["step only"]
+    k.rounds[1]["notes"] = ["round only"]
+    block = kitlib.notes_block(k, ["from the command line"])
+    assert block.index("command line") < block.index("kit-wide") < block.index("Step 1: step only")
+    text = kitlib.render_blind(k, k.rounds[1])
+    assert "Note: round only" in text
+    assert "Step note: step only" in text
+    assert kitlib.notes_block(kitlib.load(kit_dir)) == ""
+    k.rounds[1]["said"][0]["source"] = "recorded"
+    assert "[pre-recorded: known correct]" in kitlib.render_blind(k, k.rounds[1])
+
+
+def test_every_tool_that_takes_a_round_refuses_an_unknown_one(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    sess = _session(kit_dir)
+    for tool in ("ShowRound", "Screenshot", "Listen", "Attempt", "ShowKey", "Solve"):
+        got = _run(sess, tool, db_session, tmp_path, round="nope", answer="n3")
+        assert got.is_error
+        assert "no round of this kit" in got.text
+
+
+def test_findings_parse_refuses_a_non_list_and_the_gate_caps_how_many_are_reported() -> None:
+    assert findings.parse(None) == ([], [])
+    assert findings.parse("none")[1]
+    one = {"round": "kind", "severity": "minor", "category": "other", "title": "title", "body": "a body long enough", "evidence": "seen in a round",
+           "confidence": "low", "suggestion": ""}  # fmt: skip
+    many = [{**one, "title": f"title {i}"} for i in range(findings.MAX_FINDINGS + 1)]
+    why = findings.gate({"findings": many}, round_ids=set(), untried=[], unseen=[])
+    assert any("strongest" in w for w in why)
+
+
+def test_a_solve_is_asked_once_per_round_and_only_a_done_complete_is_gated(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    calls: list[str] = []
+
+    def solver(prompt: str, model: str) -> dict[str, Any]:
+        calls.append(model)
+        return {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"}
+
+    sess = _session(kit_dir, solve=solver)
+    for _ in range(2):
+        _run(sess, "Solve", db_session, tmp_path, round="counting-L0-s11")
+    assert calls == ["solver"]
+    assert _run(sess, "Complete", db_session, tmp_path, status="blocked", summary="x", criteria=[]).is_error is False
+
+
+def test_a_clip_with_no_recorded_duration_is_still_listened_to_and_the_solver_never_sees_notes(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    seen: list[str] = []
+
+    def solver(prompt: str, model: str) -> dict[str, Any]:
+        seen.append(prompt)
+        return {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"}
+
+    sess = _session(kit_dir, solve=solver)
+    sess.kit.rounds[0]["said"][0]["seconds"] = None
+    assert harness._listenable(sess.kit.rounds[0]["said"][0])  # pyright: ignore[reportPrivateUsage]
+    heard = json.loads(_run(sess, "Listen", db_session, tmp_path, round="counting-L0-s11").text)
+    assert heard[0]["heard"]
+    assert sess.listened == {"counting-L0-s11"}
+    sess.kit.rounds[0]["notes"] = ["the first tile is meant to be right"]
+    sess.kit.kind["levels"][0]["notes"] = ["step 0 is deliberately easy"]
+    assert "meant to be right" in kitlib.render_blind(sess.kit, sess.kit.rounds[0])
+    assert "meant to be right" in kitlib.notes_block(sess.kit)
+    _run(sess, "Solve", db_session, tmp_path, round="counting-L0-s11")
+    assert "meant to be right" not in seen[0]
+    assert "deliberately easy" not in seen[0]
+
+
+def test_no_transaction_is_held_open_while_the_solver_or_the_speech_model_runs(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    """A slow model call inside an open transaction is ended by the server's idle-in-transaction timeout."""
+    open_during: list[str] = []
+
+    def solve(prompt: str, model: str) -> dict[str, Any]:
+        open_during.append(f"solve:{db_session.in_transaction()}")
+        return {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"}
+
+    def listen(p: Path) -> str:
+        open_during.append(f"listen:{db_session.in_transaction()}")
+        return "how many foxes are there"
+
+    sess = _session(kit_dir, solve=solve, listen=listen)
+    _run(sess, "Listen", db_session, tmp_path, round="counting-L0-s11")
+    _run(sess, "Solve", db_session, tmp_path, round="counting-L0-s11")
+    assert open_during == ["listen:False", "solve:False"]

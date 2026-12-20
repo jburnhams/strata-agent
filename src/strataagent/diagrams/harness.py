@@ -6,14 +6,17 @@ and judge pattern and drops everything that compares with a reference image. Not
 
 Rules this module enforces so a prompt does not have to:
 - the run's result is the **last judge-approved drawing**; a budget stop records that and never a step the judge
-  rejected;
+  rejected. A run the judge approved nothing in falls back to the drawn version the code checks like best, flagged
+  `unapproved` (`best_unapproved`): a result to compare, never one the judge accepted;
 - the model draws with tools that make named shapes whose ids are the brief's element ids; every change is checked
   before it is made (colours inside the brief's palette, no word that is not a listed label) so a step that breaks the
   brief never exists to be judged;
 - a step that is not `better` is reverted by the harness, and so is one the judge likes that **breaks a position that
   held in the approved drawing**: the judge sees a picture, a number sees a box (`checks.py`);
 - `Complete(done)` needs every requirement accounted for as `met` (the brief's requirements, frozen at the start),
-  a judge verdict that the approved drawing is good enough to stop, and every code check passing on it;
+  a judge verdict that the approved drawing is good enough to stop, and every code check passing on it. When the judge
+  gives the same complaint three times in a row (no progress), the author may end with `Complete(blocked)` instead; the
+  result says `stalled` on that complaint and is never a pass;
 - every state change is replayable from the event ledger, and a judge call is replayed from its recorded outcome, never
   asked again."""
 
@@ -34,7 +37,18 @@ from strata_python.svg import guard as svg_guard
 
 from strataagent import artifacts, engine, llm, retrospective, settings, store
 from strataagent.builtins import keel_builtin_tools
-from strataagent.diagrams import checks, fonts, judge, profiles, sections, svg_harness, universal
+from strataagent.diagrams import (
+    checks,
+    components,
+    fonts,
+    gold,
+    judge,
+    profiles,
+    sections,
+    svg_harness,
+    svgsource,
+    universal,
+)
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun, RunEvent
 from strataagent.settings import is_free_group
@@ -98,6 +112,11 @@ class DiagramResult(ApiModel):
     judgements: int = 0
     judge_cost_usd: float = 0.0
     approved: bool = False
+    # The run ended (status blocked, by the author's own Complete) on a complaint the judge kept repeating, without the judge's approval: what that complaint was.
+    stalled: str = ""
+    # No drawing was approved, so `svg_sha256` is the version the code checks like best (see `best_unapproved`): a result to
+    # compare, never one the judge accepted.
+    unapproved: bool = False
     # What the code checks still find wrong on the approved drawing: empty when it meets the brief as far as code can tell.
     problems: list[str] = Field(default_factory=lambda: [])
     # The universal-checks quality of the approved drawing, 0 to 1 (svg arm only; see `universal.py`).
@@ -134,6 +153,9 @@ class DiagramSession:
             self.approved_version = self.version
             self.approved_done = done
         else:
+            self.approved_done = self.approved_done or (
+                done and self.approved_version > 0
+            )  # a "same" verdict that is good enough settles an approved drawing
             self.drawing = self.approved.model_copy(deep=True)
             self.snapshot()
 
@@ -453,7 +475,7 @@ def build_tool_group(vs: DiagramSession) -> ToolGroup:
         vs.judgements += 1
         vs.last = verdict
         kept = verdict.verdict == "better"
-        vs.apply_judgement(kept=kept, done=kept and verdict.done == "yes")
+        vs.apply_judgement(kept=kept, done=judge.settles(verdict.verdict, verdict.done, kept))
         # In the result, so the run's own record says which drawing each verdict accepted.
         accepted = (
             [store_artifact(ctx, vs.approved.to_svg().encode(), kind="diagram_svg", media_type="image/svg+xml")]
@@ -624,6 +646,13 @@ def _font_list(context: dict[str, Any]) -> list[str]:
     return [str(f) for f in cast(list[Any], context.get("font_files") or [])]
 
 
+def judge_cost(s: Session, run_id: int) -> float:
+    """What the judge cost under one drawing run: the pairwise judge's runs and the reviewer's."""
+    return round(
+        judge.spend_note(s, run_id, judge.JUDGE_TEMPLATE) + judge.spend_note(s, run_id, judge.REVIEW_TEMPLATE), 6
+    )
+
+
 def _context(
     brief: DiagramBrief,
     judge_model: str,
@@ -633,6 +662,8 @@ def _context(
     profile: str | None = None,
     start: dict[str, str] | None = None,
     experiment: str | None = None,
+    judge_cites: bool = False,
+    judge_review: bool = False,
 ) -> dict[str, Any]:
     return {
         "workload": WORKLOAD,
@@ -644,6 +675,8 @@ def _context(
         "retrospect": retrospect,
         **({"start": start} if start else {}),
         **({"experiment": experiment} if experiment else {}),
+        **({"judge_cites": True} if judge_cites else {}),
+        **({"judge_review": judge_review} if arm == "svg" else {}),
     }
 
 
@@ -683,13 +716,22 @@ def rebuild_session(
     restart or a parked batch cannot change a drawing the judge already ruled on."""
     c = spec.context
     svg_arm = c.get("arm") == svg_harness.ARM
+    extra: dict[str, Any] = {}
+    if svg_arm:
+        extra["profile"] = str(c.get("profile") or "") or None
+        if c.get("start"):
+            extra["start_xml"] = str(c["start"]["xml"])
+        if c.get("judge_cites"):
+            extra["judge_cites"] = True
+        extra["judge_review"] = bool(
+            c.get("judge_review")
+        )  # a run recorded before the reviewer existed was judged pairwise
     made = (svg_harness.new_session if svg_arm else new_session)(
         DiagramBrief.model_validate(c["brief"]),
         font_files=_font_list(c),
         judge_model=str(c.get("judge_model") or settings.diagram_judge_model()),
         client=client,
-        **({"profile": str(c.get("profile") or "") or None} if svg_arm else {}),
-        **({"start_xml": str(c["start"]["xml"])} if svg_arm and c.get("start") else {}),
+        **extra,
     )
     vs = made
     tools = (
@@ -699,18 +741,21 @@ def rebuild_session(
     )
     replayed_tools = svg_harness.REPLAYED_TOOLS if svg_arm else REPLAYED_TOOLS
     events = list(s.scalars(select(RunEvent).where(RunEvent.run_id == run.id).order_by(RunEvent.seq.asc())))
-    results: dict[str, dict[str, Any]] = {}
+    # A call's id is not always unique over a run (some models number their calls from the start each turn): a result is the
+    # next one recorded under its call's id, in order, so a repeated id does not give an earlier call a later call's result.
+    results: dict[str, list[dict[str, Any]]] = {}
     for ev in events:
         if ev.kind == "tool_result":
             payload = cast(dict[str, Any], json.loads(ev.payload_json))
-            results[str(payload.get("id"))] = payload
+            results.setdefault(str(payload.get("id")), []).append(payload)
     tctx = ToolContext(session=s, run_id=run.id, artifact_root=root)
     for ev in events:
         if ev.kind != "tool_call":
             continue
         call = cast(dict[str, Any], json.loads(ev.payload_json))
         name = str(call.get("name"))
-        res = results.get(str(call.get("id")))
+        queue = results.get(str(call.get("id")))
+        res = queue.pop(0) if queue else None
         if res is None or name not in replayed_tools:
             continue
         # A program that ran but whose parts the drawing refused was an error to the author and still left its definitions
@@ -727,8 +772,13 @@ def rebuild_session(
                 continue
             kept = bool(recorded.get("kept"))
             if recorded.get("verdict") != "reverted":
-                vs.judgements += 1
-            vs.apply_judgement(kept=kept, done=kept and recorded.get("good_enough_to_stop") == "yes")
+                vs.judgements += int(recorded.get("verdicts") or 1)
+            vs.apply_judgement(
+                kept=kept, done=judge.settles(recorded.get("verdict"), recorded.get("good_enough_to_stop"), kept)
+            )
+            if svg_arm and "finding" in recorded:  # the no-progress count is what the verdict recorded
+                cast(Any, vs).last_finding = str(recorded.get("finding") or "")
+                cast(Any, vs).repeats = int(recorded.get("finding_repeats") or 0)
             continue
         arguments = cast(dict[str, Any], call.get("arguments") or {})
         if name == "draw_section":
@@ -742,9 +792,12 @@ def rebuild_session(
         if kept_session:
             continue
         if name == "run_python" and not replayed.is_error:
-            was = json.loads(str(res.get("text") or "{}")).get("digest")
+            try:
+                was = json.loads(str(res.get("text") or "{}")).get("digest")
+            except json.JSONDecodeError:
+                was = None  # the ledger keeps a long result cut short: there is no digest to compare
             now = json.loads(replayed.text).get("digest")
-            if was != now:
+            if was is not None and was != now:
                 raise RuntimeError("Could not rebuild the drawing: a script printed different output on replay.")
         if replayed.is_error:
             # Going on would hang later verdicts on a drawing that is not the one they judged.
@@ -764,10 +817,130 @@ def tools_for_run(run: AgentRun, *, root: Path | None = None, llm_client: llm.Ll
     return build_tool_group(rebuilt)
 
 
+UNAPPROVED_KIND = "diagram_svg_unapproved"
+_UNAPPROVED = (
+    "unapproved"  # the key in a run's outcome that records its fallback drawing: not the artifact's kind, because an
+)
+# artifact is stored once for all runs, and an identical drawing from another run would keep that run's kind
+
+
+class Unapproved(ApiModel):
+    """The drawing a run falls back to when the judge approved nothing, with what the code checks said about it."""
+
+    sha256: str
+    problems: list[str] = Field(default_factory=lambda: [])
+    quality: float | None = None
+
+
+def best_unapproved(
+    s: Session, run: AgentRun, spec: engine.RunSpec, *, root: Path | None
+) -> tuple[artifacts.ArtifactRef, Unapproved] | None:
+    """For a run the judge approved nothing in: of the versions it drew, the one the code checks find least wrong (problems
+    plus missing elements; the latest wins a tie), stored and recorded in the run's outcome so it is worked out once, can be
+    shown and scored, and is never mistaken for an approved drawing. None when it drew nothing that fits the brief, or the
+    run cannot be rebuilt."""
+    outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
+    if _UNAPPROVED in outcome:
+        known = Unapproved.model_validate(outcome[_UNAPPROVED])
+        try:
+            return artifacts.get_meta(s, known.sha256), known
+        except KeyError:
+            pass
+    try:
+        vs = rebuild_session(s, run, spec, root=root, client=None)
+    except (ValueError, KeyError, RuntimeError):
+        return None  # a replay that diverged is no reason to lose the run's result
+    candidates: list[tuple[int, str, checks.CheckReport]] = []  # (version, svg text, code checks)
+    try:
+        if isinstance(vs, DiagramSession):
+            drawings = {
+                v: d for v, d in {**vs.snapshots, vs.version: vs.drawing}.items() if d.shapes
+            }  # not a blank page
+            candidates = [(v, d.to_svg(), vs.report(d)) for v, d in sorted(drawings.items())]
+        else:
+            blank = svgsource.empty_source(vs.brief)
+            sources = {v: t for v, t in {**vs.snapshots, vs.version: vs.source}.items() if t != blank}
+            candidates = [(v, t, vs.report(t)) for v, t in sorted(sources.items())]
+    except (ValueError, KeyError, RuntimeError, svg_guard.SvgValidationError):
+        return None
+    best: tuple[int, int, str, checks.CheckReport] | None = None
+    for version, text, report in candidates:
+        try:
+            svg_guard.validate_and_measure_svg(text, pure_vector=True)
+        except (ValueError, svg_guard.SvgValidationError):
+            continue
+        if vs.brief.elements and len(report.missing) >= len(vs.brief.elements):
+            continue  # nothing of the brief is in it: not a result
+        wrong = len(report.problems) + len(report.missing)
+        if best is None or wrong <= best[0]:
+            best = (wrong, version, text, report)
+    if best is None:
+        return None
+    report = best[3]
+    ref = artifacts.store_bytes(
+        s, best[2].encode(), kind=UNAPPROVED_KIND, media_type="image/svg+xml", produced_by_run_id=run.id, root=root
+    )
+    quality = universal.quality(report.findings) if spec.context.get("arm") == svg_harness.ARM else None
+    got = Unapproved(sha256=ref.sha256, problems=list(report.problems), quality=quality)
+    run.outcome_json = json.dumps({**outcome, _UNAPPROVED: got.model_dump(mode="json")})
+    s.flush()
+    return ref, got
+
+
+def latest_unapproved(s: Session, run_id: int) -> artifacts.ArtifactRef | None:
+    """The fallback drawing recorded for a run that had no approved one, or None."""
+    row = s.get(AgentRun, run_id)
+    if row is None or not row.outcome_json:
+        return None
+    known = cast(dict[str, Any], json.loads(row.outcome_json)).get(_UNAPPROVED)
+    if known is None:
+        return None
+    try:
+        return artifacts.get_meta(s, Unapproved.model_validate(known).sha256)
+    except KeyError:
+        return None
+
+
 def latest_approved(s: Session, run_id: int) -> artifacts.ArtifactRef | None:
     """The last drawing the judge approved, as stored (`diagram_svg`), or None if none was."""
     accepted = store.accepted_drawings(s, run_id)
     return artifacts.get_meta(s, accepted[-1]) if accepted else None
+
+
+def start_note(start_model: str | None) -> str:
+    """What the author is told about the part `draft` it starts from, by where the draft came from: a sketch of simple shapes
+    (`layout:<planner>`), a specialist's drawing (of the layout's words, `layout:<planner>+<specialist>`, or of the whole brief), or each
+    element drawn on its own (`parts:<planner>[+<specialist>]`, `partsfull:...`)."""
+    model = start_model or ""
+    if model.startswith(gold.PREFIX):
+        return (
+            "A first drawing, made in one go from a simple description of the finished picture (its main shapes, their layout and colours), "
+            "is already in the picture as the part `draft` (its colours are the brief's). It has no labels and little detail: keep what is "
+            "right, change or replace what is not, add what is missing, and use remove_part on `draft` (or on its pieces) "
+            "once they are replaced."
+        )
+    if model.startswith((components.PREFIX, components.FULL_PREFIX)):
+        return (
+            "Each thing of the picture has already been drawn on its own, at the place planned for it, and put in the picture as the part "
+            "`draft` (one group per element, `draft__<id>`; its colours are the brief's). Nothing is placed against its neighbours yet and "
+            "no word is printed: assemble them. Keep the parts that are right, redraw or resize the ones that are not, make the brief's "
+            "relations hold, add the labels, draw anything missing (a thing may have no part), and use remove_part on `draft` (or on its "
+            "pieces) once they are replaced by your own elements."
+        )
+    if model.startswith("layout:") and not model.partition("+")[2]:
+        return (
+            "A rough layout sketch is already in the picture as the part `draft`: one simple shape per element at the position planned "
+            "for it (its colours are the brief's), with no detail and no words. Keep the arrangement where it is right, move or resize "
+            "what is not, draw each element properly in place of its block, add the labels, and use remove_part on `draft` (or on its "
+            "pieces) once they are replaced."
+        )
+    drawer = model.partition("+")[2] if model.startswith("layout:") else model
+    return (
+        f"A first drawing by {drawer or 'a specialist drawing model'} is already in the picture as the part `draft` "
+        "(its colours are the brief's). It knows nothing of the labels or the exact positions the brief asks for: keep what is "
+        "right, change or replace what is not, add what is missing, and use remove_part on `draft` (or on its pieces) "
+        "if it is not worth keeping."
+    )
 
 
 def run_diagram(
@@ -789,11 +962,18 @@ def run_diagram(
     start_xml: str | None = None,
     start_model: str | None = None,
     experiment: str | None = None,
+    judge_cites: bool = False,
+    judge_review: bool | None = None,
 ) -> DiagramResult:
     """Draw `brief` to the end (for `high` priority) and record the last approved drawing. `start_xml` (svg arm only) is a first
     drawing by a specialist model, `start_model`, placed as the part `draft` before the author's first turn: it is stored in the
     run's context, so a replay starts from the same drawing. `experiment` names the comparison the run belongs to (kept in the run's
     context, so its runs are found, read back and told apart from product runs by that name)."""
+    if judge_cites and arm != "svg":
+        raise ValueError("A citing judge is for the svg arm.")
+    if judge_review is True and arm != "svg":
+        raise ValueError("A reviewing judge is for the svg arm.")
+    review = arm == "svg" if judge_review is None else judge_review  # the svg arms review unless told not to
     if start_xml and arm != "svg":
         raise ValueError("A starting drawing is for the svg arm: the shapes arm draws from nothing.")
     fonts = resolve_fonts(brief, font_files)
@@ -820,7 +1000,14 @@ def run_diagram(
     client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
     if arm == "svg":
         svg_session = svg_harness.new_session(
-            brief, font_files=fonts, judge_model=judge_name, client=client, profile=profile, start_xml=start_xml
+            brief,
+            font_files=fonts,
+            judge_model=judge_name,
+            client=client,
+            profile=profile,
+            start_xml=start_xml,
+            judge_cites=judge_cites,
+            judge_review=review,
         )
         tools = svg_harness.build_tool_group(svg_session)
     else:
@@ -833,12 +1020,7 @@ def run_diagram(
         + f"\nYou have {max_turns} turns."
     )
     if start_xml:
-        user += (
-            f"\nA first drawing by {start_model or 'a specialist drawing model'} is already in the picture as the part `draft` "
-            "(its colours are the brief's). It knows nothing of the labels or the exact positions the brief asks for: keep what is "
-            "right, change or replace what is not, add what is missing, and use remove_part on `draft` (or on its pieces) "
-            "if it is not worth keeping."
-        )
+        user += "\n" + start_note(start_model)
     spec = engine.RunSpec(
         template_name=svg_harness.TEMPLATE if arm == "svg" else TEMPLATE,
         system_prompt=svg_harness.system_prompt(profiles.get(profile)) if arm == "svg" else SYSTEM_PROMPT,
@@ -858,6 +1040,8 @@ def run_diagram(
             profile,
             {"xml": start_xml, "model": start_model or ""} if start_xml else None,
             experiment,
+            judge_cites,
+            review,
         ),
     )
     run = engine.create_run(s, spec)
@@ -874,6 +1058,14 @@ def run_diagram(
     return result
 
 
+def _verdicts_in(result: dict[str, Any]) -> int:
+    """How many judge verdicts a recorded judge result stands for (one, or two when the judge was asked again about a repeat)."""
+    try:
+        return int(json.loads(str(result.get("text") or "{}")).get("verdicts") or 1)
+    except (json.JSONDecodeError, ValueError, AttributeError):
+        return 1
+
+
 def finalize(s: Session, run_id: int, *, root: Path | None = None, seconds: float = 0.0) -> DiagramResult:
     """The result of a finished (or parked) diagram run: the last approved drawing, what code still finds wrong with it,
     and what the judge cost."""
@@ -886,9 +1078,20 @@ def finalize(s: Session, run_id: int, *, root: Path | None = None, seconds: floa
     problems: list[str] = []
     quality: float | None = None
     render_sha: str | None = None
+    unapproved = False
     if svg is None:
-        notes.append("No drawing was approved by the judge, so there is no result.")
-    else:
+        picked = best_unapproved(s, row, spec, root=root)
+        if picked is None:
+            notes.append("No drawing was approved by the judge, and none was drawn, so there is no result.")
+        else:
+            svg, got = picked
+            unapproved = True
+            notes.append(
+                "UNAPPROVED: the judge approved no drawing, so the result is the drawn version the code checks find least wrong."
+            )
+            problems = got.problems
+            quality = got.quality
+    if svg is not None:
         _, data = artifacts.read_bytes(s, svg.sha256, root=root)
         text = data.decode()
         svg_guard.validate_and_measure_svg(text, pure_vector=True)
@@ -897,13 +1100,18 @@ def finalize(s: Session, run_id: int, *, root: Path | None = None, seconds: floa
         render_sha = artifacts.store_bytes(
             s, rendered, kind="diagram_render", media_type="image/png", produced_by_run_id=run_id, root=root
         ).sha256
-        vs = rebuild_session(s, row, spec, root=root, client=None)
-        approved = vs.approved_report()
-        problems = approved.problems
-        if spec.context.get("arm") == svg_harness.ARM:
-            quality = universal.quality(approved.findings)
+        if not unapproved:
+            vs = rebuild_session(s, row, spec, root=root, client=None)
+            approved = vs.approved_report()
+            problems = approved.problems
+            if spec.context.get("arm") == svg_harness.ARM:
+                quality = universal.quality(approved.findings)
     if summary.status == "budget_exhausted":
-        notes.append("The run stopped on its budget; the result is the last drawing the judge approved.")
+        notes.append(
+            "The run stopped on its budget before the judge approved anything."
+            if unapproved
+            else "The run stopped on its budget; the result is the last drawing the judge approved."
+        )
     results = [
         cast(dict[str, Any], json.loads(e.payload_json))
         for e in s.scalars(select(RunEvent).where(RunEvent.run_id == run_id, RunEvent.kind == "tool_result"))
@@ -914,13 +1122,24 @@ def finalize(s: Session, run_id: int, *, root: Path | None = None, seconds: floa
         for r in results
         if r.get("name") == "judge" and not r.get("is_error") and '"verdict": "reverted"' not in str(r.get("text"))
     ]
+    last_verdict: dict[str, Any] = {}
+    if judged:
+        try:
+            last_verdict = cast(dict[str, Any], json.loads(str(judged[-1].get("text") or "{}")))
+        except json.JSONDecodeError:
+            last_verdict = {}
+    stalled = (
+        str(last_verdict.get("finding") or "") if last_verdict.get("stalled") and summary.status == "blocked" else ""
+    )
     return DiagramResult(
         run=summary,
+        stalled=stalled,
         svg_sha256=svg.sha256 if svg is not None else None,
         render_sha256=render_sha,
-        judgements=len(judged),
-        judge_cost_usd=judge.spend_note(s, run_id, judge.JUDGE_TEMPLATE),
-        approved=svg is not None,
+        judgements=sum(_verdicts_in(r) for r in judged),
+        judge_cost_usd=judge_cost(s, run_id),
+        approved=svg is not None and not unapproved,
+        unapproved=unapproved,
         problems=problems,
         quality=quality,
         notes=notes,

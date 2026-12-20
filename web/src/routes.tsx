@@ -1,11 +1,15 @@
 // The app's route tree, shared by main.tsx, jsdom tests, and Storybook stories.
 import type { RouteObject } from 'react-router'
+import { ArmsScreen } from './screens/ArmsScreen'
 import { Layout } from './screens/Layout'
 import { BenchDetailScreen } from './screens/BenchDetailScreen'
 import { BenchScreen } from './screens/BenchScreen'
 import { LearningsScreen } from './screens/LearningsScreen'
 import { NotFoundScreen } from './screens/NotFoundScreen'
+import { ClustersScreen } from './screens/ClustersScreen'
 import { ProblemsScreen } from './screens/ProblemsScreen'
+import { AuthoringRunScreen } from './screens/AuthoringRunScreen'
+import { AuthoringScreen } from './screens/AuthoringScreen'
 import { RoundReviewScreen } from './screens/RoundReviewScreen'
 import { RoundReviewsScreen } from './screens/RoundReviewsScreen'
 import { ReviewsScreen } from './screens/ReviewsScreen'
@@ -26,10 +30,14 @@ export const routes: RouteObject[] = [
       { path: 'vectorise', element: <VectoriseScreen /> },
       { path: 'vectorise/:id', element: <VectoriseDetailScreen /> },
       { path: 'reviews', element: <ReviewsScreen /> },
+      { path: 'reviews/arms', element: <ArmsScreen /> },
+      { path: 'authoring', element: <AuthoringScreen /> },
+      { path: 'authoring/:id', element: <AuthoringRunScreen /> },
       { path: 'round-reviews', element: <RoundReviewsScreen /> },
       { path: 'round-reviews/:id', element: <RoundReviewScreen /> },
       { path: 'bench', element: <BenchScreen /> },
       { path: 'bench/:id', element: <BenchDetailScreen /> },
+      { path: 'issues', element: <ClustersScreen /> },
       { path: 'problems', element: <ProblemsScreen /> },
       { path: 'learnings', element: <LearningsScreen /> },
       { path: 'templates', element: <TemplatesScreen /> },

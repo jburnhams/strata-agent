@@ -59,6 +59,8 @@ def test_a_task_is_reviewed_by_the_production_pipeline_and_exported_in_the_contr
     assert (f["file"], f["start_line"], f["end_line"], f["producer"]) == ("src/app.py", 13, 13, "strata-agent")
     assert FINDING["title"] in f["message"]
     assert "ZeroDivisionError" in f["message"]
+    assert out["diff_chars"] > 0  # the size of the pull request, for bench/bysize.py
+    assert out["files"] >= 1
 
 
 def test_a_review_with_no_findings_is_an_empty_list_not_a_failure(

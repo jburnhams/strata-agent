@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router";
 import { ThemeProvider } from "strata-react";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../src/App";
+import { FEATURE_COUNTS } from "../src/content/siteData";
 
 afterEach(() => {
   cleanup();
@@ -22,8 +23,9 @@ describe("strata-agent documentation site", () => {
   it("renders the overview page with snapshot metrics and findings", () => {
     renderAt("/");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/local-first agent platform/i);
-    expect(screen.getByText(/15 \/ 23/)).toBeInTheDocument();
-    expect(screen.getByText(/Three recorded evaluation findings/i)).toBeInTheDocument();
+    const done = FEATURE_COUNTS.implemented;
+    expect(screen.getByText(`${done} / ${FEATURE_COUNTS.total}`)).toBeInTheDocument();
+    expect(screen.getByText(/Recent recorded evaluation findings/i)).toBeInTheDocument();
     expect(screen.getByText(/Agentic-coded repository/i)).toBeInTheDocument();
   });
 
@@ -31,7 +33,9 @@ describe("strata-agent documentation site", () => {
     renderAt("/architecture");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Architecture and design boundaries/i);
     expect(screen.getByText("FEAT-RUN-ENGINE")).toBeInTheDocument();
-    expect(screen.getByText("FEAT-DELEGATION-OBO")).toBeInTheDocument();
+    expect(screen.getByText(/The design against the code/)).toBeInTheDocument();
+    expect(screen.getByText("DEC-KEEL-AUTHORED-ARTIFACTS")).toBeInTheDocument();
+    expect(screen.getAllByText(/FEAT-DELEGATION-OBO/).length).toBeGreaterThan(0);
   });
 
   it("renders the code review page with pipeline and tools table", () => {
@@ -46,7 +50,25 @@ describe("strata-agent documentation site", () => {
     renderAt("/evals");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Evaluations, back-tests, and negative results/i);
     expect(screen.getByText(/88% \(28\)/)).toBeInTheDocument();
+    expect(screen.getByText("EVAL-REVIEWBENCH-PASSES", { selector: "span" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /SVG drawing/ })).toBeInTheDocument();
     expect(screen.getByText(/Retrospect tool prompt A\/B/i)).toBeInTheDocument();
+  });
+
+  it("renders the SVG drawing page with the gallery and experiment tables", () => {
+    renderAt("/drawing");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Drawing a picture from a written brief/i);
+    expect(screen.getAllByRole("img").length).toBeGreaterThan(20);
+    expect(screen.getByText(/Specialist text-to-SVG models against the author agent/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/aorta hangs free/i).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("renders the memory page with the trials and live counts", () => {
+    renderAt("/memory");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Memory and retrospectives/i);
+    expect(screen.getByText("EVAL-RETROSPECT-AB", { selector: "span" })).toBeInTheDocument();
+    expect(screen.getByText("None yet")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Designed but not built/i })).toBeInTheDocument();
   });
 
   it("renders the process page explaining agentic coding and shared stack", () => {

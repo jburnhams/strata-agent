@@ -4,6 +4,8 @@ import { IconButton, useColorScheme } from "strata-react";
 import { REPO_URL, SNAPSHOT_DATE, STRATA_VOICE_URL } from "./content/siteData";
 import { ArchitecturePage } from "./pages/ArchitecturePage";
 import { EvalsPage } from "./pages/EvalsPage";
+import { DrawingPage } from "./pages/DrawingPage";
+import { MemoryPage } from "./pages/MemoryPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { ProcessPage } from "./pages/ProcessPage";
 import { ReviewPage } from "./pages/ReviewPage";
@@ -12,6 +14,8 @@ const NAV_ITEMS = [
   { to: "/", label: "Overview", end: true },
   { to: "/architecture", label: "Architecture" },
   { to: "/review", label: "Code Review" },
+  { to: "/drawing", label: "SVG Drawing" },
+  { to: "/memory", label: "Memory" },
   { to: "/evals", label: "Evals" },
   { to: "/process", label: "Process" },
 ];
@@ -65,6 +69,8 @@ export function App() {
           <Route path="/" element={<OverviewPage />} />
           <Route path="/architecture" element={<ArchitecturePage />} />
           <Route path="/review" element={<ReviewPage />} />
+          <Route path="/drawing" element={<DrawingPage />} />
+          <Route path="/memory" element={<MemoryPage />} />
           <Route path="/evals" element={<EvalsPage />} />
           <Route path="/process" element={<ProcessPage />} />
         </Routes>
@@ -72,8 +78,9 @@ export function App() {
         <footer className="mt-12 rounded-surface border border-border bg-surface-sunken p-4 type-caption text-muted-foreground">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>
-              <strong className="text-foreground">Provenance:</strong> Agentic-coded repository; site prose generated
-              with{" "}
+              <strong className="text-foreground">Provenance:</strong> Agentic-coded repository. The Evals, Code Review and SVG
+              Drawing pages are generated from the evaluation records and run data (<code className="font-mono">site/scripts/build_data.py</code>);
+              their prose was written from those records by Claude, and the earlier page prose was generated with{" "}
               <a href={STRATA_VOICE_URL} target="_blank" rel="noreferrer" className="text-primary hover:underline">
                 strata-voice
               </a>{" "}
