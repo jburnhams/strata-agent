@@ -1,6 +1,6 @@
 # One authoring engine, a kind for each artifact
 
-Status: **engine v1 built** (`src/strataagent/authoring/`, 2026-12-17: session, tools, runner, candidates and tables, tested with fake kinds; no real kind yet; the Round spec kind is next). The pattern is adopted in agent-design `spec/keel/tools-and-agents.md` §4j ([agent-design #61](https://github.com/jburnhams/agent-design/pull/61)); this note says how `strata-agent` gets there. Asked by Jonathan while planning agents that create, edit and judge Flashtap round specs: stories, lessons, redraw and diagrams already do the same job, so build the engine once and hand each artifact a kind.
+Status: **shared revision, selected tool groups and replay mechanisms built for eight kinds** (2026-12-20): round spec, lesson, story, SVG-source diagram, structured-shape diagram, redraw, direct SVG vectorisation and scene-candidate vectorisation. Agent-design §4j, amended for this practical consolidation, is the contract. The invariant is the durable lifecycle, not a mandatory tool roster, model-judge style or edit language. The diagram-first session and vector legacy path remain available for comparison; redraw pixel tools come from the shared `redraw/pixeltools.py` library, not the deleted harness. Domain tools are reused rather than rewritten.
 
 ## What is the same today, and what is copied
 
@@ -26,25 +26,54 @@ strataagent/authoring/
   tools.py      the generic tool group built from a Kind
   runner.py     run_authoring(kind, brief): models rule, engine run, result, candidates
   candidates.py the candidate table and its queries
-  kinds/        round_spec.py first, lesson.py second, story.py third, diagram_svg.py fourth, redraw.py fifth
+
+  kinds/        round_spec, lesson, story, diagram_svg, diagram_shapes, redraw,
+                vectorise_svg (direct submission), vectorise_scene (regions and fitted candidates)
+
 ```
 
 A **Kind** supplies (all plain functions or small dataclasses; the harness never imports a kind by name):
 
 | Part | What it is |
 |---|---|
-| `name`, `system_prompt`, `template` | what the author is told, the template name for the ledger |
-| `brief_schema` | pydantic model of what a run starts from; `public(brief)` drops keys that start `_` (hidden from every model) |
-| `artifact` | `empty()`, `canonical(artifact) -> str` (the text a hash is made of), `parse(text)`, `shape_problems(artifact)` |
-| `patch` | how a change applies: `apply(artifact, change) -> artifact` or an error; exact replacement for text kinds, shape/part operations for drawings |
+| `name`, `system_prompt`, `criteria` / `criteria_for` | artifact identity and instructions; runner can preserve a legacy template name such as an original vector arm |
+| `artifact_schema`, `canonical`, `shape_problems` | what an artifact looks like, what its stable text hash is, and what is structurally refused; `starter` is optional rather than a mandatory `empty()` |
+| `patch_schema`, `apply_patch` | how a change applies atomically: exact replacement for text kinds, structured shape/part operations for others; domain operations beyond generic write/edit go through the selected `ToolBinding` |
 | `code_checks(brief, artifact)` | the computed layer: `[(where, message)]` |
-| `readers` | an ordered list of `Reader(name, model_setting, run(brief, artifact, model) -> Verdict, passes(verdict) -> (bool, [reasons]), max_calls)`; `judge` and `sanity` are readers, `structure` is another. A reader may show images: `render(artifact)` is the harness's job, the same renderer for every version |
+| `readers` | `Reader(name, model_key, run, passes, max_calls, sources, wants_context, repeat_reask)`; `judge` and `sanity` are only some examples. `ReaderContext` gives artifact/tool context, the run's model client and any repeated complaint, while replay reconstructs its reading rather than asking again |
 | `score(brief, artifact, readings)` | the numbers a candidate is ranked by: a computed half and a judged half; the best total is a proposal only |
-| `adopt(artifact, result)` | what a person's yes does (open a PR, add a row, write a file); never run by the agent |
+| `starter`, `starter_name` | the optional deterministic first artifact and its recorded origin; `prepare_session` supplies DB-backed source/region/domain state through ToolContext |
+| `extra_tools` | kind-selected `ToolBinding`s (`ToolSpec`, replay declaration and group); only deterministic mutators are replayed. Explicit `replay_recorded` handlers restore a recorded model-driven operation without invoking its child model again |
+| `record_result` | existing application recording on terminal completion (vector corpus + approval); adoption and any external effect remain on their established authorised path, not an agent-defined `adopt` step |
+| `prepare_session` | bootstrap the domain and selected tools through the actual run/db/artifact context; required before binding for vectorisation |
+| `write_tool`, `edit_tool` | optional generic whole-write or patch: direct SVG uses `submit_svg`, fitted scenes use candidate replacement instead of a forced textual patch |
 
 The engine enforces what is not a kind's choice: the models are passed to `run_authoring(kind, brief, models)` (`models` names the author and each reader's model, from the settings the kind names; they are not part of the brief, which the models see), and one model may fill every role (the author and each reader have different prompts, so they are not the same check; `run_authoring` only refuses a role with no model); `Complete(done)` is refused unless the code checks find nothing and every reader has read the exact current hash and passed it; the result is the last text that passed, stored as a draft artifact; a restarted run rebuilds from the ledger and does not ask a reader twice; the author may use a **scripted edit loop** instead of free tool use (`best_of_n`: one draft, at most N edits, each from the best candidate, told its weakest score categories), which writes the same candidate rows.
 
-## Candidates
+## Consolidation and proof: starter, atomic revision and recovery
+
+`Session.set_artifact` is the shared atomic revision seam. All successful write/edit and selected domain mutations converge there, producing one candidate with a parent, canonical digest, operation/arguments and code problems. `ToolGroup.get_spec` resolves task tool definitions for adapters; `ToolBinding`s record the selected group names in `RunSpec.context.tool_groups`. A changed configuration refuses worker replay.
+
+`Kind.prepare_session` runs before binding with a real DB session and artifact root; a vector baseline supplies its source, fitted region catalogue and proposals so they are not inferred from an SVG render. A deterministic `starter` becomes an initial candidate whose origin is explicit. Read-only operations need no replay. Deterministic mutations declare it, and must restore auxiliary state deterministically through the real handlers. Second-model readers and delegated child models are never paid for again during rebuild; `finding`, `finding_repeats` and `reader_call_count` preserve that history. Finalization is durable, not a status flag written optimistically. `record_result` runs while the saved row is `finalizing`, with that pending marker committed before domain helpers commit their own artifacts or approval records; only a successful callback moves the saved row to its terminal status. A worker can therefore rebuild and retry after failure. A gate tied to the exact originating run and pipeline proves that vector recording already reached approval: a completed or human-decided gate is not reopened, and its recorded candidate is preserved instead of duplicated.
+
+A repeated complaint triggers one considered re-ask and then lets a subsequent matching complaint permit a blocked, stalled outcome. The redraw kind forwards that raw complaint to its legacy judge, whose own single formatting step supplies the reconsidering instruction in both ordered calls; it does not receive a pre-formatted wrapper. `same` with good-enough preserves the approved candidate's completion evidence despite a revert; a worse or unverified result cannot remove it. Equivalent outcome preservation and replay are tested directly, not only by type inspection. A selected model or model-spawning tool is never replayed silently.
+
+A failed sandbox program's undo restores the actual `Session.state` mapping, rather than writing a nonexistent runtime attribute. The task-state undo is extracted as `_code_undo`, so its record/candidate/approval/cache guarantees are tested without requiring a hosted interpreter. The existing host-function integration test also exercises an actual failing program and checks that artifact, version and kind-local state remain unchanged. Rebuild and replay use the same selected `ToolContext` rather than reconstructing an equivalent context partway through.
+
+### SVG-specific groups
+
+- `authoring/svg_tools.py` adapts the SVG-source and structured-shape handlers and composes the shared redraw pixel tools. `diagram_shapes` uses `strata_python.svg.Drawing`, compiles it for the reviewing second model, and reuses the original structural checks.
+- Raw SVG keeps `get_svg`, `list_parts`, `set_part`, `remove_part`, `render`, `compare`, `lint` and `measure`; structured diagrams keep their shape operations. Selection is a tool-group choice, not an experimental-profile switch forced on all kinds.
+- Reference redraw includes `colours`, `sample_colour`, `set_white_point`, `trace_pattern`, `fit_lattice`, `trace_parts`, `compare` and `check_positions`. Existing colour correction and tracing state survives worker recovery through the real task code.
+- Optional SVG model groups are `draw_section` and `specialist_part`. A section is reconstructed from its recorded parts, not another child run. **[Correction after review]:** a successful section stores the complete validated `applied` groups as a `tool_output` artifact tied to that exact tool and originating run. Replay uses that structured artifact when present rather than the engine’s bounded event text; a truncated event whose full result was never retained cannot be replayed safely and fails explicitly. Its empty-drawing fallback uses the diagram kind's filtered brief decoder, preserving private tool-selection/source metadata while keeping it out of the diagram schema and returning validation errors as tool results rather than escaping exceptions. `specialist_part` uses the existing strata-models role and `specialist.fit` to return a single fitted part without changing the artifact; an ordinary deterministic `set_part` then records the change. Neither operation invokes a model during replay. These groups are explicit selections, not replacements for the evaluated default SVG-source profile. Unknown group names fail before any model call.
+- `vectorise_svg` exposes `submit_svg`; `vectorise_scene` keeps inspection, regions, fitted candidates, residuals, splits, hatching, deterministic controllers and rollback. Both keep corpus metrics and the old approval mechanism. Numerical selection is labelled metric-best, not a second-model approval. An explicit arm-specific model wins as supplied by the runner; without one, the vector kind falls back to the canonical legacy arm model rather than duplicating its model id.
+
+The private legacy vector runner was removed after comparisons of a real fitted candidate, rollback and read-only delegation, and batched approval recovery. Existing historical vector runs keep their established rebuild and approval paths. Read-only sub-agents still delegate through the model service, without replaying those calls. Other experimental diagram profiles still follow their measurements; availability is not default adoption.
+
+## Remaining proof work
+
+This pass is not a claim of universal parity or quality improvement. Original text-task and diagram entry points remain live; the old redraw harness is already retired upstream (#186) and is not restored. Before another loop retires, measure whichever changes matter for its kind (approval/status, restart/recovery, turns and cost), rather than creating an exhaustive benchmark matrix for a mechanical refactor. Untested does not mean unused: many tests exercise real PIL/SVG renders, real fitters, SQLite and the worker, but no multi-corpus old-versus-new evaluation has been run.
+
 
 New to this repo. Flashtap's database already has the shape for stories (`stories`, `story_candidates`, `story_scores`, `story_runs`, `story_marks`, recorded by Flashtap from `stories.best_of_n`); `strata-agent` records no candidates today, and its story and lesson runs keep only the last passing text. The tables below are the kind-neutral version, in strata-agent's database:
 
@@ -97,13 +126,15 @@ Round spec: the `kind-dossier` (the kind's skills with what the programmes say o
 
 ## Fourth kind: a diagram (SVG)
 
-`authoring/kinds/diagram_svg.py` is the svg arm of the diagram task in its plainest profile (`direct_xml`): the brief is the task's `DiagramBrief`, the artifact `{"svg": text}`, a patch exact replacements (`svgsource.patch`), the code checks `svgsource.check_source` (palette, words, labels, text layout, universal findings, every element and relation), and the judge the task's own **reviewing** judge (`diagrams.review.review_step`: a read-only child run with both sources, the diff, the code's measurements, both renders and tools to look closer; it left 0 of 47 judgements unverified where the pairwise judge left 13 of 65, eval 2026-12-19) in **keep-revert** mode: the approved drawing comes back when the step is not better. A relation that held in the approved drawing and no longer does is reverted without asking a judge. Not carried over, on the evidence of the earlier evals (inspect tools were worse; layout-first, the specialist and SVGThinker starts were no better than the agent alone; the code-mode profile was no better than plain XML at the same cost): part-wise tools, code mode, the profile ladder, section sub-agents, the specialist drawing model. Each would become a generic engine tool if it earned it.
+`authoring/kinds/diagram_svg.py` is the svg arm of the diagram task in its plainest profile (`direct_xml`): the brief is the task's `DiagramBrief`, the artifact `{"svg": text}`, a patch exact replacements (`svgsource.patch`), the code checks `svgsource.check_source` (palette, words, labels, text layout, universal findings, every element and relation), and the judge the task's own **reviewing** judge (`diagrams.review.review_step`: a read-only child run with both sources, the diff, the code's measurements, both renders and tools to look closer; it left 0 of 47 judgements unverified where the pairwise judge left 13 of 65, eval 2026-12-19) in **keep-revert** mode: the approved drawing comes back when the step is not better. A relation that held in the approved drawing and no longer does is reverted without asking a judge. The optional tool groups are described above: part-wise editing and section/specialist profiles, and the drawn code-mode option. Availability is not a default recommendation: existing evaluations rejected some of those profiles, while the mechanisms remain available for real-task experimentation.
 
 Three **generic engine additions** came with it (any kind may use them): `Kind.criteria_for(brief)` (the acceptance criteria depend on the brief: a diagram's are its requirements), `Kind.render(brief, artifact)` (the artifact as a picture, shown to the author after every `write` and `edit` as an artifact ref it can open with `InspectImage`), and `Reader.wants_context` (the reader is given a `ReaderContext`: the author's tool context and the run's model client, so a judge can store pictures and spawn child runs).
 
 ## Fifth kind: a redraw
 
+
 `author redraw BRIEF.json`: the redraw task (docs/still-redraw.md) in its plainest profile as a keep-revert kind. The brief is `{image: path, brief, criteria, background}`; the picture is read from the path (the run records the path, never the picture, so a private still stays out of repositories) and is shown to the author at the start (the generic `Kind.reference`, stored as an artifact and passed as the run's first image). The artifact is `{"shapes": [...]}` (the shapes of `strata_python.svg.Drawing`, sized as the picture, labels as `text` shapes drawn in the bundled font: a render draws a label only in a font file it is given, and without one the label was silently blank); a patch is `{add, edit, remove}`; the code check is that the drawing renders; the judge is the task's own pairwise judge in both orders (`redraw.judge.judge_step`, models `author` and `judge`, defaults `redraw_model` and `redraw_judge_model`). The pixel tools of the old redraw task are the kind's own tools (`Kind.extra_tools`, `redraw/pixeltools.py`): `colours`, `sample_colour`, `set_white_point`, `trace_parts`, `trace_pattern`, `fit_lattice`, `list_shapes`, `compare`, `check_positions`; the ones that change the drawing (`set_white_point`, `trace_parts`, `trace_pattern`, `check_positions`) set it on the session like a `write` and are replayed on a rebuild (`Kind.replayed_tools`). The old task (`strata-agent redraw`, `redraw/harness.py`) was removed on 2026-12-20; its after-run retrospective was not ported (`strata-agent retrospective RUN_ID` is generic and still runs on any run).
+
 
 ## Code mode (a drawn option)
 

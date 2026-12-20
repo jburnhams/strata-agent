@@ -101,6 +101,28 @@ def test_a_judge_that_cannot_run_is_an_error_not_a_verdict(brief: dict[str, Any]
         rk.judge_reader(brief, {"shapes": []}, "m", None, _ctx())
 
 
+def test_repeated_judge_complaints_reach_the_legacy_step_once_without_double_formatting(
+    brief: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+):
+    asked: list[dict[str, Any]] = []
+
+    def fake(_ctx_: Any, **kw: Any) -> Judgement:
+        asked.append(kw)
+        return Judgement(verdict="better", done="yes", worst_part="edges", reason="closer")
+
+    complaint = "the barn has drifted outside the drawing"
+    monkeypatch.setattr(rk.judge, "judge_step", fake)
+    monkeypatch.setattr(rk.artifacts, "store_bytes", lambda _s, data, **_k: SimpleNamespace(sha256=f"sha{len(data)}"))
+    ctx = ReaderContext(
+        tool=SimpleNamespace(session=None, run_id=1, artifact_root=None),
+        client=object(),
+        previous_finding=complaint,
+    )
+    rk.judge_reader(brief, {"shapes": [SHEET]}, "m", None, ctx)
+    assert asked[0]["repeat_note"].count(complaint) == 1
+    assert asked[0]["repeat_note"] == complaint
+
+
 def test_a_text_shape_is_drawn_in_the_bundled_font(brief: dict[str, Any]):
     label = {"id": "label", "kind": "text", "params": {"x": 5, "y": 40, "size": 30, "text": "Hello"}, "fill": "#000000"}
     data, _media = rk.render_png(brief, {"shapes": [label]})

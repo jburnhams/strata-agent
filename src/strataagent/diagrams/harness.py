@@ -168,9 +168,16 @@ class DiagramSession:
 
 
 def new_session(
-    brief: DiagramBrief, *, font_files: list[str], judge_model: str, client: llm.LlmClient | None
+    brief: DiagramBrief,
+    *,
+    font_files: list[str],
+    judge_model: str,
+    client: llm.LlmClient | None,
+    initial: Drawing | None = None,
 ) -> DiagramSession:
-    blank = Drawing(width=brief.width, height=brief.height, background=brief.background, font_family=brief.font_family)
+    blank = initial or Drawing(
+        width=brief.width, height=brief.height, background=brief.background, font_family=brief.font_family
+    )
     s = DiagramSession(
         brief=brief,
         font_files=font_files,

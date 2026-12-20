@@ -179,6 +179,7 @@ def review_step(
     model: str,
     client: llm.LlmClient,
     cite: bool = True,
+    repeat_note: str = "",
 ) -> Judgement:
     """Review `candidate` against `approved`; raises `JudgeFailed` when no verdict could be had (nothing is then decided)."""
     store = harness.store_artifact
@@ -206,6 +207,8 @@ def review_step(
         f"- approved render, high resolution: artifact://{approved_hi.sha256}\n"
         f"- candidate render, high resolution: artifact://{candidate_hi.sha256}\n"
     )
+    if repeat_note:
+        task += "\n" + repeat_note
     spec = engine.RunSpec(
         template_name=REVIEW_TEMPLATE,
         system_prompt=REVIEW_PROMPT,

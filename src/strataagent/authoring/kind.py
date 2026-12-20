@@ -1,14 +1,21 @@
 """What a kind of artifact supplies to the authoring engine, and what the engine does not leave to a kind.
 
 A kind is a definition: the brief, the artifact and how it is patched, the computed checks, the readers (judge, sanity,
-anything else that reads the artifact and says pass or not) and what adopting a result means. The harness is
-`session.py`, `tools.py` and `runner.py`; none of them names a kind."""
+anything else that reads the artifact and says pass or not), its starter and selected tool groups. The harness is
+`session.py`, `tools.py` and `runner.py`; none of them names a kind. Extra tool state is deterministic and replayable;
+external side effects are not hidden in artifact tools.
+"""
 
 import hashlib
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+from strataagent.authoring.diagnostics import complaint_of
+
+if TYPE_CHECKING:
+    from strataagent.tools import ToolContext, ToolSpec
 
 Verdict = dict[str, Any]
 Artifact = Any
@@ -17,12 +24,28 @@ JudgementMode = Literal["gate", "keep_revert"]
 
 
 @dataclass(frozen=True)
+class ToolBinding:
+    """One kind-selected tool, explicitly declared replayable only when its effects are deterministic and durable."""
+
+    spec: "ToolSpec"
+    replay: bool = False
+    group: str = ""
+    # Model-driven effects: restore from this recorded result rather than running the model again.
+    replay_recorded: Callable[["ToolContext", dict[str, Any], dict[str, Any]], Any] | None = None
+
+
+@dataclass(frozen=True)
 class ReaderContext:
-    """What a reader that needs the run itself is given: the author's tool context (to store artifacts and spawn child
-    runs, as a judge looking at pictures does) and the run's model client."""
+    """The context of one reading: the author's tool context (artifacts and sub-agents) and its model client.
+
+    The two repeat fields are set by the engine only when a reader that opted into repeated-complaint handling is
+    asked again. A reader may use them to look harder rather than merely repeat the same verdict.
+    """
 
     tool: Any  # strataagent.tools.ToolContext
     client: Any  # strataagent.llm.LlmClient | None
+    previous_finding: str = ""
+    finding_repeats: int = 0
 
 
 # A reader is asked (brief, artifact, model, approved): `approved` is the approved version in keep-revert mode (the
@@ -59,6 +82,8 @@ class Reader:
         str, ...
     ] = ()  # names of the kind's sources this reader is given (its brief gets them as `_sources`)
     wants_context: bool = False  # the reader function takes a fifth argument, a `ReaderContext`
+    complaint: Callable[[Verdict], str] = complaint_of  # complaint for progress tracking (empty when there is none)
+    repeat_reask: bool = False  # opt in to one re-ask on the second matching complaint (requires wants_context)
 
 
 @dataclass(frozen=True)
@@ -100,6 +125,14 @@ class Kind:
         str, ...
     ] = ()  # names of extra tools whose calls a rebuild replays (those that change the artifact)
     min_versions_before_giving_up: int = 0  # a blocked/failed `Complete` is refused until this many versions were tried
+    starter: Callable[[Brief], Artifact] | None = None  # an optional deterministic first artifact
+    starter_name: str = "blank"  # recorded when the starter creates a candidate; "blank" if the author writes first
+    write_tool: bool = True  # suppress when a domain requires its own whole-artifact mutation
+    edit_tool: bool = True  # while preserving common commits, checks, readers, replay and completion
+    # Record existing application outcomes (e.g. a candidate + approval) on completion, never arbitrary external effects.
+    record_result: Callable[..., Any] | None = None
+    # Initialize domain state through ToolContext before binding/replay (reads only; run id may be 0 before creation).
+    prepare_session: Callable[..., Any] | None = None
 
     def criteria_of(self, brief: Brief) -> list[str]:
         return list(self.criteria_for(brief)) if self.criteria_for is not None else list(self.criteria)
@@ -120,5 +153,8 @@ def register(kind: Kind) -> Kind:
         raise ValueError(f"Kind {kind.name}: reader names must be unique and not one of {sorted(reserved)}.")
     if kind.mode == "keep_revert" and len(kind.readers) != 1:
         raise ValueError(f"Kind {kind.name}: a keep-revert kind has exactly one judge.")
+    for reader in kind.readers:
+        if reader.repeat_reask and not reader.wants_context:
+            raise ValueError(f"Kind {kind.name}: a repeated-question reader needs ReaderContext ({reader.name}).")
     KINDS[kind.name] = kind
     return kind

@@ -18,6 +18,7 @@ from strata_python.svg import SvgValidationError, render
 
 from strataagent import settings
 from strataagent.authoring.kind import Kind, Reader, ReaderContext, Verdict, register
+from strataagent.authoring.svg_tools import raw_svg_tools
 from strataagent.diagrams import fonts, harness, judge, review, svgsource
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.redraw.judge import settles
@@ -56,6 +57,16 @@ def _brief(brief: Mapping[str, Any]) -> DiagramBrief:
 def _fonts(b: DiagramBrief) -> list[str]:
     """The font files the brief's labels are drawn and measured in (the bundled family, or the configured file)."""
     return fonts.font_files_for(b.font_family, None, settings.diagram_font())
+
+
+def diagram_brief(brief: Mapping[str, Any]) -> DiagramBrief:
+    """Decode a persisted artifact brief using the diagram task's schema."""
+    return _brief(brief)
+
+
+def font_files_for(brief: DiagramBrief) -> list[str]:
+    """Font files for drawing and measuring this brief's labels."""
+    return _fonts(brief)
 
 
 def _svg(artifact: Any) -> str:
@@ -161,6 +172,7 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
             font_files=files,
             model=model,
             client=rc.client,
+            repeat_note=judge.RECONSIDER.format(finding=rc.previous_finding) if rc.previous_finding else "",
         )
     except judge.JudgeFailed as e:
         raise RuntimeError(f"the judge could not run: {e}") from e
@@ -233,6 +245,7 @@ DIAGRAM_SVG = register(
         apply_patch=apply_patch,
         code_checks=code_checks,
         render=render_png,
+        extra_tools=raw_svg_tools,
         readers=(
             Reader(
                 "judge",
@@ -242,6 +255,7 @@ DIAGRAM_SVG = register(
                 model_key="judge",
                 max_calls=MAX_JUDGEMENTS,
                 done=judge_done,
+                repeat_reask=True,
                 wants_context=True,
             ),
         ),

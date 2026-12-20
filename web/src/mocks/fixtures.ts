@@ -778,6 +778,7 @@ export const roundReviewDoc: RoundReviewDoc = {
       body: 'The /t/ clip is heard as another word, so the sound is never said.',
       evidence: 'Listen returned "Let’s go."',
       confidence: 'medium',
+      word_change: null,
       suggestion: 'Remake the clip.',
     },
     {
@@ -788,6 +789,7 @@ export const roundReviewDoc: RoundReviewDoc = {
       body: 'Every sampled round keys a single letter.',
       evidence: 'ShowKey on all rounds',
       confidence: 'medium',
+      word_change: null,
       suggestion: '',
     },
   ],

@@ -11,7 +11,6 @@ import hashlib
 import json
 import re
 import tempfile
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -22,9 +21,9 @@ from strata_python.contracts import ApiModel
 from strata_python.svg import guard as svg_guard
 from strata_python.svg import render
 
-from strataagent import artifacts, engine, gates, llm, mcp_client, settings, store
+from strataagent import artifacts, engine, gates, llm, mcp_client, settings
 from strataagent.builtins import keel_builtin_tools, make_spawn_subagent_tool
-from strataagent.models import AgentRun, PipelineRun, RunEvent, VectorCandidate, VectorItem
+from strataagent.models import AgentRun, Gate, PipelineRun, RunEvent, VectorCandidate, VectorItem
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 from strataagent.vectorise import arm_b, fitters, metrics, residuals, scene, sweep
 
@@ -177,6 +176,11 @@ def _init_session(
 
 # Most regions or residuals one tool answer lists; the rest are counted.
 LIST_LIMIT = 25
+
+
+def start_vector_session(s: Session, item: VectorItem, *, policy: scene.PolicyName, root: Path | None) -> VectorSession:
+    """Load the source and construct its deterministic baseline, for either vector engine."""
+    return _init_session(s, item, policy=policy, root=root)
 
 
 def _region_id(args: dict[str, Any]) -> str:
@@ -1208,67 +1212,21 @@ def run_agent_arm(
     llm_client: llm.LlmClient | None = None,
     root: Path | None = None,
 ) -> AgentArmResult:
-    """Execute (for `priority='high'`) or submit/park (for `normal`/`low`) one agentic vectorisation arm."""
-    item = s.get(VectorItem, item_id)
-    if item is None:
-        raise KeyError(f"There is no vectorisation item #{item_id}.")
-    t0 = time.monotonic()
-    vs = _init_session(s, item, policy=policy, root=root)
-    is_direct = arm in DIRECT_ARMS
-    client = llm_client or llm.StrataModelsClient(base_url=str(settings.SETTINGS.get("models_url")))
-    tools = build_direct_tool_group(vs) if is_direct else build_harness_tool_group(vs, llm_client=client)
+    """Execute one arm through the common authoring lifecycle; existing runs keep their existing worker rebuild paths."""
+    from strataagent.authoring.kinds.vectorise import run_agent_arm_on_authoring
 
-    resolved_model = model or ARM_DEFAULT_MODEL[arm]
-    if is_direct:
-        system_prompt = (
-            "You are reconstructing a scanned illustration as a compact, pure-vector SVG. "
-            "Call submit_svg with a valid <svg> document (no scripts, no embedded images), inspect the metrics, "
-            "and then call Complete. Use InspectImage(region=...) to zoom into fine detail if needed, Read/Grep for "
-            "any offloaded artifact stubs, and ReportProblem if a tool behaves unexpectedly or lacks a capability you need."
-        )
-        user_msg = (
-            f"Vectorise item '{item.name}' ({item.width}x{item.height}, policy={policy}). "
-            f"Source image ref: artifact://{vs.source_sha256}."
-        )
-    else:
-        system_prompt = (
-            "You are guiding a deterministic vectorisation harness. Prefer compact geometric primitives over "
-            "dense contours when fidelity meets policy. Use inspect_scene, propose_reconstructions, split_region "
-            "(to separate touching strokes at skeleton junctions), classify_residuals, apply_candidate, and rollback, "
-            "then call Complete. Use InspectImage(region=...) to zoom into fine detail on the source/render/diff "
-            "artifacts, Read/Grep for any offloaded artifact stubs, SpawnSubagent to delegate focused read-only "
-            "region/residual inspection when helpful, and ReportProblem (report and continue) whenever "
-            "a tool behaves unexpectedly or lacks a capability you need."
-        )
-        user_msg = (
-            f"Inspect and refine the Arm B scene for '{item.name}' ({item.width}x{item.height}, policy={policy}). "
-            f"Source image ref: artifact://{vs.source_sha256}. "
-            f"Initial IoU={vs.best_metrics.foreground_iou:.3f}, segments={vs.best_metrics.complexity.segment_count}."
-        )
-
-    spec = engine.RunSpec(
-        template_name=arm,
-        template_version=1,
-        system_prompt=system_prompt,
-        model=resolved_model,
+    return run_agent_arm_on_authoring(
+        s,
+        item_id,
+        arm=arm,
+        policy=policy,
+        model=model,
         priority=priority,
-        initial_user_message=user_msg,
-        initial_image_refs=[vs.source_sha256],
-        budgets=engine.RunBudgets(max_turns=max_turns),
-        inject_promoted_learnings=True,
-        context={"workload": WORKLOAD, "item_id": item.id, "arm": arm, "policy": policy},
+        max_turns=max_turns,
+        require_approval=require_approval,
+        llm_client=llm_client,
+        root=root,
     )
-    pipeline = gates.start_review(s, item.id) if require_approval else None
-    run = engine.create_run(
-        s, spec, pipeline_run_id=pipeline.id if pipeline else None, stage_name="produce_candidate" if pipeline else None
-    )
-
-    run_row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
-    while run_row.status in ("queued", "running"):
-        run_row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
-
-    cand = finalize_run(s, run_row, vs=vs, root=root, wall_ms=int((time.monotonic() - t0) * 1000))
-    return AgentArmResult(arm=arm, item_id=item.id, run=store.get_run(s, run_row.id), candidate=cand)
 
 
 def _should_record(vs: VectorSession, arm: ArmId, status: str) -> bool:
@@ -1282,6 +1240,58 @@ def _should_record(vs: VectorSession, arm: ArmId, status: str) -> bool:
     if arm in DIRECT_ARMS:
         return vs.submitted_direct
     return status == "done" or bool(vs.decisions)
+
+
+def _recorded_gate_candidate(s: Session, run: AgentRun) -> sweep.VectorCandidateRecord | None:
+    """A gate tied to this exact run proves that result recording reached its approval step.
+
+    Its helpers can commit before terminal authoring bookkeeping. Reopening a gate, or redoing that whole recording,
+    would duplicate or contradict approval history when the caller resumes from `finalizing`. A later human decision
+    never causes the original result to be reopened.
+    """
+    if run.pipeline_run_id is None:
+        return None
+    gate = s.scalars(
+        select(Gate).where(Gate.run_id == run.id, Gate.pipeline_run_id == run.pipeline_run_id).order_by(Gate.id.desc())
+    ).first()
+    if gate is None:
+        return None
+    candidate = s.get(VectorCandidate, gate.candidate_id)
+    if candidate is None:
+        raise RuntimeError(f"Approval gate {gate.id} points at a missing vector candidate.")
+    detail = sweep.get_item_detail(s, candidate.item_id)
+    return next(c for c in detail.candidates if c.id == candidate.id)
+
+
+def record_authoring_result(
+    s: Session,
+    vs: VectorSession,
+    *,
+    arm: ArmId,
+    run: AgentRun,
+    root: Path | None,
+) -> sweep.VectorCandidateRecord | None:
+    """Finalize the reconstructed authoring run through the established corpus and approval machinery."""
+    recorded = _recorded_gate_candidate(s, run)
+    if recorded is not None:
+        return recorded
+    pipeline = s.get(PipelineRun, run.pipeline_run_id) if run.pipeline_run_id else None
+    if pipeline is not None and pipeline.pipeline_name == gates.PIPELINE and pipeline.status != "running":
+        return None
+    if not _should_record(vs, arm, run.status):
+        if pipeline is not None and pipeline.pipeline_name == gates.PIPELINE:
+            gates.block(s, pipeline, "no_candidate")
+        return None
+    wall_ms = int(max(0.0, (_utc(run.updated) - _utc(run.created)).total_seconds()) * 1000)
+    return _record_candidate(
+        s,
+        vs,
+        arm=arm,
+        wall_ms=wall_ms,
+        root=root,
+        use_current_scene=run.status == "done" and arm not in DIRECT_ARMS,
+        run=run,
+    )
 
 
 def finalize_run(
@@ -1302,6 +1312,9 @@ def finalize_run(
         return None
     if run.status not in engine.TERMINAL_STATUSES:
         return None
+    recorded = _recorded_gate_candidate(s, run)
+    if recorded is not None:
+        return recorded
     pipeline = s.get(PipelineRun, run.pipeline_run_id) if run.pipeline_run_id else None
     if pipeline is not None and pipeline.pipeline_name == gates.PIPELINE and pipeline.status != "running":
         return None

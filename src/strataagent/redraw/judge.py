@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent import engine, llm
+from strataagent.authoring.diagnostics import RECONSIDER
 from strataagent.models import AgentRun
 from strataagent.tools import ToolContext, ToolGroup
 
@@ -118,6 +119,7 @@ def _ask(
     template: str = JUDGE_TEMPLATE,
     context: str = "",
     cite: bool = False,
+    repeat_note: str = "",
 ) -> tuple[dict[str, Any], int, float]:
     """One verdict from one model call, kept as a child run so its cost and words are on the record; one retry.
 
@@ -137,6 +139,8 @@ def _ask(
             f"What the redraw has to get right:\n{criteria}"
         )
         images = [reference_sha, a_sha, b_sha]
+    if repeat_note:
+        task += "\n" + repeat_note
     spec = engine.RunSpec(
         template_name=template,
         system_prompt=prompt,
@@ -182,8 +186,10 @@ def judge_step(
     template: str = JUDGE_TEMPLATE,
     context: str = "",
     cite: bool = False,
+    repeat_note: str = "",
 ) -> Judgement:
-    """Judge `candidate` against `previous` for closeness to the reference, in both orders (§4h rule 4).
+    """Judge `candidate` against `previous` in both orders. A repeated complaint may add the reconsidering instruction
+    once; this is still two ordered calls, never another second-model architecture.
 
     Both orders must name the same drawing, or both say they are the same; anything else is `unverified`, which the
     caller treats as "keep the previous version" so a coin-flip judge cannot move the drawing. A judge that cannot be
@@ -201,6 +207,7 @@ def judge_step(
         template=template,
         context=context,
         cite=cite,
+        repeat_note=(RECONSIDER.format(finding=repeat_note) if repeat_note else ""),
     )
     second, id2, cost2 = _ask(
         ctx,
@@ -214,6 +221,7 @@ def judge_step(
         template=template,
         context=context,
         cite=cite,
+        repeat_note=(RECONSIDER.format(finding=repeat_note) if repeat_note else ""),
     )
     ids = [id1, id2]
     cost = round(cost1 + cost2, 6)
