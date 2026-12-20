@@ -2,6 +2,11 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-20
+
+**Redraw kind: `text` shapes are drawn** (`claude/redraw-text`)
+Jonathan: look at the text first. In the live run the author said `text` was not usable: the prompt did not list it, and the render was given no font file, so a label drew blank (a render draws a label only in a font it has). The kind now names `text` and renders in the bundled font. The old `strataagent.redraw` harness renders without a font file too and has the same blank-label behaviour.
+
 ## 2026-12-19 (`claude/review-retrospect-picker`)
 
 **Redraw kind on the authoring engine** (`claude/redraw-kind`, generic engine + kind)

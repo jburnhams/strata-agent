@@ -24,6 +24,7 @@ from strata_python.svg import guard as svg_guard
 from strataagent import artifacts, settings
 from strataagent.authoring.kind import Kind, Reader, ReaderContext, Verdict, register
 from strataagent.authoring.kinds.diagram_svg import judge_done, judge_passes
+from strataagent.diagrams import fonts
 from strataagent.redraw import judge
 from strataagent.redraw.harness import DEFAULT_CRITERIA, MAX_JUDGEMENTS
 
@@ -31,7 +32,7 @@ SYSTEM_PROMPT = """You redraw a reference picture as a clean SVG built from name
 reference may be soft, grainy or colour-shifted, and the result should read as the same picture, cleanly redrawn. You were shown
 the reference at the start; coordinates are its pixels, origin top-left; colours are hex like #c8b89a.
 
-Shapes, bottom to top, each {id, kind, params, fill, stroke?, stroke_width?, opacity?}: rect {x, y, w, h, rx?}; ellipse {cx, cy,
+Shapes, bottom to top, each {id, kind, params, fill, stroke?, stroke_width?, opacity?}: rect {x, y, w, h, rx?}; text {x, y (the baseline), size, text (1 to 40 characters of letters, digits, spaces and . , ' ! ? -), anchor?: start|middle|end}; ellipse {cx, cy,
 rx, ry}; polygon {points: [[x, y], ...]}; path {d: 'M 0 0 L 10 10 ...'}; tile {motif: {kind, params} drawn around (0, 0), origin,
 a, b, clip: [x, y, w, h]} repeats a motif on a lattice; scatter {motif, points: [[x, y, scale?, '#hex'?]]}.
 
@@ -71,6 +72,13 @@ def criteria_for(brief: Mapping[str, Any]) -> list[str]:
     return [str(c) for c in cast(list[Any], raw)] if isinstance(raw, list) and raw else list(DEFAULT_CRITERIA)
 
 
+FONT_FAMILY = "Instrument Sans"  # the bundled family: a label is drawn only in a font file the render is given
+
+
+def _fonts() -> list[str]:
+    return fonts.font_files_for(FONT_FAMILY, None, settings.diagram_font())
+
+
 def _drawing(brief: Mapping[str, Any], artifact: Any) -> Drawing:
     width, height = _size(brief)
     raw: list[Any] = cast(dict[str, Any], artifact).get("shapes", []) if isinstance(artifact, dict) else []
@@ -78,6 +86,7 @@ def _drawing(brief: Mapping[str, Any], artifact: Any) -> Drawing:
         width=width,
         height=height,
         background=str(brief.get("background") or "#ffffff"),
+        font_family=FONT_FAMILY,
         shapes=[Shape.model_validate(s) for s in raw],
     )
 
@@ -125,7 +134,7 @@ def _png(brief: Mapping[str, Any], artifact: Any) -> bytes:
     d = _drawing(brief, artifact)
     svg = d.to_svg()
     svg_guard.validate_and_measure_svg(svg, pure_vector=True)
-    return render.render_svg_to_png(svg, width=d.width, height=d.height)
+    return render.render_svg_to_png(svg, width=d.width, height=d.height, font_files=_fonts())
 
 
 def code_checks(brief: Mapping[str, Any], artifact: Any) -> list[tuple[str, str]]:

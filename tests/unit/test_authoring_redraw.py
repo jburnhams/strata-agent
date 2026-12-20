@@ -1,6 +1,7 @@
 """The Redraw kind: the redraw task's shapes, render and pairwise judge as a keep-revert kind, the reference shown to the
 author at the start."""
 
+import io
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -98,3 +99,11 @@ def test_a_judge_that_cannot_run_is_an_error_not_a_verdict(brief: dict[str, Any]
     monkeypatch.setattr(rk.artifacts, "store_bytes", lambda _s, data, **_k: SimpleNamespace(sha256="x"))
     with pytest.raises(RuntimeError, match="could not run"):
         rk.judge_reader(brief, {"shapes": []}, "m", None, _ctx())
+
+
+def test_a_text_shape_is_drawn_in_the_bundled_font(brief: dict[str, Any]):
+    label = {"id": "label", "kind": "text", "params": {"x": 5, "y": 40, "size": 30, "text": "Hello"}, "fill": "#000000"}
+    data, _media = rk.render_png(brief, {"shapes": [label]})
+    with Image.open(io.BytesIO(data)) as im:
+        assert min(im.convert("L").get_flattened_data()) < 128  # ink on the white ground
+    assert rk.code_checks(brief, {"shapes": [label]}) == []
