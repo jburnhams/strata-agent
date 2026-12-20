@@ -3,15 +3,16 @@
 from typing import Any, cast
 
 import pytest
-from diagram_support import make_brief
+from diagram_support import label, make_brief, rect
 from sqlalchemy.orm import Session
 
 from strataagent import engine
 from strataagent.authoring import runner, tools
+from strataagent.authoring.kind import Kind
 from strataagent.authoring.kinds import vectorise
 from strataagent.authoring.kinds.diagram_shapes import DIAGRAM_SHAPES
 
-BRIEF = make_brief().model_dump()
+BRIEF = make_brief(font_family="Geist").model_dump()
 RECT = {"id": "hen", "kind": "rect", "params": {"x": 10, "y": 10, "w": 20, "h": 20}, "fill": "#f0e0c0"}
 
 
@@ -36,8 +37,14 @@ def test_structured_drawing_patches_are_transactional() -> None:
 
 def test_structured_drawing_checks_and_render_use_the_same_drawing() -> None:
     raw = {"shapes": [RECT]}
-    assert isinstance(DIAGRAM_SHAPES.code_checks(BRIEF, {"shapes": "invalid"}), list)
-    assert isinstance(DIAGRAM_SHAPES.code_checks(BRIEF, raw), list)
+    assert DIAGRAM_SHAPES.code_checks(BRIEF, {"shapes": "invalid"})
+    complete = [
+        rect("barn", 180, 45, 70, 70, "#b04030"),
+        rect("hen", 35, 55, 50, 55, "#f0e0c0"),
+        label("label_hen", "hen", 36, 138),
+        label("label_barn", "barn", 190, 140),
+    ]
+    assert DIAGRAM_SHAPES.code_checks(BRIEF, {"shapes": complete}) == []
     assert DIAGRAM_SHAPES.canonical(raw).startswith('{"shapes":')
     assert DIAGRAM_SHAPES.render is not None
     png, media = DIAGRAM_SHAPES.render(BRIEF, raw)
@@ -63,6 +70,17 @@ def test_vector_configuration_and_svg_validation_fail_loudly() -> None:
     assert vectorise.shape_problems({"svg": "<script>alert(1)</script>"})
     with pytest.raises(ValueError, match="no dimensions"):
         vectorise.render_png({}, {"svg": '<svg xmlns="http://www.w3.org/2000/svg"/>'})
+
+
+@pytest.mark.parametrize(
+    ("kind", "arm"),
+    [
+        (vectorise.VECTORISE_SVG, "arm_c_haiku_direct"),
+        (vectorise.VECTORISE_SCENE, "arm_g_haiku_harness"),
+    ],
+)
+def test_vector_default_models_use_the_canonical_arm_defaults(kind: Kind, arm: vectorise.v.ArmId) -> None:
+    assert kind.default_models() == {"author": vectorise.v.ARM_DEFAULT_MODEL[arm]}
 
 
 def test_nonterminal_vector_completion_cannot_record_a_result(db_session: Session) -> None:

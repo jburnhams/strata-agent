@@ -283,6 +283,31 @@ checks and an exception in one is an exception in your code):
 Use code for what repeats or is computed (many similar lines, a table, counting); a change made through code is a version like any other."""
 
 
+def _code_undo(sess: Session) -> Callable[[], None]:
+    """Capture task state before a sandbox call; restoring it does not depend on the interpreter."""
+    saved = {
+        "artifact": sess.artifact,
+        "version": sess.version,
+        "readings": dict(sess.readings),
+        "candidates": list(sess.candidates),
+        "passed": sess.passed,
+        "passed_version": sess.passed_version,
+        "approved": sess.approved,
+        "approved_version": sess.approved_version,
+        "approved_done": sess.approved_done,
+        "last_findings": dict(sess.last_findings),
+        "finding_repeats": dict(sess.finding_repeats),
+        "state": dict(sess.state),
+    }
+
+    def undo() -> None:
+        # A failed program is not a revision: text, approval, progress and kind-local cache all go back together.
+        for name, value in saved.items():
+            setattr(sess, name, value)
+
+    return undo
+
+
 def _code_tools(sess: Session, *, handle_write_value: Any, handle_edit_value: Any) -> list[ToolSpec]:
     """`run_python` and `get_python_docs` when this run was drawn code mode and a sandbox runs here; else none."""
     if sess.code_mode != "python" or not sandbox.available():
@@ -299,34 +324,10 @@ def _code_tools(sess: Session, *, handle_write_value: Any, handle_edit_value: An
             "edit": handle_edit_value,
         }
 
-    def begin() -> Any:
-        """Note the session before a code call; the returned undo puts it back if the call fails half way."""
-        saved = {
-            "artifact": sess.artifact,
-            "version": sess.version,
-            "readings": dict(sess.readings),
-            "candidates": list(sess.candidates),
-            "passed": sess.passed,
-            "passed_version": sess.passed_version,
-            "approved": sess.approved,
-            "approved_version": sess.approved_version,
-            "approved_done": sess.approved_done,
-            "last_findings": dict(sess.last_findings),
-            "finding_repeats": dict(sess.finding_repeats),
-            "runtime": dict(sess.state),
-        }
-
-        def undo() -> None:
-            # A failed program is not a revision: text, approval, progress and kind-local cache all go back together.
-            for name, value in saved.items():
-                setattr(sess, name, value)
-
-        return undo
-
     return sandbox.code_tools(
         sess.code,
         docs=CODE_DOCS,
         functions=functions,
-        begin=begin,
+        begin=lambda: _code_undo(sess),
         description="Here `write(artifact)` and `edit(patch)` change the artifact as the tools of those names do.",
     )

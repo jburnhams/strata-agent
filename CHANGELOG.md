@@ -4,11 +4,22 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-20 (Pragmatic authoring consolidation)
 
+**Repository review: restore kind-local state, and fix SVG replay and judge instruction boundaries**
+
+Address the first completed review findings on `strata-agent#188`, including the state-restoration defect found by the next review stage, without changing the shared authoring or approval contract.
+
+- `src/strataagent/authoring/tools.py`: sandbox undo now records and restores `Session.state`, instead of writing a non-existent `runtime` attribute while leaving kind-local cache replacements behind. The existing artifact, approval and candidate rollback is retained.
+- `src/strataagent/authoring/kinds/redraw.py`: forwards the raw stored complaint to the legacy judge's one formatting step, rather than formatting it again and nesting the repeated instruction.
+- `src/strataagent/authoring/svg_tools.py`: applies the filtered diagram-brief decoder when replay needs an empty source. Private tool/source state does not enter the diagram schema, and invalid briefs return a tool error rather than escaping validation.
+- `src/strataagent/authoring/kinds/vectorise.py`: model fallbacks point at the canonical legacy arm map; explicit arm-specific models still win. `src/strataagent/authoring/runner.py`: removes the redundant `ToolContext` construction so tool preparation and replay share the same context.
+- `tests/unit/test_authoring.py`: the rollback test exercises the interpreter-independent undo helper with accepted/rejected writes and a replaced kind-local cache entry; the existing real sandbox integration also checks an actual failing program leaves artifact, version and state unchanged. `tests/unit/test_authoring_adapters.py`: compares candidate history with its earlier snapshot, rather than with itself, and applies a recorded SVG part through private-kind metadata and verifies a malformed persisted brief is returned as a tool error without a candidate. `tests/unit/test_authoring_redraw.py`: verifies the legacy step receives the raw complaint once before its own formatting. `tests/unit/test_authoring_svg_contracts.py`: checks both invalid input and a fully labelled valid drawing, and verifies the vector fallbacks use the canonical arm defaults.
+- `docs/authoring.md`: records those rollback, filtered replay, repeated-complaint and vector-default boundaries. `docs/still-redraw.md`: corrects the former standalone redraw entry point to the current `author redraw` lifecycle and generic retrospective. The earlier `CHANGELOG.md` claim that generic write/edit default off is corrected: they are enabled unless a kind explicitly opts for domain-only mutation.
+
 **One authoring lifecycle for text, raw SVG, structured shapes, redraw and vectorisation**
 
 Jonathan: run the taxonomy process, update agent-design and its site design, then do the code. Follow the practical engine choices rather than forcing a common patch format, reader roster or experimental profile. Paired design change: `DEC-KEEL-AUTHORING-MECHANISMS` (accepted).
 
-- `src/strataagent/authoring/kind.py`: adds `ToolBinding`, optional starters and `prepare_session`, declared `extra_tools`, default-off generic write/edit for domain-only mutation, and record-only finalization.
+- `src/strataagent/authoring/kind.py`: adds `ToolBinding`, optional starters and `prepare_session`, declared `extra_tools`, generic write/edit enabled by default with an explicit opt-out for domain-only mutation, and record-only finalization.
 - `src/strataagent/authoring/diagnostics.py` (**new**): shared repeated-complaint comparison, considered re-ask thresholds and verdict normalization. `src/strataagent/diagrams/judge.py` uses its helpers. `src/strataagent/diagrams/review.py` and `src/strataagent/redraw/judge.py` can pass that considered instruction through the existing model-service readers.
 - `src/strataagent/authoring/session.py`: stores kind-local deterministic runtime state, selected tool configuration, replayable mutators and complaint progress; a reverted candidate that is equivalent to the approved one preserves its good-enough completion evidence, and later negative verdicts cannot unsettle that approval.
 - `src/strataagent/authoring/tools.py`: common commit helpers for generic and selected tools, one reader implementation that records repeat/re-ask counts and restores stale readings, full state rollback after a failed sandbox program, optional write/edit groups and selection frozen in the run context. `src/strataagent/tools.py` gets the public `ToolGroup.get_spec` used by those adapters.

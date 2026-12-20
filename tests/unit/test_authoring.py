@@ -939,6 +939,12 @@ def test_a_run_drawn_code_mode_can_write_through_code_and_a_rebuild_replays_it(d
     assert rebuilt.code_mode == "python"
     assert rebuilt.artifact == {"text": "a cat slept"}
     assert rebuilt.version == 2
+    group = tools.build_tool_group(rebuilt)
+    ctx = ToolContext(session=db_session, run_id=res.run.id, artifact_root=tmp_path)
+    before = (rebuilt.artifact, rebuilt.version, dict(rebuilt.state))
+    failed = group.execute(ctx, "run_python", {"code": 'write({"text": "discarded"})\nwrite({})'})
+    assert failed.is_error
+    assert (rebuilt.artifact, rebuilt.version, rebuilt.state) == before
 
 
 def test_the_code_mode_is_drawn_from_the_setting_and_a_run_without_it_has_no_code_tool(
@@ -1082,13 +1088,9 @@ def test_a_failed_repeat_reask_preserves_the_verdict_and_reader_budget(db_sessio
     assert refused.is_error
 
 
-def test_a_failed_code_program_rolls_back_artifact_approval_and_auxiliary_state(db_session: Session, tmp_path: Path):
+def test_code_undo_restores_artifact_approval_and_auxiliary_state(db_session: Session, tmp_path: Path):
     import copy
 
-    from strataagent import sandbox
-
-    assert sandbox.available()
-    assert sandbox.hosted()
     kind = replace(REVERT, name="fake_failed_code_rollback")
 
     def judge(_brief: Any, artifact: Any, _model: str, _approved: Any) -> Verdict:
@@ -1121,8 +1123,13 @@ def test_a_failed_code_program_rolls_back_artifact_approval_and_auxiliary_state(
         copy.deepcopy(sess.state),
         [(c.version, copy.deepcopy(c.artifact), c.produced_by) for c in sess.candidates],
     )
-    result = group.execute(ctx, "run_python", {"code": 'write({"text": "changed"})\nwrite({})'})
-    assert result.is_error
+    undo = tools._code_undo(sess)
+    accepted = group.execute(ctx, "write", {"artifact": {"text": "changed"}})
+    assert not accepted.is_error
+    rejected = group.execute(ctx, "write", {"artifact": {}})
+    assert rejected.is_error
+    sess.state["domain-cache"] = {"window": "changed by the failed program"}
+    undo()
     after = (
         copy.deepcopy(sess.artifact),
         copy.deepcopy(sess.approved),

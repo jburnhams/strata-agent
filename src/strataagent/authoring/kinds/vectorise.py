@@ -197,7 +197,10 @@ def _kind(name: str, prompt: str, criterion: str) -> Kind:
         shape_problems=shape_problems,
         code_checks=code_checks,
         render=render_png,
-        default_models=lambda: {"author": "claude-haiku-5-5-api"},
+        # This fallback shares the legacy arm models rather than duplicating the ids; supplied arm models still win.
+        default_models=lambda: {
+            "author": v.ARM_DEFAULT_MODEL["arm_c_haiku_direct" if name == "vectorise_svg" else "arm_g_haiku_harness"]
+        },
         extra_tools=vector_tools,
         write_tool=False,  # direct submissions and fitted scene candidates are whole operations, not misleading text edits
         edit_tool=False,

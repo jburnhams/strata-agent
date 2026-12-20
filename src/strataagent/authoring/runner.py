@@ -86,7 +86,6 @@ def rebuild_session(
         if ev.kind == "tool_result":
             payload = cast(dict[str, Any], json.loads(ev.payload_json))
             results[str(payload.get("id"))] = payload
-    tctx = ToolContext(session=session, run_id=run.id, artifact_root=root)
     recorded_groups = c.get("tool_groups")
     if recorded_groups is not None and list(recorded_groups) != sess.selected_groups:
         raise RuntimeError(

@@ -244,12 +244,16 @@ def _replay_sections(sess: Session, ctx: ToolContext, args: dict[str, Any], resu
     except (KeyError, OSError, UnicodeDecodeError, ValueError) as e:
         return ToolResult(text=f"Invalid recorded section result: {e}", is_error=True)
     source = cast(dict[str, Any], sess.artifact or {}).get("svg")
-    svg = (
-        source
-        if isinstance(source, str) and source.strip()
-        else svg_harness.svgsource.empty_source(DiagramBrief.model_validate(sess.brief))
-    )
     try:
+        # Preserve kind-private flow state without leaking it into the persisted diagram schema; errors during
+        # reconstruction are returned as tool errors, not exceptions escaping the replay boundary.
+        from strataagent.authoring.kinds import diagram_svg
+
+        svg = (
+            source
+            if isinstance(source, str) and source.strip()
+            else svg_harness.svgsource.empty_source(diagram_svg.diagram_brief(sess.brief))
+        )
         for parts in groups:
             # Recorded sections store {id, xml}; set_parts takes the established (id, xml) tuples.
             tagged = [(str(p["id"]), str(p["xml"])) for p in parts]

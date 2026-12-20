@@ -196,7 +196,7 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
             rubric=criteria_for(brief),
             model=model,
             client=rc.client,
-            repeat_note=judge.RECONSIDER.format(finding=rc.previous_finding) if rc.previous_finding else "",
+            repeat_note=rc.previous_finding,
         )
     except judge.JudgeFailed as e:
         raise RuntimeError(f"the judge could not run: {e}") from e

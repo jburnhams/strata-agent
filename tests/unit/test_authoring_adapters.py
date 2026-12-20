@@ -1,5 +1,6 @@
 """Behavior of the shared legacy-to-authoring tool adapter at its revision boundary."""
 
+import json
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -75,15 +76,12 @@ def test_failed_or_invalid_legacy_changes_do_not_create_candidates(db_session: A
         return ToolResult(text="handled")
 
     invalid_handler = bind(sess, state, invalid)
+    before_candidates = list(sess.candidates)
     result = invalid_handler.handler(ctx, {})
     assert result.is_error
     assert result.text == "Error: must be text"
-    assert (state.value, sess.artifact, sess.version, sess.candidates) == (
-        {"text": "old"},
-        {"text": "old"},
-        1,
-        sess.candidates,
-    )
+    assert (state.value, sess.artifact, sess.version) == ({"text": "old"}, {"text": "old"}, 1)
+    assert sess.candidates == before_candidates
 
 
 def test_successful_legacy_result_variants_share_one_revision_transaction(db_session: Any, tmp_path: Any) -> None:
@@ -135,6 +133,55 @@ def test_recording_readers_and_an_empty_selected_section_do_not_create_revisions
     assert not result.is_error
     assert empty.version == 0
     assert empty.candidates == []
+
+
+def test_replay_filters_private_brief_metadata_and_reports_invalid_briefs(db_session: Any, tmp_path: Any) -> None:
+    ctx = ToolContext(session=db_session, run_id=0, artifact_root=tmp_path)
+    from strataagent.authoring.kinds.diagram_svg import DIAGRAM_SVG
+
+    private = runner.new_session(
+        DIAGRAM_SVG,
+        {
+            "title": "blank diagram",
+            "requirements": ["Draw a barn"],
+            "_tool_groups": ["svg", "svg-model"],
+            "_sources": {"curriculum": "private tool metadata is not part of a diagram brief"},
+        },
+        {"author": "test"},
+    )
+    result = svg_tools._replay_sections(
+        private,
+        ctx,
+        {"sections": []},
+        {
+            "text": json.dumps(
+                {
+                    "applied": [
+                        [
+                            {
+                                "id": "barn",
+                                "xml": '<g id="barn"><rect x="10" y="10" width="20" height="20" fill="#f0e0c0" /></g>',
+                            }
+                        ]
+                    ]
+                }
+            )
+        },
+    )
+    assert not result.is_error
+    assert private.version == 1
+    assert private.artifact is not None
+    assert 'id="barn"' in private.artifact["svg"]
+
+    malformed = runner.new_session(
+        DIAGRAM_SVG,
+        {"title": "blank diagram", "requirements": ["Draw a barn"], "width": "unbounded"},
+        {"author": "test"},
+    )
+    rejected = svg_tools._replay_sections(malformed, ctx, {"sections": []}, {"text": '{"applied": []}'})
+    assert rejected.is_error
+    assert "DiagramBrief" in rejected.text
+    assert malformed.candidates == []
 
 
 def test_adapter_initialization_rejects_a_kind_that_requires_a_real_tool_context() -> None:
