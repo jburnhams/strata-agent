@@ -1,0 +1,151 @@
+"""Behavior of the shared legacy-to-authoring tool adapter at its revision boundary."""
+
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+
+from strataagent.authoring import runner, svg_tools, tools
+from strataagent.authoring.kind import Kind
+from strataagent.authoring.session import Session
+from strataagent.tools import ToolContext, ToolResult, ToolSpec
+
+ADAPTER_KIND = Kind(
+    name="test_adapter_boundary",
+    system_prompt="change an artifact",
+    criteria=[],
+    shape_problems=lambda a: [] if isinstance(a, dict) and isinstance(a.get("text"), str) else ["must be text"],
+)
+
+
+@dataclass
+class LegacyArtifact:
+    """The smallest real legacy-state shape the adapter uses: its artifact text lives outside the common Session."""
+
+    value: dict[str, Any]
+
+
+def sync(state: LegacyArtifact, artifact: Any) -> None:
+    state.value = artifact if isinstance(artifact, dict) else {}
+
+
+def artifact_of(state: LegacyArtifact) -> Any:
+    return state.value
+
+
+def session() -> Session:
+    return Session(kind=ADAPTER_KIND, brief={}, models={"author": "test"})
+
+
+def bind(sess: Session, state: LegacyArtifact, handler: Any, *, read_only: bool = False) -> ToolSpec:
+    return svg_tools.bind_task_tools(
+        sess,
+        state,
+        sync,
+        artifact_of,
+        [
+            ToolSpec(
+                name="change",
+                description="change the legacy artifact",
+                parameters={"type": "object", "properties": {}},
+                handler=handler,
+                read_only=read_only,
+            )
+        ],
+        "test-group",
+    )[0].spec
+
+
+def test_failed_or_invalid_legacy_changes_do_not_create_candidates(db_session: Any, tmp_path: Any) -> None:
+    ctx = ToolContext(session=db_session, run_id=0, artifact_root=tmp_path)
+    sess, state = session(), LegacyArtifact({"text": "old"})
+    sess.set_artifact(state.value)
+
+    def refuse(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        return ToolResult(text="refused by the legacy task", is_error=True)
+
+    before = bind(sess, state, refuse)
+    assert before.handler(ctx, {}).is_error
+    assert state.value == {"text": "old"}
+    assert (sess.version, len(sess.candidates)) == (1, 1)
+
+    def invalid(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        state.value = {"bad": "shape"}
+        return ToolResult(text="handled")
+
+    invalid_handler = bind(sess, state, invalid)
+    result = invalid_handler.handler(ctx, {})
+    assert result.is_error
+    assert result.text == "Error: must be text"
+    assert (state.value, sess.artifact, sess.version, sess.candidates) == (
+        {"text": "old"},
+        {"text": "old"},
+        1,
+        sess.candidates,
+    )
+
+
+def test_successful_legacy_result_variants_share_one_revision_transaction(db_session: Any, tmp_path: Any) -> None:
+    ctx = ToolContext(session=db_session, run_id=0, artifact_root=tmp_path)
+    sess, state = session(), LegacyArtifact({})
+
+    def change(text: str, result: str) -> ToolSpec:
+        def handler(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+            state.value = {"text": text}
+            return ToolResult(text=result)
+
+        return bind(sess, state, handler)
+
+    special = change("first", "non-JSON result").handler(ctx, {})
+    assert not special.is_error
+    assert sess.version == 1
+    assert special.text == "non-JSON result"
+    structured = change("second", '{"version": 0, "approved_version": 0}').handler(ctx, {})
+    assert structured.text == '{"version": 2, "approved_version": 0}'
+    malformed = change("third", '{"unterminated":').handler(ctx, {})
+    assert malformed.text == '{"unterminated":'
+    assert sess.version == 3
+    assert sess.candidates[-1].produced_by == "change"
+    sequence = change("fourth", "[1, 2]").handler(ctx, {})
+    assert sequence.text == "[1, 2]"
+    assert sess.version == 4
+
+
+def test_recording_readers_and_an_empty_selected_section_do_not_create_revisions(
+    db_session: Any, tmp_path: Any
+) -> None:
+    ctx = ToolContext(session=db_session, run_id=0, artifact_root=tmp_path)
+    sess, state = session(), LegacyArtifact({"text": "unchanged"})
+    sess.set_artifact(state.value)
+
+    def read(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        return ToolResult(text='{"note": "inspection"}')
+
+    result = bind(sess, state, read, read_only=True).handler(ctx, {})
+    assert not result.is_error
+    assert (sess.version, len(sess.candidates)) == (1, 1)
+
+    from strataagent.authoring.kinds.diagram_svg import DIAGRAM_SVG
+
+    empty = runner.new_session(
+        DIAGRAM_SVG, {"title": "blank diagram", "requirements": ["Draw a barn"]}, {"author": "test"}
+    )
+    result = svg_tools._replay_sections(empty, ctx, {"sections": []}, {"text": '{"applied": []}'})
+    assert not result.is_error
+    assert empty.version == 0
+    assert empty.candidates == []
+
+
+def test_adapter_initialization_rejects_a_kind_that_requires_a_real_tool_context() -> None:
+    def prepare(_sess: Session, _ctx: ToolContext) -> None:
+        return None
+
+    kind = Kind(
+        name="test_adapter_context_required",
+        system_prompt="initialize",
+        criteria=[],
+        prepare_session=prepare,
+    )
+    sess = Session(kind=kind, brief={}, models={"author": "test"})
+    with pytest.raises(ValueError, match="needs a tool context"):
+        tools.build_tool_group(sess)
