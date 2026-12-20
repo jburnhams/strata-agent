@@ -65,8 +65,21 @@ def diagram_brief(brief: Mapping[str, Any]) -> DiagramBrief:
 
 
 def font_files_for(brief: DiagramBrief) -> list[str]:
-    """Font files for drawing and measuring this brief's labels."""
+    """Font files for a decoded brief using the normal diagram settings."""
     return _fonts(brief)
+
+
+def font_files_for_brief(brief: Mapping[str, Any]) -> list[str]:
+    """Resolve per-run font overrides without exposing private runner metadata to the author."""
+    raw = brief.get("_font_files")
+    if raw is not None:
+        if not isinstance(raw, list):
+            raise ValueError("_font_files must be a list of font paths.")
+        values = cast(list[Any], raw)
+        if not all(isinstance(f, str) for f in values):
+            raise ValueError("_font_files must be a list of font paths.")
+        return list(cast(list[str], values))
+    return _fonts(_brief(brief))
 
 
 def _svg(artifact: Any) -> str:
@@ -111,7 +124,7 @@ def code_checks(brief: Mapping[str, Any], artifact: Any) -> list[tuple[str, str]
     if out:
         return out
     try:
-        report = svgsource.check_source(text, b, _fonts(b))
+        report = svgsource.check_source(text, b, font_files_for_brief(brief))
     except (ValueError, SvgValidationError) as e:
         return [("svg", str(e))]
     return [("brief", p) for p in report.problems]
@@ -120,12 +133,14 @@ def code_checks(brief: Mapping[str, Any], artifact: Any) -> list[tuple[str, str]
 def render_png(brief: Mapping[str, Any], artifact: Any) -> tuple[bytes, str]:
     b = _brief(brief)
     text, _root = svgsource.normalise(_svg(artifact), b)
-    return render.render_svg_to_png(text, width=b.width, height=b.height, font_files=_fonts(b)), "image/png"
+    return render.render_svg_to_png(
+        text, width=b.width, height=b.height, font_files=font_files_for_brief(brief)
+    ), "image/png"
 
 
-def _png(brief: DiagramBrief, svg: str) -> bytes:
+def _png(brief: DiagramBrief, svg: str, font_files: list[str]) -> bytes:
     text, _root = svgsource.normalise(svg, brief)
-    return render.render_svg_to_png(text, width=brief.width, height=brief.height, font_files=_fonts(brief))
+    return render.render_svg_to_png(text, width=brief.width, height=brief.height, font_files=font_files)
 
 
 def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: Any, rc: ReaderContext) -> Verdict:
@@ -136,13 +151,13 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
     b = _brief(brief)
     now = _svg(artifact)
     before = _svg(approved) if approved is not None else svgsource.empty_source(b)
-    files = _fonts(b)
+    files = font_files_for_brief(brief)
     try:
         now_text, _ = svgsource.normalise(now, b)
         before_text, _ = svgsource.normalise(before, b)
         now_report = svgsource.check_source(now_text, b, files)
         before_report = svgsource.check_source(before_text, b, files)
-        candidate, previous = _png(b, now), _png(b, before)
+        candidate, previous = _png(b, now, files), _png(b, before, files)
     except (ValueError, SvgValidationError) as e:
         raise ValueError(str(e)) from e
     broken = (

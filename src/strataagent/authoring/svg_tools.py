@@ -140,7 +140,7 @@ def raw_svg_tools(sess: Session) -> list[ToolBinding]:
     if legacy is None:
         legacy = svg_harness.new_session(
             brief,
-            font_files=diagram_svg.font_files_for(brief),
+            font_files=diagram_svg.font_files_for_brief(sess.brief),
             judge_model=sess.models.get("judge", ""),
             client=sess.client,
             start_xml=cast("str | None", sess.brief.get("_start_xml")),
@@ -287,7 +287,7 @@ def diagram_shape_tools(sess: Session) -> list[ToolBinding]:
     if legacy is None:
         legacy = shape_harness.new_session(
             brief,
-            font_files=diagram_svg.font_files_for(brief),
+            font_files=diagram_svg.font_files_for_brief(sess.brief),
             judge_model=sess.models.get("judge", ""),
             client=sess.client,
             initial=_shape_drawing(brief, {"shapes": []}),

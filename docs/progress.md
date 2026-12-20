@@ -1,5 +1,16 @@
 # Progress log
 
+## 2026-12-20: Legacy and shared SVG authoring both meet one smoke brief
+
+Following the authoring migration, `diagram-arms` ran its new `author_svg` arm against the existing `svg:direct_xml` arm on `docs/diagram-briefs/hen-and-barn.json`, one run per arm, experiment `authoring-parity-smoke`. The two runs alternated and ran concurrently (`--parallel 2`) with a 20-turn cap and an isolated throwaway SQLite/artifact home, not the ordinary run history. Neither charged anything: the author was the configured `free:muse-ember-1.1-api`; judge and strict fidelity scorer were `free:nemotron-3.5-super-vl-free-opencode`.
+
+| arm | status / met | code problems | fidelity | universal quality | author turns | judge verdicts | tree tokens | tree steps | tool calls | list cost | tree seconds |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `svg:direct_xml` | done, 1/1 | 0 | 0.8700 | 1.00 | 3 | 1 | 20,152 | 4 | 5 | $0.002964 | 59.6 |
+| `author_svg` | done, 1/1 | 0 | 0.8467 | 1.00 | 3 | 1 | 26,103 | 5 | 6 | $0.003422 | 63.4 |
+
+The two SVG/render results were read back from their stored records and inspected: both are valid but different drawings. The smoke establishes that a real paired run and model-free authoring-result readback work. It does **not** establish general parity or a winner: this is one easy brief, one run per arm on a free, queued model service, with a different SVG prompt/tool surface as well as a different lifecycle. Seconds are not attributed to the lifecycle; tokens, steps and list cost are observations for this run, not estimated effects. Fidelity is the model scorer's result, not blind human judging. No legacy entry point retires on this evidence. The raw `rows.json` and throwaway run store are retained with the owner's private evaluation artifacts; the command above and table are the durable public record. A larger repeated corpus comparison is still required.
+
 ## 2026-12-18: Grouping problem reports by what they say (embeddings work; two levels needed)
 
 Asked for (owner): see whether embeddings cluster the retrospective findings well, using the strata-models embedding role, and if so make it automatic. Data: the 405 problem reports on the live store (248 blockers, 113 impairments, 44 notes, all still open; 148 filed on 15 Dec alone) and 10 learning candidates.

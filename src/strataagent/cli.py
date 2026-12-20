@@ -1578,7 +1578,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     da.add_argument("--parallel", type=int, default=1, help="how many runs at once (each has its own database session)")
     da.add_argument(
         "--arms",
-        help="comma-separated arms: shapes, svg (everything), or svg:<profile> (default: shapes,svg); profiles are in diagrams/profiles.py",
+        help="comma-separated arms: shapes, svg, author_svg, or svg:<profile> (default: shapes,svg); author_svg is the shared authoring kind and profiles are in diagrams/profiles.py",
     )
     da.add_argument(
         "--ladder",
