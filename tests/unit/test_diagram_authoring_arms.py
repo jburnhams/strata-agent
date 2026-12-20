@@ -420,6 +420,18 @@ def test_a_local_position_revert_is_not_counted_as_a_model_judgement(db_session:
     assert authoring_arm._judge_stats(db_session, saved, "done") == (2, "")
 
 
+def test_the_shared_arm_does_not_let_the_author_be_the_judge(db_session: Session, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="pick a different judge model"):
+        authoring_arm.run_diagram(
+            db_session,
+            make_brief(),
+            model="free:same",
+            judge_model="free:same",
+            font_files=[FONT],
+            root=tmp_path,
+        )
+
+
 def test_the_shared_arm_rejects_unsupported_profile_overrides(db_session: Session) -> None:
     assert arms.parse_arm("author_svg") == ("author_svg", None)
     with pytest.raises(ValueError, match="no SVG document"):

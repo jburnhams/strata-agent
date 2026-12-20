@@ -208,6 +208,12 @@ def run_diagram(
     harness.check_fonts(brief, fonts)
     author_name = model or settings.diagram_model()
     judge_name = judge_model or settings.diagram_judge_model()
+    # agent-design §4h rule 3 applies to both comparison paths: the judge must not be the authoring model.
+    if judge_name == author_name:
+        raise ValueError(
+            f"The judge and the author are both {judge_name}: pick a different judge model (--judge-model or the "
+            "diagram_judge_model setting)."
+        )
     for role, name in (("author", author_name), ("judge", judge_name)):
         if not allow_paid and not harness.is_free_group(name):
             raise ValueError(
