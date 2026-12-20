@@ -1,8 +1,6 @@
 """Review profiles: named settings of how much one review spends and how much it may post.
 
-`normal` is the product (one pass, up to 15 comments). `extended` is two independent passes pooled and no limit on comments, for about twice the cost: each part raised
-recall on ReviewBench (agent-design `HYP-REVIEW-REPEATED-DISCOVERY`; docs/review-prompt-changes.md), the two together not yet measured as one run. For now only `review bench`
-takes a profile; the poller and `review run` follow the settings (`review_passes`, `review_max_comments`)."""
+`normal` is the product (one pass, up to 15 comments). `extended` is two independent passes pooled and no limit on ordinary comments, for about twice the cost. Average recall is already measured; where it earns its cost on ordinary reviews is the remaining question. `review_profile` can select a stable proportion of real PRs; both profiles retain large-PR splitting without a cap and `split_chars=0`. See docs/review.md, "Real-review profile proportions"."""
 
 from dataclasses import dataclass
 

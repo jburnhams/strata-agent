@@ -142,7 +142,7 @@ def create_app() -> FastAPI:
         return store.create_run_from_input(s, b)
 
     @app.get("/api/runs/{run_id}")
-    def get_run(run_id: int, s: DbSession) -> engine.RunSummary:
+    def get_run(run_id: int, s: DbSession) -> store.RunInspection:
         return store.get_run(s, run_id)
 
     @app.delete("/api/runs/{run_id}")

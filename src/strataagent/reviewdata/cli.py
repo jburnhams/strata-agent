@@ -22,7 +22,9 @@ from strataagent.reviewdata import (
     archive,
     collect,
     compare,
+    decomposition,
     enrich,
+    evaluation,
     golden,
     hints,
     replay,
@@ -263,12 +265,38 @@ def cmd_stats(a: argparse.Namespace) -> int:
 def cmd_compare(a: argparse.Namespace) -> int:
     """The review configurations used on real pull requests, side by side (`compare.py`): replaces a benchmark run."""
     since = compare.parse_since(a.since) if a.since else compare.since_default()
-    with db.session() as s:
-        table = compare.rows(
-            compare.build(s, since=since, ours=a.ours, third=set(a.third) if a.third else None, by_size=a.by_size)
+    sampled = getattr(a, "sampled", False)
+    if sampled and (a.ours != compare.OURS or a.third):
+        raise ValueError("Sampled reports accept only --since, --by-size and --json; selector filters are not ignored.")
+    if sampled and not a.json:
+        raise ValueError(
+            "Sampled report requires --json: weighted uncertainty and unavailable quality are preserved there."
         )
+    with db.session() as s:
+        table = (
+            decomposition.outcome_rows(s, since=since, by_size=a.by_size)
+            if sampled
+            else compare.rows(
+                compare.build(s, since=since, ours=a.ours, third=set(a.third) if a.third else None, by_size=a.by_size)
+            )
+        )
+        evaluated = evaluation.evaluate_sampled(s, decomposition.sampled(s, since=since)) if sampled else None
+    report: dict[str, Any] | None = None
+    if sampled:
+        report = {
+            "report_version": 1,
+            "source": "committed_durable_pipeline_input",
+            "sampling_frame": "ordinary incoming human pull requests explicitly eligible before the first profile choice",
+            "cohorts": table,
+            "evaluated": {key: value.model_dump(mode="json") for key, value in (evaluated or {}).items()},
+            "sampled_attempts": sum(int(row["attempts"]) for row in table),
+            "unresolved_attempts": sum(int(row["unresolved_attempts"]) for row in table),
+            "legacy_incomplete_attempts": sum(int(row["legacy_incomplete_attempts"]) for row in table),
+            "excluded_attempts": max([int(row["excluded_attempts"]) for row in table], default=0),
+            "excluded_note": "Named manual/historical attempts are not part of the sampled frame; they are never reweighted into it.",
+        }
     if a.json:
-        print(json.dumps(table, indent=1))
+        print(json.dumps(report if report is not None else table, indent=1))
     else:
         print(compare.render(table))
     return 0
@@ -959,6 +987,9 @@ def add_parser(sub: Any) -> None:
         "--by-size",
         action="store_true",
         help="split every arm by the pull request's changed lines (<100, 100-499, 500-1999, 2000+)",
+    )
+    cp.add_argument(
+        "--sampled", action="store_true", help="only weighted ordinary incoming PRs; no quality outcome is inferred"
     )
     cp.add_argument("--json", action="store_true")
     cp.set_defaults(fn=cmd_compare)

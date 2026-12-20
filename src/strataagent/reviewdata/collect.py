@@ -62,6 +62,7 @@ reviewThreads(first: 100) {
         databaseId body createdAt diffHunk path originalLine
         author { login __typename }
         originalCommit { oid }
+        pullRequestReview { databaseId }
       }
     }
     lastComments: comments(last: 10) { nodes { author { login } } }
@@ -294,6 +295,7 @@ def store_pr(s: Session, repo: str, node: dict[str, Any], *, compute: bool = Tru
             created=_ts(root.get("createdAt")) or pr.created,
             body=str(root.get("body") or "")[:MAX_BODY],
             commit_sha=_oid(root.get("originalCommit") or {}),
+            github_review_id=as_dict(root.get("pullRequestReview")).get("databaseId"),
             path=str(t.get("path") or root.get("path") or ""),
             line=t.get("line") or t.get("originalLine") or root.get("originalLine"),
             diff_hunk=str(root.get("diffHunk") or "")[:4000],

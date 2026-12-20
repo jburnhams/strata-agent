@@ -1639,7 +1639,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "wrong_answer" | "ambiguous" | "gives_away" | "level" | "skill" | "aids" | "speech" | "visual" | "content" | "feedback" | "distractors" | "variety" | "other";
+            category: "wrong_answer" | "ambiguous" | "gives_away" | "level" | "skill" | "aids" | "speech" | "visual" | "content" | "feedback" | "distractors" | "variety" | "words" | "other";
             /**
              * Confidence
              * @default medium
@@ -1665,6 +1665,7 @@ export interface components {
             suggestion: string;
             /** Title */
             title: string;
+            word_change: components["schemas"]["WordChange"] | null;
         };
         /**
          * Folder
@@ -1967,6 +1968,23 @@ export interface components {
         "NamedRule-Output": {
             named: components["schemas"]["Named-Output"];
         };
+        /** Observation */
+        Observation: {
+            /** Active Attempt Id */
+            active_attempt_id: string | null;
+            /** Attempts */
+            attempts: components["schemas"]["StageAttempt"][];
+            /**
+             * Complete
+             * @default true
+             */
+            complete: boolean;
+            /**
+             * Version
+             * @default 1
+             */
+            version: number;
+        };
         /** Page[GateView] */
         Page_GateView_: {
             /** Items */
@@ -2116,6 +2134,23 @@ export interface components {
             reader: string;
             /** Summary */
             summary: string;
+        };
+        /**
+         * Reference
+         * @description A digest of the complete value and, when small enough, its JSON snapshot.
+         */
+        Reference: {
+            /** Pointer */
+            pointer: string;
+            /** Sha256 */
+            sha256: string;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /** Value */
+            value: unknown;
         };
         /**
          * ReplyRequest
@@ -2448,6 +2483,62 @@ export interface components {
             unread_count: number;
         };
         /**
+         * RunInspection
+         * @description One agent run plus its pipeline's versioned, possibly legacy stage history.
+         */
+        RunInspection: {
+            /** Cache Read */
+            cache_read: number;
+            /** Cache Write */
+            cache_write: number;
+            /** Cost Usd */
+            cost_usd: number;
+            /**
+             * Created
+             * Format: date-time
+             */
+            created: string;
+            digest: components["schemas"]["RunDigest"] | null;
+            /** Id */
+            id: number;
+            /** Model */
+            model: string;
+            observation: components["schemas"]["Observation"] | null;
+            /** Outcome */
+            outcome: {
+                [key: string]: unknown;
+            } | null;
+            /** Parent Run Id */
+            parent_run_id: number | null;
+            /** Pending Llm Job Id */
+            pending_llm_job_id: number | null;
+            /** Pipeline Run Id */
+            pipeline_run_id: number | null;
+            /** Priority */
+            priority: string;
+            /** Resolved Model */
+            resolved_model: string | null;
+            /** Stage Name */
+            stage_name: string | null;
+            /** Status */
+            status: string;
+            /** Template Name */
+            template_name: string;
+            /** Template Version */
+            template_version: number;
+            /** Tokens In */
+            tokens_in: number;
+            /** Tokens Out */
+            tokens_out: number;
+            /** Turns */
+            turns: number;
+            /**
+             * Updated
+             * Format: date-time
+             */
+            updated: string;
+        };
+        /**
          * RunPicture
          * @description A picture a person should see on a run's page: what it was given, or what it made.
          */
@@ -2663,6 +2754,50 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** StageAttempt */
+        StageAttempt: {
+            /** Agent Run Ids */
+            agent_run_ids: number[];
+            /** Attempt Id */
+            attempt_id: string;
+            /** Cause */
+            cause: string;
+            /**
+             * Disposition
+             * @enum {string}
+             */
+            disposition: "running" | "completed" | "tolerated" | "skipped" | "failed" | "interrupted";
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+            /** Finished At */
+            finished_at: string | null;
+            input: components["schemas"]["Reference"] | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "deterministic" | "agent";
+            /** Ordinal */
+            ordinal: number;
+            result: components["schemas"]["Reference"] | null;
+            /** Stage */
+            stage: string;
+            /** Stage Index */
+            stage_index: number;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Tolerated
+             * @default false
+             */
+            tolerated: boolean;
+        };
         /** StatusCount */
         StatusCount: {
             /** Count */
@@ -2748,6 +2883,10 @@ export interface components {
             review_passes: string;
             /** Review Post */
             review_post: string;
+            /** Review Profile */
+            review_profile: string;
+            /** Review Profile Weights */
+            review_profile_weights: string;
             /** Review Report Findings */
             review_report_findings: string;
             /** Review Repos */
@@ -3075,6 +3214,27 @@ export interface components {
             psnr: number;
             /** Ssim */
             ssim: number;
+        };
+        /**
+         * WordChange
+         * @description A change to Flashtap's word list a reviewer proposes (its docs/words.md): a person adopts it.
+         */
+        WordChange: {
+            /**
+             * Change
+             * @enum {string}
+             */
+            change: "picture" | "alias" | "category" | "level" | "remove" | "add" | "pair";
+            /**
+             * Detail
+             * @description What to change it to, or what to do (e.g. 'alias peanut, onset p').
+             */
+            detail: string;
+            /**
+             * Word
+             * @description The word's text as in the word table.
+             */
+            word: string;
         };
         /**
          * GateChannel
@@ -4069,7 +4229,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RunSummary"];
+                    "application/json": components["schemas"]["RunInspection"];
                 };
             };
             /** @description Validation Error */

@@ -81,7 +81,7 @@ def runtime(server: ScriptedServer, remote: Remote, tmp_path: Path, **over: Any)
         gh=LocalGitHub(server.url, remote.url),
         cfg=over.pop("cfg", ReviewConfig()),
         workroot=tmp_path / "review-work",
-        model="test-model",
+        model=over.pop("model", "test-model"),
         **{
             "log_review_data": False,
             "post_clean": False,

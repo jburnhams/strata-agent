@@ -16,6 +16,7 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
+import strataagent.pipeline_observation as observation
 from strataagent import engine, llm, spinoffs
 from strataagent.mcp_client import McpError
 from strataagent.models import AgentRun, PipelineRun
@@ -83,6 +84,14 @@ class Pipeline:
     stages: list[PipelineStage]
 
 
+def _validate_stages(pipeline: Pipeline) -> None:
+    names = [stage.name for stage in pipeline.stages]
+    if any(not name.strip() for name in names):
+        raise ValueError("Every pipeline stage needs a non-empty name.")
+    if len(names) != len(set(names)):
+        raise ValueError("Every pipeline stage needs a unique name for durable observation.")
+
+
 def start_pipeline(
     s: Session,
     pipeline: Pipeline,
@@ -94,6 +103,7 @@ def start_pipeline(
 ) -> PipelineRun:
     """Create a `PipelineRun` and advance it until it finishes, fails, or parks on a batched agent stage. `on_created` is called
     once the run exists and is committed, before any stage starts: a caller that must find the run again after a crash records it there."""
+    _validate_stages(pipeline)
     now = datetime.datetime.now(datetime.UTC)
     pr = PipelineRun(
         pipeline_name=pipeline.name,
@@ -138,6 +148,18 @@ def _attempts(state: dict[str, Any], run_id: int) -> list[int]:
 
 
 def _checkpoint_attempt(pr: PipelineRun, state: dict[str, Any], run: AgentRun) -> None:
+    if observation.read(state).active_attempt_id is None:
+        if run.stage_name is None:
+            raise ValueError("A new pipeline attempt needs its agent stage identity.")
+        observation.start(
+            pr,
+            state,
+            stage=run.stage_name,
+            index=pr.current_stage,
+            kind="agent",
+            cause="retry" if state.get("attempts") else "initial",
+        )
+    observation.attach_run(pr, state, run)
     state["attempts"].append(run.id)
     state["active_run_id"] = run.id
     pr.status = "waiting" if run.status == "waiting_tool" else "running"
@@ -267,6 +289,22 @@ def retry_interrupted_stage(
     state["retry"] = policy.model_dump(mode="json") if policy else None
 
     engine.fail_run(s, previous.id, "Pipeline attempt interrupted", commit=False)
+    if observation.read(state).active_attempt_id is not None or observation.OBSERVATION_KEY not in state:
+        # A prior driver may already have finished this attempt while blocking
+        # its task retry; an explicit retry must not finish that history twice.
+        observation.attach_run(pr, state, previous)
+        observation.finish(
+            pr,
+            state,
+            stage=previous.stage_name or "",
+            index=pr.current_stage,
+            kind="agent",
+            disposition="interrupted",
+            pointer=f"agent_runs[{previous.id}].outcome_json",
+            outcome=json.loads(previous.outcome_json or "{}"),
+            error="Pipeline attempt interrupted",
+        )
+        state = json.loads(pr.state_json)
     _retry_task(s, pr, state, previous, task)
     s.commit()
     return advance_pipeline(s, pr.id, pipeline, llm_client=llm_client, artifact_root=artifact_root)
@@ -395,6 +433,7 @@ def advance_pipeline(
         raise KeyError(f"There is no pipeline run {pipeline_run_id}.")
     if pr.status in engine.TERMINAL_STATUSES:
         return pr
+    _validate_stages(pipeline)
 
     pstate: dict[str, Any] = json.loads(pr.state_json)
     data: dict[str, Any] = dict(pstate.get("data") or {})
@@ -420,9 +459,44 @@ def advance_pipeline(
             pstate = json.loads(pr.state_json)
             data = dict(pstate.get("data") or {})
         if isinstance(stage, DeterministicStage):
+            interrupted = observation.read(pstate).active_attempt_id is not None
+            if interrupted:
+                observation.finish(
+                    pr,
+                    pstate,
+                    stage=stage.name,
+                    index=pr.current_stage,
+                    kind="deterministic",
+                    disposition="interrupted",
+                    pointer="pipeline_runs.output_json",
+                    error="The previous invocation stopped before its stage checkpoint.",
+                )
+                pstate = json.loads(pr.state_json)
+            observation.start(
+                pr,
+                pstate,
+                stage=stage.name,
+                index=pr.current_stage,
+                kind="deterministic",
+                cause="retry" if interrupted else "resume" if stage.name in data else "initial",
+            )
+            # A durable start distinguishes an interrupted deterministic call
+            # from one which was never reached.
+            pr.updated = datetime.datetime.now(datetime.UTC)
+            s.commit()
             try:
                 updates = stage.fn(s, dict(data), artifact_root)
             except Exception as e:
+                observation.finish(
+                    pr,
+                    pstate,
+                    stage=stage.name,
+                    index=pr.current_stage,
+                    kind="deterministic",
+                    disposition="failed",
+                    pointer="pipeline_runs.output_json",
+                    error=str(e),
+                )
                 pr.status = "failed"
                 pr.output_json = json.dumps({"stage": stage.name, "error": str(e)})
                 pr.updated = datetime.datetime.now(datetime.UTC)
@@ -431,7 +505,16 @@ def advance_pipeline(
             data.update(updates)
             pstate["data"] = data
             pr.current_stage += 1
-            pr.state_json = json.dumps(pstate, sort_keys=True)
+            observation.finish(
+                pr,
+                pstate,
+                stage=stage.name,
+                index=pr.current_stage - 1,
+                kind="deterministic",
+                disposition="completed",
+                outcome=updates,
+                pointer=f"pipeline_runs.state_json#/data/{stage.name}",
+            )
             pr.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
             continue
@@ -441,10 +524,20 @@ def advance_pipeline(
         if active_id is None and stage.skip is not None:
             skipped = stage.skip(data)
             if skipped is not None:
+                observation.start(pr, pstate, stage=stage.name, index=pr.current_stage, kind="agent", cause="skip")
                 data[stage.name] = skipped
                 pstate["data"] = data
                 pr.current_stage += 1
-                pr.state_json = json.dumps(pstate, sort_keys=True)
+                observation.finish(
+                    pr,
+                    pstate,
+                    stage=stage.name,
+                    index=pr.current_stage - 1,
+                    kind="agent",
+                    disposition="skipped",
+                    outcome=skipped,
+                    pointer=f"pipeline_runs.state_json#/data/{stage.name}",
+                )
                 pr.updated = datetime.datetime.now(datetime.UTC)
                 s.commit()
                 continue
@@ -481,6 +574,11 @@ def advance_pipeline(
             run = s.get(AgentRun, active_id)
             if run is None:  # pragma: no cover - defensive
                 raise KeyError(f"Missing active run {active_id} for pipeline {pr.id}.")
+            if observation.OBSERVATION_KEY not in pstate:
+                observation.attach_run(pr, pstate, run)
+                pr.updated = datetime.datetime.now(datetime.UTC)
+                s.commit()
+                pstate = json.loads(pr.state_json)
             if run.status in ("queued", "running", "waiting_llm", "waiting_tool"):
                 pending = engine.pending_mcp_task(run)
                 inherited = pending is not None and "interrupted_attempt" in json.loads(run.state_json)
@@ -516,6 +614,35 @@ def advance_pipeline(
         outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
         if stage.collect is not None:
             outcome = stage.collect(s, run, outcome)
+        if run.status != "done":
+            outcome = {**outcome, "status": run.status, "tolerated": stage.tolerate}
+        interrupted = "interrupted_attempt" in json.loads(run.state_json)
+        tolerated = (
+            run.status != "done"
+            and stage.tolerate
+            and not interrupted
+            and outcome.get("failure_kind") != "infra_failure"
+        )
+        observation.finish(
+            pr,
+            pstate,
+            stage=stage.name,
+            index=pr.current_stage,
+            kind="agent",
+            disposition=(
+                "completed"
+                if run.status == "done"
+                else "tolerated"
+                if tolerated
+                else "interrupted"
+                if interrupted
+                else "failed"
+            ),
+            outcome=outcome,
+            pointer=f"agent_runs[{run.id}].outcome_json",
+            error="" if run.status == "done" else str(outcome.get("error") or run.status),
+        )
+        pstate = json.loads(pr.state_json)
         if run.status != "done" and _schedule_retry(s, pr, pstate, stage, run, outcome):
             s.commit()
             if pr.status == "blocked":
@@ -532,8 +659,6 @@ def advance_pipeline(
             s.commit()
             return pr
 
-        if run.status != "done":
-            outcome = {**outcome, "status": run.status, "tolerated": True}
         pstate.setdefault("stage_attempts", {})[str(pr.current_stage)] = _attempts(pstate, run.id)
         for key in ("retry", "attempts", "dependency_attempts"):
             pstate.pop(key, None)

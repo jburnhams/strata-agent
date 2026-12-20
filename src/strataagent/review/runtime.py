@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 from strataagent import settings
+from strataagent.review import policy
 from strataagent.review.config import load_config
 from strataagent.review.diff import DiffFormat
 from strataagent.review.github import ReviewGitHub
@@ -36,6 +37,9 @@ def make_runtime(
         post_reviews=settings.review_post() if post is None else post,
         diff_format=diff_format or settings.review_diff_format(),
         details_url=settings.review_details_url(),
+        profile="normal",
+        profile_options=tuple(policy.parse_options(settings.review_profile())),
+        profile_weights=settings.review_profile_weights(),
         passes=settings.review_passes() if passes is None else passes,
         max_comments=settings.review_max_comments(),
         large_prs=settings.review_large(),

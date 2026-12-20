@@ -1,5 +1,11 @@
 # Progress log
 
+## 2026-12-20: Pipeline observation and unactivated PR-stable review cohorts
+
+Jonathan asked for the reviewed design realignment, not an orchestration rewrite. The implementation preserves the direct review/pass/large-worker/post pipeline and existing model, tool, large-PR and completion-gate behavior. Pipeline inspection now exposes a versioned observation of deterministic and agent stage attempts, including skips, failures and interruption; legacy runs without observation remain explicitly incomplete rather than receiving invented model turns. Archive export validates the same contract.
+
+Ordinary review settings now allow the existing `normal` and `extended` profiles to be assigned by exact integer weights, keyed by repository and PR number in their own namespace. The default is deterministic normal; no repository, live percentage or spending ceiling was enabled. Configuration is frozen before checkout/model work and inherited across retries and automatic follow-ups. One review-data reservation survives each attempt's crash and service-failure paths, stays unsettled after a failed post, and settles monotonically on terminal success without invented starts or zero-cost model calls. The `--sampled --json` report weights real primary traffic only and leaves unadjudicated quality and unavailable uncertainty explicit. Tests use loopback git/GitHub and scripted model clients; no paid review or synthetic replay experiment was run.
+
 ## 2026-12-18: Grouping problem reports by what they say (embeddings work; two levels needed)
 
 Asked for (owner): see whether embeddings cluster the retrospective findings well, using the strata-models embedding role, and if so make it automatic. Data: the 405 problem reports on the live store (248 blockers, 113 impairments, 44 notes, all still open; 148 filed on 15 Dec alone) and 10 learning candidates.

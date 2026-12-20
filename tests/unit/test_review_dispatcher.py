@@ -11,7 +11,7 @@ from strata_python.http_server import ScriptedServer
 
 from strataagent import llm
 from strataagent.models import AgentRun, Base, PipelineRun, PrReview, RdReviewRun
-from strataagent.review import dispatcher, pipeline
+from strataagent.review import dispatcher, pipeline, policy
 from strataagent.review.pipeline import size_reason
 from tests.unit.test_engine import FakeLlm
 from tests.unit.test_review_data import node
@@ -812,14 +812,37 @@ def test_a_review_whose_post_was_refused_posts_again_without_reviewing_again(
     http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
 ) -> None:
     script_pr(http_server, remote, 7)
+    collected = {
+        "data": {
+            "repository": {
+                "pullRequest": node(7, headRefOid=remote.head),
+                "isPrivate": False,
+                "diskUsage": 5,
+                "primaryLanguage": {"name": "Python"},
+                "languages": {"edges": []},
+                "root": {"entries": [{"name": "tests"}]},
+                "workflows": None,
+            }
+        }
+    }
+    for _ in range(3):  # failed and resumed logging both collect the same immutable pull-request/repository facts
+        http_server.route("POST", "/graphql", collected, once=True)
     http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"message": "Bad credentials"}, status=401, once=True)
     http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 9})
-    rt = runtime(http_server, remote, tmp_path, post_reviews=True)
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True, log_review_data=True)
     first = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
     assert first is not None
     assert first.status == "failed"
     assert first.detail.startswith("infra_failure:")  # the token had expired: the poller takes it again
     pipeline_run = first.pipeline_run_id
+    logged = db_session.scalars(select(RdReviewRun)).one()
+    # The model answered and its usage is durable, but terminal publication is unresolved until the retry.
+    assert logged.turns > 0
+    pending = json.loads(logged.config_json)
+    assert pending["terminal"] is False
+    assert pending["usage_complete"] is False
+    assert pending["settled"] is False
+    reservation_id = logged.id
 
     no_model = FakeLlm()  # nothing for the model to answer: only the post is run again
     again = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=no_model, replace_row=first.id)
@@ -829,6 +852,63 @@ def test_a_review_whose_post_was_refused_posts_again_without_reviewing_again(
     assert no_model.requests == []
     assert len([r for r in http_server.requests if r.method == "POST" and r.path.endswith("/reviews")]) == 2
     assert len(db_session.scalars(select(PrReview)).all()) == 1  # one row: carried on, not replaced
+    logged = db_session.get(RdReviewRun, reservation_id)
+    assert logged is not None
+    finished = json.loads(logged.config_json)
+    assert finished["terminal"] is True
+    assert finished["usage_complete"] is True
+    assert finished["settled"] is True
+    assert finished["disposition"] == "settled"
+
+
+def test_an_unpublished_review_stays_unsettled_when_same_pipeline_resumes_are_exhausted(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    from strataagent import pipelines
+
+    script_pr(http_server, remote, 7)
+    collected = {
+        "data": {
+            "repository": {
+                "pullRequest": node(7, headRefOid=remote.head),
+                "isPrivate": False,
+                "diskUsage": 5,
+                "primaryLanguage": {"name": "Python"},
+                "languages": {"edges": []},
+                "root": {"entries": [{"name": "tests"}]},
+                "workflows": None,
+            }
+        }
+    }
+    for _ in range(2 * (pipelines.MAX_RESUMES + 1) + 1):
+        http_server.route("POST", "/graphql", collected, once=True)
+    http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"message": "Bad credentials"}, status=401)
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True, log_review_data=True)
+    model = FakeLlm(read_then_complete([FINDING]))
+    first = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=model)
+    assert first is not None
+    assert first.status == "failed"
+    assert model.requests  # one real model conversation produced the durable review
+    row = first
+    for _ in range(pipelines.MAX_RESUMES):
+        no_model = FakeLlm()
+        row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=no_model, replace_row=row.id)
+        assert row is not None
+        assert row.status == "failed"
+        assert no_model.requests == []
+    assert row.pipeline_run_id == first.pipeline_run_id
+    assert not dispatcher.resumable_failed(db_session, rt, row)
+    pipeline = db_session.get(PipelineRun, first.pipeline_run_id)
+    assert pipeline is not None
+    assert pipeline.status == "failed"
+    assert json.loads(pipeline.state_json)["resumes"] == pipelines.MAX_RESUMES
+    logged = db_session.scalars(select(RdReviewRun)).one()
+    exhausted = json.loads(logged.config_json)
+    assert logged.turns > 0  # measured usage is not thrown away
+    assert exhausted["terminal"] is False
+    assert exhausted["settled"] is False
+    assert exhausted["usage_complete"] is False
+    assert exhausted["disposition"] == "failed"
 
 
 def test_a_review_that_lost_the_model_service_carries_on_from_its_conversation(
@@ -901,3 +981,72 @@ def test_a_skipped_follow_up_head_says_so_as_a_follow_up_when_the_note_is_backfi
     assert len(bodies) == 1
     assert "Not running follow-up review" in bodies[0]
     assert "since `aaaaaaaa`" in bodies[0]
+
+
+def test_cohort_survives_a_crash_before_the_first_agent_turn(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rt = runtime(http_server, remote, tmp_path, log_review_data=True, profile="normal", profile_options=("normal",))
+    script_pr(http_server, remote, 7)
+    http_server.route("POST", "/graphql", {"data": {"repository": {"pullRequest": node(7, headRefOid=remote.head)}}})
+    row = PrReview(
+        repo=REPO, number=7, head_sha=remote.head, status="queued", created=dispatcher._now(), updated=dispatcher._now()
+    )
+    db_session.add(row)
+    db_session.flush()
+
+    def crashed(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("review stop after reservation")
+
+    monkeypatch.setattr(dispatcher.pipelines, "advance_pipeline", crashed)
+    with pytest.raises(RuntimeError, match="review stop after reservation"):
+        dispatcher._run_review(db_session, rt, row, llm_client=FakeLlm(), pinned=False, allow_closed=False)
+    db_session.refresh(row)
+    pipeline_run = db_session.get(PipelineRun, row.pipeline_run_id)
+    reservation = db_session.scalar(select(RdReviewRun).where(RdReviewRun.pr_review_id == row.id))
+    assert row.status in ("failed", "running")
+    assert pipeline_run is not None
+    assert db_session.scalar(select(AgentRun)) is None
+    assert reservation is not None
+    frozen = json.loads(reservation.config_json)["pipeline_input"]
+    assignment = policy.ProfileAssignment.model_validate(frozen["review_assignment"])
+    assert (assignment.profile, assignment.source) == ("normal", "normal")
+    assert json.loads(reservation.config_json)["usage_complete"] is False
+    monkeypatch.undo()
+    dispatcher._run_review(
+        db_session, rt, row, llm_client=FakeLlm(read_then_complete([])), pinned=False, allow_closed=False, resume=True
+    )
+    db_session.refresh(row)
+    assert row.pipeline_run_id == pipeline_run.id
+    assert json.loads(pipeline_run.input_json) == frozen
+    assert row.status == "done"
+    assert json.loads(reservation.config_json)["settled"] is True
+
+
+def test_post_settlement_diagnostics_cannot_downgrade_completed_usage(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote, 7)
+    http_server.route("POST", "/graphql", {"data": {"repository": {"pullRequest": node(7, headRefOid=remote.head)}}})
+    rt = runtime(
+        http_server,
+        remote,
+        tmp_path,
+        log_review_data=True,
+        profile_options=("normal", "extended"),
+        profile_weights=(0, 100),
+    )
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])))
+    assert row is not None
+    reservation = db_session.scalar(select(RdReviewRun).where(RdReviewRun.pr_review_id == row.id))
+    assert reservation is not None
+    assert reservation.turns == 2
+    original = json.loads(reservation.config_json)
+    row.status = "skipped"  # added diagnostics after a terminal record must not erase its usage or status
+    dispatcher._log_review_data(db_session, rt, row)  # pyright: ignore[reportPrivateUsage]
+    assert reservation.turns == 2
+    config = json.loads(reservation.config_json)
+    assert config["settled"] is True
+    assert config["usage_complete"] is True
+    assert config["pipeline_input"]["review_assignment"] == original["pipeline_input"]["review_assignment"]
+    assert config["review_assignment"] == original["review_assignment"]

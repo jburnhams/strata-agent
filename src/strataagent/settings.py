@@ -101,6 +101,8 @@ from typing import Literal, cast
 
 from strata_python.settings import ListSetting, Setting, Settings, boolean, non_empty
 
+from strataagent.review import policy
+
 Priority = Literal["high", "normal", "low"]
 PRIORITIES: tuple[Priority, ...] = ("high", "normal", "low")
 
@@ -313,6 +315,8 @@ SETTINGS = Settings(
         Setting("review_llm_timeout", default="1800", normalise=_timeout_seconds),
         Setting("review_settle", default="120", normalise=_settle_seconds),
         Setting("review_workers", default="12", normalise=_workers),
+        Setting("review_profile", default="normal", normalise=policy.canonical),
+        Setting("review_profile_weights", default="75,25", normalise=policy.normalise_weights),
         Setting("review_passes", default="1", normalise=_passes),
         Setting("review_max_comments", default="15", normalise=_max_comments),
         Setting("review_large", default="true", normalise=boolean),
@@ -473,6 +477,15 @@ def review_tool_shares_options() -> list[dict[str, int]]:
 def review_split_chars() -> int:
     """Diffs over this many characters are split between reviewers even under the size limits; 0 is off."""
     return int(SETTINGS.get("review_split_chars"))
+
+
+def review_profile() -> str:
+    """normal defaults, or a separately configured PR-stable real-review cohort."""
+    return policy.canonical(SETTINGS.get("review_profile"))
+
+
+def review_profile_weights() -> tuple[int, ...]:
+    return policy.parse_weights(SETTINGS.get("review_profile_weights"))
 
 
 def review_passes() -> int:

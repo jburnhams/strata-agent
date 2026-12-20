@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel, Page
 
-from strataagent import engine, llm, settings, spinoffs
+from strataagent import engine, llm, pipeline_observation, settings, spinoffs
 from strataagent.continuations import Continuation, SpinoffPolicy
 from strataagent.continuations import check as check_continuations
 from strataagent.models import (
@@ -208,6 +208,12 @@ def page_runs(s: Session, after: int | None = None, limit: int = 20) -> Page[eng
     return Page(items=items, next=nxt, total=None)
 
 
+class RunInspection(engine.RunSummary):
+    """One agent run plus its pipeline's versioned, possibly legacy stage history."""
+
+    observation: pipeline_observation.Observation | None = None
+
+
 class RunPicture(ApiModel):
     """A picture a person should see on a run's page: what it was given, or what it made."""
 
@@ -275,12 +281,14 @@ def run_pictures(s: Session, run_id: int) -> list[RunPicture]:
     return out
 
 
-def get_run(s: Session, run_id: int) -> engine.RunSummary:
-    """Return one run by id, raising KeyError if missing."""
+def get_run(s: Session, run_id: int) -> RunInspection:
+    """Return one run and its durable pipeline observation, if it has a pipeline."""
     row = s.get(AgentRun, run_id)
     if row is None:
         raise KeyError(f"There is no run {run_id}.")
-    return engine.summarize_run(row)
+    pipeline = s.get(PipelineRun, row.pipeline_run_id) if row.pipeline_run_id is not None else None
+    observed = pipeline_observation.to_archive(json.loads(pipeline.state_json)) if pipeline is not None else None
+    return RunInspection.model_validate({**engine.summarize_run(row).model_dump(), "observation": observed})
 
 
 def create_run_from_input(s: Session, body: RunCreateIn) -> engine.RunSummary:

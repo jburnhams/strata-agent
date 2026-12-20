@@ -1,6 +1,7 @@
 """Keeping every review run, with its prompts and findings, in the database."""
 
 import argparse
+import datetime
 import json
 import sqlite3
 from pathlib import Path
@@ -9,6 +10,7 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from strataagent import pipeline_observation as observation
 from strataagent.models import RdBlob, RdRun
 from strataagent.reviewdata import archive, replay
 
@@ -16,16 +18,17 @@ from strataagent.reviewdata import archive, replay
 def scratch(path: Path, *, system: str = "be careful", first: str = "<pull_request>x</pull_request>") -> Path:
     con = sqlite3.connect(path)
     con.executescript(
-        "create table pipeline_runs(id integer primary key, input_json text, output_json text);"
+        "create table pipeline_runs(id integer primary key, input_json text, output_json text, state_json text);"
         "create table runs(id integer primary key, template_name text, stage_name text, status text, model text,"
         " resolved_model text, spec_json text, state_json text, turns int, tokens_in int, tokens_out int, cache_read int,"
         " cache_write int, cost_usd real, outcome_json text, created text, updated text, pipeline_run_id int);"
     )
     con.execute(
-        "insert into pipeline_runs values (1, ?, ?)",
+        "insert into pipeline_runs values (1, ?, ?, ?)",
         (
             json.dumps({"repo": "ada/app", "number": 7, "head_sha": "a" * 40}),
             json.dumps({"attempt": 1, "result": {"posted": 1}}),
+            None,
         ),
     )
     spec = {"system_prompt": system, "initial_user_message": first, "budgets": {"turns": 40}}
@@ -50,7 +53,7 @@ def scratch(path: Path, *, system: str = "be careful", first: str = "<pull_reque
 
 def test_archive_keeps_the_run_with_prompts_findings_and_cost_once(tmp_path: Path, db_session: Session) -> None:
     dbf = scratch(tmp_path / "s.db")
-    n = archive.archive(db_session, archive.sqlite_source(dbf), kind="bench", name="base", code_ref="abc1234")
+    n = archive.archive(db_session, archive.sqlite_source(dbf), kind="bench", name="base", code_ref="abc1234", every=1)
     assert n == 1
     run = db_session.scalars(select(RdRun)).one()
     assert (run.repo, run.number, run.head_sha, run.model, run.resolved_model) == (
@@ -70,6 +73,80 @@ def test_archive_keeps_the_run_with_prompts_findings_and_cost_once(tmp_path: Pat
     assert blobs["user_message"].startswith("<pull_request>")
     assert json.loads(blobs["transcript"])[0]["role"] == "user"
     assert archive.archive(db_session, archive.sqlite_source(dbf), kind="bench", name="base") == 0  # repeatable
+    assert json.loads(run.pipeline_json)["observation"] == {
+        "version": 1,
+        "complete": False,
+        "active_attempt_id": None,
+        "attempts": [],
+    }
+
+
+def test_archive_keeps_deterministic_and_agent_lifecycle_and_rejects_bad_versions(
+    tmp_path: Path, db_session: Session
+) -> None:
+    attempts = [
+        {
+            "attempt_id": "ctx", "stage": "context", "stage_index": 0, "ordinal": 1, "kind": "deterministic",
+            "cause": "initial", "disposition": "completed", "started_at": "2026-01-01T00:00:00Z",
+            "finished_at": "2026-01-01T00:00:01Z", "agent_run_ids": [], "error": "", "tolerated": False,
+        },
+        {
+            "attempt_id": "run", "stage": "review", "stage_index": 1, "ordinal": 1, "kind": "agent",
+            "cause": "initial", "disposition": "interrupted", "started_at": "2026-01-01T00:00:02Z",
+            "finished_at": "2026-01-01T00:00:03Z", "agent_run_ids": [1], "error": "stopped", "tolerated": False,
+        },
+    ]  # fmt: skip
+    good = scratch(tmp_path / "good.db")
+    with sqlite3.connect(good) as con:
+        con.execute(
+            "update pipeline_runs set state_json = ?",
+            (
+                json.dumps(
+                    {observation.OBSERVATION_KEY: {"version": 1, "active_attempt_id": None, "attempts": attempts}}
+                ),
+            ),
+        )
+    archive.archive(db_session, archive.sqlite_source(good), kind="live", name="observed")
+    stored = json.loads(db_session.scalars(select(RdRun)).one().pipeline_json)["observation"]
+    assert stored["complete"] is True
+    assert [(a["stage"], a["disposition"], a["agent_run_ids"]) for a in stored["attempts"]] == [
+        ("context", "completed", []),
+        ("review", "interrupted", [1]),
+    ]
+
+    bad = scratch(tmp_path / "bad.db")
+    with sqlite3.connect(bad) as con:
+        con.execute(
+            "update pipeline_runs set state_json = ?",
+            (json.dumps({observation.OBSERVATION_KEY: {"version": 999, "attempts": []}}),),
+        )
+    with pytest.raises(ValueError, match="999"):
+        archive.archive(db_session, archive.sqlite_source(bad), kind="live", name="bad")
+
+
+def test_archived_run_retains_resolved_model_and_rejects_a_non_object_pipeline_state(db_session: Session) -> None:
+    # Raw SQLite rows are how a replay's terminal states arrive; do not infer their model from a requested LLM alias.
+    now = datetime.datetime.now(datetime.UTC)
+    record = {
+        "run_id": 1, "template_name": "github.review", "stage_name": "review", "status": "done",
+        "model": "small>free", "resolved_model": "served-model", "spec_json": "{}", "state_json": "{}",
+        "turns": 1, "tokens_in": 2, "tokens_out": 3, "cache_read": 4, "cache_write": 5, "cost_usd": 0.01,
+        "outcome_json": "{}", "created": now, "updated": None, "pipeline_run_id": None,
+        "input_json": "[]", "output_json": "{}", "pipeline_state_json": None,
+    }  # fmt: skip
+    blobs = archive.Blobs(db_session)
+    row = archive.run_row(record, blobs, kind="replay", name="normal", prefix="p", code_ref="", note="")
+    assert (row.model, row.resolved_model, row.number, row.updated) == ("small>free", "served-model", 0, None)
+    record["pipeline_state_json"] = "[]"
+    with pytest.raises(ValueError, match="must be a JSON object"):
+        archive.run_row(record, blobs, kind="replay", name="normal", prefix="p", code_ref="", note="")
+
+
+def test_session_source_reads_real_rows_and_malformed_json_is_explicitly_empty(db_session: Session) -> None:
+    fetch = archive.session_source(db_session)
+    assert list(fetch("select 1 as value")) == [{"value": 1}]
+    assert archive._json("not JSON") == {}
+    assert archive._json(None) == {}
 
 
 def test_blobs_are_shared_between_runs_with_the_same_prompt(tmp_path: Path, db_session: Session) -> None:
