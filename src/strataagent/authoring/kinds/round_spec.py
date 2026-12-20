@@ -249,7 +249,7 @@ def review(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
 # Findings in these categories come from the pool's words, pictures and the one template every word shares ("Where is the
 # scissors?", a loose label, a close distractor), so no edit of the spec can cure them: they are reported to the person who
 # adopts the spec, and do not fail the gate.
-ADVISORY_CATEGORIES = ("speech", "distractors", "variety", "visual", "other")
+ADVISORY_CATEGORIES = ("speech", "distractors", "variety", "visual", "words", "other")
 
 
 def review_passes(v: Verdict) -> tuple[bool, list[str]]:
