@@ -2,6 +2,24 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-20 (Pragmatic authoring consolidation)
+
+**One authoring lifecycle for text, raw SVG, structured shapes, redraw and vectorisation**
+
+Jonathan: run the taxonomy process, update agent-design and its site design, then do the code. Follow the practical engine choices rather than forcing a common patch format, reader roster or experimental profile. Paired design change: `DEC-KEEL-AUTHORING-MECHANISMS` (accepted).
+
+- `src/strataagent/authoring/kind.py`: adds `ToolBinding`, optional starters and `prepare_session`, declared `extra_tools`, default-off generic write/edit for domain-only mutation, and record-only finalization.
+- `src/strataagent/authoring/diagnostics.py` (**new**): shared repeated-complaint comparison, considered re-ask thresholds and verdict normalization. `src/strataagent/diagrams/judge.py` uses its helpers. `src/strataagent/diagrams/review.py` and `src/strataagent/redraw/judge.py` can pass that considered instruction through the existing model-service readers.
+- `src/strataagent/authoring/session.py`: stores kind-local deterministic runtime state, selected tool configuration, replayable mutators and complaint progress; a reverted candidate that is equivalent to the approved one preserves its good-enough completion evidence, and later negative verdicts cannot unsettle that approval.
+- `src/strataagent/authoring/tools.py`: common commit helpers for generic and selected tools, one reader implementation that records repeat/re-ask counts and restores stale readings, full state rollback after a failed sandbox program, optional write/edit groups and selection frozen in the run context. `src/strataagent/tools.py` gets the public `ToolGroup.get_spec` used by those adapters.
+- `src/strataagent/authoring/runner.py`: `prepare_session` before binding, deterministic starter records, full complaint/re-ask replay, optional pipeline/parking/source initialization parameters, terminal `record_result` after both inline and worker-resumed terminal runs, and transition of a parked saved record to terminal only after domain finalization.
+- `src/strataagent/authoring/svg_tools.py` (**new**): typed adapters that put legacy raw-SVG, structured-shape and reference tools through that atomic revision and replay contract. `src/strataagent/authoring/kinds/diagram_shapes.py` (**new**) adds a `Drawing`-based kind sharing the diagram checks/reviewer. `src/strataagent/authoring/kinds/diagram_svg.py` adds selected SVG tools and public brief/font accessors; `src/strataagent/diagrams/harness.py` may initialise a supplied drawing. `src/strataagent/authoring/kinds/redraw.py` uses the selected reference group and public reference converters; `src/strataagent/authoring/kinds/__init__.py` registers both new groups.
+- `src/strataagent/authoring/kinds/vectorise.py` (**new**): direct and scene kinds preserving the deterministic baseline, exact region/proposal history, direct metric-best selection, residual and fit operations, and read-only spawned inspection without replaying model calls. `src/strataagent/vectorise/agent_harness.py` exposes baseline and terminal-record helpers and keeps the old engine as `use_legacy=True` for reversible comparison.
+- `tests/unit/test_authoring.py`, `tests/unit/test_agent_harness.py`: new completion-equivalence, starter/tool replay, complaint/re-ask/stall resume, approval replay and paired legacy/unified comparisons using actual SVG/fitted candidates. `tests/unit/test_authoring_svg_tools.py` (**new**) exercises real PIL renders, named-shape additions and deterministic reference tracing, then rebuilds from the production ledger. `uv run pytest tests/unit/test_agent_harness.py tests/unit/test_authoring.py tests/unit/test_authoring_svg_tools.py` passes.
+- `README.md`, `docs/authoring.md`, `docs/diagrams.md`, `docs/still-redraw.md`, `docs/implementation-plan.md` describe whose tools are selected, why starters and auxiliary state are replayed, and why availability does not establish better quality. All LLM responsibilities stay through strata-models; SVG/reference primitives stay shared in strata-python. No unnecessary new UI component or model gateway was added.
+
+Validation: `scripts/check` and the integration suite are recorded in the pull request. Targeted SVG and vector suites exercise real render, region, corpus and replay paths. The paired fitted-scene check is evidence for that case, not a universal or multi-corpus quality claim. Existing text and diagram/redraw harnesses remain during comparison; no test was skipped or disabled.
+
 ## 2026-12-20
 
 **Redraw kind: `text` shapes are drawn** (`claude/redraw-text`)

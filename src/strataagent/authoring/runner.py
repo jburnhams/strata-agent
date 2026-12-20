@@ -40,6 +40,7 @@ class AuthoringResult(ApiModel):
     passed_candidate_id: int | None = None
     candidates: int = 0
     calls: dict[str, int] = Field(default_factory=lambda: {})
+    stalled: str = ""  # the repeated complaint that allowed a blocked stop; never a passing reason
     notes: list[str] = Field(default_factory=lambda: [])
 
 
@@ -55,7 +56,11 @@ def check_models(kind: Kind, models: dict[str, str]) -> None:
 def new_session(
     kind: Kind, brief: dict[str, Any], models: dict[str, str], reader_fns: dict[str, ReaderFn] | None = None
 ) -> Session:
-    return Session(kind=kind, brief=dict(brief), models=dict(models), reader_fns=dict(reader_fns or {}))
+    sess = Session(kind=kind, brief=dict(brief), models=dict(models), reader_fns=dict(reader_fns or {}))
+    if kind.starter is not None:
+        sess.set_artifact(kind.starter(brief), {"name": kind.starter_name}, produced_by="starter")
+        sess.record_if_passed()
+    return sess
 
 
 def rebuild_session(
@@ -73,14 +78,20 @@ def rebuild_session(
     ):  # the readers' sources, from the artifacts stored at the start
         _, data = artifacts.read_bytes(session, src["sha256"], root=root)
         sess.sources[src["name"]] = data.decode("utf-8")
-    tools = build_tool_group(sess)
+    tctx = ToolContext(session=session, run_id=run.id, artifact_root=root)
+    tools = build_tool_group(sess, tctx)
     events = list(session.scalars(select(RunEvent).where(RunEvent.run_id == run.id).order_by(RunEvent.seq.asc())))
     results: dict[str, dict[str, Any]] = {}
     for ev in events:
         if ev.kind == "tool_result":
             payload = cast(dict[str, Any], json.loads(ev.payload_json))
             results[str(payload.get("id"))] = payload
-    tctx = ToolContext(session=session, run_id=run.id)
+    tctx = ToolContext(session=session, run_id=run.id, artifact_root=root)
+    recorded_groups = c.get("tool_groups")
+    if recorded_groups is not None and list(recorded_groups) != sess.selected_groups:
+        raise RuntimeError(
+            f"The authoring tool configuration changed for run {run.id}: {recorded_groups!r} != {sess.selected_groups!r}."
+        )
     readers = {r.name for r in kind.readers}
     for ev in events:
         if ev.kind != "tool_call":
@@ -88,19 +99,35 @@ def rebuild_session(
         call = cast(dict[str, Any], json.loads(ev.payload_json))
         name = str(call.get("name"))
         res = results.get(str(call.get("id")))
-        if res is None or res.get("is_error") or (name not in REPLAYED_TOOLS and name not in readers):
+        if (
+            res is None
+            or res.get("is_error")
+            or (
+                name not in REPLAYED_TOOLS
+                and name not in sess.replay_tools
+                and name not in sess.recorded_tools
+                and name not in readers
+            )
+        ):
+            continue
+        if name in sess.recorded_tools:
+            result = sess.recorded_tools[name](tctx, cast(dict[str, Any], call.get("arguments") or {}), res)
+            if result.is_error:
+                raise RuntimeError(f"Could not rebuild the {kind.name} run from the recorded {name}: {result.text}")
             continue
         if name in readers:
             m = re.match(r'\{"passed": (true|false), "done": (true|false)', str(res.get("text") or ""))
             ok, done = (m.group(1) == "true", m.group(2) == "true") if m else (False, False)
-            sess.calls[name] = sess.calls.get(name, 0) + 1
+            detail = _recorded_detail(str(res.get("text") or ""))
+            sess.calls[name] = sess.calls.get(name, 0) + int(detail.get("reader_call_count") or 1)
             # What the ledger kept of the verdict (its summary, which is clipped for a long one), not the whole verdict.
-            sess.readings[name] = Reading(sess.current_hash(), ok, _recorded_detail(str(res.get("text") or "")))
+            sess.readings[name] = Reading(sess.current_hash(), ok, detail)
+            sess.observe_complaint(name, str(detail.get("finding") or ""))
             cand = sess.current_candidate()
             if cand is not None:
                 cand.readings[name] = sess.readings[name]
             if kind.mode == "keep_revert":
-                sess.apply_judgement(kept=ok, done=done and ok)
+                sess.apply_judgement(kept=ok, done=done)
             sess.record_if_passed()
             continue
         replayed = tools.execute(tctx, name, cast(dict[str, Any], call.get("arguments") or {}), endings_only=False)
@@ -123,9 +150,19 @@ def finalize_run(s: DbSession, run: AgentRun, *, root: Path | None = None) -> Au
     spec = engine.RunSpec.model_validate_json(run.spec_json)
     if spec.context.get("workload") != WORKLOAD or run.status not in engine.TERMINAL_STATUSES:
         return None
-    if s.scalars(select(AuthoringRun).where(AuthoringRun.run_id == run.id)).first() is not None:
-        return None
+    previous = s.scalars(select(AuthoringRun).where(AuthoringRun.run_id == run.id)).first()
     importlib.import_module("strataagent.authoring.kinds")
+    kind = KINDS[str(spec.context["kind"])]
+    if previous is not None:
+        if previous.status in engine.TERMINAL_STATUSES or kind.record_result is None:
+            return None
+        # This row was saved on a parked LLM wave, before the vector/corpus finalizer could run. Rebuild its domain
+        # state, finish exactly once, then move its saved status to terminal so a later worker does not repeat it.
+        sess = rebuild_session(run, spec, s, root=root)
+        kind.record_result(s, sess, run, root)
+        previous.status = run.status
+        s.commit()
+        return previous
     sess = rebuild_session(run, spec, s, root=root)
     if sess.passed is not None:
         artifacts.store_text(
@@ -137,6 +174,8 @@ def finalize_run(s: DbSession, run: AgentRun, *, root: Path | None = None) -> Au
             root=root,
         )
     saved, _ids = candidates.save_run(s, sess, run_id=run.id, status=run.status, models=sess.models)
+    if sess.kind.record_result is not None and run.status in engine.TERMINAL_STATUSES:
+        sess.kind.record_result(s, sess, run, root)
     return saved
 
 
@@ -148,7 +187,10 @@ def tools_for_run(run: AgentRun, *, root: Path | None = None, llm_client: llm.Ll
     if s is None:
         raise RuntimeError("An authoring run must be attached to a session to rebuild its tools.")
     spec = engine.RunSpec.model_validate_json(run.spec_json)
-    return build_tool_group(rebuild_session(run, spec, s, client=llm_client, root=root))
+    return build_tool_group(
+        rebuild_session(run, spec, s, client=llm_client, root=root),
+        ToolContext(session=s, run_id=run.id, artifact_root=root),
+    )
 
 
 def store_sources(
@@ -203,20 +245,30 @@ def run_authoring(
     reader_fns: dict[str, ReaderFn] | None = None,
     root: Path | None = None,
     code_mode: str | None = None,
+    artifact_session: Session | None = None,
+    initial_user_message: str | None = None,
+    initial_image_refs: list[str] | None = None,
+    pipeline_run_id: int | None = None,
+    stage_name: str | None = None,
+    inject_promoted_learnings: bool = False,
+    allow_parked: bool = False,
+    budgets: engine.RunBudgets | None = None,
+    template_name: str | None = None,
 ) -> tuple[AuthoringResult, Any | None]:
-    """Run one authoring task to the end; return the result and the last artifact that passed (None if none did)."""
-    if priority != "high":
-        # Only a high-priority run is stepped synchronously; others park as waiting_llm and the loop below would stop
-        # with the run still pending and its passing text held only in this process.
-        raise ValueError("An authoring run is synchronous, so its priority must be 'high'.")
+    """Run one authoring task to the end (or its next parked model result), returning the output of the chosen
+    acceptance policy. Synchronous runs finish here; worker-resumable runs return pending and keep their candidates."""
+    if priority != "high" and not allow_parked:
+        raise ValueError("Only a high-priority authoring run is synchronous unless allow_parked=True.")
     check_models(kind, models)
     client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
-    sess = new_session(kind, brief, models, reader_fns)
+    sess = artifact_session or new_session(kind, brief, models, reader_fns)
+    if sess.kind is not kind:
+        raise ValueError("artifact_session belongs to another kind.")
     sess.client = client
     sess.code_mode = code_mode or draw_code_mode()
     sess.report_problem = secrets.randbelow(100) < settings.authoring_report_problem_share()
     refs = store_sources(s, kind, brief, sess, root)
-    tools = build_tool_group(sess)
+    tools = build_tool_group(sess, ToolContext(session=s, run_id=0, artifact_root=root))
     user = (
         f"Write this {kind.name} to the brief, then check it until it is done.\nBrief:\n"
         + json.dumps(kind.public(brief), ensure_ascii=False, indent=1)
@@ -229,15 +281,17 @@ def run_authoring(
         if shown is not None
         else None
     )
+    images = initial_image_refs if initial_image_refs is not None else [ref_sha] if ref_sha else []
     run_spec = engine.RunSpec(
-        template_name=f"authoring.{kind.name}",
+        template_name=template_name or f"authoring.{kind.name}",
         system_prompt=kind.system_prompt,
         model=models["author"],
         priority=priority,
-        initial_user_message=user,
-        initial_image_refs=[ref_sha] if ref_sha else [],
+        initial_user_message=initial_user_message or user,
+        initial_image_refs=images,
+        inject_promoted_learnings=inject_promoted_learnings,
         max_tokens=16_000,
-        budgets=engine.RunBudgets(max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=2_000_000),
+        budgets=budgets or engine.RunBudgets(max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=2_000_000),
         criteria=kind.criteria_of(brief),
         context={
             "workload": WORKLOAD,
@@ -246,18 +300,21 @@ def run_authoring(
             "models": dict(models),
             "code_mode": sess.code_mode,
             "report_problem": sess.report_problem,
+            "tool_groups": list(sess.selected_groups),
             "sources": [{"name": n, "sha256": sha} for n, _, sha, _ in refs],
         },
     )
-    run = engine.create_run(s, run_spec)
+    run = engine.create_run(s, run_spec, pipeline_run_id=pipeline_run_id, stage_name=stage_name)
     row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
     while row.status in ("queued", "running"):
         row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
     summary = store.get_run(s, row.id)
     notes: list[str] = []
     sha: str | None = None
-    if sess.passed is None:
-        notes.append(f"No version of the {kind.name} passed the gate, so there is no result.")
+    if summary.status not in engine.TERMINAL_STATUSES:
+        notes.append("The run is not finished; its candidate chain will be rebuilt and completed by a worker.")
+    elif sess.passed is None:
+        notes.append(f"No version of the {kind.name} passed the gate, so there is no passing result.")
     else:
         ref = artifacts.store_text(
             s,
@@ -270,7 +327,12 @@ def run_authoring(
         sha = ref.sha256
     if summary.status == "budget_exhausted":
         notes.append("The run stopped on its budget; the result is the last version that passed the gate, if any.")
+    stalled = sess.stalled_finding() if summary.status == "blocked" else ""
+    if stalled:
+        notes.append(f"Blocked on a repeated complaint: {stalled}")
     saved, _ids = candidates.save_run(s, sess, run_id=row.id, status=summary.status, models=models)
+    if kind.record_result is not None and summary.status in engine.TERMINAL_STATUSES:
+        kind.record_result(s, sess, row, root)
     return (
         AuthoringResult(
             run=summary,
@@ -281,6 +343,7 @@ def run_authoring(
             passed_candidate_id=saved.passed_candidate_id,
             candidates=len(sess.candidates),
             calls=dict(sess.calls),
+            stalled=stalled,
             notes=notes,
         ),
         sess.passed,

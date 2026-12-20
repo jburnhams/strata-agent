@@ -179,6 +179,11 @@ def _init_session(
 LIST_LIMIT = 25
 
 
+def start_vector_session(s: Session, item: VectorItem, *, policy: scene.PolicyName, root: Path | None) -> VectorSession:
+    """Load the source and construct its deterministic baseline, for either vector engine."""
+    return _init_session(s, item, policy=policy, root=root)
+
+
 def _region_id(args: dict[str, Any]) -> str:
     """The region a call names. A component's id is `c_` + its region's id, and Haiku passed one (`c_r_001`) as
     `region_id` on a real scan, so both are accepted."""
@@ -1195,7 +1200,7 @@ def _record_candidate(
     return next(c for c in detail.candidates if c.id == cid)
 
 
-def run_agent_arm(
+def _legacy_run_agent_arm(
     s: Session,
     item_id: int,
     *,
@@ -1271,6 +1276,50 @@ def run_agent_arm(
     return AgentArmResult(arm=arm, item_id=item.id, run=store.get_run(s, run_row.id), candidate=cand)
 
 
+def run_agent_arm(
+    s: Session,
+    item_id: int,
+    *,
+    arm: ArmId = "arm_g_haiku_harness",
+    policy: scene.PolicyName = "clean",
+    model: str | None = None,
+    priority: llm.Priority = "high",
+    max_turns: int = 6,
+    require_approval: bool = False,
+    llm_client: llm.LlmClient | None = None,
+    root: Path | None = None,
+    use_legacy: bool = False,
+) -> AgentArmResult:
+    """Run an arm on the common authoring engine; `use_legacy` is the reversible old-engine comparison path."""
+    if use_legacy:
+        return _legacy_run_agent_arm(
+            s,
+            item_id,
+            arm=arm,
+            policy=policy,
+            model=model,
+            priority=priority,
+            max_turns=max_turns,
+            require_approval=require_approval,
+            llm_client=llm_client,
+            root=root,
+        )
+    from strataagent.authoring.kinds.vectorise import run_agent_arm_on_authoring
+
+    return run_agent_arm_on_authoring(
+        s,
+        item_id,
+        arm=arm,
+        policy=policy,
+        model=model,
+        priority=priority,
+        max_turns=max_turns,
+        require_approval=require_approval,
+        llm_client=llm_client,
+        root=root,
+    )
+
+
 def _should_record(vs: VectorSession, arm: ArmId, status: str) -> bool:
     """Whether a finished run produced agent-attributable output worth recording as a candidate.
 
@@ -1282,6 +1331,34 @@ def _should_record(vs: VectorSession, arm: ArmId, status: str) -> bool:
     if arm in DIRECT_ARMS:
         return vs.submitted_direct
     return status == "done" or bool(vs.decisions)
+
+
+def record_authoring_result(
+    s: Session,
+    vs: VectorSession,
+    *,
+    arm: ArmId,
+    run: AgentRun,
+    root: Path | None,
+) -> sweep.VectorCandidateRecord | None:
+    """Finalize the reconstructed authoring run through the established corpus and approval machinery."""
+    pipeline = s.get(PipelineRun, run.pipeline_run_id) if run.pipeline_run_id else None
+    if pipeline is not None and pipeline.pipeline_name == gates.PIPELINE and pipeline.status != "running":
+        return None
+    if not _should_record(vs, arm, run.status):
+        if pipeline is not None and pipeline.pipeline_name == gates.PIPELINE:
+            gates.block(s, pipeline, "no_candidate")
+        return None
+    wall_ms = int(max(0.0, (_utc(run.updated) - _utc(run.created)).total_seconds()) * 1000)
+    return _record_candidate(
+        s,
+        vs,
+        arm=arm,
+        wall_ms=wall_ms,
+        root=root,
+        use_current_scene=run.status == "done" and arm not in DIRECT_ARMS,
+        run=run,
+    )
 
 
 def finalize_run(

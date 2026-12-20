@@ -86,7 +86,7 @@ def test_parked_batch_run_rebuilds_tools_replays_state_and_records_candidate(db_
         assert [r.id for r in recovered] == [parked.run.id]
 
     run = store_run(db_session, parked.run.id)
-    assert run.status == "done"
+    assert run.status == "done", db_session.get_one(agent_harness.AgentRun, parked.run.id).outcome_json
     events = engine.list_events(db_session, parked.run.id)
     results = [e for e in events if e.kind == "tool_result" and e.payload["name"] == "apply_candidate"]
     assert len(results) == 2
@@ -670,6 +670,68 @@ def test_export_vectorise_eval_pushes_dataset_spec_and_outputs(db_session: Sessi
         "/api/evals/vec-http/outputs/arm_b",
     ]
     assert isinstance(http_calls[2][1]["records"][0]["output"]["nodes"], int)
+
+
+def test_scene_and_metrics_match_between_old_and_new_engines(db_session: Session, tmp_path: Path):
+    items = sweep.seed_starter_corpus(db_session, root=tmp_path)
+    item = next(i for i in items if i.name == "circle_and_arc")
+    row = db_session.get(agent_harness.VectorItem, item.id)
+    assert row is not None
+    vs = agent_harness._init_session(db_session, row, policy="clean", root=tmp_path)
+    candidate_id = agent_harness._cand_id("r_001", 0, vs.proposals["r_001"][0])
+
+    def run(use_legacy: bool):
+        client = ScriptedLlm(
+            [
+                llm.LlmResponse(
+                    tool_calls=[
+                        llm.LlmToolCall(
+                            id="apply",
+                            name="apply_candidate",
+                            arguments={"region_id": "r_001", "candidate_id": candidate_id, "expected_version": 1},
+                        )
+                    ]
+                ),
+                llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="inspect", name="inspect_scene", arguments={})]),
+                llm.LlmResponse(
+                    tool_calls=[
+                        llm.LlmToolCall(
+                            id="end",
+                            name="Complete",
+                            arguments={
+                                "status": "done",
+                                "summary": "Measured the fitted scene.",
+                                "criteria": [
+                                    {
+                                        "criterion": HARNESS_CRITERION,
+                                        "status": "met",
+                                        "evidence": "inspect_scene and apply_candidate returned the fitted scene",
+                                    }
+                                ],
+                            },
+                        )
+                    ]
+                ),
+            ]
+        )
+        return agent_harness.run_agent_arm(
+            db_session,
+            item.id,
+            arm="arm_h_opus_harness",
+            llm_client=client,
+            root=tmp_path,
+            use_legacy=use_legacy,
+        )
+
+    before = run(True)
+    after = run(False)
+    assert before.run.status == "done"
+    assert after.run.status == "done"
+    assert before.candidate is not None
+    assert after.candidate is not None
+    assert after.candidate.svg_sha256 == before.candidate.svg_sha256
+    assert after.candidate.metrics.foreground_iou == before.candidate.metrics.foreground_iou
+    assert after.candidate.metrics.complexity.segment_count == before.candidate.metrics.complexity.segment_count
 
 
 def test_harness_spawn_subagent_read_only_delegation(db_session: Session, tmp_path: Path):

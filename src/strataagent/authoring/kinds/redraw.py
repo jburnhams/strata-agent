@@ -24,6 +24,7 @@ from strata_python.svg import guard as svg_guard
 from strataagent import artifacts, settings
 from strataagent.authoring.kind import Kind, Reader, ReaderContext, Verdict, register
 from strataagent.authoring.kinds.diagram_svg import judge_done, judge_passes
+from strataagent.authoring.svg_tools import reference_tools
 from strataagent.diagrams import fonts
 from strataagent.redraw import judge
 from strataagent.redraw.harness import DEFAULT_CRITERIA, MAX_JUDGEMENTS
@@ -95,6 +96,26 @@ def _drawing(brief: Mapping[str, Any], artifact: Any) -> Drawing:
 
 def _shapes(d: Drawing) -> dict[str, Any]:
     return {"shapes": [s.model_dump(mode="json") for s in d.shapes]}
+
+
+def read_reference(brief: Mapping[str, Any]) -> bytes:
+    """The reference image, for the kind's deterministic tools."""
+    return _image(brief)
+
+
+def reference_size(brief: Mapping[str, Any]) -> tuple[int, int]:
+    """The size of the reference image and therefore the drawing."""
+    return _size(brief)
+
+
+def drawing_from(brief: Mapping[str, Any], artifact: Any) -> Drawing:
+    """Resolve a persisted shape artifact into the shared structured drawing primitive."""
+    return _drawing(brief, artifact)
+
+
+def shapes_artifact(d: Drawing) -> dict[str, Any]:
+    """The durable shape representation of a structured drawing."""
+    return _shapes(d)
 
 
 def shape_problems(artifact: Any) -> list[str]:
@@ -174,6 +195,7 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
             rubric=criteria_for(brief),
             model=model,
             client=rc.client,
+            repeat_note=judge.RECONSIDER.format(finding=rc.previous_finding) if rc.previous_finding else "",
         )
     except judge.JudgeFailed as e:
         raise RuntimeError(f"the judge could not run: {e}") from e
@@ -221,6 +243,7 @@ REDRAW = register(
         code_checks=code_checks,
         render=render_png,
         reference=reference,
+        extra_tools=reference_tools,
         readers=(
             Reader(
                 "judge",
@@ -230,6 +253,7 @@ REDRAW = register(
                 model_key="judge",
                 max_calls=MAX_JUDGEMENTS,
                 done=judge_done,
+                repeat_reask=True,
                 wants_context=True,
             ),
         ),

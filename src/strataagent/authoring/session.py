@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from strataagent.authoring.diagnostics import REPEATS_STALL, same_complaint
 from strataagent.authoring.kind import Artifact, Kind, Reader, ReaderFn
 
 
@@ -40,6 +41,18 @@ def _copy(x: Any) -> Any:
     return json.loads(json.dumps(x))
 
 
+def _any_dict() -> dict[str, Any]:
+    return {}
+
+
+def _str_list() -> list[str]:
+    return []
+
+
+def _str_set() -> set[str]:
+    return set()
+
+
 @dataclass
 class Session:
     kind: Kind
@@ -63,6 +76,14 @@ class Session:
     code_mode: str = "off"  # `python`: the author is given `run_python` (drawn for the run, recorded in its context)
     code: Any = None  # the sandbox's CodeSession, opened with the tools
     client: Any = None  # the run's model client, for a reader that needs the run (`Reader.wants_context`)
+    runtime: dict[str, Any] = field(default_factory=_any_dict)  # kind-local objects, rebuilt from the ledger on demand
+    selected_groups: list[str] = field(
+        default_factory=_str_list
+    )  # kind-selected group names, frozen in the run context
+    replay_tools: set[str] = field(default_factory=_str_set)  # extra mutating tools explicitly declared deterministic
+    recorded_tools: dict[str, Any] = field(default_factory=_any_dict)  # model tools restored from their stored results
+    last_findings: dict[str, str] = field(default_factory=_any_dict)  # last complaint of a progress-tracking reader
+    finding_repeats: dict[str, int] = field(default_factory=_any_dict)  # 0 first time, 1 a repeat, >=2 may stop stalled
 
     def reader(self, name: str) -> Reader:
         return next(r for r in self.kind.readers if r.name == name)
@@ -91,10 +112,36 @@ class Session:
             )
         )
 
-    def set_artifact(self, artifact: Artifact, patch: dict[str, Any] | None = None) -> None:
+    def observe_complaint(self, name: str, complaint: str) -> int:
+        """Track a reader's repeated complaint, without using it to loosen the completion gate."""
+        if not complaint:
+            self.last_findings[name] = ""
+            self.finding_repeats[name] = 0
+            return 0
+        previous = self.last_findings.get(name, "")
+        repeats = self.finding_repeats.get(name, 0) + 1 if same_complaint(complaint, previous) else 0
+        self.last_findings[name], self.finding_repeats[name] = complaint, repeats
+        return repeats
+
+    def stalled_finding(self) -> str:
+        """The complaint a blocked run was allowed to stop on, if any; never itself a pass."""
+        name, repeats = next(
+            ((name, repeats) for name, repeats in self.finding_repeats.items() if repeats >= REPEATS_STALL),
+            ("", 0),
+        )
+        return self.last_findings.get(name, "") if repeats else ""
+
+    def set_artifact(
+        self, artifact: Artifact, patch: dict[str, Any] | None = None, *, produced_by: str | None = None
+    ) -> None:
+        """One atomic revision, preserving its operation and parent. Kinds' mutating tools must use this seam."""
         if self.artifact is not None and self.kind.text_hash(artifact) == self.current_hash():
             return  # the same text: its readings still stand
-        self._record(artifact, patch, "author_patch" if patch is not None else "author_write")
+        self._record(
+            artifact,
+            patch,
+            produced_by or ("author_patch" if patch is not None else "author_write"),
+        )
 
     def current_candidate(self) -> CandidateRec | None:
         return self.candidates[-1] if self.candidates and self.candidates[-1].version == self.version else None
@@ -111,6 +158,9 @@ class Session:
         if kept:
             self.approved, self.approved_version, self.approved_done = _copy(self.artifact), self.version, done
         elif self.approved is not None:
+            # An equivalent attempt that says the approved artifact is good enough preserves its completion even though
+            # the operation is reverted. 'worse'/'unverified' passes done=False and cannot clear an earlier completion.
+            self.approved_done = self.approved_done or done
             back = _copy(self.approved)
             self._record(back, None, "revert")
 
