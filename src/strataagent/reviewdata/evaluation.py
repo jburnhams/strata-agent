@@ -145,9 +145,9 @@ def evaluate_sampled(s: Session, attempts: list[SampledAttempt]) -> dict[str, Ev
         rd = datapoints.get(row.id) if row is not None else None
         runs = agents[attempt.pipeline_run_id]
         state = evidence_status(rd)
-        if state == "complete" and not runs:
-            # A terminal record without a model call has unknown provider evidence, not a healthy empty call.
-            state = "incomplete"
+        # A terminal record without a model call has unknown provider evidence, not a healthy empty call.
+        # Only the service observation downgrades; the review's own judged findings still count.
+        service_state = "incomplete" if state == "complete" and not runs else state
         if pipeline is None:
             counts["unresolved"] += 1
         else:
@@ -165,7 +165,7 @@ def evaluate_sampled(s: Session, attempts: list[SampledAttempt]) -> dict[str, Ev
                         profile=profile,
                         resolved_model=model,
                         window=window,
-                        status=state,
+                        status=service_state,
                         quota=0,
                         outage=0,
                         configuration_version=provenance(pipeline)[0],
@@ -173,15 +173,15 @@ def evaluate_sampled(s: Session, attempts: list[SampledAttempt]) -> dict[str, Ev
                     )
                     service[key] = current
                 else:
-                    if state == "legacy_incomplete":
-                        current.status = state
+                    if service_state == "legacy_incomplete":
+                        current.status = service_state
                     elif current.status != "legacy_incomplete":
-                        current.status = "complete" if current.status == state == "complete" else "incomplete"
+                        current.status = "complete" if current.status == service_state == "complete" else "incomplete"
                 current.quota += kinds.count("quota")
                 current.outage += kinds.count("outage")
                 current.attempts += 1
                 current.evidence_observed += (
-                    state == "complete"
+                    service_state == "complete"
                     and bool(selected)
                     and all(run.outcome_json is not None for run in selected)
                 )

@@ -234,9 +234,6 @@ def outcome_rows(s: Session, *, since: Any = None, by_size: bool = False) -> lis
         for run in s.scalars(select(AgentRun).where(AgentRun.pipeline_run_id.in_(pipeline_ids))):
             if run.pipeline_run_id is not None:
                 failures[run.pipeline_run_id].append(run)
-    excluded_attempts = sum(
-        not bool(configuration(rd.config_json).get("rct_eligible")) for _pr, rd in reviews.values() if rd is not None
-    )
     groups: dict[
         tuple[Literal["normal", "extended"], str, str, str],
         dict[tuple[str, int], tuple[SampledAttempt, PrReview, RdReviewRun | None]],

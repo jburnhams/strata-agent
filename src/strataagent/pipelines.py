@@ -650,7 +650,7 @@ def advance_pipeline(
             if pr.status == "blocked":
                 return pr
             continue
-        if run.status != "done" and (not stage.tolerate or outcome.get("failure_kind") == "infra_failure"):
+        if run.status != "done" and not tolerated:
             pr.status = run.status
             output = {"stage": stage.name, "run_id": run.id, "outcome": outcome}
             if outcome.get("error") == "expired_task_handle":

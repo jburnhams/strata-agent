@@ -837,7 +837,8 @@ def test_sampled_command_keeps_provenance_and_empty_quality(
     assert cohorts["normal"].finding_precision.mean == 0.5
     assert cohorts["normal"].reliability.mean == 0.0
     assert cohorts["normal"].cost_effectiveness.mean == 2.0
-    assert cohorts["normal"].service_failure_incompatibilities[0].status == "complete"
+    # This fixture records no model call, so its provider evidence is unknown, not healthy.
+    assert cohorts["normal"].service_failure_incompatibilities[0].status == "incomplete"
     assert cohorts["normal"].choice_namespace == policy.DRAW_NAMESPACE
     assert cohorts["normal"].implementation_release is None
     assert cohorts["normal"].reliability.effective_sample == 2.0

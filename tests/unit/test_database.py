@@ -18,17 +18,31 @@ def test_rd_items_migration_retains_sqlite_id_growth(tmp_path: Path) -> None:
     engine = sa.create_engine(f"sqlite+pysqlite:///{tmp_path / 'migration-identity.db'}")
     try:
         db_migrations.upgrade(engine, db.PROJECT.migrations_dir, db.PROJECT.metadata)
-        db_migrations.downgrade(
-            engine, db.PROJECT.migrations_dir, db.PROJECT.metadata, revision="9479da7370dc"
-        )
+        db_migrations.downgrade(engine, db.PROJECT.migrations_dir, db.PROJECT.metadata, revision="9479da7370dc")
         db_migrations.upgrade(engine, db.PROJECT.migrations_dir, db.PROJECT.metadata)
         with Session(engine) as session:
             now = datetime.datetime(2026, 12, 20, tzinfo=datetime.UTC)
             pr = RdPr(
-                repo="octo/app", number=1, title="t", author="a", author_is_bot=False,
-                state="OPEN", draft=False, created=now, head_sha="a" * 40, base_ref="main",
-                additions=1, deletions=0, changed_files=1, commits=1, body_chars=0, labels_json="[]",
-                features_json="{}", features_version="f2", github_updated=now, collected=now,
+                repo="octo/app",
+                number=1,
+                title="t",
+                author="a",
+                author_is_bot=False,
+                state="OPEN",
+                draft=False,
+                created=now,
+                head_sha="a" * 40,
+                base_ref="main",
+                additions=1,
+                deletions=0,
+                changed_files=1,
+                commits=1,
+                body_chars=0,
+                labels_json="[]",
+                features_json="{}",
+                features_version="f2",
+                github_updated=now,
+                collected=now,
             )
             session.add(pr)
             session.flush()
@@ -36,8 +50,14 @@ def test_rd_items_migration_retains_sqlite_id_growth(tmp_path: Path) -> None:
             for github_id in (1, 2):
                 session.add(
                     RdItem(
-                        pr_id=pr_id, kind="inline", github_id=github_id, reviewer="bot",
-                        reviewer_is_bot=True, created=now, body="finding", commit_sha="a" * 40,
+                        pr_id=pr_id,
+                        kind="inline",
+                        github_id=github_id,
+                        reviewer="bot",
+                        reviewer_is_bot=True,
+                        created=now,
+                        body="finding",
+                        commit_sha="a" * 40,
                     )
                 )
             session.flush()
@@ -51,10 +71,18 @@ def test_rd_items_migration_retains_sqlite_id_growth(tmp_path: Path) -> None:
         db_migrations.upgrade(engine, db.PROJECT.migrations_dir, db.PROJECT.metadata)
         with Session(engine) as session:
             ddl = session.scalar(sa.text("SELECT sql FROM sqlite_master WHERE type='table' AND name='rd_items'"))
-            assert ddl is not None and "AUTOINCREMENT" in ddl.upper()
+            assert ddl is not None
+            assert "AUTOINCREMENT" in ddl.upper()
             replacement = RdItem(
-                pr_id=pr_id, kind="inline", github_id=3, reviewer="bot", reviewer_is_bot=True,
-                created=now, body="new finding", commit_sha="a" * 40, github_review_id=9,
+                pr_id=pr_id,
+                kind="inline",
+                github_id=3,
+                reviewer="bot",
+                reviewer_is_bot=True,
+                created=now,
+                body="new finding",
+                commit_sha="a" * 40,
+                github_review_id=9,
             )
             session.add(replacement)
             session.flush()
@@ -65,6 +93,7 @@ def test_rd_items_migration_retains_sqlite_id_growth(tmp_path: Path) -> None:
         db_migrations.upgrade(engine, db.PROJECT.migrations_dir, db.PROJECT.metadata)
         with Session(engine) as session:
             ddl = session.scalar(sa.text("SELECT sql FROM sqlite_master WHERE type='table' AND name='rd_items'"))
-            assert ddl is not None and "AUTOINCREMENT" in ddl.upper()
+            assert ddl is not None
+            assert "AUTOINCREMENT" in ddl.upper()
     finally:
         engine.dispose()
