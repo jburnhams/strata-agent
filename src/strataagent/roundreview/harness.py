@@ -480,7 +480,7 @@ def run_round_review(
         max_tokens=8_000,
         budgets=engine.RunBudgets(max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=4_000_000),
         criteria=CRITERIA,
-        context={"workload": WORKLOAD, "kind": kit.kind["mode"], "solver_model": solver, "audio": audio},
+        context={"workload": WORKLOAD, "kind": kitlib.kind_id(kit.kind), "solver_model": solver, "audio": audio},
     )
     run = engine.create_run(s, spec)
     row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
@@ -503,7 +503,7 @@ def run_round_review(
         )
     return RoundReviewResult(
         run=summary,
-        kind=str(kit.kind["mode"]),
+        kind=kitlib.kind_id(kit.kind),
         rounds=len(kit.rounds),
         summary=sess.done.summary if sess.done else "",
         findings=sess.done.findings if sess.done else [],

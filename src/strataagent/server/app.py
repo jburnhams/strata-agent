@@ -65,6 +65,7 @@ from strataagent import (
 )
 from strataagent.authoring import saved as authoring_saved
 from strataagent.diagrams import plan
+from strataagent.etch import http as etch_http
 from strataagent.review import bench_results
 from strataagent.review import listing as review_listing
 from strataagent.reviewdata import compare as review_compare
@@ -442,6 +443,7 @@ def create_app() -> FastAPI:
     def get_bench_run(run_id: int, s: DbSession) -> bench_results.BenchRunDetail:
         return bench_results.get_run(s, run_id)
 
+    etch_http.mount(app)  # opt-in; before the catch-all below
     web.add_web(app, STATIC, LANDING)  # last: its catch-all serves the web app at every other path
     return app
 

@@ -328,7 +328,7 @@ def run_authoring(
         context={
             "workload": WORKLOAD,
             "kind": kind.name,
-            "brief": dict(brief),
+            "brief": dict(sess.brief),
             "models": dict(models),
             "code_mode": sess.code_mode,
             "report_problem": sess.report_problem,

@@ -1,0 +1,56 @@
+"""Compile Etch's bounded PictureSpec into the brief of an existing diagram authoring kind."""
+
+import importlib
+from typing import Any, cast
+
+from strataagent.authoring.kind import KINDS, Kind
+from strataagent.diagrams.brief import DiagramBrief, Element, JudgeSpec, Relation
+from strataagent.etch.contract import DrawingDefinition
+
+KINDS_ALLOWED = ("diagram_svg", "diagram_shapes")
+_RELATIONS = ((" is left of ", "left_of"), (" is inside ", "inside"))
+
+
+def compile_brief(definition: DrawingDefinition, *, authoring_kind: str, look: str = "") -> tuple[Kind, dict[str, Any]]:
+    """The same labels, elements and judge as an ordinary diagram task; Etch's relations stay verbatim criteria."""
+    if authoring_kind not in KINDS_ALLOWED:
+        raise ValueError("Etch uses only diagram_svg or diagram_shapes.")
+    importlib.import_module("strataagent.authoring.kinds")  # registers every kind
+    picture = definition.picture
+    elements = [Element.model_validate(item) for item in picture.elements]
+    ids = {e.id for e in elements}
+    relations: list[Relation] = []
+    for text in picture.relations:
+        for phrase, relation in _RELATIONS:
+            if phrase in text:  # these forms also get a code check; any other stays a judge criterion
+                left, right = (part.strip() for part in text.split(phrase, 1))
+                if left in ids and right in ids:
+                    relations.append(Relation(a=left, relation=cast(Any, relation), b=right))
+    brief = DiagramBrief(
+        title=definition.key or picture.kind,
+        width=cast(int, picture.canvas["width"]),
+        height=cast(int, picture.canvas["height"]),
+        background=definition.background,
+        palette=dict(definition.palette),
+        elements=elements,
+        relations=relations,
+        labels=picture.labels,
+        requirements=list(
+            dict.fromkeys(  # the brief refuses a repeated requirement; a repeated line adds nothing
+                [f"{e.id}: {e.what}" for e in elements]
+                + [f"Relation: {value}" for value in picture.relations]
+                + [f"Forbidden: {value}" for value in picture.forbidden]
+            )
+        ),
+        overview=f"A {picture.kind}: {picture.alt}",
+        spec=JudgeSpec(
+            intent=picture.alt,
+            facts=[*picture.relations, *(f"Forbidden: {v}" for v in picture.forbidden)],
+            style="Flat, clear, readable drawing; no unlisted words or forbidden content."
+            + (f" Look: {look}." if look else ""),
+            composition="; ".join(picture.relations),
+            common_failures=[f"Do not include: {v}" for v in picture.forbidden]
+            or ["Do not invent content outside the PictureSpec."],
+        ),
+    )
+    return KINDS[authoring_kind], brief.model_dump(mode="json", exclude_none=True)
