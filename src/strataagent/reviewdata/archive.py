@@ -21,6 +21,7 @@ from typing import Any, cast
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from strataagent import pipeline_observation
 from strataagent.models import RdBlob, RdRun
 
 Fetch = Callable[[str], Iterator[dict[str, Any]]]
@@ -28,7 +29,7 @@ Fetch = Callable[[str], Iterator[dict[str, Any]]]
 QUERY = """
 select r.id as run_id, r.template_name, r.stage_name, r.status, r.model, r.resolved_model, r.spec_json, r.state_json,
        r.turns, r.tokens_in, r.tokens_out, r.cache_read, r.cache_write, r.cost_usd, r.outcome_json, r.created, r.updated,
-       r.pipeline_run_id, p.input_json, p.output_json
+       r.pipeline_run_id, p.input_json, p.output_json, p.state_json as pipeline_state_json
 from runs r left join pipeline_runs p on p.id = r.pipeline_run_id
 where r.template_name like 'github.%' and r.status in ('done', 'failed', 'cancelled', 'error')
 order by r.id
@@ -103,6 +104,14 @@ def run_row(rec: dict[str, Any], blobs: Blobs, *, kind: str, name: str, prefix: 
     messages = state.get("messages")
     outcome = rec["outcome_json"] if isinstance(rec["outcome_json"], str) else json.dumps(rec["outcome_json"] or {})
     pipe_out = _json(rec["output_json"])
+    raw_pipeline_state = rec.get("pipeline_state_json")
+    parsed_pipeline_state: Any = (
+        json.loads(raw_pipeline_state) if isinstance(raw_pipeline_state, str) and raw_pipeline_state else {}
+    )
+    if not isinstance(parsed_pipeline_state, dict):
+        raise ValueError("A review pipeline's state must be a JSON object.")
+    pipeline_state = cast(dict[str, Any], parsed_pipeline_state)
+    observed = pipeline_observation.to_archive(pipeline_state).model_dump(mode="json")
     return RdRun(
         source_key=f"{prefix}:{rec['pipeline_run_id']}:{rec['run_id']}",
         kind=kind,
@@ -120,7 +129,13 @@ def run_row(rec: dict[str, Any], blobs: Blobs, *, kind: str, name: str, prefix: 
         spec_json=json.dumps(spec, sort_keys=True),
         outcome_json=outcome or "{}",
         pipeline_json=json.dumps(
-            {"input": pipe_in, "result": pipe_out.get("result", {}), "attempt": pipe_out.get("attempt")}, sort_keys=True
+            {
+                "input": pipe_in,
+                "result": pipe_out.get("result", {}),
+                "attempt": pipe_out.get("attempt"),
+                "observation": observed,
+            },
+            sort_keys=True,
         ),
         turns=int(rec["turns"] or 0),
         tokens_in=int(rec["tokens_in"] or 0),

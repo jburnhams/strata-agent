@@ -64,6 +64,8 @@ describe('Settings', () => {
       review_since: '',
       review_details_url: '',
       review_passes: '1',
+      review_profile: 'normal',
+      review_profile_weights: '75,25',
       review_max_comments: '15',
       review_large: 'true',
       review_large_max_comments: 'none',

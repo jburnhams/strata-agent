@@ -628,7 +628,11 @@ class RdItem(Base):
     happened to an inline thread afterwards, read from GitHub on every collection."""
 
     __tablename__ = "rd_items"
-    __table_args__ = (UniqueConstraint("pr_id", "kind", "github_id"), {"sqlite_autoincrement": True})
+    __table_args__ = (
+        UniqueConstraint("pr_id", "kind", "github_id"),
+        Index("idx_items_github_review", "github_review_id"),
+        {"sqlite_autoincrement": True},
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
     pr_id: Mapped[int] = mapped_column(Integer, ForeignKey("rd_prs.id", ondelete="CASCADE"), index=True)
@@ -655,6 +659,8 @@ class RdItem(Base):
     judge_json: Mapped[str] = mapped_column(Text, default="")
     judged_by: Mapped[str] = mapped_column(String(60), default="")
     judged: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    # GitHub's review id links two profiles' comments on the same head to the correct attempt.
+    github_review_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None)
 
 
 class RdReviewRun(Base):

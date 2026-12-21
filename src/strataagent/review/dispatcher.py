@@ -20,14 +20,14 @@ from contextlib import AbstractContextManager
 from typing import Any, cast
 
 from sqlalchemy import func, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 from strata_python.github import PullRequest
 
 from strataagent import llm, pipelines
 from strataagent.models import AgentRun, PipelineRun, PrReview
-from strataagent.review import followup, modelshare, queue
+from strataagent.review import followup, modelshare, policy, queue
 from strataagent.review.friction import friction_of
 from strataagent.review.pipeline import (
     HeadMoved,
@@ -38,7 +38,7 @@ from strataagent.review.pipeline import (
     workdir_for,
 )
 from strataagent.review.status import ReviewStatus, Usage
-from strataagent.reviewdata.live import record_review
+from strataagent.reviewdata.live import record_admission, settle_review
 
 log = logging.getLogger(__name__)
 
@@ -355,7 +355,15 @@ def resumable_failed(s: Session, rt: ReviewRuntime, row: PrReview) -> bool:
     if row.status != "failed" or row.pipeline_run_id is None:
         return False
     prun = s.get(PipelineRun, row.pipeline_run_id)
-    return prun is not None and pipelines.resumable_failure(s, prun, build_pipeline(rt))
+    if prun is None:
+        return False
+    try:
+        # The next retry may run under changed ambient settings; stage numbering
+        # and conditional stages must still come from this pipeline's frozen layout.
+        effective_rt = policy.restore(rt, json.loads(prun.input_json))
+    except ValueError:
+        effective_rt = rt  # pre-allocation or custom legacy pipeline
+    return pipelines.resumable_failure(s, prun, build_pipeline(effective_rt))
 
 
 def release_leases(s: Session, row: PrReview) -> None:
@@ -371,6 +379,79 @@ def release_leases(s: Session, row: PrReview) -> None:
     s.commit()
 
 
+def admit_live_review(
+    s: Session,
+    rt: ReviewRuntime,
+    row: PrReview,
+    data: dict[str, Any],
+    *,
+    admission: policy.Admission,
+    previous: dict[str, Any] | None = None,
+    inherit_configuration: bool = True,
+    rct_eligible: bool,
+) -> tuple[ReviewRuntime, dict[str, Any]]:
+    """Freeze and commit admission before checkout or model work; this never invents a `started` stage event."""
+    restored, sealed = policy.prepare(
+        rt, data, admission=admission, previous=previous, inherit_configuration=inherit_configuration
+    )
+    sealed["rct_eligible"] = rct_eligible
+    try:
+        record_admission(s, row, sealed, enabled=rt.log_review_data)
+    except SQLAlchemyError:
+        # The review-data record is optional evidence; the pipeline reservation that follows is mandatory, so a failed
+        # write here must not leave the claimed row `running` with no pipeline.
+        s.rollback()
+        log.warning("review data admission for %s#%s could not be recorded", row.repo, row.number, exc_info=True)
+    return restored, sealed
+
+
+def reserve_admission_pipeline(
+    s: Session, rt: ReviewRuntime, row: PrReview, input_json: str | dict[str, Any], *, pipeline: pipelines.Pipeline
+) -> PipelineRun:
+    """Persist the PR's frozen assignment and graph without advancing either deterministic or agent stages."""
+    data = policy.parsed_input(input_json) if isinstance(input_json, str) else dict(input_json)
+    if not isinstance(data.get("rct_eligible"), bool):
+        raise ValueError("A review reservation requires its explicit eligibility flag.")
+    if data.get("review_assignment") is None:
+        raise ValueError("A review needs its validated frozen assignment before pipeline admission.")
+    policy.restore(rt, data)
+    now = _now()
+    prun = PipelineRun(
+        pipeline_name=pipeline.name,
+        status="running",
+        current_stage=0,
+        input_json=json.dumps(data, sort_keys=True),
+        state_json=json.dumps({"data": data, "active_run_id": None}, sort_keys=True),
+        output_json="{}",
+        created=now,
+        updated=now,
+    )
+    s.add(prun)
+    s.flush()  # the database is the primitive that assigns the durable run's identity
+    row.pipeline_run_id = prun.id
+    if record_admission(s, row, data, enabled=rt.log_review_data) is None:
+        s.commit()
+    return prun
+
+
+def resume_admission_pipeline(
+    s: Session, rt: ReviewRuntime, row: PrReview
+) -> tuple[ReviewRuntime, PipelineRun, dict[str, Any]]:
+    """Validate and link the inherited assignment without redrawing or backfilling an experimental cohort."""
+    if row.pipeline_run_id is None:
+        raise ValueError(f"review {row.id} has no durable pipeline to resume")
+    prun = s.get(PipelineRun, row.pipeline_run_id)
+    if prun is None:
+        raise ValueError(f"review {row.id} lost its durable pipeline before resuming")
+    data = policy.parsed_input(prun.input_json)
+    assignment = policy.assignment_of(data)
+    admission: policy.Admission = assignment.admission if assignment is not None else "legacy_admission"
+    restored, sealed = admit_live_review(
+        s, rt, row, data, admission=admission, rct_eligible=bool(data.get("rct_eligible"))
+    )
+    return restored, prun, sealed
+
+
 def _run_review(
     s: Session,
     rt: ReviewRuntime,
@@ -383,8 +464,59 @@ def _run_review(
     retrigger: bool = False,
     fresh: bool = False,
 ) -> PrReview:
-    """Run the review pipeline for the claimed row (or, with `resume`, carry on its unfinished pipeline run) and record the outcome."""
+    """Run the review pipeline for the claimed row (or resume its run), with its first cohort frozen for every later attempt."""
     repo, number, head = row.repo, row.number, row.head_sha
+    admission: policy.Admission = (
+        "eligible_unsettled"
+        if resume
+        else policy.manual_or_new_head(
+            s, row, repo, number, head, pinned=pinned, allow_closed=allow_closed, retrigger=retrigger
+        )
+    )
+    prior_input: dict[str, Any] | None = None
+    if resume:
+        prun = s.get(PipelineRun, row.pipeline_run_id) if row.pipeline_run_id is not None else None
+        if prun is None:
+            raise ValueError(f"review {row.id} has no durable pipeline to resume")
+        run_input = policy.parsed_input(prun.input_json)
+        if "review_config" not in run_input:
+            admission = "legacy_admission"
+        elif (original := policy.assignment_of(run_input)) is not None:
+            admission = original.admission
+    else:
+        prior = policy.previous_for(s, row, repo, number)
+        if prior is not None and prior.pipeline_run_id is not None:
+            previous_run = s.get(PipelineRun, prior.pipeline_run_id)
+            if previous_run is not None:
+                prior_input = policy.parsed_input(previous_run.input_json)
+        run_input = {
+            "repo": repo, "number": number, "head_sha": head, "attempt": row.id, "pinned": pinned,
+            **({"retrigger": True} if retrigger else {}), **({"fresh": True} if fresh else {}),
+        }  # fmt: skip
+    rt, run_input = admit_live_review(
+        s,
+        rt,
+        row,
+        run_input,
+        admission=admission,
+        previous=prior_input,
+        inherit_configuration=not pinned and not retrigger,
+        rct_eligible=not pinned and not allow_closed and not retrigger,
+    )
+    if resume and row.pipeline_run_id is not None:
+        prun = s.get(PipelineRun, row.pipeline_run_id)
+        if prun is None:
+            raise ValueError(f"review {row.id} lost its durable pipeline before resuming")
+        if "review_config" not in policy.parsed_input(prun.input_json):
+            # A legacy pipeline is sealed once, here: persist it so a later resume cannot seal it again under
+            # different settings and change its recorded cohort.
+            pstate = json.loads(prun.state_json)
+            pstate["data"] = {**pstate.get("data", {}), **run_input}
+            prun.input_json = json.dumps(run_input, sort_keys=True)
+            prun.state_json = json.dumps(pstate, sort_keys=True)
+            s.commit()
+    else:
+        reserve_admission_pipeline(s, rt, row, run_input, pipeline=build_pipeline(rt))
     workdir = workdir_for(rt, repo, number, head, row.id)
     status: ReviewStatus | None = None
     if (
@@ -405,24 +537,21 @@ def _run_review(
     held = False
     try:
         if resume and row.pipeline_run_id is not None:
+            # A failure the pipeline carries on from at the stage it failed at.
             prun = s.get(PipelineRun, row.pipeline_run_id)
-            if (
-                prun is not None and prun.status == "failed"
-            ):  # a failure the pipeline carries on from at the stage it failed at
+            if prun is not None and prun.status == "failed":
                 run = pipelines.reopen_failed(s, row.pipeline_run_id, build_pipeline(rt), llm_client=llm_client)
             else:
-                run = pipelines.advance_pipeline(s, row.pipeline_run_id, build_pipeline(rt), llm_client=llm_client)
+                if prun is None:
+                    raise ValueError(f"review {row.id} lost its durable pipeline while resuming")
+                run = pipelines.advance_pipeline(s, prun.id, build_pipeline(rt), llm_client=llm_client)
             held = run.status in ("running", "waiting")  # another driver still has its agent run: leave the row to it
         else:
-            run = pipelines.start_pipeline(
-                s,
-                build_pipeline(rt),
-                {"repo": repo, "number": number, "head_sha": head, "attempt": row.id, "pinned": pinned}
-                | ({"retrigger": True} if retrigger else {})
-                | ({"fresh": True} if fresh else {}),
-                llm_client=llm_client,
-                on_created=lambda r: _link_run(s, row, r),  # so a crash leaves a row that says which run to carry on
-            )
+            prun = s.get(PipelineRun, row.pipeline_run_id)
+            if prun is None:
+                raise ValueError(f"review {row.id} lost its reserved pipeline before starting")
+            run = pipelines.advance_pipeline(s, prun.id, build_pipeline(rt), llm_client=llm_client)
+            held = run.status in ("running", "waiting")
         if not held:
             _record(s, row, run)
     except (
@@ -471,18 +600,21 @@ def _run_review(
     return row
 
 
-def _link_run(s: Session, row: PrReview, run: PipelineRun) -> None:
-    row.pipeline_run_id = run.id
-    s.commit()
-
-
 def _log_review_data(s: Session, rt: ReviewRuntime, row: PrReview) -> None:
     """The configuration, features and cost of this review for the review data store (`reviewdata/live.py`). Never fails a
     review, but says so in the log when it cannot, so a broken store is noticed."""
     if not rt.log_review_data:
         return
     try:
-        record_review(s, row, rt, usage=_usage(s, row), seconds=(row.updated - row.created).total_seconds())
+        if row.pipeline_run_id is not None:
+            run = s.get(PipelineRun, row.pipeline_run_id)
+            if run is not None and json.loads(run.input_json).get("review_config"):
+                restored = policy.restore(rt, json.loads(run.input_json))
+            else:
+                restored = rt
+        else:
+            restored = rt
+        settle_review(s, row, restored, usage=_usage(s, row), seconds=(row.updated - row.created).total_seconds())
     except Exception:
         s.rollback()
         log.warning("review data log failed for %s#%s %s", row.repo, row.number, row.head_sha[:8], exc_info=True)
@@ -644,6 +776,7 @@ def _usage(s: Session, row: PrReview) -> Usage | None:
                 func.coalesce(func.sum(AgentRun.cost_usd), 0.0),
                 func.coalesce(func.sum(func.coalesce(AgentRun.list_cost_usd, AgentRun.cost_usd)), 0.0),
                 func.coalesce(func.sum(AgentRun.turns), 0),
+                func.count(AgentRun.id),
             ).where(AgentRun.pipeline_run_id == row.pipeline_run_id)
         ).one()
         models = s.scalars(
@@ -654,6 +787,8 @@ def _usage(s: Session, row: PrReview) -> Usage | None:
     except Exception:
         s.rollback()
         return None
+    if t[7] == 0:
+        return None  # admission is not a zero-token model call; the reservation stays usage-incomplete
     return Usage(
         int(t[0]),
         int(t[1]),

@@ -2986,6 +2986,46 @@
     "title": "NamedRule",
     "type": "object"
    },
+   "Observation": {
+    "properties": {
+     "active_attempt_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Active Attempt Id"
+     },
+     "attempts": {
+      "items": {
+       "$ref": "#/components/schemas/StageAttempt"
+      },
+      "title": "Attempts",
+      "type": "array"
+     },
+     "complete": {
+      "default": true,
+      "title": "Complete",
+      "type": "boolean"
+     },
+     "version": {
+      "default": 1,
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version",
+     "active_attempt_id",
+     "complete",
+     "attempts"
+    ],
+    "title": "Observation",
+    "type": "object"
+   },
    "Page_GateView_": {
     "properties": {
      "items": {
@@ -3441,6 +3481,41 @@
      "problems"
     ],
     "title": "ReadingView",
+    "type": "object"
+   },
+   "Reference": {
+    "description": "A digest of the complete value and, when small enough, its JSON snapshot.",
+    "properties": {
+     "mutable": {
+      "default": false,
+      "title": "Mutable",
+      "type": "boolean"
+     },
+     "pointer": {
+      "title": "Pointer",
+      "type": "string"
+     },
+     "sha256": {
+      "title": "Sha256",
+      "type": "string"
+     },
+     "truncated": {
+      "default": false,
+      "title": "Truncated",
+      "type": "boolean"
+     },
+     "value": {
+      "title": "Value"
+     }
+    },
+    "required": [
+     "pointer",
+     "sha256",
+     "value",
+     "truncated",
+     "mutable"
+    ],
+    "title": "Reference",
     "type": "object"
    },
    "ReplyRequest": {
@@ -4282,6 +4357,182 @@
     "title": "RunDigest",
     "type": "object"
    },
+   "RunInspection": {
+    "description": "One agent run plus its pipeline's versioned, possibly legacy stage history.",
+    "properties": {
+     "cache_read": {
+      "title": "Cache Read",
+      "type": "integer"
+     },
+     "cache_write": {
+      "title": "Cache Write",
+      "type": "integer"
+     },
+     "cost_usd": {
+      "title": "Cost Usd",
+      "type": "number"
+     },
+     "created": {
+      "format": "date-time",
+      "title": "Created",
+      "type": "string"
+     },
+     "digest": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RunDigest"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "model": {
+      "title": "Model",
+      "type": "string"
+     },
+     "observation": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Observation"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "outcome": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Outcome"
+     },
+     "parent_run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Parent Run Id"
+     },
+     "pending_llm_job_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pending Llm Job Id"
+     },
+     "pipeline_run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pipeline Run Id"
+     },
+     "priority": {
+      "title": "Priority",
+      "type": "string"
+     },
+     "resolved_model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resolved Model"
+     },
+     "stage_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stage Name"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "template_name": {
+      "title": "Template Name",
+      "type": "string"
+     },
+     "template_version": {
+      "title": "Template Version",
+      "type": "integer"
+     },
+     "tokens_in": {
+      "title": "Tokens In",
+      "type": "integer"
+     },
+     "tokens_out": {
+      "title": "Tokens Out",
+      "type": "integer"
+     },
+     "turns": {
+      "title": "Turns",
+      "type": "integer"
+     },
+     "updated": {
+      "format": "date-time",
+      "title": "Updated",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "template_name",
+     "template_version",
+     "status",
+     "priority",
+     "model",
+     "resolved_model",
+     "pending_llm_job_id",
+     "parent_run_id",
+     "pipeline_run_id",
+     "stage_name",
+     "turns",
+     "tokens_in",
+     "tokens_out",
+     "cache_read",
+     "cache_write",
+     "cost_usd",
+     "outcome",
+     "digest",
+     "created",
+     "updated",
+     "observation"
+    ],
+    "title": "RunInspection",
+    "type": "object"
+   },
    "RunPicture": {
     "description": "A picture a person should see on a run's page: what it was given, or what it made.",
     "properties": {
@@ -4915,6 +5166,122 @@
     "title": "SpinoffRecord",
     "type": "object"
    },
+   "StageAttempt": {
+    "properties": {
+     "agent_run_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "title": "Agent Run Ids",
+      "type": "array"
+     },
+     "attempt_id": {
+      "title": "Attempt Id",
+      "type": "string"
+     },
+     "cause": {
+      "title": "Cause",
+      "type": "string"
+     },
+     "disposition": {
+      "enum": [
+       "running",
+       "completed",
+       "tolerated",
+       "skipped",
+       "failed",
+       "interrupted"
+      ],
+      "title": "Disposition",
+      "type": "string"
+     },
+     "error": {
+      "default": "",
+      "title": "Error",
+      "type": "string"
+     },
+     "finished_at": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Finished At"
+     },
+     "input": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Reference"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "kind": {
+      "enum": [
+       "deterministic",
+       "agent"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "ordinal": {
+      "title": "Ordinal",
+      "type": "integer"
+     },
+     "result": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Reference"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "stage": {
+      "title": "Stage",
+      "type": "string"
+     },
+     "stage_index": {
+      "title": "Stage Index",
+      "type": "integer"
+     },
+     "started_at": {
+      "format": "date-time",
+      "title": "Started At",
+      "type": "string"
+     },
+     "tolerated": {
+      "default": false,
+      "title": "Tolerated",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "attempt_id",
+     "stage",
+     "stage_index",
+     "ordinal",
+     "kind",
+     "cause",
+     "disposition",
+     "started_at",
+     "finished_at",
+     "agent_run_ids",
+     "input",
+     "result",
+     "error",
+     "tolerated"
+    ],
+    "title": "StageAttempt",
+    "type": "object"
+   },
    "StatusCount": {
     "properties": {
      "count": {
@@ -5084,6 +5451,14 @@
       "title": "Review Post",
       "type": "string"
      },
+     "review_profile": {
+      "title": "Review Profile",
+      "type": "string"
+     },
+     "review_profile_weights": {
+      "title": "Review Profile Weights",
+      "type": "string"
+     },
      "review_report_findings": {
       "title": "Review Report Findings",
       "type": "string"
@@ -5190,6 +5565,8 @@
      "review_llm_timeout",
      "review_settle",
      "review_workers",
+     "review_profile",
+     "review_profile_weights",
      "review_passes",
      "review_max_comments",
      "review_large",
@@ -7875,7 +8252,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/RunSummary"
+         "$ref": "#/components/schemas/RunInspection"
         }
        }
       },

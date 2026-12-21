@@ -60,6 +60,8 @@ export const defaultSettings: Settings = {
   review_post: 'false',
   review_settle: '120',
   review_diff_format: 'numbered',
+  review_profile: 'normal',
+  review_profile_weights: '75,25',
   review_details_url: '',
   review_since: '',
   review_passes: '1',

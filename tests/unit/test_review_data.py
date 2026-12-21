@@ -83,6 +83,7 @@ def node(number: int, *, updated: str = "2026-12-01T10:00:00Z", **over: Any) -> 
                                 "originalLine": 12,
                                 "author": {"login": "codex[bot]", "__typename": "Bot"},
                                 "originalCommit": {"oid": "a" * 40},
+                                "pullRequestReview": {"databaseId": 1001},
                             },
                             {
                                 "databaseId": 22,
@@ -185,6 +186,7 @@ def test_collect_stores_items_and_skips_the_author_and_empty_reviews(db_session:
     assert inline.author_replied
     assert inline.replies == 1
     assert inline.reviewer_is_bot
+    assert inline.github_review_id == 1001
     assert inline.path == "src/app.py"
     assert inline.line == 12
 

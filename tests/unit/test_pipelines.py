@@ -1,3 +1,4 @@
+import datetime
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python.http_server import ScriptedServer
 
-from strataagent import engine, llm, mcp_client, pipelines, worker
+from strataagent import engine, llm, mcp_client, pipeline_observation, pipelines, worker
 from strataagent.models import AgentRun
 from strataagent.tools import ToolGroup, make_complete_tool
 from tests.unit.test_engine import FakeLlm
@@ -56,6 +57,160 @@ def test_hybrid_deterministic_and_batched_agent_pipeline(db_session: Session, tm
     assert out["svg"] == "<svg>cubic</svg>"
     # Advancing a completed pipeline is a no-op.
     assert pipelines.advance_pipeline(db_session, pr.id, pipe, llm_client=fake).status == "done"
+    observed = pipeline_observation.to_archive(json.loads(done.state_json)).model_dump(mode="json")
+    assert [(a["stage"], a["kind"], a["disposition"]) for a in observed["attempts"]] == [
+        ("propose", "deterministic", "completed"),
+        ("choose", "agent", "completed"),
+        ("export", "deterministic", "completed"),
+    ]
+    run = db_session.scalars(select(AgentRun)).one()
+    assert observed["attempts"][1]["agent_run_ids"] == [run.id]
+    assert run.pipeline_run_id == done.id
+    assert run.stage_name == "choose"
+
+
+def test_an_interrupted_deterministic_attempt_is_finished_before_its_retry(db_session: Session) -> None:
+    calls = 0
+
+    def almost(_s: Session, _d: dict[str, Any], _r: Path | None) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise KeyboardInterrupt  # a hard stop after the start checkpoint, not a stage-declared failure
+        return {"published": True}
+
+    pipe = pipelines.Pipeline("interrupted", [pipelines.DeterministicStage("post", almost)])
+    with pytest.raises(KeyboardInterrupt):
+        pipelines.start_pipeline(db_session, pipe, {}, llm_client=FakeLlm())
+    row = db_session.scalars(select(pipelines.PipelineRun)).one()
+    active = pipeline_observation.require_active(json.loads(row.state_json), "post", 0, "deterministic")
+    assert active.disposition == "running"
+    assert row.status == "running"
+
+    done = pipelines.advance_pipeline(db_session, row.id, pipe, llm_client=FakeLlm())
+    attempts = pipeline_observation.read(json.loads(done.state_json)).attempts
+    assert [(a.ordinal, a.disposition, a.cause) for a in attempts] == [
+        (1, "interrupted", "initial"),
+        (2, "completed", "retry"),
+    ]
+    assert len({a.attempt_id for a in attempts}) == 2
+    assert json.loads(done.output_json or "{}") == {"published": True}
+
+
+def test_agent_result_survives_an_observer_crash_without_reopening_the_model(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pipe = pipelines.Pipeline("observation-recovery", [_agent("review")])
+    original_dump = pipeline_observation._dump
+
+    def refuse_final_observation(
+        pr: pipelines.PipelineRun, state: dict[str, Any], observed: pipeline_observation.Observation
+    ) -> None:
+        if observed.active_attempt_id is None:
+            raise OSError("result observation did not reach its checkpoint")
+        original_dump(pr, state, observed)
+
+    monkeypatch.setattr(pipeline_observation, "_dump", refuse_final_observation)
+    created: list[int] = []
+    with pytest.raises(OSError, match="result observation did not reach its checkpoint"):
+        pipelines.start_pipeline(
+            db_session, pipe, {}, llm_client=FakeLlm([_done("kept")]), on_created=lambda row: created.append(row.id)
+        )
+    monkeypatch.setattr(pipeline_observation, "_dump", original_dump)
+    db_session.rollback()  # the engine's completed run is durable independently of this failed pipeline checkpoint
+    before = len(db_session.scalars(select(AgentRun)).all())
+    done = pipelines.advance_pipeline(db_session, created[0], pipe, llm_client=FakeLlm([]))
+    assert done.status == "done"
+    assert len(db_session.scalars(select(AgentRun)).all()) == before == 1
+    observed = pipeline_observation.read(json.loads(done.state_json))
+    assert [(a.stage, a.disposition, a.agent_run_ids) for a in observed.attempts] == [("review", "completed", [before])]
+    assert json.loads(done.output_json or "{}")["review"]["summary"] == "kept"
+
+
+def test_legacy_agent_result_replays_without_reopening_the_model(db_session: Session) -> None:
+    now = datetime.datetime.now(datetime.UTC)
+    row = pipelines.PipelineRun(
+        pipeline_name="legacy-agent", status="running", current_stage=0, input_json="{}",
+        state_json="{}", output_json=None, created=now, updated=now,
+    )  # fmt: skip
+    db_session.add(row)
+    db_session.flush()
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(model="m", initial_user_message="review"),
+        pipeline_run_id=row.id,
+        stage_name="review",
+    )
+    row.state_json = json.dumps({"data": {}, "active_run_id": run.id})
+    db_session.commit()
+    completed = engine.step_run(
+        db_session, run.id, llm_client=FakeLlm([_done("kept legacy result")]), tools=ToolGroup([make_complete_tool()])
+    )
+    assert completed.status == "done"
+
+    advanced = pipelines.advance_pipeline(
+        db_session, row.id, pipelines.Pipeline("legacy-agent", [_agent("review")]), llm_client=FakeLlm([])
+    )
+    assert advanced.status == "done"
+    assert len(db_session.scalars(select(AgentRun)).all()) == 1
+    observed = pipeline_observation.to_archive(json.loads(advanced.state_json))
+    assert observed.complete is False
+    assert [(a.cause, a.disposition, a.agent_run_ids) for a in observed.attempts] == [
+        ("legacy_resume", "completed", [run.id])
+    ]
+    assert observed.attempts[0].result is not None
+    assert observed.attempts[0].result.value["summary"] == "kept legacy result"
+    assert json.loads(advanced.output_json or "{}")["review"]["summary"] == "kept legacy result"
+
+
+def test_new_agent_attempt_requires_a_stage_identity(db_session: Session) -> None:
+    now = datetime.datetime.now(datetime.UTC)
+    row = pipelines.PipelineRun(
+        pipeline_name="identity", status="running", current_stage=0, input_json="{}",
+        state_json="{}", output_json=None, created=now, updated=now,
+    )  # fmt: skip
+    db_session.add(row)
+    db_session.flush()
+    run = engine.create_run(
+        db_session, engine.RunSpec(initial_user_message="review"), pipeline_run_id=row.id, stage_name="review"
+    )
+    run.stage_name = None
+    with pytest.raises(ValueError, match="needs its agent stage identity"):
+        pipelines._checkpoint_attempt(row, {"attempts": []}, run)
+    assert pipeline_observation.read({}).attempts == []
+
+
+def test_observation_store_rejection_stops_the_pipeline(db_session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    called = False
+
+    def must_not_run(_s: Session, _d: dict[str, Any], _r: Path | None) -> dict[str, Any]:
+        nonlocal called
+        called = True
+        return {"posted": True}
+
+    def refuse_store(
+        _pr: pipelines.PipelineRun, _state: dict[str, Any], _obs: pipeline_observation.Observation
+    ) -> None:
+        raise OSError("pipeline observation store refused the write")
+
+    monkeypatch.setattr(pipeline_observation, "_dump", refuse_store)
+    pipe = pipelines.Pipeline("unobserved", [pipelines.DeterministicStage("post", must_not_run)])
+    with pytest.raises(OSError, match="observation store refused"):
+        pipelines.start_pipeline(db_session, pipe, {}, llm_client=FakeLlm())
+    row = db_session.scalars(select(pipelines.PipelineRun)).one()
+    assert row.status == "running"
+    assert not called
+    assert pipeline_observation.to_archive(json.loads(row.state_json)).complete is False
+
+
+@pytest.mark.parametrize("names", [["", "other"], ["same", "same"]])
+def test_observed_stage_names_are_stable_and_unique(db_session: Session, names: list[str]) -> None:
+    pipe = pipelines.Pipeline(
+        "bad-stages", [pipelines.DeterministicStage(name, lambda _s, _d, _r: {}) for name in names]
+    )
+    with pytest.raises(ValueError, match="stage"):
+        pipelines.start_pipeline(db_session, pipe, {}, llm_client=FakeLlm())
+    assert db_session.scalars(select(pipelines.PipelineRun)).all() == []
 
 
 def test_pipeline_failure_paths(db_session: Session):
@@ -419,6 +574,11 @@ def test_a_stage_that_skips_itself_stores_its_outcome_and_starts_no_run(db_sessi
     assert pr.status == "done"
     assert json.loads(pr.output_json or "{}")["saw"] == "skipped"
     assert fake.requests == []  # no run was started for the skipped stage
+    skipped = pipeline_observation.read(json.loads(pr.state_json)).attempts
+    assert [(a.stage, a.disposition, a.agent_run_ids) for a in skipped] == [
+        ("maybe", "skipped", []),
+        ("after", "completed", []),
+    ]
 
     fake = FakeLlm([_complete("done", "ran")])
     pr = pipelines.start_pipeline(db_session, pipe, {"go": True}, llm_client=fake)
@@ -553,6 +713,12 @@ def test_a_failed_agent_stage_continues_from_the_conversation_so_far(db_session:
     assert json.loads(done.output_json or "{}")["posted"] == "after the outage"
     runs = db_session.scalars(select(AgentRun).order_by(AgentRun.id)).all()
     assert [r.status for r in runs] == ["failed", "done"]
+    attempts = pipeline_observation.read(json.loads(done.state_json)).attempts
+    assert [(a.disposition, a.agent_run_ids) for a in attempts] == [
+        ("failed", [runs[0].id]),
+        ("completed", [runs[1].id]),
+        ("completed", []),
+    ]
     assert (
         second.requests[0].messages == first.requests[0].messages
     )  # the new run asked with the first run's conversation
@@ -581,3 +747,14 @@ def test_a_pipeline_is_carried_on_only_so_many_times_and_only_when_it_failed(
     )
     assert ok.status == "done"
     assert not pipelines.resumable_failure(db_session, ok, pipe)
+
+
+def test_tolerated_agent_failure_retains_its_real_disposition_and_result(db_session: Session) -> None:
+    pipe = pipelines.Pipeline("tolerated-observation", [_agent("review", tolerate=True)])
+    done = pipelines.start_pipeline(db_session, pipe, {}, llm_client=FakeLlm([_complete("failed", "gave up")]))
+    attempt = pipeline_observation.read(json.loads(done.state_json)).attempts[0]
+    assert attempt.disposition == "tolerated"
+    assert attempt.tolerated is True
+    assert attempt.result is not None
+    assert attempt.result.value["status"] == "failed"
+    assert json.loads(done.output_json or "{}")["review"]["status"] == "failed"

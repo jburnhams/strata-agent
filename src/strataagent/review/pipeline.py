@@ -37,6 +37,7 @@ from strataagent.review import (
     large,
     modelshare,
     passes,
+    policy,
     post,
     reported,
     reveal,
@@ -144,6 +145,11 @@ class ReviewRuntime:
     split_chars: int = 0
     # Whether each review is logged to the review data store with its configuration and the pull request's features (reviewdata/live.py).
     log_review_data: bool = True
+    # Live profile assignment. A single option is unchanged normal behavior; an
+    # explicitly constructed custom/benchmark runtime is not given a cohort.
+    profile: str | None = None
+    profile_options: tuple[str, ...] = ()
+    profile_weights: tuple[int, ...] = ()
     # Seconds between looks at whether the PR was pushed to while it is reviewed (review/interrupt.py); 0 never looks.
     watch_head_s: float = interrupt.WATCH_EVERY_S
     # False only for a benchmark that must review every task to measure the reviewer itself (review/bench.py).
@@ -667,6 +673,7 @@ def review_stage(
                 "tool_reveal": reveal_for(rt, data),
                 "context_cope": cope_for(rt, data),
                 **context_facts(rt, data),
+                **policy.as_context(data),
             },
         )
 
