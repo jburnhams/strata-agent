@@ -6,9 +6,10 @@ after the run, outside the author's reach: score the finished picture 0 to 10 on
 weighted `JudgeSpec.checks`), on each requirement, and on composition, style and polish, naming the main flaw each time.
 The scorer is told to be strict and not to give 10 to a picture it would not print as it is.
 
-It runs as a child run of the finished run (template `diagram.fidelity`), so its words are on the record and
-`rows_from_db` can read the score back; `arms.tree_cost` leaves it out, because the cost of measuring is not the cost
-of drawing."""
+It runs as a separate evaluation stage. Its `scored_run_id` links it to the finished run without making it a budget
+sub-agent. Its words are on the record and links make `rows_from_db` work without repeating it; `arms.tree_cost`
+leaves it out, because the cost of measuring is not the cost of drawing. The authoring and judge budget still governs
+the drawing, not this scorer: a finished run that used its turn budget can still be scored."""
 
 import json
 from pathlib import Path
@@ -148,8 +149,9 @@ def score_run(
     client: llm.LlmClient,
     root: Path | None = None,
 ) -> Fidelity:
-    """Ask `model` to score the render of a finished run, as a child run of it (one retry on an answer that cannot be
-    read). Raises `JudgeFailed` when it cannot be asked or does not answer in the shape asked."""
+    """Ask `model` to score the render of a finished run as a separately budgeted evaluation stage, with an explicit
+    source-run link (one retry on an answer that cannot be read). Raises `JudgeFailed` when it cannot be asked or the
+    answer cannot be used."""
     spec = engine.RunSpec(
         template_name=TEMPLATE,
         system_prompt=PROMPT,
@@ -159,11 +161,14 @@ def score_run(
         initial_image_refs=[render_sha],
         max_tokens=8000,
         budgets=engine.RunBudgets(max_turns=1, max_cost_usd=0.5),
+        context={"scored_run_id": run_id},
     )
     cost = 0.0
     problem = "no answer"
     for _attempt in range(2):
-        child = engine.create_run(s, spec, parent_run_id=run_id)
+        # The scorer is outside the author's turn-budgeted lifecycle. Keeping its source in context, rather than in a
+        # parent-run ledger, prevents an already-spent authoring budget from refusing the later evaluation itself.
+        child = engine.create_run(s, spec)
         finished = engine.drive_or_yield(s, child.id, llm_client=client, tools=ToolGroup([]), artifact_root=root)
         row: AgentRun = finished or s.get_one(AgentRun, child.id)
         cost += row.cost_usd
@@ -180,15 +185,32 @@ def score_run(
 
 
 def stored(s: Session, run_id: int, brief: DiagramBrief) -> Fidelity | None:
-    """The score a finished run already has (its newest scorer child that answered), or None."""
-    from sqlalchemy import select
+    """The score a finished run already has (its newest evaluation of that run that answered), or None.
+
+    `scored_run_id` retains lineage for independently budgeted evaluations; older scorer children use `parent_run_id`.
+    """
+    from sqlalchemy import or_, select
 
     rows = s.scalars(
         select(AgentRun)
-        .where(AgentRun.parent_run_id == run_id, AgentRun.template_name == TEMPLATE, AgentRun.status == "done")
+        # The engine's canonical JSON uses compact separators. Check the full context below, so the portable text
+        # match cannot select an unrelated id.
+        .where(
+            or_(
+                AgentRun.parent_run_id == run_id,
+                AgentRun.spec_json.contains(f'"scored_run_id":{run_id}'),
+            ),
+            AgentRun.template_name == TEMPLATE,
+            AgentRun.status == "done",
+        )
         .order_by(AgentRun.id.desc())
     )
     for row in rows:
+        if (
+            row.parent_run_id != run_id
+            and engine.RunSpec.model_validate_json(row.spec_json).context.get("scored_run_id") != run_id
+        ):
+            continue
         outcome = cast(dict[str, Any], json.loads(row.outcome_json or "{}"))
         try:
             got = parse(str(outcome.get("summary") or ""), brief)

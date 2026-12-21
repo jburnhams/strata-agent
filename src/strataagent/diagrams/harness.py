@@ -669,6 +669,8 @@ def _context(
     profile: str | None = None,
     start: dict[str, str] | None = None,
     experiment: str | None = None,
+    experiment_repeat: int | None = None,
+    experiment_attempt: int | None = None,
     judge_cites: bool = False,
     judge_review: bool = False,
 ) -> dict[str, Any]:
@@ -682,6 +684,8 @@ def _context(
         "retrospect": retrospect,
         **({"start": start} if start else {}),
         **({"experiment": experiment} if experiment else {}),
+        **({"experiment_repeat": experiment_repeat} if experiment_repeat is not None else {}),
+        **({"experiment_attempt": experiment_attempt} if experiment_attempt is not None else {}),
         **({"judge_cites": True} if judge_cites else {}),
         **({"judge_review": judge_review} if arm == "svg" else {}),
     }
@@ -969,6 +973,8 @@ def run_diagram(
     start_xml: str | None = None,
     start_model: str | None = None,
     experiment: str | None = None,
+    experiment_repeat: int | None = None,
+    experiment_attempt: int | None = None,
     judge_cites: bool = False,
     judge_review: bool | None = None,
 ) -> DiagramResult:
@@ -1047,6 +1053,8 @@ def run_diagram(
             profile,
             {"xml": start_xml, "model": start_model or ""} if start_xml else None,
             experiment,
+            experiment_repeat,
+            experiment_attempt,
             judge_cites,
             review,
         ),

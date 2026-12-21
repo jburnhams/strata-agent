@@ -9,7 +9,7 @@ from diagram_support import FIRST, FONT, AuthorAndJudge, call, complete, make_br
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from strataagent import cli
+from strataagent import cli, engine
 from strataagent.diagrams import arms
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun
@@ -352,6 +352,56 @@ def test_rebuilt_rows_mark_infrastructure_failures_and_runs_that_cannot_be_final
     assert not rows[0].met
 
 
+def test_scoring_a_spent_run_starts_a_bounded_linked_evaluation(db_session: Session, tmp_path: Path) -> None:
+    from strataagent.diagrams import fidelity, harness
+
+    brief = make_brief()
+    client = AuthorAndJudge(
+        [("B", "yes"), ("A", "yes")], [[call(1, "add_shape", shapes=FIRST)], [call(2, "judge")], [complete()]]
+    )
+    client.score = 6
+    rows = pairwise_compare(db_session, [brief], arms=["shapes"], llm_client=client, root=tmp_path, font_files=[FONT])
+    parent = db_session.get_one(AgentRun, rows[0].run_id or 0)
+    before = arms.tree_cost(db_session, parent.id)
+
+    # Exhaust the author only after it completed, so the scorer's admission has the same parent-budget condition
+    # observed in the corpus, without twenty real turns of setup.
+    source_spec = engine.RunSpec.model_validate_json(parent.spec_json)
+    parent.spec_json = source_spec.model_copy(
+        update={"budgets": source_spec.budgets.model_copy(update={"max_turns": 1})}
+    ).model_dump_json()
+    db_session.flush()
+    assert engine.ledger_reason(db_session, parent, source_spec) == "max_turns (1) reached"
+    picture = harness.finalize(db_session, parent.id, root=tmp_path)
+    assert picture.render_sha256 is not None
+
+    score = fidelity.score_run(
+        db_session,
+        parent.id,
+        brief,
+        picture.render_sha256,
+        model=str(engine.RunSpec.model_validate_json(parent.spec_json).context["judge_model"]),
+        client=client,
+        root=tmp_path,
+    )
+    assert score.score == pytest.approx(0.6)
+    assert score.run_id is not None
+    scorer = db_session.get_one(AgentRun, score.run_id)
+    assert scorer.template_name == fidelity.TEMPLATE
+    assert scorer.parent_run_id is None
+    assert engine.RunSpec.model_validate_json(scorer.spec_json).context["scored_run_id"] == parent.id
+    assert scorer.turns == 1
+    # The scorer gets its own one-call budget; it may not become a route around a hard budget after that call.
+    assert engine.ledger_reason(db_session, scorer, engine.RunSpec.model_validate_json(scorer.spec_json)) == (
+        "max_turns (1) reached"
+    )
+    readback = fidelity.stored(db_session, parent.id, brief)
+    assert readback is not None
+    assert readback.score == pytest.approx(0.6)
+    # The independent scorer stays out of the drawing's cost ledger; readback asks no model to evaluate again.
+    assert arms.tree_cost(db_session, parent.id).list_usd == before.list_usd
+
+
 def test_a_drawing_is_scored_by_the_briefs_own_checks_and_the_score_is_read_back_from_the_database(
     db_session: Session, tmp_path: Path
 ):
@@ -373,7 +423,7 @@ def test_a_drawing_is_scored_by_the_briefs_own_checks_and_the_score_is_read_back
     rows = pairwise_compare(db_session, [brief], arms=["shapes"], llm_client=client, root=tmp_path, font_files=[FONT])
     assert rows[0].error == ""
     assert rows[0].fidelity == pytest.approx(0.6)
-    # The scorer is a child of the run, and its cost is not the cost of drawing.
+    # Its source link keeps scoring tied to the completed run without spending the author's turn allocation.
     spent = arms.tree_cost(db_session, rows[0].run_id or 0)
     assert spent.runs == db_session.query(AgentRun).count() - 1
     assert db_session.query(AgentRun).filter(AgentRun.template_name == fidelity.TEMPLATE).count() == 1
