@@ -308,3 +308,42 @@ def test_a_passing_shapes_run_yields_the_svg_it_draws(api: TestClient, started: 
     assert done["status"] == "succeeded"
     assert done["candidate"]["svg"].startswith("<svg")
     assert "<rect" in done["candidate"]["svg"]
+
+
+def test_a_concurrent_identical_submission_returns_the_winner_and_stops_its_own_run(
+    api: TestClient, monkeypatch: pytest.MonkeyPatch, started: list[dict[str, Any]]
+):
+    from sqlalchemy import select
+
+    from strataagent import db
+    from strataagent.etch.contract import SubmitDrawing
+    from strataagent.models import EtchRequest
+
+    original = service._start
+
+    def racing(s: Session, request: SubmitDrawing, config: Any) -> int:
+        run_id = original(s, request, config)
+        winner = request.model_dump(mode="json")
+        with db.session() as other:  # another request commits the same key between our check and our insert
+            other.add(
+                EtchRequest(
+                    uuid="w" * 32,
+                    target=request.target,
+                    idempotency_key=request.idempotency_key,
+                    request_digest=service._digest(service._canonical(winner)),
+                    request_json=service._canonical(winner),
+                    authoring_kind=request.authoring_kind,
+                    created=service._now(),
+                    updated=service._now(),
+                    authoring_run_id=run_id,
+                )
+            )
+            other.commit()
+        return original(s, request, config)
+
+    monkeypatch.setattr(service, "_start", racing)
+    response = api.post("/api/etch/drawings", json=request_body("race"), headers=AUTH)
+    assert response.status_code == 202
+    assert response.json()["id"] == "w" * 32
+    with db.session() as s:
+        assert len(s.scalars(select(EtchRequest)).all()) == 1
