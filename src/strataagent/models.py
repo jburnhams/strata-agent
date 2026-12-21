@@ -947,3 +947,34 @@ class AuthoringChoice(Base):
     created: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
     )
+
+
+class EtchRequest(Base):
+    """One Etch drawing request: immutable once accepted, with the authoring run that is drawing it.
+
+    The idempotency key is global and its digest stops a reuse from changing the picture. Only the run it points
+    at, its attempt count and the delivery bookkeeping change. Status is read from that run, never stored.
+    """
+
+    __tablename__ = "etch_requests"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - SQLAlchemy reads it from the class
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    uuid: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    target: Mapped[str] = mapped_column(String(200))
+    idempotency_key: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    request_digest: Mapped[str] = mapped_column(String(64))
+    request_json: Mapped[str] = mapped_column(Text)
+    authoring_kind: Mapped[str] = mapped_column(String(40))
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    updated: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    authoring_run_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("authoring_runs.id", ondelete="RESTRICT"), nullable=True, default=None
+    )
+    previous_authoring_runs_json: Mapped[str] = mapped_column(Text, default="[]")
+    attempts: Mapped[int] = mapped_column(Integer, default=1)
+    cancelled_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    consumed_by: Mapped[str] = mapped_column(String(200), default="")
+    consumed_sha256: Mapped[str] = mapped_column(String(64), default="")
+    consumed_candidate_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    consumed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
