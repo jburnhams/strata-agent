@@ -76,18 +76,17 @@ def apply_patch(brief: Mapping[str, Any], artifact: Any, patch: dict[str, Any]) 
 def code_checks(brief: Mapping[str, Any], artifact: Any) -> list[tuple[str, str]]:
     b = _brief(brief)
     try:
-        report = checks.check_drawing(_drawing(brief, artifact), b, diagram_svg.font_files_for(b))
+        report = checks.check_drawing(_drawing(brief, artifact), b, diagram_svg.font_files_for_brief(brief))
     except Exception as e:
         return [("drawing", str(e)[:300])]
     return [("brief", p) for p in report.problems]
 
 
 def render_png(brief: Mapping[str, Any], artifact: Any) -> tuple[bytes, str]:
-    b = _brief(brief)
     d = _drawing(brief, artifact)
     svg_guard.validate_and_measure_svg(d.to_svg(), pure_vector=True)
     return render.render_svg_to_png(
-        d.to_svg(), width=d.width, height=d.height, font_files=diagram_svg.font_files_for(b)
+        d.to_svg(), width=d.width, height=d.height, font_files=diagram_svg.font_files_for_brief(brief)
     ), "image/png"
 
 
