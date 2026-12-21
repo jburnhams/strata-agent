@@ -80,7 +80,9 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     return calls
 
 
-def finish(drawing_id: str, *, passed: bool, status: str = "done", cost: float = 0.0) -> None:
+def finish(
+    drawing_id: str, *, passed: bool, status: str = "done", cost: float = 0.0, artifact: dict[str, Any] | None = None
+) -> None:
     from sqlalchemy import select
 
     from strataagent import db
@@ -97,7 +99,7 @@ def finish(drawing_id: str, *, passed: bool, status: str = "done", cost: float =
                 version=1,
                 parent_version=None,
                 artifact_sha256="1" * 64,
-                artifact_json=json.dumps({"svg": SVG}),
+                artifact_json=json.dumps(artifact or {"svg": SVG}),
                 passed=True,
             )
             s.add(cand)
@@ -261,7 +263,7 @@ def test_the_picture_spec_is_bounded(change: dict[str, Any], message: str):
         DrawingDefinition.model_validate(body)
 
 
-def test_a_service_enabled_after_startup_still_refuses_without_a_token(api: TestClient):
+def test_a_service_disabled_after_startup_refuses_every_request(api: TestClient):
     write_config(enabled=False)
     response = api.get("/api/etch/drawings/x", headers=AUTH)
     assert response.status_code == 503
@@ -276,3 +278,33 @@ def test_a_consumed_drawing_cannot_be_cancelled_or_retried_and_an_unfinished_one
     api.post(f"/api/etch/drawings/{drawing}/consume", json={**receipt, "svg_sha256": sha}, headers=AUTH)
     assert "cannot be cancelled" in api.post(f"/api/etch/drawings/{drawing}/cancel", headers=AUTH).text
     assert "Only a failed or cancelled" in api.post(f"/api/etch/drawings/{drawing}/retry", json={}, headers=AUTH).text
+
+
+def test_a_non_ascii_authorization_header_is_a_401_not_a_crash(api: TestClient):
+    response = api.get("/api/etch/drawings/x", headers={"Authorization": "Bearer caf\xe9".encode("latin-1")})
+    assert response.status_code == 401
+
+
+def test_repeated_relations_and_forbidden_lines_do_not_break_the_brief():
+    body = request_body()["definition"]
+    body["picture"]["relations"] = ["hen is left of barn", "hen is left of barn"]
+    body["picture"]["forbidden"] = ["text", "text"]
+    _, brief = compile_brief(DrawingDefinition.model_validate(body), authoring_kind="diagram_svg")
+    assert brief["requirements"].count("Forbidden: text") == 1
+
+
+def test_a_passing_shapes_run_yields_the_svg_it_draws(api: TestClient, started: list[dict[str, Any]]):
+    body = request_body("shapes", authoring_kind="diagram_shapes")
+    drawing = api.post("/api/etch/drawings", json=body, headers=AUTH).json()["id"]
+    assert started[0]["kind"] == "diagram_shapes"
+    finish(
+        drawing,
+        passed=True,
+        artifact={
+            "shapes": [{"id": "hen", "kind": "rect", "params": {"x": 4, "y": 4, "w": 20, "h": 20}, "fill": "#cc3300"}]
+        },
+    )
+    done = api.get(f"/api/etch/drawings/{drawing}", headers=AUTH).json()
+    assert done["status"] == "succeeded"
+    assert done["candidate"]["svg"].startswith("<svg")
+    assert "<rect" in done["candidate"]["svg"]

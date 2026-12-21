@@ -35,9 +35,13 @@ def compile_brief(definition: DrawingDefinition, *, authoring_kind: str, look: s
         elements=elements,
         relations=relations,
         labels=picture.labels,
-        requirements=[f"{e.id}: {e.what}" for e in elements]
-        + [f"Relation: {value}" for value in picture.relations]
-        + [f"Forbidden: {value}" for value in picture.forbidden],
+        requirements=list(
+            dict.fromkeys(  # the brief refuses a repeated requirement; a repeated line adds nothing
+                [f"{e.id}: {e.what}" for e in elements]
+                + [f"Relation: {value}" for value in picture.relations]
+                + [f"Forbidden: {value}" for value in picture.forbidden]
+            )
+        ),
         overview=f"A {picture.kind}: {picture.alt}",
         spec=JudgeSpec(
             intent=picture.alt,

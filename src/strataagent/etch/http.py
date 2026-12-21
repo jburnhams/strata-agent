@@ -19,7 +19,7 @@ def auth(authorization: Annotated[str | None, Header()] = None) -> None:
     token = cfg.auth_token.get_secret_value() if cfg.auth_token else ""
     if not cfg.enabled or not token:
         raise HTTPException(status_code=503, detail="Etch service is not enabled.")
-    if not authorization or not hmac.compare_digest(authorization, f"Bearer {token}"):
+    if not authorization or not hmac.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
         raise HTTPException(
             status_code=401, detail="Bearer authentication is required.", headers={"WWW-Authenticate": "Bearer"}
         )
@@ -66,8 +66,6 @@ def mount(app: FastAPI) -> None:
     @app.post("/api/etch/drawings/{drawing_id}/consume", response_model=DrawingStatus, dependencies=[Depends(auth)])
     def consume(drawing_id: str, body: ConsumeDrawing, s: DbSession) -> DrawingStatus:
         """The receipt makes Etch responsible for preserving and approving its own copy."""
-        if body.candidate_id < 1:
-            raise ValueError("A durable candidate ID is required.")
         try:
             return service.consume(s, drawing_id, body)
         except KeyError as error:

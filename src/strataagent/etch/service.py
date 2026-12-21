@@ -14,6 +14,7 @@ from typing import Any
 
 from pydantic import Field, SecretStr
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
@@ -109,7 +110,17 @@ def accept(s: Session, request: SubmitDrawing) -> DrawingStatus:
         authoring_run_id=run_id,
     )
     s.add(row)
-    s.commit()
+    try:
+        s.commit()
+    except IntegrityError:  # a concurrent identical request won the unique key; stop the run this one started
+        s.rollback()
+        saved = s.get(AuthoringRun, run_id)
+        if saved is not None and saved.run_id:
+            engine.fail_run(s, saved.run_id, "Duplicate Etch request.")
+        winner = s.scalars(select(EtchRequest).where(EtchRequest.idempotency_key == request.idempotency_key)).first()
+        if winner is None or winner.request_digest != digest:
+            raise ValueError("This idempotency key was already used for a different drawing request.") from None
+        return status(s, winner.uuid)
     return status(s, row.uuid)
 
 
@@ -126,7 +137,16 @@ def _candidate(s: Session, run: AuthoringRun) -> Candidate | None:
     cand = s.get(AuthoringCandidate, run.passed_candidate_id)
     if cand is None:
         return None
-    svg = str(json.loads(cand.artifact_json).get("svg") or "")
+    artifact = json.loads(cand.artifact_json)
+    if run.kind == "diagram_shapes":  # its artifact is a shape list, not a document: draw it as the gate saw it
+        from strataagent.authoring.kinds import diagram_shapes
+
+        try:
+            svg = diagram_shapes.svg_of(json.loads(run.brief_json), artifact)
+        except ValueError:
+            return None
+    else:
+        svg = str(artifact.get("svg") or "")
     data = svg.encode()
     if not svg or len(data) > MAX_SVG_BYTES:
         return None

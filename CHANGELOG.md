@@ -13,7 +13,7 @@ Etch (jburnhams/strata-etch) owns its pictures and approval; it asks here for a 
 - Free models only: the author and judge must be exact IDs in `allowed_models` (no groups or fallbacks), the run has a token-sized cost cap, and a run that cost anything is never consumed. No request spends money.
 - No worker change: the run is started low priority and parked, and a worker resumes it like any authoring run. A candidate is only ever `candidate_unapproved`; Etch stores it and approves it by a human.
 - `src/strataagent/models.py` and a migration: `etch_requests` (idempotency key, request digest, the authoring run, attempts, cancel and consume bookkeeping). Status is derived from the run and its passing candidate, never stored.
-- `tests/unit/test_etch.py`: configuration, auth, idempotency and clash, allow-list, succeeded/failed/cancelled, retry limits, a paid run refused, one receipt per drawing, and the brief.
+- `tests/unit/test_etch.py`: configuration, auth, idempotency and clash, allow-list, succeeded/failed/cancelled, retry limits, a paid run refused, one receipt per drawing, and the brief. A passing `diagram_shapes` run yields the SVG it draws; a repeated relation does not break the brief; a concurrent identical request stops its duplicate run.
 
 ## 2026-12-21 (`claude/round-template-authoring`)
 
