@@ -146,7 +146,8 @@ def test_frozen_configuration_and_agent_context_survive_changed_settings_and_res
     assert restored.context_limits == [("free", 100_000)]
     assert restored.tool_reveal == {"History": "deferred"}
     assert restored.tool_shares == {"SearchManager": 75}
-    assert restored.cfg.mention_allow == []
+    # Who may trigger checks is the operator's current setting, not part of the frozen treatment.
+    assert restored.cfg.mention_allow == ["different-owner"]
     assert json.loads(json.dumps(inherited)) == inherited
 
 
@@ -260,3 +261,18 @@ def test_assignment_rejects_inconsistent_probabilities_and_implicit_fallbacks(
     ]
     with pytest.raises(ValueError, match="probability is inconsistent"):
         policy.ProfileAssignment.model_validate({**weighted, "probability": "0.5"})
+
+
+def test_restoring_a_frozen_review_keeps_the_current_posting_and_isolation_permissions(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path
+) -> None:
+    posting = named_runtime(
+        http_server, remote, tmp_path, post_reviews=True, cfg=config.ReviewConfig(require_isolation=False)
+    )
+    sealed = policy.seal(posting, {"repo": "octo/app", "number": 4}, admission="eligible_unsettled")
+    current = named_runtime(
+        http_server, remote, tmp_path, post_reviews=False, cfg=config.ReviewConfig(require_isolation=True)
+    )
+    restored = policy.restore(current, sealed)
+    assert restored.post_reviews is False
+    assert restored.cfg.require_isolation is True

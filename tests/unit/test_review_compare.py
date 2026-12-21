@@ -841,8 +841,8 @@ def test_sampled_command_keeps_provenance_and_empty_quality(
     assert cohorts["normal"].service_failure_incompatibilities[0].status == "incomplete"
     assert cohorts["normal"].choice_namespace == policy.DRAW_NAMESPACE
     assert cohorts["normal"].implementation_release is None
-    assert cohorts["normal"].reliability.effective_sample == 2.0
-    assert cohorts["normal"].finding_precision.effective_sample == 2.0
+    assert cohorts["normal"].reliability.effective_sample == 1.0  # two findings of one PR draw are one sample
+    assert cohorts["normal"].finding_precision.effective_sample == 1.0
     assert cohorts["normal"].execution_time_window == "2026-12-01..2026-12-01"
     assert cohorts["extended"].cost_effectiveness.mean == 10.0
     assert decomposition.sampled(db_session, since=None) == []
@@ -1096,3 +1096,11 @@ def test_sampled_selection_rejects_conflicting_frozen_cohorts(db_session: Sessio
     db_session.commit()
     with pytest.raises(ValueError, match="Conflicting frozen cohorts"):
         decomposition.sampled(db_session, since="2026-01-01")
+
+
+def test_attempt_effective_sample_and_weighted_share_use_inclusion_weights() -> None:
+    assert evaluation._attempt_effective_sample([2.0, 2.0]) == pytest.approx(2.0)
+    assert evaluation._attempt_effective_sample([]) is None
+    # Weights 4/3 (valid) and 4 (invalid): the unweighted share is 0.5, the inverse-probability share 0.25.
+    assert evaluation._weighted_share([(4 / 3, True), (4.0, False)]) == pytest.approx(0.25)
+    assert evaluation._weighted_share([]) is None

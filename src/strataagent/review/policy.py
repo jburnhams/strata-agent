@@ -270,7 +270,12 @@ def restore(rt: ReviewRuntime, input_json: str | Mapping[str, Any]) -> ReviewRun
     fields = {field.name: field for field in dataclasses.fields(rt)}
     annotations = get_type_hints(type(rt))
     values: dict[str, Any] = {}
+    # What the operator allows right now is not part of the treatment: posting, and the repository checks and
+    # isolation requirement in `cfg` always come from the current runtime, never from an earlier head's freeze.
+    operator_owned = {"post_reviews", "cfg"}
     for name, value in config.items():
+        if name in operator_owned and name in fields:
+            continue
         if name not in fields or name in {
             "gh",
             "workroot",
@@ -281,10 +286,7 @@ def restore(rt: ReviewRuntime, input_json: str | Mapping[str, Any]) -> ReviewRun
             "review_data_config",
         }:
             raise ValueError(f"Unsupported frozen review configuration field {name!r}")
-        if name == "cfg":
-            values[name] = type(rt.cfg).model_validate(value)
-        else:
-            values[name] = _restore_json(value, annotations.get(name, fields[name].type))
+        values[name] = _restore_json(value, annotations.get(name, fields[name].type))
     return dataclasses.replace(rt, **values, profile=assignment.profile, profile_options=(), profile_weights=())
 
 

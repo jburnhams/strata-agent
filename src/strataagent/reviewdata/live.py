@@ -321,7 +321,11 @@ def record_review(
         cfg["model"] = ctx["model"]  # routing is an outcome of the PR's size, not a new profile assignment
     if ctx.get("cope") and ctx["cope"] != "off":
         cfg["context_cope"] = ctx["cope"]
-    cfg["resolved_models"] = getattr(usage, "models", "") if usage is not None else ""
+    # A retry whose usage lookup fails keeps the earlier measured snapshot rather than overwriting it with zeros.
+    keep_usage = usage is None and existing is not None
+    cfg["resolved_models"] = (
+        getattr(usage, "models", "") if usage is not None else str(previous.get("resolved_models") or "")
+    )
     eligible = bool(previous.get("rct_eligible")) and _uses_eligibility(frozen)
     terminal = terminal_review(s, row, rt, frozen)
     cfg.update(
@@ -366,6 +370,11 @@ def record_review(
         "compactions": ctx.get("compactions", 0),
         "switches": ctx.get("switches", 0),
     }
+    if keep_usage and existing is not None:
+        for name in ("tokens_in", "tokens_out", "cache_read", "turns", "cost_usd", "list_cost_usd"):
+            values[name] = getattr(existing, name)
+        if seconds is None:
+            values["seconds"] = existing.seconds
     if existing is None:
         existing = RdReviewRun(
             pr_review_id=row.id,
@@ -385,6 +394,9 @@ def record_review(
 
 def settle_review(s: Session, row: PrReview, rt: Any, *, usage: Any, seconds: float | None) -> RdReviewRun | None:
     """Settle only a durable terminal outcome; leave resumable failures available for their next retry."""
+    before = s.scalars(select(RdReviewRun).where(RdReviewRun.pr_review_id == row.id)).first()
+    if before is not None and json.loads(before.config_json).get("settled") is True:
+        return before  # a settled disposition and its usage are monotonic evidence; never rewrite them
     existing = record_review(s, row, rt, usage=usage, seconds=seconds)
     if existing is None:
         return None

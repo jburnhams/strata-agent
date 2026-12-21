@@ -20,7 +20,7 @@ from contextlib import AbstractContextManager
 from typing import Any, cast
 
 from sqlalchemy import func, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 from strata_python.github import PullRequest
@@ -395,7 +395,13 @@ def admit_live_review(
         rt, data, admission=admission, previous=previous, inherit_configuration=inherit_configuration
     )
     sealed["rct_eligible"] = rct_eligible
-    record_admission(s, row, sealed, enabled=rt.log_review_data)
+    try:
+        record_admission(s, row, sealed, enabled=rt.log_review_data)
+    except SQLAlchemyError:
+        # The review-data record is optional evidence; the pipeline reservation that follows is mandatory, so a failed
+        # write here must not leave the claimed row `running` with no pipeline.
+        s.rollback()
+        log.warning("review data admission for %s#%s could not be recorded", row.repo, row.number, exc_info=True)
     return restored, sealed
 
 
@@ -501,6 +507,14 @@ def _run_review(
         prun = s.get(PipelineRun, row.pipeline_run_id)
         if prun is None:
             raise ValueError(f"review {row.id} lost its durable pipeline before resuming")
+        if "review_config" not in policy.parsed_input(prun.input_json):
+            # A legacy pipeline is sealed once, here: persist it so a later resume cannot seal it again under
+            # different settings and change its recorded cohort.
+            pstate = json.loads(prun.state_json)
+            pstate["data"] = {**pstate.get("data", {}), **run_input}
+            prun.input_json = json.dumps(run_input, sort_keys=True)
+            prun.state_json = json.dumps(pstate, sort_keys=True)
+            s.commit()
     else:
         reserve_admission_pipeline(s, rt, row, run_input, pipeline=build_pipeline(rt))
     workdir = workdir_for(rt, repo, number, head, row.id)

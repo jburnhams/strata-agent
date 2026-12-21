@@ -85,6 +85,18 @@ def provenance(pipeline: PipelineRun | None) -> tuple[int | None, str | None]:
     return int(version) if isinstance(version, int) else None, str(namespace) if isinstance(namespace, str) else None
 
 
+def _attempt_effective_sample(weights: list[float]) -> float | None:
+    """Kish effective sample over independent PR draws, one weight per draw."""
+    squared = sum(weight * weight for weight in weights)
+    return sum(weights) ** 2 / squared if squared else None
+
+
+def _weighted_share(values: list[tuple[float, bool]]) -> float | None:
+    """Inverse-probability weighted share of the true entries."""
+    total = sum(weight for weight, _ in values)
+    return sum(weight for weight, hit in values if hit) / total if total > 0 else None
+
+
 def evaluate_sampled(s: Session, attempts: list[SampledAttempt]) -> dict[str, EvaluationOutcome]:
     """Report a first-model, first-pass ordinary-budget slice, excluding only incompatible configs.
 
@@ -223,15 +235,21 @@ def evaluate_sampled(s: Session, attempts: list[SampledAttempt]) -> dict[str, Ev
         items = [item for _, row, _, _ in rows for item in findings[row.id]]
         judged = [item for item in items if item.valid in ("yes", "no")]
         item_weights = [(attempt.weight, item) for attempt, row, _, _ in rows for item in findings[row.id]]
-        item_total_weight = sum(weight for weight, _ in item_weights)
         valid_item_weights = [(weight, item) for weight, item in item_weights if item.valid in ("yes", "no")]
-        valid_total_weight = sum(weight for weight, _ in valid_item_weights)
-        item_total_effective = (
-            item_total_weight**2 / sum(weight**2 for weight, _ in item_weights) if item_weights else None
+        # One PR draw supplies all of its findings, so the effective sample counts each attempt once, however
+        # many findings it produced; the means weight every finding by its PR's inverse inclusion probability.
+        item_total_effective = _attempt_effective_sample(
+            [attempt.weight for attempt, row, _, _ in rows if findings[row.id]]
         )
-        judged_total_effective = (
-            valid_total_weight**2 / sum(weight**2 for weight, _ in valid_item_weights) if valid_item_weights else None
+        judged_total_effective = _attempt_effective_sample(
+            [
+                attempt.weight
+                for attempt, row, _, _ in rows
+                if any(item.valid in ("yes", "no") for item in findings[row.id])
+            ]
         )
+        resolved_mean = _weighted_share([(weight, bool(item.resolved)) for weight, item in item_weights])
+        valid_mean = _weighted_share([(weight, item.valid == "yes") for weight, item in valid_item_weights])
         observed_provenance = [
             provenance(pipeline) for attempt in these_attempts if (pipeline := pipelines.get(attempt.pipeline_run_id))
         ]
@@ -267,14 +285,14 @@ def evaluate_sampled(s: Session, attempts: list[SampledAttempt]) -> dict[str, Ev
                 effective_sample=item_total_effective,
                 numerator=sum(item.resolved for item in items),
                 denominator=len(items),
-                mean=sum(item.resolved for item in items) / len(items) if items else None,
+                mean=resolved_mean,
             ),
             finding_precision=QualityMetric(
                 name="judged_valid_findings",
                 effective_sample=judged_total_effective,
                 numerator=sum(item.valid == "yes" for item in judged),
                 denominator=len(judged),
-                mean=sum(item.valid == "yes" for item in judged) / len(judged) if judged else None,
+                mean=valid_mean,
             ),
             cost_effectiveness=QualityMetric(
                 name="weighted_list_cost_per_comparable_pr_usd",

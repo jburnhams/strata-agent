@@ -29,6 +29,9 @@ class Reference(ApiModel):
     sha256: str
     value: Any = None
     truncated: bool = False
+    # True when the value was too large to keep and the pointer names a place that later stages may overwrite:
+    # the digest still identifies the captured value, but the pointer may no longer resolve to it.
+    mutable: bool = False
 
 
 class StageAttempt(ApiModel):
@@ -74,6 +77,7 @@ def _reference(pointer: str, value: Any) -> Reference:
         sha256=hashlib.sha256(encoded).hexdigest(),
         value=value if len(encoded) <= SNAPSHOT_BYTES else None,
         truncated=len(encoded) > SNAPSHOT_BYTES,
+        mutable=len(encoded) > SNAPSHOT_BYTES and pointer.startswith("pipeline_runs.state_json"),
     )
 
 
@@ -152,6 +156,10 @@ def start(
         raise ValueError("Cannot start a stage while another attempt is active.")
     if not stage.strip() or not pr.id:
         raise ValueError("A persisted pipeline and a non-empty stage name are required.")
+    if OBSERVATION_KEY not in state and index > 0:
+        # A pipeline that already ran stages before capture existed cannot be reconstructed: its history is
+        # incomplete, and stays so however many later attempts are recorded.
+        observed.complete = False
     prior = [attempt for attempt in observed.attempts if (attempt.stage_index, attempt.stage) == (index, stage)]
     ordinal = len(prior) + 1
     identity = f"{pr.id}:{index}:{stage}:{ordinal}"

@@ -286,3 +286,23 @@ def test_picture_retention_reads_run_inputs_and_accepted_drawings(db_session: Se
     ref.produced_by_run_id = run.id
     db_session.commit()
     assert store.accepted_drawings(db_session, run.id) == refs[3:6]
+
+
+def test_a_legacy_pipeline_resumed_past_stage_zero_stays_incomplete(db_session: Session) -> None:
+    row, state = pipeline(db_session)
+    observation.start(row, state, stage="post", index=2, kind="deterministic", cause="initial")
+    observation.finish(
+        row, state, stage="post", index=2, kind="deterministic", disposition="completed",
+        pointer="pipeline_runs.state_json#/data/post", outcome={},
+    )  # fmt: skip
+    assert observation.to_archive(json.loads(row.state_json)).complete is False
+
+
+def test_an_oversized_state_reference_is_marked_mutable_with_its_digest() -> None:
+    big = {"payload": "x" * (observation.SNAPSHOT_BYTES + 10)}
+    ref = observation._reference("pipeline_runs.state_json#/data", big)  # pyright: ignore[reportPrivateUsage]
+    assert ref.truncated is True
+    assert ref.mutable is True
+    assert ref.value is None
+    durable = observation._reference("agent_runs[1].outcome_json", big)  # pyright: ignore[reportPrivateUsage]
+    assert durable.mutable is False

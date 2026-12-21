@@ -68,32 +68,42 @@ def test_rd_items_migration_retains_sqlite_id_growth(tmp_path: Path) -> None:
             session.query(RdItem).filter(RdItem.id == old_id).delete()
             session.commit()
 
+        with Session(engine) as session:
+            ddl = session.scalar(sa.text("SELECT sql FROM sqlite_master WHERE type='table' AND name='rd_items'"))
+            assert ddl is not None
+            assert "AUTOINCREMENT" in ddl.upper()
+
+        # Dropping the column rebuilds the table on SQLite; the allocated-id high-water mark must survive it.
+        db_migrations.downgrade(engine, db.PROJECT.migrations_dir, db.PROJECT.metadata, revision="a0515a984e94")
+        with engine.begin() as conn:
+            cols = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(rd_items)")) if row[1] not in {"id"}]
+            listed = ", ".join(c if c != "github_id" else "4" for c in cols)
+            conn.execute(
+                sa.text(  # noqa: S608 - column names come from the table's own PRAGMA
+                    f"INSERT INTO rd_items ({', '.join(cols)}) SELECT {listed} FROM rd_items WHERE github_id = 1"
+                )
+            )
+            after_downgrade = conn.execute(sa.text("SELECT id FROM rd_items WHERE github_id = 4")).scalar_one()
+        assert after_downgrade > old_id
+
+        # The upgrade only adds a column and an index, so ids keep growing across it too.
         db_migrations.upgrade(engine, db.PROJECT.migrations_dir, db.PROJECT.metadata)
         with Session(engine) as session:
             ddl = session.scalar(sa.text("SELECT sql FROM sqlite_master WHERE type='table' AND name='rd_items'"))
             assert ddl is not None
             assert "AUTOINCREMENT" in ddl.upper()
-            replacement = RdItem(
+            newest = RdItem(
                 pr_id=pr_id,
                 kind="inline",
-                github_id=3,
+                github_id=5,
                 reviewer="bot",
                 reviewer_is_bot=True,
                 created=now,
-                body="new finding",
+                body="newest",
                 commit_sha="a" * 40,
-                github_review_id=9,
             )
-            session.add(replacement)
+            session.add(newest)
             session.flush()
-            assert replacement.id > old_id
-            assert session.query(RdItem.id).filter(RdItem.id == old_id).one_or_none() is None
-
-        db_migrations.downgrade(engine, db.PROJECT.migrations_dir, db.PROJECT.metadata, revision="9479da7370dc")
-        db_migrations.upgrade(engine, db.PROJECT.migrations_dir, db.PROJECT.metadata)
-        with Session(engine) as session:
-            ddl = session.scalar(sa.text("SELECT sql FROM sqlite_master WHERE type='table' AND name='rd_items'"))
-            assert ddl is not None
-            assert "AUTOINCREMENT" in ddl.upper()
+            assert newest.id > after_downgrade
     finally:
         engine.dispose()

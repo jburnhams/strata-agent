@@ -513,7 +513,7 @@ def advance_pipeline(
                 kind="deterministic",
                 disposition="completed",
                 outcome=updates,
-                pointer=f"pipeline_runs.state_json#/data/{stage.name}",
+                pointer=f"pipeline_runs.state_json#/data[{','.join(sorted(updates))}]",
             )
             pr.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
