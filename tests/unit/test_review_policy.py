@@ -60,6 +60,31 @@ def test_default_settings_resolve_to_normal_without_randomising_custom_runtimes(
     assert custom["review_assignment"]["source"] == "legacy_runtime_ambient"
 
 
+def test_custom_normal_only_settings_and_an_explicit_model_survive_first_execution_preparation() -> None:
+    from strataagent.review import runtime as production
+
+    settings.SETTINGS.save(
+        {
+            "review_passes": "3",
+            "review_max_comments": "7",
+            "review_large_max_comments": "9",
+            "review_split_chars": "5000",
+        }
+    )
+    made = production.make_runtime(model="explicit-model")
+    prepared, sealed = policy.prepare(made, {"repo": "octo/app", "number": 3}, admission="manual_review")
+
+    # The existing settings remain an explicitly custom legacy observation, not a silently rewritten normal arm.
+    assert sealed["review_assignment"]["source"] == "legacy_runtime_ambient"
+    assert (prepared.passes, prepared.max_comments, prepared.large_max_comments, prepared.split_chars) == (
+        3,
+        7,
+        9,
+        5000,
+    )
+    assert prepared.model == sealed["review_config"]["model"] == "explicit-model"
+
+
 def test_weighted_assignment_is_pr_stable_head_and_sha_independent_and_exact(
     http_server: ScriptedServer, remote: Remote, tmp_path: Path
 ) -> None:

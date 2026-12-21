@@ -1,10 +1,11 @@
 """Building a `ReviewRuntime` from settings and the environment, for the CLI and the poller."""
 
+import dataclasses
 import os
 from pathlib import Path
 
 from strataagent import settings
-from strataagent.review import policy
+from strataagent.review import policy, profiles
 from strataagent.review.config import load_config
 from strataagent.review.diff import DiffFormat
 from strataagent.review.github import ReviewGitHub
@@ -29,7 +30,8 @@ def make_runtime(
     reveal_opts = settings.review_tool_reveal_options()
     cope_opts = settings.review_context_cope_options()
     gh = ReviewGitHub(user_agent="strata-agent-review")
-    return ReviewRuntime(
+    options = tuple(policy.parse_options(settings.review_profile()))
+    configured = ReviewRuntime(
         gh=gh,
         cfg=load_config(),
         workroot=workroot(),
@@ -38,7 +40,7 @@ def make_runtime(
         diff_format=diff_format or settings.review_diff_format(),
         details_url=settings.review_details_url(),
         profile="normal",
-        profile_options=tuple(policy.parse_options(settings.review_profile())),
+        profile_options=options,
         profile_weights=settings.review_profile_weights(),
         passes=settings.review_passes() if passes is None else passes,
         max_comments=settings.review_max_comments(),
@@ -56,6 +58,19 @@ def make_runtime(
         context_limits=settings.review_context_limits(),
         context_route=settings.review_context_route(),
     )
+    normal = profiles.PROFILES["normal"]
+    configured_normal = (
+        configured.passes,
+        configured.max_comments,
+        configured.large_max_comments,
+        configured.split_chars,
+    )
+    product_normal = (normal.passes, normal.max_comments, normal.large_max_comments, normal.split_chars)
+    if options == ("normal",) and configured_normal != product_normal:
+        # Existing pass/comment/split customizations are not a canonical named arm: preserve them and exclude them
+        # from weighted evidence. Explicit extended or weighted selection intentionally uses the exact profile fields.
+        return dataclasses.replace(configured, profile=None, profile_options=(), profile_weights=())
+    return configured
 
 
 def require_token_for_post(rt: ReviewRuntime) -> None:
