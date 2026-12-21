@@ -79,9 +79,7 @@ def test_rd_items_migration_retains_sqlite_id_growth(tmp_path: Path) -> None:
             cols = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(rd_items)")) if row[1] not in {"id"}]
             listed = ", ".join(c if c != "github_id" else "4" for c in cols)
             conn.execute(
-                sa.text(  # noqa: S608 - column names come from the table's own PRAGMA
-                    f"INSERT INTO rd_items ({', '.join(cols)}) SELECT {listed} FROM rd_items WHERE github_id = 1"
-                )
+                sa.text(f"INSERT INTO rd_items ({', '.join(cols)}) SELECT {listed} FROM rd_items WHERE github_id = 1")
             )
             after_downgrade = conn.execute(sa.text("SELECT id FROM rd_items WHERE github_id = 4")).scalar_one()
         assert after_downgrade > old_id
