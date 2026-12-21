@@ -11,6 +11,7 @@ from typing import Any, cast
 
 from strataagent import settings
 from strataagent.authoring.kind import Kind, Reader, Verdict, register
+from strataagent.authoring.kinds import overlay_submit
 from strataagent.lessons import harness as lesson_harness
 from strataagent.lessons import readers as lesson_readers
 
@@ -93,6 +94,17 @@ def sanity_passes(v: Verdict) -> tuple[bool, list[str]]:
     return lesson_harness.sanity_passes(v)
 
 
+def record_result(s: Any, sess: Any, run: Any, root: Any) -> dict[str, Any] | None:
+    return overlay_submit.record_overlay_result(
+        s,
+        sess,
+        run,
+        root,
+        overlay_kind="spoken_lesson",
+        submission_artifact_kind=overlay_submit.LESSON_SUBMISSION_ARTIFACT_KIND,
+    )
+
+
 def default_models() -> dict[str, str]:
     return {
         "author": settings.lesson_model(),
@@ -128,6 +140,8 @@ LESSON = register(
         shape_problems=shape_problems,
         apply_patch=apply_patch,
         code_checks=code_checks,
+        prepare_session=overlay_submit.prepare_session,
+        record_result=record_result,
         readers=(
             Reader(
                 "judge",

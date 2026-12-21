@@ -2,6 +2,19 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-21 (`claude/round-template-triage-scale`)
+
+**Authoring scale: direct DB pull, batch `round-review` triage, refinement handoff, and overlay draft submission**
+Connects `round_template`, `round-review`, `story`, and `lesson` to Flashtap's DB template and overlay HTTP contracts (`docs/tech/code/learning-architecture/review-and-trial.md` §7) with zero Flashtap Python imports.
+
+- `src/strataagent/authoring/kind.py`, `src/strataagent/authoring/runner.py`: added optional `Kind.prepare_brief` hook (runs once before `store_sources`, never on replay), extracted `_prepare_authoring` / `queue_authoring` so HTTP/CLI refinement handoff enqueues worker-ready authoring runs without duplicating `RunSpec` setup, and passed `sess.brief` into `kind.public(...)`.
+- `src/strataagent/authoring/kinds/round_template.py`, `src/strataagent/cli.py`: added `parse_revision_selector`, `fetch_template_revision`, and `prepare_brief` to pull starting revisions from `GET /api/v1/templates/{id}` (defaulting to `live` if present else `latest`, or explicit `live` / `latest` / integer `--version`) with `starting_revision` provenance recorded in the run brief; parsed Flashtap's `render-report.json` alongside `render-checks.json` / `kit.json` and passed `--warn-only` to `review-shots.mjs` (tolerating older exit-1 builds when `render-report.json` exists); extracted `_passed_artifact_and_readings`.
+- `src/strataagent/roundreview/triage.py` (**new**), `src/strataagent/models.py`, `src/strataagent/migrations/20261221_6cf814a982c1_round_triage_verdicts.py` (**new**), `src/strataagent/server/app.py`, `src/strataagent/cli.py`: added `round_triage_verdicts` table (`UniqueConstraint(template_id, version, content_hash)`), `round-review --templates` CLI + `GET/POST /api/round-review/triage`, `GET /api/round-review/triage/{id}`, and one-click `POST /api/round-review/triage/{id}/refine` / `round-review refine <target>`. Orders already-`live` unreviewed revisions first then `B0 -> B7`; supports `--status`, `--band`, `--only-unreviewed`, `--limit`, `--concurrency`, `--budget`, and optional `--second-model` from a distinct model family to certify `perfect_review` across both model families; classifies every revision into `perfect_review` | `clean_with_notes` | `template_curable` | `upstream_content` | `code_bug`.
+- `src/strataagent/authoring/kinds/overlay_submit.py` (**new**), `src/strataagent/authoring/kinds/story.py`, `src/strataagent/authoring/kinds/lesson.py`: added idempotent draft submission to `POST /api/v1/overlays/{id}/versions` when `FLASHTAP_URL` is configured (mirroring `round_template.record_result` with `prepare_session`, persisted candidate/reading lookup, submission artifact dedupe, and `AuthoringChoice.adoption`).
+- `web/openapi.json`, `web/src/api.generated.ts`: regenerated API schema and TypeScript client types for the new triage and refinement endpoints.
+- `tests/unit/test_round_triage.py` (**new**), `tests/unit/test_overlay_submit.py` (**new**), `tests/unit/test_authoring_round_template.py`: unit and loopback-HTTP coverage for direct DB pull, `render-report.json`, triage ordering/classification/2-family gate/concurrency/budget cap/persistence/HTTP/CLI/refinement handoff, and story/lesson overlay submission.
+- `docs/round-review.md`, `docs/authoring.md`: documented batch triage, refinement handoff, direct DB pull, and overlay draft submission.
+
 ## 2026-12-20
 
 **PR-stable review profiles and complete pipeline observation**

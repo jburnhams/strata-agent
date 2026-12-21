@@ -29,6 +29,10 @@ error answers ({detail, payload}), and the web app's pages. Keel Core routes:
     GET    /api/runs/{id}/transcript      every turn in one text: requests, answers, tokens, cache, tool calls and results
     GET    /api/round-reviews             saved round reviews (docs/round-review.md)
     GET    /api/round-reviews/{run_id}    one review with its kit, pictures and clips
+    GET    /api/round-review/triage       Stage 2 template triage verdicts
+    POST   /api/round-review/triage       run batch Stage 2 template triage against Flashtap
+    GET    /api/round-review/triage/{id}  one Stage 2 template triage verdict
+    POST   /api/round-review/triage/{id}/refine  queue a round_template refinement run from the verdict
     GET    /api/artifacts/{sha256}        artifact metadata
     GET    /api/artifacts/{sha256}/raw    raw artifact bytes with media_type
     GET    /api/clusters                  groups of problem reports (`kind=problem`) or learnings (`kind=learning`) that say the same thing, most open blockers first
@@ -70,6 +74,7 @@ from strataagent.review import bench_results
 from strataagent.review import listing as review_listing
 from strataagent.reviewdata import compare as review_compare
 from strataagent.roundreview import saved as round_saved
+from strataagent.roundreview import triage as round_triage
 from strataagent.vectorise import agent_harness as vec_agent
 from strataagent.vectorise import backends as vec_backends
 from strataagent.vectorise import sweep as vec_sweep
@@ -215,6 +220,41 @@ def create_app() -> FastAPI:
     @app.get("/api/round-reviews/{run_id}")
     def get_round_review(run_id: int, s: DbSession) -> round_saved.RoundReviewDoc:
         return round_saved.get_review(s, run_id)
+
+    @app.get("/api/round-review/triage")
+    def get_round_triage(
+        s: DbSession,
+        template_id: str | None = None,
+        verdict: str | None = None,
+        status: str | None = None,
+        band: str | None = None,
+    ) -> list[round_triage.TriageVerdictOut]:
+        return round_triage.list_verdicts(s, template_id=template_id, verdict=verdict, status=status, band=band)
+
+    @app.get("/api/round-review/triage/{verdict_id}")
+    def get_round_triage_verdict(verdict_id: int, s: DbSession) -> round_triage.TriageVerdictOut:
+        return round_triage.get_verdict(s, verdict_id)
+
+    @app.post("/api/round-review/triage")
+    def post_round_triage(b: round_triage.TriageBatchIn, s: DbSession) -> round_triage.TriageBatchOut:
+        return round_triage.run_batch_triage(s, b)
+
+    @app.post("/api/round-review/triage/{verdict_id}/refine")
+    def post_round_triage_refine(
+        verdict_id: int, s: DbSession, b: round_triage.RefineRequestIn | None = None
+    ) -> round_triage.RefinementQueuedOut:
+        req = b or round_triage.RefineRequestIn()
+        return round_triage.queue_refinement(
+            s,
+            verdict_id=verdict_id,
+            flashtap_url=req.flashtap_url,
+            model=req.model,
+            review_model=req.review_model,
+            sanity_model=req.sanity_model,
+            max_turns=req.max_turns,
+            max_cost_usd=req.max_cost_usd,
+            execute=req.execute,
+        )
 
     @app.get("/api/authoring")
     def get_authoring_runs(s: DbSession) -> list[authoring_saved.AuthoringRunRow]:

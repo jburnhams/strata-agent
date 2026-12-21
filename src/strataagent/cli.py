@@ -544,8 +544,88 @@ def cmd_lesson_specs(a: argparse.Namespace) -> int:
 
 
 def cmd_round_review(a: argparse.Namespace) -> int:
-    """Review each kit of a kind of Flashtap round: findings, written to --out as <kind>.json and <kind>.md."""
+    """Review kits of Flashtap rounds, run batch `--templates` triage, or trigger `refine` handoff."""
     from strataagent.roundreview import harness as rr
+    from strataagent.roundreview import triage
+
+    if a.kits and a.kits[0] == "refine":
+        if len(a.kits) < 2:
+            sys.exit("usage: strata-agent round-review refine <verdict_id_or_template_id> [--flashtap-url URL] ...")
+        target = a.kits[1]
+        verdict_id = int(target) if target.isdigit() else None
+        template_id = None if verdict_id is not None else target
+        with db.session() as s:
+            try:
+                queued = triage.queue_refinement(
+                    s,
+                    verdict_id=verdict_id,
+                    template_id=template_id,
+                    version=a.version,
+                    flashtap_url=a.flashtap_url,
+                    model=a.model,
+                    review_model=a.review_model,
+                    sanity_model=a.sanity_model,
+                    max_turns=a.max_turns,
+                    max_cost_usd=a.max_cost,
+                    execute=a.execute,
+                )
+            except (KeyError, ValueError, RuntimeError) as e:
+                sys.exit(str(e))
+        if a.json:
+            print(queued.model_dump_json(indent=1))
+        else:
+            print(
+                f"  queued refinement run #{queued.run_id} ({queued.status}) for {queued.template_id}"
+                + (f"@{queued.starting_version}" if queued.starting_version is not None else "")
+            )
+        return 0
+
+    if a.templates:
+        req = triage.TriageBatchIn(
+            flashtap_url=a.flashtap_url,
+            status=a.status,
+            band=a.band,
+            only_unreviewed=a.only_unreviewed,
+            limit=a.limit,
+            concurrency=a.concurrency,
+            max_cost_usd=a.budget,
+            max_item_cost_usd=a.max_cost,
+            model=a.model,
+            second_model=a.second_model,
+            solver_model=a.solver_model,
+            sanity_model=a.sanity_model,
+            audio=a.audio,
+            verify_seeds=a.verify_seeds,
+            max_turns=a.max_turns,
+        )
+        with db.session() as s:
+            try:
+                batch = triage.run_batch_triage(s, req)
+            except (KeyError, ValueError, RuntimeError) as e:
+                sys.exit(str(e))
+        if a.out:
+            out_dir = Path(a.out)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "triage-summary.json").write_text(batch.model_dump_json(indent=1), encoding="utf-8")
+        if a.json:
+            print(batch.model_dump_json(indent=1))
+        else:
+            for v in batch.verdicts:
+                print(
+                    f"  #{v.id:<4} {v.template_id}@{v.version} [{v.band or '-'}] {v.verdict:<18} "
+                    f"perfect={v.perfect_review} err={v.verify_errors} warn={v.verify_warnings} "
+                    f"dom={v.render_defects} find={v.review_findings} cost=${v.cost_usd:.4f}"
+                )
+            for err in batch.errors:
+                print(f"  ERROR {err['template_id']}: {err['error']}")
+            print(
+                f"  processed={batch.processed}/{batch.total_candidates} skipped={batch.skipped} "
+                f"spent=${batch.spent_usd:.4f}" + (f" stopped={batch.stopped_reason}" if batch.stopped_reason else "")
+            )
+        return 1 if batch.errors else 0
+
+    if not a.kits:
+        sys.exit("Pass kit folders, `--templates`, or `refine <verdict_id_or_template_id>`.")
 
     out = Path(a.out) if a.out else None
     if out:
@@ -683,6 +763,8 @@ def cmd_author(a: argparse.Namespace) -> int:
     brief = json.loads(src.read_text(encoding="utf-8"))
     if a.flashtap_url:
         brief["_flashtap_url"] = a.flashtap_url
+    if a.version:
+        brief["base_version"] = a.version
     models = {**kind.default_models(), **dict(x.split("=", 1) for x in a.models)}
     with db.session() as s:
         try:
@@ -1659,10 +1741,34 @@ def main(argv: Sequence[str] | None = None) -> int:
     sp.add_argument("--band", action="append", default=[], help="only this band, such as L0.3 (repeatable)")
     sp.set_defaults(fn=cmd_lesson_specs)
     sp = sub.add_parser(
-        "round-review", help="review a kind of Flashtap round from its kit (`flashtap kinds kit`): findings per kind"
+        "round-review",
+        help="review a kind of Flashtap round from its kit, or batch-triage DB templates (`--templates`)",
     )
-    sp.add_argument("kits", nargs="+", help="kit folders, each holding kit.json")
-    sp.add_argument("--out", help="folder to write <kind>.json and <kind>.md into")
+    sp.add_argument(
+        "kits",
+        nargs="*",
+        help="kit folders holding kit.json, or `refine <verdict_id_or_template_id>` to queue a refinement run",
+    )
+    sp.add_argument(
+        "--templates", action="store_true", help="batch-triage templates fetched from GET /api/v1/templates"
+    )
+    sp.add_argument("--flashtap-url", help="Flashtap server base URL (default: FLASHTAP_URL env var)")
+    sp.add_argument("--status", help="with --templates: filter templates by Flashtap status")
+    sp.add_argument("--band", help="with --templates: filter templates by pathway band (B0..B7)")
+    sp.add_argument("--only-unreviewed", action="store_true", help="with --templates: only unreviewed revisions")
+    sp.add_argument("--limit", type=int, help="with --templates: maximum templates to process")
+    sp.add_argument("--concurrency", type=int, default=1, help="with --templates: concurrent triage workers")
+    sp.add_argument("--budget", type=float, help="with --templates: total USD budget cap across the batch")
+    sp.add_argument(
+        "--second-model",
+        help="with --templates: 2nd distinct model family run when pass 1 is spotless to certify perfect_review",
+    )
+    sp.add_argument("--sanity-model", help="sanity model id for --templates or refine")
+    sp.add_argument("--review-model", help="review model id for `refine`")
+    sp.add_argument("--version", help="with `refine`: template revision selector (`live`, `latest`, or version number)")
+    sp.add_argument("--execute", action="store_true", help="with `refine`: immediately step the queued run")
+    sp.add_argument("--verify-seeds", type=int, default=1000, help="with --templates: publish-mode verify seed count")
+    sp.add_argument("--out", help="folder to write <kind>.json and <kind>.md (or triage-summary.json) into")
     sp.add_argument("--model", help="reviewer model id (default: round_review_model setting)")
     sp.add_argument("--solver-model", help="solver model id (default: round_review_solver_model setting)")
     sp.add_argument("--max-turns", type=int, default=80)
@@ -1710,6 +1816,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     sp.add_argument(
         "--flashtap-url",
         help="Flashtap server base URL for HTTP capabilities/verify/draft submission (kept out of the model brief)",
+    )
+    sp.add_argument(
+        "--version",
+        help="starting revision selector when pulling from Flashtap (`live`, `latest`, or integer version)",
     )
     sp.add_argument(
         "--models", nargs="*", default=[], metavar="ROLE=MODEL", help="override a role's model (author, review, sanity)"

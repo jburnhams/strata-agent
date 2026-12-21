@@ -133,6 +133,8 @@ class Kind:
     record_result: Callable[..., Any] | None = None
     # Initialize domain state through ToolContext before binding/replay (reads only; run id may be 0 before creation).
     prepare_session: Callable[..., Any] | None = None
+    # Enrich the starting brief once before `run_authoring` stores sources or starts the run (never called on replay).
+    prepare_brief: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 
     def criteria_of(self, brief: Brief) -> list[str]:
         return list(self.criteria_for(brief)) if self.criteria_for is not None else list(self.criteria)

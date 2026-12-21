@@ -44,11 +44,24 @@ Output: `<kind>.json` (summary and findings) and `<kind>.md` per kind, and the f
 
 On Haiku 5.5 as the reviewer and a free vision model as solver: **counting** (15 rounds): no findings, two design remarks. **sounds** (12 rounds): a real speech fault (the target /t/ was heard as "Let's go." in every /t/ round, 0.16 s), the stated digraph and trigraph range never the right answer, the same sound keyed to `tt` or `t` by the example word, and a distractor `dd` that is not a taught grapheme. Whether the speech model's transcript of a bare consonant is right or a limit of the model is for a person to listen to.
 
+## Batch triage & refinement handoff
+
+`src/strataagent/roundreview/triage.py` drives Stage 2 batch triage across DB-backed Flashtap templates (`GET /api/v1/templates` + `GET /api/v1/templates/{id}`):
+
+```bash
+strata-agent round-review --templates --flashtap-url http://127.0.0.1:8369 [--status live] [--band B0] [--only-unreviewed] [--limit 20] [--concurrency 2] [--budget 1.0] [--second-model gemini-3.8-flash-api] [--out triage]
+strata-agent round-review refine <verdict_id_or_template_id> [--version live|latest|N] [--flashtap-url URL] [--execute]
+```
+
+- **Priority order**: already-`live` unreviewed revisions first, then easiest pathway band ascending (`B0 -> B7`), unreviewed before reviewed, then `template_id`.
+- **Two-model-family `perfect_review` gate**: when `--second-model` (from a distinct model family than `--model`) is set and pass 1 has `0` verify errors, `0` verify warnings, `0` DOM render defects, `0` review findings, and `sanity` passes all 4 checks with `0` problems, pass 2 runs on the second model family. Spotless across both certifies `perfect_review = true`.
+- **Persisted verdicts** (`round_triage_verdicts`, keyed uniquely by `(template_id, version, content_hash)`): `perfect_review` | `clean_with_notes` | `template_curable` | `upstream_content` | `code_bug`.
+- **HTTP API**: `GET /api/round-review/triage`, `GET /api/round-review/triage/{id}`, `POST /api/round-review/triage`, and one-click `POST /api/round-review/triage/{id}/refine` (queues a `round_template` authoring run pre-loaded with the fetched DB revision and Stage 2 findings, no manual JSON export).
+
 ## Not built
 
 - No calibration: how many of a person's own findings it finds, and its false alarms, are unmeasured (a set of kinds with known faults would do, as ReviewBench does for code).
-- A review of every kind at once (`flashtap kinds kit all` makes the kits; a batch run is a loop over them).
-- Posting findings into Flashtap's kinds review screen: findings are files for now. The screen is built in the stories and auto-approve thread; a `round_findings` table keyed by kind and kit version is the likely join.
+- Posting findings into Flashtap's kinds review screen: findings are files and `round_triage_verdicts` rows for now.
 
 ## Audio is opt-in, and notes at every level
 
