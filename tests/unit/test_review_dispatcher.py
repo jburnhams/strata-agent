@@ -123,6 +123,33 @@ def test_force_takes_a_head_again_and_keeps_the_old_attempt(
     assert len(dispatcher.recent(db_session)) == 2
 
 
+def test_fresh_weighted_assignment_executes_the_extended_profile(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    rt = runtime(
+        http_server,
+        remote,
+        tmp_path,
+        profile="normal",
+        profile_options=("normal", "extended"),
+        profile_weights=(0, 100),
+    )
+    fake = FakeLlm(read_then_complete([]) * 2)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
+    assert row is not None
+    assert row.status == "done"
+    runs = list(db_session.scalars(select(AgentRun)))
+    assert [run.status for run in runs] == ["done", "done"]
+    assert len(fake.requests) == len(runs) * 2  # scripted review/pass and structured completion responses
+    assert row.pipeline_run_id is not None
+    stored = db_session.get(PipelineRun, row.pipeline_run_id)
+    assert stored is not None
+    review = policy.parsed_input(stored.input_json)
+    assert review["review_assignment"]["profile"] == "extended"
+    assert (review["review_config"]["passes"], review["review_config"]["max_comments"]) == (2, None)
+
+
 def test_an_unfinished_older_head_is_superseded_by_a_new_one(
     http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
 ) -> None:
@@ -1036,15 +1063,16 @@ def test_post_settlement_diagnostics_cannot_downgrade_completed_usage(
         profile_options=("normal", "extended"),
         profile_weights=(0, 100),
     )
-    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])))
+    # Initial extended execution now performs both recorded passes, with one completion each.
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([]) * 2))
     assert row is not None
     reservation = db_session.scalar(select(RdReviewRun).where(RdReviewRun.pr_review_id == row.id))
     assert reservation is not None
-    assert reservation.turns == 2
+    assert reservation.turns == 4
     original = json.loads(reservation.config_json)
     row.status = "skipped"  # added diagnostics after a terminal record must not erase its usage or status
     dispatcher._log_review_data(db_session, rt, row)  # pyright: ignore[reportPrivateUsage]
-    assert reservation.turns == 2
+    assert reservation.turns == 4
     config = json.loads(reservation.config_json)
     assert config["settled"] is True
     assert config["usage_complete"] is True

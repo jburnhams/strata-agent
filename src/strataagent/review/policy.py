@@ -327,7 +327,8 @@ def prepare(
             "review_config_version": FROZEN_VERSION,
             "review_config": _runtime_configuration(rt, None),
         }
-    return rt, seal(rt, data, admission=admission)
+    sealed = seal(rt, data, admission=admission)
+    return restore(rt, sealed), sealed
 
 
 def manual_or_new_head(
