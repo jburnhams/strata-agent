@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from strataagent import artifacts, settings
 from strataagent.authoring.kind import Kind, Reader, ReaderContext, Source, Verdict, register
-from strataagent.models import AgentRun, Artifact, AuthoringChoice, AuthoringRun
+from strataagent.models import AgentRun, Artifact, AuthoringCandidate, AuthoringChoice, AuthoringReading, AuthoringRun
 
 VERIFY_SEEDS = 200
 REVIEW_SEEDS = 2
@@ -83,11 +83,20 @@ def _flashtap_exe() -> Path:
 
 
 def _flashtap_url(brief: Mapping[str, Any]) -> str | None:
-    raw = brief.get("_flashtap_url") or brief.get("flashtap_url") or os.environ.get("FLASHTAP_URL")
+    if "_flashtap_url" in brief:
+        raw = brief["_flashtap_url"]
+    else:
+        raw = brief.get("flashtap_url") or os.environ.get("FLASHTAP_URL")
     if not raw:
         return None
     url = str(raw).strip().rstrip("/")
     return url or None
+
+
+def prepare_session(sess: Any, _ctx: Any) -> None:
+    """Pin the effective Flashtap endpoint (or empty string when intentionally unconfigured) into `sess.brief`."""
+    if "_flashtap_url" not in sess.brief:
+        sess.brief["_flashtap_url"] = _flashtap_url(sess.brief) or ""
 
 
 def _template_id(brief: Mapping[str, Any]) -> str:
@@ -127,7 +136,7 @@ def _flashtap(*args: str, env: Mapping[str, str] | None = None, timeout: int = 6
         capture_output=True,
         text=True,
         timeout=timeout,
-        env={**os.environ, **(env or {})},
+        env=os.environ.copy() if env is None else dict(env),
         cwd=_flashtap_dir(),
         check=False,
     )
@@ -319,15 +328,18 @@ def verify_template(brief: Mapping[str, Any], artifact: Any, *, mode: str = "dra
     seeds = _verify_seeds(brief)
     base = _flashtap_url(brief)
     if base is not None:
-        _, got = _http_json(
+        status, got = _http_json(
             "POST",
             f"{base}/api/v1/templates/verify",
             {"spec": artifact, "mode": mode, "seeds": seeds},
             accept_statuses=frozenset({400}),
         )
         if not isinstance(got, dict):
-            raise RuntimeError("Flashtap verify returned a non-object JSON payload.")
-        return cast(dict[str, Any], got)
+            return {"_raw_error": "Flashtap verify returned a non-object JSON payload."}
+        report = cast(dict[str, Any], got)
+        if status >= 400 and (not isinstance(report.get("ok"), bool) or not isinstance(report.get("issues"), list)):
+            return {"_raw_error": f"Flashtap HTTP {status}: {_extract_error_detail(json.dumps(report))}"}
+        return report
     with _template_file(brief, artifact) as path:
         done = _flashtap(
             "templates", "verify", "--file", str(path), "--mode", mode, "--seeds", str(seeds), "--json", timeout=300
@@ -363,8 +375,10 @@ def format_verification_issues(report: Mapping[str, Any], *, expected_id: str) -
     """Turn a `VerificationReport` dict into blocking `(where, message)` tuples for `code_checks`."""
     if "_raw_error" in report:
         return [("verify", str(report["_raw_error"]))]
+    if not isinstance(report.get("ok"), bool) or not isinstance(report.get("issues"), list):
+        return [("verify", f"malformed verification report: {_extract_error_detail(json.dumps(dict(report)))}")]
     out: list[tuple[str, str]] = []
-    for raw_issue in cast(list[Any], report.get("issues") or []):
+    for raw_issue in cast(list[Any], report["issues"]):
         if not isinstance(raw_issue, Mapping):
             continue
         issue = cast(Mapping[str, Any], raw_issue)
@@ -375,7 +389,7 @@ def format_verification_issues(report: Mapping[str, Any], *, expected_id: str) -
     got_id = report.get("template_id")
     if got_id and str(got_id) != expected_id:
         out.append(("id", f"the template is for {got_id!r}, the brief asks for {expected_id!r}"))
-    if report.get("ok") is False and not out:
+    if report["ok"] is not True and not out:
         out.append(("verify", "verification reported ok=false without error issues"))
     return out
 
@@ -498,27 +512,69 @@ def _collect_render_list(raw: Any, *, default_round: str = "kind") -> list[dict[
     return []
 
 
+def _invalid_render_check(source: str, detail: str) -> dict[str, Any]:
+    return {
+        "round": "kind",
+        "severity": "error",
+        "code": "RENDER_CHECKS_INVALID",
+        "message": f"{source}: {detail}",
+    }
+
+
+def _is_recognized_render_payload(raw: Any) -> bool:
+    if isinstance(raw, list):
+        return True
+    if isinstance(raw, Mapping):
+        d = cast(Mapping[str, Any], raw)
+        return any(isinstance(d.get(k), list) for k in ("issues", "findings")) or isinstance(d.get("rounds"), Mapping)
+    return False
+
+
 def load_render_checks(kit_dir: Path) -> list[dict[str, Any]]:
-    """Read render-check findings produced by `review-shots.mjs` (either `render-checks.json` or inside `kit.json`)."""
+    """Read render-check findings produced by `review-shots.mjs` (either `render-checks.json` or inside `kit.json`).
+
+    An absent `render-checks.json` is tolerated while `flashtap`'s `review-shots.mjs` transition lands; if a
+    `render-checks.json` or `kit.json` file is present but corrupt or unrecognized, emit a blocking
+    `RENDER_CHECKS_INVALID` issue instead of silently reporting a clean pass."""
     out: list[dict[str, Any]] = []
     sidecar = kit_dir / "render-checks.json"
     if sidecar.is_file():
-        with contextlib.suppress(ValueError):
-            out.extend(_collect_render_list(json.loads(sidecar.read_text(encoding="utf-8"))))
+        try:
+            raw_sidecar = json.loads(sidecar.read_text(encoding="utf-8"))
+        except (ValueError, OSError) as exc:
+            out.append(_invalid_render_check("render-checks.json", f"could not parse JSON ({exc})"))
+        else:
+            if not _is_recognized_render_payload(raw_sidecar):
+                out.append(_invalid_render_check("render-checks.json", "unrecognized render-check payload shape"))
+            else:
+                out.extend(_collect_render_list(raw_sidecar))
     kit_file = kit_dir / "kit.json"
     if kit_file.is_file():
-        with contextlib.suppress(ValueError):
+        try:
             doc = json.loads(kit_file.read_text(encoding="utf-8"))
+        except (ValueError, OSError) as exc:
+            out.append(_invalid_render_check("kit.json", f"could not parse JSON ({exc})"))
+        else:
             if isinstance(doc, Mapping):
                 d = cast(Mapping[str, Any], doc)
                 for key in ("render_issues", "render_checks"):
-                    out.extend(_collect_render_list(d.get(key)))
+                    if key in d and d[key] is not None and not _is_recognized_render_payload(d[key]):
+                        out.append(_invalid_render_check(f"kit.json.{key}", "unrecognized render-check payload shape"))
+                    else:
+                        out.extend(_collect_render_list(d.get(key)))
                 for r in cast(list[Any], d.get("rounds") or []):
                     if isinstance(r, Mapping):
                         rd = cast(Mapping[str, Any], r)
                         rid = str(rd.get("id") or "kind")
                         for key in ("render_issues", "render_checks"):
-                            out.extend(_collect_render_list(rd.get(key), default_round=rid))
+                            if key in rd and rd[key] is not None and not _is_recognized_render_payload(rd[key]):
+                                out.append(
+                                    _invalid_render_check(
+                                        f"kit.json.rounds[{rid}].{key}", "unrecognized render-check payload shape"
+                                    )
+                                )
+                            else:
+                                out.extend(_collect_render_list(rd.get(key), default_round=rid))
     return out
 
 
@@ -752,13 +808,27 @@ def submit_draft(
     return cast(dict[str, Any], got)
 
 
+def _ensure_adoption(s: DbSession, author_run: AuthoringRun | None, record: Mapping[str, Any]) -> None:
+    if author_run is None:
+        return
+    choice = s.scalars(select(AuthoringChoice).where(AuthoringChoice.authoring_run_id == author_run.id)).first()
+    if choice is None or choice.adoption:
+        return
+    tid = str(record.get("template_id") or "")
+    ver_num = record.get("version")
+    content_hash = str(record.get("content_hash") or "")
+    choice.adoption = f"draft saved to flashtap: {tid}@{ver_num} ({content_hash[:12]})"
+    s.commit()
+
+
 def record_result(s: DbSession, sess: Any, run: AgentRun, root: Path | None) -> dict[str, Any] | None:
-    """Idempotently save a passing draft to Flashtap when `flashtap_url` is configured (retried on `finalizing`)."""
-    if sess.passed is None:
-        return None
+    """Idempotently save a passing draft to Flashtap when configured (retried automatically by `worker.tick()` and
+    manually by `step_one` while the `AuthoringRun` stays `finalizing`). Reads the persisted `AuthoringCandidate` and
+    full `AuthoringReading` rows when present so recovery is immune to verifier drift and ledger truncation."""
     base = _flashtap_url(sess.brief)
     if base is None:
         return None
+    author_run = s.scalars(select(AuthoringRun).where(AuthoringRun.run_id == run.id)).first()
     existing = s.scalars(
         select(Artifact).where(
             Artifact.kind == SUBMISSION_ARTIFACT_KIND,
@@ -767,22 +837,39 @@ def record_result(s: DbSession, sess: Any, run: AgentRun, root: Path | None) -> 
     ).first()
     if existing is not None:
         _, raw = artifacts.read_bytes(s, existing.sha256, root=root)
-        return cast(dict[str, Any], json.loads(raw))
+        existing_record = cast(dict[str, Any], json.loads(raw))
+        _ensure_adoption(s, author_run, existing_record)
+        return existing_record
+    spec_to_submit: dict[str, Any] | None = None
+    readings: dict[str, Any] = {}
+    if author_run is not None and author_run.passed_candidate_id is not None:
+        passed_row = s.get(AuthoringCandidate, author_run.passed_candidate_id)
+        if passed_row is not None:
+            spec_to_submit = cast(dict[str, Any], json.loads(passed_row.artifact_json))
+            db_readings = s.scalars(
+                select(AuthoringReading)
+                .where(AuthoringReading.candidate_id == passed_row.id)
+                .order_by(AuthoringReading.id)
+            )
+            readings = {r.reader: cast(dict[str, Any], json.loads(r.detail_json or "{}")) for r in db_readings}
+    if spec_to_submit is None:
+        if sess.passed is None:
+            return None
+        spec_to_submit = cast(dict[str, Any], sess.passed)
+        passed_cand = next((c for c in sess.candidates if c.version == sess.passed_version), None)
+        passed_hash = sess.kind.text_hash(sess.passed)
+        if passed_cand is not None and passed_cand.readings:
+            readings = {name: r.detail for name, r in passed_cand.readings.items()}
+        else:
+            readings = {name: r.detail for name, r in sess.readings.items() if r.hash == passed_hash}
     tid = _template_id(sess.brief)
-    author_run = s.scalars(select(AuthoringRun).where(AuthoringRun.run_id == run.id)).first()
     author_run_id = str(sess.brief.get("author_run_id") or (author_run.id if author_run is not None else run.id))
-    passed_cand = next((c for c in sess.candidates if c.version == sess.passed_version), None)
-    passed_hash = sess.kind.text_hash(sess.passed)
-    if passed_cand is not None and passed_cand.readings:
-        readings = {name: r.detail for name, r in passed_cand.readings.items()}
-    else:
-        readings = {name: r.detail for name, r in sess.readings.items() if r.hash == passed_hash}
     summary = build_review_summary(readings)
     note = str(sess.brief.get("note") or f"strata-agent run #{author_run_id}")
     result = submit_draft(
         base,
         tid,
-        sess.passed,
+        spec_to_submit,
         author_run_id=author_run_id,
         note=note,
         review_summary=summary,
@@ -809,11 +896,7 @@ def record_result(s: DbSession, sess: Any, run: AgentRun, root: Path | None) -> 
         produced_by_run_id=run.id,
         root=root,
     )
-    if author_run is not None:
-        choice = s.scalars(select(AuthoringChoice).where(AuthoringChoice.authoring_run_id == author_run.id)).first()
-        if choice is not None:
-            choice.adoption = f"draft saved to flashtap: {tid}@{ver_num} ({content_hash[:12]})"
-            s.commit()
+    _ensure_adoption(s, author_run, record)
     return record
 
 
@@ -857,6 +940,7 @@ ROUND_TEMPLATE = register(
         shape_problems=shape_problems,
         apply_patch=apply_patch,
         code_checks=code_checks,
+        prepare_session=prepare_session,
         record_result=record_result,
         readers=(
             Reader(

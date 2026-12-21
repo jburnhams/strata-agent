@@ -809,12 +809,11 @@ def test_remaining_edge_cases_for_save_verify_and_render_checks(
         raw_srv.server_close()
         raw_thread.join(timeout=5)
 
-    # Non-object verify payloads (HTTP and CLI)
-    with (
-        _loopback_flashtap({("POST", "/api/v1/templates/verify"): (200, [1, 2])}) as (base, _),
-        pytest.raises(RuntimeError, match="non-object"),
-    ):
-        rt.verify_template({**BRIEF, "_flashtap_url": base}, TEMPLATE)
+    # Non-object verify payloads (HTTP and CLI) both become blocking `_raw_error` reports
+    with _loopback_flashtap({("POST", "/api/v1/templates/verify"): (200, [1, 2])}) as (base, _):
+        assert rt.verify_template({**BRIEF, "_flashtap_url": base}, TEMPLATE) == {
+            "_raw_error": "Flashtap verify returned a non-object JSON payload."
+        }
     monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done("[]"))
     assert rt.verify_template(BRIEF, TEMPLATE) == {"_raw_error": "verification returned a non-object JSON payload"}
 
@@ -855,6 +854,227 @@ def test_remaining_edge_cases_for_save_verify_and_render_checks(
 
     # build_review_summary omits absent readers
     assert rt.build_review_summary({}) == {}
+
+
+def test_review_fixes_env_removal_malformed_verify_render_checks_and_recovery(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from strataagent import worker
+    from strataagent.models import AuthoringCandidate, AuthoringReading, AuthoringRun
+
+    # 1. `_flashtap` preserves explicit env removals (FLASHTAP_SPEC_FILES must not leak back from os.environ)
+    exe = tmp_path / ".venv" / "bin" / "flashtap"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(settings, "authoring_flashtap_dir", lambda: str(tmp_path))
+    monkeypatch.setenv("FLASHTAP_SPEC_FILES", "/legacy.toml")
+    captured_envs: list[dict[str, str]] = []
+
+    def fake_subproc(argv: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+        captured_envs.append(dict(kw["env"]))
+        return _done(json.dumps({"version": {"version": 1}}))
+
+    monkeypatch.setattr(rt.subprocess, "run", fake_subproc)
+    tpl_file = tmp_path / "m.json"
+    tpl_file.write_text("{}", encoding="utf-8")
+    rt._save_to_throwaway_home(tpl_file, tmp_path / "home")
+    assert "FLASHTAP_SPEC_FILES" not in captured_envs[0]
+    assert captured_envs[0]["FLASHTAP_HOME"] == str(tmp_path / "home")
+
+    # 2. `prepare_session` pins both ambient FLASHTAP_URL and intentionally unconfigured `""`
+    monkeypatch.setenv("FLASHTAP_URL", "http://127.0.0.1:9999/")
+    s_env = runner.new_session(rt.ROUND_TEMPLATE, dict(BRIEF), {"author": "a", "review": "r", "sanity": "s"})
+    rt.prepare_session(s_env, None)
+    assert s_env.brief["_flashtap_url"] == "http://127.0.0.1:9999"
+    monkeypatch.delenv("FLASHTAP_URL", raising=False)
+    assert rt._flashtap_url(s_env.brief) == "http://127.0.0.1:9999"
+
+    s_none = runner.new_session(rt.ROUND_TEMPLATE, dict(BRIEF), {"author": "a", "review": "r", "sanity": "s"})
+    rt.prepare_session(s_none, None)
+    assert s_none.brief["_flashtap_url"] == ""
+    monkeypatch.setenv("FLASHTAP_URL", "http://127.0.0.1:8888")
+    assert rt._flashtap_url(s_none.brief) is None  # pinned `""` ignores later ambient env
+
+    # 3. Malformed verifier payloads (including HTTP 400 `{"detail": "..."}`) fail the gate
+    assert rt.format_verification_issues({"detail": "bad request"}, expected_id="matching")[0][0] == "verify"
+    assert rt.format_verification_issues({"ok": True}, expected_id="matching")[0][0] == "verify"
+    with _loopback_flashtap({("POST", "/api/v1/templates/verify"): (400, {"detail": "boom"})}) as (bad_base, _):
+        got = rt.code_checks({**BRIEF, "_flashtap_url": bad_base}, TEMPLATE)
+    assert got == [("verify", "Flashtap HTTP 400: boom")]
+
+    # 4. Corrupt or unrecognized render-checks.json / kit.json emits blocking RENDER_CHECKS_INVALID
+    bad_kit = tmp_path / "bad_kit"
+    bad_kit.mkdir()
+    (bad_kit / "render-checks.json").write_text("{not json", encoding="utf-8")
+    (bad_kit / "kit.json").write_text(
+        json.dumps({"render_issues": "nope", "rounds": [{"id": "r1", "render_checks": 123}]}), encoding="utf-8"
+    )
+    issues = rt.load_render_checks(bad_kit)
+    assert all(i["code"] == "RENDER_CHECKS_INVALID" and i["severity"] == "error" for i in issues)
+    assert len(issues) == 3
+    bad_kit2 = tmp_path / "bad_kit2"
+    bad_kit2.mkdir()
+    (bad_kit2 / "render-checks.json").write_text(json.dumps({"unexpected": True}), encoding="utf-8")
+    (bad_kit2 / "kit.json").write_text("{broken", encoding="utf-8")
+    assert len(rt.load_render_checks(bad_kit2)) == 2
+    assert rt.review_passes({"completed": True, "findings": [], "render_issues": issues[:1]})[0] is False
+
+    # 5. Recovery uses persisted AuthoringCandidate + full AuthoringReading, repairs missing adoption, and worker retries finalizing runs
+    monkeypatch.delenv("FLASHTAP_URL", raising=False)
+    verify_ok = {"ok": True, "mode": "draft", "template_id": "matching", "content_hash": "h1", "issues": []}
+    routes = {
+        ("GET", "/api/v1/templates/capabilities"): (200, CAPS),
+        ("POST", "/api/v1/templates/verify"): (200, verify_ok),
+        ("POST", "/api/v1/templates/matching/versions"): (
+            201,
+            {
+                "version": {"template_id": "matching", "version": 8, "content_hash": "abcd1234567890"},
+                "report": verify_ok,
+            },
+        ),
+    }
+
+    class Scripted:
+        def __init__(self) -> None:
+            self.turns = [
+                [llm.LlmToolCall(id="c1", name="write", arguments={"artifact": TEMPLATE})],
+                [
+                    llm.LlmToolCall(id="c2", name="review", arguments={}),
+                    llm.LlmToolCall(id="c3", name="sanity", arguments={}),
+                ],
+                [
+                    llm.LlmToolCall(
+                        id="c4",
+                        name="Complete",
+                        arguments={
+                            "status": "done",
+                            "summary": "ok",
+                            "criteria": [{"criterion": c, "status": "met", "evidence": "ok"} for c in rt.CRITERIA],
+                        },
+                    )
+                ],
+            ]
+
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            return llm.LlmResponse(tool_calls=self.turns.pop(0))
+
+        def submit_async(self, req: llm.LlmRequest) -> int:
+            raise AssertionError("sync only")
+
+        def poll_async(self, job_id: int) -> llm.LlmResponse | None:
+            return None
+
+    with _loopback_flashtap(routes) as (base, seen):
+        # First pass fails submission by simulating post-save finalizing row with empty adoption and cleared sess.passed
+        monkeypatch.setattr(rt, "submit_draft", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("transient 503")))
+        with pytest.raises(RuntimeError, match="transient 503"):
+            runner.run_authoring(
+                db_session,
+                rt.ROUND_TEMPLATE,
+                {**BRIEF, "_flashtap_url": base},
+                models={"author": "a", "review": "r", "sanity": "s"},
+                llm_client=Scripted(),
+                reader_fns={
+                    "review": lambda _b, _a, _m, _ap, _rc: {
+                        "completed": True,
+                        "summary": "full review summary",
+                        "findings": [{"severity": "minor", "category": "words", "title": "m", "round": "r1"}],
+                        "solver_disagreed": ["r1"],
+                        "render_issues": [],
+                    },
+                    "sanity": lambda _b, _a, _m, _ap: {"verdict": "pass", "problems": ["p1"]},
+                },
+                root=tmp_path,
+                max_turns=6,
+                code_mode="off",
+            )
+        auth_run = db_session.scalars(select(AuthoringRun)).one()
+        assert auth_run.status == runner.FINALIZING_STATUS
+        assert db_session.get_one(AuthoringCandidate, auth_run.passed_candidate_id).artifact_json
+        assert db_session.scalars(select(AuthoringReading)).all()
+
+        # Restore submit_draft and let worker.tick() recover the standalone finalizing run (even with drifted verifier!)
+        monkeypatch.undo()
+        monkeypatch.setattr(settings, "authoring_flashtap_dir", lambda: str(tmp_path))
+        monkeypatch.setattr(rt.subprocess, "run", fake_subproc)
+        verify_drift = {
+            "ok": False,
+            "mode": "draft",
+            "template_id": "matching",
+            "issues": [{"code": "X", "severity": "error", "stage": "sweep", "path": "/", "message": "drifted"}],
+        }
+        drift_routes = {**routes, ("POST", "/api/v1/templates/verify"): (200, verify_drift)}
+        with _loopback_flashtap(drift_routes) as (drift_base, drift_seen):
+            # Repoint stored brief to drift_base so replay sees a drifted verifier verdict
+            run_row = db_session.get_one(AgentRun, auth_run.run_id)
+            spec_d = json.loads(run_row.spec_json)
+            spec_d["context"]["brief"]["_flashtap_url"] = drift_base
+            run_row.spec_json = json.dumps(spec_d)
+            db_session.commit()
+
+            worker.tick(db_session, artifact_root=tmp_path)
+
+            posts = [x for x in drift_seen if x["path"] == "/api/v1/templates/matching/versions"]
+            assert len(posts) == 1
+            assert posts[0]["body"]["spec"] == TEMPLATE
+            rev_sum = posts[0]["body"]["review_summary"]
+            assert rev_sum["review"]["completed"] is True
+            assert rev_sum["review"]["summary"] == "full review summary"
+            assert rev_sum["review"]["findings"]["minor"] == 1
+            assert rev_sum["review"]["solver_disagreed"] == ["r1"]
+            assert rev_sum["sanity"] == {"verdict": "pass", "problems": ["p1"]}
+
+            db_session.refresh(auth_run)
+            assert auth_run.status == "done"
+            choice = db_session.scalars(
+                select(AuthoringChoice).where(AuthoringChoice.authoring_run_id == auth_run.id)
+            ).one()
+            assert choice.adoption == "draft saved to flashtap: matching@8 (abcd12345678)"
+
+            # Repair missing adoption on existing receipt without posting again
+            choice.adoption = ""
+            db_session.commit()
+            run_row = db_session.get_one(AgentRun, auth_run.run_id)
+            rebuilt = runner.rebuild_session(
+                run_row, engine.RunSpec.model_validate_json(run_row.spec_json), db_session, root=tmp_path
+            )
+            rt.record_result(db_session, rebuilt, run_row, tmp_path)
+            db_session.refresh(choice)
+            assert choice.adoption == "draft saved to flashtap: matching@8 (abcd12345678)"
+            assert len([x for x in drift_seen if x["path"] == "/api/v1/templates/matching/versions"]) == 1
+        assert len([x for x in seen if x["path"] == "/api/v1/templates/matching/versions"]) == 0
+
+    # 6. Saved template-style round-review kit keeps legacy `mode`/`name` aliases for base-version readers
+    kit_dir = tmp_path / "compat_kit"
+    kit_dir.mkdir()
+    doc = {"kit_version": 1, "guide": "G", "kind": {"id": "tpl", "title": "Tpl", "steps": []}, "rounds": []}
+    from strataagent.roundreview import findings as fnd
+
+    r2 = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            template_name="round-review.review", system_prompt="s", model="m", priority="high", initial_user_message="u"
+        ),
+    )
+    rr_saved.save(
+        db_session,
+        kitlib.Kit(root=kit_dir, doc=doc),
+        fnd.RoundReport(summary="ok", findings=[]),
+        run_id=r2.id,
+        tried={},
+        solves={},
+        transcripts={},
+        root=tmp_path,
+    )
+    kit_art = db_session.scalars(
+        select(Artifact).where(Artifact.kind == "round-kit", Artifact.produced_by_run_id == r2.id)
+    ).one()
+    from strataagent import artifacts
+
+    stored_doc = json.loads(artifacts.read_bytes(db_session, kit_art.sha256, root=tmp_path)[1])
+    assert stored_doc["kind"]["mode"] == "tpl"
+    assert stored_doc["kind"]["name"] == "Tpl"
+    assert "mode" not in doc["kind"]  # caller's dict was not mutated
 
 
 def test_backward_compatibility_with_legacy_round_spec_and_template_kits(db_session: Session, tmp_path: Path) -> None:
