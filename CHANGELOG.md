@@ -18,6 +18,13 @@ Jonathan asked for the reviewed realignment of the GitHub reviewer: observe the 
 - `tests/unit/test_pipeline_observation.py` (**new**), `tests/unit/test_review_policy.py` (**new**), `tests/unit/test_pipelines.py`, `tests/unit/test_review_archive.py`, `tests/unit/test_review_compare.py`, `tests/unit/test_review_data.py`, `tests/unit/test_review_dispatcher.py`, `tests/unit/test_server.py`, `tests/utils/review_fixtures.py`: durable lifecycle and malformed-history rejection, legacy result replay without reopening the model, malformed provenance, exact allocation, frozen follow-up/resume, observed/zero usage, inverse-probability and unavailable-quality coverage, including terminal failed versus unresolved service evidence, independent model strata and terminal completion with incomplete cost usage.
 - `web/src/mocks/fixtures.ts`, `web/tests/integration/SettingsScreen.test.tsx`: real default profile settings and explicit round-finding `word_change: null` values keep the typed web fixtures consistent with the generated API; no rendered screen or visual baseline changes.
 - `AGENTS.md`, `tests/unit/README.md`, `docs/review.md`, `docs/review-data.md`, `docs/progress.md`: document the machinery, defaults, observation/archive contract, reporting method and current lack of live measured quality. `CHANGELOG.md` records the complete change.
+## 2026-12-21 (`claude/review-small-fast`)
+
+**The review harness can use the `small-fast` group**
+Jonathan: a review's model call waited 900 s on a slow small model (Savant), so the live harness moves to strata-models' new `small-fast` group (Haiku for now, strata-models #395).
+- `review_model` can name `small-fast`: `review.context.is_group` knows it (no `>free` fallback is added to it) and the default `review_context_limits` gain `small-fast=100000`, Haiku's limit.
+- The live setting is changed (`strata-agent set review_model small-fast`) once #395 is deployed; the old value was `small|glm-5.3-opencode-go-api>free|claude-haiku-5-5-api>free`.
+
 ## 2026-12-21
 
 **Run the full repeated SVG-authored comparison and repair scorer lineage**

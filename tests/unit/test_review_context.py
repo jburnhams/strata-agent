@@ -150,6 +150,7 @@ def test_parsing_and_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     assert p is not None
     assert len(p.ladder) == 2
     assert context.is_group("small")
+    assert context.is_group("small-fast")
     assert context.is_group("free2")
     assert not context.is_group("glm")
 

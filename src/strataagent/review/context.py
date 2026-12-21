@@ -18,7 +18,7 @@ from strataagent import engine
 from strataagent.review import choice
 
 COPES = ("off", "compact", "switch", "compact+switch")
-DEFAULT_LIMITS = "claude-haiku-5-5-api=100000,glm-5.3-opencode-go-api=150000,small=200000"
+DEFAULT_LIMITS = "small-fast=100000,claude-haiku-5-5-api=100000,glm-5.3-opencode-go-api=150000,small=200000"  # small-fast is Haiku for now
 DEFAULT_LIMIT = 150_000  # a model the table does not name
 FLOOR = 0.05  # no model is ever drawn with less than this share of its equal chance
 
@@ -70,8 +70,8 @@ def base_of(model: str) -> str:
 
 
 def is_group(name: str) -> bool:
-    """A strata-models group name (`small`, `medium`, `large`, `free...`): it falls back inside the service, where a named model needs `>free`."""
-    return name in ("small", "medium", "large") or name.startswith("free")
+    """A strata-models group name (`small`, `small-fast`, `medium`, `large`, `free...`): it falls back inside the service, where a named model needs `>free`."""
+    return name in ("small", "small-fast", "medium", "large") or name.startswith("free")
 
 
 def limit_of(model: str, limits: list[tuple[str, int]]) -> int:
