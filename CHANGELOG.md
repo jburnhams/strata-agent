@@ -9,7 +9,7 @@ Fixes problem-report groups #180, #233, #269, #288 and #317 (live store), which 
 
 - `src/strataagent/review/batching.py`: `patterns` and `reads` sent as a JSON string (the cause of "pattern is required" in #180), with any arguments run into the same string, are read as meant. `src/strataagent/review/mentions.py`: Q&A runs get the same batch arguments.
 - `src/strataagent/repotools.py`: `Grep` leaves an unusable entry in `paths` out with a note instead of failing (an error only when none is usable); `ReadFile` with a start past the end shows the last window and says so.
-- `src/strataagent/tools.py`: `Complete` returns `status`, `summary` and verification problems together. `src/strataagent/review/tools.py`: `findings` is listed as required in the review's `Complete` schema (it was already required by the check).
+- `src/strataagent/tools.py`: `Complete` returns `status`, `summary` and verification problems together. `src/strataagent/review/tools.py`: `findings` is listed as required in the review's `Complete` schema (the check already refused a `done` call without it; the schema now asks for it on every status, where `[]` is fine).
 
 ## 2026-12-20
 
