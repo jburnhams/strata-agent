@@ -237,25 +237,31 @@ def create_app() -> FastAPI:
 
     @app.post("/api/round-review/triage")
     def post_round_triage(b: round_triage.TriageBatchIn, s: DbSession) -> round_triage.TriageBatchOut:
-        return round_triage.run_batch_triage(s, b, enforce_configured_url=True)
+        try:
+            return round_triage.run_batch_triage(s, b, enforce_configured_url=True)
+        except RuntimeError as e:
+            raise HTTPException(status_code=502, detail=str(e)) from e
 
     @app.post("/api/round-review/triage/{verdict_id}/refine")
     def post_round_triage_refine(
         verdict_id: int, s: DbSession, b: round_triage.RefineRequestIn | None = None
     ) -> round_triage.RefinementQueuedOut:
         req = b or round_triage.RefineRequestIn()
-        return round_triage.queue_refinement(
-            s,
-            verdict_id=verdict_id,
-            flashtap_url=req.flashtap_url,
-            enforce_configured_url=True,
-            model=req.model,
-            review_model=req.review_model,
-            sanity_model=req.sanity_model,
-            max_turns=req.max_turns,
-            max_cost_usd=req.max_cost_usd,
-            execute=req.execute,
-        )
+        try:
+            return round_triage.queue_refinement(
+                s,
+                verdict_id=verdict_id,
+                flashtap_url=req.flashtap_url,
+                enforce_configured_url=True,
+                model=req.model,
+                review_model=req.review_model,
+                sanity_model=req.sanity_model,
+                max_turns=req.max_turns,
+                max_cost_usd=req.max_cost_usd,
+                execute=req.execute,
+            )
+        except RuntimeError as e:
+            raise HTTPException(status_code=502, detail=str(e)) from e
 
     @app.get("/api/authoring")
     def get_authoring_runs(s: DbSession) -> list[authoring_saved.AuthoringRunRow]:

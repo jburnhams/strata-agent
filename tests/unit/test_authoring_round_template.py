@@ -1320,6 +1320,14 @@ def test_direct_db_pull_selector_provenance_and_render_report(monkeypatch: pytes
     assert seen_argv[0][-1] == "--warn-only"
     assert got_shots[0]["code"] == "OVERLAP"
 
+    # Missing expected screenshot still raises on non-zero exit even when render-report.json has issues
+    (shot_dir / "kit.json").write_text(json.dumps({"rounds": [{"id": "r1", "shot": "shots/r1.png"}]}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="screenshots could not be made"):
+        rt._capture_shots(tmp_path / "home", shot_dir)
+    (shot_dir / "shots").mkdir()
+    (shot_dir / "shots" / "r1.png").write_bytes(PNG)
+    assert rt._capture_shots(tmp_path / "home", shot_dir)[0]["code"] == "OVERLAP"
+
     (shot_dir / "render-report.json").write_text(
         json.dumps({"ok": True, "rounds": [{"id": "r1", "issues": []}]}), encoding="utf-8"
     )

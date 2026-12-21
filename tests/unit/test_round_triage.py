@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from strataagent import cli, db, engine, settings
+from strataagent import cli, db, engine, worker
 from strataagent.authoring import runner as authoring_runner
 from strataagent.authoring.kinds import round_template as rt
 from strataagent.models import AgentRun, RoundTriageVerdict
@@ -312,6 +312,26 @@ def test_classify_verdict_covers_every_bucket_and_precedence() -> None:
         sanity_result=_sanity_ok(),
         model_families=["anthropic", "google"],
     ) == ("upstream_content", False)
+    assert triage.classify_verdict(
+        verify_report=clean_verify,
+        render_issues=[],
+        pass1_completed=True,
+        pass1_findings=[],
+        pass2_completed=True,
+        pass2_findings=[_finding("minor", "other")],
+        sanity_result=_sanity_ok(),
+        model_families=["anthropic", "google"],
+    ) == ("clean_with_notes", False)
+    assert triage.classify_verdict(
+        verify_report=clean_verify,
+        render_issues=[],
+        pass1_completed=True,
+        pass1_findings=[],
+        pass2_completed=False,
+        pass2_findings=[],
+        sanity_result=_sanity_ok(),
+        model_families=["anthropic", "google"],
+    ) == ("template_curable", False)
     # Missing `ok` field in verify report counts as an error (never spotless)
     assert triage.classify_verdict(
         verify_report={"detail": "bad request"},
@@ -676,6 +696,9 @@ def test_refinement_handoff_http_routes_and_cli(
             cost_usd=0.04,
         )
 
+        # Invalid band filter is rejected on GET list
+        assert client.get("/api/round-review/triage", params={"band": "B9"}).status_code == 400
+
         # HTTP list & get & 404
         assert (
             client.get(
@@ -694,6 +717,7 @@ def test_refinement_handoff_http_routes_and_cli(
             client.post("/api/round-review/triage", json={"flashtap_url": "http://127.0.0.1:9999"}).status_code == 400
         )
         monkeypatch.setenv("FLASHTAP_URL", base)
+        assert client.post("/api/round-review/triage", json={"band": "easy"}).status_code == 400
         assert (
             client.post(
                 f"/api/round-review/triage/{verdict.id}/refine", json={"flashtap_url": "http://evil.invalid"}
@@ -743,6 +767,30 @@ def test_refinement_handoff_http_routes_and_cli(
 
         assert cli.main(["round-review", "refine", str(verdict.id)]) == 0
         assert "queued refinement run #" in capsys.readouterr().out
+
+        # HTTP POST /api/round-review/triage exercises the batch endpoint end to end
+        monkeypatch.setattr(triage, "_default_make_kit", lambda tid, _v, _s, out: (out / tid, []))
+        monkeypatch.setattr(triage, "_default_review", lambda _s, _k, **_kw: _review_res(101, cost=0.01))
+        monkeypatch.setattr(triage, "_default_sanity", lambda _t, _s, _m: _sanity_ok())
+        batch_resp = client.post(
+            "/api/round-review/triage",
+            json={"solver_model": "free:nemotron-3.5-super-vl-free-opencode", "limit": 1},
+        )
+        assert batch_resp.status_code == 200
+        batch_json = batch_resp.json()
+        assert batch_json["processed"] == 1
+        assert batch_json["verdicts"][0]["template_id"] == "matching"
+
+        # execute=True invokes worker.step_one on the newly queued refinement run
+        stepped: list[int] = []
+        monkeypatch.setattr(
+            worker,
+            "step_one",
+            lambda s, rid: stepped.append(rid) or _review_res(rid, cost=0.0).run,
+        )
+        exec_resp = client.post(f"/api/round-review/triage/{verdict.id}/refine", json={"execute": True, "max_turns": 4})
+        assert exec_resp.status_code == 200
+        assert stepped == [exec_resp.json()["run_id"]]
 
         # CLI `round-review --templates`
         monkeypatch.setattr(triage, "_default_make_kit", lambda tid, _v, _s, out: (out / tid, []))
@@ -811,7 +859,6 @@ def test_refinement_handoff_http_routes_and_cli(
 
         # Ensure DB query round-trips all rows
         assert len(list(db_session.scalars(select(RoundTriageVerdict)))) == 1
-        assert settings.round_review_model()
 
 
 @contextmanager

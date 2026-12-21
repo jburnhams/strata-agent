@@ -542,7 +542,10 @@ def list_verdicts(
     if status:
         stmt = stmt.where(RoundTriageVerdict.template_status == status)
     if band:
-        stmt = stmt.where(RoundTriageVerdict.band == normalize_band(band))
+        norm_band = normalize_band(band)
+        if not norm_band:
+            raise ValueError(f"Invalid band filter {band!r}: expected B0..B7.")
+        stmt = stmt.where(RoundTriageVerdict.band == norm_band)
     rows = list(s.scalars(stmt.order_by(RoundTriageVerdict.updated.desc(), RoundTriageVerdict.id.desc())))
     return [_to_out(r) for r in rows]
 
@@ -826,7 +829,11 @@ def run_batch_triage(
             )
 
     candidates = _fetch_templates(base_url, status=req.status)
-    band_filter = normalize_band(req.band) if req.band else ""
+    band_filter = ""
+    if req.band:
+        band_filter = normalize_band(req.band)
+        if not band_filter:
+            raise ValueError(f"Invalid band filter {req.band!r}: expected B0..B7.")
     if band_filter:
         candidates = [c for c in candidates if extract_band(c) == band_filter]
     if req.only_unreviewed:

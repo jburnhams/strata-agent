@@ -761,6 +761,27 @@ def make_kit(
         return kit_dir, _capture_shots(home, kit_dir)
 
 
+def _all_kit_shots_present(kit_dir: Path) -> bool:
+    kit_file = kit_dir / "kit.json"
+    if not kit_file.is_file():
+        return True
+    try:
+        doc = json.loads(kit_file.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return False
+    if not isinstance(doc, Mapping):
+        return False
+    rounds = cast(Mapping[str, Any], doc).get("rounds")
+    if not isinstance(rounds, list):
+        return False
+    for entry in cast(list[Any], rounds):
+        if isinstance(entry, Mapping):
+            shot = cast(Mapping[str, Any], entry).get("shot")
+            if isinstance(shot, str) and shot and not (kit_dir / shot).is_file():
+                return False
+    return True
+
+
 def _capture_shots(home: Path, kit_dir: Path) -> list[dict[str, Any]]:
     with _server(home) as base:
         node = subprocess.run(  # noqa: S603
@@ -772,7 +793,7 @@ def _capture_shots(home: Path, kit_dir: Path) -> list[dict[str, Any]]:
             check=False,
         )
     if node.returncode != 0:
-        if (kit_dir / "render-report.json").is_file():
+        if (kit_dir / "render-report.json").is_file() and _all_kit_shots_present(kit_dir):
             issues = load_render_checks(kit_dir)
             if issues:
                 # Older review-shots.mjs builds exit 1 after writing render-report.json when DOM errors are found.
