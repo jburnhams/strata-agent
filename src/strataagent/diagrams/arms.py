@@ -22,11 +22,11 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, llm, settings
-from strataagent.diagrams import components, fidelity, gold, harness, layout, profiles, specialist
+from strataagent.diagrams import authoring_arm, components, fidelity, gold, harness, layout, profiles, specialist
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun, RunEvent
 
-# An arm is "shapes", "svg" (the full toolset), or "svg:<profile>" for one step of the ladder (`profiles.py`).
+# An arm is "shapes", "svg" (the full legacy toolset), "svg:<profile>" or the shared-authoring "author_svg".
 Arm = str
 
 
@@ -40,10 +40,14 @@ def split_start(arm: str) -> tuple[str, str | None]:
 SPECIALIST_PREFIX = "specialist:"
 
 
-def parse_arm(arm: str) -> tuple[Literal["shapes", "svg"], str | None]:
-    """The harness arm and the profile an arm label names. Raises ValueError for one that does not exist. A specialist arm
-    (`specialist:<model>`: the model's own drawing, no author) is not a harness arm: see `specialist_model`."""
+def parse_arm(arm: str) -> tuple[Literal["shapes", "svg", "author_svg"], str | None]:
+    """The legacy or shared harness arm and its optional profile. Raises ValueError for one that does not exist. A specialist
+    arm (`specialist:<model>`: the model's own drawing, no author) is not a harness arm: see `specialist_model`."""
     base, start = split_start(arm)
+    if base == authoring_arm.ARM:
+        if start is not None:
+            raise ValueError("A starting drawing is not supported for the author_svg arm.")
+        return authoring_arm.ARM, None
     if base == "shapes":
         if start is not None:
             raise ValueError("A starting drawing is for the svg arms: the shapes arm draws from nothing.")
@@ -54,8 +58,9 @@ def parse_arm(arm: str) -> tuple[Literal["shapes", "svg"], str | None]:
         profiles.get(base.removeprefix("svg:"))
         return "svg", base.removeprefix("svg:")
     raise ValueError(
-        f"There is no arm {arm!r}: use shapes, svg, svg:<profile> ({', '.join(profiles.PROFILES)}), svg:<profile>@<model> "
-        "(the author starts from that specialist model's drawing), or specialist:<model> (that model alone)."
+        f"There is no arm {arm!r}: use shapes, svg, author_svg, svg:<profile> ({', '.join(profiles.PROFILES)}), "
+        "svg:<profile>@<model> (the author starts from that specialist model's drawing), or specialist:<model> "
+        "(that model alone)."
     )
 
 
@@ -227,12 +232,17 @@ def compare(
     A `specialist:<model>` arm is that specialist model's own drawing of the brief (no author, no judge), checked and scored like
     the others; `svg:<profile>@<model>` has the author start from such a drawing. `specialist_run` asks the models (default: the
     strata-models service). `experiment` tags every run with that name in its context (see `rows_from_db`)."""
-    if judge_review is True and any(parse_arm(a)[0] != "svg" for a in arms):
+    shared_arms = {a for a in arms if split_start(a)[0] == authoring_arm.ARM}
+    if judge_review is True and any(split_start(a)[0] != "svg" and a not in shared_arms for a in arms):
         raise ValueError(
-            "--judge-review is for svg arms: a shapes arm has no source to review. Leave the shapes arms out (or leave the flag unset: the svg arms review, the shapes arm judges pairwise)."
+            "--judge-review is for svg and shared-authoring arms: a shapes arm has no source to review. Leave the shapes arms out (or leave the flag unset: the svg arms review, the shapes arm judges pairwise)."
         )
-    if judge_cites and any(parse_arm(a)[0] != "svg" for a in arms):
-        raise ValueError("--judge-cites is for svg arms: a shapes arm has no citing judge. Leave the shapes arms out.")
+    if judge_review is False and shared_arms:
+        raise ValueError("--no-judge-review cannot change the shared authoring kind's reviewer; leave the flag unset.")
+    if judge_cites and any(split_start(a)[0] != "svg" for a in arms):
+        raise ValueError(
+            "--judge-cites is for legacy svg arms: a shapes or shared-authoring arm has no citing-judge option."
+        )
     if score:
         _require_free_scorer(score_model or judge_model or settings.diagram_judge_model(), allow_paid)
     plan = [
@@ -250,7 +260,21 @@ def compare(
         start_model = split_start(row.arm)[1]
         author_brief = by_title[row.brief]  # what the author reads (a gold arm takes the description out of it)
 
-        def _run(kind: Literal["shapes", "svg"], profile: str | None) -> harness.DiagramResult:
+        def _run(kind: Literal["shapes", "svg", "author_svg"], profile: str | None) -> harness.DiagramResult:
+            if kind == authoring_arm.ARM:
+                return authoring_arm.run_diagram(
+                    db_session,
+                    author_brief,
+                    model=model,
+                    judge_model=judge_model,
+                    allow_paid=allow_paid,
+                    font_files=font_files,
+                    max_turns=max_turns,
+                    max_cost_usd=max_cost_usd,
+                    llm_client=llm_client,
+                    root=root,
+                    experiment=experiment,
+                )
             return harness.run_diagram(
                 db_session,
                 author_brief,
@@ -338,7 +362,7 @@ def compare(
                     done = harness.run_diagram(
                         db_session,
                         sub,
-                        arm=kind,
+                        arm=cast(Literal["shapes", "svg"], kind),
                         profile=profile,
                         model=model,
                         judge_model=judge_model,
@@ -549,7 +573,9 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
         select(AgentRun)
         .where(
             AgentRun.parent_run_id.is_(None),
-            AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE]),
+            AgentRun.template_name.in_(
+                [harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE, authoring_arm.TEMPLATE]
+            ),
             AgentRun.status.in_(["done", "failed", "budget_exhausted", "blocked"]),
         )
         .order_by(AgentRun.id)
@@ -567,7 +593,14 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
             )
             continue
         profile = str(spec.context.get("profile") or "")
-        arm = "shapes" if spec.context.get("arm") != svg_harness.ARM else (f"svg:{profile}" if profile else "svg")
+        shared = run.template_name == authoring_arm.TEMPLATE
+        arm = (
+            authoring_arm.ARM
+            if shared
+            else "shapes"
+            if spec.context.get("arm") != svg_harness.ARM
+            else (f"svg:{profile}" if profile else "svg")
+        )
         started = spec.context.get("start")
         if started:
             arm += "@" + str(started.get("model") or "")
@@ -579,7 +612,7 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
             rows.append(row)
             continue
         try:
-            res = harness.finalize(s, run.id, root=root)
+            res = authoring_arm.finalize(s, run.id, root=root) if shared else harness.finalize(s, run.id, root=root)
         except (ValueError, RuntimeError, KeyError) as e:
             row.error = str(e)
         else:
@@ -630,7 +663,9 @@ def score_unscored(
         select(AgentRun)
         .where(
             AgentRun.parent_run_id.is_(None),
-            AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE]),
+            AgentRun.template_name.in_(
+                [harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE, authoring_arm.TEMPLATE]
+            ),
             AgentRun.status.in_(["done", "budget_exhausted", "blocked", "failed"]),
         )
         .order_by(AgentRun.id)
@@ -644,6 +679,8 @@ def score_unscored(
                 continue
             if run.template_name == specialist_eval.TEMPLATE:
                 sha = json.loads(run.outcome_json or "{}").get("render_sha256")
+            elif run.template_name == authoring_arm.TEMPLATE:
+                sha = authoring_arm.finalize(s, run.id, root=root).render_sha256
             else:
                 sha = harness.finalize(s, run.id, root=root).render_sha256
             if sha is None:

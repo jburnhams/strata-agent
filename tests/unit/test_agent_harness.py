@@ -86,7 +86,7 @@ def test_parked_batch_run_rebuilds_tools_replays_state_and_records_candidate(db_
         assert [r.id for r in recovered] == [parked.run.id]
 
     run = store_run(db_session, parked.run.id)
-    assert run.status == "done"
+    assert run.status == "done", db_session.get_one(agent_harness.AgentRun, parked.run.id).outcome_json
     events = engine.list_events(db_session, parked.run.id)
     results = [e for e in events if e.kind == "tool_result" and e.payload["name"] == "apply_candidate"]
     assert len(results) == 2
@@ -120,7 +120,12 @@ def test_direct_arm_without_a_submission_records_no_candidate(db_session: Sessio
         ]
     )
     res = agent_harness.run_agent_arm(
-        db_session, item.id, arm="arm_d_opus_direct", priority="high", llm_client=client, root=tmp_path
+        db_session,
+        item.id,
+        arm="arm_d_opus_direct",
+        priority="high",
+        llm_client=client,
+        root=tmp_path,
     )
     assert res.run.status == "failed"
     assert res.candidate is None

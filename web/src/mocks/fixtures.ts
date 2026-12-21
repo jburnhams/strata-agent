@@ -780,8 +780,8 @@ export const roundReviewDoc: RoundReviewDoc = {
       body: 'The /t/ clip is heard as another word, so the sound is never said.',
       evidence: 'Listen returned "Let’s go."',
       confidence: 'medium',
-      suggestion: 'Remake the clip.',
       word_change: null,
+      suggestion: 'Remake the clip.',
     },
     {
       round: 'kind',

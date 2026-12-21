@@ -5,7 +5,8 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from strataagent import artifacts, llm, sandbox, settings
-from strataagent.authoring.kind import Reader, ReaderContext, Verdict
+from strataagent.authoring.diagnostics import REPEATS_RECONSIDER, REPEATS_STALL, same_complaint
+from strataagent.authoring.kind import Reader, ReaderContext, ToolBinding, Verdict
 from strataagent.authoring.session import Session
 from strataagent.builtins import keel_builtin_tools
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
@@ -17,7 +18,7 @@ def _err(text: str) -> ToolResult:
     return ToolResult(text="Error: " + text, is_error=True)
 
 
-def build_tool_group(sess: Session) -> ToolGroup:
+def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup:
     kind = sess.kind
 
     def _answer(extra: dict[str, Any] | None = None, ctx: ToolContext | None = None) -> ToolResult:
@@ -51,7 +52,7 @@ def build_tool_group(sess: Session) -> ToolGroup:
             return None
 
     def _apply_write(artifact: Any) -> list[str]:
-        """Set the whole artifact as `write` does; the problems the kind finds, or a ValueError for a malformed one."""
+        """Set the whole artifact as `write` does; malformed input raises ValueError without a revision."""
         bad = kind.shape_problems(artifact)
         if bad:
             raise ValueError("; ".join(bad))
@@ -71,23 +72,17 @@ def build_tool_group(sess: Session) -> ToolGroup:
         return [f"{w}: {m}" for w, m in sess.problems()]
 
     def handle_write(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-        artifact = args.get("artifact")
-        bad = kind.shape_problems(artifact)
-        if bad:
-            return _err("; ".join(bad))
-        sess.set_artifact(json.loads(json.dumps(artifact)))
-        sess.record_if_passed()
+        try:
+            _apply_write(args.get("artifact"))
+        except ValueError as e:
+            return _err(str(e))
         return _answer(ctx=ctx)
 
     def handle_edit(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-        if sess.artifact is None:
-            return _err("write the artifact first.")
-        patch = cast(dict[str, Any], args.get("patch") or {})
-        new, errs = kind.apply_patch(sess.brief, sess.artifact, patch)
-        if errs:
-            return _err("nothing was changed. " + "; ".join(errs))
-        sess.set_artifact(new, patch)
-        sess.record_if_passed()
+        try:
+            _apply_edit(args.get("patch") or {})
+        except ValueError as e:
+            return _err(str(e))
         return _answer(ctx=ctx)
 
     def handle_check(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
@@ -111,28 +106,59 @@ def build_tool_group(sess: Session) -> ToolGroup:
             fn = sess.reader_fns.get(r.name) or r.run
             model = sess.models.get(r.model_key, "") if r.model_key else ""
             approved = sess.approved if kind.mode == "keep_revert" else None
-            try:
-                brief = {**sess.brief, "_sources": {n: sess.sources[n] for n in r.sources if n in sess.sources}}
-                use = brief if r.sources else sess.brief
-                verdict: Verdict = (
+
+            def read(previous: str = "", repeats: int = 0) -> Verdict:
+                return (
                     cast(Callable[..., Verdict], fn)(
                         use,
                         sess.artifact,
                         model,
                         approved,
-                        ReaderContext(ctx, sess.client or llm.StrataModelsClient(base_url=settings.models_url())),
+                        ReaderContext(
+                            ctx,
+                            sess.client or llm.StrataModelsClient(base_url=settings.models_url()),
+                            previous,
+                            repeats,
+                        ),
                     )
                     if r.wants_context
                     else fn(use, sess.artifact, model, approved)
                 )
+
+            extra_calls = 0
+            try:
+                brief = {**sess.brief, "_sources": {n: sess.sources[n] for n in r.sources if n in sess.sources}}
+                use = brief if r.sources else sess.brief
+                verdict = read()
+                complaint = r.complaint(verdict)
+                repeats = (
+                    sess.finding_repeats.get(r.name, 0) + 1
+                    if same_complaint(complaint, sess.last_findings.get(r.name, ""))
+                    else 0
+                )
+                if r.repeat_reask and complaint and repeats == REPEATS_RECONSIDER and used + 2 <= r.max_calls:
+                    # A repeat is a re-ask by design, not a free re-read: it counts toward the same reader cap.
+                    try:
+                        verdict = read(sess.last_findings.get(r.name, ""), repeats)
+                    except (ValueError, RuntimeError, llm.LlmError):
+                        pass  # preserve the first verdict when the optional re-ask fails
+                    else:
+                        extra_calls = 1
             except (ValueError, RuntimeError, llm.LlmError) as e:
                 return _err(f"the {r.name} could not run: {e}")
-            sess.calls[r.name] = used + 1
+            sess.calls[r.name] = used + 1 + extra_calls
             ok, reasons = r.passes(verdict)
             done = bool(r.done(verdict) if r.done else verdict.get("done")) if kind.mode == "keep_revert" else ok
-            sess.record_reading(r.name, ok, verdict)
+            repeats = sess.observe_complaint(r.name, r.complaint(verdict))
+            detail = {
+                **verdict,
+                "finding_repeats": repeats,
+                "finding": r.complaint(verdict),
+                "reader_call_count": 1 + extra_calls,
+            }
+            sess.record_reading(r.name, ok, detail)
             if kind.mode == "keep_revert":
-                sess.apply_judgement(kept=ok, done=done and ok)
+                sess.apply_judgement(kept=ok, done=done)
             sess.record_if_passed()
             # The verdict comes first and the text stays short: the ledger keeps a bounded text of each result, and a
             # rebuild reads the verdict from it.
@@ -141,8 +167,20 @@ def build_tool_group(sess: Session) -> ToolGroup:
                     {
                         "passed": ok,
                         "done": done,
+                        "reader_call_count": detail["reader_call_count"],
+                        "verdict": verdict.get("verdict"),
                         "problems": [x[:240] for x in reasons][:8],
-                        "calls_left": r.max_calls - sess.calls[r.name],
+                        "calls_left": max(0, r.max_calls - sess.calls[r.name]),
+                        "finding_repeats": repeats,
+                        "finding": detail["finding"],
+                        "stalled": repeats >= REPEATS_STALL,
+                        **(
+                            {
+                                "note": "The same complaint keeps coming back. Try a different approach, check that it rests on the brief, or end blocked on this complaint if it cannot be met."
+                            }
+                            if repeats >= REPEATS_RECONSIDER
+                            else {}
+                        ),
                         "still_needed": [x[:200] for x in sess.gate()],
                     },
                     ensure_ascii=False,
@@ -164,34 +202,74 @@ def build_tool_group(sess: Session) -> ToolGroup:
             ]
         return []
 
-    specs = [
-        ToolSpec(
-            name="write",
-            description=f"Set the whole artifact. {kind.artifact_description} Runs the code checks.",
-            parameters={"type": "object", "properties": {"artifact": kind.artifact_schema}, "required": ["artifact"]},
-            handler=handle_write,
-        ),
-        ToolSpec(
-            name="edit",
-            description=f"Change the artifact. {kind.patch_description} Nothing is applied if any change fails.",
-            parameters={"type": "object", "properties": {"patch": kind.patch_schema}, "required": ["patch"]},
-            handler=handle_edit,
-        ),
-        ToolSpec(
-            name="check",
-            description="Run the code checks again and show the computed scores and what is still needed for completion.",
-            parameters={"type": "object", "properties": {}},
-            handler=handle_check,
-            read_only=True,
-        ),
-        *(_reader_tool(r) for r in kind.readers),
-    ]
-    if kind.extra_tools is not None:
-        specs += cast("list[ToolSpec]", kind.extra_tools(sess))
+    # Replay walks tools in advertised order: the artifact must precede its historical reading.
+    specs: list[ToolSpec] = []
+    if kind.write_tool:
+        specs.append(
+            ToolSpec(
+                name="write",
+                description=f"Set the whole artifact. {kind.artifact_description} Runs the code checks.",
+                parameters={
+                    "type": "object",
+                    "properties": {"artifact": kind.artifact_schema},
+                    "required": ["artifact"],
+                },
+                handler=handle_write,
+            ),
+        )
+    if kind.edit_tool:
+        specs.append(
+            ToolSpec(
+                name="edit",
+                description=f"Change the artifact. {kind.patch_description} Nothing is applied if any change fails.",
+                parameters={"type": "object", "properties": {"patch": kind.patch_schema}, "required": ["patch"]},
+                handler=handle_edit,
+            ),
+        )
+
     specs += _code_tools(sess, handle_write_value=_apply_write, handle_edit_value=_apply_edit)
+    specs.extend(
+        [
+            ToolSpec(
+                name="check",
+                description="Run the code checks again and show the computed scores and what is still needed for completion.",
+                parameters={"type": "object", "properties": {}},
+                handler=handle_check,
+                read_only=True,
+            ),
+            *(_reader_tool(r) for r in kind.readers),
+        ]
+    )
+    selected: list[str] = []
+    if kind.prepare_session is not None:
+        if ctx is None:
+            raise ValueError(f"Kind {kind.name} needs a tool context to initialize its domain state.")
+        kind.prepare_session(sess, ctx)
+    for original in kind.extra_tools(sess) if kind.extra_tools is not None else ():
+        binding = (
+            original
+            if isinstance(original, ToolBinding)
+            else ToolBinding(spec=original, replay=original.name in kind.replayed_tools)
+        )
+        selected.append(binding.group or binding.spec.name)
+        specs.append(binding.spec)
+        if binding.replay and binding.replay_recorded is not None:
+            raise ValueError(
+                f"Kind {kind.name}: {binding.spec.name} cannot replay both deterministically and from the record."
+            )
+        if binding.replay:
+            sess.replay_tools.add(binding.spec.name)
+        if binding.replay_recorded is not None:
+            sess.recorded_tools[binding.spec.name] = binding.replay_recorded
+    sess.selected_groups = list(dict.fromkeys(selected))
     complete = make_complete_tool(criteria=kind.criteria_of(sess.brief), check=check_complete, check_every_status=True)
     builtins = [t for t in keel_builtin_tools() if sess.report_problem or t.name != "ReportProblem"]
-    return ToolGroup([*specs, *builtins, complete])
+    all_specs = [*specs, *builtins, complete]
+    names = [t.name for t in all_specs]
+    if len(names) != len(set(names)):
+        duplicates = sorted({n for n in names if names.count(n) > 1})
+        raise ValueError(f"Kind {kind.name}: duplicate tool names: {', '.join(duplicates)}")
+    return ToolGroup(all_specs)
 
 
 def _readings(sess: Session) -> dict[str, dict[str, Any]]:
@@ -204,6 +282,31 @@ checks and an exception in one is an exception in your code):
 - `problems()` the code problems of the current artifact, as sentences;
 - `write(artifact)` and `edit(patch)` do exactly what the tools of those names do (a refusal raises ValueError) and return the problems.
 Use code for what repeats or is computed (many similar lines, a table, counting); a change made through code is a version like any other."""
+
+
+def _code_undo(sess: Session) -> Callable[[], None]:
+    """Capture task state before a sandbox call; restoring it does not depend on the interpreter."""
+    saved = {
+        "artifact": sess.artifact,
+        "version": sess.version,
+        "readings": dict(sess.readings),
+        "candidates": list(sess.candidates),
+        "passed": sess.passed,
+        "passed_version": sess.passed_version,
+        "approved": sess.approved,
+        "approved_version": sess.approved_version,
+        "approved_done": sess.approved_done,
+        "last_findings": dict(sess.last_findings),
+        "finding_repeats": dict(sess.finding_repeats),
+        "state": dict(sess.state),
+    }
+
+    def undo() -> None:
+        # A failed program is not a revision: text, approval, progress and kind-local cache all go back together.
+        for name, value in saved.items():
+            setattr(sess, name, value)
+
+    return undo
 
 
 def _code_tools(sess: Session, *, handle_write_value: Any, handle_edit_value: Any) -> list[ToolSpec]:
@@ -222,33 +325,10 @@ def _code_tools(sess: Session, *, handle_write_value: Any, handle_edit_value: An
             "edit": handle_edit_value,
         }
 
-    def begin() -> Any:
-        """Note the session before a code call; the returned undo puts it back if the call fails half way."""
-        saved = (
-            sess.artifact,
-            sess.version,
-            dict(sess.readings),
-            list(sess.candidates),
-            sess.passed,
-            sess.passed_version,
-        )
-
-        def undo() -> None:
-            sess.artifact, sess.version, sess.readings, sess.candidates, sess.passed, sess.passed_version = (
-                saved[0],
-                saved[1],
-                saved[2],
-                saved[3],
-                saved[4],
-                saved[5],
-            )
-
-        return undo
-
     return sandbox.code_tools(
         sess.code,
         docs=CODE_DOCS,
         functions=functions,
-        begin=begin,
+        begin=lambda: _code_undo(sess),
         description="Here `write(artifact)` and `edit(patch)` change the artifact as the tools of those names do.",
     )

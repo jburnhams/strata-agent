@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from strataagent import engine, llm, settings, worker
 from strataagent.authoring import candidates, runner, tools
-from strataagent.authoring.kind import Kind, Reader, Source, Verdict, register
+from strataagent.authoring.kind import Kind, Reader, Source, ToolBinding, Verdict, register
 from strataagent.models import (
     AgentRun,
     Artifact,
@@ -22,6 +22,7 @@ from strataagent.models import (
     AuthoringRun,
     AuthoringScore,
 )
+from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 
 def _words(a: Any) -> list[str]:
@@ -454,6 +455,124 @@ def test_a_restarted_worker_rebuilds_the_artifact_and_its_readings(db_session: S
     assert sess.calls == {"judge": 1, "sanity": 1}
 
 
+def test_an_equivalent_reverted_draft_keeps_its_good_enough_approval():
+    sess = runner.new_session(REVERT, BRIEF, MODELS)
+    sess.set_artifact({"text": "the cat sat"})
+    sess.apply_judgement(kept=True, done=False)  # approved first draft, not ready to finish
+    sess.set_artifact({"text": "the cat dozed"})
+    sess.apply_judgement(kept=False, done=True)  # equivalent to approved, and approved is good enough
+    assert sess.approved_done
+    assert sess.gate() == []
+    sess.apply_judgement(kept=False, done=False)
+    assert sess.approved_done  # a later worse or unverified comparison does not unsettle it
+
+
+def test_a_reader_repeated_complaint_is_reasked_recorded_and_replayed(db_session: Session, tmp_path: Path):
+    seen: list[tuple[str, int]] = []
+
+    def read(_b: Any, _a: Any, _m: str, _approved: Any, rc: Any) -> Verdict:
+        seen.append((rc.previous_finding, rc.finding_repeats))
+        if len(seen) == 1:
+            return {"ok": True, "done": "no", "worst_part": "the edges are rough"}
+        return {"ok": False, "done": "no", "worst_part": "the edges are rough"}
+
+    kind = register(
+        replace(
+            REVERT,
+            name="fake_repeated_complaint",
+            readers=(
+                Reader(
+                    "judge",
+                    "judge",
+                    _read,
+                    _pass,
+                    model_key="judge",
+                    done=lambda v: v.get("done") == "yes",
+                    wants_context=True,
+                    repeat_reask=True,
+                ),
+            ),
+        )
+    )
+    rd = Readers()
+    rd.fns = lambda: {"judge": read}  # real reader/replay code, with a context-aware external-call double
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        kind,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_call(2, "judge")],
+            [_call(3, "edit", patch={"before": "sat", "after": "dozed"})],
+            [_call(4, "judge")],
+            [_call(5, "judge")],
+            [_complete(kind, "blocked")],
+        ],
+        rd,
+    )
+    assert seen == [("", 0), ("", 0), ("the edges are rough", 1), ("", 0)]
+    assert res.calls["judge"] == 4  # initial complaint, the repeated complaint and re-ask, then the stalled repeat
+    assert res.stalled == "the edges are rough", (res.run.status, res.stalled, res.calls, seen)
+    assert res.run.status == "blocked"
+    run = db_session.get_one(AgentRun, res.run.id)
+    rebuilt = runner.rebuild_session(run, engine.RunSpec.model_validate_json(run.spec_json), db_session)
+    assert rebuilt.stalled_finding() == res.stalled
+    assert rebuilt.calls["judge"] == 4  # the recorded re-ask was not paid for again
+
+
+def test_a_starter_and_declared_mutating_tool_replay_with_auxiliary_state(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def trace(sess: Any, args: dict[str, Any]) -> ToolResult:
+        sess.state.setdefault("traces", []).append(args)
+        before = str(sess.artifact["text"])
+        sess.set_artifact({"text": before + str(args["suffix"])}, {"suffix": args["suffix"]}, produced_by="trace")
+        return ToolResult(text=json.dumps({"version": sess.version}))
+
+    kind = register(
+        replace(
+            GATE,
+            name="fake_declared_starter_and_tools",
+            starter=lambda _b: {"text": "seed"},
+            starter_name="fixture",
+            extra_tools=lambda sess: [
+                ToolBinding(
+                    ToolSpec(
+                        name="trace",
+                        description="Append deterministic seed data and record its auxiliary call.",
+                        parameters={
+                            "type": "object",
+                            "properties": {"suffix": {"type": "string"}},
+                            "required": ["suffix"],
+                        },
+                        handler=lambda _ctx, args: trace(sess, args),
+                    ),
+                    replay=True,
+                    group="reference-pixels",
+                )
+            ],
+        )
+    )
+    res, art = _run(
+        db_session,
+        tmp_path,
+        kind,
+        [[_call(1, "trace", suffix="-fitted")], [_call(2, "judge"), _call(3, "sanity")], [_complete(kind)]],
+        Readers(judge=[OK], sanity=[OK]),
+    )
+    assert art == {"text": "seed-fitted"}
+    assert [(c.produced_by, c.parent_version) for c in _cands(db_session, res)] == [("starter", None), ("trace", 1)]
+    run = db_session.get_one(AgentRun, res.run.id)
+    assert engine.RunSpec.model_validate_json(run.spec_json).context["tool_groups"] == ["reference-pixels"]
+    rebuilt = runner.rebuild_session(run, engine.RunSpec.model_validate_json(run.spec_json), db_session)
+    assert rebuilt.artifact == art
+    assert rebuilt.replay_tools == {"trace"}
+    assert len(rebuilt.state["traces"]) == 1  # recovered deterministically, not discovered in model history
+    monkeypatch.setitem(runner.KINDS, kind.name, replace(kind, extra_tools=lambda _s: []))
+    with pytest.raises(RuntimeError, match="tool configuration changed"):
+        runner.rebuild_session(run, engine.RunSpec.model_validate_json(run.spec_json), db_session)
+
+
 def test_a_kind_with_a_repeated_or_reserved_reader_name_is_refused():
     rd = Reader("write", "x", _read, _pass)
     with pytest.raises(ValueError, match="reader names"):
@@ -820,6 +939,12 @@ def test_a_run_drawn_code_mode_can_write_through_code_and_a_rebuild_replays_it(d
     assert rebuilt.code_mode == "python"
     assert rebuilt.artifact == {"text": "a cat slept"}
     assert rebuilt.version == 2
+    group = tools.build_tool_group(rebuilt)
+    ctx = ToolContext(session=db_session, run_id=res.run.id, artifact_root=tmp_path)
+    before = (rebuilt.artifact, rebuilt.version, dict(rebuilt.state))
+    failed = group.execute(ctx, "run_python", {"code": 'write({"text": "discarded"})\nwrite({})'})
+    assert failed.is_error
+    assert (rebuilt.artifact, rebuilt.version, rebuilt.state) == before
 
 
 def test_the_code_mode_is_drawn_from_the_setting_and_a_run_without_it_has_no_code_tool(
@@ -851,3 +976,172 @@ def test_a_kind_with_a_reference_stores_it_and_shows_it_to_the_author_at_the_sta
     row = db_session.scalars(select(AgentRun).where(AgentRun.id == res.run.id)).one()
     refs = json.loads(row.spec_json)["initial_image_refs"]
     assert len(refs) == 1
+
+
+def test_interleaved_readings_rebuild_against_their_original_artifact_hashes(db_session: Session, tmp_path: Path):
+    rd = Readers(judge=[{"ok": True, "done": True}, {"ok": False, "done": False}])
+    res, art = _run(
+        db_session,
+        tmp_path,
+        REVERT,
+        [
+            [_call(1, "write", artifact={"text": "EARLY"})],
+            [_call(2, "judge")],
+            [_call(3, "edit", patch={"before": "EARLY", "after": "LATER"})],
+            [_call(4, "judge")],
+            [_complete(REVERT, "blocked")],
+        ],
+        rd,
+    )
+    assert art == {"text": "EARLY"}  # rejecting LATER restores the approved EARLY candidate
+    original_hashes = [c.artifact_sha256 for c in _cands(db_session, res)]
+    run = db_session.get_one(AgentRun, res.run.id)
+    rebuilt = runner.rebuild_session(run, engine.RunSpec.model_validate_json(run.spec_json), db_session)
+    assert rebuilt.artifact == art
+    assert [c.hash for c in rebuilt.candidates] == original_hashes
+    assert [c.readings["judge"].hash for c in rebuilt.candidates if "judge" in c.readings] == original_hashes[:2]
+    assert [c.readings["judge"].ok for c in rebuilt.candidates if "judge" in c.readings] == [True, False]
+    assert rebuilt.approved_version == 1
+    assert rebuilt.approved == {"text": "EARLY"}
+
+
+def test_repeated_question_and_tool_group_misconfigurations_are_refused(db_session: Session, tmp_path: Path):
+    reader = Reader("judge", "judge", _read, _pass, wants_context=True)
+    with pytest.raises(ValueError, match="repeated-question reader needs ReaderContext"):
+        register(
+            Kind(
+                name="fake_invalid_repeat",
+                system_prompt="Write a short line.",
+                criteria=["two readers pass"],
+                readers=(replace(reader, wants_context=False, repeat_reask=True),),
+            )
+        )
+    kind = register(replace(GATE, name="fake_missing_context", prepare_session=lambda _s, _ctx: None))
+    with pytest.raises(ValueError, match="needs a tool context"):
+        tools.build_tool_group(runner.new_session(kind, BRIEF, MODELS))
+
+    conflict = ToolBinding(
+        ToolSpec(
+            name="trace",
+            description="test declaration conflict",
+            parameters={"type": "object", "properties": {}},
+            handler=lambda _ctx, _args: ToolResult(text="t"),
+        ),
+        replay=True,
+        replay_recorded=lambda _ctx, _args, _result: ToolResult(text="recorded"),
+    )
+    invalid = register(replace(GATE, name="fake_conflicting_replay", extra_tools=lambda _s: [conflict]))
+    with pytest.raises(ValueError, match="cannot replay both"):
+        tools.build_tool_group(runner.new_session(invalid, BRIEF, MODELS))
+
+    reserved = ToolBinding(
+        ToolSpec(
+            name="judge",
+            description="a duplicate name must not shadow a reader",
+            parameters={"type": "object", "properties": {}},
+            handler=lambda _ctx, _args: ToolResult(text="t"),
+        )
+    )
+    invalid = register(replace(GATE, name="fake_duplicate_tool", extra_tools=lambda _s: [reserved]))
+    with pytest.raises(ValueError, match="duplicate tool names"):
+        tools.build_tool_group(runner.new_session(invalid, BRIEF, MODELS))
+
+
+def test_a_failed_repeat_reask_preserves_the_verdict_and_reader_budget(db_session: Session, tmp_path: Path):
+    seen: list[str] = []
+    callee = register(
+        replace(
+            GATE,
+            name="fake_reask_failure",
+            readers=(replace(GATE.readers[0], repeat_reask=True, wants_context=True), GATE.readers[1]),
+        )
+    )
+
+    def judge(_brief: Any, _artifact: Any, _model: str, _approved: Any, rc: Any) -> Verdict:
+        seen.append(rc.previous_finding)
+        if rc.previous_finding:
+            raise RuntimeError("re-ask provider unavailable")
+        return {**BAD, "worst_element": "cat", "worst_part": "the edges are rough", "problems": ["the edges are rough"]}
+
+    sess = runner.new_session(callee, BRIEF, MODELS, reader_fns={"judge": judge})
+    group = tools.build_tool_group(sess)
+    ctx = ToolContext(session=db_session, run_id=0, artifact_root=tmp_path)
+    assert not group.execute(ctx, "write", {"artifact": {"text": "cat"}}).is_error
+    assert not group.execute(ctx, "judge", {}).is_error
+    assert not group.execute(ctx, "edit", {"patch": {"before": "cat", "after": "cat sat"}}).is_error
+    response = group.execute(ctx, "judge", {})
+    assert not response.is_error
+    assert len(seen) == 3
+    assert seen[-1] == "cat the edges are rough"
+    assert sess.calls["judge"] == 2  # the failed extra attempt is not billed as a completed reader call
+    assert sess.finding_repeats["judge"] == 1
+    assert not sess.readings["judge"].ok
+    refused = group.execute(
+        ctx,
+        "Complete",
+        {
+            "status": "done",
+            "summary": "not valid",
+            "criteria": [{"criterion": c, "status": "met", "evidence": "boundary"} for c in callee.criteria],
+        },
+    )
+    assert refused.is_error
+
+
+def test_code_undo_restores_artifact_approval_and_auxiliary_state(db_session: Session, tmp_path: Path):
+    import copy
+
+    kind = replace(REVERT, name="fake_failed_code_rollback")
+
+    def judge(_brief: Any, artifact: Any, _model: str, _approved: Any) -> Verdict:
+        if artifact["text"] == "initial":
+            return {"ok": True, "done": True}
+        return {"ok": False, "done": False, "worst_element": "cat", "worst_part": "rough edges"}
+
+    sess = runner.new_session(kind, BRIEF, MODELS, reader_fns={"judge": judge})
+    sess.code_mode = "python"
+    sess.state["domain-cache"] = {"window": "preserved"}
+    group = tools.build_tool_group(sess)
+    ctx = ToolContext(session=db_session, run_id=0, artifact_root=tmp_path)
+    assert not group.execute(ctx, "write", {"artifact": {"text": "initial"}}).is_error
+    assert not group.execute(ctx, "judge", {}).is_error
+    for _ in range(3):
+        assert not group.execute(ctx, "edit", {"patch": {"before": "initial", "after": "rough"}}).is_error
+        assert not group.execute(ctx, "judge", {}).is_error
+    assert sess.finding_repeats["judge"] >= 1
+    before = (
+        copy.deepcopy(sess.artifact),
+        copy.deepcopy(sess.approved),
+        sess.approved_version,
+        sess.approved_done,
+        sess.version,
+        copy.deepcopy(sess.passed),
+        sess.passed_version,
+        dict(sess.calls),
+        dict(sess.last_findings),
+        dict(sess.finding_repeats),
+        copy.deepcopy(sess.state),
+        [(c.version, copy.deepcopy(c.artifact), c.produced_by) for c in sess.candidates],
+    )
+    undo = tools._code_undo(sess)
+    accepted = group.execute(ctx, "write", {"artifact": {"text": "changed"}})
+    assert not accepted.is_error
+    rejected = group.execute(ctx, "write", {"artifact": {}})
+    assert rejected.is_error
+    sess.state["domain-cache"] = {"window": "changed by the failed program"}
+    undo()
+    after = (
+        copy.deepcopy(sess.artifact),
+        copy.deepcopy(sess.approved),
+        sess.approved_version,
+        sess.approved_done,
+        sess.version,
+        copy.deepcopy(sess.passed),
+        sess.passed_version,
+        dict(sess.calls),
+        dict(sess.last_findings),
+        dict(sess.finding_repeats),
+        copy.deepcopy(sess.state),
+        [(c.version, copy.deepcopy(c.artifact), c.produced_by) for c in sess.candidates],
+    )
+    assert after == before
