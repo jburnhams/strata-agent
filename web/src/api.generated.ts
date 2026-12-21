@@ -2140,6 +2140,11 @@ export interface components {
          * @description A digest of the complete value and, when small enough, its JSON snapshot.
          */
         Reference: {
+            /**
+             * Mutable
+             * @default false
+             */
+            mutable: boolean;
             /** Pointer */
             pointer: string;
             /** Sha256 */

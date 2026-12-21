@@ -3486,6 +3486,11 @@
    "Reference": {
     "description": "A digest of the complete value and, when small enough, its JSON snapshot.",
     "properties": {
+     "mutable": {
+      "default": false,
+      "title": "Mutable",
+      "type": "boolean"
+     },
      "pointer": {
       "title": "Pointer",
       "type": "string"
@@ -3507,7 +3512,8 @@
      "pointer",
      "sha256",
      "value",
-     "truncated"
+     "truncated",
+     "mutable"
     ],
     "title": "Reference",
     "type": "object"
