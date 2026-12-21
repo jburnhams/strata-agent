@@ -21,3 +21,13 @@ A service file that names a launch command can go stale when the repo is restruc
 ## Review timer
 
 `strata-agent-review.timer` (a user unit in the owner's dotfiles, not in this repo) runs `strata-agent review poll --post --max 5`; the example timer in the repo (`deploy/strata-agent-review.timer`) fires a minute after each pass ends, and the live one is set separately in those dotfiles (30 minutes until changed). Polling that often is cheap (a pass that finds nothing new is one GitHub list call per repository, about 300 an hour for five repositories against the 5,000 an hour a token gets; a head is reviewed once its pull request has stayed unchanged for `review_settle` seconds, default 120, so a run of pushes is reviewed once). The job reads the GitHub token from the `gh` login when it runs, and when `review_model` is a Claude model it skips the poll while that API budget in strata-models has less than 1 USD left, because a head that fails for lack of budget is recorded as failed and not retried. Repositories come from the `review_repos` setting and posting from `review_post`; both are in `~/.strata-agent/settings.json`.
+
+## Etch drawing requests (opt-in)
+
+Off by default. To let Etch ask for drawings, write `etch-service.json` in the app home:
+
+```json
+{"enabled": true, "auth_token": "<long random secret>", "allowed_models": ["<exact free author model id>", "<exact free judge model id>"]}
+```
+
+Restart the server. `POST /api/etch/drawings` (bearer token) starts a low-priority authoring run that a worker resumes; `GET` reads its status and the one passing candidate; `cancel`, `retry` and `consume` follow. Only the listed model IDs are accepted and a run that cost anything is never consumed.

@@ -47,6 +47,11 @@ def _svg(brief: Mapping[str, Any], artifact: Any) -> str:
     return _drawing(brief, artifact).to_svg()
 
 
+def svg_of(brief: Mapping[str, Any], artifact: Any) -> str:
+    """The document a shape list draws, for callers outside the kind (the Etch boundary)."""
+    return _svg(brief, artifact)
+
+
 def shape_problems(artifact: Any) -> list[str]:
     return redraw.shape_problems(artifact)
 
