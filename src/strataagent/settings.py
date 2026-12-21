@@ -45,7 +45,7 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_context_cope `off` (default), `compact`, `switch` or `compact+switch`: how a review copes as its measured context nears its model's limit (review_context_limits). `compact` stubs
                       old tool results at 80 % of the limit; `switch` moves the rest of the run to the next model up the limits at 90 %; `compact+switch` compacts, then switches when
                       compaction keeps being needed. Alternatives (`compact|switch|compact+switch`) are drawn once per pull request, like review_model, and recorded (review/context.py).
-  review_context_limits  `model=tokens` pairs: the context each review model is trusted with (a policy, not its window). Default `claude-haiku-5-5-api=100000,glm-5.3-opencode-go-api=150000,small=200000`;
+  review_context_limits  `model=tokens` pairs: the context each review model is trusted with (a policy, not its window). Default `small-fast=100000,claude-haiku-5-5-api=100000,glm-5.3-opencode-go-api=150000,small=200000`;
                       a model not named has 150000. The models above a run's own are where `switch` goes, smallest first.
   review_context_route  `true` scales each review_model alternative's chance by how likely the pull request's review is to stay under that model's limit (lines and files changed predict it
                       weakly: it shifts the draw, it does not choose); `false` (default) draws with equal chance.
