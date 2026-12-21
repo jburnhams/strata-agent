@@ -1,7 +1,7 @@
 """link findings to github reviews
 
 Revision ID: 3b625ffe274b
-Revises: 9479da7370dc
+Revises: a0515a984e94
 Create Date: 2026-12-20 19:52:19.434523
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "3b625ffe274b"
-down_revision: str | Sequence[str] | None = "9479da7370dc"
+down_revision: str | Sequence[str] | None = "a0515a984e94"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
