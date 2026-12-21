@@ -168,7 +168,10 @@ def _finish(
     if run.status in engine.TERMINAL_STATUSES and not _superseded(s, run):
         agent_harness.finalize_run(s, run, root=artifact_root)
         authoring_runner.finalize_run(s, run, root=artifact_root)
-        if llm_client is not None:
+        from strataagent.etch import service as etch_service
+
+        etch_service.sync(s, run)
+        if isinstance(llm_client, ZeroCostClient) and workload(run):
             try:
                 diagram_harness.analyse_once(s, run, client=llm_client, root=artifact_root)
             except (RuntimeError, ValueError, llm.LlmError):
@@ -197,6 +200,7 @@ def step_one(
     llm_client: llm.LlmClient | None = None,
     tools_for_run: Callable[[AgentRun], ToolGroup] | None = None,
     artifact_root: Path | None = None,
+    etch: bool = False,
 ) -> engine.RunSummary:
     """Advance or drive one run against `strata-models` and return its updated summary."""
     row = s.get(AgentRun, run_id)
@@ -210,10 +214,50 @@ def step_one(
     pending = engine.pending_mcp_task(row)
     if pending and time.time() < min(pending.poll_at, pending.deadline):
         return engine.summarize_run(row)
-    client = llm_client or default_client()
+    client = llm_client
+    etch_client: ZeroCostClient | None = None
     try:
-        tools = _resolve_tools_for_run(tools_for_run, artifact_root, client)(row)
-    except Exception as e:
+        from strataagent.etch import service as etch_service
+        from strataagent.etch.budget import BudgetProofError, ZeroCostClient
+
+        etch_owned = etch_service.workload(row)
+        if etch_owned and not etch:
+            raise BudgetProofError(
+                "Etch execution requires an explicitly enabled worker pass; no model request was made.",
+                code="execution_disabled",
+            )
+        etch_client = client if isinstance(client, ZeroCostClient) else etch_service.execution_client(s, row) if etch_owned else None
+        if etch_owned:
+            if client is not None and not isinstance(client, ZeroCostClient):
+                raise BudgetProofError(
+                    "An Etch run needs its exact zero-cost client; the ordinary worker client is not a substitute.",
+                    code="execution_disabled",
+                )
+            etch_service.bind_execution(s, row, etch_client)
+            client = etch_client
+            client = etch_client
+        else:
+            client = client or default_client()
+        tools = (
+            tools_for_run(row)
+            if tools_for_run is not None
+            else default_tools_for_run(row, artifact_root, llm_client=client)
+        )
+    except BudgetProofError as e:
+        # No completion has been admitted. A pending MCP task is deliberately not joined to the Etch service API.
+        s.rollback()
+        current = s.get_one(AgentRun, run_id)
+        etch_service.refuse(s, current, e)
+        return engine.summarize_run(current)
+    except (llm.LlmError, ValueError, LookupError) as e:
+        if isinstance(e, BudgetProofError):
+            if row.status != "waiting_tool":
+                s.rollback()
+                etch_service.refuse(s, s.get_one(AgentRun, run_id), e)
+                return engine.summarize_run(s.get_one(AgentRun, run_id))
+            # An acknowledged tool call may already have acted; let the engine put that continuation in blocked state.
+            outcome = "wait"
+            return _finish(s, engine.fail_run(s, run_id, str(e)), artifact_root)
         outcome = engine.classify_setup_failure(pending, e)
         if outcome == "wait":
             return engine.summarize_run(row)
@@ -237,6 +281,7 @@ def tick(
     artifact_root: Path | None = None,
     cluster_reports: Callable[[Session, llm.LlmClient | None], object] | None = None,
     review_retrospect: Callable[[Session, llm.LlmClient | None], object] | None = None,
+    etch: bool = False,
 ) -> list[engine.RunSummary]:
     """One worker pass: advance parked model jobs and MCP tasks, then drive queued runs. `cluster_reports` (the worker command passes
     `reportclusters.AutoRefresh`) then groups new problem reports and learnings."""
@@ -268,10 +313,32 @@ def tick(
     )
     touched.extend(_finish(s, row, artifact_root) for row in unfinished if not _superseded(s, row))
 
-    resumed = engine.resume_waiting_runs(s, llm_client=client, tools_for_run=resolver, artifact_root=artifact_root)
-    touched.extend(_finish(s, r, artifact_root, client) for r in resumed)
+    # Ordinary runs use the same parked-run sweep. Etch runs instead take `step_one`, which restores
+    # its guarded client for polling as well as replayed judging tools.
+    ordinary_waiting = None
+    if not etch:
+        from strataagent.models import EtchRequest
 
-    # A run whose model call lost its driver (the process was killed) stays `running` with a lapsed lease: take it over from its checkpoint.
+        ordinary_waiting = set(
+            s.scalars(select(AgentRun.id).outerjoin(EtchRequest, EtchRequest.run_id == AgentRun.id).where(EtchRequest.id.is_(None)))
+        )
+    resumed = engine.resume_waiting_runs(
+        s, llm_client=client, tools_for_run=resolver, artifact_root=artifact_root, run_ids=ordinary_waiting
+    )
+    touched.extend(_finish(s, r, artifact_root, client) for r in resumed)
+    if etch:
+        from strataagent.models import EtchRequest
+
+        eligible = list(
+            s.scalars(
+                select(AgentRun.id)
+                .join(EtchRequest, EtchRequest.run_id == AgentRun.id)
+                .where(EtchRequest.revoked_at.is_(None), AgentRun.status.in_(("waiting_llm", "waiting_tool")))
+                .order_by(AgentRun.id)
+            )
+        )
+        for run_id in eligible:
+            touched.append(step_one(s, run_id, artifact_root=artifact_root, etch=True))
     now = datetime.datetime.now(datetime.UTC)
     queued = list(
         s.scalars(
@@ -286,16 +353,16 @@ def tick(
         ).all()
     )
     for row in queued:
+        from strataagent.etch import service as etch_service
+
+        if etch_service.workload(row) and not etch:
+            continue  # Reserved for the explicitly enabled Etch worker, never the normal model client.
         if _is_stage_handover(s, row):
             continue
         try:
-            tools = resolver(row)
-        except mcp_client.McpError as e:
-            touched.append(_finish(s, engine.fail_run(s, row.id, _mcp_failure(e)), artifact_root))
+            touched.append(step_one(s, row.id, tools_for_run=resolver, artifact_root=artifact_root, etch=etch))
+        except engine.RunClaimLost:
             continue
-        updated = engine.drive_or_yield(s, row.id, llm_client=client, tools=tools, artifact_root=artifact_root)
-        if updated is not None:
-            touched.append(_finish(s, updated, artifact_root, client))
     # Last, so a run that ended in this pass has its proposals filed now; its parent resumes on a later pass.
     try:
         spinoffs.advance_all(s)

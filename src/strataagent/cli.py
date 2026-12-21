@@ -97,7 +97,7 @@ def cmd_worker(args: argparse.Namespace) -> int:
 
         def _pass() -> None:
             with db.session() as s:
-                touched = worker.tick(s, cluster_reports=grouping, review_retrospect=retros)
+                touched = worker.tick(s, cluster_reports=grouping, review_retrospect=retros, etch=args.etch)
             if args.json:
                 print(json.dumps([r.model_dump(mode="json") for r in touched]))
             elif touched:
@@ -1233,6 +1233,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     wk.add_argument("--once", action="store_true", help="run one pass and exit")
     wk.add_argument("--poll-s", type=float, default=10.0, help="seconds between passes")
     wk.add_argument("--json", action="store_true")
+    wk.add_argument("--etch", action="store_true", help="also execute queued Etch requests through their live zero-cost gate")
     wk.set_defaults(fn=cmd_worker)
 
     rs = sub.add_parser("runs", help="list recorded runs")

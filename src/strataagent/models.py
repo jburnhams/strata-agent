@@ -867,6 +867,57 @@ class RdAnalysis(Base):
     result_json: Mapped[str] = mapped_column(Text, default="")
 
 
+class EtchRequest(Base):
+    """One immutable Etch request and its ordinary authoring-run attempts.
+
+    The idempotency key is global. Its digest prevents a key reuse from changing
+    the picture. Only status and delivery bookkeeping change after submission.
+    """
+
+    __tablename__ = "etch_requests"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    uuid: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    schema_version: Mapped[int] = mapped_column(Integer)
+    target: Mapped[str] = mapped_column(String(200))
+    idempotency_key: Mapped[str] = mapped_column(String(200), unique=True, index=True)
+    request_digest: Mapped[str] = mapped_column(String(64))
+    definition_json: Mapped[str] = mapped_column(Text)
+    picture_spec_json: Mapped[str] = mapped_column(Text)
+    models_json: Mapped[str] = mapped_column(Text)
+    budget_json: Mapped[str] = mapped_column(Text)
+    look_json: Mapped[str] = mapped_column(Text)
+    authoring_kind: Mapped[str] = mapped_column(String(40))
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    updated: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    previous_agent_runs_json: Mapped[str] = mapped_column(Text, default="[]")
+    run_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("runs.id", ondelete="RESTRICT"), nullable=True, default=None
+    )
+    status: Mapped[str] = mapped_column(String(40), default="not_started")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    failure_code: Mapped[str | None] = mapped_column(String(80), nullable=True, default=None)
+    failure_detail: Mapped[str | None] = mapped_column(String(1000), nullable=True, default=None)
+    consumed_by: Mapped[str] = mapped_column(String(200), default="")
+    consumed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    revoked_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    revocation_reason: Mapped[str] = mapped_column(String(500), default="")
+
+
+class EtchModelProof(Base):
+    """A live routing/pricing proof, retained for an attempt without a route URL."""
+
+    __tablename__ = "etch_model_proofs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    request_id: Mapped[int] = mapped_column(Integer, ForeignKey("etch_requests.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[int] = mapped_column(Integer, ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    model: Mapped[str] = mapped_column(String(200))
+    proof_json: Mapped[str] = mapped_column(Text)
+    created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+
+
 class AuthoringRun(Base):
     """One authoring run of any kind (docs/authoring.md): the brief, the models and how it ended."""
 

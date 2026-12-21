@@ -51,12 +51,13 @@ TOOL_TEXT_EVENT_CHARS = 2000
 
 
 class RunBudgets(ApiModel):
-    """Hard bounds for a single run."""
+    """Hard bounds for a single run. A zero maximum admits only proved zero-cost execution."""
 
     max_turns: int = 20
     max_tokens_in: int = 500_000
     max_cost_usd: float = 5.0
     overflow_stub_floor: int = 200
+    require_free_cost: bool = False
     # Keel agent-design `spec/tools.md` §425: inject a `<system-reminder>` note after N consecutive errors on one tool.
     consecutive_error_note_threshold: int = 3
 
@@ -646,7 +647,7 @@ def _usage_reason(
         return f"max_turns ({budgets.max_turns}) reached"
     if tokens_in >= budgets.max_tokens_in:
         return f"max_tokens_in ({budgets.max_tokens_in}) reached"
-    if cost_usd >= budgets.max_cost_usd:
+    if (cost_usd > 0 and budgets.require_free_cost) or cost_usd > budgets.max_cost_usd:
         return f"max_cost_usd ({budgets.max_cost_usd}) reached"
     return None
 
@@ -1740,13 +1741,17 @@ def resume_waiting_runs(
     llm_client: llm.LlmClient,
     tools_for_run: Callable[[AgentRun], ToolGroup],
     artifact_root: Path | None = None,
+    run_ids: set[int] | None = None,
 ) -> list[AgentRun]:
-    """Advance parked model jobs and acknowledged MCP tasks whose next poll is due."""
+    """Advance selected parked model jobs and acknowledged MCP tasks whose next poll is due."""
+
     waiting = list(
         s.scalars(select(AgentRun).where(AgentRun.status.in_(("waiting_llm", "waiting_tool"))).order_by(AgentRun.id))
     )
     advanced: list[AgentRun] = []
     for run in waiting:
+        if run_ids is not None and run.id not in run_ids:
+            continue
         pending = pending_mcp_task(run)
         if pending and time.time() < min(pending.poll_at, pending.deadline):
             continue

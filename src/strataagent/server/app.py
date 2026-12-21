@@ -442,6 +442,9 @@ def create_app() -> FastAPI:
     def get_bench_run(run_id: int, s: DbSession) -> bench_results.BenchRunDetail:
         return bench_results.get_run(s, run_id)
 
+    from strataagent.etch import http as etch_http
+
+    etch_http.mount(app)
     web.add_web(app, STATIC, LANDING)  # last: its catch-all serves the web app at every other path
     return app
 

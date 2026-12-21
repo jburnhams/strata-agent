@@ -261,7 +261,7 @@ def draw_code_mode() -> str:
     return secrets.choice(settings.authoring_code_mode().split("|"))
 
 
-def run_authoring(
+def start_authoring(
     s: DbSession,
     kind: Kind,
     brief: dict[str, Any],
@@ -284,13 +284,17 @@ def run_authoring(
     budgets: engine.RunBudgets | None = None,
     template_name: str | None = None,
     experiment: str | None = None,
-) -> tuple[AuthoringResult, Any | None]:
-    """Run one authoring task to the end (or its next parked model result), returning the output of the chosen
-    acceptance policy. Synchronous runs finish here; worker-resumable runs return pending and keep their candidates."""
+    context: dict[str, Any] | None = None,
+) -> tuple[Session, AgentRun]:
+    """Create a queued authoring run without making a model request.
+
+    The returned session is useful to a synchronous caller. An asynchronous caller
+    keeps only `run.id` and reconstructs the exact candidate chain on resume.
+    """
     if priority != "high" and not allow_parked:
         raise ValueError("Only a high-priority authoring run is synchronous unless allow_parked=True.")
     check_models(kind, models)
-    client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
+    client = llm_client if llm_client is not None else llm.StrataModelsClient(base_url=settings.models_url())
     sess = artifact_session or new_session(kind, brief, models, reader_fns)
     if sess.kind is not kind:
         raise ValueError("artifact_session belongs to another kind.")
@@ -298,7 +302,7 @@ def run_authoring(
     sess.code_mode = code_mode or draw_code_mode()
     sess.report_problem = secrets.randbelow(100) < settings.authoring_report_problem_share()
     refs = store_sources(s, kind, brief, sess, root)
-    tools = build_tool_group(sess, ToolContext(session=s, run_id=0, artifact_root=root))
+    build_tool_group(sess, ToolContext(session=s, run_id=0, artifact_root=root))
     user = (
         f"Write this {kind.name} to the brief, then check it until it is done.\nBrief:\n"
         + json.dumps(kind.public(brief), ensure_ascii=False, indent=1)
@@ -332,10 +336,95 @@ def run_authoring(
             "report_problem": sess.report_problem,
             "tool_groups": list(sess.selected_groups),
             "sources": [{"name": n, "sha256": sha} for n, _, sha, _ in refs],
+            **(context or {}),
             **({"experiment": experiment} if experiment is not None else {}),
         },
     )
     run = engine.create_run(s, run_spec, pipeline_run_id=pipeline_run_id, stage_name=stage_name)
+    return sess, run
+
+
+def step_authoring(
+    s: DbSession,
+    run_id: int,
+    *,
+    llm_client: llm.LlmClient | None = None,
+    root: Path | None = None,
+    save_progress: bool = False,
+) -> AgentRun:
+    """Run exactly one engine turn, rebuilding a queued/resumed authoring session.
+
+    The ordinary worker is the recovery path: it calls the same terminal
+    finalization if another dispatcher stops between turns.
+    """
+    run = s.get_one(AgentRun, run_id)
+    if run.status in engine.TERMINAL_STATUSES:
+        finalize_run(s, run, root=root)
+        return run
+    spec = engine.RunSpec.model_validate_json(run.spec_json)
+    sess = rebuild_session(run, spec, s, llm_client or llm.StrataModelsClient(base_url=settings.models_url()), root)
+    row = engine.step_run(
+        s,
+        run.id,
+        tools=build_tool_group(sess, ToolContext(session=s, run_id=0, artifact_root=root)),
+        llm_client=llm_client or sess.client,
+        artifact_root=root,
+    )
+    if row.status in engine.TERMINAL_STATUSES:
+        finalize_run(s, row, root=root)
+    return row
+
+
+def run_authoring(
+    s: DbSession,
+    kind: Kind,
+    brief: dict[str, Any],
+    *,
+    models: dict[str, str],
+    priority: llm.Priority = "high",
+    max_turns: int = 24,
+    max_cost_usd: float = 1.0,
+    llm_client: llm.LlmClient | None = None,
+    reader_fns: dict[str, ReaderFn] | None = None,
+    root: Path | None = None,
+    code_mode: str | None = None,
+    artifact_session: Session | None = None,
+    initial_user_message: str | None = None,
+    initial_image_refs: list[str] | None = None,
+    pipeline_run_id: int | None = None,
+    stage_name: str | None = None,
+    inject_promoted_learnings: bool = False,
+    allow_parked: bool = False,
+    budgets: engine.RunBudgets | None = None,
+    template_name: str | None = None,
+    experiment: str | None = None,
+) -> tuple[AuthoringResult, Any | None]:
+    """Execute the ordinary path using the same queue and replay operations as an adapter."""
+    sess, run = start_authoring(
+        s,
+        kind,
+        brief,
+        models=models,
+        priority=priority,
+        max_turns=max_turns,
+        max_cost_usd=max_cost_usd,
+        llm_client=llm_client,
+        reader_fns=reader_fns,
+        root=root,
+        code_mode=code_mode,
+        artifact_session=artifact_session,
+        initial_user_message=initial_user_message,
+        initial_image_refs=initial_image_refs,
+        pipeline_run_id=pipeline_run_id,
+        stage_name=stage_name,
+        inject_promoted_learnings=inject_promoted_learnings,
+        allow_parked=allow_parked,
+        budgets=budgets,
+        template_name=template_name,
+        experiment=experiment,
+    )
+    client = cast(llm.LlmClient, sess.client)
+    tools = build_tool_group(sess, ToolContext(session=s, run_id=0, artifact_root=root))
     row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
     while row.status in ("queued", "running"):
         row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
@@ -386,3 +475,16 @@ def run_authoring(
         ),
         sess.passed,
     )
+
+
+def resume_authoring(
+    session: DbSession,
+    run_id: int,
+    *,
+    llm_client: llm.LlmClient | None = None,
+    reader_fns: dict[str, ReaderFn] | None = None,
+    root: Path | None = None,
+) -> AgentRun:
+    """Advance one turn through the shared step operation, as the worker did before."""
+    del reader_fns  # Sources and readers rebuild from the recorded draw context.
+    return step_authoring(session, run_id, llm_client=llm_client, root=root)
