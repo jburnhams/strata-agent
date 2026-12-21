@@ -1,0 +1,883 @@
+"""The Round template kind: a Flashtap universal `RoundTemplate` JSON draft (Phase 4B).
+
+Supersedes the TOML-only `round_spec` kind (kept registered so historical runs stay readable and replayable) with the
+DB-backed `RoundTemplate` contract shared with Flashtap:
+- Capabilities discovery: `GET /api/v1/templates/capabilities` or `flashtap templates capabilities --json`
+- Fast edit-turn gate: `POST /api/v1/templates/verify` or `flashtap templates verify --file <json> --mode draft --seeds 200 --json`
+- Sources: `flashtap kinds sources --template-file <json>` (or `<template_id>` DB fallback)
+- Review kit & shots: `flashtap kinds kit --template-file <json>` (or `--template <id>@<version>`) + `flashtap templates save`
+  into a throwaway `FLASHTAP_HOME` (never `FLASHTAP_SPEC_FILES`) + `review-shots.mjs` render checks + blind `round-review`
+- Draft submission: `POST /api/v1/templates/{id}/versions` (`author="strata-agent"`, `author_run_id`, `review_summary`)
+
+`strata-agent` never imports Flashtap: every interaction goes through HTTP or the Flashtap CLI."""
+
+import contextlib
+import json
+import os
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Generator, Mapping
+from pathlib import Path
+from typing import Any, cast
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session as DbSession
+
+from strataagent import artifacts, settings
+from strataagent.authoring.kind import Kind, Reader, ReaderContext, Source, Verdict, register
+from strataagent.models import AgentRun, Artifact, AuthoringChoice, AuthoringRun
+
+VERIFY_SEEDS = 200
+REVIEW_SEEDS = 2
+SUBMISSION_ARTIFACT_KIND = "round_template_submission"
+MAX_NOTE_LEN = 300
+HTTP_TIMEOUT = 120
+
+SYSTEM_PROMPT = """You write one universal Flashtap round template (`schema_version = 1`) as JSON, and you keep improving it
+until the programmatic verifier and both readers agree it is done. You do not grade your own work: `check`, `review` and
+`sanity` do, and `Complete` refuses until each has passed on the exact JSON you have now.
+
+First call `Read` / `Grep` on the sources listed in your brief:
+- `capabilities` holds every registered Python generator (`ref`, `version`, `allowed_mechanics`, `allowed_scoring`,
+  `params_schema`, `data_schema`, `extensions_schema`, and `placeholders` when provided), the available `input_sources`, and
+  pinned `snapshots`. Never invent a generator ref, mechanic, input source, or placeholder.
+- `kind-dossier` and `word-table`, when present, give the template's skills, curriculum text, step ladder, and allowed words.
+
+How to work, with few turns:
+1. `write` the full `RoundTemplate` JSON object (must set `"schema_version": 1` and `"id"` matching the brief), or `edit`
+   the canonical JSON text with exact replacements (each `before` occurring once).
+2. `check` runs Flashtap's 6-layer programmatic verifier in `draft` mode (200 seeds per step by default) and reports each
+   error issue with `stage`, `code`, JSON Pointer `path`, optional `step`/`seed`, `message`, and `hint`. Follow each `path`
+   and `hint` to fix every error; warnings are reported to human reviewers and do not block drafts.
+3. When `check` is clean, call `review` (builds a DB-backed review kit, captures screenshots and browser render checks from a
+   throwaway Flashtap server, and runs blind `round-review`) and `sanity` (checks wording for children aged about 4 to 7 in
+   England), together in one turn. Cure every blocking finding and every blocking render-check issue (`zero-size`, `overflow`,
+   `overlap`, `console_error`), then re-check and re-read.
+4. Call `Complete` with status 'done' only when `check`, `review`, and `sanity` all passed on the current JSON; account for
+   every criterion. Passing drafts are saved to Flashtap as immutable `draft` revisions for a person to promote to `live` on
+   `/kinds` — never assume your draft is live. If the brief requires a generator, mechanic, or input source that `capabilities`
+   does not provide, try at least three versions or explain what is missing and call `Complete` with status 'blocked'."""
+
+CRITERIA = [
+    "Flashtap's programmatic verifier (`draft` mode) reports zero error issues on the final JSON.",
+    "The round review passed on the final JSON: no blocking non-advisory finding and no blocking render-check defect.",
+    "The sanity reading passed on the final JSON: the wording is clear, kind, true, and gives nothing away.",
+]
+
+# Subjective or upstream-content findings that cannot always be fixed inside one template draft. Programmatic browser
+# render-check defects (`render_issues` from `review-shots.mjs`) are gated separately and fail `review_passes`.
+ADVISORY_CATEGORIES = ("speech", "distractors", "variety", "visual", "words", "other")
+BLOCKING_RENDER_SEVERITIES = frozenset({"error", "blocker", "major"})
+
+
+def _flashtap_dir() -> Path:
+    return Path(settings.authoring_flashtap_dir())
+
+
+def _flashtap_exe() -> Path:
+    return _flashtap_dir() / ".venv" / "bin" / "flashtap"
+
+
+def _flashtap_url(brief: Mapping[str, Any]) -> str | None:
+    raw = brief.get("_flashtap_url") or brief.get("flashtap_url") or os.environ.get("FLASHTAP_URL")
+    if not raw:
+        return None
+    url = str(raw).strip().rstrip("/")
+    return url or None
+
+
+def _template_id(brief: Mapping[str, Any]) -> str:
+    raw = brief.get("template_id") if "template_id" in brief else brief.get("mode")
+    tid = str(raw or "").strip()
+    if not tid:
+        raise ValueError("the brief must name `template_id` (or legacy `mode`).")
+    return tid
+
+
+def _verify_seeds(brief: Mapping[str, Any]) -> int:
+    raw = brief.get("verify_seeds")
+    if raw is None:
+        return VERIFY_SEEDS
+    seeds = int(raw)
+    if seeds < 1:
+        raise ValueError("`verify_seeds` must be at least 1.")
+    return seeds
+
+
+def _review_seeds(brief: Mapping[str, Any]) -> int:
+    raw = brief.get("review_seeds")
+    if raw is None:
+        return REVIEW_SEEDS
+    seeds = int(raw)
+    if seeds < 1:
+        raise ValueError("`review_seeds` must be at least 1.")
+    return seeds
+
+
+def _flashtap(*args: str, env: Mapping[str, str] | None = None, timeout: int = 600) -> subprocess.CompletedProcess[str]:
+    exe = _flashtap_exe()
+    if not exe.is_file():
+        raise RuntimeError(f"No Flashtap checkout with a venv at {_flashtap_dir()} (setting authoring_flashtap_dir).")
+    return subprocess.run(  # noqa: S603 - our own executable, arguments built here
+        [str(exe), *args],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env={**os.environ, **(env or {})},
+        cwd=_flashtap_dir(),
+        check=False,
+    )
+
+
+def _http_json(
+    method: str,
+    url: str,
+    payload: Mapping[str, Any] | None = None,
+    *,
+    timeout: int = HTTP_TIMEOUT,
+    accept_statuses: frozenset[int] = frozenset(),
+) -> tuple[int, Any]:
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+    headers = {"Accept": "application/json"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)  # noqa: S310 - configured Flashtap API
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - configured Flashtap API
+            body = resp.read().decode("utf-8")
+            status = int(resp.status)
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        status = int(exc.code)
+        if status not in accept_statuses:
+            detail = _extract_error_detail(body)
+            raise RuntimeError(f"Flashtap HTTP {status} for {method} {url}: {detail}") from exc
+    except (urllib.error.URLError, OSError) as exc:
+        raise RuntimeError(f"Could not reach Flashtap at {url}: {exc}") from exc
+    try:
+        return status, json.loads(body)
+    except ValueError as exc:
+        raise RuntimeError(f"Flashtap returned non-JSON for {method} {url}: {body[-300:]}") from exc
+
+
+def _extract_error_detail(body: str) -> str:
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        return body.strip()[-300:] or "empty error body"
+    if isinstance(parsed, dict):
+        d = cast(dict[str, Any], parsed)
+        if d.get("detail"):
+            return str(d["detail"])[:300]
+        if d.get("issues"):
+            first = cast(list[dict[str, Any]], d["issues"])[0]
+            return f"{first.get('code', 'ERROR')} {first.get('path', '')}: {first.get('message', '')}".strip()[:300]
+    return body.strip()[-300:]
+
+
+def shape_problems(artifact: Any) -> list[str]:
+    if not isinstance(artifact, dict) or not artifact:
+        return ["the artifact is a non-empty RoundTemplate JSON object"]
+    d = cast(dict[str, Any], artifact)
+    errs: list[str] = []
+    if "schema_version" in d and d["schema_version"] != 1:
+        errs.append("`schema_version` must be 1")
+    if "id" in d and (not isinstance(d["id"], str) or not d["id"].strip()):
+        errs.append("`id` must be a non-empty string")
+    return errs
+
+
+def canonical(artifact: Any) -> str:
+    return json.dumps(artifact, indent=2, sort_keys=True, ensure_ascii=False)
+
+
+def apply_patch(_brief: Mapping[str, Any], artifact: Any, patch: dict[str, Any]) -> tuple[Any, list[str]]:
+    text = canonical(artifact)
+    changes = cast(list[dict[str, Any]], patch.get("changes") or [])
+    if not changes:
+        return artifact, ["give at least one change"]
+    errs: list[str] = []
+    for i, c in enumerate(changes, 1):
+        before, after = str(c.get("before", "")), str(c.get("after", ""))
+        n = text.count(before) if before else 0
+        if n != 1:
+            errs.append(f"change {i}: `before` must occur exactly once in the template JSON (found {n})")
+        else:
+            text = text.replace(before, after)
+    if errs:
+        return artifact, errs
+    try:
+        out: Any = json.loads(text)
+    except json.JSONDecodeError as exc:
+        return artifact, [f"the edit leaves the template as invalid JSON: {exc}"]
+    if not isinstance(out, dict):
+        return artifact, ["the edit leaves the template as something other than a JSON object"]
+    return cast(dict[str, Any], out), []
+
+
+@contextlib.contextmanager
+def _template_file(brief: Mapping[str, Any], artifact: Any) -> Generator[Path]:
+    tid = _template_id(brief)
+    with tempfile.TemporaryDirectory(prefix="template-") as d:
+        path = Path(d) / f"{tid}.json"
+        path.write_text(canonical(artifact), encoding="utf-8")
+        yield path
+
+
+def load_capabilities(brief: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Discover Flashtap's registered generators, input sources, and pinned snapshots via HTTP or CLI."""
+    base = _flashtap_url(brief)
+    if base is not None:
+        _, got = _http_json("GET", f"{base}/api/v1/templates/capabilities")
+        provenance = {"repo": "flashtap", "url": f"{base}/api/v1/templates/capabilities"}
+    else:
+        done = _flashtap("templates", "capabilities", "--json", timeout=120)
+        if done.returncode != 0:
+            raise RuntimeError(
+                "Could not read Flashtap template capabilities: " + (done.stderr or done.stdout).strip()[-300:]
+            )
+        try:
+            got = json.loads(done.stdout)
+        except ValueError as exc:
+            raise RuntimeError("Flashtap capabilities returned invalid JSON.") from exc
+        provenance = {"repo": "flashtap", "command": "flashtap templates capabilities --json"}
+    if not isinstance(got, dict) or not isinstance(cast(dict[str, Any], got).get("generators"), list):
+        raise RuntimeError("Flashtap capabilities must be a JSON object with a `generators` list.")
+    return cast(dict[str, Any], got), provenance
+
+
+def _capabilities_summary(caps: Mapping[str, Any]) -> str:
+    gens = cast(list[dict[str, Any]], caps.get("generators") or [])
+    refs = ", ".join(f"{g.get('ref')}@{g.get('version')}" for g in gens[:8])
+    if len(gens) > 8:
+        refs += f", ... (+{len(gens) - 8} more)"
+    inputs = cast(list[Any], caps.get("input_sources") or [])
+    snaps = cast(dict[str, Any], caps.get("snapshots") or {})
+    return (
+        f"{len(gens)} registered generator(s) [{refs}], {len(inputs)} input source(s), "
+        f"{len(snaps)} pinned snapshot(s): schemas, allowed_mechanics, allowed_scoring, placeholders, and input_sources."
+    )
+
+
+def kind_sources(brief: Mapping[str, Any]) -> list[Source]:
+    """Return discovered `capabilities` plus template sources (`--template-file` or DB fallback)."""
+    caps, prov = load_capabilities(brief)
+    sources = [
+        Source(
+            name="capabilities",
+            why=_capabilities_summary(caps),
+            text=json.dumps(caps, indent=2, sort_keys=True, ensure_ascii=False),
+            media_type="application/json",
+            provenance=prov,
+        )
+    ]
+    tid = _template_id(brief)
+    base_template = brief.get("base_template")
+    if _flashtap_url(brief) is not None and not _flashtap_exe().is_file():
+        return sources
+    with tempfile.TemporaryDirectory(prefix="template-sources-") as d:
+        if isinstance(base_template, Mapping):
+            path = Path(d) / f"{tid}.json"
+            path.write_text(canonical(dict(cast(Mapping[str, Any], base_template))), encoding="utf-8")
+            cmd = ("kinds", "sources", "--template-file", str(path), "--out", d)
+            done = _flashtap(*cmd, timeout=300)
+            if done.returncode != 0:
+                raise RuntimeError(
+                    "The template sources could not be made: " + (done.stderr or done.stdout).strip()[-300:]
+                )
+            src_cmd = f"flashtap kinds sources --template-file {tid}.json"
+        else:
+            cmd = ("kinds", "sources", tid, "--out", d)
+            done = _flashtap(*cmd, timeout=300)
+            if done.returncode != 0:
+                # A brand-new template id may not exist in Flashtap's DB yet; keep `capabilities` and let authoring begin.
+                return sources
+            src_cmd = f"flashtap kinds sources {tid}"
+        sources_file = Path(d) / "sources.json"
+        if not sources_file.is_file():
+            return sources
+        got = cast(list[dict[str, Any]], json.loads(sources_file.read_text(encoding="utf-8")))
+    for g in got:
+        sources.append(
+            Source(
+                name=str(g["name"]),
+                why=str(g["why"]),
+                text=str(g["text"]),
+                media_type=str(g["media_type"]),
+                provenance={"repo": "flashtap", "command": src_cmd},
+            )
+        )
+    return sources
+
+
+def verify_template(brief: Mapping[str, Any], artifact: Any, *, mode: str = "draft") -> dict[str, Any]:
+    """Run Flashtap's 6-layer verifier via HTTP (`POST /api/v1/templates/verify`) or CLI."""
+    seeds = _verify_seeds(brief)
+    base = _flashtap_url(brief)
+    if base is not None:
+        _, got = _http_json(
+            "POST",
+            f"{base}/api/v1/templates/verify",
+            {"spec": artifact, "mode": mode, "seeds": seeds},
+            accept_statuses=frozenset({400}),
+        )
+        if not isinstance(got, dict):
+            raise RuntimeError("Flashtap verify returned a non-object JSON payload.")
+        return cast(dict[str, Any], got)
+    with _template_file(brief, artifact) as path:
+        done = _flashtap(
+            "templates", "verify", "--file", str(path), "--mode", mode, "--seeds", str(seeds), "--json", timeout=300
+        )
+    try:
+        got = json.loads(done.stdout)
+    except ValueError:
+        return {"_raw_error": (done.stderr or done.stdout or "no answer").strip()[-300:]}
+    if not isinstance(got, dict):
+        return {"_raw_error": "verification returned a non-object JSON payload"}
+    return cast(dict[str, Any], got)
+
+
+def format_issue(issue: Mapping[str, Any]) -> tuple[str, str]:
+    stage = str(issue.get("stage") or "verify")
+    code = str(issue.get("code") or "ERROR")
+    path = str(issue.get("path") or "/")
+    loc: list[str] = []
+    if issue.get("step") is not None:
+        loc.append(f"step={issue['step']}")
+    if issue.get("seed") is not None:
+        loc.append(f"seed={issue['seed']}")
+    prefix = f"{path} ({', '.join(loc)})" if loc else path
+    msg = str(issue.get("message") or "").strip()
+    hint = str(issue.get("hint") or "").strip()
+    text = f"{prefix}: {msg}" if msg else prefix
+    if hint:
+        text += f" Hint: {hint}"
+    return f"{stage}:{code}", text
+
+
+def format_verification_issues(report: Mapping[str, Any], *, expected_id: str) -> list[tuple[str, str]]:
+    """Turn a `VerificationReport` dict into blocking `(where, message)` tuples for `code_checks`."""
+    if "_raw_error" in report:
+        return [("verify", str(report["_raw_error"]))]
+    out: list[tuple[str, str]] = []
+    for raw_issue in cast(list[Any], report.get("issues") or []):
+        if not isinstance(raw_issue, Mapping):
+            continue
+        issue = cast(Mapping[str, Any], raw_issue)
+        severity = str(issue.get("severity") or "error")
+        if severity != "error":
+            continue  # warnings are surfaced to human reviewers without blocking drafts
+        out.append(format_issue(issue))
+    got_id = report.get("template_id")
+    if got_id and str(got_id) != expected_id:
+        out.append(("id", f"the template is for {got_id!r}, the brief asks for {expected_id!r}"))
+    if report.get("ok") is False and not out:
+        out.append(("verify", "verification reported ok=false without error issues"))
+    return out
+
+
+def code_checks(brief: Mapping[str, Any], artifact: Any) -> list[tuple[str, str]]:
+    """Fast edit-turn verification gate using Flashtap's 6-layer verifier (`draft` mode, 200 seeds/step)."""
+    tid = _template_id(brief)
+    report = verify_template(brief, artifact, mode="draft")
+    out = format_verification_issues(report, expected_id=tid)
+    if isinstance(artifact, Mapping):
+        art_id = cast(Mapping[str, Any], artifact).get("id")
+        if isinstance(art_id, str) and art_id and art_id != tid and not any(w == "id" for w, _ in out):
+            out.append(("id", f"the template is for {art_id!r}, the brief asks for {tid!r}"))
+    return out
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _save_to_throwaway_home(
+    template_file: Path, home: Path, *, author_run_id: str | None = None, note: str | None = None
+) -> int | None:
+    """Load a draft template JSON into a throwaway `FLASHTAP_HOME` without `FLASHTAP_SPEC_FILES`."""
+    home.mkdir(parents=True, exist_ok=True)
+    cmd = ["templates", "save", "--file", str(template_file), "--author", "strata-agent"]
+    if author_run_id:
+        cmd += ["--author-run-id", author_run_id]
+    if note:
+        cmd += ["--note", note[:MAX_NOTE_LEN]]
+    cmd.append("--json")
+    env = {k: v for k, v in os.environ.items() if k != "FLASHTAP_SPEC_FILES"}
+    env["FLASHTAP_HOME"] = str(home)
+    done = _flashtap(*cmd, env=env, timeout=180)
+    if done.returncode != 0:
+        raise RuntimeError(
+            "Could not save draft into throwaway Flashtap home: " + (done.stderr or done.stdout).strip()[-300:]
+        )
+    if not done.stdout.strip():
+        return None
+    try:
+        saved = json.loads(done.stdout)
+    except ValueError:
+        return None
+    if isinstance(saved, dict):
+        saved_dict = cast(dict[str, Any], saved)
+        ver = saved_dict.get("version")
+        if isinstance(ver, dict):
+            num = cast(dict[str, Any], ver).get("version")
+            if isinstance(num, int):
+                return num
+        if isinstance(ver, int):
+            return ver
+    return None
+
+
+@contextlib.contextmanager
+def _server(home: Path) -> Generator[str]:
+    """A throwaway Flashtap server backed by its DB in `home` (no `FLASHTAP_SPEC_FILES`)."""
+    port = _free_port()
+    exe = _flashtap_exe()
+    env = {k: v for k, v in os.environ.items() if k != "FLASHTAP_SPEC_FILES"}
+    env["FLASHTAP_HOME"] = str(home)
+    proc = subprocess.Popen(  # noqa: S603 - our own executable
+        [str(exe), "serve", "--host", "127.0.0.1", "--port", str(port)],
+        env=env,
+        cwd=_flashtap_dir(),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    base = f"http://127.0.0.1:{port}"
+    try:
+        for _ in range(120):
+            if proc.poll() is not None:
+                raise RuntimeError("The throwaway Flashtap server stopped at start.")
+            try:
+                with urllib.request.urlopen(f"{base}/api/health", timeout=2):  # noqa: S310 - local
+                    break
+            except (urllib.error.URLError, OSError):
+                time.sleep(1)
+        else:
+            raise RuntimeError("The throwaway Flashtap server did not answer in two minutes.")
+        yield base
+    finally:
+        proc.terminate()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=15)
+        if proc.poll() is None:
+            proc.kill()
+
+
+def _normalize_render_issue(item: Mapping[str, Any], *, default_round: str = "kind") -> dict[str, Any]:
+    return {
+        "round": str(item.get("round") or default_round),
+        "severity": str(item.get("severity") or "error"),
+        "code": str(item.get("code") or item.get("kind") or "RENDER_ISSUE"),
+        "message": str(item.get("message") or item.get("title") or item.get("detail") or "").strip(),
+    }
+
+
+def _collect_render_list(raw: Any, *, default_round: str = "kind") -> list[dict[str, Any]]:
+    if isinstance(raw, list):
+        return [
+            _normalize_render_issue(cast(Mapping[str, Any], x), default_round=default_round)
+            for x in cast(list[Any], raw)
+            if isinstance(x, Mapping)
+        ]
+    if isinstance(raw, Mapping):
+        d = cast(Mapping[str, Any], raw)
+        out: list[dict[str, Any]] = []
+        for key in ("issues", "findings"):
+            if isinstance(d.get(key), list):
+                out.extend(_collect_render_list(d[key], default_round=default_round))
+        if isinstance(d.get("rounds"), Mapping):
+            for rid, items in cast(Mapping[str, Any], d["rounds"]).items():
+                out.extend(_collect_render_list(items, default_round=str(rid)))
+        return out
+    return []
+
+
+def load_render_checks(kit_dir: Path) -> list[dict[str, Any]]:
+    """Read render-check findings produced by `review-shots.mjs` (either `render-checks.json` or inside `kit.json`)."""
+    out: list[dict[str, Any]] = []
+    sidecar = kit_dir / "render-checks.json"
+    if sidecar.is_file():
+        with contextlib.suppress(ValueError):
+            out.extend(_collect_render_list(json.loads(sidecar.read_text(encoding="utf-8"))))
+    kit_file = kit_dir / "kit.json"
+    if kit_file.is_file():
+        with contextlib.suppress(ValueError):
+            doc = json.loads(kit_file.read_text(encoding="utf-8"))
+            if isinstance(doc, Mapping):
+                d = cast(Mapping[str, Any], doc)
+                for key in ("render_issues", "render_checks"):
+                    out.extend(_collect_render_list(d.get(key)))
+                for r in cast(list[Any], d.get("rounds") or []):
+                    if isinstance(r, Mapping):
+                        rd = cast(Mapping[str, Any], r)
+                        rid = str(rd.get("id") or "kind")
+                        for key in ("render_issues", "render_checks"):
+                            out.extend(_collect_render_list(rd.get(key), default_round=rid))
+    return out
+
+
+def make_kit(
+    brief: Mapping[str, Any],
+    artifact: Any,
+    out: Path,
+    *,
+    shots: bool,
+    template_ref: str | None = None,
+    author_run_id: str | None = None,
+) -> tuple[Path, list[dict[str, Any]]]:
+    """Build a DB-backed review kit (`--template` or `--template-file`) and optional screenshots + render checks."""
+    tid = _template_id(brief)
+    seeds = str(_review_seeds(brief))
+    kit_dir = out / tid
+    with _template_file(brief, artifact) as path:
+        cmd = (
+            ("kinds", "kit", "--template", template_ref, "--out", str(out), "--seeds", seeds)
+            if template_ref is not None
+            else ("kinds", "kit", "--template-file", str(path), "--out", str(out), "--seeds", seeds)
+        )
+        done = _flashtap(*cmd)
+        if done.returncode != 0:
+            raise RuntimeError("The review kit could not be made: " + (done.stderr or done.stdout).strip()[-300:])
+        if not shots:
+            return kit_dir, load_render_checks(kit_dir)
+        home = out / "home"
+        _save_to_throwaway_home(path, home, author_run_id=author_run_id, note=str(brief.get("note") or ""))
+        return kit_dir, _capture_shots(home, kit_dir)
+
+
+def _capture_shots(home: Path, kit_dir: Path) -> list[dict[str, Any]]:
+    with _server(home) as base:
+        node = subprocess.run(  # noqa: S603
+            ["node", "scripts/review-shots.mjs", base, str(kit_dir)],  # noqa: S607
+            capture_output=True,
+            text=True,
+            cwd=_flashtap_dir() / "web",
+            timeout=900,
+            check=False,
+        )
+    if node.returncode != 0:
+        raise RuntimeError("The screenshots could not be made: " + (node.stderr or node.stdout).strip()[-300:])
+    return load_render_checks(kit_dir)
+
+
+def _source_text(brief: Mapping[str, Any]) -> str:
+    src = cast(dict[str, str], brief.get("_sources") or {})
+    return "\n\n".join(f"SOURCE {n}:\n{t}" for n, t in src.items())
+
+
+def review(
+    brief: Mapping[str, Any],
+    artifact: Any,
+    model: str,
+    _approved: Any,
+    reader_ctx: ReaderContext | None = None,
+) -> Verdict:
+    """Run blind `round-review` on a DB-backed kit with screenshots and `review-shots.mjs` render-check findings."""
+    from strataagent import db
+    from strataagent.roundreview import harness as rr
+
+    run_id = str(reader_ctx.tool.run_id) if reader_ctx is not None and reader_ctx.tool.run_id else None
+    with tempfile.TemporaryDirectory(prefix="template-kit-") as d, db.session() as s:
+        kit_dir, render_issues = make_kit(brief, artifact, Path(d), shots=True, author_run_id=run_id)
+        render_notes = [
+            f"Render check [{ri['severity']}] {ri['code']} on {ri['round']}: {ri['message']}" for ri in render_issues
+        ]
+        res = rr.run_round_review(
+            s,
+            kit_dir,
+            model=model,
+            solver_model=settings.round_spec_review_solver_model(),
+            extra_notes=[
+                *([str(brief["request"])] if brief.get("request") else []),
+                *render_notes,
+                *(
+                    f"Source `{n}` (what the template may draw): {t}"
+                    for n, t in cast(dict[str, str], brief.get("_sources") or {}).items()
+                ),
+            ],
+        )
+    return {
+        "completed": bool(res.summary),
+        "summary": res.summary,
+        "findings": [f.model_dump() for f in res.findings],
+        "solver_disagreed": res.solver_disagreed,
+        "render_issues": render_issues,
+    }
+
+
+def review_passes(v: Verdict) -> tuple[bool, list[str]]:
+    findings = cast(list[dict[str, Any]], v.get("findings") or [])
+    render_issues = cast(list[dict[str, Any]], v.get("render_issues") or [])
+    bad = [
+        f"{f['severity']}: {f['title']} ({f['round']}) {f.get('suggestion', '')}".strip()
+        for f in findings
+        if f.get("severity") in ("blocker", "major") and f.get("category") not in ADVISORY_CATEGORIES
+    ]
+    bad.extend(
+        f"render {ri.get('severity', 'error')}: {ri.get('code', 'RENDER_ISSUE')} ({ri.get('round', 'kind')}) {ri.get('message', '')}".strip()
+        for ri in render_issues
+        if str(ri.get("severity") or "error") in BLOCKING_RENDER_SEVERITIES
+    )
+    if not v.get("completed"):
+        return False, ["the reviewer did not finish, so there is no review"]
+    return not bad, bad
+
+
+SANITY_PROMPT = """You are the last check on a universal round template for a learning game for children aged about 4 to 7 in
+England. Below are sample rounds exactly as the game draws them, then what each tap says. Be strict but fair; a trivial style
+preference is not a problem. The words a pool draws are fixed by the word table below: check a round's words against it (a word
+the table does not hold is a fault), but how a picture is labelled is not yours to fail. The prompt and feedback lines are
+templates shared by every word, so a grammar slip that only some words cause (a plural such as "scissors", "a"/"an") cannot be
+cured in the template wording: mention it in problems but do not fail for it. Answer: wording_clear (every printed and said
+line is clear and natural for that age; British English), nothing_given_away (the printed prompt does not hand over the
+answer; the wrong-tap lines do not mislead), feedback_teaches (a wrong tap says something true and kind that helps),
+safe_and_true (nothing frightening; any fact is true), problems (each in a few words), verdict (pass, review for a real doubt,
+fail for a clear error).
+Below, after the template JSON, are the sources the template is judged against (what its skill is and what the programmes say
+of it; the words it can draw, by level): check the lines and the words against them.
+{template}
+{sources}
+ROUNDS:
+{rounds}"""
+
+SANITY_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,  # Anthropic's structured output refuses a schema without it
+    "required": ["wording_clear", "nothing_given_away", "feedback_teaches", "safe_and_true", "problems", "verdict"],
+    "properties": {
+        **{
+            k: {"type": "boolean"} for k in ("wording_clear", "nothing_given_away", "feedback_teaches", "safe_and_true")
+        },
+        "problems": {"type": "array", "items": {"type": "string"}},
+        "verdict": {"type": "string", "enum": ["pass", "review", "fail"]},
+    },
+}
+
+
+def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) -> Verdict:
+    from strata_python.clients import models
+
+    from strataagent.roundreview import kit as kitlib
+
+    with tempfile.TemporaryDirectory(prefix="template-kit-") as d:
+        folder, _ = make_kit(brief, artifact, Path(d), shots=False)
+        kit = kitlib.load(folder)
+        rounds = "\n\n".join(
+            kitlib.render_blind(kit, r, notes=False) + "\n" + kitlib.render_key(r) for r in kit.rounds[:8]
+        )
+    answer = models.ask(
+        SANITY_PROMPT.format(template=canonical(artifact), rounds=rounds, sources=_source_text(brief)),
+        "strata-agent",
+        role="text",
+        model=model,
+        priority="low",
+        schema=SANITY_SCHEMA,
+        max_tokens=3000,  # Haiku spends tokens thinking before it answers
+        temperature=0,
+    )
+    raw: Any = answer.get("json") or answer.get("text")
+    if isinstance(raw, str):
+        start, end = raw.find("{"), raw.rfind("}")
+        raw = json.loads(raw[start : end + 1]) if start >= 0 else None
+    if not isinstance(raw, dict) or cast(dict[str, Any], raw).get("verdict") not in ("pass", "review", "fail"):
+        raise ValueError("the sanity answer holds no verdict")
+    return cast(dict[str, Any], raw)
+
+
+def sanity_passes(v: Verdict) -> tuple[bool, list[str]]:
+    held = all(v.get(k) is True for k in ("wording_clear", "nothing_given_away", "feedback_teaches", "safe_and_true"))
+    ok = v.get("verdict") == "pass" or held
+    return ok, [str(p)[:200] for p in cast(list[Any], v.get("problems") or [])]
+
+
+def build_review_summary(readings: Mapping[str, Any]) -> dict[str, Any]:
+    """Summarize the passing candidate's `review` and `sanity` readings for Flashtap's `review_summary` column."""
+    summary: dict[str, Any] = {}
+    rev = readings.get("review")
+    if isinstance(rev, Mapping):
+        rd = cast(Mapping[str, Any], rev)
+        findings = cast(list[dict[str, Any]], rd.get("findings") or [])
+        render_issues = cast(list[dict[str, Any]], rd.get("render_issues") or [])
+        summary["review"] = {
+            "completed": bool(rd.get("completed")),
+            "summary": str(rd.get("summary") or "")[:600],
+            "findings": {
+                sev: sum(1 for f in findings if f.get("severity") == sev) for sev in ("blocker", "major", "minor")
+            },
+            "solver_disagreed": list(cast(list[Any], rd.get("solver_disagreed") or [])),
+            "render_issues": len(render_issues),
+        }
+    san = readings.get("sanity")
+    if isinstance(san, Mapping):
+        sd = cast(Mapping[str, Any], san)
+        summary["sanity"] = {
+            "verdict": sd.get("verdict"),
+            "problems": [str(p)[:200] for p in cast(list[Any], sd.get("problems") or [])][:10],
+        }
+    return summary
+
+
+def submit_draft(
+    base_url: str,
+    template_id: str,
+    spec: Mapping[str, Any],
+    *,
+    author_run_id: str,
+    note: str | None = None,
+    review_summary: Mapping[str, Any] | None = None,
+    seeds: int | None = None,
+) -> dict[str, Any]:
+    """Save a passing draft revision via `POST /api/v1/templates/{id}/versions` (never promotes to `live`)."""
+    url = f"{base_url.rstrip('/')}/api/v1/templates/{template_id}/versions"
+    payload: dict[str, Any] = {
+        "spec": dict(spec),
+        "author": "strata-agent",
+        "author_run_id": str(author_run_id),
+    }
+    if note:
+        payload["note"] = note[:MAX_NOTE_LEN]
+    if review_summary is not None:
+        payload["review_summary"] = dict(review_summary)
+    if seeds is not None:
+        payload["seeds"] = seeds
+    _, got = _http_json("POST", url, payload)
+    if not isinstance(got, dict):
+        raise RuntimeError(f"Flashtap draft submission returned non-object JSON for {template_id}.")
+    return cast(dict[str, Any], got)
+
+
+def record_result(s: DbSession, sess: Any, run: AgentRun, root: Path | None) -> dict[str, Any] | None:
+    """Idempotently save a passing draft to Flashtap when `flashtap_url` is configured (retried on `finalizing`)."""
+    if sess.passed is None:
+        return None
+    base = _flashtap_url(sess.brief)
+    if base is None:
+        return None
+    existing = s.scalars(
+        select(Artifact).where(
+            Artifact.kind == SUBMISSION_ARTIFACT_KIND,
+            Artifact.produced_by_run_id == run.id,
+        )
+    ).first()
+    if existing is not None:
+        _, raw = artifacts.read_bytes(s, existing.sha256, root=root)
+        return cast(dict[str, Any], json.loads(raw))
+    tid = _template_id(sess.brief)
+    author_run = s.scalars(select(AuthoringRun).where(AuthoringRun.run_id == run.id)).first()
+    author_run_id = str(sess.brief.get("author_run_id") or (author_run.id if author_run is not None else run.id))
+    passed_cand = next((c for c in sess.candidates if c.version == sess.passed_version), None)
+    passed_hash = sess.kind.text_hash(sess.passed)
+    if passed_cand is not None and passed_cand.readings:
+        readings = {name: r.detail for name, r in passed_cand.readings.items()}
+    else:
+        readings = {name: r.detail for name, r in sess.readings.items() if r.hash == passed_hash}
+    summary = build_review_summary(readings)
+    note = str(sess.brief.get("note") or f"strata-agent run #{author_run_id}")
+    result = submit_draft(
+        base,
+        tid,
+        sess.passed,
+        author_run_id=author_run_id,
+        note=note,
+        review_summary=summary,
+        seeds=_verify_seeds(sess.brief),
+    )
+    ver_obj = cast(dict[str, Any], result.get("version") or {})
+    ver_num = ver_obj.get("version")
+    content_hash = str(ver_obj.get("content_hash") or "")
+    record = {
+        "template_id": tid,
+        "version": ver_num,
+        "content_hash": content_hash,
+        "author": "strata-agent",
+        "author_run_id": author_run_id,
+        "review_summary": summary,
+        "url": f"{base}/api/v1/templates/{tid}",
+    }
+    artifacts.store_text(
+        s,
+        json.dumps(record, ensure_ascii=False, indent=2),
+        kind=SUBMISSION_ARTIFACT_KIND,
+        media_type="application/json",
+        meta={"template_id": tid, "version": ver_num, "content_hash": content_hash},
+        produced_by_run_id=run.id,
+        root=root,
+    )
+    if author_run is not None:
+        choice = s.scalars(select(AuthoringChoice).where(AuthoringChoice.authoring_run_id == author_run.id)).first()
+        if choice is not None:
+            choice.adoption = f"draft saved to flashtap: {tid}@{ver_num} ({content_hash[:12]})"
+            s.commit()
+    return record
+
+
+def default_models() -> dict[str, str]:
+    return {
+        "author": settings.authoring_model(),
+        "review": settings.round_spec_review_model(),
+        "sanity": settings.round_spec_sanity_model(),
+    }
+
+
+ROUND_TEMPLATE = register(
+    Kind(
+        name="round_template",
+        system_prompt=SYSTEM_PROMPT,
+        criteria=CRITERIA,
+        artifact_description="The whole universal RoundTemplate JSON object (schema_version=1).",
+        artifact_schema={
+            "type": "object",
+            "description": "The full RoundTemplate JSON object matching Flashtap's schema_version=1 envelope.",
+        },
+        patch_description="Exact replacements in the canonical template JSON: changes, each with before (found once) and after.",
+        patch_schema={
+            "type": "object",
+            "properties": {
+                "changes": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"before": {"type": "string"}, "after": {"type": "string"}},
+                        "required": ["before", "after"],
+                    },
+                }
+            },
+            "required": ["changes"],
+        },
+        canonical=canonical,
+        default_models=default_models,
+        min_versions_before_giving_up=3,
+        sources=kind_sources,
+        shape_problems=shape_problems,
+        apply_patch=apply_patch,
+        code_checks=code_checks,
+        record_result=record_result,
+        readers=(
+            Reader(
+                "review",
+                "Builds a DB-backed review kit, captures screenshots and render checks from a throwaway Flashtap server, and runs blind round-review. Blocking findings or render-check errors fail it.",
+                cast(Any, review),
+                review_passes,
+                model_key="review",
+                max_calls=4,
+                sources=("word-table",),
+                wants_context=True,
+            ),
+            Reader(
+                "sanity",
+                "Checks the wording of sampled rounds for children: clear, nothing given away, feedback that teaches, safe and true.",
+                sanity,
+                sanity_passes,
+                model_key="sanity",
+                max_calls=4,
+                sources=("kind-dossier", "word-table"),
+            ),
+        ),
+    )
+)

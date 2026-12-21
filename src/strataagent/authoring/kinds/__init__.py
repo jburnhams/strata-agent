@@ -5,5 +5,6 @@ from strataagent.authoring.kinds import diagram_svg as diagram_svg
 from strataagent.authoring.kinds import lesson as lesson
 from strataagent.authoring.kinds import redraw as redraw
 from strataagent.authoring.kinds import round_spec as round_spec
+from strataagent.authoring.kinds import round_template as round_template
 from strataagent.authoring.kinds import story as story
 from strataagent.authoring.kinds import vectorise as vectorise

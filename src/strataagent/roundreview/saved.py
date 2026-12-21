@@ -121,8 +121,8 @@ def _row(s: Session, a: Artifact, body: dict[str, Any], kit: dict[str, Any]) -> 
     by = {sev: sum(1 for f in found if f["severity"] == sev) for sev in ("blocker", "major", "minor")}
     return RoundReviewRow(
         run_id=run.id,
-        kind=str(kit["kind"]["mode"]),
-        name=str(kit["kind"]["name"]),
+        kind=kitlib.kind_id(cast(dict[str, Any], kit["kind"])),
+        name=kitlib.kind_name(cast(dict[str, Any], kit["kind"])),
         rounds=len(kit["rounds"]),
         findings=len(found),
         summary=str(body["summary"]),

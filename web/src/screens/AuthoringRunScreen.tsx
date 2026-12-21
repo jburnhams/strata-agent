@@ -1,5 +1,5 @@
 // The one question: "Which version should a person adopt, and what did each reader say of it?"
-// Read only: adoption is a person's, by hand (`flashtap kinds adopt`), not from this page.
+// Read only: passing `round_template` drafts save to Flashtap as immutable `draft` revisions via its API; human promotion happens on Flashtap `/kinds` (legacy `round_spec` runs used `flashtap kinds adopt`).
 import { useParams } from 'react-router'
 import { ButtonLink, DataView, EmptyState, format, Metric, MetricStrip, PageHeader, Skeleton, Status, useLoad } from 'strata-react'
 import { api, type AuthoringRunDoc, keys } from '../api'

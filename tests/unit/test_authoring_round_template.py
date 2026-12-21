@@ -1,0 +1,931 @@
+"""Unit tests for the universal `round_template` authoring kind (Phase 4B) and backward compatibility."""
+
+import base64
+import json
+import subprocess
+import threading
+from collections.abc import Generator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from typing import Any, ClassVar, cast
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from strataagent import engine, llm, settings
+from strataagent.authoring import runner, saved
+from strataagent.authoring.kind import KINDS, ReaderContext
+from strataagent.authoring.kinds import round_spec as rs
+from strataagent.authoring.kinds import round_template as rt
+from strataagent.models import AgentRun, Artifact, AuthoringChoice
+from strataagent.roundreview import kit as kitlib
+from strataagent.roundreview import saved as rr_saved
+from strataagent.tools import ToolContext
+
+BRIEF: dict[str, Any] = {"template_id": "matching", "request": "Ask 'Where is the ...?'"}
+TEMPLATE: dict[str, Any] = {
+    "schema_version": 1,
+    "id": "matching",
+    "role": "practice",
+    "title": "Matching",
+    "description": "Find the named picture",
+    "generator": {"ref": "flashtap.pool_pick", "version": 1, "params": {}, "data": {}},
+    "wording": {"prompt": "Where is the {word}?", "success": "Yes!", "wrong": "Not quite."},
+    "steps": [{"label": "2 choices", "scaffolding": "supported", "choices": 2, "aids": {}, "params": {}, "traps": []}],
+}
+CAPS: dict[str, Any] = {
+    "generators": [
+        {
+            "ref": "flashtap.pool_pick",
+            "version": 1,
+            "allowed_mechanics": ["select_one"],
+            "allowed_scoring": ["option_match"],
+            "params_schema": {"type": "object", "properties": {"names_mode": {"type": "string"}}},
+            "data_schema": {"type": "object"},
+            "extensions_schema": {"type": "object"},
+            "placeholders": ["word", "label"],
+        }
+    ],
+    "input_sources": ["etch", "taxonomy:learning/picture-words"],
+    "snapshots": {"curriculum_bundle": "abc123", "etch_manifest": "def456"},
+}
+PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+)
+
+
+def _done(out: str = "", err: str = "", code: int = 0) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess([], code, out, err)
+
+
+@contextmanager
+def _loopback_flashtap(
+    routes: dict[tuple[str, str], Any],
+) -> Generator[tuple[str, list[dict[str, Any]]]]:
+    """Minimal real loopback HTTP server standing in for Flashtap's template endpoints."""
+    seen: list[dict[str, Any]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def _handle(self, method: str) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length).decode("utf-8") if length else ""
+            body = json.loads(raw) if raw else None
+            seen.append({"method": method, "path": self.path, "body": body})
+            handler = routes.get((method, self.path))
+            if handler is None:
+                self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"detail": "not found"}).encode("utf-8"))
+                return
+            status, payload = handler(body) if callable(handler) else handler
+            encoded = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+
+        def do_GET(self) -> None:
+            self._handle("GET")
+
+        def do_POST(self) -> None:
+            self._handle("POST")
+
+        def log_message(self, format: str, *args: Any) -> None:
+            del format, args
+
+    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    port = srv.server_address[1]
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{port}", seen
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        thread.join(timeout=5)
+
+
+def test_brief_helpers_shape_and_patch() -> None:
+    assert rt._template_id({"template_id": "matching"}) == "matching"
+    assert rt._template_id({"mode": "colours"}) == "colours"
+    with pytest.raises(ValueError, match="template_id"):
+        rt._template_id({})
+    assert rt._verify_seeds(BRIEF) == 200
+    assert rt._verify_seeds({**BRIEF, "verify_seeds": 50}) == 50
+    with pytest.raises(ValueError, match="verify_seeds"):
+        rt._verify_seeds({**BRIEF, "verify_seeds": 0})
+    assert rt._review_seeds(BRIEF) == 2
+    assert rt._review_seeds({**BRIEF, "review_seeds": 4}) == 4
+    with pytest.raises(ValueError, match="review_seeds"):
+        rt._review_seeds({**BRIEF, "review_seeds": 0})
+
+    assert rt.shape_problems(TEMPLATE) == []
+    assert rt.shape_problems({}) == ["the artifact is a non-empty RoundTemplate JSON object"]
+    assert rt.shape_problems("nope") == ["the artifact is a non-empty RoundTemplate JSON object"]
+    assert rt.shape_problems({"schema_version": 2, "id": "  "}) == [
+        "`schema_version` must be 1",
+        "`id` must be a non-empty string",
+    ]
+
+    patched, errs = rt.apply_patch(
+        BRIEF, TEMPLATE, {"changes": [{"before": "Find the named picture", "after": "Tap the named picture"}]}
+    )
+    assert errs == []
+    assert patched["description"] == "Tap the named picture"
+
+    same, errs = rt.apply_patch(BRIEF, TEMPLATE, {})
+    assert same is TEMPLATE
+    assert errs == ["give at least one change"]
+    _, errs = rt.apply_patch(BRIEF, TEMPLATE, {"changes": [{"before": "missing", "after": "x"}]})
+    assert "found 0" in errs[0]
+    _, errs = rt.apply_patch(BRIEF, TEMPLATE, {"changes": [{"before": '"description": "', "after": '"description": '}]})
+    assert "invalid JSON" in errs[0]
+    # Replace object braces into a JSON list to verify non-object rejection
+    _, errs = rt.apply_patch(BRIEF, {"a": 1}, {"changes": [{"before": '{\n  "a": 1\n}', "after": "[1]"}]})
+    assert errs == ["the edit leaves the template as something other than a JSON object"]
+
+
+def test_capabilities_loading_over_cli_and_http(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_cli(*args: str, **_k: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        return _done(json.dumps(CAPS))
+
+    monkeypatch.setattr(rt, "_flashtap", fake_cli)
+    got, prov = rt.load_capabilities(BRIEF)
+    assert got == CAPS
+    assert calls == [("templates", "capabilities", "--json")]
+    assert prov["command"] == "flashtap templates capabilities --json"
+    assert "flashtap.pool_pick@1" in rt._capabilities_summary(CAPS)
+
+    many = {
+        "generators": [{"ref": f"gen.{i}", "version": 1} for i in range(10)],
+        "input_sources": ["etch"],
+        "snapshots": {},
+    }
+    assert "+2 more" in rt._capabilities_summary(many)
+
+    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done("not json"))
+    with pytest.raises(RuntimeError, match="invalid JSON"):
+        rt.load_capabilities(BRIEF)
+    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done("", "boom", 2))
+    with pytest.raises(RuntimeError, match="boom"):
+        rt.load_capabilities(BRIEF)
+    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done(json.dumps({"unexpected": True})))
+    with pytest.raises(RuntimeError, match="generators"):
+        rt.load_capabilities(BRIEF)
+
+    with _loopback_flashtap({("GET", "/api/v1/templates/capabilities"): (200, CAPS)}) as (base, seen):
+        http_caps, http_prov = rt.load_capabilities({**BRIEF, "_flashtap_url": base})
+    assert http_caps == CAPS
+    assert http_prov["url"] == f"{base}/api/v1/templates/capabilities"
+    assert seen[0]["path"] == "/api/v1/templates/capabilities"
+
+
+def test_missing_flashtap_checkout_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(settings, "authoring_flashtap_dir", lambda: str(tmp_path))
+    with pytest.raises(RuntimeError, match="authoring_flashtap_dir"):
+        rt._flashtap("templates", "capabilities", "--json")
+
+
+def test_kind_sources_injects_capabilities_and_template_sources(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen_cmds: list[tuple[str, ...]] = []
+    exe = tmp_path / ".venv" / "bin" / "flashtap"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(settings, "authoring_flashtap_dir", lambda: str(tmp_path))
+
+    def fake(*args: str, **_k: Any) -> subprocess.CompletedProcess[str]:
+        seen_cmds.append(args)
+        if args[:2] == ("templates", "capabilities"):
+            return _done(json.dumps(CAPS))
+        out = Path(args[args.index("--out") + 1])
+        (out / "sources.json").write_text(
+            json.dumps(
+                [
+                    {"name": "kind-dossier", "why": "skills", "media_type": "application/json", "text": "{}"},
+                    {"name": "word-table", "why": "words", "media_type": "text/markdown", "text": "| cat |"},
+                ]
+            ),
+            encoding="utf-8",
+        )
+        return _done()
+
+    monkeypatch.setattr(rt, "_flashtap", fake)
+    # 1. With base_template -> uses --template-file
+    got = rt.kind_sources({**BRIEF, "base_template": TEMPLATE})
+    assert [s.name for s in got] == ["capabilities", "kind-dossier", "word-table"]
+    assert seen_cmds[1][:3] == ("kinds", "sources", "--template-file")
+    assert json.loads(got[0].text)["generators"][0]["placeholders"] == ["word", "label"]
+
+    # 2. Without base_template -> DB fallback `flashtap kinds sources <template_id>`
+    seen_cmds.clear()
+    got2 = rt.kind_sources(BRIEF)
+    assert [s.name for s in got2] == ["capabilities", "kind-dossier", "word-table"]
+    assert seen_cmds[1][:3] == ("kinds", "sources", "matching")
+
+    # 3. Brand-new template not in DB yet keeps `capabilities`
+    def fake_missing(*args: str, **_k: Any) -> subprocess.CompletedProcess[str]:
+        if args[:2] == ("templates", "capabilities"):
+            return _done(json.dumps(CAPS))
+        return _done("", "not found", 2)
+
+    monkeypatch.setattr(rt, "_flashtap", fake_missing)
+    got3 = rt.kind_sources(BRIEF)
+    assert [s.name for s in got3] == ["capabilities"]
+
+    # 4. Explicit base_template failure raises instead of swallowing
+    with pytest.raises(RuntimeError, match="template sources could not be made"):
+        rt.kind_sources({**BRIEF, "base_template": TEMPLATE})
+
+    # 5. HTTP-only mode without local Flashtap checkout still returns capabilities
+    monkeypatch.setattr(settings, "authoring_flashtap_dir", lambda: str(tmp_path / "absent"))
+    with _loopback_flashtap({("GET", "/api/v1/templates/capabilities"): (200, CAPS)}) as (base, _seen):
+        got4 = rt.kind_sources({**BRIEF, "_flashtap_url": base})
+    assert [s.name for s in got4] == ["capabilities"]
+
+
+def test_verification_report_formatting_and_gating(monkeypatch: pytest.MonkeyPatch) -> None:
+    report_fail: dict[str, Any] = {
+        "ok": False,
+        "mode": "draft",
+        "template_id": "matching",
+        "content_hash": "hash1",
+        "snapshots": {"curriculum_bundle": "abc"},
+        "duration_ms": 120,
+        "steps": [],
+        "issues": [
+            {
+                "code": "WORDING_UNKNOWN_PLACEHOLDER",
+                "severity": "error",
+                "stage": "generator",
+                "path": "/wording/prompt",
+                "step": 0,
+                "seed": 42,
+                "message": "Placeholder '{animal}' is not declared.",
+                "hint": "Use one of: {word}, {label}.",
+            },
+            {
+                "code": "DIST_SLOT_BIAS",
+                "severity": "warning",
+                "stage": "distribution",
+                "path": "/steps/0",
+                "step": 0,
+                "seed": None,
+                "message": "Mild slot variance.",
+                "hint": "",
+            },
+        ],
+    }
+    seen_cmds: list[tuple[str, ...]] = []
+    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: seen_cmds.append(a) or _done(json.dumps(report_fail), code=1))
+    problems = rt.code_checks(BRIEF, TEMPLATE)
+    assert seen_cmds[0][:3] == ("templates", "verify", "--file")
+    assert "--mode" in seen_cmds[0]
+    assert "draft" in seen_cmds[0]
+    assert "--seeds" in seen_cmds[0]
+    assert "200" in seen_cmds[0]
+    assert "--json" in seen_cmds[0]
+    assert problems == [
+        (
+            "generator:WORDING_UNKNOWN_PLACEHOLDER",
+            "/wording/prompt (step=0, seed=42): Placeholder '{animal}' is not declared. Hint: Use one of: {word}, {label}.",
+        )
+    ]
+
+    # Warnings alone pass; ok=false with no error issues still fails defensively; id mismatch fails
+    report_warn = {**report_fail, "ok": True, "issues": [report_fail["issues"][1]]}
+    assert rt.format_verification_issues(report_warn, expected_id="matching") == []
+    assert rt.format_verification_issues(report_warn, expected_id="colours")[0][0] == "id"
+    assert rt.format_verification_issues({"ok": False, "issues": []}, expected_id="matching") == [
+        ("verify", "verification reported ok=false without error issues")
+    ]
+
+    # Non-JSON crash output surfaced cleanly
+    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done("not json", "boom traceback", 2))
+    assert rt.code_checks(BRIEF, TEMPLATE) == [("verify", "boom traceback")]
+
+    # Real loopback HTTP verify (including 400 returning VerificationReport JSON)
+    with _loopback_flashtap({("POST", "/api/v1/templates/verify"): (400, report_fail)}) as (base, seen):
+        http_problems = rt.code_checks({**BRIEF, "_flashtap_url": base}, TEMPLATE)
+    assert http_problems == problems
+    assert seen[0]["body"] == {"spec": TEMPLATE, "mode": "draft", "seeds": 200}
+
+    # Artifact id mismatch caught even if report omitted template_id
+    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done(json.dumps({"ok": True, "issues": []})))
+    assert rt.code_checks(BRIEF, {**TEMPLATE, "id": "other"})[0][0] == "id"
+
+
+def test_review_kit_uses_template_save_without_spec_files_and_loads_render_checks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[Any] = []
+    monkeypatch.setenv("FLASHTAP_SPEC_FILES", "/should/be/removed.toml")
+    envs: list[dict[str, str]] = []
+
+    def fake_flashtap(*args: str, env: dict[str, str] | None = None, **_k: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(args)
+        if env is not None:
+            envs.append(env)
+        if args[:2] == ("templates", "save"):
+            return _done(json.dumps({"version": {"version": 3}}))
+        kit_dir = Path(args[args.index("--out") + 1]) / "matching"
+        kit_dir.mkdir(parents=True, exist_ok=True)
+        (kit_dir / "kit.json").write_text(
+            json.dumps(
+                {
+                    "kit_version": 1,
+                    "render_issues": [{"code": "CONSOLE_ERROR", "severity": "error", "message": "boom"}],
+                    "rounds": [
+                        {
+                            "id": "r1",
+                            "render_checks": [{"code": "IMG_ZERO_SIZE", "severity": "major", "message": "0x0 img"}],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return _done()
+
+    def fake_node(argv: list[str], **_k: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(argv)
+        kit_dir = Path(argv[3])
+        (kit_dir / "render-checks.json").write_text(
+            json.dumps({"rounds": {"r1": [{"code": "OVERLAP", "severity": "warning", "message": "tight gap"}]}}),
+            encoding="utf-8",
+        )
+        return _done()
+
+    @contextmanager
+    def fake_srv(home: Path) -> Generator[str]:
+        calls.append(("serve", home))
+        yield "http://127.0.0.1:9999"
+
+    monkeypatch.setattr(rt, "_flashtap", fake_flashtap)
+    monkeypatch.setattr(rt, "_server", fake_srv)
+    monkeypatch.setattr(rt.subprocess, "run", fake_node)
+
+    kit_dir, render_issues = rt.make_kit(BRIEF, TEMPLATE, tmp_path, shots=True, author_run_id="42")
+    assert kit_dir == tmp_path / "matching"
+    assert calls[0][:3] == ("kinds", "kit", "--template-file")
+    assert calls[1][:3] == ("templates", "save", "--file")
+    assert "--author" in calls[1]
+    assert "strata-agent" in calls[1]
+    assert "--author-run-id" in calls[1]
+    assert "42" in calls[1]
+    assert "FLASHTAP_SPEC_FILES" not in envs[0]
+    assert envs[0]["FLASHTAP_HOME"] == str(tmp_path / "home")
+    assert calls[2] == ("serve", tmp_path / "home")
+    assert calls[3][:2] == ["node", "scripts/review-shots.mjs"]
+    assert {i["code"] for i in render_issues} == {"CONSOLE_ERROR", "IMG_ZERO_SIZE", "OVERLAP"}
+
+    # --template <id>@<version> mode
+    calls.clear()
+    rt.make_kit(BRIEF, TEMPLATE, tmp_path / "saved", shots=False, template_ref="matching@3")
+    assert calls[0][:4] == ("kinds", "kit", "--template", "matching@3")
+
+    # Failure cases
+    monkeypatch.setattr(rt.subprocess, "run", lambda *a, **k: _done("", "no chromium", 1))
+    with pytest.raises(RuntimeError, match="screenshots"):
+        rt.make_kit(BRIEF, TEMPLATE, tmp_path / "failshots", shots=True)
+    monkeypatch.setattr(
+        rt, "_flashtap", lambda *a, **k: _done("", "save failed", 1) if a[:2] == ("templates", "save") else _done()
+    )
+    with pytest.raises(RuntimeError, match="throwaway Flashtap home"):
+        rt.make_kit(BRIEF, TEMPLATE, tmp_path / "failsave", shots=True)
+    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done("", "bad kit", 2))
+    with pytest.raises(RuntimeError, match="review kit could not be made"):
+        rt.make_kit(BRIEF, TEMPLATE, tmp_path / "failkit", shots=False)
+
+
+def test_throwaway_server_never_sets_spec_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("FLASHTAP_SPEC_FILES", "/legacy.toml")
+    started: list[Any] = []
+
+    class Proc:
+        def poll(self) -> int | None:
+            return None
+
+        def terminate(self) -> None:
+            started.append("terminated")
+
+        def wait(self, timeout: int) -> None:
+            started.append("waited")
+
+        def kill(self) -> None:
+            started.append("killed")
+
+    def popen(argv: list[str], env: dict[str, str], **_k: Any) -> Proc:
+        started.append((argv[1], env.get("FLASHTAP_SPEC_FILES"), env["FLASHTAP_HOME"]))
+        return Proc()
+
+    class Ok:
+        def __enter__(self) -> "Ok":
+            return self
+
+        def __exit__(self, *a: Any) -> bool:
+            return False
+
+    monkeypatch.setattr(rt.subprocess, "Popen", popen)
+    monkeypatch.setattr(rt.urllib.request, "urlopen", lambda url, timeout: Ok())
+    monkeypatch.setattr(rt, "_flashtap_dir", lambda: tmp_path)
+    with rt._server(tmp_path / "home") as base:
+        assert base.startswith("http://127.0.0.1:")
+    assert started[0] == ("serve", None, str(tmp_path / "home"))
+    assert started[-3:] == ["terminated", "waited", "killed"]
+
+
+def test_review_and_sanity_readers_and_render_issue_gating(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from strata_python.clients import models
+
+    from strataagent import db
+    from strataagent.roundreview import harness as rr
+
+    seen: dict[str, Any] = {}
+
+    class Res:
+        summary = "ok"
+        findings: ClassVar[list[Any]] = []
+        solver_disagreed: ClassVar[list[str]] = ["r1"]
+
+    @contextmanager
+    def fake_session() -> Generator[object]:
+        yield object()
+
+    render_issues = [{"round": "r1", "severity": "error", "code": "IMG_ZERO_SIZE", "message": "0x0 img"}]
+    monkeypatch.setattr(db, "session", fake_session)
+    monkeypatch.setattr(rt, "make_kit", lambda b, a, out, **kw: seen.update(kw) or (out / "matching", render_issues))
+    monkeypatch.setattr(rr, "run_round_review", lambda s, kit, **kw: seen.update(kw) or Res())
+
+    rc = ReaderContext(tool=ToolContext(session=cast(Session, object()), run_id=77), client=None)
+    got = rt.review({**BRIEF, "_sources": {"word-table": "| cat |"}}, TEMPLATE, "haiku", None, rc)
+    assert got["render_issues"] == render_issues
+    assert seen["author_run_id"] == "77"
+    assert any("IMG_ZERO_SIZE" in n for n in seen["extra_notes"])
+    assert any("Source `word-table`" in n for n in seen["extra_notes"])
+
+    ok, why = rt.review_passes(got)
+    assert not ok
+    assert why == ["render error: IMG_ZERO_SIZE (r1) 0x0 img"]
+    assert rt.review_passes(
+        {
+            "completed": True,
+            "findings": [{"severity": "major", "category": "words", "title": "alias", "round": "r1"}],
+            "render_issues": [{"round": "r1", "severity": "warning", "code": "OVERLAP", "message": "tight"}],
+        }
+    ) == (True, [])
+    assert rt.review_passes({"completed": False, "findings": []}) == (
+        False,
+        ["the reviewer did not finish, so there is no review"],
+    )
+
+    class Kit:
+        rounds: ClassVar[list[dict[str, str]]] = [{"id": "r1"}]
+
+    monkeypatch.setattr(rt, "make_kit", lambda b, a, out, shots: (out, []))
+    monkeypatch.setattr(kitlib, "load", lambda folder: Kit())
+    monkeypatch.setattr(kitlib, "render_blind", lambda kit, r, notes: "BLIND")
+    monkeypatch.setattr(kitlib, "render_key", lambda r: "KEY")
+    asked: list[str] = []
+    monkeypatch.setattr(
+        models, "ask", lambda prompt, app, **k: asked.append(prompt) or {"json": {"verdict": "pass", "problems": []}}
+    )
+    assert rt.sanity({**BRIEF, "_sources": {"word-table": "| cat |"}}, TEMPLATE, "m", None)["verdict"] == "pass"
+    assert '"schema_version": 1' in asked[0]
+    assert "SOURCE word-table:\n| cat |" in asked[0]
+    held = {"wording_clear": True, "nothing_given_away": True, "feedback_teaches": True, "safe_and_true": True}
+    assert rt.sanity_passes({"verdict": "fail", "problems": ["note"], **held}) == (True, ["note"])
+    assert rt.sanity_passes({"verdict": "fail", "problems": ["bad"], **{**held, "feedback_teaches": False}})[0] is False
+
+
+def test_end_to_end_authoring_run_submits_draft_idempotently_and_replays(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    verify_report = {
+        "ok": True,
+        "mode": "draft",
+        "template_id": "matching",
+        "content_hash": "deadbeef12345678",
+        "snapshots": {"curriculum_bundle": "s1"},
+        "duration_ms": 10,
+        "steps": [],
+        "issues": [],
+    }
+    routes = {
+        ("GET", "/api/v1/templates/capabilities"): (200, CAPS),
+        ("POST", "/api/v1/templates/verify"): (200, verify_report),
+        ("POST", "/api/v1/templates/matching/versions"): (
+            201,
+            {
+                "version": {"template_id": "matching", "version": 4, "content_hash": "deadbeef12345678"},
+                "report": verify_report,
+            },
+        ),
+    }
+
+    class ScriptedAuthor:
+        def __init__(self) -> None:
+            self.calls = [
+                [llm.LlmToolCall(id="c1", name="write", arguments={"artifact": TEMPLATE})],
+                [
+                    llm.LlmToolCall(id="c2", name="review", arguments={}),
+                    llm.LlmToolCall(id="c3", name="sanity", arguments={}),
+                ],
+                [
+                    llm.LlmToolCall(
+                        id="c4",
+                        name="Complete",
+                        arguments={
+                            "status": "done",
+                            "summary": "passed",
+                            "criteria": [{"criterion": c, "status": "met", "evidence": "ok"} for c in rt.CRITERIA],
+                        },
+                    )
+                ],
+            ]
+
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            return llm.LlmResponse(tool_calls=self.calls.pop(0))
+
+        def submit_async(self, req: llm.LlmRequest) -> int:
+            raise AssertionError("sync only")
+
+        def poll_async(self, job_id: int) -> llm.LlmResponse | None:
+            return None
+
+    with _loopback_flashtap(routes) as (base, seen):
+        res, passed = runner.run_authoring(
+            db_session,
+            rt.ROUND_TEMPLATE,
+            {**BRIEF, "_flashtap_url": base, "note": "Phase 4B test draft"},
+            models={"author": "a", "review": "r", "sanity": "s"},
+            llm_client=ScriptedAuthor(),
+            reader_fns={
+                "review": lambda _b, _a, _m, _ap, _rc: {
+                    "completed": True,
+                    "summary": "clean",
+                    "findings": [],
+                    "solver_disagreed": [],
+                    "render_issues": [],
+                },
+                "sanity": lambda _b, _a, _m, _ap: {"verdict": "pass", "problems": []},
+            },
+            root=tmp_path,
+            max_turns=6,
+            code_mode="off",
+        )
+        assert res.approved
+        assert passed == TEMPLATE
+
+        posts = [x for x in seen if x["path"] == "/api/v1/templates/matching/versions"]
+        assert len(posts) == 1
+        assert posts[0]["body"]["author"] == "strata-agent"
+        assert posts[0]["body"]["author_run_id"] == str(res.authoring_run_id)
+        assert posts[0]["body"]["note"] == "Phase 4B test draft"
+        assert posts[0]["body"]["review_summary"]["review"]["summary"] == "clean"
+        assert posts[0]["body"]["review_summary"]["sanity"]["verdict"] == "pass"
+
+        choice = db_session.scalars(
+            select(AuthoringChoice).where(AuthoringChoice.authoring_run_id == res.authoring_run_id)
+        ).one()
+        assert choice.adoption == "draft saved to flashtap: matching@4 (deadbeef1234)"
+
+        # Idempotent retry of record_result does not submit a duplicate draft version
+        run_row = db_session.get_one(AgentRun, res.run.id)
+        rebuilt = runner.rebuild_session(
+            run_row, engine.RunSpec.model_validate_json(run_row.spec_json), db_session, root=tmp_path
+        )
+        rt.record_result(db_session, rebuilt, run_row, tmp_path)
+        assert len([x for x in seen if x["path"] == "/api/v1/templates/matching/versions"]) == 1
+
+        # Also verify the run reads back through /authoring's saved view
+        doc = saved.get_run(db_session, res.authoring_run_id)
+        assert doc.kind == "round_template"
+        assert "_flashtap_url" not in doc.brief
+        assert "capabilities" in doc.source_names
+        assert '"schema_version": 1' in doc.candidate_list[0].text
+        assert db_session.scalars(select(Artifact).where(Artifact.kind == rt.SUBMISSION_ARTIFACT_KIND)).one()
+
+        # Draft submission failure raises a clear RuntimeError
+        monkeypatch.setattr(rt, "_flashtap_url", lambda _b: base)
+    with (
+        _loopback_flashtap(
+            {
+                ("POST", "/api/v1/templates/matching/versions"): (
+                    400,
+                    {"issues": [{"code": "SCHEMA_INVALID", "path": "/", "message": "bad"}]},
+                )
+            }
+        ) as (bad_base, _),
+        pytest.raises(RuntimeError, match="SCHEMA_INVALID"),
+    ):
+        rt.submit_draft(bad_base, "matching", TEMPLATE, author_run_id="9")
+
+
+def test_author_cli_passes_flashtap_url_privately(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from strata_python.testing import run_cli
+
+    from strataagent import cli, store
+
+    brief_path = tmp_path / "brief.json"
+    brief_path.write_text(json.dumps(BRIEF), encoding="utf-8")
+    captured: dict[str, Any] = {}
+
+    def fake_run(_s: Session, kind: Any, brief: dict[str, Any], **kw: Any) -> Any:
+        captured["kind"] = kind.name
+        captured["brief"] = dict(brief)
+        captured["public"] = kind.public(brief)
+        res = runner.AuthoringResult(
+            run=store.get_run(
+                db_session,
+                engine.create_run(
+                    db_session,
+                    engine.RunSpec(
+                        template_name="authoring.round_template",
+                        system_prompt="s",
+                        model="a",
+                        priority="high",
+                        initial_user_message="u",
+                    ),
+                ).id,
+            ),
+            authoring_run_id=1,
+            kind="round_template",
+            approved=True,
+        )
+        return res, TEMPLATE
+
+    monkeypatch.setattr(runner, "run_authoring", fake_run)
+    got = run_cli(
+        cli.main,
+        "author",
+        "round_template",
+        str(brief_path),
+        "--flashtap-url",
+        "http://127.0.0.1:8361",
+    )
+    assert got.code == 0, got.out
+    assert captured["kind"] == "round_template"
+    assert captured["brief"]["_flashtap_url"] == "http://127.0.0.1:8361"
+    assert "_flashtap_url" not in captured["public"]
+
+
+def test_record_result_uses_passed_candidate_readings_and_skips_when_unconfigured(
+    db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "verify_template", lambda _b, _a, mode="draft": {"ok": True, "issues": []})
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            template_name="authoring.round_template",
+            system_prompt="s",
+            model="a",
+            priority="high",
+            initial_user_message="u",
+        ),
+    )
+    sess = runner.new_session(rt.ROUND_TEMPLATE, BRIEF, {"author": "a", "review": "r", "sanity": "s"})
+    assert rt.record_result(db_session, sess, run, tmp_path) is None  # no passing artifact
+    sess.set_artifact(TEMPLATE)
+    sess.record_reading("review", True, {"completed": True, "summary": "v1 clean", "findings": []})
+    sess.record_reading("sanity", True, {"verdict": "pass", "problems": []})
+    sess.passed = TEMPLATE
+    sess.passed_version = 1
+    assert rt.record_result(db_session, sess, run, tmp_path) is None  # no flashtap_url
+
+    # A later edit clears sess.readings, but record_result still submits v1's readings from sess.candidates
+    sess.set_artifact({**TEMPLATE, "title": "Edited v2"})
+    assert sess.readings == {}
+    verify_report = {"ok": True, "mode": "draft", "template_id": "matching", "issues": []}
+    routes = {
+        ("POST", "/api/v1/templates/matching/versions"): (
+            201,
+            {
+                "version": {"template_id": "matching", "version": 5, "content_hash": "cafebabe0000"},
+                "report": verify_report,
+            },
+        )
+    }
+    with _loopback_flashtap(routes) as (base, seen):
+        sess.brief["_flashtap_url"] = base
+        rec = rt.record_result(db_session, sess, run, tmp_path)
+    assert rec is not None
+    assert rec["version"] == 5
+    assert seen[0]["body"]["review_summary"]["review"]["summary"] == "v1 clean"
+    assert seen[0]["body"]["review_summary"]["sanity"]["verdict"] == "pass"
+
+
+def test_http_and_server_and_sanity_error_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # Unreachable HTTP server raises a clear RuntimeError
+    with pytest.raises(RuntimeError, match="Could not reach Flashtap"):
+        rt._http_json("GET", "http://127.0.0.1:1/api/v1/templates/capabilities", timeout=1)
+
+    # Non-JSON and detail error extraction
+    assert rt._extract_error_detail("plain boom") == "plain boom"
+    assert rt._extract_error_detail("") == "empty error body"
+    assert rt._extract_error_detail(json.dumps({"detail": "nope"})) == "nope"
+    assert rt._extract_error_detail(json.dumps({"other": 1})) == '{"other": 1}'
+
+    # Server stopped immediately and never answered
+    class Dead:
+        def poll(self) -> int | None:
+            return 1
+
+        def terminate(self) -> None:
+            pass
+
+        def wait(self, timeout: int) -> None:
+            pass
+
+        def kill(self) -> None:
+            pass
+
+    monkeypatch.setattr(rt.subprocess, "Popen", lambda *a, **k: Dead())
+    monkeypatch.setattr(rt, "_flashtap_dir", lambda: tmp_path)
+    with pytest.raises(RuntimeError, match="stopped at start"), rt._server(tmp_path):
+        pass
+
+    class Live(Dead):
+        def poll(self) -> int | None:
+            return None
+
+    def refuse(url: str, timeout: int) -> None:
+        raise OSError("refused")
+
+    monkeypatch.setattr(rt.subprocess, "Popen", lambda *a, **k: Live())
+    monkeypatch.setattr(rt.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(rt.time, "sleep", lambda _s: None)
+    with pytest.raises(RuntimeError, match="did not answer"), rt._server(tmp_path):
+        pass
+
+    # Sanity text extraction and invalid JSON rejection
+    from strata_python.clients import models
+
+    class Kit:
+        rounds: ClassVar[list[dict[str, str]]] = [{"id": "r1"}]
+
+    monkeypatch.setattr(rt, "make_kit", lambda b, a, out, shots: (out, []))
+    monkeypatch.setattr(kitlib, "load", lambda folder: Kit())
+    monkeypatch.setattr(kitlib, "render_blind", lambda kit, r, notes: "BLIND")
+    monkeypatch.setattr(kitlib, "render_key", lambda r: "KEY")
+    answers = [{"text": 'Result: {"verdict": "review", "problems": ["check"]}'}, {"text": "no json"}]
+    monkeypatch.setattr(models, "ask", lambda prompt, app, **k: answers.pop(0))
+    assert rt.sanity(BRIEF, TEMPLATE, "m", None)["problems"] == ["check"]
+    with pytest.raises(ValueError, match="no verdict"):
+        rt.sanity(BRIEF, TEMPLATE, "m", None)
+
+
+def test_remaining_edge_cases_for_save_verify_and_render_checks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Non-JSON HTTP 200 response
+    class RawHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"not-json")
+
+        def log_message(self, format: str, *args: Any) -> None:
+            del format, args
+
+    raw_srv = HTTPServer(("127.0.0.1", 0), RawHandler)
+    raw_thread = threading.Thread(target=raw_srv.serve_forever, daemon=True)
+    raw_thread.start()
+    try:
+        with pytest.raises(RuntimeError, match="non-JSON"):
+            rt._http_json("GET", f"http://127.0.0.1:{raw_srv.server_address[1]}/x")
+    finally:
+        raw_srv.shutdown()
+        raw_srv.server_close()
+        raw_thread.join(timeout=5)
+
+    # Non-object verify payloads (HTTP and CLI)
+    with (
+        _loopback_flashtap({("POST", "/api/v1/templates/verify"): (200, [1, 2])}) as (base, _),
+        pytest.raises(RuntimeError, match="non-object"),
+    ):
+        rt.verify_template({**BRIEF, "_flashtap_url": base}, TEMPLATE)
+    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done("[]"))
+    assert rt.verify_template(BRIEF, TEMPLATE) == {"_raw_error": "verification returned a non-object JSON payload"}
+
+    # Missing sources.json after exit 0 returns just capabilities
+    exe = tmp_path / ".venv" / "bin" / "flashtap"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(settings, "authoring_flashtap_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(
+        rt,
+        "_flashtap",
+        lambda *a, **k: _done(json.dumps(CAPS)) if a[:2] == ("templates", "capabilities") else _done(),
+    )
+    assert [s.name for s in rt.kind_sources(BRIEF)] == ["capabilities"]
+
+    # _save_to_throwaway_home return variants (note, empty stdout, non-JSON, flat int version, non-dict)
+    tpl = tmp_path / "m.json"
+    tpl.write_text("{}", encoding="utf-8")
+    outs = ["", "oops", json.dumps({"version": 7}), json.dumps([])]
+    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done(outs.pop(0)))
+    assert rt._save_to_throwaway_home(tpl, tmp_path / "h1", note="n") is None
+    assert rt._save_to_throwaway_home(tpl, tmp_path / "h2") is None
+    assert rt._save_to_throwaway_home(tpl, tmp_path / "h3") == 7
+    assert rt._save_to_throwaway_home(tpl, tmp_path / "h4") is None
+
+    # Render-check parsing variants (`issues` dict, non-list/non-dict)
+    assert rt._collect_render_list({"issues": [{"code": "CLIP", "message": "cut"}]})[0]["code"] == "CLIP"
+    assert rt._collect_render_list("ignored") == []
+    assert rt.format_issue({"stage": "schema", "code": "X", "path": "/id"}) == ("schema:X", "/id")
+    assert rt.format_verification_issues({"ok": True, "issues": ["skip"]}, expected_id="matching") == []
+
+    # submit_draft rejects non-object JSON
+    with (
+        _loopback_flashtap({("POST", "/api/v1/templates/matching/versions"): (200, [])}) as (base, _),
+        pytest.raises(RuntimeError, match="non-object"),
+    ):
+        rt.submit_draft(base, "matching", TEMPLATE, author_run_id="1")
+
+    # build_review_summary omits absent readers
+    assert rt.build_review_summary({}) == {}
+
+
+def test_backward_compatibility_with_legacy_round_spec_and_template_kits(db_session: Session, tmp_path: Path) -> None:
+    # Legacy round_spec stays registered and readable alongside round_template
+    assert "round_spec" in KINDS
+    assert "round_template" in KINDS
+    assert KINDS["round_spec"] is rs.ROUND_SPEC
+    assert KINDS["round_template"] is rt.ROUND_TEMPLATE
+
+    # roundreview reads template-style kit.json (`id`, `title`, `steps`) as well as legacy (`mode`, `name`, `levels`)
+    kit_dir = tmp_path / "tpl_kit"
+    (kit_dir / "shots").mkdir(parents=True)
+    (kit_dir / "shots" / "r1.png").write_bytes(PNG)
+    doc = {
+        "kit_version": 1,
+        "guide": "Guide",
+        "kind": {
+            "id": "matching",
+            "title": "Matching",
+            "steps": [{"label": "2 choices", "heard": True, "notes": ["step tip"]}],
+        },
+        "rounds": [
+            {
+                "id": "r1",
+                "level": 0,
+                "mechanic": "select_one",
+                "blind": {
+                    "prompt": "Where is the cat?",
+                    "say": "Where is the cat?",
+                    "options": [{"id": "o1", "picture": "cat", "word": "cat"}],
+                },
+                "key": {
+                    "kind": "choose",
+                    "answer": "o1",
+                    "options": [{"id": "o1", "correct": True, "feedback": "Yes!", "distractor": "", "reveal": ""}],
+                },
+                "said": [{"line": "Where is the cat?", "before_answer": True, "clips": [], "seconds": None}],
+                "shot": "shots/r1.png",
+            }
+        ],
+    }
+    (kit_dir / "kit.json").write_text(json.dumps(doc), encoding="utf-8")
+    loaded = kitlib.load(kit_dir)
+    assert kitlib.kind_id(loaded.kind) == "matching"
+    assert kitlib.kind_name(loaded.kind) == "Matching"
+    assert "Step 0: 2 choices" in kitlib.render_blind(loaded, loaded.rounds[0])
+    assert "step tip" in kitlib.notes_block(loaded)
+
+    from strataagent.roundreview import findings as fnd
+
+    run = engine.create_run(
+        db_session,
+        engine.RunSpec(
+            template_name="round-review.review",
+            system_prompt="s",
+            model="m",
+            priority="high",
+            initial_user_message="u",
+        ),
+    )
+    rr_saved.save(
+        db_session,
+        loaded,
+        fnd.RoundReport(summary="looks good", findings=[]),
+        run_id=run.id,
+        tried={"r1": True},
+        solves={},
+        transcripts={},
+        root=tmp_path,
+    )
+    rows = rr_saved.list_reviews(db_session, root=tmp_path)
+    assert len(rows) == 1
+    assert rows[0].kind == "matching"
+    assert rows[0].name == "Matching"
