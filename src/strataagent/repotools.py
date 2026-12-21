@@ -338,8 +338,14 @@ def make_read_file(ws: RepoView) -> ToolSpec:
                 ws, lines, match, flags, first, last, around, f"{rel} @ {label}", bool(args.get("raw")), note
             )
         end = min(len(lines), end_arg if end_arg is not None else start + DEFAULT_WINDOW - 1)
-        if start > len(lines) and lines:
-            return err(f"{rel} has {len(lines)} lines; start_line {start} is past the end.")
+        if start > len(lines) and lines:  # past the end: the intent is clear, show the last window and say so
+            asked = start
+            start = max(1, len(lines) - DEFAULT_WINDOW + 1)
+            end = len(lines)
+            note = (
+                f"\n[{rel} has {len(lines)} lines; start_line {asked} is past the end, so this is the last {end - start + 1}.]"
+                + note
+            )
         shown = lines[start - 1 : end]
         plain = bool(args.get("raw")) or not ws.numbered
         body = "\n".join(clip(t) if plain else f"{n:>6}  {clip(t)}" for n, t in enumerate(shown, start=start))
@@ -722,8 +728,22 @@ class _GrepOpts:
     only: bool
 
 
+def _joined_patterns(args: dict[str, Any]) -> dict[str, Any]:
+    """`patterns: [a, b]` (agents keep passing it) searches for any of them: one alternation, each part escaped when `fixed`."""
+    many = args.get("patterns")
+    if args.get("pattern") or not isinstance(many, list):
+        return args
+    parts = [p for p in many if isinstance(p, str) and p]
+    if not parts:
+        return args
+    fixed = bool(args.get("fixed"))
+    joined = "|".join(f"({re.escape(p) if fixed else p})" for p in parts)
+    return {**{k: v for k, v in args.items() if k not in ("patterns", "fixed")}, "pattern": joined}
+
+
 def make_grep(ws: RepoView) -> ToolSpec:
-    def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    def search(_ctx: ToolContext, args: dict[str, Any], notes: list[str]) -> ToolResult:
+        args = _joined_patterns(args)
         pattern = str(args.get("pattern") or "")
         if not pattern:
             return err("pattern is required.")
@@ -731,15 +751,22 @@ def make_grep(ws: RepoView) -> ToolSpec:
         if isinstance(raw_paths, str):
             raw_paths = [raw_paths]
         pathspec: list[str] = []
+        skipped: list[str] = []  # one unusable path does not cost the search over the others
         for item in cast(list[Any], raw_paths) if isinstance(raw_paths, list) else []:
             if not isinstance(item, str):
                 continue
             if item.startswith(":"):
-                return err("paths: pathspec magic (a leading ':') is not allowed.")
+                skipped.append(f"{item!r}: pathspec magic (a leading ':') is not allowed")
+                continue
             bad = safe_path(ws.co.path, item.rstrip("*/") or ".") if item not in (".", "") else None
             if isinstance(bad, str):
-                return err(f"paths: {bad}")
+                skipped.append(f"{item!r}: {bad}")
+                continue
             pathspec.append(item)
+        if skipped and not pathspec:
+            return err(f"paths: {'; '.join(skipped)}")
+        if skipped:
+            notes.append(f"[paths left out: {'; '.join(skipped)}]")
         for key, negate in (("glob", False), ("include", False), ("exclude", True)):
             if args.get(key):
                 more_specs = _globs(args[key], negate)
@@ -816,6 +843,13 @@ def make_grep(ws: RepoView) -> ToolSpec:
         more = f"\n[{len(rows) - limit} more matches: narrow `paths` or the pattern]" if len(rows) > limit else ""
         return ToolResult(text="\n".join(kept) + more, truncated=bool(more))
 
+    def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        notes: list[str] = []
+        result = search(ctx, args, notes)
+        if notes and not result.is_error:
+            result.text = "\n".join(notes) + "\n" + result.text
+        return result
+
     return ToolSpec(
         name="Grep",
         description=(
@@ -830,6 +864,11 @@ def make_grep(ws: RepoView) -> ToolSpec:
             "type": "object",
             "properties": {
                 "pattern": {"type": "string"},
+                "patterns": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Several patterns at once: lines matching any of them (instead of `pattern`).",
+                },
                 "paths": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -873,7 +912,7 @@ def make_grep(ws: RepoView) -> ToolSpec:
                     "description": "Revision to search: `head` (default), `base` (before this PR), or a commit sha, tag or branch.",
                 },
             },
-            "required": ["pattern"],
+            "required": [],
         },
         handler=handle,
         read_only=True,

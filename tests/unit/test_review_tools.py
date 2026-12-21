@@ -46,7 +46,10 @@ def test_read_file_windows_and_says_where_to_continue(ws: tools.ReviewWorkspace,
     out = call(tools.make_read_file(ws), db_session, path="uv.lock", end_line=3)
     assert "[97 more lines: pass start_line=4]" in out.text
     assert out.truncated
-    assert "past the end" in call(tools.make_read_file(ws), db_session, path="uv.lock", start_line=500).text
+    past = call(tools.make_read_file(ws), db_session, path="uv.lock", start_line=500)
+    assert not past.is_error
+    assert "past the end" in past.text
+    assert "lines 1-100 of 100" in past.text
 
 
 @pytest.mark.parametrize(
@@ -225,3 +228,17 @@ def test_a_timed_out_check_leaves_no_child_running(
     while oslib.pid_alive(pid) and time.monotonic() < deadline:
         time.sleep(0.1)  # a bounded poll for the kill to land, not a fixed wait
     assert not oslib.pid_alive(pid)  # the grandchild was stopped with the check
+
+
+def test_grep_accepts_patterns_and_survives_one_bad_path(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    several = call(tools.make_grep(ws), db_session, patterns=["def total", "def average"])
+    assert not several.is_error
+    assert "def total" in several.text
+    assert "def average" in several.text
+    literal = call(tools.make_grep(ws), db_session, patterns=["a.b("], fixed=True)
+    assert not literal.is_error
+    mixed = call(tools.make_grep(ws), db_session, pattern="def", paths=["../x", "src"])
+    assert not mixed.is_error
+    assert "paths left out" in mixed.text
+    assert "src/app.py" in mixed.text
+    assert call(tools.make_grep(ws), db_session, pattern="def", paths=["../x"]).is_error

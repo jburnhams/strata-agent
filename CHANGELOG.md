@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-21
+
+**Review tools: Grep `patterns`, a bad path no longer sinks a search, ReadFile past the end**
+Fixes problem-report groups #180, #193, #288, #296 and #317 (live store), which cost review runs turns.
+
+- `src/strataagent/repotools.py`: `Grep` accepts `patterns: [a, b]` (any of them; escaped when `fixed`); an unusable entry in `paths` is left out with a note instead of failing the call (an error only when no path is usable); `ReadFile` with a start past the end shows the last window and says so, instead of an error. `tests/unit/test_review_tools.py`.
+- Not changed: `Complete` still requires an explicit `findings` (a decision in `review/tools.py`); the groups asking otherwise (#233, #269) stay open.
+
 ## 2026-12-20
 
 **PR-stable review profiles and complete pipeline observation**
