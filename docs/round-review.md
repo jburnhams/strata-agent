@@ -4,7 +4,7 @@ Status: **built and run on real kinds** (`src/strataagent/roundreview/`, `strata
 
 ## What it is given
 
-A **review kit** made by Flashtap (`flashtap kinds kit`, its `docs/round-review.md`): a folder with `kit.json`, `audio/` and `shots/`. This repo never imports Flashtap, so the kit is the whole contract (`roundreview/kit.py` reads it). The first message holds the **guide** (how rounds work, aids, what a good round is) and the kind's **dossier**: what it is, the skills it is credited with and their role, what the programmes say of each (descriptions, stage labels, curriculum objectives, what a skill needs and leads to, misconceptions), where it sits on the pathway and what it waits on, and every step of difficulty with its choices, number range, exposure and aids.
+A **review kit** made by Flashtap (`flashtap kinds kit`, its `docs/round-review.md`): a folder with `kit.json`, `audio/` and `shots/`. This repo never imports Flashtap, so the kit is the whole contract (`roundreview/kit.py` reads both legacy `mode`/`name`/`levels` kits and template-style `id`/`title`/`steps` kits). The first message holds the **guide** (how rounds work, aids, what a good round is) and the kind's **dossier**: what it is, the skills it is credited with and their role, what the programmes say of each (descriptions, stage labels, curriculum objectives, what a skill needs and leads to, misconceptions), where it sits on the pathway and what it waits on, and every step of difficulty with its choices, number range, exposure and aids.
 
 ```bash
 flashtap kinds kit sounds order --out kits && node web/scripts/review-shots.mjs <server url> kits/sounds kits/order   # in the Flashtap repo

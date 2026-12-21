@@ -1,4 +1,7 @@
-"""The Round spec kind: a Flashtap kind of round written as a spec file (`src/flashtap/specs/<mode>.toml`).
+"""Legacy Round spec kind: a Flashtap kind of round written as a TOML spec file (`src/flashtap/specs/<mode>.toml`).
+
+Superseded by `round_template` (universal DB-backed `RoundTemplate` JSON authoring in `round_template.py`); kept
+registered so existing stored `round_spec` authoring runs remain readable and replayable.
 
 The artifact is the TOML text. The author edits it by exact replacement. The code check is Flashtap's own sweep
 (`flashtap kinds check --spec`). The readers are the round review (a kit made from the candidate, screenshots from a

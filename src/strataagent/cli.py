@@ -681,6 +681,8 @@ def cmd_author(a: argparse.Namespace) -> int:
     if not src.is_file():
         sys.exit(f"No such brief: {src}")
     brief = json.loads(src.read_text(encoding="utf-8"))
+    if a.flashtap_url:
+        brief["_flashtap_url"] = a.flashtap_url
     models = {**kind.default_models(), **dict(x.split("=", 1) for x in a.models)}
     with db.session() as s:
         try:
@@ -1699,9 +1701,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     sp = sub.add_parser(
         "author", help="write an artifact of any kind to a brief; every candidate is kept (docs/authoring.md)"
     )
-    sp.add_argument("kind", help="the kind (round_spec)")
+    sp.add_argument("kind", help="the kind (round_template, round_spec, ...)")
     sp.add_argument("brief", help="the brief (JSON), as the kind takes it")
     sp.add_argument("--out", help="write the passing artifact JSON here")
+    sp.add_argument(
+        "--flashtap-url",
+        help="Flashtap server base URL for HTTP capabilities/verify/draft submission (kept out of the model brief)",
+    )
     sp.add_argument(
         "--models", nargs="*", default=[], metavar="ROLE=MODEL", help="override a role's model (author, review, sanity)"
     )

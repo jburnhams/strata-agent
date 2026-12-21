@@ -2,6 +2,20 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-21 (`claude/round-template-authoring`)
+
+**Phase 4B: universal `RoundTemplate` JSON authoring, verification, kit review, and draft submission**
+
+Add the `round_template` authoring kind speaking Flashtap's DB-backed `RoundTemplate` CLI/HTTP contract without importing Flashtap, while keeping `round_spec` registered so historical TOML authoring runs remain readable and replayable.
+
+- `src/strataagent/authoring/kinds/round_template.py` (**new**) and `src/strataagent/authoring/kinds/__init__.py`: register `round_template` (`schema_version = 1` JSON artifact, exact-replacement patches, `capabilities` + template sources discovery via `GET /api/v1/templates/capabilities` or `flashtap templates capabilities --json` and `flashtap kinds sources --template-file`/DB fallback, fast edit-turn `code_checks` gate via `POST /api/v1/templates/verify` or `flashtap templates verify --mode draft --seeds 200 --json` formatting `stage:code`, JSON Pointer `path`, `step`, `seed`, `message`, and `hint`, DB-backed kit capture via `flashtap kinds kit --template`/`--template-file` + `flashtap templates save` into a throwaway `FLASHTAP_HOME` with no `FLASHTAP_SPEC_FILES` + `review-shots.mjs` render-check parsing + blind `round-review`, and idempotent draft submission via `POST /api/v1/templates/{id}/versions` recording `author="strata-agent"`, `author_run_id`, `note`, and `review_summary`).
+- `src/strataagent/authoring/kinds/round_spec.py`: mark as legacy TOML kind superseded by `round_template` while preserving full read/replay compatibility for stored runs.
+- `src/strataagent/roundreview/kit.py`, `src/strataagent/roundreview/harness.py`, `src/strataagent/roundreview/saved.py`: add `kind_id`, `kind_name`, and `steps_of` helpers so `round-review` reads both legacy (`mode`/`name`/`levels`) and template-style (`id`/`title`/`steps`) kits.
+- `src/strataagent/cli.py`: add `--flashtap-url` to `strata-agent author` (stored privately as `_flashtap_url`, never shown to the model) and mention `round_template` in help text.
+- `docs/authoring.md`, `docs/round-review.md`, `web/src/screens/AuthoringRunScreen.tsx`: document the `round_template` workflow and human promotion on Flashtap `/kinds` instead of `adopt.py`.
+- `tests/unit/test_authoring_round_template.py` (**new**): covers capabilities loading (CLI and loopback HTTP), sources fallback, `VerificationReport` issue formatting/gating, review-kit wiring (`--template-file`, `--template`, `templates save`, no `FLASHTAP_SPEC_FILES`, render-check sidecar and `kit.json` parsing), `review`/`sanity` readers, idempotent draft submission over loopback HTTP, end-to-end `run_authoring` + `rebuild_session` replay, and backward compatibility with stored `round_spec` runs and template-style `round-review` kits.
+- Follow-up review fixes: `round_template.py` pins the effective Flashtap URL (or `""` when unconfigured) in `prepare_session` (persisted via `dict(sess.brief)` in `authoring/runner.py`), preserves explicit env removals in `_flashtap`, rejects malformed verifier responses (including HTTP 400 error envelopes lacking boolean `ok`/list `issues`), emits blocking `RENDER_CHECKS_INVALID` errors for corrupt or unrecognized `render-checks.json`/`kit.json` payloads, repairs missing `AuthoringChoice.adoption` on existing-receipt retries, and submits the persisted `AuthoringCandidate` plus full `AuthoringReading` rows on recovery; `worker.py` retries standalone terminal authoring runs stuck in `finalizing`; `roundreview/saved.py` stores legacy `mode`/`name` aliases on template-style `round-kit` artifacts for older readers during rollback/mixed deploys.
+
 ## 2026-12-20 (Pragmatic authoring consolidation)
 
 **Measure legacy and shared SVG authoring as paired diagram arms**
