@@ -523,10 +523,9 @@ def _run_review(
     held = False
     try:
         if resume and row.pipeline_run_id is not None:
+            # A failure the pipeline carries on from at the stage it failed at.
             prun = s.get(PipelineRun, row.pipeline_run_id)
-            if (
-                prun is not None and prun.status == "failed"
-            ):  # a failure the pipeline carries on from at the stage it failed at
+            if prun is not None and prun.status == "failed":
                 run = pipelines.reopen_failed(s, row.pipeline_run_id, build_pipeline(rt), llm_client=llm_client)
             else:
                 if prun is None:

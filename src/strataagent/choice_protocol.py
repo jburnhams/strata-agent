@@ -99,6 +99,8 @@ def select(
             selection=None,
             binding_result=None,
             never_applied=never,
+            invited=invited,
+            support=support,
         )
     selected: str | None = None
     cumulative = 0

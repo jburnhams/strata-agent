@@ -47,6 +47,10 @@ def test_choices_validate_their_seed_roster_and_binding_data() -> None:
     all_zero = choices.select("never-binding", (1,), {"a": 0, "b": 0}, never=True)
     assert all_zero.selection is None
     assert all_zero.binding_result is None
+    invited = choices.select("empty-invitation", (1,), {"a": 0, "b": 0}, invited=True, support=Fraction(3, 5))
+    assert invited.invited
+    assert invited.support == Fraction(3, 5)
+    assert choices.decode_event(invited.model_dump(mode="json")) == invited
 
 
 def test_replay_rejects_every_inconsistent_roster_or_binding_claim() -> None:

@@ -81,6 +81,9 @@ class CohortSummary(ApiModel):
     unresolved_attempts: int
     excluded_attempts: int
     legacy_incomplete_attempts: int
+    excluded_note: str = (
+        "Unsettled admissions have no honest profile cohort; the report carries the single unassigned count."
+    )
     service_failures: int
     service_failure_kinds: dict[str, int]
     service_evidence_observed: int
@@ -107,6 +110,14 @@ def configuration(value: str) -> dict[str, Any]:
     except ValueError:
         return {}
     return cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
+
+
+def excluded_attempts(s: Session, since: datetime.datetime) -> int:
+    """Settled records that have no sampled assignment to an honest cohort."""
+    return sum(
+        not bool(configuration(rd.config_json).get("rct_eligible"))
+        for rd in s.scalars(select(RdReviewRun).where(RdReviewRun.created >= since))
+    )
 
 
 def _weighted_mean(values: list[tuple[float, float]]) -> float | None:
@@ -223,9 +234,6 @@ def outcome_rows(s: Session, *, since: Any = None, by_size: bool = False) -> lis
         for run in s.scalars(select(AgentRun).where(AgentRun.pipeline_run_id.in_(pipeline_ids))):
             if run.pipeline_run_id is not None:
                 failures[run.pipeline_run_id].append(run)
-    excluded_attempts = sum(
-        not bool(configuration(rd.config_json).get("rct_eligible")) for _pr, rd in reviews.values() if rd is not None
-    )
     groups: dict[
         tuple[Literal["normal", "extended"], str, str, str],
         dict[tuple[str, int], tuple[SampledAttempt, PrReview, RdReviewRun | None]],
@@ -285,7 +293,7 @@ def outcome_rows(s: Session, *, since: Any = None, by_size: bool = False) -> lis
                         service_kinds[kind] = service_kinds.get(kind, 0) + 1
             # "None observed" applies only to records that can actually name their outcomes; it is not
             # interpreted as a healthy provider before the model was called.
-            if evidence_status(rd) == "complete" and all(run.outcome_json is not None for run in runs):
+            if evidence_status(rd) == "complete" and bool(runs) and all(run.outcome_json is not None for run in runs):
                 service_observed += 1
         status: EvidenceStatus = (
             "legacy_incomplete" if legacy else "complete" if service_observed == len(observations) else "incomplete"
@@ -320,7 +328,7 @@ def outcome_rows(s: Session, *, since: Any = None, by_size: bool = False) -> lis
             reliability_mean=None,
             reliability_pr_se=None,
             unresolved_attempts=unresolved,
-            excluded_attempts=excluded_attempts,
+            excluded_attempts=0,
             legacy_incomplete_attempts=legacy,
             service_failures=sum(service_kinds.values()),
             service_failure_kinds=service_kinds,
