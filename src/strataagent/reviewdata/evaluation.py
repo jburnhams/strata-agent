@@ -145,6 +145,9 @@ def evaluate_sampled(s: Session, attempts: list[SampledAttempt]) -> dict[str, Ev
         rd = datapoints.get(row.id) if row is not None else None
         runs = agents[attempt.pipeline_run_id]
         state = evidence_status(rd)
+        if state == "complete" and not runs:
+            # A terminal record without a model call has unknown provider evidence, not a healthy empty call.
+            state = "incomplete"
         if pipeline is None:
             counts["unresolved"] += 1
         else:
@@ -177,8 +180,10 @@ def evaluate_sampled(s: Session, attempts: list[SampledAttempt]) -> dict[str, Ev
                 current.quota += kinds.count("quota")
                 current.outage += kinds.count("outage")
                 current.attempts += 1
-                current.evidence_observed += state == "complete" and all(
-                    run.outcome_json is not None for run in selected
+                current.evidence_observed += (
+                    state == "complete"
+                    and bool(selected)
+                    and all(run.outcome_json is not None for run in selected)
                 )
         if pipeline is None or row is None:
             if pipeline is not None and row is None:
@@ -279,7 +284,7 @@ def evaluate_sampled(s: Session, attempts: list[SampledAttempt]) -> dict[str, Ev
                 mean=cost_mean,
             ),
             finding_attribution_unknown=sum(len(unknown_findings[row.id]) for _, row, _, _ in rows),
-            excluded_attempts=counts["excluded_unweighted"],
+            excluded_attempts=counts["excluded_unweighted"] + counts["unresolved"] + counts["legacy"],
             excluded_unweighted_attempts=counts["excluded_unweighted"],
             legacy_incomplete_attempts=counts["legacy"],
             unresolved_attempts=counts["unresolved"],

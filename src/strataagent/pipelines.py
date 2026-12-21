@@ -615,7 +615,7 @@ def advance_pipeline(
         if stage.collect is not None:
             outcome = stage.collect(s, run, outcome)
         if run.status != "done":
-            outcome = {**outcome, "status": run.status, "tolerated": stage.tolerate}
+            outcome = {**outcome, "status": run.status}
         interrupted = "interrupted_attempt" in json.loads(run.state_json)
         tolerated = (
             run.status != "done"
@@ -623,6 +623,8 @@ def advance_pipeline(
             and not interrupted
             and outcome.get("failure_kind") != "infra_failure"
         )
+        if run.status != "done":
+            outcome["tolerated"] = tolerated
         observation.finish(
             pr,
             pstate,

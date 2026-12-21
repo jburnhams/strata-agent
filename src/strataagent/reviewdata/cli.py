@@ -281,6 +281,7 @@ def cmd_compare(a: argparse.Namespace) -> int:
             )
         )
         evaluated = evaluation.evaluate_sampled(s, decomposition.sampled(s, since=since)) if sampled else None
+        excluded_attempts = decomposition.excluded_attempts(s, since) if sampled else 0
     report: dict[str, Any] | None = None
     if sampled:
         report = {
@@ -292,8 +293,11 @@ def cmd_compare(a: argparse.Namespace) -> int:
             "sampled_attempts": sum(int(row["attempts"]) for row in table),
             "unresolved_attempts": sum(int(row["unresolved_attempts"]) for row in table),
             "legacy_incomplete_attempts": sum(int(row["legacy_incomplete_attempts"]) for row in table),
-            "excluded_attempts": max([int(row["excluded_attempts"]) for row in table], default=0),
-            "excluded_note": "Named manual/historical attempts are not part of the sampled frame; they are never reweighted into it.",
+            "excluded_attempts": excluded_attempts,
+            "excluded_note": (
+                "Explicitly ineligible attempts have no cohort assignment; they are counted once here, never "
+                "reweighted into the sampled frame or duplicated across profile/day/size rows."
+            ),
         }
     if a.json:
         print(json.dumps(report if report is not None else table, indent=1))

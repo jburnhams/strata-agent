@@ -386,7 +386,8 @@ def test_sampled_comparison_uses_one_eligible_pr_and_inverse_sampling_weights(db
     assert groups["normal"]["cost_list_pr_se"] is None  # one PR cannot support a between-PR standard error
     assert groups["normal"]["completion_effective_sample"] == pytest.approx(1.0)
     assert groups["normal"]["reliability_effective_sample"] is None
-    assert groups["normal"]["excluded_attempts"] == 1
+    assert groups["normal"]["excluded_attempts"] == 0
+    assert decomposition.excluded_attempts(db_session, since=datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)) == 1
     assert groups["normal"]["cost_list_mean"] == pytest.approx(2.0)
     assert groups["extended"]["cost_list_mean"] == pytest.approx(10.0)
     assert groups["normal"]["quality_mean"] is None  # marks never invent a ground-truth quality score
@@ -463,7 +464,7 @@ def test_weighted_outcomes_cluster_by_pr_and_keep_unresolved_and_unusable_attemp
     db_session.commit()
 
     (row,) = decomposition.outcome_rows(db_session, since="2026-01-01")
-    assert (row["completed"], row["unresolved_attempts"], row["excluded_attempts"]) == (2, 1, 1)
+    assert (row["completed"], row["unresolved_attempts"], row["excluded_attempts"]) == (2, 1, 0)
     assert row["completion_observed"] == 2
     assert row["completion_mean"] == pytest.approx(1.0)
     assert row["completion_effective_sample"] == pytest.approx(1.6)
@@ -482,6 +483,7 @@ def test_weighted_outcomes_cluster_by_pr_and_keep_unresolved_and_unusable_attemp
 
     (single,) = decomposition.outcome_rows(db_session, since="2026-01-01", by_size=True)
     assert single["size"] == "unavailable"
+    assert single["excluded_attempts"] == 0  # unsettled exclusions are reported once, above the cohort rows
     assignment_json = next(
         p.input_json
         for p in db_session.scalars(select(PipelineRun))
@@ -999,14 +1001,14 @@ def test_sampled_evaluation_keeps_mixed_service_evidence_and_config_exclusions(
 
     report = evaluation.evaluate_sampled(db_session, attempts)["normal"]
     assert (report.unresolved_attempts, report.legacy_incomplete_attempts) == (1, 1)
-    assert (report.excluded_attempts, report.excluded_unweighted_attempts) == (1, 1)
+    assert (report.excluded_attempts, report.excluded_unweighted_attempts) == (3, 1)
     assert report.cost_effectiveness.mean is None
     assert report.run_count == 0
     (service,) = report.service_failure_incompatibilities
     # The configured alias never substitutes for an actual AgentRun.resolved_model. The two-pass
     # config is excluded from comparability, while mixed evidence degrades to explicit legacy unknown.
     assert (service.resolved_model, service.status, service.excluded) == ("unknown", "legacy_incomplete", True)
-    assert (service.attempts, service.evidence_observed) == (3, 1)
+    assert (service.attempts, service.evidence_observed) == (3, 0)
 
 
 def test_terminal_completion_does_not_complete_cost_usage(db_session: Session) -> None:
