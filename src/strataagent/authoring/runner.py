@@ -284,6 +284,8 @@ def run_authoring(
     budgets: engine.RunBudgets | None = None,
     template_name: str | None = None,
     experiment: str | None = None,
+    experiment_repeat: int | None = None,
+    experiment_attempt: int | None = None,
 ) -> tuple[AuthoringResult, Any | None]:
     """Run one authoring task to the end (or its next parked model result), returning the output of the chosen
     acceptance policy. Synchronous runs finish here; worker-resumable runs return pending and keep their candidates."""
@@ -333,6 +335,8 @@ def run_authoring(
             "tool_groups": list(sess.selected_groups),
             "sources": [{"name": n, "sha256": sha} for n, _, sha, _ in refs],
             **({"experiment": experiment} if experiment is not None else {}),
+            **({"experiment_repeat": experiment_repeat} if experiment_repeat is not None else {}),
+            **({"experiment_attempt": experiment_attempt} if experiment_attempt is not None else {}),
         },
     )
     run = engine.create_run(s, run_spec, pipeline_run_id=pipeline_run_id, stage_name=stage_name)

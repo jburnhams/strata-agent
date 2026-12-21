@@ -1,5 +1,34 @@
 # Progress log
 
+## 2026-12-21: The repeated SVG comparison is mixed, concentrated in the hard briefs
+
+Following the one-brief smoke below, the shipped comparison ran on **all 30 public corpus briefs, twice, on both arms** (`svg:direct_xml,author_svg`, 120 planned roots), at revision `e2a4f16`, experiment `authoring-corpus-parity-20261221`. The alternating command used `--runs 2 --parallel 2 --max-turns 20` with the existing model settings and input/cost caps. Both arms received the same public brief and prompt, the same bundled Instrument Sans bytes, the configured free author `free:muse-ember-1.1-api`, and the separate free reviewing judge and fidelity scorer `free:nemotron-3.5-super-vl-free-opencode`. The run store was isolated from the ordinary user history. Charged cost was $0; list cost and tokens below are whole authoring trees, excluding scorers.
+
+| arm | met / planned | mean fidelity | median fidelity | universal quality | author turns | judge verdicts | tree tokens | tree steps | list cost/run | tree seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `svg:direct_xml` | 53/60 (88%) | 0.8174 | 0.8633 | 0.9372 | 6.917 | 0.983 | 104,438 | 10.9 | $0.011668 | 304.1 |
+| `author_svg` | 59/60 (98%) | 0.8505 | 0.8469 | 0.8182 | 4.900 | 1.117 | 90,646 | 9.7 | $0.011658 | 294.7 |
+
+The two arms received matching actual brief/model/font resources and budgets, checked from their stored run specifications. `met` is completion with no code problems, not a quality score. Strict fidelity includes **every planned case**: a stored scorer result, or zero when no valid drawing existed.
+
+| tier (planned pairs) | legacy met | shared met | legacy mean fidelity | shared mean fidelity | paired shared - legacy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 (12) | 12/12 | 12/12 | 0.9244 | 0.9066 | -0.0178 |
+| 2 (12) | 11/12 | 12/12 | 0.9236 | 0.9082 | -0.0154 |
+| 3 (12) | 12/12 | 11/12 | 0.8573 | 0.8361 | -0.0212 |
+| 4 (12) | 11/12 | 12/12 | 0.7854 | 0.8237 | +0.0383 |
+| 5 (12) | 7/12 | 12/12 | 0.5964 | 0.7781 | +0.1817 |
+
+Across all 60 pairs, the mean fidelity difference was **+0.0331 shared**, median **-0.0083**; **14 pairs favor shared by at least 0.05 and 18 favor legacy**. A descriptive 10,000-draw cluster bootstrap, resampling each brief's two repeats together (seed 20261221), put the mean difference's central 95% at **-0.0236 to +0.1054**. That is an exploratory uncertainty summary, not a pre-registered significance test or a general winner. Tiers 1-3 slightly favor legacy fidelity; the major completion and fidelity differences are on the hard tiers, especially tier 5. Seconds mainly expose the free service's queues; token/step changes cannot be attributed to list-cost or wall-clock savings.
+
+Four legacy runs (one frog life cycle, one eye-focusing, and both ocean food-web attempts) ended with no valid SVG and are counted as zero fidelity rather than removed. Their summaries record malformed whole-document SVG submissions; they do not retain raw completion bytes, so this does not establish an XML-parser bug or why the model lost the document root. Two more legacy runs exhausted their turn budget with an unapproved fallback. One legacy number-line run blocked after repeated judge timeouts, while one shared heart run blocked when its reviewing judge stopped without an ending tool call. Neither blocked record is relabelled a repeated-complaint stall: `stalled` remained empty. They stay in the measured cohort and are not silently counted as successes.
+
+**Evaluator findings.** Eleven rows initially had no fetched fidelity score. One re-read scored on the first unscored repair; ten more were refused before a new scorer call because a `diagram.fidelity` child inherited its already-spent parent tree's 20-turn budget. Scoring now creates a separately budgeted evaluation linked through the run's `scored_run_id` context, with backward lookup for old scorer children. The authoring turn/input/cost budgets remain unchanged; the scorer has its own one-turn/$0.50 maximum per attempt. All ten missing scores were then recovered with the same configured free scorer—no overridden, synthesized or zeroed score. Failed first scoring attempts remain visible. The fixed lookup also handles legacy child-lineage scores, and a foreground spent-budget regression proves the scorer gets exactly one usable call rather than unrestricted retries.
+
+The first long command ended at its four-hour tool limit and was resumed from persisted runs; its eventual full report read 120 planned roots. A read-only independent protocol review identified that repeat identity was encoded only in memory, not the run record. The returned root cohort was therefore frozen and checked directly. Raw ordinal reconstruction swaps repeat labels for two shared plate-boundary roots. The retained returned-root pairing derives from the call-result manifest; exact repeat provenance for those labels is **not asserted**, although arm/tier aggregate fidelity does not change when repeat labels within one brief are permuted. New roots now record both the planned repeat and the individual launch attempt, including a pending attempt that was interrupted; resumption counts them and report readback selects one terminal attempt per repeat, with ordinal compatibility for older roots. This is an experimental bookkeeping correction, not a change to either measured author or judge configuration.
+
+Both whole-cohort readback and focused replay of a failed legacy run, its matched shared run, and the two plate-boundary roots showed no additional model runs, turns or tokens. Configured model aliases are not frozen provider weights, streams are stochastic, repeat pairing after the old resume had the limitation above, and no blind human-quality panel was run. The SVG prompt/tool surfaces and reviewing lifecycle also changed together; this experiment cannot attribute a quality effect to lifecycle consolidation alone. It supports tighter follow-up on hard-brief authoring failures and repeated hard-tier comparisons—not retirement of the legacy path. The private store, root manifest, command/report outputs, per-pair deltas and scorer-outcome snapshots remain private evaluation artifacts; the tables and limitations here are the durable public record.
+
 ## 2026-12-20: Legacy and shared SVG authoring both meet one smoke brief
 
 Following the authoring migration, `diagram-arms` ran its new `author_svg` arm against the existing `svg:direct_xml` arm on `docs/diagram-briefs/hen-and-barn.json`, one run per arm, experiment `authoring-parity-smoke`. The two runs alternated and ran concurrently (`--parallel 2`) with a 20-turn cap and an isolated throwaway SQLite/artifact home, not the ordinary run history. Neither charged anything: the author was the configured `free:muse-ember-1.1-api`; judge and strict fidelity scorer were `free:nemotron-3.5-super-vl-free-opencode`.

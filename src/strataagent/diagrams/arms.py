@@ -9,10 +9,11 @@ check this does not make."""
 
 import json
 import statistics
-from collections.abc import Callable, Collection, Generator, Sequence
+from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
+from threading import Lock
 from typing import Any, Literal, cast
 
 from pydantic import Field
@@ -218,6 +219,7 @@ def compare(
     experiment: str | None = None,
     judge_cites: bool = False,
     judge_review: bool | None = None,
+    attempts: Mapping[tuple[str, str, int], int] | None = None,
 ) -> list[ArmRow]:
     """Run every brief through every arm `runs` times. Arms alternate within a brief so a service that slows down or
     rate limits does not favour one arm. A run that cannot start or breaks is a row with `error` and `met` False (it
@@ -231,7 +233,20 @@ def compare(
 
     A `specialist:<model>` arm is that specialist model's own drawing of the brief (no author, no judge), checked and scored like
     the others; `svg:<profile>@<model>` has the author start from such a drawing. `specialist_run` asks the models (default: the
-    strata-models service). `experiment` tags every run with that name in its context (see `rows_from_db`)."""
+    strata-models service). `experiment` tags every run with that name in its context (see `rows_from_db`). `attempts`
+    supplies a previous comparison's highest root-launch attempt per planned repeat, so resumptions keep repeat identity
+    and make each replacement's attempt distinct, rather than renumbering by completion order."""
+    planned_attempts = dict(attempts or {})
+    attempts_lock = Lock()
+
+    def next_attempt(row: ArmRow) -> int:
+        # The ID belongs to the root launch, not the inner engine's model/validator retries. Every caller receives the
+        # next integer, even if two workers finish brief-column-repeat cells out of order.
+        key = (row.brief, row.arm, row.repeat)
+        with attempts_lock:
+            planned_attempts[key] = planned_attempts.get(key, 0) + 1
+            return planned_attempts[key]
+
     shared_arms = {a for a in arms if split_start(a)[0] == authoring_arm.ARM}
     if judge_review is True and any(split_start(a)[0] != "svg" and a not in shared_arms for a in arms):
         raise ValueError(
@@ -261,6 +276,7 @@ def compare(
         author_brief = by_title[row.brief]  # what the author reads (a gold arm takes the description out of it)
 
         def _run(kind: Literal["shapes", "svg", "author_svg"], profile: str | None) -> harness.DiagramResult:
+            attempt = next_attempt(row)
             if kind == authoring_arm.ARM:
                 return authoring_arm.run_diagram(
                     db_session,
@@ -274,6 +290,8 @@ def compare(
                     llm_client=llm_client,
                     root=root,
                     experiment=experiment,
+                    experiment_repeat=row.repeat,
+                    experiment_attempt=attempt,
                 )
             return harness.run_diagram(
                 db_session,
@@ -294,6 +312,8 @@ def compare(
                 start_xml=start_xml,
                 start_model=start_model or None,
                 experiment=experiment,
+                experiment_repeat=row.repeat,
+                experiment_attempt=attempt,
             )
 
         alone = specialist_model(row.arm)
@@ -560,6 +580,112 @@ def mark_frontier(summaries: Sequence[ArmSummary]) -> None:
         )
 
 
+def comparison_attempts(s: Session, *, experiment: str | None = None) -> dict[tuple[str, str, int], int]:
+    """Highest recorded root-launch attempt per `(brief, arm, repeat)`, including unfinished roots."""
+    from strataagent import engine
+    from strataagent.diagrams import svg_harness
+
+    latest: dict[tuple[str, str, int], tuple[int, int]] = {}
+    for run in s.scalars(
+        select(AgentRun).where(
+            AgentRun.parent_run_id.is_(None),
+            AgentRun.template_name.in_([harness.TEMPLATE, svg_harness.TEMPLATE, authoring_arm.TEMPLATE]),
+        )
+    ):
+        spec = engine.RunSpec.model_validate_json(run.spec_json)
+        if experiment is not None and spec.context.get("experiment") != experiment:
+            continue
+        marker = _experiment_marker(spec.context)
+        if marker is None:
+            continue
+        repeat, attempt = marker
+        key = (
+            str(spec.context.get("brief", {}).get("title", "")),
+            _comparison_arm(run, spec.context),
+            repeat,
+        )
+        if (attempt, run.id) > latest.get(key, (0, 0)):
+            latest[key] = (attempt, run.id)
+    return {key: attempt for key, (attempt, _run_id) in latest.items()}
+
+
+def _experiment_marker(context: Mapping[str, Any]) -> tuple[int, int] | None:
+    repeat = context.get("experiment_repeat")
+    attempt = context.get("experiment_attempt")
+    if repeat is None and attempt is None:
+        return None
+    if (
+        isinstance(repeat, bool)
+        or not isinstance(repeat, int)
+        or repeat < 1
+        or isinstance(attempt, bool)
+        or not isinstance(attempt, int)
+        or attempt < 1
+    ):
+        raise ValueError("experiment_repeat and experiment_attempt must both be positive integers")
+    return repeat, attempt
+
+
+def _comparison_arm(run: AgentRun, context: Mapping[str, Any]) -> str:
+    from strataagent.diagrams import svg_harness
+
+    if run.template_name == authoring_arm.TEMPLATE:
+        arm = authoring_arm.ARM
+    elif context.get("arm") == svg_harness.ARM:
+        profile = str(context.get("profile") or "")
+        arm = f"svg:{profile}" if profile else "svg"
+    else:
+        arm = "shapes"
+    if started := context.get("start"):
+        arm += "@" + str(started.get("model") or "")
+    return arm
+
+
+def _comparison_runs(s: Session, *, experiment: str | None) -> tuple[list[AgentRun], dict[int, int]]:
+    """Select one terminal attempt per explicit repeat while preserving old, unlabeled ordinals as a fallback."""
+    from strataagent import engine
+    from strataagent.diagrams import specialist_eval, svg_harness
+
+    runs = list(
+        s.scalars(
+            select(AgentRun)
+            .where(
+                AgentRun.parent_run_id.is_(None),
+                AgentRun.template_name.in_(
+                    [harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE, authoring_arm.TEMPLATE]
+                ),
+                AgentRun.status.in_(["done", "failed", "budget_exhausted", "blocked"]),
+            )
+            .order_by(AgentRun.id)
+        )
+    )
+    chosen: dict[tuple[str, str, int], AgentRun] = {}
+    chosen_attempts: dict[tuple[str, str, int], tuple[int, int]] = {}
+    repeats: dict[int, int] = {}
+    labeled: set[int] = set()
+    for run in runs:
+        spec = engine.RunSpec.model_validate_json(run.spec_json)
+        if experiment is not None and spec.context.get("experiment") != experiment:
+            continue
+        marker = _experiment_marker(spec.context)
+        if marker is None:
+            continue
+        repeat, attempt = marker
+        labeled.add(run.id)
+        key = (
+            str(spec.context.get("brief", {}).get("title", "")),
+            _comparison_arm(run, spec.context),
+            repeat,
+        )
+        if (attempt, run.id) > chosen_attempts.get(key, (0, 0)):
+            chosen[key] = run
+            chosen_attempts[key] = (attempt, run.id)
+            repeats[run.id] = repeat
+    # Earlier attempts remain in the run store for audit and resume accounting, but are not extra planned samples.
+    # Exclude every explicitly tagged root from the legacy ordinal fallback, not just the selected root.
+    return [*chosen.values(), *[run for run in runs if run.id not in labeled]], repeats
+
+
 def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None = None) -> list[ArmRow]:
     """The rows of every finished diagram run in the database, rebuilt from the runs themselves: for a comparison that was
     stopped before it wrote its file, or one to re-read with the cost measures. The arm and brief come from the run's own
@@ -569,17 +695,8 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
 
     rows: list[ArmRow] = []
     seen: dict[tuple[str, str], int] = {}
-    runs = s.scalars(
-        select(AgentRun)
-        .where(
-            AgentRun.parent_run_id.is_(None),
-            AgentRun.template_name.in_(
-                [harness.TEMPLATE, svg_harness.TEMPLATE, specialist_eval.TEMPLATE, authoring_arm.TEMPLATE]
-            ),
-            AgentRun.status.in_(["done", "failed", "budget_exhausted", "blocked"]),
-        )
-        .order_by(AgentRun.id)
-    )
+    runs, attempts_by_root = _comparison_runs(s, experiment=experiment)
+    runs.sort(key=lambda run: run.id)
     for run in runs:
         spec = engine.RunSpec.model_validate_json(run.spec_json)
         if experiment is not None and spec.context.get("experiment") != experiment:
@@ -605,7 +722,7 @@ def rows_from_db(s: Session, *, root: Path | None = None, experiment: str | None
         if started:
             arm += "@" + str(started.get("model") or "")
         n = seen[(brief, arm)] = seen.get((brief, arm), 0) + 1
-        row = ArmRow(brief=brief, arm=arm, repeat=n, run_id=run.id, status=run.status)
+        row = ArmRow(brief=brief, arm=arm, repeat=attempts_by_root.get(run.id, n), run_id=run.id, status=run.status)
         outcome: dict[str, Any] = json.loads(run.outcome_json) if run.outcome_json else {}
         if run.status == "failed" and (outcome.get("failure_kind") == "infra_failure" or run.turns == 0):
             row.infra, row.error = True, str(outcome.get("error") or "infrastructure failure")
