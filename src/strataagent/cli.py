@@ -1046,8 +1046,10 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
         except ValueError as e:
             sys.exit(str(e))
     earlier: list[ArmRow] = []
+    attempts: dict[tuple[str, str, int], int] | None = None
     with db.session() as s, db.sessions() as session_factory:
         if a.resume:  # carry on: runs already in the database count, and only the missing ones run
+            attempts = arms.comparison_attempts(s, experiment=a.experiment)
             earlier = [
                 r
                 for r in arms.rows_from_db(s, experiment=a.experiment)
@@ -1073,6 +1075,7 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
             experiment=a.experiment,
             judge_cites=a.judge_cites,
             judge_review=a.judge_review,
+            attempts=attempts,
         )
     rows = [*earlier, *rows]
     for r in rows:

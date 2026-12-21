@@ -201,6 +201,8 @@ def run_diagram(
     llm_client: llm.LlmClient | None = None,
     root: Path | None = None,
     experiment: str | None = None,
+    experiment_repeat: int | None = None,
+    experiment_attempt: int | None = None,
 ) -> harness.DiagramResult:
     """Run the shared raw-SVG kind under the same model, font and budget choices as the legacy comparison arm."""
     importlib.import_module("strataagent.authoring.kinds")
@@ -243,6 +245,8 @@ def run_diagram(
         budgets=engine.RunBudgets(max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=harness.MAX_TOKENS_IN),
         template_name=TEMPLATE,
         experiment=experiment,
+        experiment_repeat=experiment_repeat,
+        experiment_attempt=experiment_attempt,
     )
     run = s.get_one(AgentRun, res.run.id)
     return _result(s, run, s.get_one(AuthoringRun, res.authoring_run_id), root=root, notes=res.notes)

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from strataagent import engine, llm
 from strataagent.authoring import runner
 from strataagent.authoring.kind import KINDS
-from strataagent.diagrams import arms, authoring_arm, review
+from strataagent.diagrams import arms, authoring_arm, harness, review
 from strataagent.models import AgentRun, AuthoringCandidate, AuthoringRun, RunEvent
 
 NS = 'xmlns="http://www.w3.org/2000/svg"'
@@ -83,6 +83,16 @@ def test_legacy_and_shared_svg_arms_use_one_comparison_and_read_back(db_session:
     assert context["experiment"] == "authoring-parity"
     assert context["brief"]["_font_files"] == [FONT]
     assert context["tool_groups"] == ["svg"]
+    assert context["experiment_repeat"] == rows[1].repeat == 1
+    assert context["experiment_attempt"] == 1
+    legacy = db_session.get_one(AgentRun, rows[0].run_id or 0)
+    legacy_context = engine.RunSpec.model_validate_json(legacy.spec_json).context
+    assert legacy_context["experiment_repeat"] == rows[0].repeat == 1
+    assert legacy_context["experiment_attempt"] == 1
+    assert arms.comparison_attempts(db_session, experiment="authoring-parity") == {
+        (make_brief().title, "svg:direct_xml", 1): 1,
+        (make_brief().title, "author_svg", 1): 1,
+    }
     assert "_font_files" not in json.dumps([req.messages for req in client.author_requests])
     saved = db_session.scalars(select(AuthoringRun).where(AuthoringRun.run_id == shared.id)).one()
     candidates = db_session.scalars(
@@ -105,6 +115,75 @@ def test_legacy_and_shared_svg_arms_use_one_comparison_and_read_back(db_session:
     assert reread[1].fidelity == pytest.approx(0.8)
     calls_after = len(client.reviews) + len(client.author_requests)
     assert calls_after == calls_before
+
+
+def test_explicit_repeat_metadata_is_used_instead_of_ordinal_readback(db_session: Session, tmp_path: Path) -> None:
+    """A resumed second planned repeat stays repeat 2; ordinal recovery alone would incorrectly call it the first."""
+    title = make_brief().title
+    legacy = harness.run_diagram(
+        db_session,
+        make_brief(),
+        arm="svg",
+        profile="direct_xml",
+        llm_client=AuthorAndJudge([], [[call(1, "write_svg", svg=GOOD)], [call(2, "judge")], [complete()]]),
+        root=tmp_path,
+        font_files=[FONT],
+        retrospect=False,
+        experiment="repeat-metadata",
+        experiment_repeat=2,
+        experiment_attempt=4,
+    )
+    shared = authoring_arm.run_diagram(
+        db_session,
+        make_brief(),
+        llm_client=ReviewingAuthor(
+            [_verdict()], [[call(1, "write", artifact={"svg": GOOD})], [call(2, "judge")], [complete()]]
+        ),
+        root=tmp_path,
+        font_files=[FONT],
+        experiment="repeat-metadata",
+        experiment_repeat=2,
+        experiment_attempt=4,
+    )
+    for row in [legacy, shared]:
+        record = db_session.get_one(AgentRun, row.run.id)
+        context = engine.RunSpec.model_validate_json(record.spec_json).context
+        assert context["experiment_repeat"] == 2
+        assert context["experiment_attempt"] == 4
+    for row in arms.rows_from_db(db_session, root=tmp_path, experiment="repeat-metadata"):
+        assert row.repeat == 2
+    assert arms.comparison_attempts(db_session, experiment="repeat-metadata") == {
+        (title, "svg:direct_xml", 2): 4,
+        (title, "author_svg", 2): 4,
+    }
+
+    # A later real attempt replaces the previous root for that same planned repeat: it is not another sample.
+    replacement = harness.run_diagram(
+        db_session,
+        make_brief(),
+        arm="svg",
+        profile="direct_xml",
+        llm_client=AuthorAndJudge([], [[call(1, "write_svg", svg=GOOD)], [call(2, "judge")], [complete()]]),
+        root=tmp_path,
+        font_files=[FONT],
+        retrospect=False,
+        experiment="repeat-metadata",
+        experiment_repeat=2,
+        experiment_attempt=5,
+    )
+    reread = arms.rows_from_db(db_session, root=tmp_path, experiment="repeat-metadata")
+    assert len(reread) == 2
+    assert {row.run_id for row in reread} == {replacement.run.id, shared.run.id}
+    assert all(row.repeat == 2 for row in reread)
+    assert arms.comparison_attempts(db_session, experiment="repeat-metadata").get((title, "svg:direct_xml", 2)) == 5
+
+    # An interrupted replacement still advances resume allocation even though it has no reportable terminal row.
+    replacement_record = db_session.get_one(AgentRun, replacement.run.id)
+    spec = engine.RunSpec.model_validate_json(replacement_record.spec_json)
+    spec.context["experiment_attempt"] = 6
+    pending = engine.create_run(db_session, spec)
+    assert pending.status == "queued"
+    assert arms.comparison_attempts(db_session, experiment="repeat-metadata")[title, "svg:direct_xml", 2] == 6
 
 
 def test_shared_arm_reports_stalled_and_unapproved_on_readback(db_session: Session, tmp_path: Path) -> None:
