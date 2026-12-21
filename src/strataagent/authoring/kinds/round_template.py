@@ -636,22 +636,40 @@ def _is_recognized_render_payload(raw: Any) -> bool:
     return False
 
 
+def public_brief(brief: Mapping[str, Any]) -> dict[str, Any]:
+    """Hide private `_` keys and `starting_revision.source_url` from the model prompt."""
+    out = {k: v for k, v in brief.items() if not k.startswith("_")}
+    rev = out.get("starting_revision")
+    if isinstance(rev, Mapping):
+        out["starting_revision"] = {k: v for k, v in cast(Mapping[str, Any], rev).items() if k != "source_url"}
+    return out
+
+
 def _collect_render_report(raw: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Parse Flashtap's `review-shots.mjs` `render-report.json` (`{ok, rounds: [{id, issues: [...]}]}`)."""
     rounds = raw.get("rounds")
     if not isinstance(rounds, list):
         return [_invalid_render_check("render-report.json", "expected `rounds` list")]
     out: list[dict[str, Any]] = []
-    for item in cast(list[Any], rounds):
+    for idx, item in enumerate(cast(list[Any], rounds)):
         if not isinstance(item, Mapping):
+            out.append(_invalid_render_check(f"render-report.json.rounds[{idx}]", "expected round object"))
             continue
         rd = cast(Mapping[str, Any], item)
         rid = str(rd.get("id") or "kind")
         issues = rd.get("issues")
-        if issues is not None and not _is_recognized_render_payload(issues):
-            out.append(_invalid_render_check(f"render-report.json.rounds[{rid}].issues", "unrecognized payload shape"))
-        else:
-            out.extend(_collect_render_list(issues, default_round=rid))
+        if issues is None:
+            continue
+        if not isinstance(issues, list):
+            out.append(_invalid_render_check(f"render-report.json.rounds[{rid}].issues", "expected issue list"))
+            continue
+        for j, entry in enumerate(cast(list[Any], issues)):
+            if not isinstance(entry, Mapping):
+                out.append(
+                    _invalid_render_check(f"render-report.json.rounds[{rid}].issues[{j}]", "expected issue object")
+                )
+            else:
+                out.append(_normalize_render_issue(cast(Mapping[str, Any], entry), default_round=rid))
     return out
 
 
@@ -755,8 +773,10 @@ def _capture_shots(home: Path, kit_dir: Path) -> list[dict[str, Any]]:
         )
     if node.returncode != 0:
         if (kit_dir / "render-report.json").is_file():
-            # Older review-shots.mjs builds exit 1 after writing render-report.json when DOM errors are found.
-            return load_render_checks(kit_dir)
+            issues = load_render_checks(kit_dir)
+            if issues:
+                # Older review-shots.mjs builds exit 1 after writing render-report.json when DOM errors are found.
+                return issues
         raise RuntimeError("The screenshots could not be made: " + (node.stderr or node.stdout).strip()[-300:])
     return load_render_checks(kit_dir)
 
@@ -1087,6 +1107,7 @@ ROUND_TEMPLATE = register(
         shape_problems=shape_problems,
         apply_patch=apply_patch,
         code_checks=code_checks,
+        public=public_brief,
         prepare_session=prepare_session,
         prepare_brief=prepare_brief,
         record_result=record_result,

@@ -237,7 +237,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/round-review/triage")
     def post_round_triage(b: round_triage.TriageBatchIn, s: DbSession) -> round_triage.TriageBatchOut:
-        return round_triage.run_batch_triage(s, b)
+        return round_triage.run_batch_triage(s, b, enforce_configured_url=True)
 
     @app.post("/api/round-review/triage/{verdict_id}/refine")
     def post_round_triage_refine(
@@ -248,6 +248,7 @@ def create_app() -> FastAPI:
             s,
             verdict_id=verdict_id,
             flashtap_url=req.flashtap_url,
+            enforce_configured_url=True,
             model=req.model,
             review_model=req.review_model,
             sanity_model=req.sanity_model,

@@ -49,7 +49,7 @@ On Haiku 5.5 as the reviewer and a free vision model as solver: **counting** (15
 `src/strataagent/roundreview/triage.py` drives Stage 2 batch triage across DB-backed Flashtap templates (`GET /api/v1/templates` + `GET /api/v1/templates/{id}`):
 
 ```bash
-strata-agent round-review --templates --flashtap-url http://127.0.0.1:8369 [--status live] [--band B0] [--only-unreviewed] [--limit 20] [--concurrency 2] [--budget 1.0] [--second-model gemini-3.8-flash-api] [--out triage]
+strata-agent round-review --templates --flashtap-url http://127.0.0.1:8369 [--status live] [--band B0] [--only-unreviewed] [--limit 20] [--concurrency 2] [--budget 1.0] [--model claude-haiku-5-5-api] [--second-model gemini-3.8-flash-api] [--solver-model free:nemotron-3.5-super-vl-free-opencode] [--out triage]
 strata-agent round-review refine <verdict_id_or_template_id> [--version live|latest|N] [--flashtap-url URL] [--execute]
 ```
 

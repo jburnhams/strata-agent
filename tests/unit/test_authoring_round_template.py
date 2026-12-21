@@ -1270,8 +1270,29 @@ def test_direct_db_pull_selector_provenance_and_render_report(monkeypatch: pytes
         json.dumps({"ok": False, "rounds": [{"id": "r1", "issues": "nope"}]}), encoding="utf-8"
     )
     assert rt.load_render_checks(rr_dir)[0]["code"] == "RENDER_CHECKS_INVALID"
+    (rr_dir / "render-report.json").write_text(json.dumps({"ok": False, "rounds": ["bad"]}), encoding="utf-8")
+    assert rt.load_render_checks(rr_dir)[0]["code"] == "RENDER_CHECKS_INVALID"
+    (rr_dir / "render-report.json").write_text(
+        json.dumps({"ok": False, "rounds": [{"id": "r1", "issues": ["bad"]}]}), encoding="utf-8"
+    )
+    assert rt.load_render_checks(rr_dir)[0]["code"] == "RENDER_CHECKS_INVALID"
 
-    # _capture_shots tolerates exit 1 when an older review-shots.mjs wrote render-report.json
+    # public_brief hides starting_revision.source_url while preserving version/hash provenance
+    pub = rt.public_brief(
+        {
+            "template_id": "matching",
+            "_flashtap_url": "http://127.0.0.1:8369",
+            "starting_revision": {
+                "version": 2,
+                "content_hash": "h2",
+                "source_url": "http://127.0.0.1:8369/api/v1/templates/matching",
+            },
+        }
+    )
+    assert "_flashtap_url" not in pub
+    assert pub["starting_revision"] == {"version": 2, "content_hash": "h2"}
+
+    # _capture_shots tolerates exit 1 when an older review-shots.mjs wrote issues, but raises if report is empty
     shot_dir = tmp_path / "shots"
     shot_dir.mkdir()
     (shot_dir / "render-report.json").write_text(
@@ -1298,3 +1319,9 @@ def test_direct_db_pull_selector_provenance_and_render_report(monkeypatch: pytes
     got_shots = rt._capture_shots(tmp_path / "home", shot_dir)
     assert seen_argv[0][-1] == "--warn-only"
     assert got_shots[0]["code"] == "OVERLAP"
+
+    (shot_dir / "render-report.json").write_text(
+        json.dumps({"ok": True, "rounds": [{"id": "r1", "issues": []}]}), encoding="utf-8"
+    )
+    with pytest.raises(RuntimeError, match="screenshots could not be made"):
+        rt._capture_shots(tmp_path / "home", shot_dir)

@@ -15,6 +15,7 @@ import os
 import re
 import tempfile
 import threading
+import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -22,6 +23,7 @@ from typing import Any, Literal, cast
 
 from pydantic import Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
@@ -174,20 +176,42 @@ class RefinementQueuedOut(ApiModel):
     request: str
 
 
-def resolve_flashtap_url(raw: str | None = None) -> str:
-    """Resolve Flashtap's base URL from an explicit argument or `FLASHTAP_URL`."""
-    value = (raw or os.environ.get("FLASHTAP_URL") or "").strip().rstrip("/")
-    if not value:
+def _canonical_origin(url: str) -> tuple[str, str]:
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc or parts.query or parts.fragment:
+        raise ValueError(f"Flashtap URL must be an http(s) origin/base URL without query or fragment, not {url!r}.")
+    return parts.scheme.lower(), parts.netloc.lower()
+
+
+def resolve_flashtap_url(raw: str | None = None, *, enforce_configured: bool = False) -> str:
+    """Resolve Flashtap's base URL, enforcing the configured origin on HTTP routes so callers cannot target arbitrary hosts."""
+    configured = (os.environ.get("FLASHTAP_URL") or "").strip().rstrip("/")
+    candidate = (raw or configured).strip().rstrip("/")
+    if not candidate:
+        if enforce_configured:
+            raise ValueError("Server FLASHTAP_URL is not configured; HTTP routes cannot target arbitrary URLs.")
         raise ValueError("Flashtap URL is required: pass --flashtap-url or set FLASHTAP_URL.")
-    return value
+    cand_origin = _canonical_origin(candidate)
+    if enforce_configured:
+        if not configured:
+            raise ValueError("Server FLASHTAP_URL is not configured; HTTP routes cannot target arbitrary URLs.")
+        if cand_origin != _canonical_origin(configured):
+            raise ValueError(f"Flashtap URL {candidate!r} does not match the configured FLASHTAP_URL origin.")
+    return candidate
 
 
-def model_family(model_id: str) -> str:
-    """Normalize a strata-models id (with optional group prefix / `>fallback`) into its model family."""
+def _base_model_id(model_id: str) -> str:
     primary = model_id.strip().split(">", 1)[0].strip()
     if ":" in primary:
         primary = primary.split(":", 1)[1].strip()
-    lower = primary.lower()
+    return primary.lower()
+
+
+def model_family(model_id: str) -> str:
+    """Normalize a strata-models id (with optional group prefix / `>fallback`) into its model family (empty when unknown)."""
+    lower = _base_model_id(model_id)
+    if not lower or lower == "unknown":
+        return ""
     for prefix, family in _FAMILY_PREFIXES:
         if lower == prefix or lower.startswith(f"{prefix}-") or lower.startswith(f"{prefix}."):
             return family
@@ -273,7 +297,7 @@ def _verify_counts(report: Mapping[str, Any]) -> tuple[int, int, list[dict[str, 
     ]
     errors = sum(1 for i in issues if str(i.get("severity") or "error") == "error")
     warnings = sum(1 for i in issues if str(i.get("severity") or "") == "warning")
-    if report.get("ok") is False and errors == 0:
+    if report.get("ok") is not True and errors == 0:
         errors = 1
     return errors, warnings, issues
 
@@ -335,9 +359,11 @@ def classify_verdict(
         sanity_all_true=sanity_all_true,
         sanity_problems=sanity_prob_count,
     ):
-        if pass2_completed and pass2_findings is not None and len(pass2_findings) == 0 and len(distinct_families) >= 2:
+        if pass2_findings is None:
+            return "clean_with_notes", False
+        if pass2_completed and len(pass2_findings) == 0 and len(distinct_families) >= 2:
             return "perfect_review", True
-        return "clean_with_notes", False
+        # Otherwise pass 2 ran and failed, found issues, or lacked two distinct served families: fall through.
 
     # Precedence: code_bug > upstream_content > template_curable > clean_with_notes.
     for issue in v_issues:
@@ -427,6 +453,32 @@ def upsert_verdict(
             RoundTriageVerdict.content_hash == content_hash,
         )
     ).first()
+    findings_json = json.dumps([dict(f) for f in findings], ensure_ascii=False)
+    detail_json = json.dumps(dict(detail), ensure_ascii=False)
+    new_url = str(detail.get("flashtap_url") or "")
+
+    def _apply(target: RoundTriageVerdict) -> None:
+        old_detail = cast(dict[str, Any], json.loads(target.detail_json or "{}"))
+        old_url = str(old_detail.get("flashtap_url") or "")
+        if old_url != new_url or target.findings_json != findings_json:
+            target.refinement_run_id = None
+        target.band = band
+        target.template_status = template_status
+        target.verdict = verdict
+        target.perfect_review = perfect_review
+        target.verify_errors = verify_errors
+        target.verify_warnings = verify_warnings
+        target.render_defects = render_defects
+        target.review_findings = review_findings
+        target.sanity_ok = sanity_ok
+        target.sanity_problems = sanity_problems
+        target.model_families_json = json.dumps(list(model_families))
+        target.findings_json = findings_json
+        target.detail_json = detail_json
+        target.review_run_ids_json = json.dumps(list(review_run_ids))
+        target.cost_usd = cost_usd
+        target.updated = now
+
     if existing is None:
         row = RoundTriageVerdict(
             template_id=template_id,
@@ -443,33 +495,32 @@ def upsert_verdict(
             sanity_ok=sanity_ok,
             sanity_problems=sanity_problems,
             model_families_json=json.dumps(list(model_families)),
-            findings_json=json.dumps([dict(f) for f in findings], ensure_ascii=False),
-            detail_json=json.dumps(dict(detail), ensure_ascii=False),
+            findings_json=findings_json,
+            detail_json=detail_json,
             review_run_ids_json=json.dumps(list(review_run_ids)),
             cost_usd=cost_usd,
             created=now,
             updated=now,
         )
         s.add(row)
+        try:
+            s.commit()
+        except IntegrityError:
+            s.rollback()
+            raced = s.scalars(
+                select(RoundTriageVerdict).where(
+                    RoundTriageVerdict.template_id == template_id,
+                    RoundTriageVerdict.version == version,
+                    RoundTriageVerdict.content_hash == content_hash,
+                )
+            ).one()
+            _apply(raced)
+            s.commit()
+            row = raced
     else:
-        existing.band = band
-        existing.template_status = template_status
-        existing.verdict = verdict
-        existing.perfect_review = perfect_review
-        existing.verify_errors = verify_errors
-        existing.verify_warnings = verify_warnings
-        existing.render_defects = render_defects
-        existing.review_findings = review_findings
-        existing.sanity_ok = sanity_ok
-        existing.sanity_problems = sanity_problems
-        existing.model_families_json = json.dumps(list(model_families))
-        existing.findings_json = json.dumps([dict(f) for f in findings], ensure_ascii=False)
-        existing.detail_json = json.dumps(dict(detail), ensure_ascii=False)
-        existing.review_run_ids_json = json.dumps(list(review_run_ids))
-        existing.cost_usd = cost_usd
-        existing.updated = now
+        _apply(existing)
+        s.commit()
         row = existing
-    s.commit()
     s.refresh(row)
     return _to_out(row)
 
@@ -527,14 +578,20 @@ def _fetch_templates(base_url: str, *, status: str | None = None) -> list[dict[s
 
 
 def _default_verify(base_url: str, template_id: str, version: int, seeds: int) -> dict[str, Any]:
-    _, got = rt._http_json(  # pyright: ignore[reportPrivateUsage]
+    status, got = rt._http_json(  # pyright: ignore[reportPrivateUsage]
         "POST",
         f"{base_url}/api/v1/templates/{template_id}/versions/{version}/verify",
         {"mode": "publish", "seeds": seeds},
         accept_statuses=frozenset({400}),
     )
-    if not isinstance(got, Mapping):
-        return {"ok": False, "issues": [{"code": "VERIFY_INVALID", "severity": "error", "message": "non-object"}]}
+    if (
+        not isinstance(got, Mapping)
+        or not isinstance(cast(Mapping[str, Any], got).get("ok"), bool)
+        or not isinstance(cast(Mapping[str, Any], got).get("issues"), list)
+    ):
+        detail = cast(Mapping[str, Any], got).get("detail") if isinstance(got, Mapping) else None
+        msg = str(detail) if detail else f"HTTP {status}: malformed verification response"
+        return {"ok": False, "issues": [{"code": "VERIFY_REQUEST_FAILED", "severity": "error", "message": msg}]}
     return dict(cast(Mapping[str, Any], got))
 
 
@@ -600,6 +657,7 @@ def _triage_one(
     kit_fn: KitFn,
     review_fn: ReviewFn,
     sanity_fn: SanityFn,
+    cost_acc: dict[str, float] | None = None,
 ) -> TriageVerdictOut:
     tid = str(item["id"])
     status = str(item.get("status") or "draft")
@@ -613,10 +671,11 @@ def _triage_one(
     verify_errors, verify_warnings, v_issues = _verify_counts(verify_report)
     cost_usd = 0.0
     run_ids: list[int] = []
-    families = [model_family(reviewer_model)]
+    families: list[str] = []
     pass2_completed = False
     pass2_findings: list[dict[str, Any]] | None = None
     pass2_summary = ""
+    pass2_served = ""
 
     with tempfile.TemporaryDirectory(prefix=f"triage-{tid}-") as d:
         kit_dir, render_issues = kit_fn(tid, version, spec, Path(d))
@@ -635,21 +694,37 @@ def _triage_one(
             notes=render_notes,
         )
         cost_usd += float(res1.run.cost_usd)
+        if cost_acc is not None:
+            cost_acc["total"] = cost_usd
         run_ids.append(res1.run.id)
+        pass1_served = str(res1.run.resolved_model or "")
+        fam1 = model_family(pass1_served)
+        if fam1:
+            families.append(fam1)
         pass1_completed = bool(res1.summary)
         pass1_findings = [f.model_dump() for f in res1.findings]
 
         sanity_res = sanity_fn(tid, spec, sanity_model)
+        raw_sanity_cost = sanity_res.get("cost_usd")
+        if isinstance(raw_sanity_cost, int | float) and not isinstance(raw_sanity_cost, bool):
+            cost_usd += float(raw_sanity_cost)
+            if cost_acc is not None:
+                cost_acc["total"] = cost_usd
         sanity_all_true, sanity_prob_count, sanity_problem_list = _sanity_status(sanity_res)
 
-        if second_model and is_spotless_pass1(
-            verify_errors=verify_errors,
-            verify_warnings=verify_warnings,
-            render_defects=len(render_issues),
-            pass1_completed=pass1_completed,
-            pass1_findings=pass1_findings,
-            sanity_all_true=sanity_all_true,
-            sanity_problems=sanity_prob_count,
+        remaining_for_pass2 = max_item_cost_usd - cost_usd
+        if (
+            second_model
+            and remaining_for_pass2 > 0
+            and is_spotless_pass1(
+                verify_errors=verify_errors,
+                verify_warnings=verify_warnings,
+                render_defects=len(render_issues),
+                pass1_completed=pass1_completed,
+                pass1_findings=pass1_findings,
+                sanity_all_true=sanity_all_true,
+                sanity_problems=sanity_prob_count,
+            )
         ):
             res2 = review_fn(
                 s,
@@ -657,16 +732,21 @@ def _triage_one(
                 model=second_model,
                 solver_model=solver_model,
                 max_turns=max_turns,
-                max_cost_usd=max_item_cost_usd,
+                max_cost_usd=remaining_for_pass2,
                 audio=audio,
                 notes=render_notes,
             )
             cost_usd += float(res2.run.cost_usd)
+            if cost_acc is not None:
+                cost_acc["total"] = cost_usd
             run_ids.append(res2.run.id)
             pass2_completed = bool(res2.summary)
             pass2_findings = [f.model_dump() for f in res2.findings]
             pass2_summary = res2.summary
-            families.append(model_family(second_model))
+            pass2_served = str(res2.run.resolved_model or "")
+            fam2 = model_family(pass2_served)
+            if fam2:
+                families.append(fam2)
 
     all_findings = [*pass1_findings, *(pass2_findings or ())]
     verdict, perfect = classify_verdict(
@@ -681,13 +761,15 @@ def _triage_one(
     )
     detail: dict[str, Any] = {
         "flashtap_url": base_url,
-        "verify_ok": bool(verify_report.get("ok")),
+        "verify_ok": verify_report.get("ok") is True,
         "verify_issues": v_issues,
         "render_issues": list(render_issues),
         "pass1_summary": res1.summary,
         "pass1_model": reviewer_model,
+        "pass1_resolved_model": pass1_served,
         "pass2_summary": pass2_summary,
         "pass2_model": second_model if pass2_findings is not None else None,
+        "pass2_resolved_model": pass2_served if pass2_findings is not None else None,
         "sanity": dict(sanity_res),
         "sanity_problems": sanity_problem_list,
     }
@@ -718,6 +800,7 @@ def run_batch_triage(
     s: Session,
     req: TriageBatchIn,
     *,
+    enforce_configured_url: bool = False,
     verify_fn: VerifyFn | None = None,
     kit_fn: KitFn | None = None,
     review_fn: ReviewFn | None = None,
@@ -725,15 +808,22 @@ def run_batch_triage(
     session_factory: Callable[[], Any] | None = None,
 ) -> TriageBatchOut:
     """Run batch Stage 2 triage ordered live-unreviewed first, then `B0 -> B7`, respecting limit/concurrency/budget."""
-    base_url = resolve_flashtap_url(req.flashtap_url)
+    base_url = resolve_flashtap_url(req.flashtap_url, enforce_configured=enforce_configured_url)
     reviewer_model = req.model or settings.round_review_model()
     solver_model = req.solver_model or settings.round_review_solver_model()
     sanity_model = req.sanity_model or settings.round_spec_sanity_model()
-    if req.second_model and model_family(req.second_model) == model_family(reviewer_model):
-        raise ValueError(
-            f"--second-model ({req.second_model!r}) must belong to a different model family than "
-            f"{reviewer_model!r} (both resolve to {model_family(reviewer_model)!r})."
-        )
+    if _base_model_id(reviewer_model) == _base_model_id(solver_model):
+        raise ValueError(f"--solver-model ({solver_model!r}) must be distinct from --model ({reviewer_model!r}).")
+    if req.second_model:
+        if model_family(req.second_model) == model_family(reviewer_model):
+            raise ValueError(
+                f"--second-model ({req.second_model!r}) must belong to a different model family than "
+                f"{reviewer_model!r} (both resolve to {model_family(reviewer_model)!r})."
+            )
+        if _base_model_id(req.second_model) == _base_model_id(solver_model):
+            raise ValueError(
+                f"--second-model ({req.second_model!r}) must be distinct from --solver-model ({solver_model!r})."
+            )
 
     candidates = _fetch_templates(base_url, status=req.status)
     band_filter = normalize_band(req.band) if req.band else ""
@@ -754,16 +844,38 @@ def run_batch_triage(
     verdicts: list[TriageVerdictOut] = []
     errors: list[dict[str, str]] = []
     spent = 0.0
+    reserved = 0.0
     stopped_reason = ""
     skipped = 0
     lock = threading.Lock()
 
-    if req.concurrency <= 1:
-        for idx, item in enumerate(ordered):
-            if req.max_cost_usd is not None and spent >= req.max_cost_usd:
+    def _reserve() -> float | None:
+        nonlocal reserved, stopped_reason, skipped
+        with lock:
+            if req.max_cost_usd is None:
+                reserved += req.max_item_cost_usd
+                return req.max_item_cost_usd
+            remaining = req.max_cost_usd - (spent + reserved)
+            if remaining <= 0:
                 stopped_reason = "budget_cap"
-                skipped = len(ordered) - idx
-                break
+                skipped += 1
+                return None
+            alloc = min(req.max_item_cost_usd, remaining)
+            reserved += alloc
+            return alloc
+
+    def _settle(alloc: float, actual: float) -> None:
+        nonlocal reserved, spent
+        with lock:
+            reserved -= alloc
+            spent += actual
+
+    if req.concurrency <= 1:
+        for item in ordered:
+            alloc = _reserve()
+            if alloc is None:
+                continue
+            cost_acc = {"total": 0.0}
             try:
                 out = _triage_one(
                     s,
@@ -775,49 +887,50 @@ def run_batch_triage(
                     sanity_model=sanity_model,
                     verify_seeds=req.verify_seeds,
                     max_turns=req.max_turns,
-                    max_item_cost_usd=req.max_item_cost_usd,
+                    max_item_cost_usd=alloc,
                     audio=req.audio,
                     verify_fn=v_fn,
                     kit_fn=k_fn,
                     review_fn=r_fn,
                     sanity_fn=sn_fn,
+                    cost_acc=cost_acc,
                 )
             except Exception as exc:
                 errors.append({"template_id": str(item.get("id") or ""), "error": str(exc)})
                 continue
+            finally:
+                _settle(alloc, cost_acc["total"])
             verdicts.append(out)
-            spent += out.cost_usd
     else:
         open_session = session_factory or db.session
 
         def _worker(item: Mapping[str, Any]) -> TriageVerdictOut | None:
-            nonlocal spent, stopped_reason, skipped
-            with lock:
-                if req.max_cost_usd is not None and spent >= req.max_cost_usd:
-                    stopped_reason = "budget_cap"
-                    skipped += 1
-                    return None
-            with open_session() as ws:
-                out = _triage_one(
-                    ws,
-                    item,
-                    base_url=base_url,
-                    reviewer_model=reviewer_model,
-                    second_model=req.second_model,
-                    solver_model=solver_model,
-                    sanity_model=sanity_model,
-                    verify_seeds=req.verify_seeds,
-                    max_turns=req.max_turns,
-                    max_item_cost_usd=req.max_item_cost_usd,
-                    audio=req.audio,
-                    verify_fn=v_fn,
-                    kit_fn=k_fn,
-                    review_fn=r_fn,
-                    sanity_fn=sn_fn,
-                )
-            with lock:
-                spent += out.cost_usd
-            return out
+            alloc = _reserve()
+            if alloc is None:
+                return None
+            cost_acc = {"total": 0.0}
+            try:
+                with open_session() as ws:
+                    return _triage_one(
+                        ws,
+                        item,
+                        base_url=base_url,
+                        reviewer_model=reviewer_model,
+                        second_model=req.second_model,
+                        solver_model=solver_model,
+                        sanity_model=sanity_model,
+                        verify_seeds=req.verify_seeds,
+                        max_turns=req.max_turns,
+                        max_item_cost_usd=alloc,
+                        audio=req.audio,
+                        verify_fn=v_fn,
+                        kit_fn=k_fn,
+                        review_fn=r_fn,
+                        sanity_fn=sn_fn,
+                        cost_acc=cost_acc,
+                    )
+            finally:
+                _settle(alloc, cost_acc["total"])
 
         with ThreadPoolExecutor(max_workers=req.concurrency) as pool:
             futs = {pool.submit(_worker, item): str(item.get("id") or "") for item in ordered}
@@ -882,6 +995,7 @@ def queue_refinement(
     template_id: str | None = None,
     version: int | str | None = None,
     flashtap_url: str | None = None,
+    enforce_configured_url: bool = False,
     model: str | None = None,
     review_model: str | None = None,
     sanity_model: str | None = None,
@@ -901,8 +1015,16 @@ def queue_refinement(
         verdict_row = s.get(RoundTriageVerdict, verdict_id)
         if verdict_row is None:
             raise KeyError(f"There is no triage verdict {verdict_id}.")
+        if version is not None:
+            parsed_ver = rt.parse_revision_selector(version)
+            if parsed_ver != verdict_row.version:
+                raise ValueError(
+                    f"Cannot override version ({version!r}) when refining verdict #{verdict_row.id} "
+                    f"(recorded for {verdict_row.template_id}@{verdict_row.version}). "
+                    "Target the template id directly to retarget."
+                )
         template_id = verdict_row.template_id
-        version = version if version is not None else verdict_row.version
+        version = verdict_row.version
         findings = cast(list[dict[str, Any]], json.loads(verdict_row.findings_json or "[]"))
         detail = cast(dict[str, Any], json.loads(verdict_row.detail_json or "{}"))
         verify_issues = cast(list[dict[str, Any]], detail.get("verify_issues") or [])
@@ -910,10 +1032,15 @@ def queue_refinement(
         sanity_problems = cast(list[str], detail.get("sanity_problems") or [])
         raw_url = detail.get("flashtap_url")
         stored_url = str(raw_url) if raw_url else None
+        if flashtap_url and stored_url and _canonical_origin(flashtap_url) != _canonical_origin(stored_url):
+            raise ValueError(
+                f"Cannot override Flashtap origin ({flashtap_url!r}) when refining verdict #{verdict_row.id} "
+                f"(recorded from {stored_url!r})."
+            )
 
     if not template_id:
         raise ValueError("Specify a triage verdict id or a template id to refine.")
-    base_url = resolve_flashtap_url(flashtap_url or stored_url)
+    base_url = resolve_flashtap_url(flashtap_url or stored_url, enforce_configured=enforce_configured_url)
     fetched = rt.fetch_template_revision(base_url, template_id, selector=version)
     if fetched is None:
         raise RuntimeError(f"Flashtap returned no revision for template {template_id!r}.")
@@ -952,9 +1079,18 @@ def queue_refinement(
         max_cost_usd=max_cost_usd,
     )
     if verdict_row is not None:
-        verdict_row.refinement_run_id = run.id
-        verdict_row.updated = datetime.datetime.now(datetime.UTC)
-        s.commit()
+        try:
+            verdict_row.refinement_run_id = run.id
+            verdict_row.updated = datetime.datetime.now(datetime.UTC)
+            s.commit()
+        except Exception:
+            s.rollback()
+            # Prevent an unlinked queued job from incurring spend after a failed verdict acknowledgment.
+            orphan = s.get(type(run), run.id)
+            if orphan is not None and orphan.status == "queued":
+                orphan.status = "failed"
+                s.commit()
+            raise
     summary = worker.step_one(s, run.id) if execute else store.get_run(s, run.id)
     ver_num = provenance.get("version")
     return RefinementQueuedOut(

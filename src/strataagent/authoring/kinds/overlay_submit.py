@@ -103,6 +103,7 @@ def submit_overlay_draft(
         "spec": dict(spec),
         "author": "strata-agent",
         "author_run_id": str(author_run_id),
+        "idempotency_key": f"{overlay_kind}:{overlay_id}:run:{author_run_id}",
     }
     if note:
         payload["note"] = note[:MAX_NOTE_LEN]
@@ -168,9 +169,17 @@ def record_overlay_result(
         note=note,
         review_summary=summary,
     )
-    ver_obj = cast(dict[str, Any], result.get("version") or {})
+    raw_ver = result.get("version")
+    if not isinstance(raw_ver, Mapping):
+        raise RuntimeError(f"Flashtap overlay submission for {overlay_id} returned no version object.")
+    ver_obj = cast(Mapping[str, Any], raw_ver)
     ver_num = ver_obj.get("version")
-    content_hash = str(ver_obj.get("content_hash") or "")
+    content_hash = ver_obj.get("content_hash")
+    if isinstance(ver_num, bool) or not isinstance(ver_num, int) or ver_num < 1:
+        raise RuntimeError(f"Flashtap overlay submission for {overlay_id} returned invalid version {ver_num!r}.")
+    if not isinstance(content_hash, str) or not content_hash.strip():
+        raise RuntimeError(f"Flashtap overlay submission for {overlay_id} returned no content_hash.")
+    content_hash = content_hash.strip()
     record = {
         "overlay_id": overlay_id,
         "overlay_kind": overlay_kind,

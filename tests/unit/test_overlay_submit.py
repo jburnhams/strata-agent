@@ -275,3 +275,46 @@ def test_story_and_lesson_submit_passing_drafts_idempotently(db_session: Session
         pytest.raises(RuntimeError, match="non-object JSON"),
     ):
         osb.submit_overlay_draft(bad_base, "x", overlay_kind="story", spec=STORY, author_run_id="1")
+
+    # Incomplete acknowledgement never stores a submission artifact (stays retryable)
+    for bad_ack in (
+        {},
+        {"version": {"version": True, "content_hash": "abc"}},
+        {"version": {"version": 1, "content_hash": ""}},
+    ):
+        with _overlay_server(lambda _p, _b, ack=bad_ack: (201, ack)) as (ack_base, _):
+            bad_sess = runner.new_session(
+                KINDS["story"],
+                {"overlay_id": "share-nuts", "_flashtap_url": ack_base},
+                {"author": "m", "judge": "m", "sanity": "m"},
+            )
+            bad_sess.passed = STORY
+            bad_sess.passed_version = 1
+            bad_run = engine.create_run(
+                db_session,
+                engine.RunSpec(
+                    template_name="authoring.story",
+                    system_prompt="s",
+                    model="m",
+                    priority="high",
+                    initial_user_message="u",
+                ),
+            )
+            with pytest.raises(RuntimeError, match=r"version|content_hash"):
+                osb.record_overlay_result(
+                    db_session,
+                    bad_sess,
+                    bad_run,
+                    tmp_path,
+                    overlay_kind="story",
+                    submission_artifact_kind=osb.STORY_SUBMISSION_ARTIFACT_KIND,
+                )
+            assert (
+                db_session.scalars(
+                    select(Artifact).where(
+                        Artifact.kind == osb.STORY_SUBMISSION_ARTIFACT_KIND,
+                        Artifact.produced_by_run_id == bad_run.id,
+                    )
+                ).first()
+                is None
+            )

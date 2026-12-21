@@ -86,7 +86,11 @@ def _detail(
 
 
 @contextmanager
-def _fake_flashtap(details: dict[str, dict[str, Any]]) -> Generator[tuple[str, list[dict[str, Any]]]]:
+def _fake_flashtap(
+    details: dict[str, dict[str, Any]],
+    *,
+    verify_response: tuple[int, Any] = (200, {"ok": True, "issues": []}),
+) -> Generator[tuple[str, list[dict[str, Any]]]]:
     seen: list[dict[str, Any]] = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -134,7 +138,7 @@ def _fake_flashtap(details: dict[str, dict[str, Any]]) -> Generator[tuple[str, l
             body = json.loads(self.rfile.read(length).decode("utf-8")) if length else None
             seen.append({"method": "POST", "path": self.path, "body": body})
             if self.path.endswith("/verify"):
-                self._send(200, {"ok": True, "issues": []})
+                self._send(*verify_response)
                 return
             self._send(404, {"detail": "not found"})
 
@@ -154,7 +158,12 @@ def _fake_flashtap(details: dict[str, dict[str, Any]]) -> Generator[tuple[str, l
 
 
 def _review_res(
-    run_id: int, *, summary: str = "clean", findings: list[fnd.Finding] | None = None, cost: float = 0.05
+    run_id: int,
+    *,
+    summary: str = "clean",
+    findings: list[fnd.Finding] | None = None,
+    cost: float = 0.05,
+    resolved_model: str = "claude-haiku-5-5-api",
 ) -> rr.RoundReviewResult:
     now = datetime.datetime(2026, 12, 21, tzinfo=datetime.UTC)
     return rr.RoundReviewResult(
@@ -164,8 +173,8 @@ def _review_res(
             template_version=1,
             status="done",
             priority="high",
-            model="m",
-            resolved_model="m",
+            model=resolved_model,
+            resolved_model=resolved_model,
             pending_llm_job_id=None,
             parent_run_id=None,
             pipeline_run_id=None,
@@ -272,7 +281,7 @@ def test_classify_verdict_covers_every_bucket_and_precedence() -> None:
         model_families=["anthropic", "google"],
     ) == ("perfect_review", True)
 
-    # Spotless with only 1 model family (or same family twice) -> clean_with_notes, never perfect_review
+    # Spotless with only 1 model family (or same family twice, or unknown family) -> clean_with_notes, never perfect_review
     assert triage.classify_verdict(
         verify_report=clean_verify,
         render_issues=[],
@@ -283,6 +292,37 @@ def test_classify_verdict_covers_every_bucket_and_precedence() -> None:
         sanity_result=_sanity_ok(),
         model_families=["anthropic", "anthropic"],
     ) == ("clean_with_notes", False)
+    assert triage.classify_verdict(
+        verify_report=clean_verify,
+        render_issues=[],
+        pass1_completed=True,
+        pass1_findings=[],
+        pass2_completed=True,
+        pass2_findings=[_finding("major", "feedback")],
+        sanity_result=_sanity_ok(),
+        model_families=["anthropic", "google"],
+    ) == ("template_curable", False)
+    assert triage.classify_verdict(
+        verify_report=clean_verify,
+        render_issues=[],
+        pass1_completed=True,
+        pass1_findings=[],
+        pass2_completed=True,
+        pass2_findings=[_finding("major", "words")],
+        sanity_result=_sanity_ok(),
+        model_families=["anthropic", "google"],
+    ) == ("upstream_content", False)
+    # Missing `ok` field in verify report counts as an error (never spotless)
+    assert triage.classify_verdict(
+        verify_report={"detail": "bad request"},
+        render_issues=[],
+        pass1_completed=True,
+        pass1_findings=[],
+        sanity_result=_sanity_ok(),
+        model_families=["anthropic"],
+    ) == ("template_curable", False)
+    assert triage.model_family("unknown") == ""
+    assert triage.model_family("") == ""
 
     # Verify warning or minor finding or sanity problem note -> clean_with_notes
     assert triage.classify_verdict(
@@ -404,7 +444,7 @@ def test_batch_triage_ordering_second_model_budget_and_concurrency(
         ),
     }
     with _fake_flashtap(details) as (base, _seen):
-        # Same model family rejected up front
+        # Same model family or solver conflict rejected up front
         with pytest.raises(ValueError, match="different model family"):
             triage.run_batch_triage(
                 db_session,
@@ -412,9 +452,28 @@ def test_batch_triage_ordering_second_model_budget_and_concurrency(
                     flashtap_url=base, model="claude-haiku-5-5-api", second_model="claude-sonnet-5-5-api"
                 ),
             )
+        with pytest.raises(ValueError, match="distinct from --solver-model"):
+            triage.run_batch_triage(
+                db_session,
+                triage.TriageBatchIn(
+                    flashtap_url=base,
+                    model="claude-haiku-5-5-api",
+                    second_model="gemini-3.8-flash-api",
+                    solver_model="free:gemini-3.8-flash-api",
+                ),
+            )
+        with pytest.raises(ValueError, match="distinct from --model"):
+            triage.run_batch_triage(
+                db_session,
+                triage.TriageBatchIn(
+                    flashtap_url=base,
+                    model="claude-haiku-5-5-api",
+                    solver_model="free:claude-haiku-5-5-api",
+                ),
+            )
 
         called: list[tuple[str, str]] = []
-        seq = iter(range(1, 20))
+        seq = iter(range(1, 30))
 
         def fake_verify(_url: str, tid: str, _v: int, _seeds: int) -> dict[str, Any]:
             if tid == "draft_b2":
@@ -429,12 +488,12 @@ def test_batch_triage_ordering_second_model_budget_and_concurrency(
         def fake_review(_s: Session, kit_dir: Path, *, model: str, **_kw: Any) -> rr.RoundReviewResult:
             called.append((kit_dir.name, model))
             findings = [fnd.Finding.model_validate(_finding("major", "feedback"))] if kit_dir.name == "draft_b0" else []
-            return _review_res(next(seq), findings=findings, cost=0.10)
+            return _review_res(next(seq), findings=findings, cost=0.10, resolved_model=model)
 
         def fake_sanity(_tid: str, _spec: dict[str, Any], _model: str) -> dict[str, Any]:
-            return _sanity_ok()
+            return {**_sanity_ok(), "cost_usd": 0.01}
 
-        # Sequential with limit=3, only_unreviewed=True, budget stops after 2nd item? Check exact spend:
+        # Sequential with limit=3, only_unreviewed=True
         batch = triage.run_batch_triage(
             db_session,
             triage.TriageBatchIn(
@@ -443,7 +502,8 @@ def test_batch_triage_ordering_second_model_budget_and_concurrency(
                 limit=3,
                 model="claude-haiku-5-5-api",
                 second_model="gemini-3.8-flash-api",
-                max_cost_usd=0.35,
+                solver_model="free:nemotron-3.5-super-vl-free-opencode",
+                max_cost_usd=0.50,
             ),
             verify_fn=fake_verify,
             kit_fn=fake_kit,
@@ -467,18 +527,42 @@ def test_batch_triage_ordering_second_model_budget_and_concurrency(
         assert batch.verdicts[0].model_families == ["anthropic", "google"]
         assert batch.verdicts[1].verdict == "template_curable"
         assert batch.verdicts[2].verdict == "template_curable"
-        assert batch.spent_usd == pytest.approx(0.4)
+        assert batch.spent_usd == pytest.approx(0.43)
+        assert batch.spent_usd <= 0.50
 
-        # Upsert updates same (template_id, version, content_hash) instead of duplicating
-        before_count = len(triage.list_verdicts(db_session, template_id="live_b5"))
-        assert before_count == 1
+        # If pass 2 falls back to the same family as pass 1, never certify perfect_review
+        same_family_batch = triage.run_batch_triage(
+            db_session,
+            triage.TriageBatchIn(
+                flashtap_url=base,
+                status="live",
+                only_unreviewed=True,
+                model="claude-haiku-5-5-api",
+                second_model="gemini-3.8-flash-api",
+                solver_model="free:nemotron-3.5-super-vl-free-opencode",
+            ),
+            verify_fn=fake_verify,
+            kit_fn=fake_kit,
+            review_fn=lambda _s, _k, *, model, **_kw: _review_res(
+                next(seq), cost=0.05, resolved_model="claude-sonnet-5-5-api"
+            ),
+            sanity_fn=lambda _t, _s, _m: _sanity_ok(),
+        )
+        assert same_family_batch.verdicts[0].perfect_review is False
+        assert same_family_batch.verdicts[0].verdict == "clean_with_notes"
+        assert same_family_batch.verdicts[0].model_families == ["anthropic"]
+
+        # Upsert updates same (template_id, version, content_hash) instead of duplicating;
+        # budget reservation stops before oversubscribing max_cost_usd
+        assert len(triage.list_verdicts(db_session, template_id="live_b5")) == 1
         batch_cap = triage.run_batch_triage(
             db_session,
             triage.TriageBatchIn(
                 flashtap_url=base,
                 only_unreviewed=True,
                 model="claude-haiku-5-5-api",
-                max_cost_usd=0.05,
+                solver_model="free:nemotron-3.5-super-vl-free-opencode",
+                max_cost_usd=0.11,
             ),
             verify_fn=fake_verify,
             kit_fn=fake_kit,
@@ -488,7 +572,30 @@ def test_batch_triage_ordering_second_model_budget_and_concurrency(
         assert batch_cap.stopped_reason == "budget_cap"
         assert batch_cap.processed == 1
         assert batch_cap.skipped == 2
+        assert batch_cap.spent_usd <= 0.11
         assert len(triage.list_verdicts(db_session, template_id="live_b5")) == 1
+
+        # Cost from completed pass 1 is still debited when sanity_fn raises
+        def boom_sanity(_t: str, _s: dict[str, Any], _m: str) -> dict[str, Any]:
+            raise RuntimeError("sanity failed")
+
+        err_cost = triage.run_batch_triage(
+            db_session,
+            triage.TriageBatchIn(
+                flashtap_url=base,
+                only_unreviewed=True,
+                limit=1,
+                model="claude-haiku-5-5-api",
+                solver_model="free:nemotron-3.5-super-vl-free-opencode",
+            ),
+            verify_fn=fake_verify,
+            kit_fn=fake_kit,
+            review_fn=fake_review,
+            sanity_fn=boom_sanity,
+        )
+        assert err_cost.processed == 0
+        assert err_cost.errors == [{"template_id": "live_b5", "error": "sanity failed"}]
+        assert err_cost.spent_usd == pytest.approx(0.10)
 
         # Concurrent execution with real sessions + per-item error capture
         def flaky_review(_s: Session, kit_dir: Path, *, model: str, **_kw: Any) -> rr.RoundReviewResult:
@@ -580,6 +687,22 @@ def test_refinement_handoff_http_routes_and_cli(
         assert client.get(f"/api/round-review/triage/{verdict.id}").json()["template_id"] == "matching"
         assert client.get("/api/round-review/triage/999999").status_code == 404
 
+        # HTTP POST routes enforce configured FLASHTAP_URL origin (rejecting unapproved/unconfigured destinations)
+        monkeypatch.delenv("FLASHTAP_URL", raising=False)
+        assert client.post(f"/api/round-review/triage/{verdict.id}/refine", json={}).status_code == 400
+        assert (
+            client.post("/api/round-review/triage", json={"flashtap_url": "http://127.0.0.1:9999"}).status_code == 400
+        )
+        monkeypatch.setenv("FLASHTAP_URL", base)
+        assert (
+            client.post(
+                f"/api/round-review/triage/{verdict.id}/refine", json={"flashtap_url": "http://evil.invalid"}
+            ).status_code
+            == 400
+        )
+        with pytest.raises(ValueError, match="Cannot override version"):
+            triage.queue_refinement(db_session, verdict_id=verdict.id, version=99)
+
         # One-click refine via HTTP queues a worker-ready round_template run pre-loaded from DB + findings
         resp = client.post(f"/api/round-review/triage/{verdict.id}/refine", json={"max_turns": 12})
         assert resp.status_code == 200
@@ -599,7 +722,9 @@ def test_refinement_handoff_http_routes_and_cli(
         assert spec.context["kind"] == "round_template"
         assert spec.context["brief"]["starting_revision"]["version"] == 2
         assert spec.context["brief"]["base_template"]["id"] == "matching"
-        assert "_flashtap_url" not in rt.ROUND_TEMPLATE.public(spec.context["brief"])
+        public_brief = rt.ROUND_TEMPLATE.public(spec.context["brief"])
+        assert "_flashtap_url" not in public_brief
+        assert "source_url" not in public_brief["starting_revision"]
         # Confirm worker tool rebuild succeeds with no mismatch
         rebuilt = authoring_runner.tools_for_run(run)
         assert rebuilt is not None
@@ -624,9 +749,56 @@ def test_refinement_handoff_http_routes_and_cli(
         monkeypatch.setattr(triage, "_default_review", lambda _s, _k, **_kw: _review_res(101, cost=0.01))
         monkeypatch.setattr(triage, "_default_sanity", lambda _t, _s, _m: _sanity_ok())
         summary_dir = tmp_path / "triage-out"
-        assert cli.main(["round-review", "--templates", "--flashtap-url", base, "--out", str(summary_dir)]) == 0
+        assert (
+            cli.main(
+                [
+                    "round-review",
+                    "--templates",
+                    "--flashtap-url",
+                    base,
+                    "--solver-model",
+                    "free:nemotron-3.5-super-vl-free-opencode",
+                    "--out",
+                    str(summary_dir),
+                ]
+            )
+            == 0
+        )
         assert (summary_dir / "triage-summary.json").is_file()
         assert "clean_with_notes" in capsys.readouterr().out
+
+        # Re-triage with changed findings clears stale refinement_run_id
+        changed = triage.upsert_verdict(
+            db_session,
+            template_id="matching",
+            version=2,
+            content_hash="abc123",
+            band="B1",
+            template_status="live",
+            verdict="clean_with_notes",
+            perfect_review=False,
+            verify_errors=0,
+            verify_warnings=0,
+            render_defects=0,
+            review_findings=0,
+            sanity_ok=True,
+            sanity_problems=0,
+            model_families=["anthropic"],
+            findings=[],
+            detail={"flashtap_url": base},
+            review_run_ids=[10],
+            cost_usd=0.02,
+        )
+        assert changed.refinement_run_id is None
+
+        # _default_verify rejects HTTP 400 error body lacking ok/issues
+        with pytest.raises(ValueError, match="http"):
+            triage.resolve_flashtap_url("ftp://bad.invalid")
+        with _fake_flashtap({}, verify_response=(400, {"detail": "bad verify request"})) as (empty_base, _):
+            bad_report = triage._default_verify(empty_base, "missing", 1, 10)
+            assert bad_report["ok"] is False
+            assert bad_report["issues"][0]["code"] == "VERIFY_REQUEST_FAILED"
+            assert "bad verify request" in bad_report["issues"][0]["message"]
 
         # CLI error branches
         with pytest.raises(SystemExit):
