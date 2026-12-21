@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-21 (`claude/review-small-fast`)
+
+**The review harness can use the `small-fast` group**
+Jonathan: a review's model call waited 900 s on a slow small model (Savant), so the live harness moves to strata-models' new `small-fast` group (Haiku for now, strata-models #395).
+- `review_model` can name `small-fast`: `review.context.is_group` knows it (no `>free` fallback is added to it) and the default `review_context_limits` gain `small-fast=100000`, Haiku's limit.
+- The live setting is changed (`strata-agent set review_model small-fast`) once #395 is deployed; the old value was `small|glm-5.3-opencode-go-api>free|claude-haiku-5-5-api>free`.
+
 ## 2026-12-21
 
 **Run the full repeated SVG-authored comparison and repair scorer lineage**
