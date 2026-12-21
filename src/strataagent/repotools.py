@@ -728,22 +728,8 @@ class _GrepOpts:
     only: bool
 
 
-def _joined_patterns(args: dict[str, Any]) -> dict[str, Any]:
-    """`patterns: [a, b]` (agents keep passing it) searches for any of them: one alternation, each part escaped when `fixed`."""
-    many = args.get("patterns")
-    if args.get("pattern") or not isinstance(many, list):
-        return args
-    parts = [p for p in many if isinstance(p, str) and p]
-    if not parts:
-        return args
-    fixed = bool(args.get("fixed"))
-    joined = "|".join(f"({re.escape(p) if fixed else p})" for p in parts)
-    return {**{k: v for k, v in args.items() if k not in ("patterns", "fixed")}, "pattern": joined}
-
-
 def make_grep(ws: RepoView) -> ToolSpec:
     def search(_ctx: ToolContext, args: dict[str, Any], notes: list[str]) -> ToolResult:
-        args = _joined_patterns(args)
         pattern = str(args.get("pattern") or "")
         if not pattern:
             return err("pattern is required.")
@@ -864,11 +850,6 @@ def make_grep(ws: RepoView) -> ToolSpec:
             "type": "object",
             "properties": {
                 "pattern": {"type": "string"},
-                "patterns": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Several patterns at once: lines matching any of them (instead of `pattern`).",
-                },
                 "paths": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -912,7 +893,7 @@ def make_grep(ws: RepoView) -> ToolSpec:
                     "description": "Revision to search: `head` (default), `base` (before this PR), or a commit sha, tag or branch.",
                 },
             },
-            "required": [],
+            "required": ["pattern"],
         },
         handler=handle,
         read_only=True,

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from strata_python import oslib
 from strata_python.gitrepo import checkout
 
-from strataagent.review import tools
+from strataagent.review import batching, tools
 from strataagent.review.config import CheckSpec
 from strataagent.review.diff import build_diff
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
@@ -230,13 +230,18 @@ def test_a_timed_out_check_leaves_no_child_running(
     assert not oslib.pid_alive(pid)  # the grandchild was stopped with the check
 
 
-def test_grep_accepts_patterns_and_survives_one_bad_path(ws: tools.ReviewWorkspace, db_session: Session) -> None:
-    several = call(tools.make_grep(ws), db_session, patterns=["def total", "def average"])
-    assert not several.is_error
-    assert "def total" in several.text
-    assert "def average" in several.text
-    literal = call(tools.make_grep(ws), db_session, patterns=["a.b("], fixed=True)
-    assert not literal.is_error
+def test_grep_patterns_survive_being_sent_as_a_string(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    grep = batching.batch_tools([tools.make_grep(ws)])[0]
+    for patterns in (["def total(", "def average("], '["def total(", "def average("]'):
+        out = call(grep, db_session, patterns=patterns, fixed=True)
+        assert "def total(" in out.text.split("=== grep def average(")[0]
+        assert "def average(" in out.text.split("=== grep def average(")[1]
+    mashed = call(grep, db_session, patterns='["def total"], "paths": ["tests"]')
+    assert "No matches" in mashed.text
+    assert "Error" in call(grep, db_session, patterns="[not json").text
+
+
+def test_grep_leaves_out_one_bad_path(ws: tools.ReviewWorkspace, db_session: Session) -> None:
     mixed = call(tools.make_grep(ws), db_session, pattern="def", paths=["../x", "src"])
     assert not mixed.is_error
     assert "paths left out" in mixed.text

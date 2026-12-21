@@ -4,11 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-21
 
-**Review tools: Grep `patterns`, a bad path no longer sinks a search, ReadFile past the end**
-Fixes problem-report groups #180, #193, #288, #296 and #317 (live store), which cost review runs turns.
+**Review tools: Grep `patterns` sent as a string, a bad path, ReadFile past the end, Complete errors together**
+Fixes problem-report groups #180, #233, #269, #288 and #317 (live store), which cost review runs turns.
 
-- `src/strataagent/repotools.py`: `Grep` accepts `patterns: [a, b]` (any of them; escaped when `fixed`); an unusable entry in `paths` is left out with a note instead of failing the call (an error only when no path is usable); `ReadFile` with a start past the end shows the last window and says so, instead of an error. `tests/unit/test_review_tools.py`.
-- Not changed: `Complete` still requires an explicit `findings` (a decision in `review/tools.py`); the groups asking otherwise (#233, #269) stay open.
+- `src/strataagent/review/batching.py`: `patterns` and `reads` sent as a JSON string (the cause of "pattern is required" in #180), with any arguments run into the same string, are read as meant. `src/strataagent/review/mentions.py`: Q&A runs get the same batch arguments.
+- `src/strataagent/repotools.py`: `Grep` leaves an unusable entry in `paths` out with a note instead of failing (an error only when none is usable); `ReadFile` with a start past the end shows the last window and says so.
+- `src/strataagent/tools.py`: `Complete` returns `status`, `summary` and verification problems together. `src/strataagent/review/tools.py`: `findings` is listed as required in the review's `Complete` schema (it was already required by the check).
 
 ## 2026-12-20
 
