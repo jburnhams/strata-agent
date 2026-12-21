@@ -1,6 +1,6 @@
 # One authoring engine, a kind for each artifact
 
-Status: **shared revision, selected tool groups and replay mechanisms built for eight kinds** (2026-12-20): round spec, lesson, story, SVG-source diagram, structured-shape diagram, redraw, direct SVG vectorisation and scene-candidate vectorisation. Agent-design §4j, amended for this practical consolidation, is the contract. The invariant is the durable lifecycle, not a mandatory tool roster, model-judge style or edit language. The diagram-first session and vector legacy path remain available for comparison; redraw pixel tools come from the shared `redraw/pixeltools.py` library, not the deleted harness. Domain tools are reused rather than rewritten.
+Status: **shared revision, selected tool groups and replay mechanisms built for nine kinds** (2026-12-21): universal round template (`round_template`), legacy round spec (`round_spec`), lesson, story, SVG-source diagram, structured-shape diagram, redraw, direct SVG vectorisation and scene-candidate vectorisation. Agent-design §4j, amended for this practical consolidation, is the contract. The invariant is the durable lifecycle, not a mandatory tool roster, model-judge style or edit language. The diagram-first session and vector legacy path remain available for comparison; redraw pixel tools come from the shared `redraw/pixeltools.py` library, not the deleted harness. Domain tools are reused rather than rewritten.
 
 ## What is the same today, and what is copied
 
@@ -27,8 +27,9 @@ strataagent/authoring/
   runner.py     run_authoring(kind, brief): models rule, engine run, result, candidates
   candidates.py the candidate table and its queries
 
-  kinds/        round_spec, lesson, story, diagram_svg, diagram_shapes, redraw,
-                vectorise_svg (direct submission), vectorise_scene (regions and fitted candidates)
+  kinds/        round_template, round_spec (legacy), lesson, story, diagram_svg,
+                diagram_shapes, redraw, vectorise_svg (direct submission),
+                vectorise_scene (regions and fitted candidates)
 
 ```
 
@@ -85,7 +86,18 @@ New to this repo. Flashtap's database already has the shape for stories (`storie
 
 Flashtap's `stories*` tables stay as they are; they are Flashtap's. The Story kind, when ported, writes `authoring_*` rows and Flashtap reads them or keeps its own copy.
 
-## First kind: a round spec
+## Universal round template (`round_template`, Phase 4B)
+
+`authoring/kinds/round_template.py` supersedes the legacy TOML-only `round_spec` kind for Flashtap authoring while keeping `round_spec` registered so historical runs stay readable and replayable. `strata-agent` never imports Flashtap; all interaction uses HTTP or the Flashtap CLI:
+
+- **Brief.** `{template_id, request?, base_template?, note?, verify_seeds?, review_seeds?, author_run_id?}` (`mode` is accepted as a legacy alias for `template_id`). Pass `--flashtap-url URL` on `strata-agent author` (or `FLASHTAP_URL`) to route capabilities, verify, and draft submission over HTTP without exposing the endpoint in the model-visible brief.
+- **Artifact & patch.** Full `RoundTemplate` JSON object (`schema_version = 1`), edited by exact text replacement (`{"changes": [{"before", "after"}]}`) over canonical `indent=2, sort_keys=True` JSON or rewritten whole.
+- **Sources & capabilities.** `kind_sources` fetches `GET /api/v1/templates/capabilities` (or `flashtap templates capabilities --json`) and stores it as the `capabilities` artifact so the author reads all registered generators, `ParamsModel`/`DataModel`/`ExtensionsModel` schemas, `allowed_mechanics`, `allowed_scoring`, `placeholders` (when supplied), `input_sources`, and pinned `snapshots` via `Read`/`Grep`. When available, `flashtap kinds sources --template-file <json>` (for `base_template`) or `flashtap kinds sources <template_id>` (DB fallback) supplies `kind-dossier` and `word-table`; a brand-new template id absent from Flashtap's DB proceeds with `capabilities` alone.
+- **Code checks.** Runs `POST /api/v1/templates/verify` (or `flashtap templates verify --file <json> --mode draft --seeds 200 --json`) on every edit turn. Every `severity == "error"` issue blocks completion and surfaces `stage:code`, JSON Pointer `path`, optional `step`/`seed`, `message`, and `hint`; warnings are forwarded to human reviewers without blocking drafts.
+- **Review & sanity.** Builds a DB-backed kit with `flashtap kinds kit --template-file <json>` (or `--template <id>@<version>` helper), loads the draft into a throwaway `FLASHTAP_HOME` via `flashtap templates save` (no `FLASHTAP_SPEC_FILES`), starts `flashtap serve`, runs `web/scripts/review-shots.mjs` (consuming render-check findings from `render-checks.json` or `kit.json`), and runs blind `round-review`. Blocking render-check issues (`error`, `blocker`, `major`) fail `review_passes` alongside non-advisory blocking findings.
+- **Draft submission.** When a `flashtap_url` is configured, `record_result` idempotently posts passing drafts via `POST /api/v1/templates/{id}/versions` with `author="strata-agent"`, `author_run_id`, `note`, and `review_summary`, records a `round_template_submission` artifact, and writes `AuthoringChoice.adoption`. Human promotion to `live` happens on Flashtap `/kinds` (replacing `adopt.py` regex bumps).
+
+## Legacy kind: a round spec (`round_spec`)
 
 The brief says what the round is for (skill, level range, what a child does) and which pool and board it may use (`flashtap.specs`: pools, `pick_picture` shape); the artifact is one `specs/<mode>.toml`; the patch is exact replacement on that file. It cannot invent a pool or a board: when the brief needs one, the author says so and the run ends `needs_code`.
 
@@ -142,4 +154,4 @@ On a proportion of runs the author also gets `run_python`: a sandbox where `arti
 
 ## The Authoring page
 
-`/authoring` lists the runs and `/authoring/:id` shows one: the brief, the models, the sources it was checked against, and every version with its text, the diff from its parent and each reader's summary and problems (`src/strataagent/authoring/saved.py`; read only). A person reads a run here, then adopts a version by hand (for a round spec, `flashtap kinds adopt --spec FILE` in a Flashtap worktree).
+`/authoring` lists the runs and `/authoring/:id` shows one: the brief, the models, the sources it was checked against, and every version with its text, the diff from its parent and each reader's summary and problems (`src/strataagent/authoring/saved.py`; read only). Passing `round_template` runs save drafts to Flashtap via `POST /api/v1/templates/{id}/versions` when `--flashtap-url` / `FLASHTAP_URL` is configured, and a person promotes them to `live` on Flashtap `/kinds` (legacy `round_spec` runs were adopted by hand with `flashtap kinds adopt`).

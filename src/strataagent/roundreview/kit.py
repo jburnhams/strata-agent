@@ -78,12 +78,27 @@ def dossier(kit: Kit) -> str:
     return json.dumps(kit.kind, ensure_ascii=False, indent=1)
 
 
+def kind_id(doc_kind: Mapping[str, Any]) -> str:
+    """Stable identifier for a kit's kind/template (`mode` on legacy kits, `id` on template kits)."""
+    return str(doc_kind.get("mode") or doc_kind.get("id") or "")
+
+
+def kind_name(doc_kind: Mapping[str, Any]) -> str:
+    """Display title for a kit's kind/template (`name` on legacy kits, `title` on template kits)."""
+    return str(doc_kind.get("name") or doc_kind.get("title") or kind_id(doc_kind))
+
+
+def steps_of(doc_kind: Mapping[str, Any]) -> list[Json]:
+    """Step ladder entries (`levels` on legacy kits, `steps` on template kits)."""
+    return cast(list[Json], doc_kind.get("levels") or doc_kind.get("steps") or [])
+
+
 def notes_block(kit: Kit, extra: Sequence[str] = ()) -> str:
     """Instructions to the reviewer at every level, as text for the first message: those the caller gave this run (`--note`),
     those the kit carries for the whole kind (`notes` in kit.json), then each step's (`levels[n].notes`, also shown by
     ShowRound for a round of that step) and any round's own (`notes` on the round, also shown by ShowRound)."""
     parts = [f"- {n}" for n in (*extra, *cast(list[str], kit.doc.get("notes") or []))]
-    for n, step in enumerate(cast(list[Json], kit.kind.get("levels") or [])):
+    for n, step in enumerate(steps_of(kit.kind)):
         parts += [f"- Step {n}: {t}" for t in cast(list[str], step.get("notes") or [])]
     for r in kit.rounds:
         parts += [f"- Round {r['id']}: {t}" for t in cast(list[str], r.get("notes") or [])]
@@ -95,12 +110,13 @@ def render_blind(kit: Kit, r: Mapping[str, Any], *, notes: bool = True) -> str:
     instructions to the reviewer for the round and its step: never given to the blind solver, which answers as a learner."""
     b = cast(Json, r["blind"])
     level = r.get("level")
-    steps = cast(list[Json], kit.kind.get("levels") or [])
-    out = [f"ROUND {r['id']}  ({kit.kind['name']}, mechanic {r['mechanic']})"]
+    steps = steps_of(kit.kind)
+    out = [f"ROUND {r['id']}  ({kind_name(kit.kind)}, mechanic {r['mechanic']})"]
     if level is not None and 0 <= int(level) < len(steps):
         s = steps[int(level)]
         aids = [k for k in ("heard", "unaided") if s.get(k)]
-        out.append(f"Step {level}: {s['says']}" + (f"  [aids taken away: {', '.join(aids)}]" if aids else ""))
+        label = s.get("says") or s.get("label") or ""
+        out.append(f"Step {level}: {label}" + (f"  [aids taken away: {', '.join(aids)}]" if aids else ""))
     out.append(f"Heading shown: {b.get('prompt')!r}")
     if b.get("say") != b.get("prompt"):
         out.append(f"Said aloud (differs from the heading): {b.get('say')!r}")

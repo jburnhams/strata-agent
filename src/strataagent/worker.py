@@ -20,7 +20,7 @@ from strataagent.builtins import keel_builtin_tools, make_ask_user_tool
 from strataagent.continuations import statuses_for
 from strataagent.diagrams import harness as diagram_harness
 from strataagent.lessons import harness as lesson_harness
-from strataagent.models import AgentRun, PipelineRun
+from strataagent.models import AgentRun, AuthoringRun, PipelineRun
 from strataagent.stories import harness as story_harness
 from strataagent.tools import ToolGroup, ToolOverride, make_complete_tool
 from strataagent.vectorise import agent_harness
@@ -267,6 +267,26 @@ def tick(
         )
     )
     touched.extend(_finish(s, row, artifact_root) for row in unfinished if not _superseded(s, row))
+
+    # Standalone terminal authoring runs whose domain finalization stayed `finalizing` (e.g., Flashtap outage).
+    unfinished_authoring = list(
+        s.scalars(
+            select(AgentRun)
+            .join(AuthoringRun, AuthoringRun.run_id == AgentRun.id)
+            .where(
+                AuthoringRun.status == authoring_runner.FINALIZING_STATUS,
+                AgentRun.status.in_(engine.TERMINAL_STATUSES),
+            )
+        )
+    )
+    for row in unfinished_authoring:
+        if _superseded(s, row):
+            continue
+        try:
+            touched.append(_finish(s, row, artifact_root))
+        except Exception:
+            logger.exception("retrying finalizing authoring run %s failed", row.id)
+            s.rollback()
 
     resumed = engine.resume_waiting_runs(s, llm_client=client, tools_for_run=resolver, artifact_root=artifact_root)
     touched.extend(_finish(s, r, artifact_root, client) for r in resumed)

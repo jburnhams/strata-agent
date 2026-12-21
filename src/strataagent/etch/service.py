@@ -1,0 +1,266 @@
+"""Etch drawing requests over the ordinary authoring runs.
+
+No worker hook and no second queue: `accept` starts a low-priority authoring run that a worker resumes like any other,
+and every status is read from that run. Free models only means an allow-list of exact model IDs from the app home's
+`etch-service.json` and a run that cost anything is never consumed.
+"""
+
+import datetime
+import hashlib
+import json
+import uuid
+from pathlib import Path
+from typing import Any
+
+from pydantic import Field, SecretStr
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from strata_python.contracts import ApiModel
+
+from strataagent import engine, settings
+from strataagent.authoring import runner as authoring
+from strataagent.etch.adapter import compile_brief
+from strataagent.etch.contract import Candidate, ConsumeDrawing, DrawingStatus, SubmitDrawing
+from strataagent.models import AgentRun, AuthoringCandidate, AuthoringReading, AuthoringRun, EtchRequest
+
+MAX_SVG_BYTES = 1024 * 1024
+CONFIG_FILE = "etch-service.json"
+
+
+class EtchSettings(ApiModel):
+    enabled: bool = False
+    auth_token: SecretStr | None = None
+    allowed_models: list[str] = Field(
+        default_factory=list
+    )  # exact IDs of models known to be free; nothing else is accepted
+
+
+def configuration() -> EtchSettings:
+    """Opt-in settings; an enabled service without a token or a model allow-list is a startup error, never open."""
+    path = Path(settings.SETTINGS.home()) / CONFIG_FILE
+    config = EtchSettings.model_validate_json(path.read_text(encoding="utf-8")) if path.exists() else EtchSettings()
+    if config.enabled and (config.auth_token is None or not config.auth_token.get_secret_value()):
+        raise ValueError(f"Enable Etch only with a non-empty auth token in {CONFIG_FILE}.")
+    if config.enabled and not config.allowed_models:
+        raise ValueError(f"Enable Etch only with allowed_models (exact free model IDs) in {CONFIG_FILE}.")
+    return config
+
+
+def _now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.UTC)
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
+    """Start the authoring run for this request; it parks at its first model call for a worker to resume."""
+    allowed = set(config.allowed_models)
+    for role, model in (("author", request.models.author), ("judge", request.models.judge)):
+        if model not in allowed:
+            raise ValueError(f"The {role} model {model!r} is not in the allowed free models.")
+    kind, brief = compile_brief(
+        request.definition,
+        authoring_kind=request.authoring_kind,
+        look=request.look.name if request.look else "",
+    )
+    result, _ = authoring.run_authoring(
+        s,
+        kind,
+        brief,
+        models={"author": request.models.author, "judge": request.models.judge},
+        priority="low",
+        allow_parked=True,
+        max_turns=request.budget.max_turns,
+        max_cost_usd=0.001,  # a token cap on what must cost nothing
+        budgets=engine.RunBudgets(
+            max_turns=request.budget.max_turns, max_cost_usd=0.001, max_tokens_in=request.budget.max_tokens_in
+        ),
+        template_name="authoring.etch",
+    )
+    return result.authoring_run_id
+
+
+def accept(s: Session, request: SubmitDrawing) -> DrawingStatus:
+    config = configuration()
+    body = request.model_dump(mode="json")
+    digest = _digest(_canonical(body))
+    existing = s.scalars(select(EtchRequest).where(EtchRequest.idempotency_key == request.idempotency_key)).first()
+    if existing is not None:
+        if existing.request_digest != digest:
+            raise ValueError("This idempotency key was already used for a different drawing request.")
+        return status(s, existing.uuid)
+    run_id = _start(s, request, config)
+    now = _now()
+    row = EtchRequest(
+        uuid=uuid.uuid4().hex,
+        target=request.target,
+        idempotency_key=request.idempotency_key,
+        request_digest=digest,
+        request_json=_canonical(body),
+        authoring_kind=request.authoring_kind,
+        created=now,
+        updated=now,
+        authoring_run_id=run_id,
+    )
+    s.add(row)
+    try:
+        s.commit()
+    except IntegrityError:  # a concurrent identical request won the unique key; stop the run this one started
+        s.rollback()
+        saved = s.get(AuthoringRun, run_id)
+        if saved is not None and saved.run_id:
+            engine.fail_run(s, saved.run_id, "Duplicate Etch request.")
+        winner = s.scalars(select(EtchRequest).where(EtchRequest.idempotency_key == request.idempotency_key)).first()
+        if winner is None or winner.request_digest != digest:
+            raise ValueError("This idempotency key was already used for a different drawing request.") from None
+        return status(s, winner.uuid)
+    return status(s, row.uuid)
+
+
+def _row(s: Session, drawing_id: str) -> EtchRequest:
+    row = s.scalars(select(EtchRequest).where(EtchRequest.uuid == drawing_id)).first()
+    if row is None:
+        raise KeyError(f"There is no drawing {drawing_id}.")
+    return row
+
+
+def _candidate(s: Session, run: AuthoringRun) -> Candidate | None:
+    if run.passed_candidate_id is None:
+        return None
+    cand = s.get(AuthoringCandidate, run.passed_candidate_id)
+    if cand is None:
+        return None
+    artifact = json.loads(cand.artifact_json)
+    if run.kind == "diagram_shapes":  # its artifact is a shape list, not a document: draw it as the gate saw it
+        from strataagent.authoring.kinds import diagram_shapes
+
+        try:
+            svg = diagram_shapes.svg_of(json.loads(run.brief_json), artifact)
+        except ValueError:
+            return None
+    else:
+        svg = str(artifact.get("svg") or "")
+    data = svg.encode()
+    if not svg or len(data) > MAX_SVG_BYTES:
+        return None
+    readers = sorted(
+        {r.reader for r in s.scalars(select(AuthoringReading).where(AuthoringReading.candidate_id == cand.id)) if r.ok}
+    )
+    return Candidate(
+        version=cand.version,
+        svg_sha256=hashlib.sha256(data).hexdigest(),
+        svg_bytes=len(data),
+        svg=svg,
+        reviewed_by=readers,
+    )
+
+
+def status(s: Session, drawing_id: str) -> DrawingStatus:
+    row = _row(s, drawing_id)
+    request = SubmitDrawing.model_validate_json(row.request_json)
+    run = s.get(AuthoringRun, row.authoring_run_id) if row.authoring_run_id else None
+    agent = s.get(AgentRun, run.run_id) if run is not None and run.run_id else None
+    candidate = _candidate(s, run) if run is not None else None
+    code: str | None = None
+    detail: str | None = None
+    if row.cancelled_at is not None:
+        state = "cancelled"
+    elif agent is None or agent.status not in engine.TERMINAL_STATUSES:
+        state = "running"
+    elif candidate is not None:
+        state = "succeeded"
+    else:
+        state = "failed"
+        code = "no_passing_candidate" if agent.status == "done" else agent.status
+        detail = "No version passed the gate." if agent.status == "done" else f"The run ended {agent.status}."
+    spec_json = _canonical(request.definition.picture.model_dump(mode="json"))
+    return DrawingStatus(
+        id=row.uuid,
+        target=row.target,
+        status=state,  # pyright: ignore[reportArgumentType]
+        created_at=row.created.isoformat(),
+        updated_at=row.updated.isoformat(),
+        attempt=row.attempts,
+        max_attempts=request.budget.max_attempts,
+        failure_code=code,
+        failure_detail=detail,
+        candidate=candidate if state == "succeeded" else None,
+        authoring_run_id=row.authoring_run_id,
+        definition_sha256=_digest(_canonical(request.definition.model_dump(mode="json"))),
+        picture_spec_sha256=_digest(spec_json),
+        models=request.models,
+        budget=request.budget,
+        cost_usd=float(agent.cost_usd) if agent is not None else 0.0,
+        consumed=bool(row.consumed_by),
+        consumed_by=row.consumed_by,
+    )
+
+
+def cancel(s: Session, drawing_id: str) -> DrawingStatus:
+    row = _row(s, drawing_id)
+    if row.consumed_by:
+        raise ValueError("A consumed drawing cannot be cancelled.")
+    current = status(s, drawing_id)
+    if current.status == "running" and row.authoring_run_id:
+        run = s.get(AuthoringRun, row.authoring_run_id)
+        if run is not None and run.run_id:
+            engine.fail_run(s, run.run_id, "Cancelled by the Etch caller.", commit=False)
+    if row.cancelled_at is None and current.status in ("running", "failed"):
+        row.cancelled_at = row.updated = _now()
+    s.commit()
+    return status(s, drawing_id)
+
+
+def retry(s: Session, drawing_id: str) -> DrawingStatus:
+    row = _row(s, drawing_id)
+    current = status(s, drawing_id)
+    if current.status not in ("failed", "cancelled"):
+        raise ValueError("Only a failed or cancelled drawing can be retried.")
+    if row.attempts >= current.max_attempts:
+        raise ValueError("The drawing has used all its attempts.")
+    request = SubmitDrawing.model_validate_json(row.request_json)
+    run_id = _start(s, request, configuration())
+    history = json.loads(row.previous_authoring_runs_json)
+    history.append(row.authoring_run_id)
+    row.previous_authoring_runs_json = json.dumps(history)
+    row.authoring_run_id = run_id
+    row.attempts += 1
+    row.cancelled_at = None
+    row.updated = _now()
+    s.commit()
+    return status(s, drawing_id)
+
+
+def consume(s: Session, drawing_id: str, receipt: ConsumeDrawing) -> DrawingStatus:
+    """Etch says it stored this candidate as its own unapproved picture. The receipt is idempotent, never overwritten."""
+    row = _row(s, drawing_id)
+    current = status(s, drawing_id)
+    if current.status != "succeeded" or current.candidate is None:
+        raise ValueError("Only a succeeded drawing can be consumed.")
+    if current.cost_usd > 0:
+        raise ValueError("This run cost money; Etch accepts only zero-cost drawings.")
+    if receipt.svg_sha256 != current.candidate.svg_sha256:
+        raise ValueError("The receipt's SVG hash is not this drawing's candidate.")
+    if row.consumed_by:
+        if (row.consumed_by, row.consumed_candidate_id, row.consumed_sha256) != (
+            receipt.picture_id,
+            receipt.candidate_id,
+            receipt.svg_sha256,
+        ):
+            raise ValueError("This drawing was already consumed with a different receipt.")
+        return current
+    row.consumed_by, row.consumed_candidate_id, row.consumed_sha256 = (
+        receipt.picture_id,
+        receipt.candidate_id,
+        receipt.svg_sha256,
+    )
+    row.consumed_at = row.updated = _now()
+    s.commit()
+    return status(s, drawing_id)

@@ -85,8 +85,17 @@ def save(
                 files[rel] = artifacts.store_bytes(
                     s, p.read_bytes(), kind="round-file", media_type=media, produced_by_run_id=run_id, root=root
                 ).sha256
+    doc_to_store: dict[str, Any] = dict(kit.doc)
+    raw_kind = cast(dict[str, Any], kit.doc["kind"])
+    if "mode" not in raw_kind or "name" not in raw_kind:
+        # Preserve legacy `mode`/`name` aliases in stored kits so older base-version readers do not crash on list_reviews.
+        doc_to_store["kind"] = {
+            **raw_kind,
+            "mode": raw_kind.get("mode") or kitlib.kind_id(raw_kind),
+            "name": raw_kind.get("name") or kitlib.kind_name(raw_kind),
+        }
     kit_ref = artifacts.store_text(
-        s, json.dumps(kit.doc, ensure_ascii=False), kind="round-kit", media_type="application/json",
+        s, json.dumps(doc_to_store, ensure_ascii=False), kind="round-kit", media_type="application/json",
         produced_by_run_id=run_id, root=root,
     )  # fmt: skip
     body = {
@@ -121,8 +130,8 @@ def _row(s: Session, a: Artifact, body: dict[str, Any], kit: dict[str, Any]) -> 
     by = {sev: sum(1 for f in found if f["severity"] == sev) for sev in ("blocker", "major", "minor")}
     return RoundReviewRow(
         run_id=run.id,
-        kind=str(kit["kind"]["mode"]),
-        name=str(kit["kind"]["name"]),
+        kind=kitlib.kind_id(cast(dict[str, Any], kit["kind"])),
+        name=kitlib.kind_name(cast(dict[str, Any], kit["kind"])),
         rounds=len(kit["rounds"]),
         findings=len(found),
         summary=str(body["summary"]),
