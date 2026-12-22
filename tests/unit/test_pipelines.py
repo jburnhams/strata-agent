@@ -524,6 +524,7 @@ def test_synchronous_service_unavailability_can_retry(db_session: Session):
         lambda _: engine.RunSpec(initial_user_message="go"),
         lambda _: ToolGroup([make_complete_tool()]),
         retry=pipelines.RetryPolicy(max_attempts=2),
+        start=lambda *_: pipelines.StageStart(state={"avoid": ["a"]}),
     )
     fake = FakeLlm(
         [
@@ -543,6 +544,9 @@ def test_synchronous_service_unavailability_can_retry(db_session: Session):
     assert row.status == "done"
     first, second = fake.requests
     assert first.run_id != second.run_id
+    assert json.loads(db_session.get_one(AgentRun, second.run_id).state_json)["avoid"] == [
+        "a"
+    ]  # the retry is still that stage
     assert json.loads(row.state_json)["stage_attempts"]["0"] == [first.run_id, second.run_id]
 
 

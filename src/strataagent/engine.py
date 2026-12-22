@@ -472,6 +472,7 @@ CONTEXT_STATE_KEYS = (
     "ctx_peak",
     "ctx_last",
     "switches",
+    "avoid",  # the models a later pass would rather not run on: every retry of that pass is still a later pass
 )  # not `compact_turns`: turn numbers restart in a new run
 
 
@@ -805,7 +806,7 @@ def continue_run(s: Session, previous: AgentRun, *, commit: bool = True) -> Agen
         commit=False,
     )
     state: dict[str, Any] = json.loads(run.state_json)
-    for key in ("final_turn_steered", "unread", "served_by", "avoid"):
+    for key in ("final_turn_steered", "unread", "served_by"):
         if key in old:
             state[key] = old[key]
     carry_context(old, state)
@@ -1699,6 +1700,7 @@ def inherit_interrupted_task(s: Session, previous: AgentRun) -> AgentRun:
     state = json.loads(retry.state_json)
     if MCP_SNAPSHOTS_KEY in old:
         state[MCP_SNAPSHOTS_KEY] = old[MCP_SNAPSHOTS_KEY]
+    carry_context(old, state)
     state["unread"] = old.get("unread", [])
     state["unknown_tasks"] = [item for item in old.get("unknown_tasks", []) if item["id"] != call.id]
     state["interrupted_attempt"] = {"run_id": previous.id, "pending_tasks": [task.model_dump()]}
