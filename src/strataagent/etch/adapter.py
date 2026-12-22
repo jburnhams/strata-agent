@@ -4,11 +4,23 @@ import importlib
 from typing import Any, cast
 
 from strataagent.authoring.kind import KINDS, Kind
+from strataagent.diagrams import looks
 from strataagent.diagrams.brief import DiagramBrief, Element, JudgeSpec, Relation
 from strataagent.etch.contract import DrawingDefinition
 
 KINDS_ALLOWED = ("diagram_svg", "diagram_shapes")
 _RELATIONS = ((" is left of ", "left_of"), (" is inside ", "inside"))
+
+
+def _drawing_look(name: str) -> str:
+    """The strata-agent look (`diagrams/looks.py`) Etch's look name stands for, else none: Etch's other looks (an imported
+    icon set) are provenance, and a name strata-agent does not know changes nothing but the style sentence."""
+    if not name:
+        return ""
+    try:
+        return looks.resolve(name).name
+    except ValueError:
+        return ""
 
 
 def compile_brief(definition: DrawingDefinition, *, authoring_kind: str, look: str = "") -> tuple[Kind, dict[str, Any]]:
@@ -26,12 +38,21 @@ def compile_brief(definition: DrawingDefinition, *, authoring_kind: str, look: s
                 left, right = (part.strip() for part in text.split(phrase, 1))
                 if left in ids and right in ids:
                     relations.append(Relation(a=left, relation=cast(Any, relation), b=right))
+    drawing_look = _drawing_look(look)
+    # A named look supplies the ground unless Etch asked for another one. Whether Etch "set" it cannot be read from
+    # model_fields_set (a stored request is validated again with every field set), so the default value means "not asked".
+    ground: dict[str, Any] = (
+        {}
+        if drawing_look and definition.background == type(definition).model_fields["background"].default
+        else {"background": definition.background}
+    )
     brief = DiagramBrief(
         title=definition.key or picture.kind,
         width=cast(int, picture.canvas["width"]),
         height=cast(int, picture.canvas["height"]),
-        background=definition.background,
+        look=drawing_look,
         palette=dict(definition.palette),
+        **ground,
         elements=elements,
         relations=relations,
         labels=picture.labels,
@@ -47,7 +68,9 @@ def compile_brief(definition: DrawingDefinition, *, authoring_kind: str, look: s
             intent=picture.alt,
             facts=[*picture.relations, *(f"Forbidden: {v}" for v in picture.forbidden)],
             style="Flat, clear, readable drawing; no unlisted words or forbidden content."
-            + (f" Look: {look}." if look else ""),
+            + (
+                f" Look: {look}{f' ({drawing_look})' if drawing_look and drawing_look != look else ''}." if look else ""
+            ),
             composition="; ".join(picture.relations),
             common_failures=[f"Do not include: {v}" for v in picture.forbidden]
             or ["Do not invent content outside the PictureSpec."],

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from strataagent import engine, settings
 from strataagent.authoring import runner
+from strataagent.diagrams import looks
 from strataagent.etch import service
 from strataagent.etch.adapter import compile_brief
 from strataagent.etch.contract import DrawingDefinition
@@ -379,3 +380,21 @@ def test_a_concurrent_identical_submission_returns_the_winner_and_stops_its_own_
     assert response.json()["id"] == "w" * 32
     with db.session() as s:
         assert len(s.scalars(select(EtchRequest)).all()) == 1
+
+
+def test_a_look_strata_agent_knows_styles_the_drawing_and_one_it_does_not_changes_nothing_else():
+    definition = DrawingDefinition.model_validate(request_body()["definition"])
+    _, styled = compile_brief(definition, authoring_kind="diagram_svg", look="child-vivid")
+    assert styled["look"] == "child-vivid"
+    assert styled["palette"]["ink"]  # the look's colour roles joined the palette
+    assert styled["background"] == looks.resolve("child-vivid").ground
+    _, lenient = compile_brief(definition, authoring_kind="diagram_svg", look="Kids")
+    assert lenient["look"] == "child-vivid"
+    _, plain = compile_brief(definition, authoring_kind="diagram_svg", look="noto")  # an imported set: provenance only
+    assert plain["look"] == ""
+    assert "Look: noto." in plain["spec"]["style"]
+    own = request_body()["definition"]
+    own["background"] = "#ffeedd"
+    _, kept = compile_brief(DrawingDefinition.model_validate(own), authoring_kind="diagram_svg", look="educational")
+    assert kept["look"] == "educational"
+    assert kept["background"] == "#ffeedd"  # Etch's own background wins over the look's ground

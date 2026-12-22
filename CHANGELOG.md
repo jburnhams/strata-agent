@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-22
 
+**Etch drawings use the named look**
+Jonathan: Etch should use the existing child-vivid and educational styles, not draw unstyled. Etch's drawing request already named a look, but `compile_brief` only wrote it into a style sentence. A look that `diagrams/looks.py` knows (written leniently, so "Kids" works) is now set on the brief, so its palette, ground, drawing rules and scorer standard apply; Etch's own `background` still wins when it set one. A look strata-agent does not know (an imported icon set such as `noto`) stays provenance, as before.
+- `src/strataagent/etch/adapter.py`, `tests/unit/test_etch.py`.
+
 **Reviews can split `run_python` between sandbox engines**
 Jonathan: try half on each of the two engines, to see how each is used.
 
