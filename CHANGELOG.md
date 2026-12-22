@@ -2,6 +2,11 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-22 (Etch drawings on the free group)
+
+**Etch's drawing routes accept strata-models' free group, not only exact model ids**
+Jonathan: use the free group, not a specific model. `Models` accepts `free`, `free-<size>` and `free:<model>` besides exact ids; `default`, `auto` and URLs stay refused, and the model must still be in `etch-service.json`'s `allowed_models` (put `"free"` there). The run keeps its zero cost cap, and a run that cost anything is never consumed. `docs/deploying.md` shows `["free"]`.
+
 ## 2026-12-21
 
 **Review tools: Grep `patterns` sent as a string, a bad path, ReadFile past the end, Complete errors together**
