@@ -275,6 +275,11 @@ def test_the_brief_keeps_elements_labels_forbidden_content_and_relations_for_the
     assert [e["id"] for e in brief["elements"]] == ["hen"]
     assert "Forbidden: text" in brief["requirements"]
     assert "Relation: hen is left of barn" in brief["requirements"]
+    from strataagent.etch.adapter import REALISM
+
+    assert set(REALISM) <= set(
+        brief["requirements"]
+    )  # every drawing is also judged on touching, merged outlines, cropping
     assert brief["relations"] == []  # "barn" is no element, so the relation stays a judge criterion
     assert "storybook" in brief["spec"]["style"]
     body = request_body()["definition"]

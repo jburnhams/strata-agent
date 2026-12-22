@@ -23,6 +23,18 @@ def _drawing_look(name: str) -> str:
         return ""
 
 
+# Checks every Etch drawing has to pass, whatever its spec says, because the faults they catch are common in drawn
+# pictures and a person spots them at once: things that float, outlines drawn through the middle of one object, and
+# parts cut off by the edge. They are requirements, so the judge can cite them.
+REALISM = (
+    "Anything that stands on, spans or hangs from something else visibly touches it: a bridge meets the ground at both "
+    "ends, a thing on a surface rests on it, nothing floats with a gap beneath it",
+    "Parts that make up one object are drawn as one merged shape: only the overall silhouette has an outline, with no "
+    "outline lines inside the object where its parts join (a bone is one shape, not a shaft with four circles outlined on it)",
+    "The whole subject is inside the picture: nothing is cut off by the edge, and it fills a sensible share of the canvas",
+)
+
+
 def compile_brief(definition: DrawingDefinition, *, authoring_kind: str, look: str = "") -> tuple[Kind, dict[str, Any]]:
     """The same labels, elements and judge as an ordinary diagram task; Etch's relations stay verbatim criteria."""
     if authoring_kind not in KINDS_ALLOWED:
@@ -61,6 +73,7 @@ def compile_brief(definition: DrawingDefinition, *, authoring_kind: str, look: s
                 [f"{e.id}: {e.what}" for e in elements]
                 + [f"Relation: {value}" for value in picture.relations]
                 + [f"Forbidden: {value}" for value in picture.forbidden]
+                + list(REALISM)
             )
         ),
         overview=f"A {picture.kind}: {picture.alt}",
