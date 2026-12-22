@@ -1,6 +1,7 @@
 import { delay, HttpResponse, http } from 'msw'
 import type {
   AgentArmResult,
+  AuthoringVerdictOut,
   BackendInfo,
   ClarifyRecord,
   ClusterOut,
@@ -61,6 +62,7 @@ export const mock = {
   templates: [...initialTemplates] as TemplateRecord[],
   events: { ...initialEvents } as Record<number, EventRecord[]>,
   problems: [...initialProblems] as ProblemReportOut[],
+  verdicts: [] as AuthoringVerdictOut[],
   learnings: [...initialLearnings] as LearningCandidateOut[],
   clusters: [...initialClusters] as ClusterOut[],
   reviews: [...initialReviews] as ReviewItem[],
@@ -81,6 +83,7 @@ export function resetMock() {
   mock.pictures = {}
   mock.events = { ...initialEvents }
   mock.problems = [...initialProblems]
+  mock.verdicts = []
   mock.learnings = [...initialLearnings]
   mock.clusters = [...initialClusters]
   mock.vectorBackends = [...initialVectorBackends]
@@ -295,6 +298,7 @@ export const paths = {
   problem: '/api/problems/:id',
   authoring: '/api/authoring',
   authoringRun: '/api/authoring/:id',
+  authoringVerdicts: '/api/authoring/:id/verdicts',
   roundReviews: '/api/round-reviews',
   roundReview: '/api/round-reviews/:id',
   clusters: '/api/clusters',
@@ -844,9 +848,21 @@ export const handlers = [
   http.get(at(paths.authoring), () => HttpResponse.json([authoringRunRow])),
   http.get(at(paths.authoringRun), ({ params }) =>
     Number(params.id) === authoringRunRow.id
-      ? HttpResponse.json(authoringRunDoc)
+      ? HttpResponse.json({ ...authoringRunDoc, verdicts: mock.verdicts })
       : HttpResponse.json({ detail: 'authoring run does not exist' }, { status: 404 }),
   ),
+  http.post(at(paths.authoringVerdicts), async ({ request }) => {
+    const b = (await request.json()) as Pick<AuthoringVerdictOut, 'verdict' | 'reason' | 'note' | 'version'>
+    const given: AuthoringVerdictOut = {
+      ...b,
+      id: mock.verdicts.length + 1,
+      diff: '',
+      source: 'app',
+      created: '2026-12-18T13:00:00Z',
+    }
+    mock.verdicts = [given, ...mock.verdicts]
+    return HttpResponse.json(given)
+  }),
 
   http.get(at(paths.clusters), ({ request }) => {
     const kind = new URL(request.url).searchParams.get('kind') ?? 'problem'

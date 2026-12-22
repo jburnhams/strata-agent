@@ -88,6 +88,17 @@ New to this repo. Flashtap's database already has the shape for stories (`storie
 
 Flashtap's `stories*` tables stay as they are; they are Flashtap's. The Story kind, when ported, writes `authoring_*` rows and Flashtap reads them or keeps its own copy.
 
+## A person's verdict
+
+Passing every check says the readers were satisfied, not that the work was used. `authoring_verdicts` (`authoring/verdicts.py`) keeps what a person made of a version: `approved`, `edited` or `rejected`, a quick **reason** (`incorrect`, `unclear`, `too_hard`, `too_easy`, `looks_wrong`, `off_brief`, `not_needed`, `other`; required for an edit or a rejection) and an optional **note** in their own words. The reasons are the same for every kind so they can be counted together. Rows are only added and the newest stands; it also sets the chosen version in `authoring_choices` (a rejection clears it). An edit may carry `final_text`, the text as it was used, and the run page then shows what changed.
+
+It is given on the authoring run's page, or sent by the app the work is approved in:
+
+- Flashtap: `POST /api/authoring/{authoring_run_id}/verdicts` with `{verdict, reason, note, final_text, version, source: "flashtap"}`. The id is the `author_run_id` strata-agent sent with the draft (unless the brief named its own); `version` may be left out for the one that passed.
+- Etch: `POST /api/etch/drawings/{id}/verdict` with `{verdict, reason, note, final_text}` and the bearer token of its other calls.
+
+Sending the same verdict again adds nothing, so a retry is safe. Nothing reads the verdicts to change a run yet: they are the evidence for which kinds and readers to trust.
+
 ## Universal round template (`round_template`, Phase 4B)
 
 `authoring/kinds/round_template.py` supersedes the legacy TOML-only `round_spec` kind for Flashtap authoring while keeping `round_spec` registered so historical runs stay readable and replayable. `strata-agent` never imports Flashtap; all interaction uses HTTP or the Flashtap CLI:
@@ -115,7 +126,7 @@ The kind needs a way to run Flashtap's code on a candidate that is not yet in th
 1. **This note, and agent-design §4j.** (here)
 2. `authoring/` with `session`, `tools`, `runner`, `candidates` and a fake kind in tests; the existing harnesses untouched. Migration for the five tables.
 3. The Round spec kind, with `flashtap kinds check/kit --spec`; one live run on an existing spec (start from Matching with a deliberately damaged file and see whether the edit loop repairs it), then a brief for a new kind built from existing pools.
-4. A page in the strata-agent UI beside `/round-reviews`: candidates, readings, scores, the proposed one and the choose button.
+4. A page in the strata-agent UI beside `/round-reviews`: candidates, readings, scores, the proposed one and a person's verdict (built, see "A person's verdict").
 5. Port **Story**, then **Lesson**, one at a time, each with a test that the old and new harness give the same gate decisions on recorded runs, and only then retire the old harness. Diagrams and redraw last (they add the render step).
 
 ## Not decided

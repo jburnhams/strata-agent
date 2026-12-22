@@ -928,8 +928,8 @@ def test_a_reading_shows_its_summary_findings_and_problems_and_an_unknown_run_is
     )
     v = saved._reading(r)
     assert (v.summary, v.problems) == ("s", ["p", "major (aids): t"])
-    assert saved._text('{"toml": "x = 1"}') == "x = 1"
-    assert saved._text('{"a": 1, "b": "x"}').startswith("{")
+    assert candidates.artifact_text('{"toml": "x = 1"}') == "x = 1"
+    assert candidates.artifact_text('{"a": 1, "b": "x"}').startswith("{")
     assert client.get("/api/authoring").status_code == 200
     assert isinstance(client.get("/api/authoring").json(), list)
     assert client.get("/api/authoring/99999").status_code == 404

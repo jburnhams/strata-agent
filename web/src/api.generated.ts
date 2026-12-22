@@ -71,6 +71,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/authoring/{authoring_run_id}/verdicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Authoring Verdict */
+        post: operations["post_authoring_verdict_api_authoring__authoring_run_id__verdicts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bench/runs": {
         parameters: {
             query?: never;
@@ -1184,6 +1201,16 @@ export interface components {
             source_names: string[];
             /** Status */
             status: string;
+            /** Verdict */
+            verdict: ("approved" | "edited" | "rejected") | null;
+            /**
+             * Verdict Reason
+             * @default
+             * @enum {string}
+             */
+            verdict_reason: "" | "incorrect" | "unclear" | "too_hard" | "too_easy" | "looks_wrong" | "off_brief" | "not_needed" | "other";
+            /** Verdicts */
+            verdicts: components["schemas"]["VerdictOut"][];
         };
         /** AuthoringRunRow */
         AuthoringRunRow: {
@@ -1207,6 +1234,14 @@ export interface components {
             run_id: number | null;
             /** Status */
             status: string;
+            /** Verdict */
+            verdict: ("approved" | "edited" | "rejected") | null;
+            /**
+             * Verdict Reason
+             * @default
+             * @enum {string}
+             */
+            verdict_reason: "" | "incorrect" | "unclear" | "too_hard" | "too_easy" | "looks_wrong" | "off_brief" | "not_needed" | "other";
         };
         /** AutoGate */
         AutoGate: {
@@ -3466,6 +3501,69 @@ export interface components {
             /** Ssim */
             ssim: number;
         };
+        /** VerdictIn */
+        VerdictIn: {
+            /**
+             * Final Text
+             * @default
+             */
+            final_text: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /**
+             * Reason
+             * @default
+             * @enum {string}
+             */
+            reason: "" | "incorrect" | "unclear" | "too_hard" | "too_easy" | "looks_wrong" | "off_brief" | "not_needed" | "other";
+            /**
+             * Source
+             * @default app
+             * @enum {string}
+             */
+            source: "app" | "flashtap" | "etch";
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "approved" | "edited" | "rejected";
+            /** Version */
+            version?: number | null;
+        };
+        /** VerdictOut */
+        VerdictOut: {
+            /** Created */
+            created: string;
+            /**
+             * Diff
+             * @default
+             */
+            diff: string;
+            /** Id */
+            id: number;
+            /** Note */
+            note: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "" | "incorrect" | "unclear" | "too_hard" | "too_easy" | "looks_wrong" | "off_brief" | "not_needed" | "other";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "app" | "flashtap" | "etch";
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "approved" | "edited" | "rejected";
+            /** Version */
+            version: number;
+        };
         /**
          * WordChange
          * @description A change to Flashtap's word list a reviewer proposes (its docs/words.md): a person adopts it.
@@ -3622,6 +3720,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthoringRunDoc"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_authoring_verdict_api_authoring__authoring_run_id__verdicts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                authoring_run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerdictIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerdictOut"];
                 };
             };
             /** @description Validation Error */

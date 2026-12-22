@@ -1,8 +1,10 @@
 """Keeping every candidate of a run: the artifact, its parent and patch, each reader's verdict and the scores."""
 
+import contextlib
+import difflib
 import hashlib
 import json
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
@@ -19,6 +21,31 @@ from strataagent.models import (
 
 def brief_sha256(brief: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(brief, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def artifact_text(artifact_json: str) -> str:
+    """An artifact as text to read: its own text when that is all it is (a picture, a spec file), else its JSON."""
+    a: Any = json.loads(artifact_json)
+    if isinstance(a, dict):
+        fields = cast(dict[str, Any], a)
+        strings = [v for v in fields.values() if isinstance(v, str)]
+        if len(fields) == 1 and len(strings) == 1:
+            return strings[0]
+    return json.dumps(a, ensure_ascii=False, indent=1)
+
+
+def text_diff(before: str, after: str, was: str, now: str) -> str:
+    return "".join(difflib.unified_diff(before.splitlines(True), after.splitlines(True), was, now, n=1))
+
+
+def edit_diff(artifact_json: str, final_text: str) -> str:
+    """What a person changed in a version. Two JSON texts are laid out alike first, so another key order or indent is not shown as an edit."""
+    before, after = artifact_text(artifact_json), final_text
+    with contextlib.suppress(ValueError):  # not JSON: compared as it is
+        before, after = (
+            json.dumps(json.loads(t), ensure_ascii=False, indent=1, sort_keys=True) for t in (before, after)
+        )
+    return text_diff(before, after, "authored", "edited")
 
 
 def _scores(sess: Session, c: CandidateRec) -> dict[str, tuple[float, str]]:

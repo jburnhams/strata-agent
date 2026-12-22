@@ -435,3 +435,25 @@ def test_a_look_strata_agent_knows_styles_the_drawing_and_one_it_does_not_change
     _, kept = compile_brief(DrawingDefinition.model_validate(own), authoring_kind="diagram_svg", look="educational")
     assert kept["look"] == "educational"
     assert kept["background"] == "#ffeedd"  # Etch's own background wins over the look's ground
+
+
+def test_a_verdict_given_in_etch_is_kept_with_the_run_that_drew_the_picture(api: TestClient):
+    drawing = api.post("/api/etch/drawings", json=request_body(), headers=AUTH).json()["id"]
+    url = f"/api/etch/drawings/{drawing}/verdict"
+    assert api.post(url, json={"verdict": "approved"}).status_code == 401
+    early = api.post(url, json={"verdict": "approved"}, headers=AUTH)
+    assert (early.status_code, "Only a succeeded" in early.text) == (400, True)
+    finish(drawing, passed=True)
+    assert api.post(url, json={"verdict": "rejected"}, headers=AUTH).status_code == 422  # a rejection says why
+    said = api.post(url, json={"verdict": "rejected", "reason": "looks_wrong", "note": "two beaks"}, headers=AUTH)
+    assert said.status_code == 200, said.text
+    run_id = api.get(f"/api/etch/drawings/{drawing}", headers=AUTH).json()["authoring_run_id"]
+    (kept,) = api.get(f"/api/authoring/{run_id}").json()["verdicts"]
+    assert (kept["version"], kept["verdict"], kept["reason"], kept["note"], kept["source"]) == (
+        1,
+        "rejected",
+        "looks_wrong",
+        "two beaks",
+        "etch",
+    )
+    assert api.post("/api/etch/drawings/nope/verdict", json={"verdict": "approved"}, headers=AUTH).status_code == 404

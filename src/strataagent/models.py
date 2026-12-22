@@ -963,6 +963,25 @@ class AuthoringChoice(Base):
     )
 
 
+class AuthoringVerdict(Base):
+    """What a person made of an authored version (`authoring/verdicts.py`). Rows are only added; the newest one of a run stands."""
+
+    __tablename__ = "authoring_verdicts"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - SQLAlchemy reads it from the class
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    authoring_run_id: Mapped[int] = mapped_column(Integer, ForeignKey("authoring_runs.id"), index=True)
+    candidate_id: Mapped[int] = mapped_column(Integer, ForeignKey("authoring_candidates.id"))
+    verdict: Mapped[str] = mapped_column(String(16))  # approved, edited, rejected
+    reason: Mapped[str] = mapped_column(String(32), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    final_text: Mapped[str] = mapped_column(Text, default="")  # an edited version as it was used
+    source: Mapped[str] = mapped_column(String(16), default="app")  # app, flashtap, etch
+    created: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
+    )
+
+
 class EtchRequest(Base):
     """One Etch drawing request: immutable once accepted, with the authoring run that is drawing it.
 

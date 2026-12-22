@@ -1,9 +1,8 @@
 """Authoring runs kept for the Authoring page: every candidate of a run, what each reader said of it and what changed.
 
-Read only. The rows are the ones `candidates.save_run` wrote (docs/authoring.md); a person reads a run here, then adopts the
-text that passed (or another candidate) by hand: adoption is not done from this page."""
+The rows are the ones `candidates.save_run` wrote (docs/authoring.md). A person reads a run here and may say what they made of it
+(`verdicts.py`); adopting the text is done in the app it is for, not from this page."""
 
-import difflib
 import json
 from typing import Any, cast
 
@@ -12,6 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
+from strataagent.authoring.candidates import artifact_text, text_diff
+from strataagent.authoring.verdicts import Reason, Verdict, VerdictOut, of_runs
 from strataagent.models import (
     AgentRun,
     AuthoringCandidate,
@@ -32,6 +33,8 @@ class AuthoringRunRow(ApiModel):
     passed_version: int | None
     models: dict[str, str]
     created: str
+    verdict: Verdict | None = None  # the one that stands, None until a person has judged the run
+    verdict_reason: Reason = ""
 
 
 class ReadingView(ApiModel):
@@ -61,16 +64,7 @@ class AuthoringRunDoc(AuthoringRunRow):
     proposed_version: int | None = None
     chosen_version: int | None = None
     adoption: str = ""
-
-
-def _text(artifact_json: str) -> str:
-    a: Any = json.loads(artifact_json)
-    if isinstance(a, dict):
-        fields = cast(dict[str, Any], a)
-        strings = [v for v in fields.values() if isinstance(v, str)]
-        if len(fields) == 1 and len(strings) == 1:
-            return strings[0]
-    return json.dumps(a, ensure_ascii=False, indent=1)
+    verdicts: list[VerdictOut] = Field(default_factory=lambda: [])  # newest first
 
 
 def _reading(r: AuthoringReading) -> ReadingView:
@@ -83,7 +77,7 @@ def _reading(r: AuthoringReading) -> ReadingView:
     )
 
 
-def _row(a: AuthoringRun, cands: list[AuthoringCandidate]) -> AuthoringRunRow:
+def _row(a: AuthoringRun, cands: list[AuthoringCandidate], given: list[VerdictOut]) -> AuthoringRunRow:
     passed = next((c.version for c in cands if c.id == a.passed_candidate_id), None)
     return AuthoringRunRow(
         id=a.id,
@@ -95,6 +89,8 @@ def _row(a: AuthoringRun, cands: list[AuthoringCandidate]) -> AuthoringRunRow:
         passed_version=passed,
         models=cast(dict[str, str], json.loads(a.models_json)),
         created=a.created.isoformat(),
+        verdict=given[0].verdict if given else None,
+        verdict_reason=given[0].reason if given else "",
     )
 
 
@@ -104,7 +100,8 @@ def list_runs(s: Session) -> list[AuthoringRunRow]:
     by_run: dict[int, list[AuthoringCandidate]] = {a.id: [] for a in runs}
     for c in s.scalars(select(AuthoringCandidate).where(AuthoringCandidate.authoring_run_id.in_(by_run))):
         by_run[c.authoring_run_id].append(c)
-    return [_row(a, by_run[a.id]) for a in runs]
+    given = of_runs(s, by_run)
+    return [_row(a, by_run[a.id], given.get(a.id, [])) for a in runs]
 
 
 def get_run(s: Session, authoring_run_id: int) -> AuthoringRunDoc:
@@ -121,18 +118,10 @@ def get_run(s: Session, authoring_run_id: int) -> AuthoringRunDoc:
     views: list[CandidateView] = []
     texts: dict[int, str] = {}
     for c in cands:
-        text = _text(c.artifact_json)
+        text = artifact_text(c.artifact_json)
         texts[c.version] = text
         before = texts.get(c.parent_version) if c.parent_version is not None else None
-        diff = (
-            "".join(
-                difflib.unified_diff(
-                    before.splitlines(True), text.splitlines(True), f"v{c.parent_version}", f"v{c.version}", n=1
-                )
-            )
-            if before is not None
-            else ""
-        )
+        diff = text_diff(before, text, f"v{c.parent_version}", f"v{c.version}") if before is not None else ""
         readings = s.scalars(
             select(AuthoringReading).where(AuthoringReading.candidate_id == c.id).order_by(AuthoringReading.id)
         )
@@ -159,7 +148,8 @@ def get_run(s: Session, authoring_run_id: int) -> AuthoringRunDoc:
         if run is not None:
             ctx = cast(dict[str, Any], json.loads(run.spec_json).get("context") or {})
             sources = [str(x["name"]) for x in cast(list[dict[str, Any]], ctx.get("sources") or [])]
-    row = _row(a, cands)
+    given = of_runs(s, [a.id], diff=True).get(a.id, [])
+    row = _row(a, cands, given)
     return AuthoringRunDoc(
         **row.model_dump(),
         brief=brief,
@@ -168,4 +158,5 @@ def get_run(s: Session, authoring_run_id: int) -> AuthoringRunDoc:
         proposed_version=by_id.get(choice.proposed_candidate_id) if choice and choice.proposed_candidate_id else None,
         chosen_version=by_id.get(choice.chosen_candidate_id) if choice and choice.chosen_candidate_id else None,
         adoption=choice.adoption if choice else "",
+        verdicts=given,
     )

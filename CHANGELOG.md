@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-22
 
+**A person's approve, edit or reject is kept with the authored work, with a quick reason**
+Jonathan: record it, with a quick reason and optional free text. Until now nothing said whether work that passed every check was used.
+- **new** `authoring/verdicts.py`, `authoring_verdicts` table (`models.py`, **new** migration `20261222_aa7304873db9`): rows are only added, the newest stands and sets the chosen version.
+- `server/app.py`: `POST /api/authoring/{id}/verdicts`. `etch/http.py`, `etch/service.py`: `POST /api/etch/drawings/{id}/verdict`. Flashtap and Etch do not call them yet.
+- `authoring/saved.py`, `authoring/candidates.py`: a run and the list carry the verdict, and an edit's diff.
+- **new** `web/src/screens/AuthoringVerdict.tsx`, `AuthoringRunScreen.tsx`, `AuthoringScreen.tsx`: the form and what was given.
+- `docs/authoring.md`, `docs/deploying.md`, **new** `tests/unit/test_authoring_verdicts.py`, `test_etch.py`, `AuthoringScreen.test.tsx`.
+
 **A finding counts as acted on when the code changed, not when its thread was resolved**
 Jonathan approved the agent-design rule (`spec/medium.md` §3e): resolving a thread costs nothing, so it is no evidence. Shares of resolved findings reported before today measured clicks.
 - **new** `reviewdata/acted.py`: compares the reviewed and the merged version of each finding's file (lines within 3, or the symbol it names), for merged pull requests; what cannot be told is `unknown` and left out.

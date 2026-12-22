@@ -20,6 +20,8 @@ from strata_python.contracts import ApiModel
 
 from strataagent import engine, settings
 from strataagent.authoring import runner as authoring
+from strataagent.authoring import verdicts
+from strataagent.authoring.verdicts import VerdictBody, VerdictOut
 from strataagent.etch.adapter import compile_brief
 from strataagent.etch.contract import Candidate, ConsumeDrawing, DrawingStatus, SubmitDrawing
 from strataagent.models import AgentRun, AuthoringCandidate, AuthoringReading, AuthoringRun, EtchRequest
@@ -245,6 +247,18 @@ def retry(s: Session, drawing_id: str) -> DrawingStatus:
     row.updated = _now()
     s.commit()
     return status(s, drawing_id)
+
+
+def verdict(s: Session, drawing_id: str, body: VerdictBody) -> VerdictOut:
+    """What a person made of the picture in Etch, kept with the authoring run that drew it."""
+    current = status(s, drawing_id)
+    if current.candidate is None or current.authoring_run_id is None:
+        raise ValueError("Only a succeeded drawing can be judged.")
+    return verdicts.record(
+        s,
+        current.authoring_run_id,
+        verdicts.VerdictIn(**body.model_dump(), version=current.candidate.version, source="etch"),
+    )
 
 
 def consume(s: Session, drawing_id: str, receipt: ConsumeDrawing) -> DrawingStatus:

@@ -864,6 +864,8 @@ export const authoringRunRow: AuthoringRunRow = {
   passed_version: 2,
   models: { author: 'claude-haiku-5-5-api', review: 'claude-haiku-5-5-api', sanity: 'claude-haiku-5-5-api' },
   created: '2026-12-18T12:00:00Z',
+  verdict: null,
+  verdict_reason: '',
 }
 export const authoringRunDoc: AuthoringRunDoc = {
   ...authoringRunRow,
@@ -872,6 +874,7 @@ export const authoringRunDoc: AuthoringRunDoc = {
   proposed_version: 2,
   chosen_version: null,
   adoption: '',
+  verdicts: [],
   candidate_list: [
     {
       version: 1,
