@@ -195,6 +195,7 @@ def test_a_finished_run_reports_its_passing_candidate_and_it_can_be_consumed_onc
     finish(drawing, passed=True)
     done = api.get(f"/api/etch/drawings/{drawing}", headers=AUTH).json()
     assert done["status"] == "succeeded"
+    assert isinstance(done["agent_run_id"], int)
     assert done["candidate"]["svg"] == SVG
     assert done["candidate"]["state"] == "candidate_unapproved"
     assert done["live_candidate"] is False

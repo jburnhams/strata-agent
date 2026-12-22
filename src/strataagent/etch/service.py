@@ -200,6 +200,7 @@ def status(s: Session, drawing_id: str) -> DrawingStatus:
         failure_detail=detail,
         candidate=candidate if state == "succeeded" else None,
         authoring_run_id=row.authoring_run_id,
+        agent_run_id=run.run_id if run is not None else None,
         definition_sha256=_digest(_canonical(request.definition.model_dump(mode="json"))),
         picture_spec_sha256=_digest(spec_json),
         models=request.models,
