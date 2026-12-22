@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-22
+
+**Retrospective: keep a finding with no `expected`, leave out bugs in the work itself**
+Reading the raw answers of 308 retrospectives: a few findings were silently dropped for a missing field, and some reports were bugs in the reviewed code.
+
+- `src/strataagent/retrospective.py`: a finding needs only `problem`; the prompt limits the subject to tools and harness.
+
 ## 2026-12-22 (Etch drawings on the free group)
 
 **Etch's drawing routes accept strata-models' free group, not only exact model ids**
