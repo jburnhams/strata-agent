@@ -279,7 +279,7 @@ def test_the_brief_keeps_elements_labels_forbidden_content_and_relations_for_the
 
     assert set(REALISM) <= set(
         brief["requirements"]
-    )  # every drawing is also judged on touching, merged outlines, cropping
+    )  # the brief is also judged on touching, merged outlines, cropping, plausibility
     assert brief["relations"] == []  # "barn" is no element, so the relation stays a judge criterion
     assert "storybook" in brief["spec"]["style"]
     body = request_body()["definition"]

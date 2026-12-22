@@ -33,8 +33,8 @@ REALISM = (
     "outline lines inside the object where its parts join (a bone is one shape, not a shaft with four circles outlined on it)",
     "The whole subject is inside the picture: nothing is cut off by the edge, and it fills a sensible share of the canvas",
     "A stranger would name the subject at a glance and find it plausible: its proportions, parts and details are those of the "
-    "real thing, drawn with enough detail to tell it from similar things, and nothing about it looks wrong or odd; if you can "
-    "think of a way it would be more readily recognisable or more believable, that is what needs work",
+    "real thing, with enough detail to tell it from similar things, and nothing about it looks wrong or odd; when it falls "
+    "short, name the one change that would make it more readily recognisable or believable",
 )
 
 
