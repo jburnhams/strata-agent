@@ -43,7 +43,9 @@ def configuration() -> EtchSettings:
     if config.enabled and (config.auth_token is None or not config.auth_token.get_secret_value()):
         raise ValueError(f"Enable Etch only with a non-empty auth token in {CONFIG_FILE}.")
     if config.enabled and not config.allowed_models:
-        raise ValueError(f"Enable Etch only with allowed_models (exact free model IDs or free groups such as `free`) in {CONFIG_FILE}.")
+        raise ValueError(
+            f"Enable Etch only with allowed_models (exact free model IDs or free groups such as `free`) in {CONFIG_FILE}."
+        )
     return config
 
 
