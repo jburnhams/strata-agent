@@ -297,7 +297,7 @@ def test_the_arms_command_accepts_specialist_arms(
     db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ):
     models = FakeModels()
-    monkeypatch.setattr(specialist, "runner", lambda *_: models)
+    monkeypatch.setattr(specialist, "runner", lambda: models)
     brief = tmp_path / "b.json"
     brief.write_text(make_brief().model_dump_json())
     monkeypatch.setattr(cli, "_diagram_font", lambda *a, **k: [FONT], raising=False)

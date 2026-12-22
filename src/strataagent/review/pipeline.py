@@ -683,7 +683,12 @@ def review_stage(
                 "tool_shares": shares_for(rt, data),
                 "tool_reveal": reveal_for(rt, data),
                 "context_cope": cope_for(rt, data),
-                **({"sandbox_engine": sandbox_engine} if sandbox_engine else {}),
+                # only when it serves this review's `run_python`, so a comparison never counts a review that had no tool
+                **(
+                    {"sandbox_engine": sandbox_engine}
+                    if sandbox_engine and codetools.chosen(now, data, sandbox_engine)
+                    else {}
+                ),
                 **context_facts(rt, data),
                 **policy.as_context(data),
             },

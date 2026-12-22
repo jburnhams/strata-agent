@@ -178,7 +178,7 @@ def test_specialist_tool_uses_the_real_model_boundary_and_fitting_without_changi
             )
         }
 
-    monkeypatch.setattr(specialist, "runner", lambda *_: fake_model)
+    monkeypatch.setattr(specialist, "runner", lambda: fake_model)
     brief = {**make_brief().model_dump(), "_tool_groups": ["specialist_part"]}
     sess = AuthoringSession(kind=KINDS["diagram_svg"], brief=brief, models={"author": "a", "judge": "j"})
     binding = svg_tools.raw_svg_tools(sess)[-1]
@@ -236,7 +236,7 @@ def test_a_malformed_specialist_result_is_refused_without_changing_the_artifact(
 ):
     from strataagent.diagrams import specialist
 
-    monkeypatch.setattr(specialist, "runner", lambda *_: lambda *args, **kwargs: {"svg": "not XML"})
+    monkeypatch.setattr(specialist, "runner", lambda: lambda *args, **kwargs: {"svg": "not XML"})
     brief = {**make_brief().model_dump(), "_tool_groups": ["specialist_part"]}
     sess = AuthoringSession(kind=KINDS["diagram_svg"], brief=brief, models={"author": "a", "judge": "j"})
     binding = svg_tools.raw_svg_tools(sess)[-1]

@@ -151,3 +151,18 @@ def test_a_pull_request_draws_its_sandbox_engine_and_the_note_follows_it() -> No
     drawn = {pipeline.engine_for(cast(pipeline.ReviewRuntime, rt), {"repo": "o/r", "number": n}) for n in range(20)}
     assert drawn == {"monty", "eryx"}
     assert pipeline.engine_for(cast(pipeline.ReviewRuntime, SimpleNamespace()), {"repo": "o/r", "number": 1}) == ""
+
+
+def test_the_named_engine_not_the_setting_decides_whether_run_python_is_offered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Unavailable:
+        hosted = True
+
+        def available(self) -> bool:
+            return False
+
+    monkeypatch.setitem(sandbox.RUNNERS, "eryx", cast(sandbox.Runner, Unavailable()))
+    data = {"repo": "o/r", "number": 1, "head_sha": "a"}
+    assert codetools.chosen({"run_python": 100}, data, "monty")
+    assert not codetools.chosen({"run_python": 100}, data, "eryx")
