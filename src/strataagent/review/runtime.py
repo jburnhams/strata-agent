@@ -45,6 +45,8 @@ def make_runtime(
         passes=settings.review_passes() if passes is None else passes,
         max_comments=settings.review_max_comments(),
         large_prs=settings.review_large(),
+        auto_large=settings.review_auto_large(),
+        auto_followup=settings.review_auto_followup(),
         large_max_comments=settings.review_large_max_comments(),
         report_findings=settings.review_report_findings(),
         compaction=settings.review_compaction(),

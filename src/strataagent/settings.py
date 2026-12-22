@@ -23,6 +23,9 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_passes       independent review passes pooled into one review: 1 (default), 2 or 3. Two raised recall about six points on ReviewBench
                       for about 1.8 times the cost, a third added none (docs/review-prompt-changes.md).
   review_max_comments the most comments one review posts: a whole number from 1 to 100, or `none` for no limit (default 15).
+  review_auto_large   `false` (default): the poller does not split a large pull request between reviewers; an authorised
+                      `@<bot> review` comment (or `review run`) does. `true` splits it without being asked.
+  review_auto_followup `false` (default): a later push of a reviewed pull request is reviewed only when asked the same way.
   review_large        `true` (default) reviews a pull request over 1,500 changed lines or 40 files by splitting it between reviewers, each reading
                       its share in pages; `false` skips it, as before 2026-12-11 (docs/review.md, "Large pull requests").
   review_split_chars  a pull request under the size limits whose diff is over this many characters is split between reviewers (as a large one
@@ -333,6 +336,8 @@ SETTINGS = Settings(
         Setting("review_passes", default="1", normalise=_passes),
         Setting("review_max_comments", default="15", normalise=_max_comments),
         Setting("review_large", default="true", normalise=boolean),
+        Setting("review_auto_large", default="false", normalise=boolean),
+        Setting("review_auto_followup", default="false", normalise=boolean),
         Setting("review_large_max_comments", default="none", normalise=_large_max_comments),
         Setting("review_report_findings", default="false", normalise=boolean),
         Setting("review_tool_shares", default="", normalise=_tool_shares),
@@ -434,6 +439,14 @@ def review_max_comments() -> int | None:
 def review_large() -> bool:
     """Whether a pull request over the size limits is reviewed (split between reviewers) rather than skipped."""
     return SETTINGS.get("review_large") == "true"
+
+
+def review_auto_large() -> bool:
+    return SETTINGS.get("review_auto_large") == "true"
+
+
+def review_auto_followup() -> bool:
+    return SETTINGS.get("review_auto_followup") == "true"
 
 
 def review_compaction() -> tuple[int, int] | None:

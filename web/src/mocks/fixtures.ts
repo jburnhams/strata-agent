@@ -79,6 +79,8 @@ export const defaultSettings: Settings = {
   review_split_chars: '0',
   review_data_model: 'small',
   review_workers: '12',
+  review_auto_large: 'false',
+  review_auto_followup: 'false',
 }
 
 export const initialTemplates: TemplateRecord[] = [

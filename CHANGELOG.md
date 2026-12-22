@@ -11,6 +11,15 @@ Jonathan: a second model is not always easy to have, but extended reviews alread
 - `review/pipeline.py`: each later pass avoids the models of the passes before it; a pass's outcome records `served_by` and `avoid`.
 - `docs/review.md`, `tests/unit/test_llm.py`, `tests/unit/test_review_passes.py`.
 
+**Large and follow-up PR reviews run only when asked**
+Jonathan: they are most of the review spend, so disable them and require an explicit comment.
+
+- `src/strataagent/settings.py`: **new** `review_auto_large` and `review_auto_followup`, both default `false`.
+- `review/dispatcher.py`: the poller and queue skip those heads and say to comment `@<bot> review`; a mention, `review run` or Retry reviews them, and stays requested if retried. The mention check is made before the pass's review, so that review's row cannot hide the comment.
+- `review/pipeline.py`, `review/runtime.py`, `review/policy.py`: the same gate where the diff is sized; the two switches are not part of a review's frozen configuration.
+- `review/status.py`: later unrequested pushes share one PR comment.
+- `tests/unit/test_review_on_request.py` (**new**), `docs/review.md`.
+
 **Template authoring must not hide a problem to get a pass**
 Jonathan: it is fine for authoring not to fix everything through templates; most important is that it does not hide issues, so the stuck ones can be fixed by us.
 - `authoring/kinds/round_template.py`: the system prompt forbids removing or weakening parts of a template to silence a finding, and asks for `blocked` with the stuck problems listed.
