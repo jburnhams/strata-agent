@@ -108,6 +108,8 @@ A PR pushed to while a slot is reviewing it is marked `again`: when that review 
 
 ## Follow-up reviews (new commits on an already-reviewed PR)
 
+These wait to be asked unless `review_auto_followup` is `true` ("Reviews that wait to be asked", below).
+
 When a PR receives new commits after a completed review (`PrReview.status == "done"` on an earlier head SHA), `review/followup.py` switches the pipeline into a compact follow-up session (agent-design `spec/review.md` §3a, §7 and §11d):
 
 - **Interdiff & rebase safety:** the context stage fetches the previous reviewed head and checks ancestry (`merge-base`). If it is still an ancestor, only the interdiff (`last_head..head_sha`) is sent in `<incremental_diff>` (keeping prompt size proportional to the new commit rather than the whole PR; the reviewer can still call `FileDiff` or `ReadFile` when it needs broader context). On a force-push/rebase, `<incremental_diff>` is omitted (`rebased="true"`) and the review falls back to full scope.
@@ -145,6 +147,15 @@ Every review of a PR that has an earlier review goes through the same follow-up 
 | Reopened, or head already reviewed | any | same | skipped unless asked again (no special handling) |
 | Large scope | any | any | the same, split by group over the scope |
 
+## Reviews that wait to be asked
+
+The poller and the queue start only a first review of a pull request under the size limits. Two kinds cost the most and wait for a request (owner, 2026-12-22):
+
+- a **follow-up**: a later push of a pull request that already has a review (`review_auto_followup`, default `false`);
+- a **large** pull request, one that would be split between reviewers (`review_auto_large`, default `false`; this also stops the `review_split_chars` split of a mid-size one).
+
+The head is recorded as skipped and the PR's comment says how to ask: `@<bot> review`, from a login allowed to tag the bot (below). Later pushes to a reviewed pull request share one such comment. `review run` and the Reviews page's Retry are requests too. A request is for the head the pull request has when it is taken; the next push waits again. A requested review that fails or is interrupted is taken again without a new request. With `review_large` `false` a large pull request is skipped even when asked for.
+
 ## Tagging the bot (`@mention`)
 
 `review/mentions.py` scans open PR conversation comments and inline review threads during `review poll` (opt out with `--no-mentions`) for unhandled `@<bot>` mentions (deduped in `pr_review_triggers` by `(repo, number, comment_kind, comment_id)`, bounded by `max_reviews` alongside new-head reviews, with failed or interrupted triggers retried on the next pass):
@@ -161,7 +172,7 @@ Every review of a PR that has an earlier review goes through the same follow-up 
 
 ## Large pull requests
 
-A pull request over 1,500 changed lines or 40 files used to be skipped (a diff that size ended one reviewer's token budget). Since 2026-12-11 it is reviewed, unless the `review_large` setting is `false` (then it is skipped as before, with the same reason on the PR). `review/large.py` and `pipeline.worker_stage` do it:
+A pull request over 1,500 changed lines or 40 files used to be skipped (a diff that size ended one reviewer's token budget). Since 2026-12-11 it is reviewed (since 2026-12-22 only on request, above), unless the `review_large` setting is `false` (then it is skipped as before, with the same reason on the PR). `review/large.py` and `pipeline.worker_stage` do it:
 
 - the context stage plans the read: the files in patch order are cut into as many runs as the diff has pages of about 60,000 characters (at most 8 groups); each file is in exactly one group; the plan, and the opening message minus the diff, are kept in the pipeline state;
 - the single review stage and the extra passes do not run (`review_passes` does not apply). One `w<N>` stage per group does: the same prompt as a single review plus a paragraph saying it is reviewer N of M, its diff in pages (the first in the opening message, `DiffPage(page)` for the others), the list of every changed file with the group that reads it (a very large pull request lists the other groups' files by folder), and the same tools. The completion gate takes a finding only in the group's own files; the reviewer may read the other files and report where its own changed code breaks them. Its turn budget is 40, and 15 more for each page after the first (100 at most), and each reviewer has its own cost limit;

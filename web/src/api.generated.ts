@@ -2958,6 +2958,10 @@ export interface components {
             redraw_model: string;
             /** Retrospective Model */
             retrospective_model: string;
+            /** Review Auto Followup */
+            review_auto_followup: string;
+            /** Review Auto Large */
+            review_auto_large: string;
             /** Review Compaction */
             review_compaction: string;
             /** Review Context Cope */

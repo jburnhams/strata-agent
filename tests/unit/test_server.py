@@ -143,6 +143,8 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "review_data_model": "small",
         "review_workers": "12",
         "review_diff_format": "numbered",
+        "review_auto_large": "false",
+        "review_auto_followup": "false",
         "review_details_url": "",
         "review_since": "",
     }
@@ -205,6 +207,8 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "review_data_model": "small",
         "review_workers": "12",
         "review_diff_format": "numbered",
+        "review_auto_large": "false",
+        "review_auto_followup": "false",
         "review_details_url": "",
         "review_since": "",
     }
