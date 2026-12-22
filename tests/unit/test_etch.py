@@ -167,7 +167,7 @@ def test_only_allowed_free_models_are_accepted(api: TestClient, started: list[di
     bad = request_body("k2", models={"author": "paid-model", "judge": JUDGE})
     response = api.post("/api/etch/drawings", json=bad, headers=AUTH)
     assert response.status_code == 400
-    assert "not in the allowed free models" in response.text
+    assert "not in the allowed models" in response.text
     group = request_body("k3", models={"author": "free", "judge": JUDGE})
     assert api.post("/api/etch/drawings", json=group, headers=AUTH).status_code == 400  # a group, but not allowed here
     for selector in ("default", "auto", "http://x/y", "free:", "paid:model"):
@@ -225,6 +225,30 @@ def test_a_run_that_cost_money_is_never_consumed(api: TestClient):
     receipt = {"picture_id": "p", "candidate_id": 1, "svg_sha256": status["candidate"]["svg_sha256"]}
     assert status["cost_usd"] == 0.02
     assert "cost money" in api.post(f"/api/etch/drawings/{drawing}/consume", json=receipt, headers=AUTH).text
+
+
+def test_a_run_within_a_requested_cost_ceiling_is_consumed_and_one_over_it_is_not(api: TestClient):
+    over = request_body("k-cap", budget={"max_attempts": 2, "max_cost_usd": 0.05})
+    drawing = api.post("/api/etch/drawings", json=over, headers=AUTH).json()["id"]
+    finish(drawing, passed=True, cost=0.03)
+    status = api.get(f"/api/etch/drawings/{drawing}", headers=AUTH).json()
+    receipt = {"picture_id": "p", "candidate_id": 1, "svg_sha256": status["candidate"]["svg_sha256"]}
+    assert api.post(f"/api/etch/drawings/{drawing}/consume", json=receipt, headers=AUTH).status_code == 200
+    dear = api.post(
+        "/api/etch/drawings", json=request_body("k-dear", budget={"max_cost_usd": 0.05}), headers=AUTH
+    ).json()["id"]
+    finish(dear, passed=True, cost=0.07)
+    again = api.get(f"/api/etch/drawings/{dear}", headers=AUTH).json()
+    receipt = {"picture_id": "q", "candidate_id": 1, "svg_sha256": again["candidate"]["svg_sha256"]}
+    assert (
+        "over the request's $0.05 ceiling"
+        in api.post(f"/api/etch/drawings/{dear}/consume", json=receipt, headers=AUTH).text
+    )
+
+
+def test_a_cost_ceiling_above_a_dollar_is_refused(api: TestClient):
+    response = api.post("/api/etch/drawings", json=request_body("k-big", budget={"max_cost_usd": 5}), headers=AUTH)
+    assert response.status_code == 422
 
 
 def test_a_failed_drawing_retries_within_its_attempts_and_no_further(api: TestClient, started: list[dict[str, Any]]):

@@ -4,6 +4,9 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-22
 
+**Etch may ask for a paid model, with a small cost ceiling**
+Jonathan: paid models are fine for the pictures the free ones draw badly. `budget.max_cost_usd` of an Etch drawing request may now be up to 1 (default 0, as before: a free model, a token cap, and a run that costs anything is never consumed). With a ceiling, the run is capped at it and is consumed only if it cost no more; the author and judge models must still be in `etch-service.json` `allowed_models` (an exact id such as `claude-sonnet-5-5`). `tests/unit/test_etch.py`.
+
 **Template screenshots no longer write into the live Flashtap database**
 Found while running the round review over the live templates: each review saved a new version of the template into the live database. The "throwaway" Flashtap save and server inherited `STRATA_DB_*` from the service and CLI environment, which Flashtap reads too.
 - `authoring/kinds/round_template.py`: **new** `throwaway_env` drops the database settings; the kit's page URLs are pointed at the version the throwaway database holds (`_point_kit_at_version`).
@@ -103,9 +106,9 @@ Jonathan: carry out the proposed full corpus comparison rather than extrapolatin
 
 Etch (jburnhams/strata-etch) owns its pictures and approval; it asks here for a candidate drawing and polls for it. This replaces the earlier half-finished adaptor (#196), which changed the worker loop and could not run.
 
-- `src/strataagent/etch/` (**new**): `contract.py` (the bounded request: a PictureSpec, exact author and judge model IDs, a budget with `max_cost_usd` fixed at 0, a retry limit), `adapter.py` (PictureSpec to a `DiagramBrief`; "A is left of/inside B" between elements also gets a code check, any other relation stays a verbatim judge criterion), `service.py`, `http.py`.
+- `src/strataagent/etch/` (**new**): `contract.py` (the bounded request: a PictureSpec, exact author and judge model IDs, a budget with `max_cost_usd` (0 at first; since raised to a per-request ceiling, see above), a retry limit), `adapter.py` (PictureSpec to a `DiagramBrief`; "A is left of/inside B" between elements also gets a code check, any other relation stays a verbatim judge criterion), `service.py`, `http.py`.
 - Routes under `/api/etch/drawings` (submit 202, read, cancel, retry, consume), mounted only when `etch-service.json` in the app home sets `enabled`, a non-empty `auth_token` and `allowed_models`; every route needs the bearer token. A misconfigured enabled service fails at startup, never opens.
-- Free models only: the author and judge must be exact IDs in `allowed_models` (no groups or fallbacks), the run has a token-sized cost cap, and a run that cost anything is never consumed. No request spends money.
+- Free models only: the author and judge must be exact IDs in `allowed_models` (no groups or fallbacks), the run has a token-sized cost cap, and a run that cost anything is never consumed. (Superseded: a request may now set a cost ceiling per attempt; retries each get the ceiling.)
 - No worker change: the run is started low priority and parked, and a worker resumes it like any authoring run. A candidate is only ever `candidate_unapproved`; Etch stores it and approves it by a human.
 - `src/strataagent/models.py` and a migration: `etch_requests` (idempotency key, request digest, the authoring run, attempts, cancel and consume bookkeeping). Status is derived from the run and its passing candidate, never stored.
 - `tests/unit/test_etch.py`: configuration, auth, idempotency and clash, allow-list, succeeded/failed/cancelled, retry limits, a paid run refused, one receipt per drawing, and the brief. A passing `diagram_shapes` run yields the SVG it draws; a repeated relation does not break the brief; a concurrent identical request stops its duplicate run.

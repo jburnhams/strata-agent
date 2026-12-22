@@ -66,7 +66,8 @@ def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
     allowed = set(config.allowed_models)
     for role, model in (("author", request.models.author), ("judge", request.models.judge)):
         if model not in allowed:
-            raise ValueError(f"The {role} model {model!r} is not in the allowed free models.")
+            raise ValueError(f"The {role} model {model!r} is not in the allowed models.")
+    cap = request.budget.max_cost_usd or 0.001  # zero means free: a token cap on what must cost nothing
     kind, brief = compile_brief(
         request.definition,
         authoring_kind=request.authoring_kind,
@@ -80,9 +81,9 @@ def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
         priority="low",
         allow_parked=True,
         max_turns=request.budget.max_turns,
-        max_cost_usd=0.001,  # a token cap on what must cost nothing
+        max_cost_usd=cap,
         budgets=engine.RunBudgets(
-            max_turns=request.budget.max_turns, max_cost_usd=0.001, max_tokens_in=request.budget.max_tokens_in
+            max_turns=request.budget.max_turns, max_cost_usd=cap, max_tokens_in=request.budget.max_tokens_in
         ),
         template_name="authoring.etch",
     )
@@ -252,8 +253,13 @@ def consume(s: Session, drawing_id: str, receipt: ConsumeDrawing) -> DrawingStat
     current = status(s, drawing_id)
     if current.status != "succeeded" or current.candidate is None:
         raise ValueError("Only a succeeded drawing can be consumed.")
-    if current.cost_usd > 0:
-        raise ValueError("This run cost money; Etch accepts only zero-cost drawings.")
+    ceiling = SubmitDrawing.model_validate_json(row.request_json).budget.max_cost_usd
+    if current.cost_usd > ceiling:
+        raise ValueError(
+            "This run cost money; Etch accepts only zero-cost drawings."
+            if ceiling == 0
+            else f"This run cost ${current.cost_usd:.4f}, over the request's ${ceiling:.2f} ceiling."
+        )
     if receipt.svg_sha256 != current.candidate.svg_sha256:
         raise ValueError("The receipt's SVG hash is not this drawing's candidate.")
     if row.consumed_by:
