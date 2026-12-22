@@ -440,12 +440,17 @@ def test_a_look_strata_agent_knows_styles_the_drawing_and_one_it_does_not_change
 def test_a_verdict_given_in_etch_is_kept_with_the_run_that_drew_the_picture(api: TestClient):
     drawing = api.post("/api/etch/drawings", json=request_body(), headers=AUTH).json()["id"]
     url = f"/api/etch/drawings/{drawing}/verdict"
-    assert api.post(url, json={"verdict": "approved"}).status_code == 401
-    early = api.post(url, json={"verdict": "approved"}, headers=AUTH)
+    approved = {"verdict": "approved", "svg_sha256": "0" * 64}
+    assert api.post(url, json=approved).status_code == 401
+    early = api.post(url, json=approved, headers=AUTH)
     assert (early.status_code, "Only a succeeded" in early.text) == (400, True)
     finish(drawing, passed=True)
-    assert api.post(url, json={"verdict": "rejected"}, headers=AUTH).status_code == 422  # a rejection says why
-    said = api.post(url, json={"verdict": "rejected", "reason": "looks_wrong", "note": "two beaks"}, headers=AUTH)
+    other = api.post(url, json=approved, headers=AUTH)  # said of a picture this drawing no longer has
+    assert (other.status_code, "SVG hash" in other.text) == (400, True)
+    seen = api.get(f"/api/etch/drawings/{drawing}", headers=AUTH).json()["candidate"]["svg_sha256"]
+    rejected = {"verdict": "rejected", "svg_sha256": seen}
+    assert api.post(url, json=rejected, headers=AUTH).status_code == 422  # a rejection says why
+    said = api.post(url, json={**rejected, "reason": "looks_wrong", "note": "two beaks"}, headers=AUTH)
     assert said.status_code == 200, said.text
     run_id = api.get(f"/api/etch/drawings/{drawing}", headers=AUTH).json()["authoring_run_id"]
     (kept,) = api.get(f"/api/authoring/{run_id}").json()["verdicts"]
@@ -456,4 +461,4 @@ def test_a_verdict_given_in_etch_is_kept_with_the_run_that_drew_the_picture(api:
         "two beaks",
         "etch",
     )
-    assert api.post("/api/etch/drawings/nope/verdict", json={"verdict": "approved"}, headers=AUTH).status_code == 404
+    assert api.post("/api/etch/drawings/nope/verdict", json=approved, headers=AUTH).status_code == 404

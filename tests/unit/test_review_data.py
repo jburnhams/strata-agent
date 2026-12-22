@@ -207,6 +207,19 @@ def test_collect_again_updates_outcomes_and_keeps_judgements(db_session: Session
     assert len(db_session.scalars(select(RdItem)).all()) == 3
 
 
+def test_a_finding_whose_anchor_is_read_again_differently_is_looked_at_again(db_session: Session) -> None:
+    collect.collect_repo(db_session, FakeGraphQL([node(1)]), "ada/app")
+    it = db_session.scalars(select(RdItem).where(RdItem.kind == "inline")).first()
+    assert it is not None
+    it.acted, it.acted_head = "none", "a" * 40
+    db_session.flush()
+    collect.collect_repo(db_session, FakeGraphQL([node(1)]), "ada/app", full=True)
+    assert (it.acted, it.acted_head) == ("none", "a" * 40)  # the same anchor: the answer stands
+    it.original_line = None  # as a row kept before the line was stored
+    collect.collect_repo(db_session, FakeGraphQL([node(1)]), "ada/app", full=True)
+    assert (it.original_line, it.acted, it.acted_head) == (12, "", "")
+
+
 def test_collect_stops_at_what_it_has_read_but_refreshes_recent_ones(db_session: Session) -> None:
     nodes = [node(i, updated=f"2026-12-{20 - i:02d}T10:00:00Z") for i in range(1, 16)]  # 12-19 down to 12-05
     gql = FakeGraphQL(nodes)

@@ -6,11 +6,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 **Review fixes to acted-on findings, repeated complaints and verdicts**
 From the reviews of #216.
-- `reviewdata/acted.py`: a pull request waits until its files are stored, and a file that is gone without being listed as removed is `unknown` (a rename read as a deletion); a signature over several lines no longer ends the symbol.
+- `reviewdata/acted.py`: a pull request waits until its files are stored, and a file that is gone without being listed as removed is `unknown` (a rename read as a deletion); a signature over several lines no longer ends the symbol. `collect.py`: a finding whose stored anchor changes is looked at again.
 - `tools.py`, `engine.py`: **new** `ToolResult.record`, kept whole in the ledger event, whose text is clipped; `authoring/tools.py`, `runner.py` rebuild a reading's complaints from it. Older runs still rebuild from the text.
 - `authoring/diagnostics.py`, `session.py`: an unfinished reading no longer clears the complaints before it. `kinds/story.py`, `lesson.py`: both prompts end a run that cannot pass as `blocked`, as the no-hiding rule says.
 - `authoring/kinds/lesson.py`: what the judge left unread is not a complaint about the lesson, and the sanity reader's named problems are followed instead of its flags.
-- `authoring/verdicts.py`, `models.py`, migration `aa7304873db9`: a run is locked while a verdict is written, `request_id` makes a late retry safe, and only Etch's route may set the source `etch`. `authoring/candidates.py`: a last line with no newline stays apart in a diff.
+- `authoring/verdicts.py`, `models.py`, migration `aa7304873db9`: a run is locked while a verdict is written, `request_id` makes a late retry safe, and only Etch's route may set the source `etch`, and it names the picture by its hash (`etch/contract.py`, `DrawingVerdict`). `authoring/candidates.py`: a last line with no newline stays apart in a diff.
 - `AuthoringVerdict.tsx`, `ArmsScreen.tsx`, `mocks/handlers.ts`: the form waits for a version and sends a `request_id`, and approving clears a reason picked for a rejection; the empty "Acted on" cell says what is missing.
 
 **Every authoring kind tells its author not to hide a problem**

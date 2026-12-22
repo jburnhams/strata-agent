@@ -95,7 +95,7 @@ Passing every check says the readers were satisfied, not that the work was used.
 It is given on the authoring run's page, or sent by the app the work is approved in:
 
 - Flashtap: `POST /api/authoring/{authoring_run_id}/verdicts` with `{verdict, reason, note, final_text, request_id, version, source: "flashtap"}`. The id is the `author_run_id` strata-agent sent with the draft (unless the brief named its own); `version` may be left out for the one that passed.
-- Etch: `POST /api/etch/drawings/{id}/verdict` with `{verdict, reason, note, final_text, request_id}` and the bearer token of its other calls.
+- Etch: `POST /api/etch/drawings/{id}/verdict` with `{verdict, reason, note, final_text, request_id, svg_sha256}` (the hash of the picture that was judged) and the bearer token of its other calls.
 
 Sending the newest verdict again adds nothing. Send a `request_id` (up to 64 characters, made once per decision) as well: with it a retry is known however late it comes, so it never overrules what someone said in between. The general route takes the source `app` or `flashtap` only; `etch` is set by its own route, which checks the token. Nothing reads the verdicts to change a run yet: they are the evidence for which kinds and readers to trust.
 

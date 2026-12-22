@@ -21,6 +21,13 @@ from strataagent.reviewdata import enrich, features
 from strataagent.reviewdata.features import FileChange, as_dict, pr_features
 
 PAGE = 10  # pull requests per query: each carries up to 100 files, reviews, threads and comments
+ANCHOR = (
+    "commit_sha",
+    "path",
+    "original_line",
+    "original_start_line",
+    "anchor_side",
+)  # what `acted` reads a finding by
 MAX_BODY = 20_000
 # A thread's outcome (resolved, answered) can change without the pull request's own `updatedAt` moving, so a walk reads this far
 # back past what it has already seen: recent pull requests are refreshed on every run, older ones are left as they are.
@@ -260,6 +267,10 @@ def store_pr(s: Session, repo: str, node: dict[str, Any], *, compute: bool = Tru
         if row is None:
             s.add(RdItem(pr_id=pr.id, kind=kind, github_id=github_id, **v))
             return
+        if any(k in v and getattr(row, k) != v[k] for k in ANCHOR):
+            row.acted = row.acted_head = (
+                ""  # read against another anchor (a row kept before these were stored): look again
+            )
         for k, val in v.items():  # the thread outcome and the text may change; what a model decided stays
             setattr(row, k, val)
 
