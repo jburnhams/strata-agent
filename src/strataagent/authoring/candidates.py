@@ -28,19 +28,31 @@ def _scores(sess: Session, c: CandidateRec) -> dict[str, tuple[float, str]]:
 
 
 def save_run(
-    s: DbSession, sess: Session, *, run_id: int | None, status: str, models: dict[str, str]
+    s: DbSession,
+    sess: Session,
+    *,
+    run_id: int | None,
+    status: str,
+    models: dict[str, str],
+    into: AuthoringRun | None = None,
 ) -> tuple[AuthoringRun, dict[int, int]]:
-    """Write the run, its candidates, readings and scores, and propose the passing candidate with the best total."""
-    row = AuthoringRun(
-        kind=sess.kind.name,
-        brief_sha256=brief_sha256(sess.brief),
-        brief_json=json.dumps(sess.brief, ensure_ascii=False),
-        models_json=json.dumps(models, sort_keys=True),
-        judgement_mode=sess.kind.mode,
-        run_id=run_id,
-        status=status,
-    )
-    s.add(row)
+    """Write the run, its candidates, readings and scores, and propose the passing candidate with the best total.
+    `into` is the row a parked run was saved as before it had candidates: it is filled in rather than replaced, so what
+    already points at it (an Etch request) keeps pointing at the finished run."""
+    if into is None:
+        row = AuthoringRun(
+            kind=sess.kind.name,
+            brief_sha256=brief_sha256(sess.brief),
+            brief_json=json.dumps(sess.brief, ensure_ascii=False),
+            models_json=json.dumps(models, sort_keys=True),
+            judgement_mode=sess.kind.mode,
+            run_id=run_id,
+            status=status,
+        )
+        s.add(row)
+    else:
+        row = into
+        row.models_json, row.status = json.dumps(models, sort_keys=True), status
     s.flush()
     ids: dict[int, int] = {}
     totals: dict[int, float] = {}

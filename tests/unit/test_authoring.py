@@ -679,6 +679,36 @@ def test_a_run_a_restarted_worker_finished_is_kept_by_finalize_and_only_once(db_
     assert json.loads(judge.detail_json)["passed"] is True  # the recorded summary, not the whole verdict
 
 
+def test_a_run_saved_while_parked_is_filled_in_when_a_worker_finishes_it(db_session: Session, tmp_path: Path):
+    """A low-priority run is saved with no candidates while it waits for a model; the worker that finishes it fills that
+    same row in, so whatever points at it (an Etch request) sees the finished run."""
+    rd = Readers(judge=[OK], sanity=[OK])
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        GATE,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_call(2, "judge"), _call(3, "sanity")],
+            [_complete(GATE)],
+        ],
+        rd,
+    )
+    run = db_session.get_one(AgentRun, res.run.id)
+    for table in (AuthoringReading, AuthoringScore, AuthoringChoice, AuthoringCandidate):
+        db_session.execute(delete(table))
+    parked = db_session.scalars(select(AuthoringRun)).one()
+    parked.status, parked.passed_candidate_id = "waiting_llm", None
+    db_session.commit()
+    kept = runner.finalize_run(db_session, run, root=tmp_path)
+    assert kept is not None
+    assert kept.id == parked.id
+    assert kept.status == run.status
+    assert kept.passed_candidate_id is not None
+    assert db_session.scalars(select(AuthoringRun)).one().id == parked.id
+    assert runner.finalize_run(db_session, run, root=tmp_path) is None
+
+
 def test_the_author_command_runs_a_kind_and_refuses_an_unknown_one_or_a_missing_brief(
     db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

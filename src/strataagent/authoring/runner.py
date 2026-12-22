@@ -23,7 +23,7 @@ from strataagent.authoring import candidates
 from strataagent.authoring.kind import KINDS, Kind, ReaderFn
 from strataagent.authoring.session import Reading, Session
 from strataagent.authoring.tools import REPLAYED_TOOLS, build_tool_group
-from strataagent.models import AgentRun, AuthoringRun, RunEvent
+from strataagent.models import AgentRun, AuthoringCandidate, AuthoringRun, RunEvent
 from strataagent.tools import ToolContext, ToolGroup
 
 WORKLOAD = "authoring"
@@ -182,11 +182,37 @@ def finalize_run(s: DbSession, run: AgentRun, *, root: Path | None = None) -> Au
     importlib.import_module("strataagent.authoring.kinds")
     kind = KINDS[str(spec.context["kind"])]
     if previous is not None:
-        if previous.status in engine.TERMINAL_STATUSES or kind.record_result is None:
+        if previous.status in engine.TERMINAL_STATUSES:
+            return None
+        sess = rebuild_session(run, spec, s, root=root)
+        if (
+            s.scalars(select(AuthoringCandidate.id).where(AuthoringCandidate.authoring_run_id == previous.id)).first()
+            is None
+        ):
+            # Saved while the run was parked, before it had any candidate: fill that row in, so what points at it (an Etch
+            # request) sees the finished run. A kind with no finalizer then only needs its status brought up to date.
+            if sess.passed is not None:
+                artifacts.store_text(
+                    s,
+                    json.dumps(sess.passed, ensure_ascii=False, indent=1),
+                    kind=sess.kind.name,
+                    media_type="application/json",
+                    produced_by_run_id=run.id,
+                    root=root,
+                )
+            saved, _ids = candidates.save_run(
+                s,
+                sess,
+                run_id=run.id,
+                status=FINALIZING_STATUS if kind.record_result is not None else run.status,
+                models=sess.models,
+                into=previous,
+            )
+            return _complete_saved(s, sess, run, saved, root)
+        if kind.record_result is None:
             return None
         # Reconstruct the domain state and retry its finalizer after any failure. Only a successful finalizer moves
         # the saved status to terminal; a later worker does not repeat already-recorded domain work.
-        sess = rebuild_session(run, spec, s, root=root)
         return _complete_saved(s, sess, run, previous, root)
     sess = rebuild_session(run, spec, s, root=root)
     if sess.passed is not None:
