@@ -27,6 +27,11 @@ Jonathan asked for the reviewed realignment of the GitHub reviewer: observe the 
 - `tests/unit/test_pipeline_observation.py` (**new**), `tests/unit/test_review_policy.py` (**new**), `tests/unit/test_pipelines.py`, `tests/unit/test_review_archive.py`, `tests/unit/test_review_compare.py`, `tests/unit/test_review_data.py`, `tests/unit/test_review_dispatcher.py`, `tests/unit/test_server.py`, `tests/utils/review_fixtures.py`: durable lifecycle and malformed-history rejection, legacy result replay without reopening the model, malformed provenance, exact allocation, frozen follow-up/resume, observed/zero usage, inverse-probability and unavailable-quality coverage, including terminal failed versus unresolved service evidence, independent model strata and terminal completion with incomplete cost usage.
 - `web/src/mocks/fixtures.ts`, `web/tests/integration/SettingsScreen.test.tsx`: real default profile settings and explicit round-finding `word_change: null` values keep the typed web fixtures consistent with the generated API; no rendered screen or visual baseline changes.
 - `AGENTS.md`, `tests/unit/README.md`, `docs/review.md`, `docs/review-data.md`, `docs/progress.md`: document the machinery, defaults, observation/archive contract, reporting method and current lack of live measured quality. `CHANGELOG.md` records the complete change.
+## 2026-12-22 (Etch drawings on the free group)
+
+**Etch's drawing routes accept strata-models' free group, not only exact model ids**
+Jonathan: use the free group, not a specific model. `Models` accepts `free`, `free-<size>` and `free:<model>` besides exact ids; `default`, `auto` and URLs stay refused, and the model must still be in `etch-service.json`'s `allowed_models` (put `"free"` there). The run keeps its zero cost cap, and a run that cost anything is never consumed. `docs/deploying.md` shows `["free"]`.
+
 ## 2026-12-21 (`claude/review-small-fast`)
 
 **The review harness can use the `small-fast` group**
