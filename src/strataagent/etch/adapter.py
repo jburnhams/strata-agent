@@ -25,7 +25,7 @@ def _drawing_look(name: str) -> str:
 
 # Checks every Etch drawing has to pass, whatever its spec says, because the faults they catch are common in drawn
 # pictures and a person spots them at once: things that float, outlines drawn through the middle of one object, and
-# parts cut off by the edge. They are requirements, so the judge can cite them.
+# parts cut off by the edge, plus design quality and likeness. They are requirements, so the judge can cite them.
 REALISM = (
     "Anything that stands on, spans or hangs from something else visibly touches it: a bridge meets the ground at both "
     "ends, a thing on a surface rests on it, nothing floats with a gap beneath it",
@@ -35,6 +35,13 @@ REALISM = (
     "A stranger would name the subject at a glance and find it plausible: its proportions, parts and details are those of the "
     "real thing, with enough detail to tell it from similar things, and nothing about it looks wrong or odd; when it falls "
     "short, name the one change that would make it more readily recognisable or believable",
+    "The picture is well designed, as a professional icon or illustration would be: the subject is large and centred with "
+    "balanced margins, the shapes are confident and clean (no thin hairlines, ragged edges or stray marks), the colours are a "
+    "small harmonious set with enough contrast, and the level of detail is even, neither bare nor fussy; when it is plain, "
+    "awkward or amateurish, name the one change that would most improve it",
+    "It is a good likeness and a representative example of its subject, the version most people picture first: not too "
+    "simplistic (a bare geometric stand-in), not esoteric or unusual, not abstract; when it is, name what a typical picture "
+    "of the subject would show that this one lacks",
 )
 
 
