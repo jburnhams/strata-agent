@@ -5613,6 +5613,10 @@
       "title": "Review Retrospect Random",
       "type": "string"
      },
+     "review_sandbox_runner": {
+      "title": "Review Sandbox Runner",
+      "type": "string"
+     },
      "review_settle": {
       "title": "Review Settle",
       "type": "string"
@@ -5703,6 +5707,7 @@
      "review_tool_reveal",
      "review_compaction",
      "review_context_cope",
+     "review_sandbox_runner",
      "review_context_limits",
      "review_context_route",
      "review_split_chars",

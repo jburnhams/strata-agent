@@ -342,7 +342,7 @@ NEEDS_ERYX = pytest.mark.skipif(sys.version_info < (3, 12), reason="pyeryx has n
 def _only(name: str, monkeypatch: pytest.MonkeyPatch) -> sandbox.CodeSession:
     r = sandbox.RUNNERS[name]
     assert r.available(), f"{name} is not installed: `uv sync --extra engines`"
-    monkeypatch.setattr(sandbox, "runner", lambda: r)
+    monkeypatch.setattr(sandbox, "runner", lambda *_: r)
     return sandbox.CodeSession("")
 
 
@@ -351,7 +351,7 @@ def test_eryx_reads_the_mount_read_only_and_calls_host_functions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "a.txt").write_text("hello")
-    monkeypatch.setattr(sandbox, "runner", lambda: sandbox.RUNNERS["eryx"])
+    monkeypatch.setattr(sandbox, "runner", lambda *_: sandbox.RUNNERS["eryx"])
     s = sandbox.CodeSession("", mounts=(sandbox.Mount(str(tmp_path), "/repo"),))
     assert s.run("print(open('a.txt', encoding='utf-8', errors='replace').read(), end='')").output == "hello"
     assert not s.run("open('new', 'w')").ok
@@ -382,7 +382,7 @@ def test_quickjs_runs_javascript_with_host_functions(monkeypatch: pytest.MonkeyP
 def test_eryx_keeps_its_host_functions_after_a_failed_first_call(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(sandbox, "runner", lambda: sandbox.RUNNERS["eryx"])
+    monkeypatch.setattr(sandbox, "runner", lambda *_: sandbox.RUNNERS["eryx"])
     s = sandbox.CodeSession("", mounts=(sandbox.Mount(str(tmp_path), "/repo"),))
     fns = {"twice": lambda n: n * 2}
     assert not s.run("await twice(1)\nraise ValueError('first call fails')", functions=fns).ok
@@ -414,7 +414,7 @@ def test_the_subprocess_runner_is_not_hosted() -> None:
 def test_await_is_optional_on_every_engine(name: str, monkeypatch: pytest.MonkeyPatch):
     r = sandbox.RUNNERS[name]
     assert r.available(), f"{name} is not installed: `uv sync --extra engines`"
-    monkeypatch.setattr(sandbox, "runner", lambda: r)
+    monkeypatch.setattr(sandbox, "runner", lambda *_: r)
     session = sandbox.CodeSession("def plain(x):\n    return x + 1\n")
     hosts = {"twice": lambda a: a * 2}
     for code, expect in (
@@ -449,7 +449,7 @@ def test_a_failure_that_is_a_sandbox_limit_says_what_to_do_instead(monkeypatch: 
     r = sandbox.RUNNERS["monty"]
     if not r.available():
         pytest.skip("the monty runner cannot run here")
-    monkeypatch.setattr(sandbox, "runner", lambda: r)
+    monkeypatch.setattr(sandbox, "runner", lambda *_: r)
     session = sandbox.CodeSession(hints=script.HINTS)
     got = session.run("open('/tmp/x.svg', 'w').write('x')")
     assert not got.ok
@@ -461,7 +461,7 @@ def test_the_subprocess_runner_takes_await_on_plain_functions(monkeypatch: pytes
     r = sandbox.RUNNERS["subprocess"]
     if not r.available():
         pytest.skip("the subprocess runner needs bubblewrap or unshare")
-    monkeypatch.setattr(sandbox, "runner", lambda: r)
+    monkeypatch.setattr(sandbox, "runner", lambda *_: r)
     s = sandbox.CodeSession("")
     got = s.run("def f(x):\n    return x + 1\nprint(await f(1))")
     s.close()
@@ -473,7 +473,7 @@ def test_the_subprocess_runner_takes_await_on_plain_functions(monkeypatch: pytes
 def test_names_of_a_failed_call_are_forgotten(monkeypatch: pytest.MonkeyPatch):
     r = sandbox.RUNNERS["eryx"]
     assert r.available(), "eryx is not installed: `uv sync --extra engines`"
-    monkeypatch.setattr(sandbox, "runner", lambda: r)
+    monkeypatch.setattr(sandbox, "runner", lambda *_: r)
     s = sandbox.CodeSession("")
     hosts = {"twice": lambda a: a * 2}
     assert not s.run("def f():\n    return twice(1)\nraise ValueError('x')", functions=hosts).ok
@@ -490,7 +490,7 @@ def test_hints_come_from_the_task_and_cover_every_runner_message(monkeypatch: py
     r = sandbox.RUNNERS["subprocess"]
     if not r.available():
         pytest.skip("the subprocess runner needs bubblewrap or unshare")
-    monkeypatch.setattr(sandbox, "runner", lambda: r)
+    monkeypatch.setattr(sandbox, "runner", lambda *_: r)
     monkeypatch.setattr(sandbox, "TIMEOUT_S", 1)
     got = tasked.run("while True:\n    pass")
     nothing = plain.run("while True:\n    pass")

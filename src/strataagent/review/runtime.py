@@ -55,6 +55,7 @@ def make_runtime(
         tool_reveal_alts=reveal_opts if len(reveal_opts) > 1 else [],
         context_cope=cope_opts[0],
         context_cope_alts=cope_opts if len(cope_opts) > 1 else [],
+        sandbox_engines=settings.review_sandbox_engines(),
         context_limits=settings.review_context_limits(),
         context_route=settings.review_context_route(),
     )

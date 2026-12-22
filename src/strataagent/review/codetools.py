@@ -147,9 +147,9 @@ HINTS = (
 MAX_HELPER_CALLS = 60
 
 
-def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
+def make_run_python(ws: ReviewWorkspace, engine: str = "") -> list[ToolSpec]:
     """`run_python` and `get_python_docs` with the checkout's read tools as host functions (none when no sandbox can run here)."""
-    r = sandbox.runner()
+    r = sandbox.runner(engine)
     language = r.language if r is not None else "python"
     runner_name = r.name if r is not None else ""
     specs = {
@@ -268,7 +268,7 @@ def make_run_python(ws: ReviewWorkspace) -> list[ToolSpec]:
         }
 
     session = sandbox.CodeSession(
-        "" if language == "javascript" else PRELUDE, mounts=(sandbox.Mount(str(ws.co.path), "/repo"),)
+        "" if language == "javascript" else PRELUDE, mounts=(sandbox.Mount(str(ws.co.path), "/repo"),), engine=engine
     )
     if language == "javascript":
         made = sandbox.code_tools(
@@ -334,9 +334,9 @@ def _renamed(spec: ToolSpec) -> ToolSpec:
     )
 
 
-def prompt_note() -> str:
+def prompt_note(engine: str = "") -> str:
     """The note about the code tool that goes at the end of the prompt, for the runner that will serve it."""
-    r = sandbox.runner()
+    r = sandbox.runner(engine)
     if r is None:
         return PROMPT_NOTE
     return {"eryx": PROMPT_NOTE_ERYX, "quickjs": PROMPT_NOTE_JS}.get(r.name, PROMPT_NOTE)
@@ -362,10 +362,10 @@ def _with_hints(spec: ToolSpec) -> ToolSpec:
     )
 
 
-def chosen(shares_: Mapping[str, int], data: Mapping[str, Any]) -> bool:
+def chosen(shares_: Mapping[str, int], data: Mapping[str, Any], engine: str = "") -> bool:
     """Whether this review's reviewer gets `run_python`: its share (`review/shares.py`; off unless given one, a benchmark arm forces it) and a
     runner that can reach the checkout."""
-    if not sandbox.hosted():  # the subprocess runner has no mounts or host functions: the tool would be empty
+    if not sandbox.hosted(engine):  # the subprocess runner has no mounts or host functions: the tool would be empty
         return False
     return shares.on("run_python", shares_, data)
 

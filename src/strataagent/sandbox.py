@@ -624,11 +624,11 @@ RUNNERS: dict[str, Runner] = {
 _AUTO = ("monty", "subprocess")
 
 
-def runner() -> Runner | None:
-    """The configured runner (`sandbox_runner`: auto, or a name in `RUNNERS`), or None when none can run here."""
+def runner(name: str = "") -> Runner | None:
+    """The runner `name`, else the configured one (`sandbox_runner`: auto, or a name in `RUNNERS`); None when none can run here."""
     from strataagent import settings
 
-    wanted = settings.sandbox_runner()
+    wanted = name or settings.sandbox_runner()
     for name in _AUTO if wanted == "auto" else (wanted,):
         r = RUNNERS.get(name)
         if r is not None and r.available():
@@ -636,13 +636,13 @@ def runner() -> Runner | None:
     return None
 
 
-def available() -> bool:
-    return runner() is not None
+def available(name: str = "") -> bool:
+    return runner(name) is not None
 
 
-def hosted() -> bool:
+def hosted(name: str = "") -> bool:
     """Whether the runner that would serve code can read mounts and call host functions, as a code tool over a checkout needs."""
-    r = runner()
+    r = runner(name)
     return r is not None and r.hosted
 
 
@@ -824,7 +824,8 @@ class CodeSession:
     """A persistent REPL scoped to one agent task: the prelude, then every call's code in one namespace. Opened on first
     use and closed when the session is dropped, so a task that never runs code costs nothing."""
 
-    def __init__(self, prelude: str = "", mounts: tuple[Mount, ...] = (), hints: Hints = ()) -> None:
+    def __init__(self, prelude: str = "", mounts: tuple[Mount, ...] = (), hints: Hints = (), engine: str = "") -> None:
+        self.wanted = engine  # a runner name for this session only ('': the setting)
         self._extra = prelude
         self.hints = hints  # what the task tells its model about the failures it meets
         self.prelude = BASE_PRELUDE + prelude
@@ -842,7 +843,7 @@ class CodeSession:
 
     def _open(self) -> RunnerSession:
         if self._inner is None:
-            r = runner()
+            r = runner(self.wanted)
             if r is None:
                 raise RuntimeError("Code cannot be run on this machine: no sandbox can run here.")
             self._engine = r.name
@@ -1040,7 +1041,7 @@ def code_tools(
     which can catch it. Only a runner that can call back offers them (Monty). `begin()` is called before the code runs and
     returns an undo, called when the call fails, so a call that changed the task's state through those functions and then
     failed leaves it as it was."""
-    if not available():
+    if not available(session.wanted):
         return []
 
     def _answer(result: SandboxResult) -> ToolResult:

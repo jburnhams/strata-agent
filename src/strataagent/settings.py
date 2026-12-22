@@ -42,6 +42,8 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_compaction   `off` (default), or `<characters>:<turns>` such as `120000:4`: once the review's messages hold that many characters, tool results older
                       than that many turns become stubs the model can `Read` back (engine.Compaction). Off until measured. `context:<tokens>` is a safety net
                       for a model of that context size: compaction starts at 60 % of it (about 4 characters a token), 4 turns kept.
+  review_sandbox_runner engine of a review's `run_python` (`monty`, `eryx`, `quickjs`; alternatives such as `monty|eryx` are drawn per pull request and
+                      recorded as `sandbox_engine`); empty uses `sandbox_runner`
   review_context_cope `off` (default), `compact`, `switch` or `compact+switch`: how a review copes as its measured context nears its model's limit (review_context_limits). `compact` stubs
                       old tool results at 80 % of the limit; `switch` moves the rest of the run to the next model up the limits at 90 %; `compact+switch` compacts, then switches when
                       compaction keeps being needed. Alternatives (`compact|switch|compact+switch`) are drawn once per pull request, like review_model, and recorded (review/context.py).
@@ -185,6 +187,17 @@ def _review_model(value: str) -> str:
     return modelshare.canonical(value.strip())
 
 
+def _review_sandbox_runner(value: str) -> str:
+    """Empty, or runner names that can reach a checkout, as alternatives separated by `|`: each pull request draws one."""
+    names = [a.strip() for a in value.split("|")]
+    bad = [n for n in names if n and n not in ("monty", "eryx", "quickjs")]
+    if bad:
+        raise ValueError(
+            f"review_sandbox_runner is monty, eryx or quickjs (or alternatives separated by |), not {bad[0]!r}"
+        )
+    return "|".join(names)
+
+
 def _context_cope(value: str) -> str:
     from strataagent.review import context  # local: review imports settings
 
@@ -326,6 +339,7 @@ SETTINGS = Settings(
         Setting("review_tool_reveal", default="", normalise=_tool_reveal),
         Setting("review_compaction", default="off", normalise=_compaction),
         Setting("review_context_cope", default="off", normalise=_context_cope),
+        Setting("review_sandbox_runner", default="", normalise=_review_sandbox_runner),
         Setting("review_context_limits", default="", normalise=_context_limits),
         Setting("review_context_route", default="false", normalise=boolean),
         Setting("review_split_chars", default="0", normalise=_split_chars),
@@ -440,6 +454,12 @@ def review_large_max_comments() -> int | None:
     """Comments a large pull request posts at most; None is no limit."""
     value = SETTINGS.get("review_large_max_comments")
     return None if value == "none" else int(value)
+
+
+def review_sandbox_engines() -> list[str]:
+    """The alternatives of `review_sandbox_runner`; none when it is empty."""
+    value = SETTINGS.get("review_sandbox_runner")
+    return value.split("|") if value else []
 
 
 def review_context_cope_options() -> list[str]:
