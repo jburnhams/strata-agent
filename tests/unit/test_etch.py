@@ -81,7 +81,13 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
 
 def finish(
-    drawing_id: str, *, passed: bool, status: str = "done", cost: float = 0.0, artifact: dict[str, Any] | None = None
+    drawing_id: str,
+    *,
+    passed: bool,
+    status: str = "done",
+    cost: float = 0.0,
+    artifact: dict[str, Any] | None = None,
+    finalised: bool = True,
 ) -> None:
     from sqlalchemy import select
 
@@ -93,6 +99,7 @@ def finish(
         saved = s.get_one(AuthoringRun, row.authoring_run_id)
         agent = s.get_one(AgentRun, saved.run_id)
         agent.status, agent.cost_usd = status, cost
+        saved.status = status if finalised else saved.status
         if passed:
             cand = AuthoringCandidate(
                 authoring_run_id=saved.id,
@@ -224,6 +231,14 @@ def test_a_failed_drawing_retries_within_its_attempts_and_no_further(api: TestCl
     assert len(started) == 2
     finish(drawing, passed=False, status="budget_exhausted")
     assert "used all its attempts" in api.post(f"/api/etch/drawings/{drawing}/retry", json={}, headers=AUTH).text
+
+
+def test_a_finished_run_whose_candidates_are_not_kept_yet_is_still_running_not_failed(api: TestClient):
+    drawing = api.post("/api/etch/drawings", json=request_body(), headers=AUTH).json()["id"]
+    finish(drawing, passed=False, finalised=False)  # the agent run ended; the worker has not kept its candidates yet
+    assert api.get(f"/api/etch/drawings/{drawing}", headers=AUTH).json()["status"] == "running"
+    finish(drawing, passed=True)
+    assert api.get(f"/api/etch/drawings/{drawing}", headers=AUTH).json()["status"] == "succeeded"
 
 
 def test_a_done_run_with_no_passing_version_is_a_failure_not_a_candidate(api: TestClient):
