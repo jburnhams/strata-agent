@@ -171,11 +171,14 @@ def test_only_allowed_free_models_are_accepted(api: TestClient, started: list[di
 def test_the_free_group_is_accepted_when_the_allow_list_names_it(db_env: str, started: list[dict[str, Any]]):
     from strataagent.server.app import create_app
 
-    write_config(allowed_models=["free", "free:some-model"])
+    write_config(allowed_models=["free", "free:some-model", "free-small"])
     with TestClient(create_app()) as c:
         body = request_body("kg", models={"author": "free", "judge": "free:some-model"})
         assert c.post("/api/etch/drawings", json=body, headers=AUTH).status_code == 202
     assert started[0]["models"] == {"author": "free", "judge": "free:some-model"}
+    with TestClient(create_app()) as c:
+        body = request_body("kh", models={"author": "free-small", "judge": "free"})
+        assert c.post("/api/etch/drawings", json=body, headers=AUTH).status_code == 202
     assert started[0]["max_cost_usd"] == 0.001
 
 
