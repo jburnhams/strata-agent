@@ -5,6 +5,7 @@ Why: a reviewer given Python with the read tools as functions (the sandbox scree
 patterns were the missing parts. Each item is answered as if asked alone, labelled, under one size budget; a call without the new argument is the
 plain tool."""
 
+import json
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -14,6 +15,27 @@ MAX_BATCH = 8
 MAX_BATCH_CHARS = (
     20_000  # under the 24,000 characters above which a result is stored and replaced by a preview (tools.ToolGroup)
 )
+
+
+def _from_string(args: dict[str, Any], key: str) -> dict[str, Any]:
+    """A list sent as a JSON string is read as the list. Models also run the arguments after it into the same string
+    (`'["a", "b"], "paths": ["src"]'`): those are read too, without overriding ones sent properly."""
+    raw = args.get(key)
+    if not isinstance(raw, str) or not raw.lstrip().startswith("["):
+        return args
+    text = raw.strip()
+    try:
+        items, end = json.JSONDecoder().raw_decode(text)
+        rest = text[end:].strip()
+        more: Any = {}
+        if rest:
+            if not rest.startswith(","):
+                return args
+            body = rest[1:].strip().rstrip("}")
+            more = json.loads("{" + body + "}")
+    except ValueError:
+        return args
+    return {**cast(dict[str, Any], more), **args, key: items}
 
 
 def _batched(
@@ -28,6 +50,7 @@ def _batched(
     """`spec` with one more optional list argument (`key`): each item answered as if asked alone, labelled, under one size budget."""
 
     def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        args = _from_string(args, key)
         raw = args.get(key)
         if not isinstance(raw, list) or not raw:
             return spec.handler(ctx, args)

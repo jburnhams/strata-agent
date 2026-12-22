@@ -449,12 +449,16 @@ def make_complete_tool(
     def _handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         status = str(args.get("status") or "")
         summary = str(args.get("summary") or "").strip()
+        # Every problem that can be seen from these arguments goes back at once, so one call can fix them all.
+        errors: list[str] = []
         if status not in ("done", "failed", "blocked", "budget_exhausted"):
-            return ToolResult(
-                text="Error: status must be one of 'done', 'failed', 'blocked', 'budget_exhausted'.", is_error=True
-            )
+            errors.append("status must be one of 'done', 'failed', 'blocked', 'budget_exhausted'.")
         if not summary:
-            return ToolResult(text="Error: summary must be non-empty.", is_error=True)
+            errors.append("summary must be non-empty.")
+        if errors:
+            if check is not None and status not in ("failed", "blocked", "budget_exhausted"):
+                errors += check(args)
+            return ToolResult(text="Error: " + "\n- ".join(errors), is_error=True)
 
         if status == "done" and frozen:
             reported = args.get("criteria")

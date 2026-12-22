@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-21
+
+**Review tools: Grep `patterns` sent as a string, a bad path, ReadFile past the end, Complete errors together**
+Fixes problem-report groups #180, #233, #269, #288 and #317 (live store), which cost review runs turns.
+
+- `src/strataagent/review/batching.py`: `patterns` and `reads` sent as a JSON string (the cause of "pattern is required" in #180), with any arguments run into the same string, are read as meant. `src/strataagent/review/mentions.py`: Q&A runs get the same batch arguments.
+- `src/strataagent/repotools.py`: `Grep` leaves an unusable entry in `paths` out with a note instead of failing (an error only when none is usable); `ReadFile` with a start past the end shows the last window and says so.
+- `src/strataagent/tools.py`: `Complete` returns `status`, `summary` and verification problems together. `src/strataagent/review/tools.py`: `findings` is listed as required in the review's `Complete` schema (the check already refused a `done` call without it; the schema now asks for it on every status, where `[]` is fine).
+
 ## 2026-12-20
 
 **PR-stable review profiles and complete pipeline observation**

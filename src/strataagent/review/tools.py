@@ -222,6 +222,7 @@ def make_review_complete(
 
     spec = make_complete_tool(check=check)
     spec.parameters["properties"]["findings"] = findings.findings_schema(max_findings)
+    spec.parameters["required"] = [*spec.parameters["required"], "findings"]
     if reconcile_ids or carried:
         spec.description = (
             "End the follow-up review. status='done' with `summary`, `findings` (new defects in <incremental_diff>, "
