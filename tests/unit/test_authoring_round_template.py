@@ -346,6 +346,7 @@ def test_review_kit_uses_template_save_without_spec_files_and_loads_render_check
                     "rounds": [
                         {
                             "id": "r1",
+                            "url": "review/round?template=matching&version=9&seed=1&level=0",
                             "render_checks": [{"code": "IMG_ZERO_SIZE", "severity": "major", "message": "0x0 img"}],
                         }
                     ],
@@ -375,6 +376,7 @@ def test_review_kit_uses_template_save_without_spec_files_and_loads_render_check
 
     kit_dir, render_issues = rt.make_kit(BRIEF, TEMPLATE, tmp_path, shots=True, author_run_id="42")
     assert kit_dir == tmp_path / "matching"
+    assert "version=3&" in json.loads((kit_dir / "kit.json").read_text())["rounds"][0]["url"]
     assert calls[0][:3] == ("kinds", "kit", "--template-file")
     assert calls[1][:3] == ("templates", "save", "--file")
     assert "--author" in calls[1]
@@ -1333,3 +1335,22 @@ def test_direct_db_pull_selector_provenance_and_render_report(monkeypatch: pytes
     )
     with pytest.raises(RuntimeError, match="screenshots could not be made"):
         rt._capture_shots(tmp_path / "home", shot_dir)
+
+
+def test_throwaway_env_never_carries_the_database_settings(tmp_path: Path) -> None:
+    environ = {
+        "STRATA_DB_LIVE": "1",
+        "STRATA_DB_DATABASE": "shared",
+        "STRATA_DB_URL": "postgresql://example/db",
+        "FLASHTAP_DATABASE_URL": "postgresql://example/db",
+        "FLASHTAP_SPEC_FILES": "x.json",
+        "PATH": "/usr/bin",
+    }
+    assert rt.throwaway_env(tmp_path, environ=environ) == {"PATH": "/usr/bin", "FLASHTAP_HOME": str(tmp_path)}
+
+
+def test_kit_pages_ask_for_the_throwaway_version(tmp_path: Path) -> None:
+    kit = tmp_path / "kit.json"
+    kit.write_text(json.dumps({"rounds": [{"url": "review/round?template=a&version=7&seed=11&level=0"}]}))
+    rt._point_kit_at_version(tmp_path, 1)  # pyright: ignore[reportPrivateUsage]
+    assert json.loads(kit.read_text())["rounds"][0]["url"] == "review/round?template=a&version=1&seed=11&level=0"

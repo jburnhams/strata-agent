@@ -24,6 +24,7 @@ from typing import Any, cast
 
 from strataagent import settings
 from strataagent.authoring.kind import Kind, Reader, Source, Verdict, register
+from strataagent.authoring.kinds.round_template import throwaway_env
 
 SWEEP_SEEDS = 300
 SYSTEM_PROMPT = """You write one kind of round for a learning game for children of about 4 to 7 in England, as a spec file
@@ -143,7 +144,7 @@ def _server(spec: Path, home: Path) -> Generator[str]:
     """A throwaway Flashtap server with its own home that draws the candidate spec's rounds."""
     port = _free_port()
     exe = _flashtap_dir() / ".venv" / "bin" / "flashtap"
-    env = {**os.environ, "FLASHTAP_HOME": str(home), "FLASHTAP_SPEC_FILES": str(spec)}
+    env = {**throwaway_env(home), "FLASHTAP_SPEC_FILES": str(spec)}
     proc = subprocess.Popen(  # noqa: S603 - our own executable
         [str(exe), "serve", "--host", "127.0.0.1", "--port", str(port)],
         env=env,
