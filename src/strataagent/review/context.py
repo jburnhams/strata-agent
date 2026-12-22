@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
-from strataagent import engine
+from strataagent import engine, llm
 from strataagent.review import choice
 
 COPES = ("off", "compact", "switch", "compact+switch")
@@ -69,11 +69,6 @@ def base_of(model: str) -> str:
     return model.split(">")[0].strip()
 
 
-def is_group(name: str) -> bool:
-    """A strata-models group name (`small`, `small-fast`, `medium`, `large`, `free...`): it falls back inside the service, where a named model needs `>free`."""
-    return name in ("small", "small-fast", "medium", "large") or name.startswith("free")
-
-
 def limit_of(model: str, limits: list[tuple[str, int]]) -> int:
     """The context `model` is trusted with: its entry in `limits`, else `DEFAULT_LIMIT`."""
     name = base_of(model)
@@ -83,7 +78,7 @@ def limit_of(model: str, limits: list[tuple[str, int]]) -> int:
 def ladder_above(model: str, limits: list[tuple[str, int]]) -> list[engine.ContextRung]:
     """The models with a larger limit than `model`, smallest first: where a run switches to."""
     own = limit_of(model, limits)
-    return [engine.ContextRung(model=n if is_group(n) else f"{n}>free", limit=t) for n, t in limits if t > own]
+    return [engine.ContextRung(model=n if llm.is_group(n) else f"{n}>free", limit=t) for n, t in limits if t > own]
 
 
 def policy_for(model: str, cope: str, limits: list[tuple[str, int]]) -> engine.ContextPolicy | None:

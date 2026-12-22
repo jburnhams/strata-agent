@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-22
 
+**An extended review's second pass prefers a different model of the same group**
+Jonathan: a second model is not always easy to have, but extended reviews already make a second pass, so prefer a different model there when the group has one. It needs strata-models' `group:-model` form; an older service ignores it and the pass runs as before.
+- `llm.py`: `preferring` takes `avoid` and asks for `small:-a,b` until a model has answered; `is_group` moves here from `review/context.py`.
+- `engine.py`: a run's state may hold `avoid`, kept when the run is carried on. `pipelines.py`: `StageStart` may add state without replacing the opening message.
+- `review/pipeline.py`: each later pass avoids the models of the passes before it; a pass's outcome records `served_by` and `avoid`.
+- `docs/review.md`, `tests/unit/test_llm.py`, `tests/unit/test_review_passes.py`.
+
 **Etch may ask for a paid model, with a small cost ceiling**
 Jonathan: paid models are fine for the pictures the free ones draw badly. `budget.max_cost_usd` of an Etch drawing request may now be up to 1 (default 0, as before: a free model, a token cap, and a run that costs anything is never consumed). With a ceiling, the run is capped at it and is consumed only if it cost no more; the author and judge models must still be in `etch-service.json` `allowed_models` (an exact id such as `claude-sonnet-5-5`). `tests/unit/test_etch.py`.
 

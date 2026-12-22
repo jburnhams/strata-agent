@@ -805,7 +805,7 @@ def continue_run(s: Session, previous: AgentRun, *, commit: bool = True) -> Agen
         commit=False,
     )
     state: dict[str, Any] = json.loads(run.state_json)
-    for key in ("final_turn_steered", "unread", "served_by"):
+    for key in ("final_turn_steered", "unread", "served_by", "avoid"):
         if key in old:
             state[key] = old[key]
     carry_context(old, state)
@@ -1474,7 +1474,11 @@ def step_run(
 
     def build_request() -> llm.LlmRequest:
         return llm.LlmRequest(
-            model=llm.preferring(str(state.get("model_now") or spec.model), str(state.get("served_by") or "")),
+            model=llm.preferring(
+                str(state.get("model_now") or spec.model),
+                str(state.get("served_by") or ""),
+                cast(list[str], state.get("avoid") or []),
+            ),
             priority=spec.priority,
             system=str(state.get("effective_system_prompt") or spec.system_prompt),
             messages=_materialise_messages(s, state["messages"], artifact_root=artifact_root),

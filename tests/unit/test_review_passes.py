@@ -5,9 +5,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from strataagent import llm, settings
+from strataagent import engine, llm, settings
+from strataagent.models import PipelineRun
 from strataagent.review import bench, passes, pipeline
 from tests.unit.test_engine import FakeLlm
 from tests.unit.test_review_bench import env_for
@@ -111,6 +113,52 @@ def test_a_third_pass_runs_when_asked(remote: Remote, tmp_path: Path, db_session
     assert len(fake.requests) == 3
     assert [c["stage"] for c in out["candidates"]] == ["review", "pass2", "pass3"]
     assert len(out["findings"]) == 2
+
+
+def group_run(
+    remote: Remote, tmp_path: Path, db: Session, fake: FakeLlm, n: int, model: str = "small"
+) -> dict[str, Any]:
+    return bench.run_bench_task(
+        db, env=env_for(remote, tmp_path), model=model, llm_client=fake, workdir=tmp_path / "work", passes=n
+    )
+
+
+def served(model: str, line: int = 13) -> llm.LlmResponse:
+    return done([at(line)]).model_copy(update={"served_by": model})
+
+
+def test_each_later_pass_prefers_a_model_of_the_group_no_earlier_pass_ran_on(
+    remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    thinking = llm.LlmResponse(text="thinking", served_by="b")
+    fake = FakeLlm([served("a"), thinking, served("b"), served("c")])
+    group_run(remote, tmp_path, db_session, fake, 3)
+    # the second pass stays on the model that answered it, and the third avoids both
+    assert [r.model for r in fake.requests] == ["small", "small:-a", "small:b", "small:-a,b"]
+    data = json.loads(db_session.scalars(select(PipelineRun)).one().state_json)["data"]
+    assert (data["pass2"]["served_by"], data["pass2"]["avoid"]) == ("b", ["a"])
+
+
+def test_a_group_with_one_usable_model_still_gets_its_second_pass(
+    remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    fake = FakeLlm([served("a"), served("a")])
+    out = group_run(remote, tmp_path, db_session, fake, 2)
+    assert [c["stage"] for c in out["candidates"]] == ["review", "pass2"]
+
+
+def test_a_named_model_reviews_every_pass(remote: Remote, tmp_path: Path, db_session: Session) -> None:
+    fake = FakeLlm(
+        [done([at(13)]), done([at(13)])]
+    )  # an answer to a named model says no group, so `served_by` is empty
+    group_run(remote, tmp_path, db_session, fake, 2, model="test-model")
+    assert [r.model for r in fake.requests] == ["test-model", "test-model"]
+
+
+def test_a_second_pass_carried_on_after_a_failure_still_avoids_the_first_passs_model(db_session: Session) -> None:
+    run_ = engine.create_run(db_session, engine.RunSpec(model="small", initial_user_message="go", system_prompt="s"))
+    run_.state_json = json.dumps({**json.loads(run_.state_json), "avoid": ["a"]})
+    assert json.loads(engine.continue_run(db_session, run_).state_json)["avoid"] == ["a"]
 
 
 def cand(i: int, stage: str, line: int, **over: Any) -> dict[str, Any]:

@@ -44,9 +44,10 @@ class RetryPolicy(ApiModel):
 @dataclass
 class StageStart:
     """How an agent stage's run begins when it is not from a blank conversation: the messages it starts with (an earlier run's conversation
-    and then the new request), the system prompt that conversation was had under, and the state to carry over with it (`served_by`)."""
+    and then the new request), the system prompt that conversation was had under, and the state to carry over with it (`served_by`). With no
+    messages the run starts from its spec's own, and only the state is added (`avoid`, the models it would rather not run on)."""
 
-    messages: list[dict[str, Any]]
+    messages: list[dict[str, Any]] | None = None
     system_prompt: str | None = None
     state: dict[str, Any] = field(default_factory=lambda: dict[str, Any]())
 
