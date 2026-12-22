@@ -9,6 +9,11 @@ Reading the raw answers of 308 retrospectives: a few findings were silently drop
 
 - `src/strataagent/retrospective.py`: a finding needs only `problem`; the prompt limits the subject to tools and harness.
 
+**Follow-up reviews only ask for `thread_updates` when there are threads**
+A follow-up with no thread to reconcile was still told to answer in `thread_updates`, which `Complete` does not then offer.
+
+- `src/strataagent/review/followup.py`: the closing ask names threads only when a <threads_to_reconcile> block is there; the rules say what to do without one.
+
 ## 2026-12-22 (Etch drawings on the free group)
 
 **Etch's drawing routes accept strata-models' free group, not only exact model ids**
