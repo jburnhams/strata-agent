@@ -1,7 +1,9 @@
 """The authoring engine with a fake kind: the gate, staleness of a reading, the two judgement modes, the models rule,
 the candidate record and the rebuild after a restart (docs/authoring.md)."""
 
+import importlib
 import json
+import pkgutil
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -11,9 +13,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from strataagent import engine, llm, settings, worker
-from strataagent.authoring import candidates, runner, tools
+from strataagent.authoring import candidates, kinds, runner, tools
 from strataagent.authoring.diagnostics import complaints_of
-from strataagent.authoring.kind import Kind, Reader, Source, ToolBinding, Verdict, register
+from strataagent.authoring.kind import KINDS, Kind, Reader, Source, ToolBinding, Verdict, register
 from strataagent.models import (
     AgentRun,
     Artifact,
@@ -1220,3 +1222,16 @@ def test_code_undo_restores_artifact_approval_and_auxiliary_state(db_session: Se
         [(c.version, copy.deepcopy(c.artifact), c.produced_by) for c in sess.candidates],
     )
     assert after == before
+
+
+def test_every_kind_tells_its_author_not_to_hide_a_problem() -> None:
+    names = [m.name for m in pkgutil.iter_modules(kinds.__path__)]
+    for name in names:
+        importlib.import_module(f"{kinds.__name__}.{name}")
+    real = [k for k in KINDS.values() if not k.name.startswith(("fake_", "test_"))]
+    assert {"story", "lesson", "redraw", "round_spec", "round_template", "diagram_svg", "diagram_shapes"} <= {
+        k.name for k in real
+    }
+    for kind in real:
+        assert "Never get a pass by hiding a problem" in kind.system_prompt, kind.name
+        assert "'blocked'" in kind.system_prompt, kind.name

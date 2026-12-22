@@ -37,7 +37,7 @@ A **Kind** supplies (all plain functions or small dataclasses; the harness never
 
 | Part | What it is |
 |---|---|
-| `name`, `system_prompt`, `criteria` / `criteria_for` | artifact identity and instructions; runner can preserve a legacy template name such as an original vector arm |
+| `name`, `system_prompt`, `criteria` / `criteria_for` | artifact identity and instructions; the prompt ends with `no_hiding(...)`, which forbids editing a fault out of sight and asks for `blocked` with the list of what is left; runner can preserve a legacy template name such as an original vector arm |
 | `artifact_schema`, `canonical`, `shape_problems` | what an artifact looks like, what its stable text hash is, and what is structurally refused; `starter` is optional rather than a mandatory `empty()` |
 | `patch_schema`, `apply_patch` | how a change applies atomically: exact replacement for text kinds, structured shape/part operations for others; domain operations beyond generic write/edit go through the selected `ToolBinding` |
 | `code_checks(brief, artifact)` | the computed layer: `[(where, message)]` |

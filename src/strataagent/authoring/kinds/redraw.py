@@ -23,7 +23,7 @@ from strata_python.svg import Drawing, Shape, render
 from strata_python.svg import guard as svg_guard
 
 from strataagent import artifacts, settings
-from strataagent.authoring.kind import Kind, Reader, ReaderContext, Verdict, register
+from strataagent.authoring.kind import Kind, Reader, ReaderContext, Verdict, no_hiding, register
 from strataagent.authoring.kinds.diagram_svg import judge_done, judge_passes
 from strataagent.authoring.session import Session
 from strataagent.authoring.svg_tools import reference_tools
@@ -264,7 +264,10 @@ def default_models() -> dict[str, str]:
 REDRAW = register(
     Kind(
         name="redraw",
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=SYSTEM_PROMPT
+        + no_hiding(
+            "Do not cover, fade, blur or remove a part of the picture only so that `judge` no longer sees what is wrong with it."
+        ),
         criteria=list(DEFAULT_CRITERIA),
         criteria_for=criteria_for,
         mode="keep_revert",

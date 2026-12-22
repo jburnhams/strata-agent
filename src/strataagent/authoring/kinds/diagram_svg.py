@@ -17,7 +17,7 @@ from typing import Any, cast
 from strata_python.svg import SvgValidationError, render
 
 from strataagent import settings
-from strataagent.authoring.kind import Kind, Reader, ReaderContext, Verdict, register
+from strataagent.authoring.kind import Kind, Reader, ReaderContext, Verdict, no_hiding, register
 from strataagent.authoring.svg_tools import raw_svg_tools
 from strataagent.diagrams import fonts, harness, judge, review, svgsource
 from strataagent.diagrams.brief import DiagramBrief
@@ -229,7 +229,10 @@ def default_models() -> dict[str, str]:
 DIAGRAM_SVG = register(
     Kind(
         name="diagram_svg",
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=SYSTEM_PROMPT
+        + no_hiding(
+            "Do not shrink, fade, cover or move away a part, or drop a label, only so that `check` or `judge` no longer sees what is wrong with it."
+        ),
         criteria=[],
         criteria_for=criteria_for,
         mode="keep_revert",

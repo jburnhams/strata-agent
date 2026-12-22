@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-22
 
+**Every authoring kind tells its author not to hide a problem**
+The rule Jonathan gave for round templates (#213) is in the design for every kind (agent-design `spec/keel/tools-and-agents.md` §4j), but only that prompt said it.
+- `authoring/kind.py`: **new** `no_hiding`, the shared paragraph with what hiding means for that artifact; `kinds/round_spec.py`, `story.py`, `lesson.py`, `diagram_svg.py`, `diagram_shapes.py`, `redraw.py`, `vectorise.py` end their prompts with it. What is left is listed under status `blocked`.
+- `docs/authoring.md`, `tests/unit/test_authoring.py` (a new kind without it fails). The older story, lesson and diagram paths keep their prompts.
+
 **A person's approve, edit or reject is kept with the authored work, with a quick reason**
 Jonathan: record it, with a quick reason and optional free text. Until now nothing said whether work that passed every check was used.
 - **new** `authoring/verdicts.py`, `authoring_verdicts` table (`models.py`, **new** migration `20261222_aa7304873db9`): rows are only added, the newest stands and sets the chosen version.

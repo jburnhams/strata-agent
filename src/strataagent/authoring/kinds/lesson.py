@@ -11,7 +11,7 @@ from typing import Any, cast
 
 from strataagent import settings
 from strataagent.authoring.diagnostics import complaints_of
-from strataagent.authoring.kind import Kind, Reader, Verdict, register
+from strataagent.authoring.kind import Kind, Reader, Verdict, no_hiding, register
 from strataagent.authoring.kinds import overlay_submit
 from strataagent.lessons import harness as lesson_harness
 from strataagent.lessons import readers as lesson_readers
@@ -117,7 +117,10 @@ def default_models() -> dict[str, str]:
 LESSON = register(
     Kind(
         name="lesson",
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=SYSTEM_PROMPT
+        + no_hiding(
+            "Do not drop a claim, an example or a wrong version the spec asks for, or make a statement vaguer, only so that a reader has nothing to object to."
+        ),
         criteria=CRITERIA,
         artifact_description="The whole lesson JSON object.",
         artifact_schema={"type": "object"},

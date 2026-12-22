@@ -14,7 +14,7 @@ from strata_python import stories as ss
 
 from strataagent import settings
 from strataagent.authoring.diagnostics import complaints_of
-from strataagent.authoring.kind import Kind, Reader, Verdict, register
+from strataagent.authoring.kind import Kind, Reader, Verdict, no_hiding, register
 from strataagent.authoring.kinds import overlay_submit
 from strataagent.stories import harness as story_harness
 from strataagent.stories import sanity as story_sanity
@@ -124,7 +124,10 @@ def default_models() -> dict[str, str]:
 STORY = register(
     Kind(
         name="story",
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=SYSTEM_PROMPT
+        + no_hiding(
+            "Do not delete an event, a cause or a question, or make a sentence vaguer, only so that a reader has nothing to object to."
+        ),
         criteria=CRITERIA,
         artifact_description="The whole story JSON object.",
         artifact_schema={"type": "object"},

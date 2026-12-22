@@ -13,7 +13,7 @@ from typing import Any, cast
 from strata_python.svg import Drawing, Shape, render
 from strata_python.svg import guard as svg_guard
 
-from strataagent.authoring.kind import Kind, ReaderContext, Verdict, register
+from strataagent.authoring.kind import Kind, ReaderContext, Verdict, no_hiding, register
 from strataagent.authoring.kinds import diagram_svg, redraw
 from strataagent.authoring.svg_tools import diagram_shape_tools
 from strataagent.diagrams import checks
@@ -108,7 +108,10 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
 DIAGRAM_SHAPES = register(
     Kind(
         name="diagram_shapes",
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=SYSTEM_PROMPT
+        + no_hiding(
+            "Do not shrink, fade, cover or move away a shape, or drop a label, only so that `check` or `judge` no longer sees what is wrong with it."
+        ),
         criteria=[],
         criteria_for=diagram_svg.criteria_for,
         mode="keep_revert",
