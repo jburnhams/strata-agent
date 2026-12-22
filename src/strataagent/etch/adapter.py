@@ -39,6 +39,9 @@ REALISM = (
     "balanced margins, the shapes are confident and clean (no thin hairlines, ragged edges or stray marks), the colours are a "
     "small harmonious set with enough contrast, and the level of detail is even, neither bare nor fussy; when it is plain, "
     "awkward or amateurish, name the one change that would most improve it",
+    "It is a good likeness and a representative example of its subject, the version most people picture first: not too "
+    "simplistic (a bare geometric stand-in), not esoteric or unusual, not abstract; when it is, name what a typical picture "
+    "of the subject would show that this one lacks",
 )
 
 
