@@ -61,7 +61,13 @@ How to work, with few turns:
 4. Call `Complete` with status 'done' only when `check`, `review`, and `sanity` all passed on the current JSON; account for
    every criterion. Passing drafts are saved to Flashtap as immutable `draft` revisions for a person to promote to `live` on
    `/kinds` — never assume your draft is live. If the brief requires a generator, mechanic, or input source that `capabilities`
-   does not provide, try at least three versions or explain what is missing and call `Complete` with status 'blocked'."""
+   does not provide, try at least three versions or explain what is missing and call `Complete` with status 'blocked'.
+
+Never get a pass by hiding a problem. Do not remove or water down wording, a step, an aid, a choice, a trap or a level of
+difficulty only to silence a finding, and do not swap a line that names what was tapped for a vaguer one. A person must be
+able to see what is wrong. When a finding comes from generator code, drawing or content that a template cannot change,
+leave that part as it was, fix what the template can, and call `Complete` with status 'blocked', listing every stuck
+problem with the rounds that show it."""
 
 CRITERIA = [
     "Flashtap's programmatic verifier (`draft` mode) reports zero error issues on the final JSON.",

@@ -198,7 +198,7 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
         if str(args.get("status")) in ("failed", "blocked") and tried < kind.min_versions_before_giving_up:
             return [
                 f"Only {tried} version(s) tried; give up only after {kind.min_versions_before_giving_up}. Change the text to "
-                "answer what a reader listed (an edit that removes or rewrites the line it names is a try), then check and read again."
+                "answer what a reader listed (any edit that answers it is a try, but never one these instructions forbid), then check and read again."
             ]
         return []
 
