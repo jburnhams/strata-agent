@@ -150,6 +150,7 @@ def _runtime_configuration(rt: ReviewRuntime, selected: str | None) -> dict[str,
 
         configured = dataclasses.replace(rt, **dataclasses.asdict(profiles.PROFILES[selected]))
     excluded = {"gh", "workroot", "statuses", "profile", "profile_options", "profile_weights", "review_data_config"}
+    excluded |= {"auto_large", "auto_followup"}  # admission, not behaviour
     values = {
         field.name: _jsonable(getattr(configured, field.name))
         for field in dataclasses.fields(configured)

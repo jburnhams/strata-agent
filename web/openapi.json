@@ -5518,6 +5518,14 @@
       "title": "Retrospective Model",
       "type": "string"
      },
+     "review_auto_followup": {
+      "title": "Review Auto Followup",
+      "type": "string"
+     },
+     "review_auto_large": {
+      "title": "Review Auto Large",
+      "type": "string"
+     },
      "review_compaction": {
       "title": "Review Compaction",
       "type": "string"
@@ -5701,6 +5709,8 @@
      "review_passes",
      "review_max_comments",
      "review_large",
+     "review_auto_large",
+     "review_auto_followup",
      "review_large_max_comments",
      "review_report_findings",
      "review_tool_shares",

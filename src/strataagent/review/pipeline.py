@@ -115,6 +115,10 @@ class ReviewRuntime:
     max_comments: int | None = post.DEFAULT_MAX_COMMENTS
     # A pull request over the size limits is split between reviewers and read in pages (review/large.py); False skips it, as before 2026-12-11.
     large_prs: bool = True
+    # Whether the poller splits a large pull request, and reviews a later push of a reviewed one, without being asked (dispatcher).
+    # Not part of a review's frozen configuration: they decide whether it starts, not how it runs.
+    auto_large: bool = True
+    auto_followup: bool = True
     # Comments a large pull request posts at most; None is no limit.
     large_max_comments: int | None = DEFAULT_LARGE_MAX_COMMENTS
     # The reviewers get `ReportFindings` (review/tools.py): findings are recorded as they are made, a few per call (every reviewer, since 2026-12-15;
@@ -324,8 +328,9 @@ def follow_up_context(
     size_diff = scope if scope is not None else ws.diff
     why = size_reason(sum(f.added + f.removed for f in size_diff.files), len(size_diff.files))
     split = why is not None and rt.enforce_size
-    if split and not rt.large_prs:
-        raise TooLarge(str(why))
+    refused = str(data.get("split_refused") or "")  # nobody asked for this review, so it is not split (dispatcher)
+    if split and (not rt.large_prs or refused):
+        raise TooLarge(f"{why}. Note that {refused}" if refused else str(why))
     try:
         threads = rt.gh.review_threads(repo, number)
     except Exception as e:
@@ -510,14 +515,17 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             return follow_up_context(rt, s, data, pr, co, ws, prior, base, workdir, checks_desc, conventions)
 
         why = size_reason(sum(f.added + f.removed for f in ws.diff.files), len(ws.diff.files))
-        if why is not None and rt.enforce_size and not rt.large_prs:
-            raise TooLarge(why)
+        refused = str(data.get("split_refused") or "")  # nobody asked for this review, so it is not split (dispatcher)
+        if why is not None and rt.enforce_size and (not rt.large_prs or refused):
+            raise TooLarge(f"{why}. Note that {refused}" if refused else why)
         elided = [f.path for f in ws.diff.files if f.elided is not None]
         # A back-test reviews the code as it stood: the comments written since (the reviewers' own findings and the fixes) are not shown.
         prior_comments = [] if pinned else rt.gh.review_comments(repo, number)
         prior_issue = [] if pinned else [c for c in rt.gh.issue_comments(repo, number) if MARKER not in c.body]
         prior_reviews = [] if pinned else rt.gh.reviews(repo, number)
-        mid = why is None and rt.large_prs and rt.split_chars > 0 and ws.diff.size_chars > rt.split_chars
+        mid = (
+            why is None and rt.large_prs and not refused and rt.split_chars > 0 and ws.diff.size_chars > rt.split_chars
+        )
         plan: large.Plan | None = None
         big = ws  # replaced by the unfitted workspace when the diff is split between reviewers
         if (why is not None and rt.large_prs) or mid:

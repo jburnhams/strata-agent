@@ -95,6 +95,7 @@ class ReviewStatus:
     _run_id: int = field(default=0, init=False)
     _started: float | None = field(default=None, init=False)
     _followup_mode: str = field(default="", init=False)
+    _waiting: bool = field(default=False, init=False)  # set by `not_reviewing` for a head that waits to be asked
 
     @property
     def by(self) -> str:
@@ -110,6 +111,10 @@ class ReviewStatus:
     def _upsert_marker(self) -> str:
         """Follow-up reviews get a new comment per head SHA so they appear at the bottom of the PR timeline
         without overwriting the earlier review's status comment, while retries/progress still edit in place."""
+        if self._is_followup and self._waiting:
+            return (
+                "<!-- strata-agent-review-waiting -->"  # one comment for every push nobody asked about, not one a push
+            )
         if self._is_followup:
             return f"<!-- strata-agent-review-head:{self.head_sha} -->"  # the whole SHA: two heads sharing a short prefix must not share a comment
         return MARKER
@@ -123,6 +128,7 @@ class ReviewStatus:
                 self.gh.edit_comment(self.repo, self._comment_id, body)
             else:
                 self._comment_id = self.gh.upsert_comment(self.repo, self.number, self._upsert_marker, body)
+                self._waiting = False
         except Exception as e:  # the comment is a courtesy: nothing it hits may fail the review
             log.warning("could not write the review status on %s#%s: %s", self.repo, self.number, e)
             return False
@@ -342,6 +348,7 @@ class ReviewStatus:
     def not_reviewing(self, reason: str) -> bool:
         """The PR was seen and will not be reviewed (yet): say so in the status comment, so a PR the poller has looked at is never silent."""
         why = reason.rstrip(".")
+        self._waiting = "run on request only" in reason
         if reason == "a draft":
             why = "it is a draft; it will be reviewed once it is marked ready for review"
         elif reason == "authored by a bot":

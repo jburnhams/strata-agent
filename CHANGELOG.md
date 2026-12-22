@@ -4,6 +4,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-22
 
+**Large and follow-up PR reviews run only when asked**
+Jonathan: they are most of the review spend, so disable them and require an explicit comment.
+
+- `src/strataagent/settings.py`: **new** `review_auto_large` and `review_auto_followup`, both default `false`.
+- `review/dispatcher.py`: the poller and queue skip those heads and say to comment `@<bot> review`; a mention, `review run` or Retry reviews them, and stays requested if retried. The mention check is made before the pass's review, so that review's row cannot hide the comment.
+- `review/pipeline.py`, `review/runtime.py`, `review/policy.py`: the same gate where the diff is sized; the two switches are not part of a review's frozen configuration.
+- `review/status.py`: later unrequested pushes share one PR comment.
+- `tests/unit/test_review_on_request.py` (**new**), `docs/review.md`.
+
 **Etch may ask for a paid model, with a small cost ceiling**
 Jonathan: paid models are fine for the pictures the free ones draw badly. `budget.max_cost_usd` of an Etch drawing request may now be up to 1 (default 0, as before: a free model, a token cap, and a run that costs anything is never consumed). With a ceiling, the run is capped at it and is consumed only if it cost no more; the author and judge models must still be in `etch-service.json` `allowed_models` (an exact id such as `claude-sonnet-5-5`). `tests/unit/test_etch.py`.
 

@@ -208,12 +208,15 @@ def review_pr(
     settle: float = 0,
     since: datetime.datetime | None = None,
     fresh: bool = False,
+    auto: bool = False,
 ) -> PrReview | None:
     """Review the PR's current head once, or the commit `at_sha` names (a head the PR had earlier: the back-test reviews the code
     its reviewers saw, not the fixed code now at the head; the diff is still merge-base..that commit, and nothing is ever posted). Returns its row (new, or the existing one when the head was already taken).
     `force` takes the head again: the old row is kept as `replaced` so the history of attempts is not lost, and the review carries on from it
     (a second look at the same head, with its conversation) unless `fresh` asks for a review from nothing.
-    `allow_closed` reviews a merged or closed PR at its recorded head: the back-test on history (never with posting)."""
+    `allow_closed` reviews a merged or closed PR at its recorded head: the back-test on history (never with posting).
+    `auto` says nobody asked for this review (the poller and the queue): follow-ups and large pull requests are then skipped
+    unless `rt.auto_followup` / `rt.auto_large` allow them. Anything else (a mention, `review run`) is a request."""
     asked_again = (
         force  # the caller's own ask, before a takeover of an interrupted attempt sets `force` for its own reasons
     )
@@ -231,6 +234,16 @@ def review_pr(
         replace_row = (
             existing.id
         )  # `review run`, a mention and the poll all take a head again once its draft is marked ready
+    if (
+        existing is not None
+        and replace_row is None
+        and not (auto or force or pinned)
+        and existing.status == "skipped"
+        and ON_REQUEST in existing.detail
+    ):
+        replace_row = existing.id  # this is the request the skip was waiting for
+    # A requested review stays requested when it is taken again (an interrupted pass, a retry): see `_was_requested`.
+    requested = not auto or asked_again or (existing is not None and _was_requested(s, existing))
     if existing is not None and replace_row == existing.id and not force and resumable_failed(s, rt, existing):
         # The attempt failed on something outside the review (strata-models down, an expired token, GitHub refusing the post) with its pipeline run
         # at a stage it can carry on from: do that, not the whole review again. Claimed like the takeover below.
@@ -319,15 +332,23 @@ def review_pr(
     if since is not None and not pinned and _before(rt.gh.commit_date(repo, head), since):
         # Checked on the head fetched here, not the one the poll listed: a force-push in between must not slip an old head through.
         return skip(f"head committed before the review start ({since.isoformat()})")
+    gated = not (requested or pinned or allow_closed)
+    if gated and prior is not None and not rt.auto_followup:
+        return skip(f"follow-up reviews run {ON_REQUEST}: {_how_to_ask(rt)}")
+    split_refused = (
+        f"large pull requests are reviewed {ON_REQUEST}: {_how_to_ask(rt)}" if gated and not rt.auto_large else ""
+    )
     why = skip_reason(
         pr,
         review_bots=review_bots,
         allow_closed=allow_closed,
         pinned=pinned,
         check_size=prior is None,
-        large=rt.large_prs,
+        large=rt.large_prs and not split_refused,
     )
     if why is not None:
+        if split_refused and rt.large_prs and why.startswith("too large"):
+            why = f"{why}. Note that {split_refused}"
         return skip(why)
     if not pinned and not allow_closed:
         why = files_reason([p for f in rt.gh.files(repo, number) for p in (f.path, f.previous_path or f.path)])
@@ -337,8 +358,42 @@ def review_pr(
     if row is None:
         return find(s, repo, number, head)
     return _run_review(
-        s, rt, row, llm_client=llm_client, pinned=pinned, allow_closed=allow_closed, retrigger=retrigger, fresh=fresh
+        s,
+        rt,
+        row,
+        llm_client=llm_client,
+        pinned=pinned,
+        allow_closed=allow_closed,
+        retrigger=retrigger,
+        fresh=fresh,
+        requested=requested,
+        split_refused=split_refused,
     )
+
+
+# In the reason of a head skipped only because nobody asked: a later request takes it, and the PR's comment says how to ask.
+ON_REQUEST = "on request only"
+
+
+def _how_to_ask(rt: ReviewRuntime) -> str:
+    try:
+        login = rt.gh.whoami().removesuffix("[bot]")
+    except Exception as e:  # the skip is recorded either way
+        log.warning("could not read the bot login: %s", e)
+        login = ""
+    return f"comment `@{login or '<bot>'} review`"
+
+
+def _was_requested(s: Session, row: PrReview) -> bool:
+    if row.detail.startswith(REQUESTED):  # the Reviews page's Retry
+        return True
+    prun = s.get(PipelineRun, row.pipeline_run_id) if row.pipeline_run_id is not None else None
+    if prun is None:
+        return False
+    try:
+        return bool(policy.parsed_input(prun.input_json).get("requested"))
+    except ValueError:
+        return False
 
 
 def resumable(s: Session, row: PrReview) -> bool:
@@ -463,6 +518,8 @@ def _run_review(
     resume: bool = False,
     retrigger: bool = False,
     fresh: bool = False,
+    requested: bool = False,
+    split_refused: str = "",
 ) -> PrReview:
     """Run the review pipeline for the claimed row (or resume its run), with its first cohort frozen for every later attempt."""
     repo, number, head = row.repo, row.number, row.head_sha
@@ -492,6 +549,7 @@ def _run_review(
         run_input = {
             "repo": repo, "number": number, "head_sha": head, "attempt": row.id, "pinned": pinned,
             **({"retrigger": True} if retrigger else {}), **({"fresh": True} if fresh else {}),
+            **({"requested": True} if requested else {}), **({"split_refused": split_refused} if split_refused else {}),
         }  # fmt: skip
     rt, run_input = admit_live_review(
         s,
@@ -941,6 +999,19 @@ def poll(
             if wanted:
                 todo.append((repo, pr, replace_row))
 
+    scan: set[tuple[str, int]] = set()
+    if (
+        check_mentions
+    ):  # asked before the reviews: a row they write is newer than the comment that asked, and would hide it
+        from strataagent.review import mentions
+
+        scan = {
+            (repo, pr.number)
+            for repo, pr in open_prs
+            if not (since is not None and _before(pr.updated_at, since))
+            and mentions.pr_needs_mention_scan(s, repo, pr.number, pr.updated_at)
+        }
+
     def one(session: Session, item: tuple[str, PullRequest, int | None]) -> PrReview | None:
         repo, pr, replace_row = item
         return review_pr(
@@ -953,6 +1024,7 @@ def poll(
             replace_row=replace_row,
             settle=settle,
             since=since,  # a comment or a label that only bumped `updated_at` is not a new head: the check is on the head's commit date
+            auto=True,
         )
 
     if workers <= 1 or len(todo) <= 1:
@@ -985,9 +1057,7 @@ def poll(
         for repo, pr in open_prs:
             if remaining <= 0:
                 break
-            if since is not None and _before(pr.updated_at, since):
-                continue
-            if not mentions.pr_needs_mention_scan(s, repo, pr.number, pr.updated_at):
+            if (repo, pr.number) not in scan:
                 continue
             try:
                 handled = mentions.handle_pr_mentions(
@@ -1053,6 +1123,8 @@ def enqueue_pass(
                 try:
                     ahead = queue.ahead_of(s, repo, pr.number)
                     prior = followup.find_prior_session(s, repo, pr.number, pr.head_sha)
+                    if prior is not None and not rt.auto_followup:
+                        continue  # it will be skipped: "queued" would promise a review
                     prior_sha = prior.last_head_sha if prior is not None else ""
                     ReviewStatus(
                         rt.gh,
@@ -1096,6 +1168,12 @@ def _work_item(
         raise StillMoving(f"{repo}#{number} was pushed to {_age(pr.updated_at):.0f} s ago")
     existing = find(s, repo, number, pr.head_sha)
     row: PrReview | None = None  # only a review made now is returned: a head already reviewed is left as it is
+    # Asked before the review: the row it writes is newer than the comment that asked, and would hide it.
+    scan = False
+    if check_mentions:
+        from strataagent.review import mentions
+
+        scan = mentions.pr_needs_mention_scan(s, repo, number, pr.updated_at)
     retake = existing is not None and (
         _interrupted(existing)
         or (recovered and existing.status == "running")
@@ -1112,11 +1190,12 @@ def _work_item(
             review_bots=review_bots,
             replace_row=existing.id if existing is not None else None,
             since=since,
+            auto=True,
         )
     if check_mentions:
         from strataagent.review import mentions
 
-        if mentions.pr_needs_mention_scan(s, repo, number, pr.updated_at):
+        if scan:
             try:
                 mentions.handle_pr_mentions(
                     s, rt, repo, number, llm_client=llm_client, review_bots=review_bots, max_actions=5
