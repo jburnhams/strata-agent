@@ -6,6 +6,9 @@ from pydantic import ConfigDict, Field, StringConstraints, field_validator, mode
 from strata_python.contracts import ApiModel
 
 _EXACT_ID = __import__("re").compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# strata-models' free groups: `free`, `free-small`, or `free:<model>` (the free group, that model first). A group never
+# costs anything, which is what the allow-list in etch-service.json is for; `default` and `auto` stay refused.
+_FREE_GROUP = __import__("re").compile(r"free(-[A-Za-z0-9]+)?(:[A-Za-z0-9][A-Za-z0-9._-]*)?")
 
 Identifier = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 Colour = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
@@ -92,8 +95,10 @@ class Models(ApiModel):
     @field_validator("author", "judge")
     @classmethod
     def no_selectors(cls, model: str) -> str:
-        if not _EXACT_ID.fullmatch(model) or model in {"free", "default", "auto"}:
-            raise ValueError("Etch needs exact model IDs, never groups, fallbacks, URLs or defaults.")
+        if model in {"default", "auto"} or not (_EXACT_ID.fullmatch(model) or _FREE_GROUP.fullmatch(model)):
+            raise ValueError(
+                "Etch needs an exact model ID or a free group (`free`, `free:<model>`), never a default, auto or URL."
+            )
         return model
 
 

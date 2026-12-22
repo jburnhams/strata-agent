@@ -27,7 +27,7 @@ A service file that names a launch command can go stale when the repo is restruc
 Off by default. To let Etch ask for drawings, write `etch-service.json` in the app home:
 
 ```json
-{"enabled": true, "auth_token": "<long random secret>", "allowed_models": ["<exact free author model id>", "<exact free judge model id>"]}
+{"enabled": true, "auth_token": "<long random secret>", "allowed_models": ["free"]}
 ```
 
-Restart the server. `POST /api/etch/drawings` (bearer token) starts a low-priority authoring run that a worker resumes; `GET` reads its status and the one passing candidate; `cancel`, `retry` and `consume` follow. Only the listed model IDs are accepted and a run that cost anything is never consumed.
+Restart the server. `POST /api/etch/drawings` (bearer token) starts a low-priority authoring run that a worker resumes; `GET` reads its status and the one passing candidate; `cancel`, `retry` and `consume` follow. Only the listed models are accepted: exact free model IDs or a free group (`free`, `free:<model>`, which strata-models serves from free models only); `default` and `auto` are refused. A run that cost anything is never consumed.
