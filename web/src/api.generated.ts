@@ -1065,8 +1065,14 @@ export interface components {
          * @description One row of `rows`, as `GET /api/reviews/arms` sends it (the Arms page).
          */
         ArmRow: {
+            /** Acted Known */
+            acted_known: number;
+            /** Acted Share */
+            acted_share: number | null;
             /** Changed Lines */
             changed_lines: number | null;
+            /** Claimed Share */
+            claimed_share: number | null;
             /** Compactions */
             compactions: number | null;
             /** Error Kinds */

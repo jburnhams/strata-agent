@@ -90,6 +90,21 @@ def test_grade_combines_the_judge_and_the_thread(db_session: Session) -> None:
     assert golden.grade(review) == "plausible"
 
 
+def test_a_code_change_decides_and_a_resolved_thread_only_stands_in_while_it_is_not_known(db_session: Session) -> None:
+    p = pr(db_session, 1)
+    changed = item(db_session, p, 1, "bot", "finding", acted="symbol")
+    clicked = item(db_session, p, 2, "bot", "finding", acted="none", resolved=True)
+    clicked_real = item(db_session, p, 3, "bot", "finding", acted="none", resolved=True, valid="yes")
+    answered = item(db_session, p, 4, "bot", "finding", acted="none", resolved=True, author_replied=True)
+    left = item(db_session, p, 5, "bot", "finding", acted="none")
+    untold = item(db_session, p, 6, "bot", "finding", acted="unknown", resolved=True)
+    assert [golden.outcome(i) for i in (changed, clicked, clicked_real, answered, left, untold)] == [
+        "addressed", "claimed", "claimed", "engaged", "ignored", "addressed",
+    ]  # fmt: skip
+    # A click with no change is no proof: the finding needs the judge's yes, like one nobody touched.
+    assert [golden.grade(i) for i in (changed, clicked, clicked_real)] == ["confirmed", "rejected", "plausible"]
+
+
 def test_findings_clean_and_own_sets(db_session: Session) -> None:
     found = pr(db_session, 1)
     item(db_session, found, 1, "codex", "finding", resolved=True)

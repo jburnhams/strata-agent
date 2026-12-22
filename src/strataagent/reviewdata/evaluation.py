@@ -15,6 +15,7 @@ from strata_python.contracts import ApiModel
 
 from strataagent.models import AgentRun, PipelineRun, PrReview, RdItem, RdPr, RdReviewRun
 from strataagent.review.policy import assignment_of
+from strataagent.reviewdata.acted import acted_on
 from strataagent.reviewdata.compare import error_kind
 from strataagent.reviewdata.decomposition import SampledAttempt, configuration, evidence_status
 
@@ -238,8 +239,12 @@ def evaluate_sampled(s: Session, attempts: list[SampledAttempt]) -> dict[str, Ev
         valid_item_weights = [(weight, item) for weight, item in item_weights if item.valid in ("yes", "no")]
         # One PR draw supplies all of its findings, so the effective sample counts each attempt once, however
         # many findings it produced; the means weight every finding by its PR's inverse inclusion probability.
-        item_total_effective = _attempt_effective_sample(
-            [attempt.weight for attempt, row, _, _ in rows if findings[row.id]]
+        followed_total_effective = _attempt_effective_sample(
+            [
+                attempt.weight
+                for attempt, row, _, _ in rows
+                if any(acted_on(item) is not None for item in findings[row.id])
+            ]
         )
         judged_total_effective = _attempt_effective_sample(
             [
@@ -248,7 +253,8 @@ def evaluate_sampled(s: Session, attempts: list[SampledAttempt]) -> dict[str, Ev
                 if any(item.valid in ("yes", "no") for item in findings[row.id])
             ]
         )
-        resolved_mean = _weighted_share([(weight, bool(item.resolved)) for weight, item in item_weights])
+        followed = [(weight, acted) for weight, item in item_weights if (acted := acted_on(item)) is not None]
+        acted_mean = _weighted_share(followed)
         valid_mean = _weighted_share([(weight, item.valid == "yes") for weight, item in valid_item_weights])
         observed_provenance = [
             provenance(pipeline) for attempt in these_attempts if (pipeline := pipelines.get(attempt.pipeline_run_id))
@@ -281,11 +287,11 @@ def evaluate_sampled(s: Session, attempts: list[SampledAttempt]) -> dict[str, Ev
             sampled_pull_requests=len({(row.repo, row.number) for _, row, _, _ in rows}),
             run_count=len(rows),
             reliability=QualityMetric(
-                name="resolved_findings",
-                effective_sample=item_total_effective,
-                numerator=sum(item.resolved for item in items),
-                denominator=len(items),
-                mean=resolved_mean,
+                name="acted_on_findings",
+                effective_sample=followed_total_effective,
+                numerator=sum(acted for _, acted in followed),
+                denominator=len(followed),
+                mean=acted_mean,
             ),
             finding_precision=QualityMetric(
                 name="judged_valid_findings",
@@ -309,7 +315,7 @@ def evaluate_sampled(s: Session, attempts: list[SampledAttempt]) -> dict[str, Ev
             service_failure_incompatibilities=[row for key, row in sorted(service.items()) if key[0] == profile],
             notes=[
                 "One first-model, first-pass ordinary-budget slice; no gold-ratio extrapolation or ICE.",
-                "Reliability is resolved findings; precision is judged valid findings. Absence of judgments is not zero quality.",
+                "Reliability is findings whose code changed between the reviewed and the merged commit, of those on merged pull requests; a resolved thread does not count. Precision is judged valid findings. Absence of judgments is not zero quality.",
                 "Finding links use GitHub review ids; ambiguous legacy links are counted as unknown, not copied between profiles.",
                 "Finding weights use each finding's PR draw; their effective samples are independent of cost and service denominators.",
                 "Assignment/config provenance is persisted; no source implementation release was recorded, so it stays unknown.",

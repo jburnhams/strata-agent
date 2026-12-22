@@ -4,6 +4,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-22
 
+**A finding counts as acted on when the code changed, not when its thread was resolved**
+Jonathan approved the agent-design rule (`spec/medium.md` §3e): resolving a thread costs nothing, so it is no evidence. Shares of resolved findings reported before today measured clicks.
+- **new** `reviewdata/acted.py`: compares the reviewed and the merged version of each finding's file (lines within 3, or the symbol it names), for merged pull requests; what cannot be told is `unknown` and left out.
+- `models.py`, **new** migration `20261222_5d1e8a40c7f2`: `rd_items` keeps the original lines and side, `acted` and `acted_head`. `reviewdata/collect.py` reads them from GitHub.
+- `reviewdata/cli.py`: `review-data acted`, also run by `update`.
+- `reviewdata/compare.py`, `web/src/screens/ArmsScreen.tsx`: "Acted on" replaces "Resolved"; the API adds `acted_share`, `claimed_share` (resolved, no change) and `acted_known`, and keeps `resolved_share`.
+- `reviewdata/evaluation.py`: the reliability metric is `acted_on_findings` (was `resolved_findings`). `reviewdata/golden.py`: label version `g2`.
+- `docs/review-data.md`, **new** `tests/unit/test_review_acted.py`, `test_review_golden.py`, `test_review_compare.py`.
+
 **A complaint that keeps coming back is noticed in rounds, stories and lessons too**
 Asked for after comparing the design with the code: the no-progress check read only a drawing judge's one worst part, so a round, story or lesson author was never told that the same finding had come back.
 - `authoring/diagnostics.py`: **new** `complaints_of`, `listed_complaints` and `recount`; `authoring/kind.py`: `Reader.complaints`; `authoring/session.py`: `observe_complaints` follows each complaint on its own. A rebuilt run counts the same from its record.

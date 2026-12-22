@@ -661,6 +661,14 @@ class RdItem(Base):
     judged: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
     # GitHub's review id links two profiles' comments on the same head to the correct attempt.
     github_review_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None)
+    # Where the thread was left in the reviewed commit (`line` moves with later pushes), and on which side of the diff (LEFT: a removed line).
+    original_line: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    original_start_line: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    anchor_side: Mapped[str] = mapped_column(String(8), default="", server_default="")
+    # Whether the code changed between the reviewed commit and the merged head (`reviewdata/acted.py`): lines | symbol | none | unknown, and
+    # the head it was compared with. Empty until the pull request has merged and been looked at.
+    acted: Mapped[str] = mapped_column(String(8), default="", server_default="")
+    acted_head: Mapped[str] = mapped_column(String(40), default="", server_default="")
 
 
 class RdReviewRun(Base):

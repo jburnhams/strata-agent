@@ -310,6 +310,21 @@
    "ArmRow": {
     "description": "One row of `rows`, as `GET /api/reviews/arms` sends it (the Arms page).",
     "properties": {
+     "acted_known": {
+      "title": "Acted Known",
+      "type": "integer"
+     },
+     "acted_share": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Acted Share"
+     },
      "changed_lines": {
       "anyOf": [
        {
@@ -320,6 +335,17 @@
        }
       ],
       "title": "Changed Lines"
+     },
+     "claimed_share": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Claimed Share"
      },
      "compactions": {
       "anyOf": [
@@ -503,6 +529,9 @@
      "posted",
      "third_party",
      "resolved_share",
+     "acted_share",
+     "claimed_share",
+     "acted_known",
      "changed_lines",
      "peak_context",
      "compactions",

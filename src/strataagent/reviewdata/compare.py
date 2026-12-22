@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent.models import AgentRun, PrReview, RdItem, RdPr, RdReviewRun
+from strataagent.reviewdata.acted import acted_on
 
 OURS = "strata-agent"  # the login our reviews are posted under (`rd_items.reviewer`)
 
@@ -77,6 +78,9 @@ class Arm:
     switches: list[int] = field(default_factory=lambda: [])
     ours_items: int = 0
     ours_resolved: int = 0
+    ours_known: int = 0  # of ours, on merged pull requests: whether the code changed is known (acted.py)
+    ours_acted: int = 0
+    ours_claimed: int = 0  # resolved, yet the code did not change
 
 
 def _mean(xs: Iterable[float]) -> float | None:
@@ -174,6 +178,10 @@ def build(
         mine = [i for i in here if i.reviewer == ours]
         arm.ours_items += len(mine)
         arm.ours_resolved += sum(1 for i in mine if i.resolved)
+        known = [i for i in mine if acted_on(i) is not None]
+        arm.ours_known += len(known)
+        arm.ours_acted += sum(1 for i in known if acted_on(i))
+        arm.ours_claimed += sum(1 for i in known if not acted_on(i) and i.resolved)
     return sorted(arms.values(), key=lambda a: (a.key[3], -a.runs))
 
 
@@ -201,6 +209,9 @@ def rows(arms: list[Arm]) -> list[dict[str, Any]]:
                 "posted": _round(_mean(a.posted), 2),
                 "third_party": _round(_mean(a.third), 2),
                 "resolved_share": round(a.ours_resolved / a.ours_items, 2) if a.ours_items else None,
+                "acted_share": round(a.ours_acted / a.ours_known, 2) if a.ours_known else None,
+                "claimed_share": round(a.ours_claimed / a.ours_known, 2) if a.ours_known else None,
+                "acted_known": a.ours_known,
                 "changed_lines": _round(_mean(a.lines), 0),
                 "peak_context": round(statistics.median(a.peaks)) if a.peaks else None,
                 "compactions": _round(_mean(a.compactions), 2),
@@ -218,7 +229,7 @@ def _round(x: float | None, n: int) -> float | None:
 def render(table: list[dict[str, Any]]) -> str:
     head = (
         f"{'model asked':<32}{'served by':<24}{'tools':<26}{'size':<10}{'rev':>4}{'PRs':>4}{'fail':>5}{'stale':>6}{'err':>4}{'retry':>6}"
-        f"{'min':>6}{'turns':>6}{'$list':>7}{'found':>6}{'posted':>7}{'3rd':>6}{'resolved':>9}{'lines':>7}{'peak k':>7}{'compact':>8}{'switch':>7}"
+        f"{'min':>6}{'turns':>6}{'$list':>7}{'found':>6}{'posted':>7}{'3rd':>6}{'acted':>7}{'of':>4}{'claimed':>8}{'lines':>7}{'peak k':>7}{'compact':>8}{'switch':>7}"
     )
     lines = [head]
 
@@ -232,13 +243,13 @@ def render(table: list[dict[str, Any]]) -> str:
             f"{r['model'][:31]:<32}{r['served_by'][:23]:<24}{r['tools'][:25]:<26}{r['size'][:9]:<10}{r['reviews']:>4}{r['prs']:>4}"
             f"{r['failed']:>5}{r['stale']:>6}{r['errors']:>4}{r['retried']:>6}"
             f"{f(r['median_minutes'], 6)}{f(r['turns'], 6)}{f(r['list_usd'], 7)}{f(r['found'], 6)}{f(r['posted'], 7)}"
-            f"{f(r['third_party'], 6)}{f(r['resolved_share'], 9, True)}{f(r['changed_lines'], 7)}"
+            f"{f(r['third_party'], 6)}{f(r['acted_share'], 7, True)}{r['acted_known']:>4}{f(r['claimed_share'], 8, True)}{f(r['changed_lines'], 7)}"
             f"{f(None if r['peak_context'] is None else round(r['peak_context'] / 1000), 7)}{f(r['compactions'], 8)}{f(r['switches'], 7)}"
         )
     lines.append(
         "fail = reviews that ended failed; stale = the head moved first; err = agent runs that ended in an error; retry = errors a later "
         "attempt recovered. min = median minutes; turns/$list/found/posted/3rd are means per finished review; 3rd = findings others left "
-        "on the same head (inline threads only); resolved = share of our inline findings the author resolved; lines = mean added+deleted of the pull request as last collected. peak k = median largest request in thousands of tokens; compact/switch = mean per review of history compactions and model switches (reviews that recorded them)."
+        "on the same head (inline threads only); acted = share of our inline findings whose code changed before the merge, of the ones on merged pull requests; claimed = share resolved with no change to the code; lines = mean added+deleted of the pull request as last collected. peak k = median largest request in thousands of tokens; compact/switch = mean per review of history compactions and model switches (reviews that recorded them)."
     )
     return "\n".join(lines)
 
@@ -284,6 +295,9 @@ class ArmRow(ApiModel):
     posted: float | None
     third_party: float | None
     resolved_share: float | None
+    acted_share: float | None
+    claimed_share: float | None
+    acted_known: int
     changed_lines: float | None
     peak_context: int | None
     compactions: float | None

@@ -55,7 +55,7 @@ reviews(first: 100) {
 reviewThreads(first: 100) {
   totalCount
   nodes {
-    isResolved isOutdated path line originalLine
+    isResolved isOutdated path line originalLine originalStartLine diffSide
     comments(first: 30) {
       totalCount
       nodes {
@@ -298,6 +298,9 @@ def store_pr(s: Session, repo: str, node: dict[str, Any], *, compute: bool = Tru
             github_review_id=as_dict(root.get("pullRequestReview")).get("databaseId"),
             path=str(t.get("path") or root.get("path") or ""),
             line=t.get("line") or t.get("originalLine") or root.get("originalLine"),
+            original_line=t.get("originalLine") or root.get("originalLine"),
+            original_start_line=t.get("originalStartLine"),
+            anchor_side=str(t.get("diffSide") or ""),
             diff_hunk=str(root.get("diffHunk") or "")[:4000],
             resolved=bool(t.get("isResolved")),
             outdated=bool(t.get("isOutdated")),
