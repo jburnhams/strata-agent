@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from strata_python import oslib
 from strata_python.gitrepo import checkout
 
-from strataagent.review import tools
+from strataagent.review import batching, tools
 from strataagent.review.config import CheckSpec
 from strataagent.review.diff import build_diff
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
@@ -46,7 +46,10 @@ def test_read_file_windows_and_says_where_to_continue(ws: tools.ReviewWorkspace,
     out = call(tools.make_read_file(ws), db_session, path="uv.lock", end_line=3)
     assert "[97 more lines: pass start_line=4]" in out.text
     assert out.truncated
-    assert "past the end" in call(tools.make_read_file(ws), db_session, path="uv.lock", start_line=500).text
+    past = call(tools.make_read_file(ws), db_session, path="uv.lock", start_line=500)
+    assert not past.is_error
+    assert "past the end" in past.text
+    assert "lines 1-100 of 100" in past.text
 
 
 @pytest.mark.parametrize(
@@ -225,3 +228,22 @@ def test_a_timed_out_check_leaves_no_child_running(
     while oslib.pid_alive(pid) and time.monotonic() < deadline:
         time.sleep(0.1)  # a bounded poll for the kill to land, not a fixed wait
     assert not oslib.pid_alive(pid)  # the grandchild was stopped with the check
+
+
+def test_grep_patterns_survive_being_sent_as_a_string(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    grep = batching.batch_tools([tools.make_grep(ws)])[0]
+    for patterns in (["def total(", "def average("], '["def total(", "def average("]'):
+        out = call(grep, db_session, patterns=patterns, fixed=True)
+        assert "def total(" in out.text.split("=== grep def average(")[0]
+        assert "def average(" in out.text.split("=== grep def average(")[1]
+    mashed = call(grep, db_session, patterns='["def total"], "paths": ["tests"]')
+    assert "No matches" in mashed.text
+    assert "Error" in call(grep, db_session, patterns="[not json").text
+
+
+def test_grep_leaves_out_one_bad_path(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    mixed = call(tools.make_grep(ws), db_session, pattern="def", paths=["../x", "src"])
+    assert not mixed.is_error
+    assert "paths left out" in mixed.text
+    assert "src/app.py" in mixed.text
+    assert call(tools.make_grep(ws), db_session, pattern="def", paths=["../x"]).is_error

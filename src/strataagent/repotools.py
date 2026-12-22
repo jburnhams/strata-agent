@@ -338,8 +338,14 @@ def make_read_file(ws: RepoView) -> ToolSpec:
                 ws, lines, match, flags, first, last, around, f"{rel} @ {label}", bool(args.get("raw")), note
             )
         end = min(len(lines), end_arg if end_arg is not None else start + DEFAULT_WINDOW - 1)
-        if start > len(lines) and lines:
-            return err(f"{rel} has {len(lines)} lines; start_line {start} is past the end.")
+        if start > len(lines) and lines:  # past the end: the intent is clear, show the last window and say so
+            asked = start
+            start = max(1, len(lines) - DEFAULT_WINDOW + 1)
+            end = len(lines)
+            note = (
+                f"\n[{rel} has {len(lines)} lines; start_line {asked} is past the end, so this is the last {end - start + 1}.]"
+                + note
+            )
         shown = lines[start - 1 : end]
         plain = bool(args.get("raw")) or not ws.numbered
         body = "\n".join(clip(t) if plain else f"{n:>6}  {clip(t)}" for n, t in enumerate(shown, start=start))
@@ -723,7 +729,7 @@ class _GrepOpts:
 
 
 def make_grep(ws: RepoView) -> ToolSpec:
-    def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    def search(_ctx: ToolContext, args: dict[str, Any], notes: list[str]) -> ToolResult:
         pattern = str(args.get("pattern") or "")
         if not pattern:
             return err("pattern is required.")
@@ -731,15 +737,22 @@ def make_grep(ws: RepoView) -> ToolSpec:
         if isinstance(raw_paths, str):
             raw_paths = [raw_paths]
         pathspec: list[str] = []
+        skipped: list[str] = []  # one unusable path does not cost the search over the others
         for item in cast(list[Any], raw_paths) if isinstance(raw_paths, list) else []:
             if not isinstance(item, str):
                 continue
             if item.startswith(":"):
-                return err("paths: pathspec magic (a leading ':') is not allowed.")
+                skipped.append(f"{item!r}: pathspec magic (a leading ':') is not allowed")
+                continue
             bad = safe_path(ws.co.path, item.rstrip("*/") or ".") if item not in (".", "") else None
             if isinstance(bad, str):
-                return err(f"paths: {bad}")
+                skipped.append(f"{item!r}: {bad}")
+                continue
             pathspec.append(item)
+        if skipped and not pathspec:
+            return err(f"paths: {'; '.join(skipped)}")
+        if skipped:
+            notes.append(f"[paths left out: {'; '.join(skipped)}]")
         for key, negate in (("glob", False), ("include", False), ("exclude", True)):
             if args.get(key):
                 more_specs = _globs(args[key], negate)
@@ -815,6 +828,13 @@ def make_grep(ws: RepoView) -> ToolSpec:
         kept = [clip(r) for r in rows[:limit]]
         more = f"\n[{len(rows) - limit} more matches: narrow `paths` or the pattern]" if len(rows) > limit else ""
         return ToolResult(text="\n".join(kept) + more, truncated=bool(more))
+
+    def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        notes: list[str] = []
+        result = search(ctx, args, notes)
+        if notes and not result.is_error:
+            result.text = "\n".join(notes) + "\n" + result.text
+        return result
 
     return ToolSpec(
         name="Grep",

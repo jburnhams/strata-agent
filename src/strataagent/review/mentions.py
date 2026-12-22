@@ -30,8 +30,8 @@ from strata_python.gitrepo import checkout
 
 from strataagent import engine, llm
 from strataagent.models import PrReviewTrigger
+from strataagent.review import batching, followup, modelshare, status
 from strataagent.review import diff as diff_mod
-from strataagent.review import followup, modelshare, status
 from strataagent.review.outbound import rewrite_outbound
 from strataagent.review.pipeline import MAX_DIFF_CHARS, ReviewRuntime, remove_tree, workdir_for
 from strataagent.review.tools import (
@@ -217,7 +217,12 @@ def make_qa_complete() -> ToolSpec:
 
 def qa_tools(ws: ReviewWorkspace) -> list[ToolSpec]:
     """Strictly read-only tools for Q&A: no RunCheck, no Bash, no writes."""
-    return [make_read_file(ws), make_grep(ws), make_list_files(ws), make_file_diff(ws), make_qa_complete()]
+    return [
+        *batching.batch_tools([make_read_file(ws), make_grep(ws)]),
+        make_list_files(ws),
+        make_file_diff(ws),
+        make_qa_complete(),
+    ]
 
 
 def qa_disclosure_line(model: str, head_sha: str) -> str:
