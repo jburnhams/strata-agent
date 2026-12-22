@@ -472,6 +472,7 @@ CONTEXT_STATE_KEYS = (
     "ctx_peak",
     "ctx_last",
     "switches",
+    "avoid",  # the models a later pass would rather not run on: every retry of that pass is still a later pass
 )  # not `compact_turns`: turn numbers restart in a new run
 
 
@@ -1474,7 +1475,11 @@ def step_run(
 
     def build_request() -> llm.LlmRequest:
         return llm.LlmRequest(
-            model=llm.preferring(str(state.get("model_now") or spec.model), str(state.get("served_by") or "")),
+            model=llm.preferring(
+                str(state.get("model_now") or spec.model),
+                str(state.get("served_by") or ""),
+                cast(list[str], state.get("avoid") or []),
+            ),
             priority=spec.priority,
             system=str(state.get("effective_system_prompt") or spec.system_prompt),
             messages=_materialise_messages(s, state["messages"], artifact_root=artifact_root),
@@ -1695,6 +1700,7 @@ def inherit_interrupted_task(s: Session, previous: AgentRun) -> AgentRun:
     state = json.loads(retry.state_json)
     if MCP_SNAPSHOTS_KEY in old:
         state[MCP_SNAPSHOTS_KEY] = old[MCP_SNAPSHOTS_KEY]
+    carry_context(old, state)
     state["unread"] = old.get("unread", [])
     state["unknown_tasks"] = [item for item in old.get("unknown_tasks", []) if item["id"] != call.id]
     state["interrupted_attempt"] = {"run_id": previous.id, "pending_tasks": [task.model_dump()]}

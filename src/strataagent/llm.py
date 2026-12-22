@@ -9,7 +9,7 @@ import re
 import threading
 import time
 import urllib.error
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, TypeVar, cast
 
@@ -121,12 +121,23 @@ def split_fallback(model: str) -> tuple[str, str]:
     return primary.strip(), fallback.strip()
 
 
-def preferring(model: str, served_by: str) -> str:
+def is_group(name: str) -> bool:
+    """A strata-models group name (`small`, `small-fast`, `medium`, `large`, `free...`): it falls back inside the service, where a named model needs `>free`."""
+    return name in ("small", "small-fast", "medium", "large") or name.startswith("free")
+
+
+def preferring(model: str, served_by: str, avoid: Sequence[str] = ()) -> str:
     """`model` as a request that prefers the model which answered before: `free:muse-ember-1.1-api` for a group (the service tries that
     model first while the group still has it, and falls back to the rest of the group when it does not). `served_by` is only ever set by an
     answer to a group request (`strata.group` in the answer), so a named model is sent as it is. A conversation stays on one model where it
-    can: the provider's prompt cache is kept, and a model is not handed another model's tool calls."""
+    can: the provider's prompt cache is kept, and a model is not handed another model's tool calls.
+
+    `avoid` is the models a run would rather not start on (another run's, whose work it repeats): `small:-a,b` asks the service for the group
+    with those last. It is a preference, so a group with nothing else still answers with one of them, and once a model has answered the run
+    stays with it as above. A named model has no group to choose from and is sent as it is."""
     _primary, fallback = split_fallback(model)
+    if avoid and not served_by and is_group(fallback or model):
+        return f"{model}:-{','.join(avoid)}"  # with a fallback the suffix lands on the fallback group: `glm>free:-a`
     if fallback:
         # `served_by` is only set once the fallback group answered: the run stays with the model that did.
         return f"{fallback}:{served_by}" if served_by else model

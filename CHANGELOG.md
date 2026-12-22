@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-22
 
+**An extended review's second pass prefers a different model of the same group**
+Jonathan: a second model is not always easy to have, but extended reviews already make a second pass, so prefer a different model there when the group has one. It needs strata-models' `group:-model` form; an older service ignores it and the pass runs as before.
+- `llm.py`: `preferring` takes `avoid` and asks for `small:-a,b` until a model has answered; `is_group` moves here from `review/context.py`.
+- `engine.py`: a run's state may hold `avoid`, kept when the run is carried on or its stage is retried. `pipelines.py`: `StageStart` may add state without replacing the opening message.
+- `review/pipeline.py`: each later pass avoids the models of the passes before it; a pass's outcome records `served_by` and `avoid`.
+- `docs/review.md`, `tests/unit/test_llm.py`, `tests/unit/test_review_passes.py`.
+
 **Large and follow-up PR reviews run only when asked**
 Jonathan: they are most of the review spend, so disable them and require an explicit comment.
 

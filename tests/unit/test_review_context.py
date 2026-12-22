@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from strataagent import engine, settings
+from strataagent import engine, llm, settings
 from strataagent.models import AgentRun, RunEvent
 from strataagent.review import choice, context, modelshare, status
 from tests.unit.test_review_reported import new_run
@@ -149,10 +149,10 @@ def test_parsing_and_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     p = context.policy_for("claude-haiku-5-5-api>free", "switch", LIMITS)
     assert p is not None
     assert len(p.ladder) == 2
-    assert context.is_group("small")
-    assert context.is_group("small-fast")
-    assert context.is_group("free2")
-    assert not context.is_group("glm")
+    assert llm.is_group("small")
+    assert llm.is_group("small-fast")
+    assert llm.is_group("free2")
+    assert not llm.is_group("glm")
 
 
 def test_prediction_and_weights() -> None:

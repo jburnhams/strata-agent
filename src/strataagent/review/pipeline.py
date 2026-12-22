@@ -10,6 +10,7 @@ so a stage never depends on a directory only a dead process knew about. Everythi
 pipeline run's state, which is also the record of what the review saw."""
 
 import contextlib
+import json
 import logging
 import math
 import os
@@ -17,7 +18,7 @@ import secrets
 import shutil
 import stat
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -28,6 +29,7 @@ from strata_python.http import HttpError
 
 from strataagent import engine, pipelines
 from strataagent.builtins import make_read_tool, make_report_problem_tool
+from strataagent.models import AgentRun
 from strataagent.review import (
     choice,
     codetools,
@@ -643,10 +645,12 @@ def review_stage(
     message: Callable[[dict[str, Any]], str] | None = None,
     scope: Callable[[dict[str, Any]], Scope] | None = None,
     turns: Callable[[dict[str, Any]], int] | None = None,
+    unlike: Sequence[str] = (),
 ) -> pipelines.AgentStage:
     """One review agent. The extra passes are copies of the first (same message, prompt, model and tools) under another stage name; a copy is
     `tolerate`d, so one that fails does not lose what the first pass and the others found. The reviewers of a large pull request differ in
-    what they are told and what they may read (`system`, `message`, `scope`, `turns`)."""
+    what they are told and what they may read (`system`, `message`, `scope`, `turns`). `unlike` names the earlier stages whose models this one
+    would rather not run on: another model of the same group is asked first, when the group has one (`llm.preferring`)."""
 
     def build_spec(data: dict[str, Any]) -> engine.RunSpec:
         is_followup = bool(data.get("followup"))
@@ -761,15 +765,28 @@ def review_stage(
             return None
         return followup.resume_start(s, int(run_id), str(data["envelope"]), model=modelshare.pick_for(rt, data))
 
+    def start_unlike(_s: Session, data: dict[str, Any]) -> pipelines.StageStart | None:
+        used = [str((_outcome(data, n) or {}).get("served_by") or "") for n in unlike]
+        avoid = list(dict.fromkeys(m for m in used if m))
+        return pipelines.StageStart(state={"avoid": avoid}) if avoid else None
+
     return pipelines.AgentStage(
         name=name,
         build_spec=build_spec,
         build_tools=build_tools,
         skip=skip,
         tolerate=tolerate,
-        collect=reported.collect,
-        start=start if name == "review" else None,
+        collect=_collect,
+        start=start if name == "review" else start_unlike if unlike else None,
     )
+
+
+def _collect(s: Session, run: AgentRun, outcome: dict[str, Any]) -> dict[str, Any]:
+    """The stage's outcome with its reported findings, and which of the group's models did it: `served_by` (empty for a named model, so left
+    out), and for a later pass the models it was asked to `avoid`, so a pass that did get another model can be told from one that could not."""
+    out = reported.collect(s, run, outcome)
+    state = cast(dict[str, Any], json.loads(run.state_json))
+    return {**out, **{k: state[k] for k in ("served_by", "avoid") if state.get(k)}}
 
 
 def _outcome(data: dict[str, Any], name: str) -> dict[str, Any] | None:
@@ -975,7 +992,14 @@ def followup_merge(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def pass_stage(rt: ReviewRuntime, n: int) -> pipelines.AgentStage:
-    return review_stage(rt, f"pass{n}", skip=lambda data: _first_pass_done(data) or _stopped(rt, data), tolerate=True)
+    """The nth independent pass. Its worth is what the passes before it missed, so it prefers a model of the group that none of them ran on."""
+    return review_stage(
+        rt,
+        f"pass{n}",
+        skip=lambda data: _first_pass_done(data) or _stopped(rt, data),
+        tolerate=True,
+        unlike=["review", *(f"pass{k}" for k in range(2, n))],
+    )
 
 
 def merge_stage(rt: ReviewRuntime, names: list[str]) -> pipelines.DeterministicStage:

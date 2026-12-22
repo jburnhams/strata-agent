@@ -515,6 +515,15 @@ def test_a_group_answer_names_the_model_that_served_it_over_the_real_http_path(h
     assert llm.preferring("free", "") == "free"
 
 
+def test_a_run_can_ask_a_group_for_another_model_than_the_ones_named():
+    assert llm.preferring("small", "", ["a"]) == "small:-a"
+    assert llm.preferring("small", "", ["a", "b"]) == "small:-a,b"
+    assert llm.preferring("small", "c", ["a"]) == "small:c"  # answered: the run stays on that model
+    assert llm.preferring("glm>free", "", ["a"]) == "glm>free:-a"
+    assert llm.split_fallback("glm>free:-a") == ("glm", "free:-a")
+    assert llm.preferring("glm", "", ["a"]) == "glm"  # a named model has no group to choose from
+
+
 def test_an_answer_to_a_named_model_has_nothing_to_prefer():
     from strata_python.clients import models as sm
 

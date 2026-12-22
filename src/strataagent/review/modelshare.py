@@ -1,7 +1,7 @@
 """A live review's model, optionally split between models: `review_model` is one model id (`small`) or alternatives (`small|glm-5.3-opencode-go-api`).
 
-Alternatives are chosen with equal chance, once per pull request (`review/choice.py`), so a PR keeps the same model for every pass, follow-up and
-resumed review (a resumed review is only resumed with the model that started it) and a re-run decides the same way. A model named twice is twice
+Alternatives are chosen with equal chance, once per pull request (`review/choice.py`), so a PR keeps the same id for every pass, follow-up and
+resumed review (when the id is a group, a second pass prefers another of its models, `pipeline.pass_stage`; a resumed review is only resumed with the model that started it) and a re-run decides the same way. A model named twice is twice
 as likely. It lets a new model be tried on real reviews and compared afterwards by the model each run recorded (`rd_review_runs.config_json`)."""
 
 from collections.abc import Mapping
