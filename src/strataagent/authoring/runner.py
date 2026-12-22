@@ -141,9 +141,9 @@ def rebuild_session(
     return sess
 
 
-def _recorded_complaints(sess: Session, name: str, record: dict[str, Any], detail: dict[str, Any]) -> list[str]:
+def _recorded_complaints(sess: Session, name: str, record: dict[str, Any], detail: dict[str, Any]) -> list[str] | None:
     if "complaints" in record:
-        return cast(list[str], record["complaints"])
+        return cast(list[str] | None, record["complaints"])
     one = str(
         detail.get("finding") or ""
     )  # an older run: the reasons the author was shown, when the clipped text still holds them

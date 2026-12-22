@@ -476,7 +476,7 @@ def test_a_listing_readers_complaints_are_its_reasons_for_refusing():
         {"ok": False, "why": ["Major: the prompt names the answer (r1)", "", "structure score 0.71, below 0.9"]}
     ) == ["major the prompt names the answer r1"]
     assert listed({"ok": True, "why": ["a doubt"]}) == []
-    assert listed({"ok": False, "completed": False, "why": ["the reviewer did not finish"]}) == []
+    assert listed({"ok": False, "completed": False, "why": ["the reviewer did not finish"]}) is None
 
 
 def test_a_lesson_readers_own_faults_are_not_complaints_and_its_problems_are_told_apart():
@@ -494,6 +494,8 @@ def test_a_lesson_readers_own_faults_are_not_complaints_and_its_problems_are_tol
     assert lesson.judge_complaints({"_gate": {"ok": False, "why": [*why, real]}}) == [
         diagnostics.normalise_complaint(real)
     ]
+    assert lesson.judge_complaints({"_gate": {"ok": False, "why": why}}) is None  # it says nothing of the lesson
+    assert lesson.judge_complaints({"_gate": {"ok": True, "why": []}}) == []
     flags = dict.fromkeys(("makes_sense", "language_clear", "safe", "unambiguous"), True)
     wrong = {**flags, "facts_true": False, "verdict": "fail"}
     assert lesson.sanity_complaints({**wrong, "problems": ["Whales are not fish."]}) == ["whales are not fish"]

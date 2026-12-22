@@ -27,7 +27,7 @@ SYSTEM_PROMPT = (
    version that could be true and each problem is yours to cure, then check, judge and sanity again.
 4. A `review` doubt is real: change the text, do not argue. If a reading disagrees with the spec, the spec wins.
 5. Call `Complete` with status 'done' only when all three passed on the current text; account for every criterion with the evidence.
-   If you cannot reach it, call `Complete` with status 'failed' and say what stopped you."""
+   If you cannot reach it, call `Complete` with status 'blocked' and say what stopped you."""
 )
 
 CRITERIA = list(lesson_harness.CRITERIA)
@@ -94,12 +94,13 @@ _UNREAD = re.compile(
 )
 
 
-def judge_complaints(v: Verdict) -> list[str]:
+def judge_complaints(v: Verdict) -> list[str] | None:
     def of_the_work(verdict: Verdict) -> tuple[bool, list[str]]:
         ok, why = judge_passes(verdict)
         return ok, [w for w in why if not _UNREAD.match(w)]
 
-    return complaints_of(of_the_work)(v)
+    ok, _ = judge_passes(v)
+    return complaints_of(of_the_work)(v) or ([] if ok else None)  # nothing but its own gaps: it did not finish
 
 
 def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) -> Verdict:
@@ -110,7 +111,7 @@ def sanity_passes(v: Verdict) -> tuple[bool, list[str]]:
     return lesson_harness.sanity_passes(v)
 
 
-def sanity_complaints(v: Verdict) -> list[str]:
+def sanity_complaints(v: Verdict) -> list[str] | None:
     """The problems it named: a failed flag alone would make two different faults look like one that keeps coming back."""
 
     def named(verdict: Verdict) -> tuple[bool, list[str]]:

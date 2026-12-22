@@ -123,6 +123,7 @@ function VerdictForm({ run }: { run: AuthoringRunDoc }) {
           value={verdict}
           onChange={v => {
             setVerdict(v)
+            if (v === 'approved') setReason('') // a reason picked for a rejection is not one for approving
             save.clearFieldError('verdict')
           }}
           error={save.fieldErrors.verdict}

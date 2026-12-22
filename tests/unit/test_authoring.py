@@ -541,6 +541,11 @@ def test_a_finding_that_stands_while_others_come_and_go_is_noticed_and_survives_
         judge=[
             {"ok": False, "problems": ["major: the hat is upside down (r2)", stands]},
             {"ok": False, "problems": [stands]},
+            {
+                "ok": False,
+                "completed": False,
+                "problems": [],
+            },  # an unfinished reading does not clear what stood before it
             {"ok": False, "problems": [*long, stands]},
         ]
     )
@@ -555,11 +560,12 @@ def test_a_finding_that_stands_while_others_come_and_go_is_noticed_and_survives_
             [_call(4, "judge")],
             [_call(5, "edit", patch={"before": "dozed", "after": "slept"})],
             [_call(6, "judge")],
+            [_call(7, "judge")],
             [_complete(kind, "blocked")],
         ],
         rd,
     )
-    assert res.calls["judge"] == 3  # noticed, never re-asked
+    assert res.calls["judge"] == 4  # noticed, never re-asked
     assert res.stalled == "major the prompt names the answer r1"
     run = db_session.get_one(AgentRun, res.run.id)
     rebuilt = runner.rebuild_session(run, engine.RunSpec.model_validate_json(run.spec_json), db_session)

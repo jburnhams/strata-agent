@@ -35,7 +35,7 @@ SYSTEM_PROMPT = (
 4. A fixed `sanity` doubt is a real doubt about wording or meaning: change the text, do not argue. If a reading disagrees with the
    spec, the spec wins.
 5. Call `Complete` with status 'done' only when all four passed on the current text; account for every criterion with the evidence.
-   If you cannot reach it, call `Complete` with status 'failed' and say what stopped you."""
+   If you cannot reach it, call `Complete` with status 'blocked' and say what stopped you."""
 )
 
 CRITERIA = list(story_harness.CRITERIA)

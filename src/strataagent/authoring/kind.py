@@ -84,11 +84,11 @@ class Reader:
     wants_context: bool = False  # the reader function takes a fifth argument, a `ReaderContext`
     complaint: Callable[[Verdict], str] = complaint_of  # complaint for progress tracking (empty when there is none)
     # For a reader that lists several problems: every complaint of a verdict, each followed on its own (`diagnostics.complaints_of`). Else `complaint`.
-    complaints: Callable[[Verdict], list[str]] | None = None
+    complaints: Callable[[Verdict], list[str] | None] | None = None
     repeat_reask: bool = False  # opt in to one re-ask on the second matching complaint (requires wants_context)
 
-    def complaints_in(self, verdict: Verdict) -> list[str]:
-        """The complaints of a verdict: the listed ones, or the reader's single one."""
+    def complaints_in(self, verdict: Verdict) -> list[str] | None:
+        """The complaints of a verdict: the listed ones, or the reader's single one; None when the reading did not finish, so it says nothing."""
         if self.complaints is not None:
             return self.complaints(verdict)
         one = self.complaint(verdict)

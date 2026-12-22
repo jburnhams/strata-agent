@@ -115,9 +115,11 @@ class Session:
             )
         )
 
-    def observe_complaints(self, name: str, complaints: list[str]) -> int:
+    def observe_complaints(self, name: str, complaints: list[str] | None) -> int:
         """Track each of a reader's complaints from reading to reading, without using it to loosen the completion gate. Answers with the longest
-        run of repeats, whose complaint becomes the reader's `last_findings`."""
+        run of repeats, whose complaint becomes the reader's `last_findings`. None (the reading did not finish) leaves what was counted as it is."""
+        if complaints is None:
+            return 0
         counted = recount(self.complaint_counts.get(name, []), complaints)
         worst, repeats = max(counted, key=lambda c: c[1], default=("", 0))
         self.complaint_counts[name] = counted

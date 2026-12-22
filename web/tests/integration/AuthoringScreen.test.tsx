@@ -137,6 +137,8 @@ describe('Authoring', () => {
   it('approves another version with no reason, and says so when it is refused', async () => {
     const { user } = openApp('/authoring/3')
     const form = within(await screen.findByRole('form', { name: 'Give a verdict' }))
+    await user.click(form.getByRole('radio', { name: /Reject/ }))
+    await user.selectOptions(form.getByRole('combobox', { name: 'Reason' }), 'Something is wrong')
     await user.click(form.getByRole('radio', { name: /Approve/ }))
     await user.selectOptions(form.getByRole('combobox', { name: 'Version' }), 'Version 1')
     server.use(http.post('*/api/authoring/3/verdicts', () => HttpResponse.json({ detail: 'It is gone.' }, { status: 400 }), { once: true }))
@@ -144,6 +146,7 @@ describe('Authoring', () => {
     expect(await form.findAllByText(/It is gone/)).not.toHaveLength(0)
     await user.click(form.getByRole('button', { name: /Save verdict|Try again/ }))
     expect(await screen.findByRole('list', { name: 'Verdicts given' })).toHaveTextContent('version 1')
+    expect(mock.verdicts[0]).toMatchObject({ verdict: 'approved', reason: '' }) // not the rejection's
   })
 
   it('shows a verdict another app sent, with what the edit changed, and asks nothing of a run with no version', async () => {

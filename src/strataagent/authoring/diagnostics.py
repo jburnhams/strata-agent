@@ -62,13 +62,16 @@ def listed_complaints(reasons: list[str]) -> list[str]:
     return [c for r in shown(reasons) if not _SCORE_LINE.match(r) and (c := normalise_complaint(r))]
 
 
-def complaints_of(passes: Callable[[dict[str, Any]], tuple[bool, list[str]]]) -> Callable[[dict[str, Any]], list[str]]:
+def complaints_of(
+    passes: Callable[[dict[str, Any]], tuple[bool, list[str]]],
+) -> Callable[[dict[str, Any]], list[str] | None]:
     """The complaints of a reader that lists its reasons (a round review, a story judge) rather than naming one worst part: each reason its
-    `passes` gives for refusing. None when it passed, or when it did not finish reading, which is a fault of the reading and not of the work."""
+    `passes` gives for refusing, and no complaint when it passed. Not a list but None when it did not finish reading: that is a fault of the
+    reading, which neither adds a complaint nor shows that an old one is gone."""
 
-    def listed(verdict: dict[str, Any]) -> list[str]:
+    def listed(verdict: dict[str, Any]) -> list[str] | None:
         if verdict.get("completed") is False:
-            return []
+            return None
         ok, reasons = passes(verdict)
         return [] if ok else listed_complaints(reasons)
 

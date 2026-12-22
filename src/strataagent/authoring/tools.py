@@ -151,7 +151,7 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
             done = bool(r.done(verdict) if r.done else verdict.get("done")) if kind.mode == "keep_revert" else ok
             complaints = r.complaints_in(verdict)
             repeats = sess.observe_complaints(r.name, complaints)
-            finding = sess.last_findings[r.name]
+            finding = sess.last_findings[r.name] if complaints is not None else ""
             detail = {
                 **verdict,
                 "finding_repeats": repeats,
