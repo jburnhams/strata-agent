@@ -1333,3 +1333,22 @@ def test_direct_db_pull_selector_provenance_and_render_report(monkeypatch: pytes
     )
     with pytest.raises(RuntimeError, match="screenshots could not be made"):
         rt._capture_shots(tmp_path / "home", shot_dir)
+
+
+def test_throwaway_env_never_carries_the_database_settings(tmp_path: Path) -> None:
+    environ = {
+        "STRATA_DB_LIVE": "1",
+        "STRATA_DB_DATABASE": "shared",
+        "STRATA_DB_URL": "postgresql://example/db",
+        "FLASHTAP_DATABASE_URL": "postgresql://example/db",
+        "FLASHTAP_SPEC_FILES": "x.json",
+        "PATH": "/usr/bin",
+    }
+    assert rt.throwaway_env(tmp_path, environ=environ) == {"PATH": "/usr/bin", "FLASHTAP_HOME": str(tmp_path)}
+
+
+def test_kit_pages_ask_for_the_throwaway_version(tmp_path: Path) -> None:
+    kit = tmp_path / "kit.json"
+    kit.write_text(json.dumps({"rounds": [{"url": "review/round?template=a&version=7&seed=11&level=0"}]}))
+    rt._point_kit_at_version(tmp_path, 1)  # pyright: ignore[reportPrivateUsage]
+    assert json.loads(kit.read_text())["rounds"][0]["url"] == "review/round?template=a&version=1&seed=11&level=0"

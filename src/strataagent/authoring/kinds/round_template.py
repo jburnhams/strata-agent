@@ -14,6 +14,7 @@ DB-backed `RoundTemplate` contract shared with Flashtap:
 import contextlib
 import json
 import os
+import re
 import socket
 import subprocess
 import tempfile
@@ -518,6 +519,36 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def throwaway_env(home: Path, *, environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment for a Flashtap process that must only touch `home`.
+
+    Our service and CLI carry `STRATA_DB_LIVE` and friends for our own records; Flashtap reads the same names, so passing
+    them on made the "throwaway" save and screenshot server write template versions into the live Flashtap database.
+    """
+    env = {
+        k: v
+        for k, v in (os.environ if environ is None else environ).items()
+        if not (k.startswith("STRATA_DB_") or k == "FLASHTAP_DATABASE_URL" or k == "FLASHTAP_SPEC_FILES")
+    }
+    env["FLASHTAP_HOME"] = str(home)
+    return env
+
+
+def _point_kit_at_version(kit_dir: Path, version: int) -> None:
+    """Make the kit's page URLs ask for the version the throwaway database holds, not the one in the source database."""
+    kit_file = kit_dir / "kit.json"
+    if not kit_file.is_file():
+        return
+    doc = json.loads(kit_file.read_text(encoding="utf-8"))
+    for entry in cast(list[Any], cast(dict[str, Any], doc).get("rounds") or []):
+        if not isinstance(entry, dict):
+            continue
+        row = cast(dict[str, Any], entry)
+        if isinstance(row.get("url"), str):
+            row["url"] = re.sub(r"([?&]version=)\d+", rf"\g<1>{version}", cast(str, row["url"]))
+    kit_file.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
 def _save_to_throwaway_home(
     template_file: Path, home: Path, *, author_run_id: str | None = None, note: str | None = None
 ) -> int | None:
@@ -529,8 +560,7 @@ def _save_to_throwaway_home(
     if note:
         cmd += ["--note", note[:MAX_NOTE_LEN]]
     cmd.append("--json")
-    env = {k: v for k, v in os.environ.items() if k != "FLASHTAP_SPEC_FILES"}
-    env["FLASHTAP_HOME"] = str(home)
+    env = throwaway_env(home)
     done = _flashtap(*cmd, env=env, timeout=180)
     if done.returncode != 0:
         raise RuntimeError(
@@ -559,8 +589,7 @@ def _server(home: Path) -> Generator[str]:
     """A throwaway Flashtap server backed by its DB in `home` (no `FLASHTAP_SPEC_FILES`)."""
     port = _free_port()
     exe = _flashtap_exe()
-    env = {k: v for k, v in os.environ.items() if k != "FLASHTAP_SPEC_FILES"}
-    env["FLASHTAP_HOME"] = str(home)
+    env = throwaway_env(home)
     proc = subprocess.Popen(  # noqa: S603 - our own executable
         [str(exe), "serve", "--host", "127.0.0.1", "--port", str(port)],
         env=env,
@@ -757,7 +786,9 @@ def make_kit(
         if not shots:
             return kit_dir, load_render_checks(kit_dir)
         home = out / "home"
-        _save_to_throwaway_home(path, home, author_run_id=author_run_id, note=str(brief.get("note") or ""))
+        saved = _save_to_throwaway_home(path, home, author_run_id=author_run_id, note=str(brief.get("note") or ""))
+        if saved is not None:
+            _point_kit_at_version(kit_dir, saved)
         return kit_dir, _capture_shots(home, kit_dir)
 
 

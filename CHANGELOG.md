@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-22
 
+**Template screenshots no longer write into the live Flashtap database**
+Found while running the round review over the live templates: each review saved a new version of the template into the live database. The "throwaway" Flashtap save and server inherited `STRATA_DB_*` from the service and CLI environment, which Flashtap reads too.
+- `authoring/kinds/round_template.py`: **new** `throwaway_env` drops the database settings; the kit's page URLs are pointed at the version the throwaway database holds (`_point_kit_at_version`).
+- `authoring/kinds/round_spec.py`: its screenshot server uses `throwaway_env`.
+- `tests/unit/test_authoring_round_template.py`: covers both.
+
 **Etch drawings are also judged on realism**
 Jonathan: a bridge that touches no ground, and a bone with every part outlined inside, passed the judge. The judge only cites listed requirements, so `etch/adapter.py` `REALISM` adds four to every Etch drawing (the last asks the judge to say how the picture could be made more recognisable or believable): what stands on, spans or hangs from something touches it; parts of one object are one merged shape with only the overall outline (no outlines inside where parts join); nothing is cropped by the edge. `tests/unit/test_etch.py`.
 
