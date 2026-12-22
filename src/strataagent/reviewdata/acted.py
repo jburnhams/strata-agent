@@ -1,7 +1,7 @@
-"""Whether a finding was acted on: did the code it points at change between the commit reviewed and the commit that merged?
+"""Whether a finding was acted on: did the code it points at change between the commit reviewed and the pull request's last commit?
 
 agent-design `spec/medium.md` §3e: a finding counts as acted on only when the code at its anchored lines, or the symbol it names,
-changed before the merge. A resolved thread, a reaction or a reply saying "fixed" never counts, because a click costs nothing. This is the code
+changed before the merge. The pull request's own last commit is read, not the merge commit: what the base branch did meanwhile answers no finding. A resolved thread, a reaction or a reply saying "fixed" never counts, because a click costs nothing. This is the code
 resolution rate others publish, so ours can be read beside it.
 
 The two versions of the file are read from GitHub and compared line by line, rather than asking GitHub to compare the commits: after a rebase or
@@ -82,7 +82,12 @@ def _symbol_blocks(body: str, lines: list[str]) -> list[tuple[int, int]]:
                 continue
             indent = len(text) - len(text.lstrip())
             end = i + 1
-            while end < len(lines) and (not lines[end].strip() or len(lines[end]) - len(lines[end].lstrip()) > indent):
+            # A closing bracket at the definition's own indent belongs to it: the end of a signature over several lines, or of the block.
+            while end < len(lines) and (
+                not (row := lines[end].strip())
+                or len(lines[end]) - len(lines[end].lstrip()) > indent
+                or row[0] in ")]}"
+            ):
                 end += 1
             if end - i <= MAX_BLOCK:
                 out.append((i + 1, end))
@@ -132,11 +137,14 @@ def read_files(graphql: GraphQl, repo: str, wanted: list[tuple[str, str]]) -> di
 
 
 def pending(s: Session) -> list[tuple[RdPr, list[RdItem]]]:
-    """Merged pull requests with inline findings not yet looked at against their final head, newest merge first."""
+    """Merged pull requests with inline findings not yet looked at against their final head, newest merge first. One whose files are not stored
+    yet waits: without them a renamed file reads as a deleted one."""
     q = (
         select(RdPr, RdItem)
         .join(RdItem, RdItem.pr_id == RdPr.id)
-        .where(RdPr.merged_at.is_not(None), RdItem.kind == "inline", RdItem.cls == "finding")
+        .where(
+            RdPr.merged_at.is_not(None), RdPr.files_fetched.is_(True), RdItem.kind == "inline", RdItem.cls == "finding"
+        )
         .where(RdItem.acted_head != RdPr.head_sha)
         .order_by(RdPr.merged_at.desc(), RdPr.id, RdItem.id)
     )
@@ -150,11 +158,9 @@ def pending(s: Session) -> list[tuple[RdPr, list[RdItem]]]:
 
 def settle(s: Session, graphql: GraphQl, pr: RdPr, items: list[RdItem]) -> None:
     """Decide and store what became of each of a merged pull request's findings."""
-    renamed = {
-        old: new
-        for old, new in s.execute(select(RdFile.previous_path, RdFile.path).where(RdFile.pr_id == pr.id))
-        if old
-    }
+    files = list(s.scalars(select(RdFile).where(RdFile.pr_id == pr.id)))
+    renamed = {f.previous_path: f.path for f in files if f.previous_path}
+    removed = {f.path for f in files if f.status == "removed"}
     look: list[tuple[RdItem, tuple[int, int]]] = []
     for it in items:
         lines = anchor(it) if it.path and it.commit_sha else None
@@ -174,6 +180,8 @@ def settle(s: Session, graphql: GraphQl, pr: RdPr, items: list[RdItem]) -> None:
         before, now = texts.get((it.commit_sha, it.path)), (pr.head_sha, it.path)
         if texts.get(now, "") is None and it.path in renamed:
             now = (pr.head_sha, renamed[it.path])
-        it.acted = judge(before, texts[now], lines, it.body) if before is not None and now in texts else UNKNOWN
+        gone = texts.get(now, "") is None and it.path not in removed
+        # A file that is gone without the pull request removing it was its own: added, then dropped or renamed along the way. No telling which.
+        it.acted = UNKNOWN if before is None or now not in texts or gone else judge(before, texts[now], lines, it.body)
     for it in items:
         it.acted_head = pr.head_sha

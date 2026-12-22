@@ -977,6 +977,9 @@ class AuthoringVerdict(Base):
     note: Mapped[str] = mapped_column(Text, default="")
     final_text: Mapped[str] = mapped_column(Text, default="")  # an edited version as it was used
     source: Mapped[str] = mapped_column(String(16), default="app")  # app, flashtap, etch
+    request_id: Mapped[str] = mapped_column(
+        String(64), default=""
+    )  # the sender's id for this decision, so a late retry is known
     created: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
     )

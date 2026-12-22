@@ -12,6 +12,7 @@ from pydantic import ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
+from strata_python.db.writes import lock_row
 
 from strataagent.authoring.candidates import edit_diff
 from strataagent.models import AuthoringCandidate, AuthoringChoice, AuthoringRun, AuthoringVerdict
@@ -20,8 +21,12 @@ Verdict = Literal["approved", "edited", "rejected"]
 # Few enough to pick from at a glance, and the same for a round, a story, a lesson and a picture, so they can be counted together.
 Reason = Literal["", "incorrect", "unclear", "too_hard", "too_easy", "looks_wrong", "off_brief", "not_needed", "other"]
 Source = Literal["app", "flashtap", "etch"]
+Caller = Literal[
+    "app", "flashtap"
+]  # what the general route takes: "etch" is only said by Etch's own route, which checks its token
 
 SAME = ("candidate_id", "verdict", "reason", "note", "final_text", "source")
+REQUEST_ID_CHARS = 64
 
 
 class VerdictBody(ApiModel):
@@ -33,6 +38,8 @@ class VerdictBody(ApiModel):
     reason: Reason = ""
     note: str = Field(default="", max_length=2000)
     final_text: str = Field(default="", max_length=400_000)  # an edited version as it was used, so the edit can be read
+    # Made by the sender once per decision. With it a retry is known however late it comes; without it only when nothing was said since.
+    request_id: str = Field(default="", max_length=REQUEST_ID_CHARS)
 
     @model_validator(mode="after")
     def check_reason(self) -> "VerdictBody":
@@ -43,7 +50,7 @@ class VerdictBody(ApiModel):
 
 class VerdictIn(VerdictBody):
     version: int | None = None  # the version judged; the one that passed when left out
-    source: Source = "app"
+    source: Caller = "app"
 
 
 class VerdictOut(ApiModel):
@@ -100,12 +107,11 @@ def _candidate(s: Session, run: AuthoringRun, version: int | None) -> AuthoringC
     return cand
 
 
-def record(s: Session, authoring_run_id: int, body: VerdictIn) -> VerdictOut:
+def record(s: Session, authoring_run_id: int, body: VerdictBody, *, version: int | None, source: Source) -> VerdictOut:
     """Keep a verdict. The same one sent again (a retry) adds nothing."""
-    run = s.get(AuthoringRun, authoring_run_id)
-    if run is None:
-        raise KeyError(f"authoring run {authoring_run_id} does not exist")
-    cand = _candidate(s, run, body.version)
+    # One writer per run at a time, so the newest row and the chosen version always come from the same verdict.
+    run = lock_row(s, AuthoringRun, authoring_run_id)
+    cand = _candidate(s, run, version)
     row = AuthoringVerdict(
         authoring_run_id=run.id,
         candidate_id=cand.id,
@@ -113,15 +119,30 @@ def record(s: Session, authoring_run_id: int, body: VerdictIn) -> VerdictOut:
         reason=body.reason,
         note=body.note.strip(),
         final_text=body.final_text if body.verdict == "edited" else "",
-        source=body.source,
+        source=source,
+        request_id=body.request_id,
     )
+    if body.request_id:
+        sent = s.scalars(
+            select(AuthoringVerdict).where(
+                AuthoringVerdict.authoring_run_id == run.id,
+                AuthoringVerdict.source == source,
+                AuthoringVerdict.request_id == body.request_id,
+            )
+        ).first()
+        if sent is not None:
+            if any(getattr(sent, k) != getattr(row, k) for k in SAME):
+                raise ValueError(
+                    "This request_id was already used for another verdict: a new decision needs a new one."
+                )
+            return _out(sent, cand)
     last = s.scalars(
         select(AuthoringVerdict)
         .where(AuthoringVerdict.authoring_run_id == run.id)
         .order_by(AuthoringVerdict.id.desc())
         .limit(1)
     ).first()
-    if last is not None and all(getattr(last, k) == getattr(row, k) for k in SAME):
+    if not body.request_id and last is not None and all(getattr(last, k) == getattr(row, k) for k in SAME):
         return _out(last, cand)
     s.add(row)
     choice = s.scalars(select(AuthoringChoice).where(AuthoringChoice.authoring_run_id == run.id)).first()
@@ -130,6 +151,6 @@ def record(s: Session, authoring_run_id: int, body: VerdictIn) -> VerdictOut:
         s.add(choice)
     # What was used, as it is or as the start of an edit; a rejection takes an earlier choice back. What adopting it did stays as recorded.
     choice.chosen_candidate_id = cand.id if body.verdict != "rejected" else None
-    choice.chosen_by = body.source if body.verdict != "rejected" else ""
+    choice.chosen_by = source if body.verdict != "rejected" else ""
     s.commit()
     return _out(row, cand)

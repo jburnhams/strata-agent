@@ -479,6 +479,28 @@ def test_a_listing_readers_complaints_are_its_reasons_for_refusing():
     assert listed({"ok": False, "completed": False, "why": ["the reviewer did not finish"]}) == []
 
 
+def test_a_lesson_readers_own_faults_are_not_complaints_and_its_problems_are_told_apart():
+    from strataagent.authoring.kinds import lesson
+
+    why = [
+        "the judge did not read claim c2",
+        "the judge read a claim twice: c1",
+        "the judge read example e1 twice",
+        "claim c3 has no status",
+        "the wrong version of c1 has no arguable or silly reading",
+        "the judge did not say whether the lesson teaches the skill",
+    ]
+    real = "claim c1 is contradicted: penguins do not fly"
+    assert lesson.judge_complaints({"_gate": {"ok": False, "why": [*why, real]}}) == [
+        diagnostics.normalise_complaint(real)
+    ]
+    flags = dict.fromkeys(("makes_sense", "language_clear", "safe", "unambiguous"), True)
+    wrong = {**flags, "facts_true": False, "verdict": "fail"}
+    assert lesson.sanity_complaints({**wrong, "problems": ["Whales are not fish."]}) == ["whales are not fish"]
+    assert len(lesson.sanity_complaints({**wrong, "problems": []})) == 1  # the flag, when it names nothing
+    assert lesson.sanity_complaints({**flags, "facts_true": True, "verdict": "pass", "problems": ["a doubt"]}) == []
+
+
 def test_each_complaint_is_counted_on_its_own():
     counts = diagnostics.recount([], ["the hat is upside down", "the prompt names the answer"])
     assert counts == [("the hat is upside down", 0), ("the prompt names the answer", 0)]

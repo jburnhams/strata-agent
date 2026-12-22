@@ -54,6 +54,9 @@ def finding(s: Session, p: RdPr, gid: int, line: int | None, **kw: Any) -> RdIte
 
 
 def settle(s: Session, files: Files) -> None:
+    for p in s.query(RdPr):
+        p.files_fetched = True
+    s.flush()
     for p, items in acted.pending(s):
         acted.settle(s, files, p, items)
     s.flush()
@@ -106,6 +109,25 @@ def test_a_renamed_file_is_followed_and_nothing_pushed_since_needs_no_request(db
     files = Files({})
     settle(db_session, files)
     assert (at_head.acted, files.queries) == ("none", 0)
+
+
+def test_a_missing_file_is_a_deletion_only_when_the_pull_request_removed_it(db_session: Session) -> None:
+    p = pr(db_session, 1)
+    early = finding(db_session, p, 1, 5)
+    assert acted.pending(db_session) == []  # its files are not stored yet: a rename would read as a deletion
+    removed = RdFile(pr_id=p.id, path="a.py", status="removed", additions=0, deletions=9, patch="")
+    db_session.add(removed)
+    own = finding(db_session, p, 2, 5, path="own.py")  # added and dropped, or renamed, inside the pull request
+    settle(db_session, Files({(SEEN, "a.py"): BEFORE, (HEAD, "a.py"): None, (SEEN, "own.py"): BEFORE}))
+    assert (early.acted, own.acted) == ("lines", "unknown")
+
+
+def test_a_signature_over_several_lines_does_not_end_the_symbol() -> None:
+    before = "def load(\n    path,\n) -> str:\n    with open(path) as f:\n        return f.read()\n\n\ndef other():\n    return 1\n"
+    pad = "\n" * 9 + "z = 1\n"
+    changed = before.replace("return f.read()", "return f.read().strip()")
+    assert acted.judge(before + pad, changed + pad, (19, 19), "`load` keeps the newline") == "symbol"
+    assert acted.judge(before + pad, before.replace("return 1", "return 2") + pad, (19, 19), "`load` is slow") == "none"
 
 
 def test_only_merged_pull_requests_are_looked_at(db_session: Session) -> None:

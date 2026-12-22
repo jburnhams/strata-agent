@@ -534,11 +534,14 @@ def test_a_finding_that_stands_while_others_come_and_go_is_noticed_and_survives_
         )
     )
     stands = "major: the prompt names the answer (r1)"
+    long = [
+        f"major: fault {i} " + chr(97 + i) * 300 for i in range(7)
+    ]  # with these the ledger's text of the result is cut
     rd = Readers(
         judge=[
             {"ok": False, "problems": ["major: the hat is upside down (r2)", stands]},
             {"ok": False, "problems": [stands]},
-            {"ok": False, "problems": ["minor thing: a new fault", stands]},
+            {"ok": False, "problems": [*long, stands]},
         ]
     )
     res, _ = _run(
@@ -561,7 +564,8 @@ def test_a_finding_that_stands_while_others_come_and_go_is_noticed_and_survives_
     run = db_session.get_one(AgentRun, res.run.id)
     rebuilt = runner.rebuild_session(run, engine.RunSpec.model_validate_json(run.spec_json), db_session)
     assert rebuilt.stalled_finding() == res.stalled
-    assert dict(rebuilt.complaint_counts["judge"]) == {"minor thing a new fault": 0, res.stalled: 2}
+    counts = dict(rebuilt.complaint_counts["judge"])
+    assert (len(counts), counts[res.stalled]) == (8, 2)
 
 
 def test_a_starter_and_declared_mutating_tool_replay_with_auxiliary_state(

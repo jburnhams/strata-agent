@@ -1091,6 +1091,7 @@ def _apply_tool_calls(
                 "name": tc.name,
                 "is_error": res.is_error,
                 **({"outcome": res.outcome} if res.outcome else {}),
+                **({"record": res.record} if res.record is not None else {}),
                 "input_cancelled": res.input_cancelled,
                 "truncated": res.truncated,
                 "normalisations": res.normalisations,

@@ -6,6 +6,7 @@ sanity) are the lesson task's own functions and pass rules. The one difference i
 three different models, the engine lets one model fill every role (Jonathan, 2026-12-18)."""
 
 import json
+import re
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -87,12 +88,36 @@ def judge_passes(v: Verdict) -> tuple[bool, list[str]]:
     return lesson_harness.judge_passes(v)
 
 
+# What the judge left out or read twice is a fault of the reading: it keeps the gate shut, but the author cannot cure it by editing.
+_UNREAD = re.compile(
+    r"^the judge (did not|read an? .* twice|read example )|^(claim|the wrong version of) .* has no (status|verdict|arguable or silly reading)$"
+)
+
+
+def judge_complaints(v: Verdict) -> list[str]:
+    def of_the_work(verdict: Verdict) -> tuple[bool, list[str]]:
+        ok, why = judge_passes(verdict)
+        return ok, [w for w in why if not _UNREAD.match(w)]
+
+    return complaints_of(of_the_work)(v)
+
+
 def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) -> Verdict:
     return lesson_readers.sanity(brief, artifact, model=model)
 
 
 def sanity_passes(v: Verdict) -> tuple[bool, list[str]]:
     return lesson_harness.sanity_passes(v)
+
+
+def sanity_complaints(v: Verdict) -> list[str]:
+    """The problems it named: a failed flag alone would make two different faults look like one that keeps coming back."""
+
+    def named(verdict: Verdict) -> tuple[bool, list[str]]:
+        ok, flags = sanity_passes(verdict)
+        return ok, [str(p) for p in cast(list[Any], verdict.get("problems") or []) if str(p).strip()] or flags
+
+    return complaints_of(named)(v)
 
 
 def record_result(s: Any, sess: Any, run: Any, root: Any) -> dict[str, Any] | None:
@@ -154,7 +179,7 @@ LESSON = register(
                 judge_passes,
                 model_key="judge",
                 max_calls=lesson_harness.MAX_JUDGEMENTS,
-                complaints=complaints_of(judge_passes),
+                complaints=judge_complaints,
             ),
             Reader(
                 "sanity",
@@ -163,7 +188,7 @@ LESSON = register(
                 sanity_passes,
                 model_key="sanity",
                 max_calls=lesson_harness.MAX_SANITY,
-                complaints=complaints_of(sanity_passes),
+                complaints=sanity_complaints,
             ),
         ),
     )

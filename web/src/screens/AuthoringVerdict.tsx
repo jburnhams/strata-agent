@@ -1,7 +1,7 @@
 // The one question: "Was this good enough to use, and if not, why?"
 // A quick reason from a short list, so verdicts can be counted; the person's own words are optional.
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { AsyncButton, ChoiceGroup, Field, format, NativeSelect, Status, Textarea, useAsyncAction } from 'strata-react'
 import { api, type AuthoringRunDoc, type AuthoringVerdictOut, keys } from '../api'
 
@@ -25,6 +25,9 @@ export const REASON_WORDS: Record<Reason, string> = {
   not_needed: 'Not needed',
   other: 'Something else',
 }
+
+// Not crypto.randomUUID: a browser has it only on https or localhost, and the app may be opened by address on a home network.
+const newRequestId = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('')
 
 const VERDICTS = [
   { value: 'approved', label: 'Approve', detail: 'Used as it is' },
@@ -55,18 +58,36 @@ function Given({ v }: { v: AuthoringVerdictOut }) {
 }
 
 export function AuthoringVerdict({ run }: { run: AuthoringRunDoc }) {
+  // The form starts on a version, so it waits for one: a running run has none until its first is saved.
+  return run.candidate_list.length > 0 ? <VerdictForm run={run} /> : null
+}
+
+function VerdictForm({ run }: { run: AuthoringRunDoc }) {
   const queryClient = useQueryClient()
   const versions = run.candidate_list.map(c => c.version)
   const [verdict, setVerdict] = useState('')
   const [reason, setReason] = useState('')
   const [note, setNote] = useState('')
   const [version, setVersion] = useState(String(run.proposed_version ?? versions.at(-1)))
+  const sent = useRef({ said: '', id: '' })
   const save = useAsyncAction(
     async () => {
+      const json = {
+        verdict: verdict as Verdict,
+        reason: reason as Reason,
+        note,
+        version: Number(version),
+        final_text: '',
+        source: 'app' as const,
+      }
+      // One id per decision: trying the same one again after a lost answer is a retry, anything changed is a new decision.
+      const said = JSON.stringify(json)
+      if (sent.current.said !== said) sent.current = { said, id: newRequestId() }
       await api.post('/api/authoring/{authoring_run_id}/verdicts', {
         path: { authoring_run_id: run.id },
-        json: { verdict: verdict as Verdict, reason: reason as Reason, note, version: Number(version), final_text: '', source: 'app' },
+        json: { ...json, request_id: sent.current.id },
       })
+      sent.current = { said: '', id: '' }
       await queryClient.invalidateQueries({ queryKey: keys.authoring })
     },
     {
@@ -76,7 +97,6 @@ export function AuthoringVerdict({ run }: { run: AuthoringRunDoc }) {
       }),
     },
   )
-  if (versions.length === 0) return null
   return (
     <section className="grid gap-3" aria-label="Your verdict">
       <h2 className="type-title-md">Your verdict</h2>

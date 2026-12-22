@@ -3520,11 +3520,16 @@ export interface components {
              */
             reason: "" | "incorrect" | "unclear" | "too_hard" | "too_easy" | "looks_wrong" | "off_brief" | "not_needed" | "other";
             /**
+             * Request Id
+             * @default
+             */
+            request_id: string;
+            /**
              * Source
              * @default app
              * @enum {string}
              */
-            source: "app" | "flashtap" | "etch";
+            source: "app" | "flashtap";
             /**
              * Verdict
              * @enum {string}

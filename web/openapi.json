@@ -6908,12 +6908,17 @@
       "title": "Reason",
       "type": "string"
      },
+     "request_id": {
+      "default": "",
+      "maxLength": 64,
+      "title": "Request Id",
+      "type": "string"
+     },
      "source": {
       "default": "app",
       "enum": [
        "app",
-       "flashtap",
-       "etch"
+       "flashtap"
       ],
       "title": "Source",
       "type": "string"

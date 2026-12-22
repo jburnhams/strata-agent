@@ -121,17 +121,13 @@ def rebuild_session(
             m = re.match(r'\{"passed": (true|false), "done": (true|false)', str(res.get("text") or ""))
             ok, done = (m.group(1) == "true", m.group(2) == "true") if m else (False, False)
             detail = _recorded_detail(str(res.get("text") or ""))
-            sess.calls[name] = sess.calls.get(name, 0) + int(detail.get("reader_call_count") or 1)
+            record = cast(dict[str, Any], res.get("record") or {})  # runs started before it was kept have only the text
+            ok, done = bool(record.get("passed", ok)), bool(record.get("done", done))
+            calls = record.get("reader_call_count") or detail.get("reader_call_count") or 1
+            sess.calls[name] = sess.calls.get(name, 0) + int(calls)
             # What the ledger kept of the verdict (its summary, which is clipped for a long one), not the whole verdict.
             sess.readings[name] = Reading(sess.current_hash(), ok, detail)
-            one = str(detail.get("finding") or "")
-            listed = (
-                one and sess.reader(name).complaints is not None
-            )  # followed one by one, from the reasons the author was shown
-            sess.observe_complaints(
-                name,
-                listed_complaints(cast(list[str], detail.get("problems") or [])) if listed else [one] if one else [],
-            )
+            sess.observe_complaints(name, _recorded_complaints(sess, name, record, detail))
             cand = sess.current_candidate()
             if cand is not None:
                 cand.readings[name] = sess.readings[name]
@@ -143,6 +139,17 @@ def rebuild_session(
         if replayed.is_error:
             raise RuntimeError(f"Could not rebuild the {kind.name} run: {name} failed on replay: {replayed.text}")
     return sess
+
+
+def _recorded_complaints(sess: Session, name: str, record: dict[str, Any], detail: dict[str, Any]) -> list[str]:
+    if "complaints" in record:
+        return cast(list[str], record["complaints"])
+    one = str(
+        detail.get("finding") or ""
+    )  # an older run: the reasons the author was shown, when the clipped text still holds them
+    if one and sess.reader(name).complaints is not None:
+        return listed_complaints(cast(list[str], detail.get("problems") or []))
+    return [one] if one else []
 
 
 def _recorded_detail(text: str) -> dict[str, Any]:

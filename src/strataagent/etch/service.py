@@ -254,11 +254,7 @@ def verdict(s: Session, drawing_id: str, body: VerdictBody) -> VerdictOut:
     current = status(s, drawing_id)
     if current.candidate is None or current.authoring_run_id is None:
         raise ValueError("Only a succeeded drawing can be judged.")
-    return verdicts.record(
-        s,
-        current.authoring_run_id,
-        verdicts.VerdictIn(**body.model_dump(), version=current.candidate.version, source="etch"),
-    )
+    return verdicts.record(s, current.authoring_run_id, body, version=current.candidate.version, source="etch")
 
 
 def consume(s: Session, drawing_id: str, receipt: ConsumeDrawing) -> DrawingStatus:

@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-22
 
+**Review fixes to acted-on findings, repeated complaints and verdicts**
+From the reviews of #216.
+- `reviewdata/acted.py`: a pull request waits until its files are stored, and a file that is gone without being listed as removed is `unknown` (a rename read as a deletion); a signature over several lines no longer ends the symbol.
+- `tools.py`, `engine.py`: **new** `ToolResult.record`, kept whole in the ledger event, whose text is clipped; `authoring/tools.py`, `runner.py` rebuild a reading's complaints from it. Older runs still rebuild from the text.
+- `authoring/kinds/lesson.py`: what the judge left unread is not a complaint about the lesson, and the sanity reader's named problems are followed instead of its flags.
+- `authoring/verdicts.py`, `models.py`, migration `aa7304873db9`: a run is locked while a verdict is written, `request_id` makes a late retry safe, and only Etch's route may set the source `etch`. `authoring/candidates.py`: a last line with no newline stays apart in a diff.
+- `AuthoringVerdict.tsx`, `ArmsScreen.tsx`, `mocks/handlers.ts`: the form waits for a version and sends a `request_id`; the empty "Acted on" cell says what is missing.
+
 **Every authoring kind tells its author not to hide a problem**
 The rule Jonathan gave for round templates (#213) is in the design for every kind (agent-design `spec/keel/tools-and-agents.md` §4j), but only that prompt said it.
 - `authoring/kind.py`: **new** `no_hiding`, the shared paragraph with what hiding means for that artifact; `kinds/round_spec.py`, `story.py`, `lesson.py`, `diagram_svg.py`, `diagram_shapes.py`, `redraw.py`, `vectorise.py` end their prompts with it. What is left is listed under status `blocked`.

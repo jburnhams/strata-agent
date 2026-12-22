@@ -149,7 +149,8 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
             sess.calls[r.name] = used + 1 + extra_calls
             ok, reasons = r.passes(verdict)
             done = bool(r.done(verdict) if r.done else verdict.get("done")) if kind.mode == "keep_revert" else ok
-            repeats = sess.observe_complaints(r.name, r.complaints_in(verdict))
+            complaints = r.complaints_in(verdict)
+            repeats = sess.observe_complaints(r.name, complaints)
             finding = sess.last_findings[r.name]
             detail = {
                 **verdict,
@@ -161,9 +162,15 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
             if kind.mode == "keep_revert":
                 sess.apply_judgement(kept=ok, done=done)
             sess.record_if_passed()
-            # The verdict comes first and the text stays short: the ledger keeps a bounded text of each result, and a
-            # rebuild reads the verdict from it.
+            # The verdict comes first and the text stays short: the ledger keeps a bounded text of each result. What a rebuild must
+            # have whole goes in `record`.
             return ToolResult(
+                record={
+                    "passed": ok,
+                    "done": done,
+                    "reader_call_count": detail["reader_call_count"],
+                    "complaints": complaints,
+                },
                 text=json.dumps(
                     {
                         "passed": ok,
@@ -185,7 +192,7 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
                         "still_needed": [x[:200] for x in sess.gate()],
                     },
                     ensure_ascii=False,
-                )
+                ),
             )
 
         return ToolSpec(

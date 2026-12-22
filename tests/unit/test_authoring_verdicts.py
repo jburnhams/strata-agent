@@ -42,7 +42,8 @@ def make_run(s: Session, *, passed: bool = True, choice: bool = True, artifact: 
 
 
 def say(s: Session, run: AuthoringRun, verdict: str, **kw: Any) -> verdicts.VerdictOut:
-    return verdicts.record(s, run.id, verdicts.VerdictIn.model_validate({"verdict": verdict, **kw}))
+    body = verdicts.VerdictIn.model_validate({"verdict": verdict, **kw})
+    return verdicts.record(s, run.id, body, version=body.version, source=body.source)
 
 
 def test_the_newest_verdict_stands_and_decides_what_was_chosen(db_session: Session) -> None:
@@ -68,6 +69,19 @@ def test_a_retry_adds_nothing(db_session: Session) -> None:
     assert len(list(db_session.scalars(select(AuthoringVerdict)))) == 1
 
 
+def test_a_late_retry_does_not_overrule_what_was_said_since(db_session: Session) -> None:
+    run = make_run(db_session)
+    first = say(db_session, run, "approved", request_id="one")
+    say(db_session, run, "rejected", reason="incorrect", request_id="two")
+    assert say(db_session, run, "approved", request_id="one").id == first.id  # its answer was lost the first time
+    doc = saved.get_run(db_session, run.id)
+    assert (doc.verdict, doc.chosen_version, len(doc.verdicts)) == ("rejected", None, 2)
+    with pytest.raises(ValueError, match="already used"):
+        say(db_session, run, "edited", reason="unclear", request_id="one")
+    say(db_session, run, "approved", request_id="three")  # a mind really changed back
+    assert saved.get_run(db_session, run.id).verdict == "approved"
+
+
 def test_an_edit_keeps_what_it_became_and_shows_the_change(db_session: Session) -> None:
     run = make_run(db_session, choice=False)  # a run saved before choices were
     say(db_session, run, "edited", version=1, reason="unclear", final_text="line one\nversion one\n")
@@ -83,6 +97,11 @@ def test_the_same_json_laid_out_another_way_is_not_an_edit() -> None:
     assert '+ "a": 3' in candidates.edit_diff(artifact, '{"b": [2], "a": 3}')
 
 
+def test_an_edited_last_line_without_a_newline_stays_two_lines() -> None:
+    diff = candidates.edit_diff(json.dumps({"text": "a\nold"}), "a\nnew")
+    assert diff.splitlines()[-2:] == ["-old", "+new"]
+
+
 def test_what_cannot_be_judged_is_refused(db_session: Session) -> None:
     run = make_run(db_session, passed=False)
     with pytest.raises(ValueError, match="name the version"):
@@ -91,11 +110,13 @@ def test_what_cannot_be_judged_is_refused(db_session: Session) -> None:
         say(db_session, run, "approved", version=7)
     with pytest.raises(ValueError, match="needs a reason"):
         say(db_session, run, "edited")
-    with pytest.raises(KeyError, match="does not exist"):
-        verdicts.record(db_session, 999, verdicts.VerdictIn(verdict="approved"))
+    with pytest.raises(KeyError, match="No AuthoringRun 999"):
+        verdicts.record(db_session, 999, verdicts.VerdictBody(verdict="approved"), version=None, source="app")
 
 
 def test_the_route_records_and_says_what_is_missing(client: Any) -> None:
     assert client.post("/api/authoring/99999/verdicts", json={"verdict": "approved"}).status_code == 404
     refused = client.post("/api/authoring/1/verdicts", json={"verdict": "rejected"})
     assert (refused.status_code, "needs a reason" in refused.text) == (422, True)
+    # only Etch's own route, behind its token, may say a verdict came from Etch
+    assert client.post("/api/authoring/1/verdicts", json={"verdict": "approved", "source": "etch"}).status_code == 422

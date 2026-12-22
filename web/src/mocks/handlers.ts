@@ -314,6 +314,9 @@ export const paths = {
 
 const refused = (detail: string, status = 400) => HttpResponse.json({ detail }, { status })
 
+/** What the server derives from the newest verdict, for the list and for the run. */
+const standing = () => ({ verdict: mock.verdicts[0]?.verdict ?? null, verdict_reason: mock.verdicts[0]?.reason ?? ('' as const) })
+
 /** The reviews a request's filters leave, in the order its sort asks (what the server's `GET /api/reviews` does, in memory). */
 function filteredReviews(url: URL): ReviewItem[] {
   const get = (k: string) => url.searchParams.get(k)
@@ -845,10 +848,10 @@ export const handlers = [
     mock.problems = mock.problems.map(p => (p.id === id ? updated : p))
     return HttpResponse.json(updated)
   }),
-  http.get(at(paths.authoring), () => HttpResponse.json([authoringRunRow])),
+  http.get(at(paths.authoring), () => HttpResponse.json([{ ...authoringRunRow, ...standing() }])),
   http.get(at(paths.authoringRun), ({ params }) =>
     Number(params.id) === authoringRunRow.id
-      ? HttpResponse.json({ ...authoringRunDoc, verdicts: mock.verdicts })
+      ? HttpResponse.json({ ...authoringRunDoc, ...standing(), verdicts: mock.verdicts })
       : HttpResponse.json({ detail: 'authoring run does not exist' }, { status: 404 }),
   ),
   http.post(at(paths.authoringVerdicts), async ({ request }) => {

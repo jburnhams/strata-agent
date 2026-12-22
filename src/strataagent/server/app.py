@@ -276,7 +276,7 @@ def create_app() -> FastAPI:
     def post_authoring_verdict(
         authoring_run_id: int, b: authoring_verdicts.VerdictIn, s: DbSession
     ) -> authoring_verdicts.VerdictOut:
-        return authoring_verdicts.record(s, authoring_run_id, b)
+        return authoring_verdicts.record(s, authoring_run_id, b, version=b.version, source=b.source)
 
     @app.get("/api/vectorise/backends")
     def get_vectorise_backends() -> list[vec_backends.BackendInfo]:

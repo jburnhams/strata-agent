@@ -31,6 +31,7 @@ def upgrade() -> None:
         sa.Column("note", sa.Text(), nullable=False),
         sa.Column("final_text", sa.Text(), nullable=False),
         sa.Column("source", sa.String(length=16), nullable=False),
+        sa.Column("request_id", sa.String(length=64), nullable=False),
         sa.Column("created", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(
             ["authoring_run_id"],

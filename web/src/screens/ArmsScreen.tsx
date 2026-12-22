@@ -160,7 +160,7 @@ const columns = (since: string): Column<ArmRow>[] => [
         title={
           r.acted_known
             ? `Of ${r.acted_known} on merged pull requests; ${dash(r.claimed_share, x => format.percent(x))} were resolved with no code change`
-            : 'No merged pull request yet'
+            : 'No finding with a known code-change status'
         }
       >
         {dash(r.acted_share, x => format.percent(x))}

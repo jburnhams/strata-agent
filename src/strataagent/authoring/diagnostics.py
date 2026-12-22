@@ -58,7 +58,7 @@ def shown(reasons: list[str]) -> list[str]:
 
 
 def listed_complaints(reasons: list[str]) -> list[str]:
-    """The complaints among the reasons an author was shown: the same from the live verdict and from its record, so a rebuild counts alike."""
+    """The complaints among the reasons an author was shown."""
     return [c for r in shown(reasons) if not _SCORE_LINE.match(r) and (c := normalise_complaint(r))]
 
 

@@ -547,6 +547,7 @@ def test_acted_reads_the_merged_code_and_one_unreadable_pull_request_does_not_st
     gh: FakeGh, db_session: Session, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     broken, read = pr(db_session, 1), pr(db_session, 2, days=-1)
+    broken.files_fetched = read.files_fetched = True
     kw: dict[str, Any] = {"commit_sha": "b" * 40, "original_line": 1, "resolved": True}
     unread = item(db_session, broken, 1, "bot", "finding", **{**kw, "commit_sha": "c" * 40})
     clicked = item(db_session, read, 2, "bot", "finding", **kw)

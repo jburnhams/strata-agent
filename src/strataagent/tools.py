@@ -86,6 +86,8 @@ class ToolResult:
     # Set by a tool that opened a clarify gate (`AskUser`): the engine parks the run as `waiting_human` until it is answered.
     waiting_gate_id: int | None = None
     normalisations: int = 0
+    # What a rebuild of the run needs from this call, kept whole in the ledger event (its `text` is clipped there). Never sent to the model.
+    record: dict[str, Any] | None = None
     # Optional per-call override for read-only classification (e.g. deferred MCP CallMcpTool forwarding readOnlyHint).
     read_only: bool | None = None
     # Tools this call makes visible from the next turn (`ToolGroup.reveal`): a tool that only makes sense once something exists

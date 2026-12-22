@@ -35,7 +35,9 @@ def artifact_text(artifact_json: str) -> str:
 
 
 def text_diff(before: str, after: str, was: str, now: str) -> str:
-    return "".join(difflib.unified_diff(before.splitlines(True), after.splitlines(True), was, now, n=1))
+    # Every line ends with a newline, also the last: without one its removed and added forms would run together.
+    a, b = ([f"{line}\n" for line in t.splitlines()] for t in (before, after))
+    return "".join(difflib.unified_diff(a, b, was, now, n=1))
 
 
 def edit_diff(artifact_json: str, final_text: str) -> str:
