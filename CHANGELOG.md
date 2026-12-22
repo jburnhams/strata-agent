@@ -4,6 +4,9 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-22
 
+**Etch drawings are also judged on realism**
+Jonathan: a bridge that touches no ground, and a bone with every part outlined inside, passed the judge. The judge only cites listed requirements, so `etch/adapter.py` `REALISM` adds four to every Etch drawing (the last asks the judge to say how the picture could be made more recognisable or believable): what stands on, spans or hangs from something touches it; parts of one object are one merged shape with only the overall outline (no outlines inside where parts join); nothing is cropped by the edge. `tests/unit/test_etch.py`.
+
 **Etch drawing status names the run page**
 Jonathan: each new picture should link to the agent process that made it. `DrawingStatus.agent_run_id` is the run's id (`/runs/<id>`), set once the authoring run has an agent run. `tests/unit/test_etch.py`.
 
