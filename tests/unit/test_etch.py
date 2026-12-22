@@ -195,6 +195,14 @@ def test_a_finished_run_reports_its_passing_candidate_and_it_can_be_consumed_onc
     finish(drawing, passed=True)
     done = api.get(f"/api/etch/drawings/{drawing}", headers=AUTH).json()
     assert done["status"] == "succeeded"
+    from sqlalchemy import select
+
+    from strataagent import db
+    from strataagent.models import EtchRequest
+
+    with db.session() as s:
+        row = s.scalars(select(EtchRequest).where(EtchRequest.uuid == drawing)).one()
+        assert done["agent_run_id"] == s.get_one(AuthoringRun, row.authoring_run_id).run_id
     assert done["candidate"]["svg"] == SVG
     assert done["candidate"]["state"] == "candidate_unapproved"
     assert done["live_candidate"] is False

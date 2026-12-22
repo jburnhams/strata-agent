@@ -144,6 +144,7 @@ class DrawingStatus(ApiModel):
     failure_detail: str | None = None
     candidate: Candidate | None = None
     authoring_run_id: int | None = None
+    agent_run_id: int | None = None  # the run page: /runs/<agent_run_id>
     definition_sha256: str
     picture_spec_sha256: str
     models: Models
