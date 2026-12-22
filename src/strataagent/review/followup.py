@@ -162,7 +162,8 @@ THREAD_UPDATES_SCHEMA: dict[str, Any] = {
 
 FOLLOWUP_RULES = """
 Follow-up review rules (this PR was already reviewed at an earlier commit):
-1. Reconcile every thread in <threads_to_reconcile> via `thread_updates` in Complete:
+1. If there is a <threads_to_reconcile> block, reconcile every thread in it via `thread_updates` in Complete (with no such block there is
+   nothing to reconcile and Complete takes no `thread_updates`):
    - If the anchored code changed and now fixes the issue: `resolve_fixed` with a 1-2 sentence matter-of-fact reply
      explaining what the new code does that resolves it. Never resolve a thread without verifying the fix in the code.
    - If the anchored code changed but does NOT fix the issue and the author did not reply: `leave_open` (stay silent;
@@ -784,11 +785,10 @@ def build_followup_envelope(
     asks: list[str] = []
     if carried:
         asks.append("answer every finding in <unposted_findings> in `carried_updates`")
-    asks += [
-        "reconcile every thread in <threads_to_reconcile> via `thread_updates`",
-        "report any new defects in `findings`",
-    ]
-    todo = f"{', '.join(asks[:-1])} and {asks[-1]}"
+    if to_reconcile:
+        asks.append("reconcile every thread in <threads_to_reconcile> via `thread_updates`")
+    asks.append("report any new defects in `findings`")
+    todo = f"{', '.join(asks[:-1])} and {asks[-1]}" if len(asks) > 1 else asks[0]
     parts.append(f"{todo[0].upper()}{todo[1:]}, then finish with Complete.")
     return "\n".join(parts)
 

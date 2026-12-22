@@ -526,6 +526,11 @@ def test_classify_envelope_and_execute_thread_updates_edge_cases(
     assert "<checks_available>" in env
     assert "<recent_conversation>" in env
 
+    # With no thread to reconcile, the closing ask does not name `thread_updates` (`Complete` does not offer it then).
+    bare = followup.build_followup_envelope(pr, full, None, followup.PriorSession(remote.base, 1), [], [], rebased=True)
+    assert "<threads_to_reconcile>\n" not in bare
+    assert bare.rstrip().endswith("Report any new defects in `findings`, then finish with Complete.")
+
     # execute_thread_updates: leave_open, dry_run resolve_conceded + reply_standing_firm, unknown id, and GitHub error.
     cands_map = {
         "T1": {
