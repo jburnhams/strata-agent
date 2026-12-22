@@ -7,6 +7,9 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 **Etch may ask for a paid model, with a small cost ceiling**
 Jonathan: paid models are fine for the pictures the free ones draw badly. `budget.max_cost_usd` of an Etch drawing request may now be up to 1 (default 0, as before: a free model, a token cap, and a run that costs anything is never consumed). With a ceiling, the run is capped at it and is consumed only if it cost no more; the author and judge models must still be in `etch-service.json` `allowed_models` (an exact id such as `claude-sonnet-5-5`). `tests/unit/test_etch.py`.
 
+**Etch drawings are also judged on design quality**
+Jonathan: the judge should spot poor artistic or design quality too. `REALISM` gains a fifth requirement: subject large and centred with balanced margins, confident clean shapes (no hairlines or stray marks), a small harmonious colour set with contrast, even level of detail; when it falls short the judge names the one change that would improve it most. `tests/unit/test_etch.py` (every requirement is in the brief).
+
 **Template screenshots no longer write into the live Flashtap database**
 Found while running the round review over the live templates: each review saved a new version of the template into the live database. The "throwaway" Flashtap save and server inherited `STRATA_DB_*` from the service and CLI environment, which Flashtap reads too.
 - `authoring/kinds/round_template.py`: **new** `throwaway_env` drops the database settings; the kit's page URLs are pointed at the version the throwaway database holds (`_point_kit_at_version`).

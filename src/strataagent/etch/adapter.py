@@ -35,6 +35,10 @@ REALISM = (
     "A stranger would name the subject at a glance and find it plausible: its proportions, parts and details are those of the "
     "real thing, with enough detail to tell it from similar things, and nothing about it looks wrong or odd; when it falls "
     "short, name the one change that would make it more readily recognisable or believable",
+    "The picture is well designed, as a professional icon or illustration would be: the subject is large and centred with "
+    "balanced margins, the shapes are confident and clean (no thin hairlines, ragged edges or stray marks), the colours are a "
+    "small harmonious set with enough contrast, and the level of detail is even, neither bare nor fussy; when it is plain, "
+    "awkward or amateurish, name the one change that would most improve it",
 )
 
 
