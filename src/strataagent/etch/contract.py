@@ -106,8 +106,9 @@ class Budget(ApiModel):
     max_turns: int = Field(default=15, ge=1, le=60)
     max_tokens_in: int = Field(default=100_000, ge=1000, le=500_000)
     max_attempts: int = Field(default=1, ge=1, le=5)
-    # Free models only: the run has a token-sized cap, and a run that cost anything is never consumed.
-    max_cost_usd: Literal[0] = 0
+    # The most the run may cost, in dollars: 0 (the default) is a free-model run with a token-sized cap, and a run that costs
+    # anything is then never consumed. A person who chooses a paid model sets a small ceiling (at most 1).
+    max_cost_usd: float = Field(default=0, ge=0, le=1)
 
 
 class RetryDrawing(ApiModel):
