@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-22
 
+**Reviews can split `run_python` between sandbox engines**
+Jonathan: try half on each of the two engines, to see how each is used.
+
+- `review_sandbox_runner` (`monty|eryx`): one engine drawn per pull request, recorded on the run as `sandbox_engine` (`settings.py`, `review/pipeline.py`, `review/runtime.py`, `review/codetools.py`, `review/toolnotes.py`, `sandbox.py`). Other code tools still use `sandbox_runner`.
+
 **Retrospective: keep a finding with no `expected`, leave out bugs in the work itself**
 Reading the raw answers of 308 retrospectives: a few findings were silently dropped for a missing field, and some reports were bugs in the reviewed code.
 

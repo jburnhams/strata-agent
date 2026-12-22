@@ -134,6 +134,8 @@ class ReviewRuntime:
     # drawn once per pull request. `context_limits` is the ladder of models and the context each is trusted with; `context_route` weights the model draw.
     context_cope: str = "off"
     context_cope_alts: list[str] = field(default_factory=list[str])
+    # The engines `run_python` is served by, one drawn per pull request (setting `review_sandbox_runner`); none is `sandbox_runner`.
+    sandbox_engines: list[str] = field(default_factory=list[str])
     context_limits: list[tuple[str, int]] = field(default_factory=list[tuple[str, int]])
     context_route: bool = False
     # (characters, turns kept): compact a review's history as it grows (engine.Compaction); None keeps it whole.
@@ -172,6 +174,12 @@ def reveal_for(rt: ReviewRuntime, data: dict[str, Any]) -> dict[str, str]:
     return choice.pick(rt.tool_reveal_alts, data, "tool_reveal") if rt.tool_reveal_alts else rt.tool_reveal
 
 
+def engine_for(rt: ReviewRuntime, data: dict[str, Any]) -> str:
+    """The sandbox engine of this pull request's reviews: its draw among `review_sandbox_runner`'s alternatives ('': the setting)."""
+    alts = getattr(rt, "sandbox_engines", None)
+    return choice.pick(alts, data, "sandbox_engine") if alts else ""
+
+
 def cope_for(rt: ReviewRuntime, data: dict[str, Any]) -> str:
     """How this pull request's reviews cope with a growing context: its draw among the alternatives, else the one setting."""
     alts = getattr(rt, "context_cope_alts", None)  # a runtime built without __init__ (tests) lacks the list
@@ -203,9 +211,9 @@ def group_of(rt: ReviewRuntime, tools: list[ToolSpec], data: dict[str, Any]) -> 
     return reveal.apply(tools, staged) if staged else ToolGroup(tools)
 
 
-def offered(now: dict[str, int], data: dict[str, Any]) -> dict[str, bool]:
+def offered(now: dict[str, int], data: dict[str, Any], sandbox_engine: str = "") -> dict[str, bool]:
     """What each tool with a share was offered for this head (`toolnotes.is_offered`: the draw, and for `run_python` also a runner that can reach the checkout)."""
-    return {name: toolnotes.is_offered(name, now, data) for name in sorted(now)}
+    return {name: toolnotes.is_offered(name, now, data, sandbox_engine) for name in sorted(now)}
 
 
 def workdir_for(rt: ReviewRuntime, repo: str, number: int, head_sha: str, attempt: int = 0) -> Path:
@@ -639,7 +647,10 @@ def review_stage(
             max_turns = min(max_turns, followup.followup_turns(data))
         prompt = (system(data) if system else SYSTEM_PROMPT) + (followup.FOLLOWUP_RULES if is_followup else "")
         now = shares.effective(shares_for(rt, data), force=["run_python"] if rt.sandbox else [])
-        prompt += toolnotes.text(now, data)  # the notes of the tools this review is offered (run_python, History)
+        sandbox_engine = engine_for(rt, data)
+        prompt += toolnotes.text(
+            now, data, sandbox_engine
+        )  # the notes of the tools this review is offered (run_python, History)
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
             model=modelshare.pick_for(rt, data),
@@ -667,11 +678,12 @@ def review_stage(
                 "head_sha": data["head_sha"],
                 "followup": is_followup,
                 "tool_draws": offered(
-                    now, data
+                    now, data, sandbox_engine
                 ),  # which tools this review was offered, for the runs to be told apart afterwards
                 "tool_shares": shares_for(rt, data),
                 "tool_reveal": reveal_for(rt, data),
                 "context_cope": cope_for(rt, data),
+                **({"sandbox_engine": sandbox_engine} if sandbox_engine else {}),
                 **context_facts(rt, data),
                 **policy.as_context(data),
             },
@@ -711,8 +723,8 @@ def review_stage(
         if rt.report_findings:
             tools.insert(-1, make_report_findings(ws.diff, max_findings=rt.max_findings))
         now = shares.effective(shares_for(rt, data), force=["run_python"] if rt.sandbox else [])
-        if codetools.chosen(now, data):
-            for spec in reversed(codetools.make_run_python(ws)):
+        if codetools.chosen(now, data, engine_for(rt, data)):
+            for spec in reversed(codetools.make_run_python(ws, engine_for(rt, data))):
                 tools.insert(-1, spec)  # before `Complete`, which stays last
         tools.insert(
             -1, make_report_problem_tool()

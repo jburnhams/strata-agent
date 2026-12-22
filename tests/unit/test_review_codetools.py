@@ -1,12 +1,14 @@
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from sqlalchemy.orm import Session
 from strata_python.gitrepo import checkout
 
 from strataagent import sandbox
-from strataagent.review import codetools, tools
+from strataagent.review import codetools, pipeline, tools
 from strataagent.review.diff import build_diff
 from strataagent.tools import ToolContext
 from tests.utils.gitfixtures import make_remote
@@ -82,7 +84,7 @@ def test_diff_and_changed_files_are_helpers_and_a_missing_module_gets_a_hint(
 
 
 def test_a_runner_that_cannot_reach_the_host_is_not_offered(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sandbox, "runner", lambda: sandbox.RUNNERS["subprocess"])
+    monkeypatch.setattr(sandbox, "runner", lambda *_: sandbox.RUNNERS["subprocess"])
     assert not codetools.chosen({"run_python": 100}, {"repo": "o/r", "number": 1, "head_sha": "a"})
 
 
@@ -92,7 +94,7 @@ def test_a_runner_that_cannot_reach_the_host_is_not_offered(monkeypatch: pytest.
 def _use(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     r = sandbox.RUNNERS[name]
     assert r.available(), f"{name} is not installed: `uv sync --extra engines`"
-    monkeypatch.setattr(sandbox, "runner", lambda: r)
+    monkeypatch.setattr(sandbox, "runner", lambda *_: r)
 
 
 def _run_named(specs: list, db_session: Session, tool: str, code: str) -> dict:  # type: ignore[type-arg]
@@ -140,3 +142,12 @@ def test_eryx_calls_the_tools_with_await_and_explains_what_it_lacks(
     assert failed["error"]
     assert "Hint" in failed["text"]
     assert codetools.prompt_note() == codetools.PROMPT_NOTE_ERYX
+
+
+def test_a_pull_request_draws_its_sandbox_engine_and_the_note_follows_it() -> None:
+    assert sandbox.runner("monty") is not None
+    assert codetools.prompt_note("monty") == codetools.PROMPT_NOTE
+    rt = SimpleNamespace(sandbox_engines=["monty", "eryx"])
+    drawn = {pipeline.engine_for(cast(pipeline.ReviewRuntime, rt), {"repo": "o/r", "number": n}) for n in range(20)}
+    assert drawn == {"monty", "eryx"}
+    assert pipeline.engine_for(cast(pipeline.ReviewRuntime, SimpleNamespace()), {"repo": "o/r", "number": 1}) == ""

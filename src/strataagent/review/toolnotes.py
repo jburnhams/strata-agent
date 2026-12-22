@@ -22,24 +22,24 @@ REPORT_PROBLEM_NOTE = (
 )
 
 # Tool name -> its note (text, or a function when the text depends on the runner that will serve the tool).
-NOTES: dict[str, str | Callable[[], str]] = {
+NOTES: dict[str, str | Callable[[str], str]] = {
     "History": HISTORY_NOTE,
     "ReportProblem": REPORT_PROBLEM_NOTE,
-    "run_python": codetools.prompt_note,
+    "run_python": codetools.prompt_note,  # takes the engine
 }
 
 
-def is_offered(tool: str, now: Mapping[str, int], data: Mapping[str, Any]) -> bool:
+def is_offered(tool: str, now: Mapping[str, int], data: Mapping[str, Any], engine: str = "") -> bool:
     """Whether this review's reviewer is offered `tool`: its share, and for `run_python` also a runner that can reach the checkout."""
     if shares.key(tool) == shares.key("run_python"):
-        return codetools.chosen(now, data)
+        return codetools.chosen(now, data, engine)
     return shares.on(tool, now, data)
 
 
-def text(now: Mapping[str, int], data: Mapping[str, Any]) -> str:
+def text(now: Mapping[str, int], data: Mapping[str, Any], engine: str = "") -> str:
     """The notes of the tools this review is offered, each after a blank line, in the order of `NOTES`."""
     out = ""
     for tool, note in NOTES.items():
-        if is_offered(tool, now, data):
-            out += "\n\n" + (note if isinstance(note, str) else note())
+        if is_offered(tool, now, data, engine):
+            out += "\n\n" + (note if isinstance(note, str) else note(engine))
     return out

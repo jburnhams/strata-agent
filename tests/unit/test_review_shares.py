@@ -82,9 +82,9 @@ def test_the_run_records_run_python_as_offered_only_when_a_runner_can_reach_the_
     from strataagent.review import pipeline
 
     now = shares.effective({"run_python": 100, "History": 100})
-    monkeypatch.setattr(sandbox, "hosted", lambda: False)
+    monkeypatch.setattr(sandbox, "hosted", lambda *_: False)
     assert pipeline.offered(now, _head(1)) == {"History": True, "ReportProblem": False, "run_python": False}
-    monkeypatch.setattr(sandbox, "hosted", lambda: True)
+    monkeypatch.setattr(sandbox, "hosted", lambda *_: True)
     assert pipeline.offered(now, _head(1)) == {"History": True, "ReportProblem": False, "run_python": True}
 
 

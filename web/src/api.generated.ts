@@ -3005,6 +3005,8 @@ export interface components {
             review_retrospect_per_day: string;
             /** Review Retrospect Random */
             review_retrospect_random: string;
+            /** Review Sandbox Runner */
+            review_sandbox_runner: string;
             /** Review Settle */
             review_settle: string;
             /** Review Since */

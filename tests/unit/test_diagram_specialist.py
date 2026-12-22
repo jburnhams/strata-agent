@@ -113,7 +113,7 @@ def test_the_tool_returns_a_fitted_part_and_refuses_in_words(db_session: Session
         asked.append(params["prompt"])
         return {"svg": RAW, "model": "m1", "seconds": 1.2}
 
-    monkeypatch.setattr(specialist, "runner", lambda: fake_run)
+    monkeypatch.setattr(specialist, "runner", lambda *_: fake_run)
     client = AuthorAndJudge(
         [],
         [
@@ -149,7 +149,7 @@ def test_a_failing_or_oversized_specialist_is_reported_not_raised(db_session: Se
         big = "".join(f'<path d="M{i} {i} L{i + 1} {i + 2}" fill="#b04030"/>' for i in range(400))
         return {"svg": f'<svg viewBox="0 0 10 10">{big}</svg>'}
 
-    monkeypatch.setattr(specialist, "runner", lambda: fake_run)
+    monkeypatch.setattr(specialist, "runner", lambda *_: fake_run)
     client = AuthorAndJudge(
         [],
         [
