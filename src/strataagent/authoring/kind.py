@@ -83,7 +83,16 @@ class Reader:
     ] = ()  # names of the kind's sources this reader is given (its brief gets them as `_sources`)
     wants_context: bool = False  # the reader function takes a fifth argument, a `ReaderContext`
     complaint: Callable[[Verdict], str] = complaint_of  # complaint for progress tracking (empty when there is none)
+    # For a reader that lists several problems: every complaint of a verdict, each followed on its own (`diagnostics.complaints_of`). Else `complaint`.
+    complaints: Callable[[Verdict], list[str]] | None = None
     repeat_reask: bool = False  # opt in to one re-ask on the second matching complaint (requires wants_context)
+
+    def complaints_in(self, verdict: Verdict) -> list[str]:
+        """The complaints of a verdict: the listed ones, or the reader's single one."""
+        if self.complaints is not None:
+            return self.complaints(verdict)
+        one = self.complaint(verdict)
+        return [one] if one else []
 
 
 @dataclass(frozen=True)

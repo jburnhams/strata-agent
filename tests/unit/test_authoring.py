@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from strataagent import engine, llm, settings, worker
 from strataagent.authoring import candidates, runner, tools
+from strataagent.authoring.diagnostics import complaints_of
 from strataagent.authoring.kind import Kind, Reader, Source, ToolBinding, Verdict, register
 from strataagent.models import (
     AgentRun,
@@ -518,6 +519,47 @@ def test_a_reader_repeated_complaint_is_reasked_recorded_and_replayed(db_session
     rebuilt = runner.rebuild_session(run, engine.RunSpec.model_validate_json(run.spec_json), db_session)
     assert rebuilt.stalled_finding() == res.stalled
     assert rebuilt.calls["judge"] == 4  # the recorded re-ask was not paid for again
+
+
+def test_a_finding_that_stands_while_others_come_and_go_is_noticed_and_survives_a_rebuild(
+    db_session: Session, tmp_path: Path
+):
+    kind = register(
+        replace(
+            GATE,
+            name="fake_listed_complaints",
+            readers=(replace(GATE.readers[0], complaints=complaints_of(_pass)),),
+        )
+    )
+    stands = "major: the prompt names the answer (r1)"
+    rd = Readers(
+        judge=[
+            {"ok": False, "problems": ["major: the hat is upside down (r2)", stands]},
+            {"ok": False, "problems": [stands]},
+            {"ok": False, "problems": ["minor thing: a new fault", stands]},
+        ]
+    )
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        kind,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_call(2, "judge")],
+            [_call(3, "edit", patch={"before": "sat", "after": "dozed"})],
+            [_call(4, "judge")],
+            [_call(5, "edit", patch={"before": "dozed", "after": "slept"})],
+            [_call(6, "judge")],
+            [_complete(kind, "blocked")],
+        ],
+        rd,
+    )
+    assert res.calls["judge"] == 3  # noticed, never re-asked
+    assert res.stalled == "major the prompt names the answer r1"
+    run = db_session.get_one(AgentRun, res.run.id)
+    rebuilt = runner.rebuild_session(run, engine.RunSpec.model_validate_json(run.spec_json), db_session)
+    assert rebuilt.stalled_finding() == res.stalled
+    assert dict(rebuilt.complaint_counts["judge"]) == {"minor thing a new fault": 0, res.stalled: 2}
 
 
 def test_a_starter_and_declared_mutating_tool_replay_with_auxiliary_state(

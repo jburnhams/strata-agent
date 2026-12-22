@@ -20,6 +20,7 @@ from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, engine, llm, settings, store
 from strataagent.authoring import candidates
+from strataagent.authoring.diagnostics import listed_complaints
 from strataagent.authoring.kind import KINDS, Kind, ReaderFn
 from strataagent.authoring.session import Reading, Session
 from strataagent.authoring.tools import REPLAYED_TOOLS, build_tool_group
@@ -123,7 +124,14 @@ def rebuild_session(
             sess.calls[name] = sess.calls.get(name, 0) + int(detail.get("reader_call_count") or 1)
             # What the ledger kept of the verdict (its summary, which is clipped for a long one), not the whole verdict.
             sess.readings[name] = Reading(sess.current_hash(), ok, detail)
-            sess.observe_complaint(name, str(detail.get("finding") or ""))
+            one = str(detail.get("finding") or "")
+            listed = (
+                one and sess.reader(name).complaints is not None
+            )  # followed one by one, from the reasons the author was shown
+            sess.observe_complaints(
+                name,
+                listed_complaints(cast(list[str], detail.get("problems") or [])) if listed else [one] if one else [],
+            )
             cand = sess.current_candidate()
             if cand is not None:
                 cand.readings[name] = sess.readings[name]

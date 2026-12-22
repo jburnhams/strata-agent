@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-22
 
+**A complaint that keeps coming back is noticed in rounds, stories and lessons too**
+Asked for after comparing the design with the code: the no-progress check read only a drawing judge's one worst part, so a round, story or lesson author was never told that the same finding had come back.
+- `authoring/diagnostics.py`: **new** `complaints_of`, `listed_complaints` and `recount`; `authoring/kind.py`: `Reader.complaints`; `authoring/session.py`: `observe_complaints` follows each complaint on its own. A rebuilt run counts the same from its record.
+- `authoring/kinds/round_spec.py`, `round_template.py`, `story.py`, `lesson.py`: every reader declares its complaints. No re-ask is made for them: a round review takes minutes.
+- `docs/authoring.md`, `tests/unit/test_authoring.py`, `tests/unit/test_authoring_validation.py`.
+
 **An extended review's second pass prefers a different model of the same group**
 Jonathan: a second model is not always easy to have, but extended reviews already make a second pass, so prefer a different model there when the group has one. It needs strata-models' `group:-model` form; an older service ignores it and the pass runs as before.
 - `llm.py`: `preferring` takes `avoid` and asks for `small:-a,b` until a model has answered; `is_group` moves here from `review/context.py`.

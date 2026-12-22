@@ -13,6 +13,7 @@ from typing import Any, cast
 from strata_python import stories as ss
 
 from strataagent import settings
+from strataagent.authoring.diagnostics import complaints_of
 from strataagent.authoring.kind import Kind, Reader, Verdict, register
 from strataagent.authoring.kinds import overlay_submit
 from strataagent.stories import harness as story_harness
@@ -171,6 +172,7 @@ STORY = register(
                 judge_passes,
                 model_key="judge",
                 max_calls=story_harness.MAX_JUDGEMENTS,
+                complaints=complaints_of(judge_passes),
             ),
             Reader(
                 "sanity",
@@ -179,6 +181,7 @@ STORY = register(
                 sanity_passes,
                 model_key="sanity",
                 max_calls=story_harness.MAX_SANITY,
+                complaints=complaints_of(sanity_passes),
             ),
             Reader(
                 "structure",
@@ -186,6 +189,7 @@ STORY = register(
                 structure,
                 structure_passes,
                 max_calls=story_harness.MAX_STRUCTURE,
+                complaints=complaints_of(structure_passes),
             ),
         ),
     )

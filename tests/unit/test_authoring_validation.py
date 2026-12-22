@@ -468,3 +468,32 @@ def test_vector_tools_cannot_start_without_the_prepared_domain() -> None:
     with pytest.raises(RuntimeError, match="must be initialised"):
         vector_tools(sess)
     assert shape_problems({"svg": None})
+
+
+def test_a_listing_readers_complaints_are_its_reasons_for_refusing():
+    listed = diagnostics.complaints_of(lambda v: (v["ok"], v["why"]))
+    assert listed(
+        {"ok": False, "why": ["Major: the prompt names the answer (r1)", "", "structure score 0.71, below 0.9"]}
+    ) == ["major the prompt names the answer r1"]
+    assert listed({"ok": True, "why": ["a doubt"]}) == []
+    assert listed({"ok": False, "completed": False, "why": ["the reviewer did not finish"]}) == []
+
+
+def test_each_complaint_is_counted_on_its_own():
+    counts = diagnostics.recount([], ["the hat is upside down", "the prompt names the answer"])
+    assert counts == [("the hat is upside down", 0), ("the prompt names the answer", 0)]
+    counts = diagnostics.recount(counts, ["the prompt still names the answer", "a new fault"])
+    assert dict(counts) == {"the prompt still names the answer": 1, "a new fault": 0}
+    counts = diagnostics.recount(counts, ["the prompt still names the answer"])
+    assert counts == [("the prompt still names the answer", 2)]
+    # two alike complaints do not both inherit one history, and the exact words have the first claim to it
+    near, same = "the prompt still names the right answer", "the prompt still names the answer"
+    assert dict(diagnostics.recount(counts, [near, same])) == {same: 3, near: 0}
+
+
+@pytest.mark.parametrize("name", ["round_spec", "round_template", "story", "lesson"])
+def test_every_listing_kind_follows_its_readers_complaints(name: str):
+    from strataagent.authoring import kinds  # noqa: F401 - registers them
+    from strataagent.authoring.kind import KINDS
+
+    assert all(r.complaints is not None for r in KINDS[name].readers)

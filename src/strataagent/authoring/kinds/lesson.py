@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from strataagent import settings
+from strataagent.authoring.diagnostics import complaints_of
 from strataagent.authoring.kind import Kind, Reader, Verdict, register
 from strataagent.authoring.kinds import overlay_submit
 from strataagent.lessons import harness as lesson_harness
@@ -150,6 +151,7 @@ LESSON = register(
                 judge_passes,
                 model_key="judge",
                 max_calls=lesson_harness.MAX_JUDGEMENTS,
+                complaints=complaints_of(judge_passes),
             ),
             Reader(
                 "sanity",
@@ -158,6 +160,7 @@ LESSON = register(
                 sanity_passes,
                 model_key="sanity",
                 max_calls=lesson_harness.MAX_SANITY,
+                complaints=complaints_of(sanity_passes),
             ),
         ),
     )

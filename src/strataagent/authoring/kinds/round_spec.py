@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from strataagent import settings
+from strataagent.authoring.diagnostics import complaints_of
 from strataagent.authoring.kind import Kind, Reader, Source, Verdict, register
 from strataagent.authoring.kinds.round_template import throwaway_env
 
@@ -376,6 +377,7 @@ ROUND_SPEC = register(
                 model_key="review",
                 max_calls=4,
                 sources=("word-table",),
+                complaints=complaints_of(review_passes),
             ),
             Reader(
                 "sanity",
@@ -385,6 +387,7 @@ ROUND_SPEC = register(
                 model_key="sanity",
                 max_calls=4,
                 sources=("kind-dossier", "word-table"),
+                complaints=complaints_of(sanity_passes),
             ),
         ),
     )
