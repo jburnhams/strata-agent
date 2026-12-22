@@ -346,6 +346,7 @@ def test_review_kit_uses_template_save_without_spec_files_and_loads_render_check
                     "rounds": [
                         {
                             "id": "r1",
+                            "url": "review/round?template=matching&version=9&seed=1&level=0",
                             "render_checks": [{"code": "IMG_ZERO_SIZE", "severity": "major", "message": "0x0 img"}],
                         }
                     ],
@@ -375,6 +376,7 @@ def test_review_kit_uses_template_save_without_spec_files_and_loads_render_check
 
     kit_dir, render_issues = rt.make_kit(BRIEF, TEMPLATE, tmp_path, shots=True, author_run_id="42")
     assert kit_dir == tmp_path / "matching"
+    assert "version=3&" in json.loads((kit_dir / "kit.json").read_text())["rounds"][0]["url"]
     assert calls[0][:3] == ("kinds", "kit", "--template-file")
     assert calls[1][:3] == ("templates", "save", "--file")
     assert "--author" in calls[1]

@@ -787,8 +787,9 @@ def make_kit(
             return kit_dir, load_render_checks(kit_dir)
         home = out / "home"
         saved = _save_to_throwaway_home(path, home, author_run_id=author_run_id, note=str(brief.get("note") or ""))
-        if saved is not None:
-            _point_kit_at_version(kit_dir, saved)
+        if saved is None:
+            raise RuntimeError("The throwaway Flashtap save did not say which version it made.")
+        _point_kit_at_version(kit_dir, saved)
         return kit_dir, _capture_shots(home, kit_dir)
 
 
