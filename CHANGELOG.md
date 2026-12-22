@@ -11,6 +11,10 @@ Jonathan: a second model is not always easy to have, but extended reviews alread
 - `review/pipeline.py`: each later pass avoids the models of the passes before it; a pass's outcome records `served_by` and `avoid`.
 - `docs/review.md`, `tests/unit/test_llm.py`, `tests/unit/test_review_passes.py`.
 
+**Template authoring must not hide a problem to get a pass**
+Jonathan: it is fine for authoring not to fix everything through templates; most important is that it does not hide issues, so the stuck ones can be fixed by us.
+- `authoring/kinds/round_template.py`: the system prompt forbids removing or weakening parts of a template to silence a finding, and asks for `blocked` with the stuck problems listed.
+
 **Etch may ask for a paid model, with a small cost ceiling**
 Jonathan: paid models are fine for the pictures the free ones draw badly. `budget.max_cost_usd` of an Etch drawing request may now be up to 1 (default 0, as before: a free model, a token cap, and a run that costs anything is never consumed). With a ceiling, the run is capped at it and is consumed only if it cost no more; the author and judge models must still be in `etch-service.json` `allowed_models` (an exact id such as `claude-sonnet-5-5`). `tests/unit/test_etch.py`.
 
