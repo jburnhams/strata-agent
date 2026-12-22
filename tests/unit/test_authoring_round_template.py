@@ -1149,3 +1149,187 @@ def test_backward_compatibility_with_legacy_round_spec_and_template_kits(db_sess
     assert len(rows) == 1
     assert rows[0].kind == "matching"
     assert rows[0].name == "Matching"
+
+
+def test_direct_db_pull_selector_provenance_and_render_report(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    assert rt.parse_revision_selector(None) is None
+    assert rt.parse_revision_selector("") is None
+    assert rt.parse_revision_selector("live") == "live"
+    assert rt.parse_revision_selector("LATEST") == "latest"
+    assert rt.parse_revision_selector(3) == 3
+    assert rt.parse_revision_selector("4") == 4
+    for bad in (True, 0, -2, "bogus"):
+        with pytest.raises(ValueError, match="base_version"):
+            rt.parse_revision_selector(bad)
+
+    v1 = {
+        "template_id": "matching",
+        "version": 1,
+        "content_hash": "h1",
+        "author": "migration",
+        "author_run_id": None,
+        "review_summary": None,
+        "spec": {**TEMPLATE, "title": "Matching v1"},
+    }
+    v2 = {**v1, "version": 2, "content_hash": "h2", "spec": {**TEMPLATE, "title": "Matching v2"}}
+    v3 = {**v1, "version": 3, "content_hash": "h3", "spec": {**TEMPLATE, "title": "Matching v3"}}
+    routes: dict[tuple[str, str], Any] = {
+        ("GET", "/api/v1/templates/matching"): (
+            200,
+            {"id": "matching", "status": "live", "live_version": 2, "latest_version": 3, "live": v2, "latest": v3},
+        ),
+        ("GET", "/api/v1/templates/matching/versions"): (200, [v3, v2, v1]),
+        ("GET", "/api/v1/templates/draft_only"): (
+            200,
+            {
+                "id": "draft_only",
+                "status": "draft",
+                "live_version": None,
+                "latest_version": 1,
+                "live": None,
+                "latest": v1,
+            },
+        ),
+        ("GET", "/api/v1/templates/empty_tpl"): (
+            200,
+            {
+                "id": "empty_tpl",
+                "status": "draft",
+                "live_version": None,
+                "latest_version": 0,
+                "live": None,
+                "latest": None,
+            },
+        ),
+    }
+    with _loopback_flashtap(routes) as (base, seen):
+        # Default prefers live over latest
+        spec_def, prov_def = rt.fetch_template_revision(base, "matching") or ({}, {})
+        assert spec_def["title"] == "Matching v2"
+        assert prov_def["selector"] == "live"
+        assert prov_def["version"] == 2
+        assert prov_def["content_hash"] == "h2"
+        assert prov_def["source_url"] == f"{base}/api/v1/templates/matching"
+
+        # Explicit latest
+        spec_lat, prov_lat = rt.fetch_template_revision(base, "matching", selector="latest") or ({}, {})
+        assert spec_lat["title"] == "Matching v3"
+        assert prov_lat["selector"] == "latest"
+
+        # Explicit version matching live avoids /versions call; older version calls /versions
+        before = len(seen)
+        spec_v2, prov_v2 = rt.fetch_template_revision(base, "matching", selector=2) or ({}, {})
+        assert spec_v2["title"] == "Matching v2"
+        assert prov_v2["selector"] == "version:2"
+        assert len(seen) == before + 1
+
+        spec_v1, prov_v1 = rt.fetch_template_revision(base, "matching", selector=1) or ({}, {})
+        assert spec_v1["title"] == "Matching v1"
+        assert prov_v1["selector"] == "version:1"
+        assert any(c["path"] == "/api/v1/templates/matching/versions" for c in seen)
+
+        with pytest.raises(ValueError, match="not found"):
+            rt.fetch_template_revision(base, "matching", selector=99)
+        with pytest.raises(ValueError, match="no live version"):
+            rt.fetch_template_revision(base, "draft_only", selector="live")
+        with pytest.raises(ValueError, match="no revision"):
+            rt.fetch_template_revision(base, "empty_tpl")
+
+        # Missing template returns None only when allow_missing=True
+        assert rt.fetch_template_revision(base, "brand_new", allow_missing=True) is None
+
+        # prepare_brief pulls DB revision and records provenance without touching explicit base_template
+        enriched = rt.prepare_brief({"template_id": "matching", "_flashtap_url": base, "base_version": "latest"})
+        assert enriched["base_template"]["title"] == "Matching v3"
+        assert enriched["starting_revision"]["version"] == 3
+        explicit = {"template_id": "matching", "_flashtap_url": base, "base_template": TEMPLATE}
+        assert rt.prepare_brief(explicit) is explicit
+
+    # render-report.json parsing (valid, invalid JSON, missing rounds, bad issues list)
+    rr_dir = tmp_path / "rr"
+    rr_dir.mkdir()
+    (rr_dir / "render-report.json").write_text(
+        json.dumps(
+            {
+                "ok": False,
+                "rounds": [{"id": "r1", "issues": [{"code": "SVG_ZERO_SIZE", "severity": "error", "message": "0x0"}]}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert rt.load_render_checks(rr_dir) == [
+        {"round": "r1", "severity": "error", "code": "SVG_ZERO_SIZE", "message": "0x0"}
+    ]
+    (rr_dir / "render-report.json").write_text("{bad", encoding="utf-8")
+    assert rt.load_render_checks(rr_dir)[0]["code"] == "RENDER_CHECKS_INVALID"
+    (rr_dir / "render-report.json").write_text(json.dumps([]), encoding="utf-8")
+    assert rt.load_render_checks(rr_dir)[0]["code"] == "RENDER_CHECKS_INVALID"
+    (rr_dir / "render-report.json").write_text(json.dumps({"ok": True}), encoding="utf-8")
+    assert rt.load_render_checks(rr_dir)[0]["code"] == "RENDER_CHECKS_INVALID"
+    (rr_dir / "render-report.json").write_text(
+        json.dumps({"ok": False, "rounds": [{"id": "r1", "issues": "nope"}]}), encoding="utf-8"
+    )
+    assert rt.load_render_checks(rr_dir)[0]["code"] == "RENDER_CHECKS_INVALID"
+    (rr_dir / "render-report.json").write_text(json.dumps({"ok": False, "rounds": ["bad"]}), encoding="utf-8")
+    assert rt.load_render_checks(rr_dir)[0]["code"] == "RENDER_CHECKS_INVALID"
+    (rr_dir / "render-report.json").write_text(
+        json.dumps({"ok": False, "rounds": [{"id": "r1", "issues": ["bad"]}]}), encoding="utf-8"
+    )
+    assert rt.load_render_checks(rr_dir)[0]["code"] == "RENDER_CHECKS_INVALID"
+
+    # public_brief hides starting_revision.source_url while preserving version/hash provenance
+    pub = rt.public_brief(
+        {
+            "template_id": "matching",
+            "_flashtap_url": "http://127.0.0.1:8369",
+            "starting_revision": {
+                "version": 2,
+                "content_hash": "h2",
+                "source_url": "http://127.0.0.1:8369/api/v1/templates/matching",
+            },
+        }
+    )
+    assert "_flashtap_url" not in pub
+    assert pub["starting_revision"] == {"version": 2, "content_hash": "h2"}
+
+    # _capture_shots tolerates exit 1 when an older review-shots.mjs wrote issues, but raises if report is empty
+    shot_dir = tmp_path / "shots"
+    shot_dir.mkdir()
+    (shot_dir / "render-report.json").write_text(
+        json.dumps(
+            {
+                "ok": False,
+                "rounds": [{"id": "r1", "issues": [{"code": "OVERLAP", "severity": "error", "message": "hit"}]}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    @contextmanager
+    def fake_srv(_home: Path) -> Generator[str]:
+        yield "http://127.0.0.1:9999"
+
+    monkeypatch.setattr(rt, "_server", fake_srv)
+    seen_argv: list[list[str]] = []
+    monkeypatch.setattr(
+        rt.subprocess,
+        "run",
+        lambda argv, **_k: seen_argv.append(list(argv)) or _done("", "render error", 1),
+    )
+    got_shots = rt._capture_shots(tmp_path / "home", shot_dir)
+    assert seen_argv[0][-1] == "--warn-only"
+    assert got_shots[0]["code"] == "OVERLAP"
+
+    # Missing expected screenshot still raises on non-zero exit even when render-report.json has issues
+    (shot_dir / "kit.json").write_text(json.dumps({"rounds": [{"id": "r1", "shot": "shots/r1.png"}]}), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="screenshots could not be made"):
+        rt._capture_shots(tmp_path / "home", shot_dir)
+    (shot_dir / "shots").mkdir()
+    (shot_dir / "shots" / "r1.png").write_bytes(PNG)
+    assert rt._capture_shots(tmp_path / "home", shot_dir)[0]["code"] == "OVERLAP"
+
+    (shot_dir / "render-report.json").write_text(
+        json.dumps({"ok": True, "rounds": [{"id": "r1", "issues": []}]}), encoding="utf-8"
+    )
+    with pytest.raises(RuntimeError, match="screenshots could not be made"):
+        rt._capture_shots(tmp_path / "home", shot_dir)

@@ -261,6 +261,136 @@ def draw_code_mode() -> str:
     return secrets.choice(settings.authoring_code_mode().split("|"))
 
 
+def _prepare_authoring(
+    s: DbSession,
+    kind: Kind,
+    brief: dict[str, Any],
+    *,
+    models: dict[str, str],
+    priority: llm.Priority = "high",
+    max_turns: int = 24,
+    max_cost_usd: float = 1.0,
+    reader_fns: dict[str, ReaderFn] | None = None,
+    root: Path | None = None,
+    code_mode: str | None = None,
+    artifact_session: Session | None = None,
+    initial_user_message: str | None = None,
+    initial_image_refs: list[str] | None = None,
+    pipeline_run_id: int | None = None,
+    stage_name: str | None = None,
+    inject_promoted_learnings: bool = False,
+    budgets: engine.RunBudgets | None = None,
+    template_name: str | None = None,
+    experiment: str | None = None,
+    experiment_repeat: int | None = None,
+    experiment_attempt: int | None = None,
+    llm_client: llm.LlmClient | None = None,
+) -> tuple[AgentRun, Session, ToolGroup]:
+    """Prepare sources, tools, and RunSpec and enqueue an authoring run without stepping it."""
+    check_models(kind, models)
+    if artifact_session is None and kind.prepare_brief is not None:
+        brief = kind.prepare_brief(dict(brief))
+    sess = artifact_session or new_session(kind, brief, models, reader_fns)
+    if sess.kind is not kind:
+        raise ValueError("artifact_session belongs to another kind.")
+    sess.client = llm_client
+    sess.code_mode = code_mode or draw_code_mode()
+    sess.report_problem = secrets.randbelow(100) < settings.authoring_report_problem_share()
+    refs = store_sources(s, kind, sess.brief, sess, root)
+    tools = build_tool_group(sess, ToolContext(session=s, run_id=0, artifact_root=root))
+    user = (
+        f"Write this {kind.name} to the brief, then check it until it is done.\nBrief:\n"
+        + json.dumps(kind.public(sess.brief), ensure_ascii=False, indent=1)
+        + sources_note(refs)
+        + f"\nYou have {max_turns} turns."
+    )
+    shown = kind.reference(sess.brief) if kind.reference is not None else None
+    ref_sha = (
+        artifacts.store_bytes(s, shown[0], kind="authoring_reference", media_type=shown[1], root=root).sha256
+        if shown is not None
+        else None
+    )
+    images = initial_image_refs if initial_image_refs is not None else [ref_sha] if ref_sha else []
+    run_spec = engine.RunSpec(
+        template_name=template_name or f"authoring.{kind.name}",
+        system_prompt=kind.system_prompt,
+        model=models["author"],
+        priority=priority,
+        initial_user_message=initial_user_message or user,
+        initial_image_refs=images,
+        inject_promoted_learnings=inject_promoted_learnings,
+        max_tokens=16_000,
+        budgets=budgets or engine.RunBudgets(max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=2_000_000),
+        criteria=kind.criteria_of(sess.brief),
+        context={
+            "workload": WORKLOAD,
+            "kind": kind.name,
+            "brief": dict(sess.brief),
+            "models": dict(models),
+            "code_mode": sess.code_mode,
+            "report_problem": sess.report_problem,
+            "tool_groups": list(sess.selected_groups),
+            "sources": [{"name": n, "sha256": sha} for n, _, sha, _ in refs],
+            **({"experiment": experiment} if experiment is not None else {}),
+            **({"experiment_repeat": experiment_repeat} if experiment_repeat is not None else {}),
+            **({"experiment_attempt": experiment_attempt} if experiment_attempt is not None else {}),
+        },
+    )
+    run = engine.create_run(s, run_spec, pipeline_run_id=pipeline_run_id, stage_name=stage_name)
+    return run, sess, tools
+
+
+def queue_authoring(
+    s: DbSession,
+    kind: Kind,
+    brief: dict[str, Any],
+    *,
+    models: dict[str, str],
+    priority: llm.Priority = "high",
+    max_turns: int = 24,
+    max_cost_usd: float = 1.0,
+    reader_fns: dict[str, ReaderFn] | None = None,
+    root: Path | None = None,
+    code_mode: str | None = None,
+    artifact_session: Session | None = None,
+    initial_user_message: str | None = None,
+    initial_image_refs: list[str] | None = None,
+    pipeline_run_id: int | None = None,
+    stage_name: str | None = None,
+    inject_promoted_learnings: bool = False,
+    budgets: engine.RunBudgets | None = None,
+    template_name: str | None = None,
+    experiment: str | None = None,
+    experiment_repeat: int | None = None,
+    experiment_attempt: int | None = None,
+) -> tuple[AgentRun, Session]:
+    """Enqueue an authoring run for the worker without executing any model calls."""
+    run, sess, _tools = _prepare_authoring(
+        s,
+        kind,
+        brief,
+        models=models,
+        priority=priority,
+        max_turns=max_turns,
+        max_cost_usd=max_cost_usd,
+        reader_fns=reader_fns,
+        root=root,
+        code_mode=code_mode,
+        artifact_session=artifact_session,
+        initial_user_message=initial_user_message,
+        initial_image_refs=initial_image_refs,
+        pipeline_run_id=pipeline_run_id,
+        stage_name=stage_name,
+        inject_promoted_learnings=inject_promoted_learnings,
+        budgets=budgets,
+        template_name=template_name,
+        experiment=experiment,
+        experiment_repeat=experiment_repeat,
+        experiment_attempt=experiment_attempt,
+    )
+    return run, sess
+
+
 def run_authoring(
     s: DbSession,
     kind: Kind,
@@ -291,55 +421,31 @@ def run_authoring(
     acceptance policy. Synchronous runs finish here; worker-resumable runs return pending and keep their candidates."""
     if priority != "high" and not allow_parked:
         raise ValueError("Only a high-priority authoring run is synchronous unless allow_parked=True.")
-    check_models(kind, models)
     client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
-    sess = artifact_session or new_session(kind, brief, models, reader_fns)
-    if sess.kind is not kind:
-        raise ValueError("artifact_session belongs to another kind.")
-    sess.client = client
-    sess.code_mode = code_mode or draw_code_mode()
-    sess.report_problem = secrets.randbelow(100) < settings.authoring_report_problem_share()
-    refs = store_sources(s, kind, brief, sess, root)
-    tools = build_tool_group(sess, ToolContext(session=s, run_id=0, artifact_root=root))
-    user = (
-        f"Write this {kind.name} to the brief, then check it until it is done.\nBrief:\n"
-        + json.dumps(kind.public(brief), ensure_ascii=False, indent=1)
-        + sources_note(refs)
-        + f"\nYou have {max_turns} turns."
-    )
-    shown = kind.reference(brief) if kind.reference is not None else None
-    ref_sha = (
-        artifacts.store_bytes(s, shown[0], kind="authoring_reference", media_type=shown[1], root=root).sha256
-        if shown is not None
-        else None
-    )
-    images = initial_image_refs if initial_image_refs is not None else [ref_sha] if ref_sha else []
-    run_spec = engine.RunSpec(
-        template_name=template_name or f"authoring.{kind.name}",
-        system_prompt=kind.system_prompt,
-        model=models["author"],
+    run, sess, tools = _prepare_authoring(
+        s,
+        kind,
+        brief,
+        models=models,
         priority=priority,
-        initial_user_message=initial_user_message or user,
-        initial_image_refs=images,
+        max_turns=max_turns,
+        max_cost_usd=max_cost_usd,
+        reader_fns=reader_fns,
+        root=root,
+        code_mode=code_mode,
+        artifact_session=artifact_session,
+        initial_user_message=initial_user_message,
+        initial_image_refs=initial_image_refs,
+        pipeline_run_id=pipeline_run_id,
+        stage_name=stage_name,
         inject_promoted_learnings=inject_promoted_learnings,
-        max_tokens=16_000,
-        budgets=budgets or engine.RunBudgets(max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=2_000_000),
-        criteria=kind.criteria_of(brief),
-        context={
-            "workload": WORKLOAD,
-            "kind": kind.name,
-            "brief": dict(sess.brief),
-            "models": dict(models),
-            "code_mode": sess.code_mode,
-            "report_problem": sess.report_problem,
-            "tool_groups": list(sess.selected_groups),
-            "sources": [{"name": n, "sha256": sha} for n, _, sha, _ in refs],
-            **({"experiment": experiment} if experiment is not None else {}),
-            **({"experiment_repeat": experiment_repeat} if experiment_repeat is not None else {}),
-            **({"experiment_attempt": experiment_attempt} if experiment_attempt is not None else {}),
-        },
+        budgets=budgets,
+        template_name=template_name,
+        experiment=experiment,
+        experiment_repeat=experiment_repeat,
+        experiment_attempt=experiment_attempt,
+        llm_client=client,
     )
-    run = engine.create_run(s, run_spec, pipeline_run_id=pipeline_run_id, stage_name=stage_name)
     row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
     while row.status in ("queued", "running"):
         row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)

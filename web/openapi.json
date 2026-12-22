@@ -3518,6 +3518,133 @@
     "title": "Reference",
     "type": "object"
    },
+   "RefineRequestIn": {
+    "description": "Parameters for queuing a `round_template` refinement run from a triage verdict.",
+    "properties": {
+     "execute": {
+      "default": false,
+      "title": "Execute",
+      "type": "boolean"
+     },
+     "flashtap_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Flashtap Url"
+     },
+     "max_cost_usd": {
+      "default": 1.0,
+      "exclusiveMinimum": 0.0,
+      "title": "Max Cost Usd",
+      "type": "number"
+     },
+     "max_turns": {
+      "default": 24,
+      "maximum": 100.0,
+      "minimum": 1.0,
+      "title": "Max Turns",
+      "type": "integer"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "review_model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Review Model"
+     },
+     "sanity_model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sanity Model"
+     }
+    },
+    "title": "RefineRequestIn",
+    "type": "object"
+   },
+   "RefinementQueuedOut": {
+    "description": "The queued (or executed) `round_template` refinement run.",
+    "properties": {
+     "request": {
+      "title": "Request",
+      "type": "string"
+     },
+     "run_id": {
+      "title": "Run Id",
+      "type": "integer"
+     },
+     "starting_content_hash": {
+      "title": "Starting Content Hash",
+      "type": "string"
+     },
+     "starting_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Starting Version"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "template_id": {
+      "title": "Template Id",
+      "type": "string"
+     },
+     "verdict_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Verdict Id"
+     }
+    },
+    "required": [
+     "verdict_id",
+     "template_id",
+     "starting_version",
+     "starting_content_hash",
+     "run_id",
+     "status",
+     "request"
+    ],
+    "title": "RefinementQueuedOut",
+    "type": "object"
+   },
    "ReplyRequest": {
     "description": "The schema's `ReplyRequest`, plus `bound_digest` (required on every gate, see the module's opening).",
     "properties": {
@@ -6000,6 +6127,349 @@
     "title": "TracerPreset",
     "type": "object"
    },
+   "TriageBatchIn": {
+    "description": "Parameters for running a batch Stage 2 triage sweep against Flashtap.",
+    "properties": {
+     "audio": {
+      "default": false,
+      "title": "Audio",
+      "type": "boolean"
+     },
+     "band": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Band"
+     },
+     "concurrency": {
+      "default": 1,
+      "maximum": 8.0,
+      "minimum": 1.0,
+      "title": "Concurrency",
+      "type": "integer"
+     },
+     "flashtap_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Flashtap Url"
+     },
+     "limit": {
+      "anyOf": [
+       {
+        "maximum": 500.0,
+        "minimum": 1.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Limit"
+     },
+     "max_cost_usd": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Cost Usd"
+     },
+     "max_item_cost_usd": {
+      "default": 2.0,
+      "exclusiveMinimum": 0.0,
+      "title": "Max Item Cost Usd",
+      "type": "number"
+     },
+     "max_turns": {
+      "default": 80,
+      "maximum": 200.0,
+      "minimum": 1.0,
+      "title": "Max Turns",
+      "type": "integer"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "only_unreviewed": {
+      "default": false,
+      "title": "Only Unreviewed",
+      "type": "boolean"
+     },
+     "sanity_model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sanity Model"
+     },
+     "second_model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Second Model"
+     },
+     "solver_model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Solver Model"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status"
+     },
+     "verify_seeds": {
+      "default": 1000,
+      "maximum": 5000.0,
+      "minimum": 1.0,
+      "title": "Verify Seeds",
+      "type": "integer"
+     }
+    },
+    "title": "TriageBatchIn",
+    "type": "object"
+   },
+   "TriageBatchOut": {
+    "description": "Result summary of one batch triage sweep.",
+    "properties": {
+     "errors": {
+      "items": {
+       "additionalProperties": {
+        "type": "string"
+       },
+       "type": "object"
+      },
+      "title": "Errors",
+      "type": "array"
+     },
+     "processed": {
+      "title": "Processed",
+      "type": "integer"
+     },
+     "skipped": {
+      "title": "Skipped",
+      "type": "integer"
+     },
+     "spent_usd": {
+      "title": "Spent Usd",
+      "type": "number"
+     },
+     "stopped_reason": {
+      "title": "Stopped Reason",
+      "type": "string"
+     },
+     "total_candidates": {
+      "title": "Total Candidates",
+      "type": "integer"
+     },
+     "verdicts": {
+      "items": {
+       "$ref": "#/components/schemas/TriageVerdictOut"
+      },
+      "title": "Verdicts",
+      "type": "array"
+     }
+    },
+    "required": [
+     "total_candidates",
+     "processed",
+     "skipped",
+     "spent_usd",
+     "stopped_reason",
+     "verdicts",
+     "errors"
+    ],
+    "title": "TriageBatchOut",
+    "type": "object"
+   },
+   "TriageVerdictOut": {
+    "description": "Persisted Stage 2 triage verdict for one `(template_id, version, content_hash)`.",
+    "properties": {
+     "band": {
+      "title": "Band",
+      "type": "string"
+     },
+     "content_hash": {
+      "title": "Content Hash",
+      "type": "string"
+     },
+     "cost_usd": {
+      "title": "Cost Usd",
+      "type": "number"
+     },
+     "created": {
+      "title": "Created",
+      "type": "string"
+     },
+     "detail": {
+      "additionalProperties": true,
+      "title": "Detail",
+      "type": "object"
+     },
+     "findings": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Findings",
+      "type": "array"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "model_families": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Model Families",
+      "type": "array"
+     },
+     "perfect_review": {
+      "title": "Perfect Review",
+      "type": "boolean"
+     },
+     "refinement_run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Refinement Run Id"
+     },
+     "render_defects": {
+      "title": "Render Defects",
+      "type": "integer"
+     },
+     "review_findings": {
+      "title": "Review Findings",
+      "type": "integer"
+     },
+     "review_run_ids": {
+      "items": {
+       "type": "integer"
+      },
+      "title": "Review Run Ids",
+      "type": "array"
+     },
+     "sanity_ok": {
+      "title": "Sanity Ok",
+      "type": "boolean"
+     },
+     "sanity_problems": {
+      "title": "Sanity Problems",
+      "type": "integer"
+     },
+     "template_id": {
+      "title": "Template Id",
+      "type": "string"
+     },
+     "template_status": {
+      "title": "Template Status",
+      "type": "string"
+     },
+     "updated": {
+      "title": "Updated",
+      "type": "string"
+     },
+     "verdict": {
+      "enum": [
+       "perfect_review",
+       "clean_with_notes",
+       "template_curable",
+       "upstream_content",
+       "code_bug"
+      ],
+      "title": "Verdict",
+      "type": "string"
+     },
+     "verify_errors": {
+      "title": "Verify Errors",
+      "type": "integer"
+     },
+     "verify_warnings": {
+      "title": "Verify Warnings",
+      "type": "integer"
+     },
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "template_id",
+     "version",
+     "content_hash",
+     "band",
+     "template_status",
+     "verdict",
+     "perfect_review",
+     "verify_errors",
+     "verify_warnings",
+     "render_defects",
+     "review_findings",
+     "sanity_ok",
+     "sanity_problems",
+     "model_families",
+     "findings",
+     "detail",
+     "review_run_ids",
+     "cost_usd",
+     "refinement_run_id",
+     "created",
+     "updated"
+    ],
+    "title": "TriageVerdictOut",
+    "type": "object"
+   },
    "ValidationError": {
     "properties": {
      "ctx": {
@@ -8017,6 +8487,235 @@
      }
     },
     "summary": "Post Review Retry"
+   }
+  },
+  "/api/round-review/triage": {
+   "get": {
+    "operationId": "get_round_triage_api_round_review_triage_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "template_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Template Id"
+      }
+     },
+     {
+      "in": "query",
+      "name": "verdict",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Verdict"
+      }
+     },
+     {
+      "in": "query",
+      "name": "status",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
+      }
+     },
+     {
+      "in": "query",
+      "name": "band",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Band"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/TriageVerdictOut"
+         },
+         "title": "Response Get Round Triage Api Round Review Triage Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Round Triage"
+   },
+   "post": {
+    "operationId": "post_round_triage_api_round_review_triage_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TriageBatchIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TriageBatchOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Round Triage"
+   }
+  },
+  "/api/round-review/triage/{verdict_id}": {
+   "get": {
+    "operationId": "get_round_triage_verdict_api_round_review_triage__verdict_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "verdict_id",
+      "required": true,
+      "schema": {
+       "title": "Verdict Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TriageVerdictOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Round Triage Verdict"
+   }
+  },
+  "/api/round-review/triage/{verdict_id}/refine": {
+   "post": {
+    "operationId": "post_round_triage_refine_api_round_review_triage__verdict_id__refine_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "verdict_id",
+      "required": true,
+      "schema": {
+       "title": "Verdict Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/RefineRequestIn"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "B"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RefinementQueuedOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Round Triage Refine"
    }
   },
   "/api/round-reviews": {

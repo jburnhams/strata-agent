@@ -984,3 +984,42 @@ class EtchRequest(Base):
     consumed_sha256: Mapped[str] = mapped_column(String(64), default="")
     consumed_candidate_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     consumed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+
+
+class RoundTriageVerdict(Base):
+    """Structured Stage 2 triage verdict for one Flashtap `(template_id, version, content_hash)` revision."""
+
+    __tablename__ = "round_triage_verdicts"
+    __table_args__ = (
+        UniqueConstraint("template_id", "version", "content_hash"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    template_id: Mapped[str] = mapped_column(String(120), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    verdict: Mapped[str] = mapped_column(String(24), index=True)
+    band: Mapped[str] = mapped_column(String(16), default="")
+    template_status: Mapped[str] = mapped_column(String(16), default="draft")
+    perfect_review: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    verify_errors: Mapped[int] = mapped_column(Integer, default=0)
+    verify_warnings: Mapped[int] = mapped_column(Integer, default=0)
+    render_defects: Mapped[int] = mapped_column(Integer, default=0)
+    review_findings: Mapped[int] = mapped_column(Integer, default=0)
+    sanity_ok: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    sanity_problems: Mapped[int] = mapped_column(Integer, default=0)
+    model_families_json: Mapped[str] = mapped_column(Text, default="[]")
+    findings_json: Mapped[str] = mapped_column(Text, default="[]")
+    detail_json: Mapped[str] = mapped_column(Text, default="{}")
+    review_run_ids_json: Mapped[str] = mapped_column(Text, default="[]")
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    refinement_run_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("runs.id", ondelete="SET NULL"), nullable=True, default=None
+    )
+    created: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
+    )
+    updated: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
+    )

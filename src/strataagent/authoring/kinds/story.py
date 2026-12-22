@@ -14,6 +14,7 @@ from strata_python import stories as ss
 
 from strataagent import settings
 from strataagent.authoring.kind import Kind, Reader, Verdict, register
+from strataagent.authoring.kinds import overlay_submit
 from strataagent.stories import harness as story_harness
 from strataagent.stories import sanity as story_sanity
 
@@ -100,6 +101,17 @@ def structure_passes(v: Verdict) -> tuple[bool, list[str]]:
     return score >= story_harness.STRUCTURE_PASS, why
 
 
+def record_result(s: Any, sess: Any, run: Any, root: Any) -> dict[str, Any] | None:
+    return overlay_submit.record_overlay_result(
+        s,
+        sess,
+        run,
+        root,
+        overlay_kind="story",
+        submission_artifact_kind=overlay_submit.STORY_SUBMISSION_ARTIFACT_KIND,
+    )
+
+
 def default_models() -> dict[str, str]:
     return {
         "author": settings.story_model(),
@@ -149,6 +161,8 @@ STORY = register(
         shape_problems=shape_problems,
         apply_patch=apply_patch,
         code_checks=code_checks,
+        prepare_session=overlay_submit.prepare_session,
+        record_result=record_result,
         readers=(
             Reader(
                 "judge",

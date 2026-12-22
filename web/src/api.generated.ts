@@ -421,6 +421,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/round-review/triage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Round Triage */
+        get: operations["get_round_triage_api_round_review_triage_get"];
+        put?: never;
+        /** Post Round Triage */
+        post: operations["post_round_triage_api_round_review_triage_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/round-review/triage/{verdict_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Round Triage Verdict */
+        get: operations["get_round_triage_verdict_api_round_review_triage__verdict_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/round-review/triage/{verdict_id}/refine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Round Triage Refine */
+        post: operations["post_round_triage_refine_api_round_review_triage__verdict_id__refine_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/round-reviews": {
         parameters: {
             query?: never;
@@ -2158,6 +2210,55 @@ export interface components {
             value: unknown;
         };
         /**
+         * RefineRequestIn
+         * @description Parameters for queuing a `round_template` refinement run from a triage verdict.
+         */
+        RefineRequestIn: {
+            /**
+             * Execute
+             * @default false
+             */
+            execute: boolean;
+            /** Flashtap Url */
+            flashtap_url?: string | null;
+            /**
+             * Max Cost Usd
+             * @default 1
+             */
+            max_cost_usd: number;
+            /**
+             * Max Turns
+             * @default 24
+             */
+            max_turns: number;
+            /** Model */
+            model?: string | null;
+            /** Review Model */
+            review_model?: string | null;
+            /** Sanity Model */
+            sanity_model?: string | null;
+        };
+        /**
+         * RefinementQueuedOut
+         * @description The queued (or executed) `round_template` refinement run.
+         */
+        RefinementQueuedOut: {
+            /** Request */
+            request: string;
+            /** Run Id */
+            run_id: number;
+            /** Starting Content Hash */
+            starting_content_hash: string;
+            /** Starting Version */
+            starting_version: number | null;
+            /** Status */
+            status: string;
+            /** Template Id */
+            template_id: string;
+            /** Verdict Id */
+            verdict_id: number | null;
+        };
+        /**
          * ReplyRequest
          * @description The schema's `ReplyRequest`, plus `bound_digest` (required on every gate, see the module's opening).
          */
@@ -3105,6 +3206,139 @@ export interface components {
             params: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * TriageBatchIn
+         * @description Parameters for running a batch Stage 2 triage sweep against Flashtap.
+         */
+        TriageBatchIn: {
+            /**
+             * Audio
+             * @default false
+             */
+            audio: boolean;
+            /** Band */
+            band?: string | null;
+            /**
+             * Concurrency
+             * @default 1
+             */
+            concurrency: number;
+            /** Flashtap Url */
+            flashtap_url?: string | null;
+            /** Limit */
+            limit?: number | null;
+            /** Max Cost Usd */
+            max_cost_usd?: number | null;
+            /**
+             * Max Item Cost Usd
+             * @default 2
+             */
+            max_item_cost_usd: number;
+            /**
+             * Max Turns
+             * @default 80
+             */
+            max_turns: number;
+            /** Model */
+            model?: string | null;
+            /**
+             * Only Unreviewed
+             * @default false
+             */
+            only_unreviewed: boolean;
+            /** Sanity Model */
+            sanity_model?: string | null;
+            /** Second Model */
+            second_model?: string | null;
+            /** Solver Model */
+            solver_model?: string | null;
+            /** Status */
+            status?: string | null;
+            /**
+             * Verify Seeds
+             * @default 1000
+             */
+            verify_seeds: number;
+        };
+        /**
+         * TriageBatchOut
+         * @description Result summary of one batch triage sweep.
+         */
+        TriageBatchOut: {
+            /** Errors */
+            errors: {
+                [key: string]: string;
+            }[];
+            /** Processed */
+            processed: number;
+            /** Skipped */
+            skipped: number;
+            /** Spent Usd */
+            spent_usd: number;
+            /** Stopped Reason */
+            stopped_reason: string;
+            /** Total Candidates */
+            total_candidates: number;
+            /** Verdicts */
+            verdicts: components["schemas"]["TriageVerdictOut"][];
+        };
+        /**
+         * TriageVerdictOut
+         * @description Persisted Stage 2 triage verdict for one `(template_id, version, content_hash)`.
+         */
+        TriageVerdictOut: {
+            /** Band */
+            band: string;
+            /** Content Hash */
+            content_hash: string;
+            /** Cost Usd */
+            cost_usd: number;
+            /** Created */
+            created: string;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+            /** Findings */
+            findings: {
+                [key: string]: unknown;
+            }[];
+            /** Id */
+            id: number;
+            /** Model Families */
+            model_families: string[];
+            /** Perfect Review */
+            perfect_review: boolean;
+            /** Refinement Run Id */
+            refinement_run_id: number | null;
+            /** Render Defects */
+            render_defects: number;
+            /** Review Findings */
+            review_findings: number;
+            /** Review Run Ids */
+            review_run_ids: number[];
+            /** Sanity Ok */
+            sanity_ok: boolean;
+            /** Sanity Problems */
+            sanity_problems: number;
+            /** Template Id */
+            template_id: string;
+            /** Template Status */
+            template_status: string;
+            /** Updated */
+            updated: string;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "perfect_review" | "clean_with_notes" | "template_curable" | "upstream_content" | "code_bug";
+            /** Verify Errors */
+            verify_errors: number;
+            /** Verify Warnings */
+            verify_warnings: number;
+            /** Version */
+            version: number;
         };
         /** ValidationError */
         ValidationError: {
@@ -4068,6 +4302,139 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_round_triage_api_round_review_triage_get: {
+        parameters: {
+            query?: {
+                template_id?: string | null;
+                verdict?: string | null;
+                status?: string | null;
+                band?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriageVerdictOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_round_triage_api_round_review_triage_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TriageBatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriageBatchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_round_triage_verdict_api_round_review_triage__verdict_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                verdict_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriageVerdictOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_round_triage_refine_api_round_review_triage__verdict_id__refine_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                verdict_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RefineRequestIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefinementQueuedOut"];
                 };
             };
             /** @description Validation Error */
