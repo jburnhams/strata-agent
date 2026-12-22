@@ -699,6 +699,7 @@ def test_a_run_saved_while_parked_is_filled_in_when_a_worker_finishes_it(db_sess
         db_session.execute(delete(table))
     parked = db_session.scalars(select(AuthoringRun)).one()
     parked.status, parked.passed_candidate_id = "waiting_llm", None
+    db_session.add(AuthoringChoice(authoring_run_id=parked.id, proposed_candidate_id=None))  # as saved while parked
     db_session.commit()
     kept = runner.finalize_run(db_session, run, root=tmp_path)
     assert kept is not None
@@ -706,6 +707,8 @@ def test_a_run_saved_while_parked_is_filled_in_when_a_worker_finishes_it(db_sess
     assert kept.status == run.status
     assert kept.passed_candidate_id is not None
     assert db_session.scalars(select(AuthoringRun)).one().id == parked.id
+    choice = db_session.scalars(select(AuthoringChoice)).one()  # one row, so a person can still choose later
+    assert choice.proposed_candidate_id == kept.passed_candidate_id
     assert runner.finalize_run(db_session, run, root=tmp_path) is None
 
 

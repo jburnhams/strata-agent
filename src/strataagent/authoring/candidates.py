@@ -90,7 +90,11 @@ def save_run(
     passing = [c.version for c in sess.candidates if c.passed]
     best = max(passing, key=lambda v: (totals[v], v)) if passing else None
     row.passed_candidate_id = ids[best] if best is not None else None
-    s.add(AuthoringChoice(authoring_run_id=row.id, proposed_candidate_id=row.passed_candidate_id))
+    choice = s.scalars(select(AuthoringChoice).where(AuthoringChoice.authoring_run_id == row.id)).first()
+    if choice is None:
+        s.add(AuthoringChoice(authoring_run_id=row.id, proposed_candidate_id=row.passed_candidate_id))
+    else:  # a parked run saved earlier already has its (empty) choice: the proposal fills it in
+        choice.proposed_candidate_id = row.passed_candidate_id
     s.commit()
     return row, ids
 

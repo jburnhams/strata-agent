@@ -174,7 +174,12 @@ def status(s: Session, drawing_id: str) -> DrawingStatus:
     detail: str | None = None
     if row.cancelled_at is not None:
         state = "cancelled"
-    elif agent is None or agent.status not in engine.TERMINAL_STATUSES or run.status not in engine.TERMINAL_STATUSES:
+    elif (
+        agent is None
+        or agent.status not in engine.TERMINAL_STATUSES
+        or run is None
+        or run.status not in engine.TERMINAL_STATUSES
+    ):
         state = "running"  # a finished run's candidates are kept a moment after it ends: not a failure yet
     elif candidate is not None:
         state = "succeeded"
