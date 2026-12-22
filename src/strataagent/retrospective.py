@@ -36,6 +36,9 @@ Look for: the same tool called again and again where one call could have answere
 and error that a tool could compute; calls that failed or confused it; capabilities it plainly needed and did not have;
 and anything in the harness that wasted the run. Report only what the record shows, the most valuable first.
 
+Only the tools and the harness are your subject. A bug, gap or style fault in the code or content the run was working on (what a
+reviewer found in a pull request, a mistake in a brief's subject matter) belongs to the run's own output: leave it out.
+
 Answer with one JSON object and nothing else:
 {"findings": [{"subject_kind": "tool" | "harness" | "convention" | "setup" | "capability", "subject_name": "...",
 "priority": "note" | "impairment" | "blocker", "problem": "what happened", "expected": "the tool or change that would help",
@@ -124,7 +127,7 @@ def _parse(text: str) -> list[Finding]:
             continue
         d = cast(dict[str, Any], item)
         problem, expected = str(d.get("problem") or "").strip(), str(d.get("expected") or "").strip()
-        if not problem or not expected:
+        if not problem:  # `expected` may be missing: what happened is still worth having
             continue
         kind, priority = str(d.get("subject_kind")), str(d.get("priority"))
         out.append(

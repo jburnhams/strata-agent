@@ -199,3 +199,10 @@ def test_an_analysis_spec_is_read_once_however_many_passes_look(db_session: Sess
     assert list(known.values()) == [done]
     known[next(iter(known))] = done  # what a later pass finds already parsed
     assert reviewretro.pick(db_session, per_day=10, random_percent=0, known=known) == first
+
+
+def test_a_finding_without_expected_is_kept_and_one_without_a_problem_is_not() -> None:
+    answer = '{"findings": [{"problem": "Grep refused a list"}, {"body": "a bug in the code", "expected": "fix it"}]}'
+    found = retrospective._parse(answer)
+    assert [f.problem for f in found] == ["Grep refused a list"]
+    assert found[0].expected == ""

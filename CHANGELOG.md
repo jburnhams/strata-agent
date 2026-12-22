@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-22
 
+**Retrospective: keep a finding with no `expected`, leave out bugs in the work itself**
+Reading the raw answers of 308 retrospectives: a few findings were silently dropped for a missing field, and some reports were bugs in the reviewed code.
+
+- `src/strataagent/retrospective.py`: a finding needs only `problem`; the prompt limits the subject to tools and harness.
+
 **Follow-up reviews only ask for `thread_updates` when there are threads**
 A follow-up with no thread to reconcile was still told to answer in `thread_updates`, which `Complete` does not then offer.
 
