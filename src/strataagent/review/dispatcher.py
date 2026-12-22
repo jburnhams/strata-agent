@@ -1118,13 +1118,17 @@ def enqueue_pass(
             outcome = queue.enqueue(s, repo, pr.number, reason)
             if outcome == "waiting":
                 continue
-            out.append((repo, pr.number, outcome))
-            if outcome == "queued" and rt.post_reviews and wanted:
+            # A follow-up nobody asked for is still queued, for the worker to record the skip, but no review is promised.
+            skipping = (
+                wanted
+                and not rt.auto_followup
+                and followup.find_prior_session(s, repo, pr.number, pr.head_sha) is not None
+            )
+            out.append((repo, pr.number, "queued to skip" if skipping and outcome == "queued" else outcome))
+            if outcome == "queued" and rt.post_reviews and wanted and not skipping:
                 try:
                     ahead = queue.ahead_of(s, repo, pr.number)
                     prior = followup.find_prior_session(s, repo, pr.number, pr.head_sha)
-                    if prior is not None and not rt.auto_followup:
-                        continue  # it will be skipped: "queued" would promise a review
                     prior_sha = prior.last_head_sha if prior is not None else ""
                     ReviewStatus(
                         rt.gh,

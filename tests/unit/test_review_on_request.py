@@ -41,6 +41,7 @@ def test_a_follow_up_waits_for_a_comment(http_server: ScriptedServer, tmp_path: 
 
     remote2 = replace(remote, head=_push_commit(remote, APP_ROUND2))
     _script(http_server, remote2)
+    assert dispatcher.enqueue_pass(db_session, rt, [REPO]) == [(REPO, 7, "queued to skip")]
     rows = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm())
     assert [r.status for r in rows] == ["skipped"]
     assert "follow-up reviews run on request only: comment `@" in rows[0].detail
@@ -76,9 +77,9 @@ def test_a_requested_review_stays_requested_when_taken_again(
     rt = runtime(http_server, remote, tmp_path, auto_large=False)
     asked = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])))
     assert asked is not None
-    asked.status, asked.detail = "failed", f"{dispatcher.REQUESTED} retry"
-    asked.pipeline_run_id, kept = None, asked.pipeline_run_id
-    assert kept is not None
+    # A pass that died: the detail says nothing, so the request is read from the review's pipeline input.
+    asked.status, asked.detail = "running", ""
+    asked.updated -= dispatcher.INTERRUPTED_AFTER + datetime.timedelta(minutes=1)
     db_session.commit()
     again = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm(read_then_complete([])))
     assert [r.status for r in again] == ["done"]
