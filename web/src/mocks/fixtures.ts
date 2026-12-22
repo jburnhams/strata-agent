@@ -73,6 +73,7 @@ export const defaultSettings: Settings = {
   review_tool_shares: '',
   review_compaction: 'off',
   review_context_cope: 'off',
+  review_sandbox_runner: '',
   review_context_limits: '',
   review_context_route: 'false',
   review_split_chars: '0',
