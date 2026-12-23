@@ -28,6 +28,7 @@ from strata_python.gitrepo import Checkout, checkout
 from strata_python.http import HttpError
 
 from strataagent import engine, pipelines, settings
+from strataagent.acp_agents import is_agent_id, reviewer_label
 from strataagent.builtins import make_read_tool, make_report_problem_tool
 from strataagent.models import AgentRun
 from strataagent.review import (
@@ -803,6 +804,8 @@ def _collect(s: Session, run: AgentRun, outcome: dict[str, Any]) -> dict[str, An
     out), and for a later pass the models it was asked to `avoid`, so a pass that did get another model can be told from one that could not."""
     out = reported.collect(s, run, outcome)
     state = cast(dict[str, Any], json.loads(run.state_json))
+    if run.resolved_model and is_agent_id(run.resolved_model):
+        out = {**out, "answered_by": run.resolved_model}
     return {**out, **{k: state[k] for k in ("served_by", "avoid") if state.get(k)}}
 
 
@@ -1113,7 +1116,14 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             report,
             [] if pinned else rt.gh.review_comments(repo, number),
             head_sha=head,
-            model=modelshare.pick_for(rt, data),
+            model=reviewer_label(
+                modelshare.pick_for(rt, data),
+                [
+                    str(cast(dict[str, Any], v)["answered_by"])
+                    for v in data.values()
+                    if isinstance(v, dict) and "answered_by" in v
+                ],
+            ),
             mention_allow=rt.cfg.mention_allow,
             min_confidence=rt.min_confidence,
             max_comments=rt.large_max_comments if _is_large(data) else rt.max_comments,

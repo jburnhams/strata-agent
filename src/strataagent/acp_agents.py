@@ -39,6 +39,16 @@ def read_usage(command: str, session_id: str) -> list[Usage]:
     return [r["tokens"] for r in rows if r.get("type") == "assistant" and r.get("finish") and r.get("tokens")]
 
 
+def reviewer_label(requested: str, answered: list[str]) -> str:
+    """What to call the reviewer: the model asked for, unless ACP agents answered, which are then named (`agy gemini-helium via ACP`)."""
+    names = [
+        f"{'agy' if m.startswith(AGY) else 'OpenCode'} {m.partition('/')[2]}"
+        for m in dict.fromkeys(answered)
+        if is_agent_id(m)
+    ]
+    return f"{', '.join(names)} via ACP" if names else requested
+
+
 class Agent:
     """One ACP agent's ways. A new instance serves each conversation, so it may keep that conversation's counters."""
 

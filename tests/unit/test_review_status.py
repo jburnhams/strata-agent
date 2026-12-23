@@ -4,6 +4,7 @@ from typing import Any
 import pytest
 from strata_python.http_server import ScriptedServer
 
+from strataagent.acp_agents import reviewer_label
 from strataagent.review.status import MARKER, ReviewStatus, Usage, watch_tools
 from strataagent.tools import ToolResult, ToolSpec
 from tests.utils.review_fixtures import REPO, LocalGitHub
@@ -694,3 +695,9 @@ def test_a_follow_up_that_ends_before_its_plan_names_the_earlier_head(http_serve
 
 def test_a_review_on_a_plan_costs_nothing():
     assert "$0 (on a plan)" in Usage(turns=1, models="agy/gemini-helium").line(1)
+
+
+def test_the_reviewer_is_named_by_the_agent_that_answered():
+    assert reviewer_label("small-fast", ["claude-haiku-5-5-api"]) == "small-fast"
+    both = ["google-ai-plan/gemini-helium", "agy/gemini-helium", "agy/gemini-helium"]
+    assert reviewer_label("small-fast", both) == "OpenCode gemini-helium, agy gemini-helium via ACP"

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from strataagent.acp_agents import is_agent_id
+from strataagent.acp_agents import is_agent_id, reviewer_label
 from strataagent.review.github import ReviewGitHub
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
@@ -399,6 +399,8 @@ class ReviewStatus:
         retry_pending: bool = True,
     ) -> bool:
         """Rewrite the comment with the outcome (and what the review took, when it ran) and take the 👀 off."""
+        if usage is not None:
+            self.model = reviewer_label(self.model, usage.models.split(", "))
         head = self._head
         thread_parts: list[str] = []
         if threads_resolved:
