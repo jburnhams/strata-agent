@@ -50,6 +50,13 @@ class Gate:
             (self.root / f"{name}.{seen.st_mtime_ns}.claim").touch(exist_ok=False)
         except FileExistsError:
             return None
+        try:
+            unchanged = file.stat().st_mtime_ns == seen.st_mtime_ns
+        except FileNotFoundError:
+            unchanged = False
+        if not unchanged:  # a try that finished meanwhile cleared or renewed the mark
+            (self.root / f"{name}.{seen.st_mtime_ns}.claim").unlink(missing_ok=True)
+            return None
         self.block(name, keep=seen.st_mtime_ns)
         return True
 

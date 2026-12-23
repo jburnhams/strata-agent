@@ -209,3 +209,18 @@ def test_only_one_call_gets_the_try_when_it_comes_due(tmp_path: Path) -> None:
     one.clear("agy")
     assert two.claim("agy") is False
     assert acp_gate.harness("google-ai-plan/x") == acp_gate.harness("opencode/y") == "opencode"
+
+
+def test_a_mark_cleared_while_claiming_is_not_put_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    gate = acp_gate.Gate(tmp_path, every=0)
+    gate.block("agy")
+    touch = Path.touch
+
+    def cleared_meanwhile(self: Path, mode: int = 0o666, exist_ok: bool = True) -> None:
+        touch(self, mode, exist_ok)
+        if self.name.endswith(".claim"):
+            (tmp_path / "agy").unlink()
+
+    monkeypatch.setattr(Path, "touch", cleared_meanwhile)
+    assert gate.claim("agy") is None
+    assert gate.claim("agy") is False

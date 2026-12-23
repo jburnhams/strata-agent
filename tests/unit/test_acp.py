@@ -158,7 +158,8 @@ def test_a_spent_allowance_waits_and_tries_again(fake: Fake, monkeypatch: pytest
     slept: list[float] = []
     waits(client, slept, lambda: monkeypatch.delenv("FAKE_ACP_ERROR"))
     assert client.complete(request()).text != "direct:small"
-    assert len(slept) == 1 and 590 < slept[0] <= 600
+    assert len(slept) == 1
+    assert 590 < slept[0] <= 600
     assert len(fake.prompts()) == 2
     assert client.gate.wait("plan") == 0
 

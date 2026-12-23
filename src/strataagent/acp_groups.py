@@ -44,7 +44,7 @@ def parse(spec: str) -> dict[str, list[Member]]:
         if not name.strip().startswith(PREFIX) or not members:
             raise ValueError(f"acp_groups is {PREFIX}name=model,model;... and not {part!r}")
         if others := [m.model for m in members if not is_agent_id(m.model)]:
-            raise ValueError(f"an acp group has agent ids only, such as agy/<model>, not {', '.join(others)}")
+            raise ValueError(f"acp_groups members are agent ids, such as agy/<model>, not {', '.join(others)}")
         groups[name.strip()] = members
     return groups
 
