@@ -39,6 +39,16 @@ def read_usage(command: str, session_id: str) -> list[Usage]:
     return [r["tokens"] for r in rows if r.get("type") == "assistant" and r.get("finish") and r.get("tokens")]
 
 
+def reviewer_label(requested: str, answered: list[str]) -> str:
+    """What to call the reviewer: the model asked for, unless ACP agents answered, which are then named (`agy gemini-helium via ACP`)."""
+    names = [
+        f"{'agy' if m.startswith(AGY) else 'OpenCode'} {m.partition('/')[2]}"
+        for m in dict.fromkeys(answered)
+        if is_agent_id(m)
+    ]
+    return f"{', '.join(names)} via ACP" if names else requested
+
+
 class Agent:
     """One ACP agent's ways. A new instance serves each conversation, so it may keep that conversation's counters."""
 
@@ -171,6 +181,12 @@ class Antigravity(Agent):
 
 
 AGY = "agy/"
+# The ids that name an agent outright. Listed, not "anything with a slash": strata-models has ids such as `vendor/model` too.
+AGENT_PREFIXES = (AGY, "google-ai-plan/", "opencode/")
+
+
+def is_agent_id(model: str) -> bool:
+    return model.startswith(AGENT_PREFIXES)
 
 
 def agent_for(model: str, *, opencode: str, agy: str, usage_reader: UsageReader | None = None) -> tuple[Agent, str]:

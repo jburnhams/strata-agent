@@ -11,6 +11,9 @@ strata-python 1.0.30 is on PyPI with the `reasoning_effort` the pin was for.
 
 **Model turns can come from an ACP agent.** Asked: a generic ACP ability for any agent job instead of strata-models, keeping as much turn information as possible.
 
+- A review answered by an ACP agent says so in its header and status comment (`OpenCode gemini-helium via ACP`), and its cost reads `$0 (on a plan)`.
+- The Runs screen can be filtered by what ran a run (ACP, OpenCode, agy or strata-models), and shows the model that answered.
+- An agent model id (`agy/…`, `provider/model`) now runs on its agent for any job, without switching `llm_backend`; a spent allowance asks strata-models for `small-fast`.
 - **new** `src/strataagent/acp.py`: `AcpClient`, an `LlmClient` over `opencode acp` that hands the agent's tool calls to our engine, falls back to strata-models when the plan's allowance is spent.
 - **new** `src/strataagent/acp_agents.py`: what differs between OpenCode and Antigravity (`agy/<model>`), so both use one client.
 - **new** `src/strataagent/clients.py`: `make_client`, used by every command in place of `llm.StrataModelsClient`.

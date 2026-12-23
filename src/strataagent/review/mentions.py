@@ -29,6 +29,7 @@ from strata_python.github import IssueComment, PullRequest, ReviewComment
 from strata_python.gitrepo import checkout
 
 from strataagent import engine, llm
+from strataagent.acp_agents import reviewer_label
 from strataagent.models import PrReviewTrigger
 from strataagent.review import batching, followup, modelshare, status
 from strataagent.review import diff as diff_mod
@@ -295,7 +296,7 @@ def answer_question(
         body, _ = rewrite_outbound(
             raw_answer,
             mention_allow=rt.cfg.mention_allow,
-            disclosure=qa_disclosure_line(model, pr.head_sha),
+            disclosure=qa_disclosure_line(reviewer_label(model, [run.resolved_model or ""]), pr.head_sha),
         )
         reply_id: int | None = None
         if rt.post_reviews:

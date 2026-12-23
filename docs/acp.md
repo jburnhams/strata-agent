@@ -14,9 +14,9 @@ stories, diagrams. Embeddings and other non-chat calls stay on strata-models.
 | `acp_command` | OpenCode's executable | `opencode` |
 | `acp_agy_command` | Antigravity's executable | `agy` |
 
-Sign the agent in first (`opencode`, then `/connect`), as the user the services run as. A model id with a `/` in it
-(`--model google-ai-plan/gemini-helium`) goes to an agent whatever `acp_models` says: `agy/<model>` to Antigravity
-(`agy/gemini-helium`), any other `provider/model` to OpenCode. The two can be compared as `a|b` alternatives of `review_model`.
+Sign the agent in first (`opencode`, then `/connect`), as the user the services run as. An agent model id
+(such as `--model google-ai-plan/gemini-helium`) goes to an agent whatever `acp_models` says: `agy/<model>` to Antigravity
+(`agy/gemini-helium`), `google-ai-plan/` and `opencode/` ids to OpenCode. The two can be compared as `a|b` alternatives of `review_model`.
 A job that asks for no reasoning effort gets `low` from either agent, so the two are like for like.
 
 ## What differs between the agents
@@ -62,3 +62,12 @@ there. Other calls on that agent model go to strata-models for an hour, then try
 
 Money is always zero: a plan bills nothing. Each turn's `llm_response` event holds the model, the reasoning effort the agent
 was set to, and its tokens: in, out, cache read and write, the thinking part of the output, and how many model requests they cover.
+
+## Choosing an agent for one job
+
+Name an agent id as the job's model and it runs on that agent, whatever `llm_backend` says: `--model agy/gemini-helium`
+(Antigravity) or `--model google-ai-plan/gemini-helium` (OpenCode). If the plan's allowance is spent, strata-models is asked
+for `small-fast` instead, and the run records the model that answered.
+
+To compare the two on real reviews, give `review_model` both: `google-ai-plan/gemini-helium|agy/gemini-helium`. Each pull
+request is drawn one and keeps it.
