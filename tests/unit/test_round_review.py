@@ -701,3 +701,19 @@ def test_a_words_finding_carries_a_word_change_and_the_markdown_shows_it() -> No
     assert f.word_change.change == "picture"
     res = harness.RoundReviewResult.model_construct(run=None, kind="k", rounds=1, summary="s", findings=[f])
     assert "Word change: nut, picture: a walnut picture" in harness.to_markdown(res)
+
+
+def test_a_checked_round_is_judged_and_shown_without_places() -> None:
+    """`verifier_check` templates (paint mixing, beat tapping) have an answer and parameters, not places or tiles."""
+    r = {
+        "key": {
+            "kind": "verifier_check",
+            "answer": "blue+yellow",
+            "key": {"distractors": {"blue+red": "one_paint_right"}},
+            "done_feedback": "",
+        }
+    }
+    assert kitlib.judge(r, ["yellow", "blue"]) == (True, "")
+    assert kitlib.judge(r, "blue+red") == (False, "Not yet. (one_paint_right)")
+    assert kitlib.judge(r, "red+yellow") == (False, "Not yet.")
+    assert kitlib.render_key(r).startswith("Right answer: blue+yellow")

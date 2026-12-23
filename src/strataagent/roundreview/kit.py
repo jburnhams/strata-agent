@@ -15,6 +15,8 @@ Json = dict[str, Any]
 
 # Pictured things a round may carry besides `show` and its tiles: the board draws each; the screenshot is the true look,
 # the JSON is what it is made from.
+# The most of a round's board data a reader is shown: a maths board can be very long.
+MAX_STIMULUS = 2000
 PICTURED = (
     "clock",
     "until",
@@ -144,6 +146,9 @@ def render_blind(kit: Kit, r: Mapping[str, Any], *, notes: bool = True) -> str:
         for o in b["options"]:
             extra = "".join(f"  {k}={json.dumps(o[k], ensure_ascii=False)}" for k in ("caption", *PICTURED) if o.get(k))
             out.append(f"  {o['id']}: picture={o['picture']!r} word={o['word']!r}{extra}")
+    stimulus = {k: v for k, v in cast(Json, b.get("stimulus") or {}).items() if k not in ("mode", "mechanic") and v}
+    if stimulus:  # a template round keeps what its board draws here (paints, a ten frame, the tiles' drawings)
+        out.append(f"On the board: {json.dumps(stimulus, ensure_ascii=False)[:MAX_STIMULUS]}")
     if b.get("pieces"):
         out.append("Pieces to place:")
         out.extend(f"  {p['id']}: picture={p['picture']!r} word={p['word']!r}" for p in b["pieces"])
@@ -177,6 +182,8 @@ def render_key(r: Mapping[str, Any]) -> str:
             + (f"; if missed it says {o['reveal']!r}" if o["reveal"] else "")
             for o in k["options"]
         )
+    elif k["kind"] != "place":  # a checked round (`verifier_check`): an answer the game works out, with its parameters
+        out = [f"Right answer: {k['answer']}", f"  checked against: {json.dumps(k.get('key'), ensure_ascii=False)}"]
     else:
         out = ["Right arrangement:"]
         out.extend(f"  {p['id']} ({p['word']}) holds {p['holds']} of {p['takes']}" for p in k["places"])
@@ -187,7 +194,8 @@ def render_key(r: Mapping[str, Any]) -> str:
 
 def judge(r: Mapping[str, Any], answer: Any) -> tuple[bool, str]:
     """Whether `answer` is right for the round, and what a learner would hear: an option id for a choose round, a mapping
-    of place id to piece ids for a place round."""
+    of place id to piece ids for a place round, and for any other round the answer as a string (parts joined by `+`,
+    in any order)."""
     k = cast(Json, r["key"])
     if k["kind"] == "choose":
         opt = next((o for o in k["options"] if o["id"] == str(answer)), None)
@@ -195,6 +203,12 @@ def judge(r: Mapping[str, Any], answer: Any) -> tuple[bool, str]:
             ids = ", ".join(o["id"] for o in k["options"])
             raise ValueError(f"{answer!r} is not one of this round's tiles ({ids})")
         return bool(opt["correct"]), str(opt["feedback"])
+    if k["kind"] != "place":
+        given = "+".join(map(str, cast(list[Any], answer))) if isinstance(answer, list) else str(answer)
+        if sorted(given.split("+")) == sorted(str(k["answer"]).split("+")):
+            return True, str(k.get("done_feedback") or "")
+        slips = cast(Json, cast(Json, k.get("key") or {}).get("distractors") or {})
+        return False, f"Not yet. ({slips[given]})" if given in slips else "Not yet."
     if not isinstance(answer, dict):
         raise ValueError("a place round takes {place id: [piece ids]}")
     placed = cast(dict[str, Any], answer)
