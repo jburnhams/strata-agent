@@ -390,11 +390,14 @@ class AcpClient:
         model = self.models.get(name) or self.models.get("*")
         return None if model in (None, "strata-models") else model
 
-    def _usable(self, member: Member) -> bool:
+    def _usable(self, member: Member, held: str | None) -> bool:
+        """Not resting after a failure, and above the reserve unless the run is already on it."""
         if not is_agent_id(member.model):
             return True
         if time.monotonic() < self._spent_models.get(member.model, 0.0):
             return False
+        if member.model == held:
+            return True
         left = self.limits.left(member.model) if self.reserve else None
         return left is None or left > self.reserve
 
@@ -421,7 +424,7 @@ class AcpClient:
         failure: llm.LlmError | None = None
         for i, member in enumerate(order):
             last = i == len(order) - 1
-            if not last and not (self._usable(member) or member.model == held):
+            if not last and not self._usable(member, held):
                 continue
             asked = req.model_copy(
                 update={"model": member.model, "reasoning_effort": member.effort or req.reasoning_effort}

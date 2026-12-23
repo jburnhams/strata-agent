@@ -149,3 +149,13 @@ def test_opencode_goes_first_wherever_listed() -> None:
     assert client.complete(request(model="acp-g")).resolved_model == "google-ai-plan/x"
     client.down = {"google-ai-plan/x"}
     assert client.complete(request(model="acp-g", run_id=2)).resolved_model == "agy/a"
+
+
+def test_a_held_member_resting_after_another_runs_failure_is_skipped() -> None:
+    client = Client()
+    assert client.complete(request()).resolved_model == "agy/a"
+    client.down = {"agy/a"}
+    client.complete(request(run_id=2))
+    client.asked.clear()
+    assert client.complete(request()).resolved_model == "codex/b"
+    assert [m for m, _ in client.asked] == ["codex/b"]
