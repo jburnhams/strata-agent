@@ -47,6 +47,8 @@ def make_runtime(
         large_prs=settings.review_large(),
         auto_large=settings.review_auto_large(),
         auto_followup=settings.review_auto_followup(),
+        effort_free=settings.review_effort_free(),
+        effort_paid=settings.review_effort_paid(),
         requested_model="" if model else settings.review_requested_model(),  # `--model` is the caller's own choice
         large_max_comments=settings.review_large_max_comments(),
         report_findings=settings.review_report_findings(),

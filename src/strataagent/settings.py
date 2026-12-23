@@ -28,6 +28,8 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_auto_followup `false` (default): a later push of a reviewed pull request is reviewed only when asked the same way.
   review_requested_model  model of a large or follow-up review that was asked for (default the `free` group; `free-medium`,
                       or `free:<model>` to try one first; empty: `review_model`, as any other review).
+  review_effort_free  thinking effort of a reviewer on a free group (`medium`; `low`, `high`, or empty for the model's own).
+  review_effort_paid  the same on any other model (`low`).
   review_large        `true` (default) reviews a pull request over 1,500 changed lines or 40 files by splitting it between reviewers, each reading
                       its share in pages; `false` skips it, as before 2026-12-11 (docs/review.md, "Large pull requests").
   review_split_chars  a pull request under the size limits whose diff is over this many characters is split between reviewers (as a large one
@@ -192,6 +194,21 @@ def _review_model(value: str) -> str:
     return modelshare.canonical(value.strip())
 
 
+def _effort(value: str) -> str:
+    effort = value.strip().lower()
+    if effort not in ("", "low", "medium", "high"):
+        raise ValueError(f"a review effort is low, medium, high, or empty for the model's own, not {value!r}")
+    return effort
+
+
+def review_effort_free() -> str:
+    return SETTINGS.get("review_effort_free")
+
+
+def review_effort_paid() -> str:
+    return SETTINGS.get("review_effort_paid")
+
+
 def _requested_model(value: str) -> str:
     """One model id or group, or empty: it is used as written, with no draw between alternatives."""
     model = value.strip()
@@ -348,6 +365,8 @@ SETTINGS = Settings(
         Setting("review_large", default="true", normalise=boolean),
         Setting("review_auto_large", default="false", normalise=boolean),
         Setting("review_auto_followup", default="false", normalise=boolean),
+        Setting("review_effort_free", default="medium", normalise=_effort),
+        Setting("review_effort_paid", default="low", normalise=_effort),
         Setting("review_requested_model", default="free", normalise=_requested_model),
         Setting("review_large_max_comments", default="none", normalise=_large_max_comments),
         Setting("review_report_findings", default="false", normalise=boolean),

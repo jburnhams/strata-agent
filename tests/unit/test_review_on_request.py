@@ -1,6 +1,7 @@
 """Follow-up and large reviews the poller leaves until someone asks (`rt.auto_followup`, `rt.auto_large`)."""
 
 import datetime
+import json
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -40,7 +41,16 @@ def test_a_follow_up_waits_for_a_comment(http_server: ScriptedServer, tmp_path: 
     remote = make_remote(tmp_path)
     _script(http_server, remote)
     http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 9})
-    rt = runtime(http_server, remote, tmp_path, post_reviews=True, auto_followup=False, requested_model="free")
+    rt = runtime(
+        http_server,
+        remote,
+        tmp_path,
+        post_reviews=True,
+        auto_followup=False,
+        requested_model="free",
+        effort_free="medium",
+        effort_paid="low",
+    )
     first = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm(read_then_complete([FINDING])))
     assert [r.status for r in first] == ["done"]  # a small first review still runs by itself
 
@@ -59,6 +69,8 @@ def test_a_follow_up_waits_for_a_comment(http_server: ScriptedServer, tmp_path: 
     assert row is not None
     assert row.status == "done"
     models = db_session.scalars(select(AgentRun.model).order_by(AgentRun.id)).all()
+    specs = [json.loads(x) for x in db_session.scalars(select(AgentRun.spec_json).order_by(AgentRun.id))]
+    assert [spec["reasoning_effort"] for spec in specs] == ["low", "medium"]
     assert models == ["test-model", "free"]  # the first review as configured, the one asked for on the free group
 
 

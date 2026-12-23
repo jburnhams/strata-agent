@@ -3020,6 +3020,10 @@ export interface components {
              * @enum {string}
              */
             review_diff_format: "unified" | "numbered";
+            /** Review Effort Free */
+            review_effort_free: string;
+            /** Review Effort Paid */
+            review_effort_paid: string;
             /** Review Large */
             review_large: string;
             /** Review Large Max Comments */
