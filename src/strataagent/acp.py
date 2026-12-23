@@ -455,6 +455,8 @@ class AcpClient:
         if name in self.groups:
             return self._group(name, req)
         model = self.model_for(req.model)
+        if model in self.groups:
+            return self._group(model, req)
         resting = self.fallback is not None and time.monotonic() < self._spent_models.get(model or "", 0.0)
         if model is None or req.run_id in self._spent or resting:
             return self._fall_back(req)

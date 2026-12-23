@@ -159,3 +159,9 @@ def test_a_held_member_resting_after_another_runs_failure_is_skipped() -> None:
     client.asked.clear()
     assert client.complete(request()).resolved_model == "codex/b"
     assert [m for m, _ in client.asked] == ["codex/b"]
+
+
+def test_a_mapped_id_can_name_a_group() -> None:
+    client = Client(down=("agy/a",))
+    client.models = {"*": "acp-small"}
+    assert client.complete(request(model="free")).resolved_model == "codex/b"
