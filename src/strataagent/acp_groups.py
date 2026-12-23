@@ -1,6 +1,6 @@
 """Model groups over ACP (`acp-small`, `acp-medium`, `acp-large`): a list of members a job can name instead of one model.
 
-A run goes to a group's OpenCode member first, which has an allowance of its own, and otherwise to one of the other agents at random, in proportion to what each plan has left. The members are agent ids, ended by a strata-models group as the last resort. A member is skipped when its plan is down to the reserve
+A run goes to a group's OpenCode member first, which has an allowance of its own, and otherwise to one of the other agents at random, in proportion to what each plan has left. The members are agent ids. A member is skipped when its plan is down to the reserve
 (`acp_reserve_percent` of its 5-hour window or week), and rested for a while after it fails. `acp.AcpClient` does the trying; this module says what the
 groups are and how much each plan has left."""
 
@@ -15,16 +15,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
+from strataagent.acp_agents import is_agent_id
+
 log = logging.getLogger(__name__)
 
 PREFIX = "acp-"
 DEFAULT_GROUPS = (
-    "acp-small=google-ai-plan/gemini-helium,agy/gemini-helium,codex/gpt-6-luna,claude-code/haiku,small-fast;"
-    "acp-medium=google-ai-plan/gemini-4-hydrogen,agy/gemini-4-hydrogen,claude-code/sonnet,codex/gpt-6.2-sol,medium;"
-    "acp-large=claude-code/opus,codex/gpt-6.3-astra,agy/gemini-4-neon,large"
+    "acp-small=google-ai-plan/gemini-helium,agy/gemini-helium,codex/gpt-6-luna,claude-code/haiku;"
+    "acp-medium=google-ai-plan/gemini-4-hydrogen,agy/gemini-4-hydrogen,claude-code/sonnet,codex/gpt-6.2-sol;"
+    "acp-large=claude-code/opus,codex/gpt-6.3-astra,agy/gemini-4-neon"
 )
 # How long a plan's figure is trusted before it is asked again.
-USAGE_TTL_S = 300.0
+USAGE_TTL_S = 600.0
 
 
 @dataclass(frozen=True)
@@ -34,13 +36,15 @@ class Member:
 
 
 def parse(spec: str) -> dict[str, list[Member]]:
-    """`acp-small=a,b@high,small-fast;acp-large=...`. Raises ValueError for a group without the prefix or without members."""
+    """`acp-small=agy/a,codex/b@high;acp-large=...`. Raises ValueError for a group without the prefix or without members."""
     groups: dict[str, list[Member]] = {}
     for part in (p.strip() for p in spec.split(";") if p.strip()):
         name, _, rest = part.partition("=")
         members = [Member(m, e or None) for m, _, e in (x.strip().partition("@") for x in rest.split(",") if x.strip())]
         if not name.strip().startswith(PREFIX) or not members:
             raise ValueError(f"acp_groups is {PREFIX}name=model,model;... and not {part!r}")
+        if others := [m.model for m in members if not is_agent_id(m.model)]:
+            raise ValueError(f"acp_groups members are agent ids, such as agy/<model>, not {', '.join(others)}")
         groups[name.strip()] = members
     return groups
 

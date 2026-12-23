@@ -49,8 +49,11 @@ Not available: money cost or list price (a plan bills none, so `max_cost_usd` ne
 
 ## When the allowance is spent
 
-The plan's used-up message (not a passing rate limit) moves that run to strata-models under the model id it asked for, and it stays
-there. Other calls on that agent model go to strata-models for an hour, then try again.
+Work sent to an agent never moves to strata-models. The plan's used-up message (not a passing rate limit) marks the whole harness
+(OpenCode, agy, Claude Code or Codex) as spent, and the call waits. While it is marked, one call every 10 minutes tries it, across
+every process on the machine (`~/.strata-agent/acp-spent/`); the first that succeeds clears the mark.
+
+A waiting run keeps its process: a review holds its slot, and a slot stopped by its time limit is taken again later.
 
 ## Before turning it on
 
@@ -66,8 +69,8 @@ was set to, and its tokens: in, out, cache read and write, the thinking part of 
 ## Choosing an agent for one job
 
 Name an agent id as the job's model and it runs on that agent, whatever `llm_backend` says: `--model agy/gemini-helium`
-(Antigravity) or `--model google-ai-plan/gemini-helium` (OpenCode). If the plan's allowance is spent, strata-models is asked
-for `small-fast` instead, and the run records the model that answered.
+(Antigravity) or `--model google-ai-plan/gemini-helium` (OpenCode). With the allowance spent the job waits, as above; any other error fails the call. It does
+not move to another agent: name a group for that.
 
 To compare the two on real reviews, give `review_model` both: `google-ai-plan/gemini-helium|agy/gemini-helium`. Each pull
 request is drawn one and keeps it.
@@ -90,17 +93,20 @@ Usage per step is read from each one's session log (`~/.claude/projects`, `~/.co
 
 `acp-small`, `acp-medium` and `acp-large` (`acp_groups`) are named like a model, by a job, `review_model` or `a|b` alternative,
 and work whatever `llm_backend` says. `acp_models` can map to one (`*=acp-small`), so that ids
-such as `free` fail over too. A run goes to the group's OpenCode member first, since that plan has an allowance of its own.
+such as `free` fail over between agents too. A run goes to the group's OpenCode member first, since that plan has an allowance of its own.
 The other agents are drawn at random, weighted by what each plan has left (the smaller of the 5-hour window and the week; a plan
 that does not say gets the average of those that do):
 
 
-- A member that fails (plan used up, agent not starting or gone) is rested for an hour and the next is tried; a later turn of a
-  run picks up from the transcript. A context overflow is not a reason to change member.
+- A member whose harness is spent is passed over. One that fails some other way (agent not starting or gone) is tried after the
+  others for 10 minutes, and the next is tried; a later turn of a run picks up from the transcript. A context overflow is not a
+  reason to change member.
 - A run stays on the member that served it.
 - **Reserve:** a plan with `acp_reserve_percent` (10) or less left of its 5-hour window or its week takes no new runs. Read from `agy -p /usage`,
-  `claude -p /usage` and Codex's session logs, at most every five minutes. OpenCode reports nothing, so it only fails over.
-- The last member is a strata-models group, the last resort.
+  `claude -p /usage` and Codex's session logs, at most every 10 minutes. OpenCode reports nothing.
+- When no member can take a call for want of allowance, it waits and goes round again every 10 minutes. When all failed for other
+  reasons, the call fails.
+- Members are agents only: a strata-models id is refused.
 
 For authoring, name a group per role (`strata-agent author round_template brief.json --models author=acp-small review=acp-small
 sanity=acp-small`). The round review's blind solver stays on its own setting.

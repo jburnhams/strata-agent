@@ -2,14 +2,24 @@ import json
 import os
 import random
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from strataagent import acp, acp_groups, llm
+from strataagent import acp, acp_gate, acp_groups, llm
 
-GROUPS = acp_groups.parse("acp-small=agy/a,codex/b@high,small-fast")
+GROUPS = acp_groups.parse("acp-small=agy/a,codex/b@high")
+
+
+class Waited(Exception):
+    """The group found nothing to ask and was about to wait."""
+
+
+@pytest.fixture(autouse=True)
+def home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("STRATA_AGENT_HOME", str(tmp_path / "home"))
 
 
 def request(**kwargs: Any) -> llm.LlmRequest:
@@ -26,30 +36,34 @@ class Plans(acp_groups.Limits):
         return self.plans.get(agent_model.partition("/")[0])
 
 
-class Strata:
-    def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
-        return llm.LlmResponse(text="strata", resolved_model=req.model)
-
-    def submit_async(self, req: llm.LlmRequest) -> int:
-        raise NotImplementedError
-
-    def poll_async(self, job_id: int) -> llm.LlmResponse | None:
-        raise NotImplementedError
-
-
 class Client(acp.AcpClient):
-    """The group logic with the agent turn faked: `down` members fail."""
+    """The group logic with the agent turn faked: `down` members fail, `spent` ones have no allowance."""
 
-    def __init__(self, down: tuple[str, ...] = (), **left: float) -> None:
+    def __init__(self, down: tuple[str, ...] = (), spent: tuple[str, ...] = (), **left: float) -> None:
         self.spread: list[float] = []
-        super().__init__({}, fallback=Strata(), groups=GROUPS, reserve=10, limits=Plans(**left))
+        super().__init__({}, groups=GROUPS, reserve=10, limits=Plans(**left))
+        self.spent = set(spent)
+        self.slept: list[float] = []
+        self.now = time.time()
+        self.gate.clock = lambda: self.now
+        self.wake: Callable[[], None] | None = None
+        self.sleep = self._sleep
         self.down = set(down)
         draws = iter(range(99, 0, -1))
         self.random = lambda: next(draws) / 100 if not self.spread else self.spread.pop(0)  # listed order, unless given
         self.asked: list[tuple[str, str | None]] = []
 
+    def _sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        if self.wake is None:
+            raise Waited
+        self.now += seconds + 1
+        self.wake()
+
     def _agent_turn(self, model: str, req: llm.LlmRequest) -> llm.LlmResponse:
         self.asked.append((model, req.reasoning_effort))
+        if model in self.spent:
+            raise acp.AllowanceSpent("usage limit reached")
         if model in self.down:
             raise llm.LlmInfrastructureError(f"{model} is gone")
         return llm.LlmResponse(text="agent", resolved_model=model)
@@ -88,9 +102,25 @@ def test_a_low_plan_takes_no_new_run_but_keeps_its_own() -> None:
     assert client.complete(request(run_id=2)).resolved_model == "codex/b"
 
 
-def test_the_strata_group_is_the_last_resort() -> None:
-    assert Client(agy=1, codex=10).complete(request()).resolved_model == "small-fast"
-    assert Client(down=("agy/a", "codex/b")).complete(request(run_id=None)).resolved_model == "small-fast"
+def test_a_spent_harness_is_tried_once_every_ten_minutes_and_the_group_waits() -> None:
+    client = Client(spent=("agy/a", "codex/b"))
+    with pytest.raises(Waited):
+        client.complete(request())
+    assert [m for m, _ in client.asked] == ["agy/a", "codex/b"]
+    with pytest.raises(Waited):
+        client.complete(request(run_id=2))
+    assert len(client.asked) == 2  # both marked: not asked again yet
+    client.wake = client.spent.clear
+    assert client.complete(request(run_id=3)).resolved_model == "agy/a"
+    assert 590 < client.slept[-1] <= 600
+    assert client.gate.wait("agy") == 0
+
+
+def test_a_group_with_every_plan_at_the_reserve_waits() -> None:
+    client = Client(agy=1, codex=10)
+    client.wake = lambda: setattr(client, "limits", Plans(agy=50, codex=10))
+    assert client.complete(request()).resolved_model == "agy/a"
+    assert client.slept == [600]
 
 
 def test_an_overflow_or_nothing_left_is_raised() -> None:
@@ -100,13 +130,11 @@ def test_an_overflow_or_nothing_left_is_raised() -> None:
 
     with pytest.raises(llm.ContextOverflowError):
         Full().complete(request())
-    alone = Client(down=("agy/a", "codex/b"))
-    alone.fallback = None
-    with pytest.raises(llm.LlmInfrastructureError):
-        alone.complete(request())
+    with pytest.raises(llm.LlmInfrastructureError, match="gone"):
+        Client(down=("agy/a", "codex/b")).complete(request())
 
 
-@pytest.mark.parametrize("spec", ["small=agy/a", "acp-x="])
+@pytest.mark.parametrize("spec", ["small=agy/a", "acp-x=", "acp-x=agy/a,small-fast"])
 def test_a_bad_group_is_refused(spec: str) -> None:
     with pytest.raises(ValueError, match="acp_groups"):
         acp_groups.parse(spec)
@@ -145,7 +173,7 @@ def test_a_missing_command_says_nothing() -> None:
 
 def test_opencode_goes_first_wherever_listed() -> None:
     client = Client(agy=90)
-    client.groups = acp_groups.parse("acp-g=agy/a,google-ai-plan/x,small-fast")
+    client.groups = acp_groups.parse("acp-g=agy/a,google-ai-plan/x")
     assert client.complete(request(model="acp-g")).resolved_model == "google-ai-plan/x"
     client.down = {"google-ai-plan/x"}
     assert client.complete(request(model="acp-g", run_id=2)).resolved_model == "agy/a"
@@ -165,3 +193,34 @@ def test_a_mapped_id_can_name_a_group() -> None:
     client = Client(down=("agy/a",))
     client.models = {"*": "acp-small"}
     assert client.complete(request(model="free")).resolved_model == "codex/b"
+
+
+def test_only_one_call_gets_the_try_when_it_comes_due(tmp_path: Path) -> None:
+    now = [1000.0]
+    one, two = (acp_gate.Gate(tmp_path, clock=lambda: now[0]) for _ in range(2))
+    assert one.claim("agy") is False
+    one.block("agy")
+    assert two.claim("agy") is None
+    now[0] += 600
+    stale = (tmp_path / "agy").stat().st_mtime_ns
+    assert one.claim("agy") is True
+    assert two.claim("agy") is None
+    assert not (tmp_path / f"agy.{stale}.claim").exists() or two.wait("agy") == 600
+    one.clear("agy")
+    assert two.claim("agy") is False
+    assert acp_gate.harness("google-ai-plan/x") == acp_gate.harness("opencode/y") == "opencode"
+
+
+def test_a_mark_cleared_while_claiming_is_not_put_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    gate = acp_gate.Gate(tmp_path, every=0)
+    gate.block("agy")
+    touch = Path.touch
+
+    def cleared_meanwhile(self: Path, mode: int = 0o666, exist_ok: bool = True) -> None:
+        touch(self, mode, exist_ok)
+        if self.name.endswith(".claim"):
+            (tmp_path / "agy").unlink()
+
+    monkeypatch.setattr(Path, "touch", cleared_meanwhile)
+    assert gate.claim("agy") is None
+    assert gate.claim("agy") is False
