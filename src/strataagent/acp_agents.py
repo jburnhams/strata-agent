@@ -132,7 +132,8 @@ class Antigravity(Agent):
 
     def __init__(self, command: str = "agy") -> None:
         super().__init__(command)
-        self._seen: tuple[int, int, int] = (0, 0, 0)  # input, output, cache read: agy reports running totals
+        # input, output, thought, cache read and write: agy reports running totals
+        self._seen: tuple[int, ...] = (0, 0, 0, 0, 0)
         self._steps: list[Usage] = []
 
     def argv(self) -> list[str]:
@@ -156,14 +157,14 @@ class Antigravity(Agent):
         usage = cast(dict[str, int], cast(dict[str, Any], meta.get("antigravity") or {}).get("turnUsage") or {})
         if not usage:
             return
-        now = (
-            usage.get("inputTokens", 0),
-            usage.get("outputTokens", 0),  # thought tokens are part of it
-            usage.get("cachedReadTokens", 0),
-        )
-        new, output, cached = (max(0, a - b) for a, b in zip(now, self._seen, strict=True))
+        keys = ("inputTokens", "outputTokens", "thoughtTokens", "cachedReadTokens", "cachedWriteTokens")
+        now = tuple(usage.get(k, 0) for k in keys)
+        new, output, thought, read, write = (max(0, a - b) for a, b in zip(now, self._seen, strict=True))
         self._seen = now
-        self._steps.append({"input": new, "output": output, "cache": {"read": cached}})
+        # thought tokens are part of the output; `output` here is the rest of it, as OpenCode counts
+        self._steps.append(
+            {"input": new, "output": output - thought, "reasoning": thought, "cache": {"read": read, "write": write}}
+        )
 
     def steps(self, session_id: str) -> list[Usage]:
         return list(self._steps)

@@ -64,6 +64,8 @@ class LlmUsage(ApiModel):
     tokens_out: int = 0
     cache_read: int = 0
     cache_write: int = 0
+    tokens_reasoning: int = 0  # the part of `tokens_out` spent thinking, where the service says
+    model_steps: int = 0  # model requests behind these counts, where an agent takes several in one turn
     cost_usd: float = 0.0  # what was charged: 0 while a model is free
     # What the call costs at the list price (strata-models `usage.list_cost_usd`); None from a service that does not say, which counts as cost_usd.
     list_cost_usd: float | None = None
@@ -101,6 +103,7 @@ class LlmResponse(ApiModel):
     served_by: str = ""
     usage: LlmUsage = Field(default_factory=LlmUsage)
     batch_id: str | None = None
+    reasoning_effort: str | None = None  # the effort an agent was set to, when the client chose it
     retries: int = 0  # waits and resends the client made before this answer (a restart, an overloaded provider, a lost job, a fallback)
 
 

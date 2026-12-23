@@ -88,6 +88,8 @@ def test_tool_turns_are_handed_to_the_caller_and_settled(fake: Fake, monkeypatch
     usage = client.settle(1, messages, over=False)
     assert usage is not None
     assert (usage.tokens_in, usage.tokens_out) == (100, 1)
+    assert (usage.model_steps, usage.cost_usd, usage.listed_usd) == (1, 0, 0)
+    assert first.reasoning_effort == acp.DEFAULT_EFFORT
     last = client.complete(request(messages=messages))
     assert sorted(last.text.split()) == ["one", "tools=lookup", "two"]  # parallel calls arrive in either order
     assert last.usage.tokens_in == 7

@@ -58,6 +58,8 @@ def as_usage(steps: list[Usage]) -> llm.LlmUsage:
         total.tokens_out += int(s.get("output") or 0) + int(s.get("reasoning") or 0)
         total.cache_read += int(cache.get("read") or 0)
         total.cache_write += int(cache.get("write") or 0)
+        total.tokens_reasoning += int(s.get("reasoning") or 0)
+        total.model_steps += 1
     return total
 
 
@@ -166,6 +168,7 @@ class _Process:
         self._replies: dict[int, queue.Queue[dict[str, Any]]] = {}
         self._write = threading.Lock()
         threading.Thread(target=self._read, daemon=True).start()
+        self.effort: str | None = None  # what the agent was set to
         try:
             self.request("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
             session = self.request("session/new", {"cwd": self.cwd, "mcpServers": servers})
@@ -174,7 +177,8 @@ class _Process:
             options = [o.get("id") for o in cast(list[dict[str, Any]], configured.get("configOptions") or [])]
             # Set even for a job that asks for none: the agents' own defaults differ (agy starts at high).
             if agent.effort_option in options:
-                self._configure(agent.effort_option, effort or DEFAULT_EFFORT)
+                self.effort = effort or DEFAULT_EFFORT
+                self._configure(agent.effort_option, self.effort)
         except BaseException:
             self.close()
             raise
@@ -476,6 +480,7 @@ class AcpClient:
             ],
             stop_reason="tool_use" if calls else {"max_tokens": "max_tokens"}.get(stop, "end_turn"),
             resolved_model=model,
+            reasoning_effort=agent.effort,
             usage=usage,
         )
 

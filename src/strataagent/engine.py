@@ -961,6 +961,7 @@ def _apply_response(
             "turn": run.turns,
             "stop_reason": resp.stop_reason,
             "resolved_model": resp.resolved_model,
+            "reasoning_effort": resp.reasoning_effort or spec.reasoning_effort,
             "batch_id": resp.batch_id,
             "usage": resp.usage.model_dump(),
             "tool_call_count": len(resp.tool_calls),

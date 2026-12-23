@@ -57,3 +57,8 @@ there. Other calls on that agent model go to strata-models for an hour, then try
 - The provider's terms apply to everything sent. Google's plan sign-in logs prompts and responses, may have people review them, and
   may train on them: that includes the code of private repositories under review.
 - Each conversation is an agent process. `review_workers` bounds how many run at once.
+
+## What is recorded
+
+Money is always zero: a plan bills nothing. Each turn's `llm_response` event holds the model, the reasoning effort the agent
+was set to, and its tokens: in, out, cache read and write, the thinking part of the output, and how many model requests they cover.

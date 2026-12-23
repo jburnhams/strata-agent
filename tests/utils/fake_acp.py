@@ -34,7 +34,11 @@ def step(tokens: int, finish: str) -> None:
     global totals
     if not config:  # Antigravity reports running totals as it goes
         totals += tokens
-        meta = {"antigravity": {"turnUsage": {"inputTokens": totals, "outputTokens": 1, "thoughtTokens": 1}}}
+        meta = {
+            "antigravity": {
+                "turnUsage": {"inputTokens": totals, "outputTokens": 1, "thoughtTokens": 1, "cachedWriteTokens": 0}
+            }
+        }
         send({"method": "session/update", "params": {"update": {"sessionUpdate": "usage_update", "_meta": meta}}})
         return
     with open(os.environ["FAKE_ACP_USAGE"], "a", encoding="utf-8") as f:
