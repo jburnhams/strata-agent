@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, StringConstraints, field_validator, model_validator
 from strata_python.contracts import ApiModel
 
+from strataagent.authoring.verdicts import VerdictBody
+
 _EXACT_ID = __import__("re").compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 # strata-models' free groups: `free`, `free-small`, or `free:<model>` (the free group, that model first). A group never
 # costs anything, which is what the allow-list in etch-service.json is for; `default` and `auto` stay refused.
@@ -118,6 +120,12 @@ class RetryDrawing(ApiModel):
 class ConsumeDrawing(ApiModel):
     picture_id: Identifier
     candidate_id: int = Field(ge=1)
+    svg_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class DrawingVerdict(VerdictBody):
+    """What a person made of the picture. The hash says which one they saw: a drawing cancelled as it finished can be drawn again under its id."""
+
     svg_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 

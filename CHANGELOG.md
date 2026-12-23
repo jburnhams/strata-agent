@@ -4,6 +4,43 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-22
 
+**Review fixes to acted-on findings, repeated complaints and verdicts**
+From the reviews of #216.
+- `reviewdata/acted.py`: a pull request waits until its files are stored, and a file that is gone without being listed as removed is `unknown` (a rename read as a deletion); a signature over several lines no longer ends the symbol. `collect.py`: a finding whose stored anchor changes is looked at again.
+- `tools.py`, `engine.py`: **new** `ToolResult.record`, kept whole in the ledger event, whose text is clipped; `authoring/tools.py`, `runner.py` rebuild a reading's complaints from it. Older runs still rebuild from the text.
+- `authoring/diagnostics.py`, `session.py`: an unfinished reading no longer clears the complaints before it. `kinds/story.py`, `lesson.py`: both prompts end a run that cannot pass as `blocked`, as the no-hiding rule says.
+- `authoring/kinds/lesson.py`: what the judge left unread is not a complaint about the lesson, and the sanity reader's named problems are followed instead of its flags.
+- `authoring/verdicts.py`, `models.py`, migration `aa7304873db9`: a run is locked while a verdict is written, `request_id` makes a late retry safe, and only Etch's route may set the source `etch`, and it names the picture by its hash (`etch/contract.py`, `DrawingVerdict`). `authoring/candidates.py`: a last line with no newline stays apart in a diff.
+- `AuthoringVerdict.tsx`, `ArmsScreen.tsx`, `mocks/handlers.ts`: the form waits for a version and sends a `request_id`, and approving clears a reason picked for a rejection; the empty "Acted on" cell says what is missing.
+
+**Every authoring kind tells its author not to hide a problem**
+The rule Jonathan gave for round templates (#213) is in the design for every kind (agent-design `spec/keel/tools-and-agents.md` §4j), but only that prompt said it.
+- `authoring/kind.py`: **new** `no_hiding`, the shared paragraph with what hiding means for that artifact; `kinds/round_spec.py`, `story.py`, `lesson.py`, `diagram_svg.py`, `diagram_shapes.py`, `redraw.py`, `vectorise.py` end their prompts with it. What is left is listed under status `blocked`.
+- `docs/authoring.md`, `tests/unit/test_authoring.py` (a new kind without it fails). The older story, lesson and diagram paths keep their prompts.
+
+**A person's approve, edit or reject is kept with the authored work, with a quick reason**
+Jonathan: record it, with a quick reason and optional free text. Until now nothing said whether work that passed every check was used.
+- **new** `authoring/verdicts.py`, `authoring_verdicts` table (`models.py`, **new** migration `20261222_aa7304873db9`): rows are only added, the newest stands and sets the chosen version.
+- `server/app.py`: `POST /api/authoring/{id}/verdicts`. `etch/http.py`, `etch/service.py`: `POST /api/etch/drawings/{id}/verdict`. Flashtap and Etch do not call them yet.
+- `authoring/saved.py`, `authoring/candidates.py`: a run and the list carry the verdict, and an edit's diff.
+- **new** `web/src/screens/AuthoringVerdict.tsx`, `AuthoringRunScreen.tsx`, `AuthoringScreen.tsx`: the form and what was given.
+- `docs/authoring.md`, `docs/deploying.md`, **new** `tests/unit/test_authoring_verdicts.py`, `test_etch.py`, `AuthoringScreen.test.tsx`.
+
+**A finding counts as acted on when the code changed, not when its thread was resolved**
+Jonathan approved the agent-design rule (`spec/medium.md` §3e): resolving a thread costs nothing, so it is no evidence. Shares of resolved findings reported before today measured clicks.
+- **new** `reviewdata/acted.py`: compares the reviewed and the merged version of each finding's file (lines within 3, or the symbol it names), for merged pull requests; what cannot be told is `unknown` and left out.
+- `models.py`, **new** migration `20261222_5d1e8a40c7f2`: `rd_items` keeps the original lines and side, `acted` and `acted_head`. `reviewdata/collect.py` reads them from GitHub.
+- `reviewdata/cli.py`: `review-data acted`, also run by `update`.
+- `reviewdata/compare.py`, `web/src/screens/ArmsScreen.tsx`: "Acted on" replaces "Resolved"; the API adds `acted_share`, `claimed_share` (resolved, no change) and `acted_known`, and keeps `resolved_share`.
+- `reviewdata/evaluation.py`: the reliability metric is `acted_on_findings` (was `resolved_findings`). `reviewdata/golden.py`: label version `g2`.
+- `docs/review-data.md`, **new** `tests/unit/test_review_acted.py`, `test_review_golden.py`, `test_review_compare.py`.
+
+**A complaint that keeps coming back is noticed in rounds, stories and lessons too**
+Asked for after comparing the design with the code: the no-progress check read only a drawing judge's one worst part, so a round, story or lesson author was never told that the same finding had come back.
+- `authoring/diagnostics.py`: **new** `complaints_of`, `listed_complaints` and `recount`; `authoring/kind.py`: `Reader.complaints`; `authoring/session.py`: `observe_complaints` follows each complaint on its own. A rebuilt run counts the same from its record.
+- `authoring/kinds/round_spec.py`, `round_template.py`, `story.py`, `lesson.py`: every reader declares its complaints. No re-ask is made for them: a round review takes minutes.
+- `docs/authoring.md`, `tests/unit/test_authoring.py`, `tests/unit/test_authoring_validation.py`.
+
 **An extended review's second pass prefers a different model of the same group**
 Jonathan: a second model is not always easy to have, but extended reviews already make a second pass, so prefer a different model there when the group has one. It needs strata-models' `group:-model` form; an older service ignores it and the pass runs as before.
 - `llm.py`: `preferring` takes `avoid` and asks for `small:-a,b` until a model has answered; `is_group` moves here from `review/context.py`.

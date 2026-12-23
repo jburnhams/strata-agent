@@ -1,8 +1,9 @@
 // The one question: "Which version should a person adopt, and what did each reader say of it?"
-// Read only: passing `round_template` drafts save to Flashtap as immutable `draft` revisions via its API; human promotion happens on Flashtap `/kinds` (legacy `round_spec` runs used `flashtap kinds adopt`).
+// The verdict is recorded here (or sent by Flashtap or Etch); adopting the text is not: passing `round_template` drafts save to Flashtap as immutable `draft` revisions via its API; human promotion happens on Flashtap `/kinds` (legacy `round_spec` runs used `flashtap kinds adopt`).
 import { useParams } from 'react-router'
 import { ButtonLink, DataView, EmptyState, format, Metric, MetricStrip, PageHeader, Skeleton, Status, useLoad } from 'strata-react'
 import { api, type AuthoringRunDoc, keys } from '../api'
+import { AuthoringVerdict } from './AuthoringVerdict'
 
 type Candidate = AuthoringRunDoc['candidate_list'][number]
 
@@ -102,6 +103,7 @@ export function AuthoringRunScreen() {
               </p>
             </section>
             {d.adoption && <p>Adoption: {d.adoption}</p>}
+            <AuthoringVerdict key={d.id} run={d} />
             <section className="grid gap-4" aria-label="Versions">
               <h2 className="type-title-md">Versions</h2>
               {d.candidate_list.map(c => (

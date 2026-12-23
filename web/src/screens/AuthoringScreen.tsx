@@ -1,6 +1,7 @@
 // The one question: "What did the authoring agent make, and did each reader pass it?"
 import { type Column, DataTable, DataView, EmptyState, format, PageHeader, Status, TableSkeleton, TextLink, useLoad } from 'strata-react'
 import { api, type AuthoringRunRow, keys } from '../api'
+import { REASON_WORDS, VERDICT_WORDS } from './AuthoringVerdict'
 
 const columns: Column<AuthoringRunRow>[] = [
   {
@@ -22,6 +23,19 @@ const columns: Column<AuthoringRunRow>[] = [
         <Status tone="warning">no version passed</Status>
       ) : (
         <Status tone="success">{`version ${r.passed_version} passed`}</Status>
+      ),
+  },
+  {
+    key: 'verdict',
+    header: 'Your verdict',
+    value: r => r.verdict,
+    missing: 'not judged',
+    cell: r =>
+      r.verdict && (
+        <span className="grid gap-1">
+          <Status tone={VERDICT_WORDS[r.verdict].tone}>{VERDICT_WORDS[r.verdict].word}</Status>
+          {r.verdict_reason && <span className="type-body-sm text-ink-soft">{REASON_WORDS[r.verdict_reason]}</span>}
+        </span>
       ),
   },
   { key: 'candidates', header: 'Versions', value: r => r.candidates, cell: r => format.integer(r.candidates) },
@@ -52,7 +66,7 @@ export function AuthoringScreen() {
       <DataView
         state={load}
         isEmpty={rows => rows.length === 0}
-        skeleton={<TableSkeleton rows={4} columns={7} />}
+        skeleton={<TableSkeleton rows={4} columns={8} />}
         empty={
           <EmptyState title="No authoring runs yet">
             Run <span className="font-mono">strata-agent author &lt;kind&gt; &lt;brief.json&gt;</span>; every version it writes is kept

@@ -46,6 +46,7 @@ def test_rows_report_medians_and_means_of_the_finished_reviews_only() -> None:
     arm.seconds, arm.turns, arm.list_usd = [60.0, 180.0], [8, 10], [0.02, 0.04]
     arm.found, arm.posted, arm.third, arm.lines = [2, 4], [2, 3], [0, 1], [50, 150]
     arm.ours_items, arm.ours_resolved = 4, 1
+    arm.ours_known, arm.ours_acted, arm.ours_claimed = 2, 1, 1
     arm.peaks, arm.compactions, arm.switches = [80_000, 120_000], [0, 2], [0, 1]
     (row,) = compare.rows([arm])
     assert (row["peak_context"], row["compactions"], row["switches"]) == (100_000, 1, 0.5)
@@ -54,9 +55,10 @@ def test_rows_report_medians_and_means_of_the_finished_reviews_only() -> None:
     assert (row["median_minutes"], row["turns"], row["list_usd"]) == (2.0, 9, 0.03)
     assert (row["found"], row["posted"], row["third_party"], row["changed_lines"]) == (3, 2.5, 0.5, 100)
     assert row["resolved_share"] == 0.25
+    assert (row["acted_share"], row["claimed_share"], row["acted_known"]) == (0.5, 0.5, 2)
     text = compare.render([row])
     assert "small" in text
-    assert "25%" in text
+    assert "50%" in text
 
 
 def test_an_arm_with_no_finished_review_has_blanks_not_zeros() -> None:
@@ -159,6 +161,7 @@ def seed(s: Session) -> dict[str, int]:
             RdItem(
                 pr_id=pr_small.id, kind=kind, github_id=len(who) + int(resolved) + len(kind), reviewer=who,
                 reviewer_is_bot=True, created=NOW, body="x", commit_sha="a" * 40, resolved=resolved, cls="finding",
+                acted="none" if resolved else "",  # ours was resolved with a click: the code never changed
             )
         )  # fmt: skip
     s.commit()
@@ -178,6 +181,7 @@ def test_build_counts_failures_errors_and_retries_and_the_others_findings_on_the
     assert small["error_kinds"] == {"outage": 1}
     assert small["third_party"] == 1  # the inline CodeRabbit finding; its review-body finding is not counted
     assert small["resolved_share"] == 1
+    assert (small["acted_share"], small["claimed_share"], small["acted_known"]) == (0, 1, 1)
     big = table[("glm", "2000+")]
     assert (big["failed"], big["errors"], big["retried"], big["error_kinds"]) == (1, 1, 0, {"quota": 1})
     assert big["median_minutes"] is None
@@ -758,7 +762,8 @@ def test_same_head_findings_and_models_belong_to_the_attempt_that_executed_them(
                     created=now,
                     body=profile,
                     commit_sha=head,
-                    resolved=profile == "normal" and resolved,
+                    resolved=resolved,
+                    acted="lines" if profile == "normal" and resolved else "none",
                     cls="finding",
                     # The observed labels differ between attempts: shared head and storage never share them.
                     valid=valid if profile == "normal" else "no",
@@ -802,7 +807,9 @@ def test_same_head_findings_and_models_belong_to_the_attempt_that_executed_them(
     assert ordinary.finding_precision.mean == pytest.approx(0.5)
     assert extended.finding_precision.numerator == 0
     assert extended.finding_precision.denominator == 2
-    assert extended.reliability.mean == 0  # the normal review's resolved finding was not copied here
+    assert ordinary.reliability.mean == pytest.approx(0.5)
+    # The normal review's acted-on finding was not copied here, and the resolved thread is no evidence of a change.
+    assert (extended.reliability.mean, extended.reliability.denominator) == (0, 2)
     assert (ordinary.finding_attribution_unknown, extended.finding_attribution_unknown) == (1, 1)
     assert ordinary.cost_effectiveness.mean == pytest.approx(2.0)
     assert ordinary.cost_effectiveness.effective_sample == pytest.approx(1.0)
@@ -835,14 +842,13 @@ def test_sampled_command_keeps_provenance_and_empty_quality(
     cohorts = evaluation.evaluate_sampled(db_session, decomposition.sampled(db_session, since="2026-01-01"))
     assert cohorts["normal"].finding_precision.numerator == 1
     assert cohorts["normal"].finding_precision.mean == 0.5
-    assert cohorts["normal"].reliability.mean == 0.0
+    assert cohorts["normal"].reliability.mean is None  # nothing merged: not known, which is not "none acted on"
     assert cohorts["normal"].cost_effectiveness.mean == 2.0
     # This fixture records no model call, so its provider evidence is unknown, not healthy.
     assert cohorts["normal"].service_failure_incompatibilities[0].status == "incomplete"
     assert cohorts["normal"].choice_namespace == policy.DRAW_NAMESPACE
     assert cohorts["normal"].implementation_release is None
-    assert cohorts["normal"].reliability.effective_sample == 1.0  # two findings of one PR draw are one sample
-    assert cohorts["normal"].finding_precision.effective_sample == 1.0
+    assert cohorts["normal"].finding_precision.effective_sample == 1.0  # two findings of one PR draw are one sample
     assert cohorts["normal"].execution_time_window == "2026-12-01..2026-12-01"
     assert cohorts["extended"].cost_effectiveness.mean == 10.0
     assert decomposition.sampled(db_session, since=None) == []
@@ -853,7 +859,7 @@ def test_sampled_command_keeps_provenance_and_empty_quality(
         assert cli.cmd_compare(args) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["sampled_attempts"] == 2
-    assert result["evaluated"]["normal"]["reliability"]["mean"] == 0.0
+    assert result["evaluated"]["normal"]["reliability"]["mean"] is None
     assert result["evaluated"]["normal"]["finding_precision"]["denominator"] == 2
     assert result["excluded_attempts"] == 1
 

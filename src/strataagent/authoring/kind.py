@@ -83,13 +83,32 @@ class Reader:
     ] = ()  # names of the kind's sources this reader is given (its brief gets them as `_sources`)
     wants_context: bool = False  # the reader function takes a fifth argument, a `ReaderContext`
     complaint: Callable[[Verdict], str] = complaint_of  # complaint for progress tracking (empty when there is none)
+    # For a reader that lists several problems: every complaint of a verdict, each followed on its own (`diagnostics.complaints_of`). Else `complaint`.
+    complaints: Callable[[Verdict], list[str] | None] | None = None
     repeat_reask: bool = False  # opt in to one re-ask on the second matching complaint (requires wants_context)
+
+    def complaints_in(self, verdict: Verdict) -> list[str] | None:
+        """The complaints of a verdict: the listed ones, or the reader's single one; None when the reading did not finish, so it says nothing."""
+        if self.complaints is not None:
+            return self.complaints(verdict)
+        one = self.complaint(verdict)
+        return [one] if one else []
+
+
+def no_hiding(hiding: str) -> str:
+    """The paragraph every kind's prompt ends with, in the words of its own artifact (agent-design `spec/keel/tools-and-agents.md` §4j). A problem
+    an author reports can be fixed by a person or a code change; one it edited out of sight cannot, and the pass would then be worth nothing."""
+    return (
+        f"\n\nNever get a pass by hiding a problem. {hiding} Curing the fault is what is wanted; making it harder to see is not. A problem you "
+        "cannot cure, leave as it is: fix the rest, then call `Complete` with status 'blocked' (not 'done' or 'failed') and list every problem "
+        "that is left and where it shows."
+    )
 
 
 @dataclass(frozen=True)
 class Kind:
     name: str
-    system_prompt: str
+    system_prompt: str  # ends with `no_hiding(...)`, or says the same in its own words
     criteria: list[str]
     mode: JudgementMode = "gate"
     artifact_description: str = "The whole artifact."

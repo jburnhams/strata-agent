@@ -722,6 +722,9 @@ export const initialArms: ArmRow[] = [
     posted: 2.5,
     third_party: 0.5,
     resolved_share: 0.25,
+    acted_share: 0.25,
+    claimed_share: 0.1,
+    acted_known: 20,
     changed_lines: 300,
     peak_context: 96000,
     compactions: 0.5,
@@ -747,6 +750,9 @@ export const initialArms: ArmRow[] = [
     posted: null,
     third_party: null,
     resolved_share: null,
+    acted_share: null,
+    claimed_share: null,
+    acted_known: 0,
     changed_lines: null,
     peak_context: null,
     compactions: null,
@@ -858,6 +864,8 @@ export const authoringRunRow: AuthoringRunRow = {
   passed_version: 2,
   models: { author: 'claude-haiku-5-5-api', review: 'claude-haiku-5-5-api', sanity: 'claude-haiku-5-5-api' },
   created: '2026-12-18T12:00:00Z',
+  verdict: null,
+  verdict_reason: '',
 }
 export const authoringRunDoc: AuthoringRunDoc = {
   ...authoringRunRow,
@@ -866,6 +874,7 @@ export const authoringRunDoc: AuthoringRunDoc = {
   proposed_version: 2,
   chosen_version: null,
   adoption: '',
+  verdicts: [],
   candidate_list: [
     {
       version: 1,

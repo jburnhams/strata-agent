@@ -4,7 +4,7 @@ Three sets come out of the store (agent-design `spec/eval.md`, Suite 3, "Added 2
 configuration to use"); none needs a model call, because the judging already happened (`triage.py`):
 
 * **findings**: pull requests where a third-party reviewer raised something real. A finding is *confirmed* when the judge
-  did not call it invalid and the thread shows it was dealt with (resolved, outdated by a later commit, or the author
+  did not call it invalid and it was dealt with (its code changed before the merge, see `acted.py`, or the author
   replied); *plausible* when the judge called it valid and nothing shows what became of it; *rejected* when the judge
   called it invalid. The gold findings of a pull request are its confirmed and plausible ones, each with the reviewer,
   severity, category and location, so a replayed review can be scored against them with the match rule of Suite 3.
@@ -37,9 +37,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from strataagent.models import RdFile, RdItem, RdPr
+from strataagent.reviewdata.acted import acted_on
 from strataagent.reviewdata.features import is_code
 
-LABEL_VERSION = "g1"
+LABEL_VERSION = (
+    "g2"  # g2 (2026-12-22): a merged pull request's thread is `addressed` by a code change, no longer by being resolved
+)
 FIX_WINDOW_DAYS = 14
 LINE_SLACK = 3
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.M)
@@ -56,7 +59,7 @@ class GoldFinding:
     reviewer: str
     kind: str
     grade: str  # confirmed | plausible | rejected
-    outcome: str  # addressed | engaged | ignored
+    outcome: str  # addressed | engaged | claimed | ignored
     valid: str
     severity: str
     category: str
@@ -96,10 +99,14 @@ class PrLabels:
 
 
 def outcome(it: RdItem) -> str:
-    """What became of a thread: `addressed` (resolved, or outdated because the line changed after it), `engaged` (the
-    author answered) or `ignored`. Only an inline comment has a thread; a review or a comment is `ignored` here."""
+    """What became of a thread: `addressed` (its code changed before the merge), `engaged` (the author answered), `claimed` (resolved, but the
+    code did not change) or `ignored`. Where the change is not known (`acted.py`: not merged, or no line to look at) a resolved or outdated
+    thread stands in for it. Only an inline comment has a thread; a review or a comment is `ignored` here."""
     if it.kind != "inline":
         return "ignored"
+    acted = acted_on(it)
+    if acted is not None:
+        return "addressed" if acted else "engaged" if it.author_replied else "claimed" if it.resolved else "ignored"
     if it.resolved or it.outdated:
         return "addressed"
     return "engaged" if it.author_replied else "ignored"
@@ -109,7 +116,7 @@ def grade(it: RdItem) -> str:
     """confirmed, plausible or rejected, from the judge's `valid` and the thread's outcome (see the module note)."""
     if it.valid == "no":
         return "rejected"
-    if outcome(it) != "ignored":
+    if outcome(it) in ("addressed", "engaged"):
         return "confirmed"
     return "plausible" if it.valid == "yes" else "rejected"
 

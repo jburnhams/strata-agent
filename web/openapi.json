@@ -310,6 +310,21 @@
    "ArmRow": {
     "description": "One row of `rows`, as `GET /api/reviews/arms` sends it (the Arms page).",
     "properties": {
+     "acted_known": {
+      "title": "Acted Known",
+      "type": "integer"
+     },
+     "acted_share": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Acted Share"
+     },
      "changed_lines": {
       "anyOf": [
        {
@@ -320,6 +335,17 @@
        }
       ],
       "title": "Changed Lines"
+     },
+     "claimed_share": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Claimed Share"
      },
      "compactions": {
       "anyOf": [
@@ -503,6 +529,9 @@
      "posted",
      "third_party",
      "resolved_share",
+     "acted_share",
+     "claimed_share",
+     "acted_known",
      "changed_lines",
      "peak_context",
      "compactions",
@@ -664,6 +693,45 @@
      "status": {
       "title": "Status",
       "type": "string"
+     },
+     "verdict": {
+      "anyOf": [
+       {
+        "enum": [
+         "approved",
+         "edited",
+         "rejected"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Verdict"
+     },
+     "verdict_reason": {
+      "default": "",
+      "enum": [
+       "",
+       "incorrect",
+       "unclear",
+       "too_hard",
+       "too_easy",
+       "looks_wrong",
+       "off_brief",
+       "not_needed",
+       "other"
+      ],
+      "title": "Verdict Reason",
+      "type": "string"
+     },
+     "verdicts": {
+      "items": {
+       "$ref": "#/components/schemas/VerdictOut"
+      },
+      "title": "Verdicts",
+      "type": "array"
      }
     },
     "required": [
@@ -676,12 +744,15 @@
      "passed_version",
      "models",
      "created",
+     "verdict",
+     "verdict_reason",
      "brief",
      "source_names",
      "candidate_list",
      "proposed_version",
      "chosen_version",
-     "adoption"
+     "adoption",
+     "verdicts"
     ],
     "title": "AuthoringRunDoc",
     "type": "object"
@@ -740,6 +811,38 @@
      "status": {
       "title": "Status",
       "type": "string"
+     },
+     "verdict": {
+      "anyOf": [
+       {
+        "enum": [
+         "approved",
+         "edited",
+         "rejected"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Verdict"
+     },
+     "verdict_reason": {
+      "default": "",
+      "enum": [
+       "",
+       "incorrect",
+       "unclear",
+       "too_hard",
+       "too_easy",
+       "looks_wrong",
+       "off_brief",
+       "not_needed",
+       "other"
+      ],
+      "title": "Verdict Reason",
+      "type": "string"
      }
     },
     "required": [
@@ -751,7 +854,9 @@
      "candidates",
      "passed_version",
      "models",
-     "created"
+     "created",
+     "verdict",
+     "verdict_reason"
     ],
     "title": "AuthoringRunRow",
     "type": "object"
@@ -6772,6 +6877,149 @@
     "title": "VectorMetrics",
     "type": "object"
    },
+   "VerdictIn": {
+    "additionalProperties": false,
+    "properties": {
+     "final_text": {
+      "default": "",
+      "maxLength": 400000,
+      "title": "Final Text",
+      "type": "string"
+     },
+     "note": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Note",
+      "type": "string"
+     },
+     "reason": {
+      "default": "",
+      "enum": [
+       "",
+       "incorrect",
+       "unclear",
+       "too_hard",
+       "too_easy",
+       "looks_wrong",
+       "off_brief",
+       "not_needed",
+       "other"
+      ],
+      "title": "Reason",
+      "type": "string"
+     },
+     "request_id": {
+      "default": "",
+      "maxLength": 64,
+      "title": "Request Id",
+      "type": "string"
+     },
+     "source": {
+      "default": "app",
+      "enum": [
+       "app",
+       "flashtap"
+      ],
+      "title": "Source",
+      "type": "string"
+     },
+     "verdict": {
+      "enum": [
+       "approved",
+       "edited",
+       "rejected"
+      ],
+      "title": "Verdict",
+      "type": "string"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
+     }
+    },
+    "required": [
+     "verdict"
+    ],
+    "title": "VerdictIn",
+    "type": "object"
+   },
+   "VerdictOut": {
+    "properties": {
+     "created": {
+      "title": "Created",
+      "type": "string"
+     },
+     "diff": {
+      "default": "",
+      "title": "Diff",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "note": {
+      "title": "Note",
+      "type": "string"
+     },
+     "reason": {
+      "enum": [
+       "",
+       "incorrect",
+       "unclear",
+       "too_hard",
+       "too_easy",
+       "looks_wrong",
+       "off_brief",
+       "not_needed",
+       "other"
+      ],
+      "title": "Reason",
+      "type": "string"
+     },
+     "source": {
+      "enum": [
+       "app",
+       "flashtap",
+       "etch"
+      ],
+      "title": "Source",
+      "type": "string"
+     },
+     "verdict": {
+      "enum": [
+       "approved",
+       "edited",
+       "rejected"
+      ],
+      "title": "Verdict",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "version",
+     "verdict",
+     "reason",
+     "note",
+     "diff",
+     "source",
+     "created"
+    ],
+    "title": "VerdictOut",
+    "type": "object"
+   },
    "WordChange": {
     "description": "A change to Flashtap's word list a reviewer proposes (its docs/words.md): a person adopts it.",
     "properties": {
@@ -7007,6 +7255,55 @@
      }
     },
     "summary": "Get Authoring Run"
+   }
+  },
+  "/api/authoring/{authoring_run_id}/verdicts": {
+   "post": {
+    "operationId": "post_authoring_verdict_api_authoring__authoring_run_id__verdicts_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "authoring_run_id",
+      "required": true,
+      "schema": {
+       "title": "Authoring Run Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/VerdictIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VerdictOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Authoring Verdict"
    }
   },
   "/api/bench/runs": {

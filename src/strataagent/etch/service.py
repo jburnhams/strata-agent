@@ -20,8 +20,10 @@ from strata_python.contracts import ApiModel
 
 from strataagent import engine, settings
 from strataagent.authoring import runner as authoring
+from strataagent.authoring import verdicts
+from strataagent.authoring.verdicts import VerdictOut
 from strataagent.etch.adapter import compile_brief
-from strataagent.etch.contract import Candidate, ConsumeDrawing, DrawingStatus, SubmitDrawing
+from strataagent.etch.contract import Candidate, ConsumeDrawing, DrawingStatus, DrawingVerdict, SubmitDrawing
 from strataagent.models import AgentRun, AuthoringCandidate, AuthoringReading, AuthoringRun, EtchRequest
 
 MAX_SVG_BYTES = 1024 * 1024
@@ -245,6 +247,16 @@ def retry(s: Session, drawing_id: str) -> DrawingStatus:
     row.updated = _now()
     s.commit()
     return status(s, drawing_id)
+
+
+def verdict(s: Session, drawing_id: str, body: DrawingVerdict) -> VerdictOut:
+    """What a person made of the picture in Etch, kept with the authoring run that drew it."""
+    current = status(s, drawing_id)
+    if current.candidate is None or current.authoring_run_id is None:
+        raise ValueError("Only a succeeded drawing can be judged.")
+    if body.svg_sha256 != current.candidate.svg_sha256:
+        raise ValueError("The verdict's SVG hash is not this drawing's candidate.")
+    return verdicts.record(s, current.authoring_run_id, body, version=current.candidate.version, source="etch")
 
 
 def consume(s: Session, drawing_id: str, receipt: ConsumeDrawing) -> DrawingStatus:

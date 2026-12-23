@@ -37,11 +37,11 @@ A **Kind** supplies (all plain functions or small dataclasses; the harness never
 
 | Part | What it is |
 |---|---|
-| `name`, `system_prompt`, `criteria` / `criteria_for` | artifact identity and instructions; runner can preserve a legacy template name such as an original vector arm |
+| `name`, `system_prompt`, `criteria` / `criteria_for` | artifact identity and instructions; the prompt ends with `no_hiding(...)`, which forbids editing a fault out of sight and asks for `blocked` with the list of what is left; runner can preserve a legacy template name such as an original vector arm |
 | `artifact_schema`, `canonical`, `shape_problems` | what an artifact looks like, what its stable text hash is, and what is structurally refused; `starter` is optional rather than a mandatory `empty()` |
 | `patch_schema`, `apply_patch` | how a change applies atomically: exact replacement for text kinds, structured shape/part operations for others; domain operations beyond generic write/edit go through the selected `ToolBinding` |
 | `code_checks(brief, artifact)` | the computed layer: `[(where, message)]` |
-| `readers` | `Reader(name, model_key, run, passes, max_calls, sources, wants_context, repeat_reask)`; `judge` and `sanity` are only some examples. `ReaderContext` gives artifact/tool context, the run's model client and any repeated complaint, while replay reconstructs its reading rather than asking again |
+| `readers` | `Reader(name, model_key, run, passes, max_calls, sources, wants_context, repeat_reask, complaints)`; `judge` and `sanity` are only some examples. `ReaderContext` gives artifact/tool context, the run's model client and any repeated complaint, while replay reconstructs its reading rather than asking again |
 | `score(brief, artifact, readings)` | the numbers a candidate is ranked by: a computed half and a judged half; the best total is a proposal only |
 | `starter`, `starter_name` | the optional deterministic first artifact and its recorded origin; `prepare_session` supplies DB-backed source/region/domain state through ToolContext |
 | `extra_tools` | kind-selected `ToolBinding`s (`ToolSpec`, replay declaration and group); only deterministic mutators are replayed. Explicit `replay_recorded` handlers restore a recorded model-driven operation without invoking its child model again |
@@ -57,7 +57,9 @@ The engine enforces what is not a kind's choice: the models are passed to `run_a
 
 `Kind.prepare_session` runs before binding with a real DB session and artifact root; a vector baseline supplies its source, fitted region catalogue and proposals so they are not inferred from an SVG render. A deterministic `starter` becomes an initial candidate whose origin is explicit. Read-only operations need no replay. Deterministic mutations declare it, and must restore auxiliary state deterministically through the real handlers. Second-model readers and delegated child models are never paid for again during rebuild; `finding`, `finding_repeats` and `reader_call_count` preserve that history. Finalization is durable, not a status flag written optimistically. `record_result` runs while the saved row is `finalizing`, with that pending marker committed before domain helpers commit their own artifacts or approval records; only a successful callback moves the saved row to its terminal status. A worker can therefore rebuild and retry after failure. A gate tied to the exact originating run and pipeline proves that vector recording already reached approval: a completed or human-decided gate is not reopened, and its recorded candidate is preserved instead of duplicated.
 
-A repeated complaint triggers one considered re-ask and then lets a subsequent matching complaint permit a blocked, stalled outcome. The redraw kind forwards that raw complaint to its legacy judge, whose own single formatting step supplies the reconsidering instruction in both ordered calls; it does not receive a pre-formatted wrapper. `same` with good-enough preserves the approved candidate's completion evidence despite a revert; a worse or unverified result cannot remove it. Equivalent outcome preservation and replay are tested directly, not only by type inspection. A selected model or model-spawning tool is never replayed silently.
+A reader that names one worst part (a drawing judge) has one complaint; a reader that lists its reasons (the round review and its sanity check, the story and lesson judges) declares `complaints=complaints_of(<its passes>)`, and each reason is followed on its own from reading to reading, so one that stands while others come and go is noticed. From the second time the author is told that it keeps coming back, and from the third a `blocked` ending is recorded as stalled on it. The match is by words, so a model that rewords a complaint fully starts it again; a reading that did not finish counts for nothing: it adds no complaint and clears none.
+
+With `repeat_reask`, a repeated complaint triggers one considered re-ask and then lets a subsequent matching complaint permit a blocked, stalled outcome. The redraw kind forwards that raw complaint to its legacy judge, whose own single formatting step supplies the reconsidering instruction in both ordered calls; it does not receive a pre-formatted wrapper. `same` with good-enough preserves the approved candidate's completion evidence despite a revert; a worse or unverified result cannot remove it. Equivalent outcome preservation and replay are tested directly, not only by type inspection. A selected model or model-spawning tool is never replayed silently.
 
 A failed sandbox program's undo restores the actual `Session.state` mapping, rather than writing a nonexistent runtime attribute. The task-state undo is extracted as `_code_undo`, so its record/candidate/approval/cache guarantees are tested without requiring a hosted interpreter. The existing host-function integration test also exercises an actual failing program and checks that artifact, version and kind-local state remain unchanged. Rebuild and replay use the same selected `ToolContext` rather than reconstructing an equivalent context partway through.
 
@@ -86,6 +88,17 @@ New to this repo. Flashtap's database already has the shape for stories (`storie
 
 Flashtap's `stories*` tables stay as they are; they are Flashtap's. The Story kind, when ported, writes `authoring_*` rows and Flashtap reads them or keeps its own copy.
 
+## A person's verdict
+
+Passing every check says the readers were satisfied, not that the work was used. `authoring_verdicts` (`authoring/verdicts.py`) keeps what a person made of a version: `approved`, `edited` or `rejected`, a quick **reason** (`incorrect`, `unclear`, `too_hard`, `too_easy`, `looks_wrong`, `off_brief`, `not_needed`, `other`; required for an edit or a rejection) and an optional **note** in their own words. The reasons are the same for every kind so they can be counted together. Rows are only added and the newest stands; it also sets the chosen version in `authoring_choices` (a rejection clears it). An edit may carry `final_text`, the text as it was used, and the run page then shows what changed.
+
+It is given on the authoring run's page, or sent by the app the work is approved in:
+
+- Flashtap: `POST /api/authoring/{authoring_run_id}/verdicts` with `{verdict, reason, note, final_text, request_id, version, source: "flashtap"}`. The id is the `author_run_id` strata-agent sent with the draft (unless the brief named its own); `version` may be left out for the one that passed.
+- Etch: `POST /api/etch/drawings/{id}/verdict` with `{verdict, reason, note, final_text, request_id, svg_sha256}` (the hash of the picture that was judged) and the bearer token of its other calls.
+
+Sending the newest verdict again adds nothing. Send a `request_id` (up to 64 characters, made once per decision) as well: with it a retry is known however late it comes, so it never overrules what someone said in between. The general route takes the source `app` or `flashtap` only; `etch` is set by its own route, which checks the token. Nothing reads the verdicts to change a run yet: they are the evidence for which kinds and readers to trust.
+
 ## Universal round template (`round_template`, Phase 4B)
 
 `authoring/kinds/round_template.py` supersedes the legacy TOML-only `round_spec` kind for Flashtap authoring while keeping `round_spec` registered so historical runs stay readable and replayable. `strata-agent` never imports Flashtap; all interaction uses HTTP or the Flashtap CLI:
@@ -113,7 +126,7 @@ The kind needs a way to run Flashtap's code on a candidate that is not yet in th
 1. **This note, and agent-design §4j.** (here)
 2. `authoring/` with `session`, `tools`, `runner`, `candidates` and a fake kind in tests; the existing harnesses untouched. Migration for the five tables.
 3. The Round spec kind, with `flashtap kinds check/kit --spec`; one live run on an existing spec (start from Matching with a deliberately damaged file and see whether the edit loop repairs it), then a brief for a new kind built from existing pools.
-4. A page in the strata-agent UI beside `/round-reviews`: candidates, readings, scores, the proposed one and the choose button.
+4. A page in the strata-agent UI beside `/round-reviews`: candidates, readings, scores, the proposed one and a person's verdict (built, see "A person's verdict").
 5. Port **Story**, then **Lesson**, one at a time, each with a test that the old and new harness give the same gate decisions on recorded runs, and only then retire the old harness. Diagrams and redraw last (they add the render step).
 
 ## Not decided

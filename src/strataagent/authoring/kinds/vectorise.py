@@ -17,7 +17,7 @@ from strata_python.svg import render
 
 from strataagent import engine
 from strataagent.authoring import runner
-from strataagent.authoring.kind import Kind, ToolBinding, register
+from strataagent.authoring.kind import Kind, ToolBinding, no_hiding, register
 from strataagent.authoring.session import Session as AuthoringSession
 from strataagent.authoring.svg_tools import bind_task_tools
 from strataagent.models import AgentRun, VectorItem
@@ -187,7 +187,10 @@ def record_result(s: DbSession, sess: AuthoringSession, run: AgentRun, root: Pat
 def _kind(name: str, prompt: str, criterion: str) -> Kind:
     return Kind(
         name=name,
-        system_prompt=prompt,
+        system_prompt=prompt
+        + no_hiding(
+            "Do not remove, cover or merge away a detail of the source only so that a metric or a residual no longer shows it."
+        ),
         criteria=[criterion],
         mode="gate",
         artifact_description='The vector result as {"svg": ..., "scene"?: ..., "source_sha256": ...}.',

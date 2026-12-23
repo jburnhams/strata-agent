@@ -1,7 +1,9 @@
 """The authoring engine with a fake kind: the gate, staleness of a reading, the two judgement modes, the models rule,
 the candidate record and the rebuild after a restart (docs/authoring.md)."""
 
+import importlib
 import json
+import pkgutil
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -11,8 +13,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from strataagent import engine, llm, settings, worker
-from strataagent.authoring import candidates, runner, tools
-from strataagent.authoring.kind import Kind, Reader, Source, ToolBinding, Verdict, register
+from strataagent.authoring import candidates, kinds, runner, tools
+from strataagent.authoring.diagnostics import complaints_of
+from strataagent.authoring.kind import KINDS, Kind, Reader, Source, ToolBinding, Verdict, register
 from strataagent.models import (
     AgentRun,
     Artifact,
@@ -520,6 +523,57 @@ def test_a_reader_repeated_complaint_is_reasked_recorded_and_replayed(db_session
     assert rebuilt.calls["judge"] == 4  # the recorded re-ask was not paid for again
 
 
+def test_a_finding_that_stands_while_others_come_and_go_is_noticed_and_survives_a_rebuild(
+    db_session: Session, tmp_path: Path
+):
+    kind = register(
+        replace(
+            GATE,
+            name="fake_listed_complaints",
+            readers=(replace(GATE.readers[0], complaints=complaints_of(_pass)),),
+        )
+    )
+    stands = "major: the prompt names the answer (r1)"
+    long = [
+        f"major: fault {i} " + chr(97 + i) * 300 for i in range(7)
+    ]  # with these the ledger's text of the result is cut
+    rd = Readers(
+        judge=[
+            {"ok": False, "problems": ["major: the hat is upside down (r2)", stands]},
+            {"ok": False, "problems": [stands]},
+            {
+                "ok": False,
+                "completed": False,
+                "problems": [],
+            },  # an unfinished reading does not clear what stood before it
+            {"ok": False, "problems": [*long, stands]},
+        ]
+    )
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        kind,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_call(2, "judge")],
+            [_call(3, "edit", patch={"before": "sat", "after": "dozed"})],
+            [_call(4, "judge")],
+            [_call(5, "edit", patch={"before": "dozed", "after": "slept"})],
+            [_call(6, "judge")],
+            [_call(7, "judge")],
+            [_complete(kind, "blocked")],
+        ],
+        rd,
+    )
+    assert res.calls["judge"] == 4  # noticed, never re-asked
+    assert res.stalled == "major the prompt names the answer r1"
+    run = db_session.get_one(AgentRun, res.run.id)
+    rebuilt = runner.rebuild_session(run, engine.RunSpec.model_validate_json(run.spec_json), db_session)
+    assert rebuilt.stalled_finding() == res.stalled
+    counts = dict(rebuilt.complaint_counts["judge"])
+    assert (len(counts), counts[res.stalled]) == (8, 2)
+
+
 def test_a_starter_and_declared_mutating_tool_replay_with_auxiliary_state(
     db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -886,8 +940,8 @@ def test_a_reading_shows_its_summary_findings_and_problems_and_an_unknown_run_is
     )
     v = saved._reading(r)
     assert (v.summary, v.problems) == ("s", ["p", "major (aids): t"])
-    assert saved._text('{"toml": "x = 1"}') == "x = 1"
-    assert saved._text('{"a": 1, "b": "x"}').startswith("{")
+    assert candidates.artifact_text('{"toml": "x = 1"}') == "x = 1"
+    assert candidates.artifact_text('{"a": 1, "b": "x"}').startswith("{")
     assert client.get("/api/authoring").status_code == 200
     assert isinstance(client.get("/api/authoring").json(), list)
     assert client.get("/api/authoring/99999").status_code == 404
@@ -1178,3 +1232,16 @@ def test_code_undo_restores_artifact_approval_and_auxiliary_state(db_session: Se
         [(c.version, copy.deepcopy(c.artifact), c.produced_by) for c in sess.candidates],
     )
     assert after == before
+
+
+def test_every_kind_tells_its_author_not_to_hide_a_problem() -> None:
+    names = [m.name for m in pkgutil.iter_modules(kinds.__path__)]
+    for name in names:
+        importlib.import_module(f"{kinds.__name__}.{name}")
+    real = [k for k in KINDS.values() if not k.name.startswith(("fake_", "test_"))]
+    assert {"story", "lesson", "redraw", "round_spec", "round_template", "diagram_svg", "diagram_shapes"} <= {
+        k.name for k in real
+    }
+    for kind in real:
+        assert "Never get a pass by hiding a problem" in kind.system_prompt, kind.name
+        assert "'blocked'" in kind.system_prompt, kind.name

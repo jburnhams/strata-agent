@@ -6,8 +6,9 @@ from typing import Annotated, NoReturn
 from fastapi import Depends, FastAPI, Header, HTTPException
 from strata_python.db.web import DbSession
 
+from strataagent.authoring.verdicts import VerdictOut
 from strataagent.etch import service
-from strataagent.etch.contract import ConsumeDrawing, DrawingStatus, RetryDrawing, SubmitDrawing
+from strataagent.etch.contract import ConsumeDrawing, DrawingStatus, DrawingVerdict, RetryDrawing, SubmitDrawing
 
 
 def _raise(error: KeyError) -> NoReturn:
@@ -68,5 +69,13 @@ def mount(app: FastAPI) -> None:
         """The receipt makes Etch responsible for preserving and approving its own copy."""
         try:
             return service.consume(s, drawing_id, body)
+        except KeyError as error:
+            _raise(error)
+
+    @app.post("/api/etch/drawings/{drawing_id}/verdict", response_model=VerdictOut, dependencies=[Depends(auth)])
+    def verdict(drawing_id: str, body: DrawingVerdict, s: DbSession) -> VerdictOut:
+        """A person approved, edited or rejected the picture in Etch. Send it again to change it; the newest stands."""
+        try:
+            return service.verdict(s, drawing_id, body)
         except KeyError as error:
             _raise(error)

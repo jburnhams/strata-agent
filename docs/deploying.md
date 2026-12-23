@@ -30,4 +30,4 @@ Off by default. To let Etch ask for drawings, write `etch-service.json` in the a
 {"enabled": true, "auth_token": "<long random secret>", "allowed_models": ["free"]}
 ```
 
-Restart the server. `POST /api/etch/drawings` (bearer token) starts a low-priority authoring run that a worker resumes; `GET` reads its status and the one passing candidate; `cancel`, `retry` and `consume` follow. Only the listed models are accepted: exact free model IDs or a free group (`free`, `free:<model>`, which strata-models serves from free models only); `default` and `auto` are refused. A run that cost anything is never consumed.
+Restart the server. `POST /api/etch/drawings` (bearer token) starts a low-priority authoring run that a worker resumes; `GET` reads its status and the one passing candidate; `cancel`, `retry` and `consume` follow, and `verdict` keeps whether a person approved, edited or rejected the picture (docs/authoring.md). Only the listed models are accepted: exact free model IDs or a free group (`free`, `free:<model>`, which strata-models serves from free models only); `default` and `auto` are refused. A run that cost anything is never consumed.

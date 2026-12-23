@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from strataagent.authoring.diagnostics import REPEATS_STALL, same_complaint
+from strataagent.authoring.diagnostics import REPEATS_STALL, recount
 from strataagent.authoring.kind import Artifact, Kind, Reader, ReaderFn
 
 
@@ -83,6 +83,9 @@ class Session:
     replay_tools: set[str] = field(default_factory=_str_set)  # extra mutating tools explicitly declared deterministic
     recorded_tools: dict[str, Any] = field(default_factory=_any_dict)  # model tools restored from their stored results
     last_findings: dict[str, str] = field(default_factory=_any_dict)  # last complaint of a progress-tracking reader
+    complaint_counts: dict[str, list[tuple[str, int]]] = field(
+        default_factory=_any_dict
+    )  # every live complaint, its repeats
     finding_repeats: dict[str, int] = field(default_factory=_any_dict)  # 0 first time, 1 a repeat, >=2 may stop stalled
 
     def reader(self, name: str) -> Reader:
@@ -112,15 +115,15 @@ class Session:
             )
         )
 
-    def observe_complaint(self, name: str, complaint: str) -> int:
-        """Track a reader's repeated complaint, without using it to loosen the completion gate."""
-        if not complaint:
-            self.last_findings[name] = ""
-            self.finding_repeats[name] = 0
+    def observe_complaints(self, name: str, complaints: list[str] | None) -> int:
+        """Track each of a reader's complaints from reading to reading, without using it to loosen the completion gate. Answers with the longest
+        run of repeats, whose complaint becomes the reader's `last_findings`. None (the reading did not finish) leaves what was counted as it is."""
+        if complaints is None:
             return 0
-        previous = self.last_findings.get(name, "")
-        repeats = self.finding_repeats.get(name, 0) + 1 if same_complaint(complaint, previous) else 0
-        self.last_findings[name], self.finding_repeats[name] = complaint, repeats
+        counted = recount(self.complaint_counts.get(name, []), complaints)
+        worst, repeats = max(counted, key=lambda c: c[1], default=("", 0))
+        self.complaint_counts[name] = counted
+        self.last_findings[name], self.finding_repeats[name] = worst, repeats
         return repeats
 
     def stalled_finding(self) -> str:

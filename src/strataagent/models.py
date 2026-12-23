@@ -661,6 +661,14 @@ class RdItem(Base):
     judged: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
     # GitHub's review id links two profiles' comments on the same head to the correct attempt.
     github_review_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None)
+    # Where the thread was left in the reviewed commit (`line` moves with later pushes), and on which side of the diff (LEFT: a removed line).
+    original_line: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    original_start_line: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    anchor_side: Mapped[str] = mapped_column(String(8), default="", server_default="")
+    # Whether the code changed between the reviewed commit and the merged head (`reviewdata/acted.py`): lines | symbol | none | unknown, and
+    # the head it was compared with. Empty until the pull request has merged and been looked at.
+    acted: Mapped[str] = mapped_column(String(8), default="", server_default="")
+    acted_head: Mapped[str] = mapped_column(String(40), default="", server_default="")
 
 
 class RdReviewRun(Base):
@@ -950,6 +958,28 @@ class AuthoringChoice(Base):
     chosen_candidate_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     chosen_by: Mapped[str] = mapped_column(String(120), default="")
     adoption: Mapped[str] = mapped_column(Text, default="")
+    created: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
+    )
+
+
+class AuthoringVerdict(Base):
+    """What a person made of an authored version (`authoring/verdicts.py`). Rows are only added; the newest one of a run stands."""
+
+    __tablename__ = "authoring_verdicts"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - SQLAlchemy reads it from the class
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    authoring_run_id: Mapped[int] = mapped_column(Integer, ForeignKey("authoring_runs.id"), index=True)
+    candidate_id: Mapped[int] = mapped_column(Integer, ForeignKey("authoring_candidates.id"))
+    verdict: Mapped[str] = mapped_column(String(16))  # approved, edited, rejected
+    reason: Mapped[str] = mapped_column(String(32), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    final_text: Mapped[str] = mapped_column(Text, default="")  # an edited version as it was used
+    source: Mapped[str] = mapped_column(String(16), default="app")  # app, flashtap, etch
+    request_id: Mapped[str] = mapped_column(
+        String(64), default=""
+    )  # the sender's id for this decision, so a late retry is known
     created: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
     )

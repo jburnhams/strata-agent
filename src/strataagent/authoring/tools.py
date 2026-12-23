@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from strataagent import artifacts, llm, sandbox, settings
-from strataagent.authoring.diagnostics import REPEATS_RECONSIDER, REPEATS_STALL, same_complaint
+from strataagent.authoring.diagnostics import REPEATS_RECONSIDER, REPEATS_STALL, same_complaint, shown
 from strataagent.authoring.kind import Reader, ReaderContext, ToolBinding, Verdict
 from strataagent.authoring.session import Session
 from strataagent.builtins import keel_builtin_tools
@@ -149,27 +149,35 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
             sess.calls[r.name] = used + 1 + extra_calls
             ok, reasons = r.passes(verdict)
             done = bool(r.done(verdict) if r.done else verdict.get("done")) if kind.mode == "keep_revert" else ok
-            repeats = sess.observe_complaint(r.name, r.complaint(verdict))
+            complaints = r.complaints_in(verdict)
+            repeats = sess.observe_complaints(r.name, complaints)
+            finding = sess.last_findings[r.name] if complaints is not None else ""
             detail = {
                 **verdict,
                 "finding_repeats": repeats,
-                "finding": r.complaint(verdict),
+                "finding": finding,
                 "reader_call_count": 1 + extra_calls,
             }
             sess.record_reading(r.name, ok, detail)
             if kind.mode == "keep_revert":
                 sess.apply_judgement(kept=ok, done=done)
             sess.record_if_passed()
-            # The verdict comes first and the text stays short: the ledger keeps a bounded text of each result, and a
-            # rebuild reads the verdict from it.
+            # The verdict comes first and the text stays short: the ledger keeps a bounded text of each result. What a rebuild must
+            # have whole goes in `record`.
             return ToolResult(
+                record={
+                    "passed": ok,
+                    "done": done,
+                    "reader_call_count": detail["reader_call_count"],
+                    "complaints": complaints,
+                },
                 text=json.dumps(
                     {
                         "passed": ok,
                         "done": done,
                         "reader_call_count": detail["reader_call_count"],
                         "verdict": verdict.get("verdict"),
-                        "problems": [x[:240] for x in reasons][:8],
+                        "problems": shown(reasons),
                         "calls_left": max(0, r.max_calls - sess.calls[r.name]),
                         "finding_repeats": repeats,
                         "finding": detail["finding"],
@@ -184,7 +192,7 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
                         "still_needed": [x[:200] for x in sess.gate()],
                     },
                     ensure_ascii=False,
-                )
+                ),
             )
 
         return ToolSpec(
@@ -298,6 +306,7 @@ def _code_undo(sess: Session) -> Callable[[], None]:
         "approved_done": sess.approved_done,
         "last_findings": dict(sess.last_findings),
         "finding_repeats": dict(sess.finding_repeats),
+        "complaint_counts": dict(sess.complaint_counts),
         "state": dict(sess.state),
     }
 

@@ -13,7 +13,8 @@ from typing import Any, cast
 from strata_python import stories as ss
 
 from strataagent import settings
-from strataagent.authoring.kind import Kind, Reader, Verdict, register
+from strataagent.authoring.diagnostics import complaints_of
+from strataagent.authoring.kind import Kind, Reader, Verdict, no_hiding, register
 from strataagent.authoring.kinds import overlay_submit
 from strataagent.stories import harness as story_harness
 from strataagent.stories import sanity as story_sanity
@@ -34,7 +35,7 @@ SYSTEM_PROMPT = (
 4. A fixed `sanity` doubt is a real doubt about wording or meaning: change the text, do not argue. If a reading disagrees with the
    spec, the spec wins.
 5. Call `Complete` with status 'done' only when all four passed on the current text; account for every criterion with the evidence.
-   If you cannot reach it, call `Complete` with status 'failed' and say what stopped you."""
+   If you cannot reach it, call `Complete` with status 'blocked' and say what stopped you."""
 )
 
 CRITERIA = list(story_harness.CRITERIA)
@@ -123,7 +124,10 @@ def default_models() -> dict[str, str]:
 STORY = register(
     Kind(
         name="story",
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=SYSTEM_PROMPT
+        + no_hiding(
+            "Do not delete an event, a cause or a question, or make a sentence vaguer, only so that a reader has nothing to object to."
+        ),
         criteria=CRITERIA,
         artifact_description="The whole story JSON object.",
         artifact_schema={"type": "object"},
@@ -171,6 +175,7 @@ STORY = register(
                 judge_passes,
                 model_key="judge",
                 max_calls=story_harness.MAX_JUDGEMENTS,
+                complaints=complaints_of(judge_passes),
             ),
             Reader(
                 "sanity",
@@ -179,6 +184,7 @@ STORY = register(
                 sanity_passes,
                 model_key="sanity",
                 max_calls=story_harness.MAX_SANITY,
+                complaints=complaints_of(sanity_passes),
             ),
             Reader(
                 "structure",
@@ -186,6 +192,7 @@ STORY = register(
                 structure,
                 structure_passes,
                 max_calls=story_harness.MAX_STRUCTURE,
+                complaints=complaints_of(structure_passes),
             ),
         ),
     )

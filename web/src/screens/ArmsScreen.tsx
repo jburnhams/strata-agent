@@ -150,11 +150,22 @@ const columns = (since: string): Column<ArmRow>[] => [
     cell: r => dash(r.third_party, x => x.toFixed(2)),
   },
   {
-    key: 'resolved',
-    header: 'Resolved',
+    key: 'acted',
+    header: 'Acted on',
     numeric: true,
-    value: r => r.resolved_share ?? -1,
-    cell: r => dash(r.resolved_share, x => format.percent(x)),
+    value: r => r.acted_share ?? -1,
+    // The share alone hides how few findings it may rest on, and how many were resolved without a change.
+    cell: r => (
+      <span
+        title={
+          r.acted_known
+            ? `Of ${r.acted_known} on merged pull requests; ${dash(r.claimed_share, x => format.percent(x))} were resolved with no code change`
+            : 'No finding with a known code-change status'
+        }
+      >
+        {dash(r.acted_share, x => format.percent(x))}
+      </span>
+    ),
   },
   {
     key: 'lines',

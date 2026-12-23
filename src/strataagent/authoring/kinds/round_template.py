@@ -29,6 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
 from strataagent import artifacts, settings
+from strataagent.authoring.diagnostics import complaints_of
 from strataagent.authoring.kind import Kind, Reader, ReaderContext, Source, Verdict, register
 from strataagent.models import AgentRun, Artifact, AuthoringCandidate, AuthoringChoice, AuthoringReading, AuthoringRun
 
@@ -1179,6 +1180,7 @@ ROUND_TEMPLATE = register(
                 model_key="review",
                 max_calls=4,
                 sources=("word-table",),
+                complaints=complaints_of(review_passes),
                 wants_context=True,
             ),
             Reader(
@@ -1189,6 +1191,7 @@ ROUND_TEMPLATE = register(
                 model_key="sanity",
                 max_calls=4,
                 sources=("kind-dossier", "word-table"),
+                complaints=complaints_of(sanity_passes),
             ),
         ),
     )

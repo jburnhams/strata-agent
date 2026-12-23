@@ -23,7 +23,8 @@ from pathlib import Path
 from typing import Any, cast
 
 from strataagent import settings
-from strataagent.authoring.kind import Kind, Reader, Source, Verdict, register
+from strataagent.authoring.diagnostics import complaints_of
+from strataagent.authoring.kind import Kind, Reader, Source, Verdict, no_hiding, register
 from strataagent.authoring.kinds.round_template import throwaway_env
 
 SWEEP_SEEDS = 300
@@ -337,7 +338,10 @@ def sanity_passes(v: Verdict) -> tuple[bool, list[str]]:
 ROUND_SPEC = register(
     Kind(
         name="round_spec",
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=SYSTEM_PROMPT
+        + no_hiding(
+            "Do not empty, shorten or blur a line, or drop a field, only so that a reader has nothing to object to."
+        ),
         criteria=CRITERIA,
         artifact_description='The whole spec file as {"toml": "<text>"}.',
         artifact_schema={
@@ -376,6 +380,7 @@ ROUND_SPEC = register(
                 model_key="review",
                 max_calls=4,
                 sources=("word-table",),
+                complaints=complaints_of(review_passes),
             ),
             Reader(
                 "sanity",
@@ -385,6 +390,7 @@ ROUND_SPEC = register(
                 model_key="sanity",
                 max_calls=4,
                 sources=("kind-dossier", "word-table"),
+                complaints=complaints_of(sanity_passes),
             ),
         ),
     )

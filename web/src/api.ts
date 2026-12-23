@@ -38,6 +38,7 @@ export type RoundReviewDoc = Schema<'RoundReviewDoc'>
 export type RoundView = Schema<'RoundView'>
 export type AuthoringRunRow = Schema<'AuthoringRunRow'>
 export type AuthoringRunDoc = Schema<'AuthoringRunDoc'>
+export type AuthoringVerdictOut = Schema<'VerdictOut'>
 export type SystemStatus = Schema<'StrataAgentSystemInfo'>
 
 export const api = createTypedApi<paths>()

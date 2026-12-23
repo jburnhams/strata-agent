@@ -6,11 +6,13 @@ sanity) are the lesson task's own functions and pass rules. The one difference i
 three different models, the engine lets one model fill every role (Jonathan, 2026-12-18)."""
 
 import json
+import re
 from collections.abc import Mapping
 from typing import Any, cast
 
 from strataagent import settings
-from strataagent.authoring.kind import Kind, Reader, Verdict, register
+from strataagent.authoring.diagnostics import complaints_of
+from strataagent.authoring.kind import Kind, Reader, Verdict, no_hiding, register
 from strataagent.authoring.kinds import overlay_submit
 from strataagent.lessons import harness as lesson_harness
 from strataagent.lessons import readers as lesson_readers
@@ -25,7 +27,7 @@ SYSTEM_PROMPT = (
    version that could be true and each problem is yours to cure, then check, judge and sanity again.
 4. A `review` doubt is real: change the text, do not argue. If a reading disagrees with the spec, the spec wins.
 5. Call `Complete` with status 'done' only when all three passed on the current text; account for every criterion with the evidence.
-   If you cannot reach it, call `Complete` with status 'failed' and say what stopped you."""
+   If you cannot reach it, call `Complete` with status 'blocked' and say what stopped you."""
 )
 
 CRITERIA = list(lesson_harness.CRITERIA)
@@ -86,12 +88,37 @@ def judge_passes(v: Verdict) -> tuple[bool, list[str]]:
     return lesson_harness.judge_passes(v)
 
 
+# What the judge left out or read twice is a fault of the reading: it keeps the gate shut, but the author cannot cure it by editing.
+_UNREAD = re.compile(
+    r"^the judge (did not|read an? .* twice|read example )|^(claim|the wrong version of) .* has no (status|verdict|arguable or silly reading)$"
+)
+
+
+def judge_complaints(v: Verdict) -> list[str] | None:
+    def of_the_work(verdict: Verdict) -> tuple[bool, list[str]]:
+        ok, why = judge_passes(verdict)
+        return ok, [w for w in why if not _UNREAD.match(w)]
+
+    ok, _ = judge_passes(v)
+    return complaints_of(of_the_work)(v) or ([] if ok else None)  # nothing but its own gaps: it did not finish
+
+
 def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) -> Verdict:
     return lesson_readers.sanity(brief, artifact, model=model)
 
 
 def sanity_passes(v: Verdict) -> tuple[bool, list[str]]:
     return lesson_harness.sanity_passes(v)
+
+
+def sanity_complaints(v: Verdict) -> list[str] | None:
+    """The problems it named: a failed flag alone would make two different faults look like one that keeps coming back."""
+
+    def named(verdict: Verdict) -> tuple[bool, list[str]]:
+        ok, flags = sanity_passes(verdict)
+        return ok, [str(p) for p in cast(list[Any], verdict.get("problems") or []) if str(p).strip()] or flags
+
+    return complaints_of(named)(v)
 
 
 def record_result(s: Any, sess: Any, run: Any, root: Any) -> dict[str, Any] | None:
@@ -116,7 +143,10 @@ def default_models() -> dict[str, str]:
 LESSON = register(
     Kind(
         name="lesson",
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=SYSTEM_PROMPT
+        + no_hiding(
+            "Do not drop a claim, an example or a wrong version the spec asks for, or make a statement vaguer, only so that a reader has nothing to object to."
+        ),
         criteria=CRITERIA,
         artifact_description="The whole lesson JSON object.",
         artifact_schema={"type": "object"},
@@ -150,6 +180,7 @@ LESSON = register(
                 judge_passes,
                 model_key="judge",
                 max_calls=lesson_harness.MAX_JUDGEMENTS,
+                complaints=judge_complaints,
             ),
             Reader(
                 "sanity",
@@ -158,6 +189,7 @@ LESSON = register(
                 sanity_passes,
                 model_key="sanity",
                 max_calls=lesson_harness.MAX_SANITY,
+                complaints=sanity_complaints,
             ),
         ),
     )

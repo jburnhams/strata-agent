@@ -19,6 +19,7 @@ from strataagent import db, llm, settings
 from strataagent.models import RdItem, RdPr, RdReviewRun
 from strataagent.review.github import ReviewGitHub
 from strataagent.reviewdata import (
+    acted,
     archive,
     collect,
     compare,
@@ -181,13 +182,42 @@ def cmd_judge(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_acted(a: argparse.Namespace) -> int:
+    """Whether each finding on a merged pull request was acted on (`acted.py`): the ones not yet looked at, newest merge first."""
+    gh = ReviewGitHub(user_agent="strata-agent-review-data")
+    if not gh.token:
+        sys.exit("Reading the files needs a GitHub token: set GITHUB_TOKEN (or GH_TOKEN).")
+    counts: dict[str, int] = {}
+    with db.session() as s:
+        todo = acted.pending(s)
+        for i, (pr, items) in enumerate(todo[: a.limit] if a.limit else todo):
+            if i % 25 == 0 and not budget_left(gh, a.spend):
+                print("  stopping: GitHub's allowance is nearly spent; the next run resumes", file=sys.stderr)
+                break
+            where = f"{pr.repo}#{pr.number}"
+            try:
+                acted.settle(s, gh._graphql, pr, items)  # pyright: ignore[reportPrivateUsage]
+                s.commit()
+            except Exception as e:  # one unreadable pull request does not stop the rest
+                s.rollback()
+                print(f"  {where}: {type(e).__name__}: {str(e)[:160]}", file=sys.stderr)
+                if rate_limited(e):
+                    break
+                continue
+            for it in items:
+                counts[it.acted] = counts.get(it.acted, 0) + 1
+    print("findings looked at: " + (", ".join(f"{k} {n}" for k, n in sorted(counts.items())) or "none"))
+    return 0
+
+
 def cmd_update(a: argparse.Namespace) -> int:
-    """Collect, fetch what is missing, judge what is new, then recompute features (their history counts use the judging):
+    """Collect, fetch what is missing, judge what is new, see which findings were acted on, then recompute features (their history counts use the judging):
     the command the timer runs."""
     rc = cmd_collect(a) or cmd_features(
         argparse.Namespace(offline=False, limit=a.fetch_limit, recompute=False, spend=a.spend)
     )
     rc = rc or cmd_judge(a)
+    rc = rc or cmd_acted(argparse.Namespace(limit=a.fetch_limit, spend=a.spend))
     rc = rc or cmd_archive(argparse.Namespace(live=True, scratch=[], code_ref="", note=""))
     return rc or cmd_features(argparse.Namespace(offline=True, limit=0, recompute=True))
 
@@ -834,6 +864,12 @@ def add_parser(sub: Any) -> None:
     f.add_argument("--recompute", action="store_true", help="every pull request, not only those on an older version")
     f.add_argument("--limit", type=int, default=0, help="fetch patches for at most this many pull requests (0: all)")
     f.set_defaults(fn=cmd_features)
+    ac = rsub.add_parser(
+        "acted", help="see which findings on merged pull requests had their code changed before the merge"
+    )
+    ac.add_argument("--limit", type=int, default=0, help="at most this many pull requests (0: all)")
+    ac.add_argument("--spend", type=int, default=SPEND, help="GraphQL points it may spend (0: no cap)")
+    ac.set_defaults(fn=cmd_acted)
     g = rsub.add_parser("golden", help="label pull requests (findings, clean, needed a fix) from the judged reviews")
     g.add_argument("--repo", action="append", help="owner/name: only this repository (repeatable)")
     g.add_argument("--out", help="write one JSON line per labelled pull request to this file")

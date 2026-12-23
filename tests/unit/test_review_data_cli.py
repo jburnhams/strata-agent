@@ -12,6 +12,7 @@ from strataagent import llm
 from strataagent.models import RdItem, RdPr, RdSync
 from strataagent.reviewdata import cli, collect
 from tests.unit.test_review_data import FakeGraphQL, node
+from tests.unit.test_review_golden import item, pr
 
 
 class FakeGh:
@@ -231,11 +232,11 @@ def test_golden_prints_a_summary_and_writes_lines(
     out = tmp_path / "labels.jsonl"
     assert cli.cmd_golden(argparse.Namespace(repo=None, out=str(out), top=5, json=False)) == 0
     text = capsys.readouterr().out
-    assert "labels g1:" in text
+    assert "labels g2:" in text
     assert "gold findings:" in text
     assert out.read_text().count("\n") >= 1
     assert cli.cmd_golden(argparse.Namespace(repo=["ada/app"], out=None, top=5, json=True)) == 0
-    assert json.loads(capsys.readouterr().out)["version"] == "g1"
+    assert json.loads(capsys.readouterr().out)["version"] == "g2"
 
 
 def _replay_args(tmp_path: Any, **kw: Any) -> argparse.Namespace:
@@ -540,3 +541,27 @@ def test_replay_hints_writes_the_hint_files_and_reports_how_many(
     assert seen == ["bge-m3"]
     assert "similar:" in capsys.readouterr().out
     assert list((tmp_path / "out" / "hints" / "cache").glob("themes-rules-*.json"))
+
+
+def test_acted_reads_the_merged_code_and_one_unreadable_pull_request_does_not_stop_the_rest(
+    gh: FakeGh, db_session: Session, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    broken, read = pr(db_session, 1), pr(db_session, 2, days=-1)
+    broken.files_fetched = read.files_fetched = True
+    kw: dict[str, Any] = {"commit_sha": "b" * 40, "original_line": 1, "resolved": True}
+    unread = item(db_session, broken, 1, "bot", "finding", **{**kw, "commit_sha": "c" * 40})
+    clicked = item(db_session, read, 2, "bot", "finding", **kw)
+    db_session.commit()
+
+    def files(query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        if variables["p0"].startswith("c"):
+            raise RuntimeError("boom")
+        blob = {"text": "x = 1\n", "isBinary": False, "isTruncated": False}
+        return {"repository": {k: blob for i in range(2) for k in (f"c{i}", f"f{i}")}}
+
+    monkeypatch.setattr(gh, "_graphql", files)
+    assert cli.cmd_acted(ns(limit=0)) == 0
+    got = capsys.readouterr()
+    assert "ada/app#1: RuntimeError: boom" in got.err
+    assert "findings looked at: none 1" in got.out
+    assert (unread.acted, clicked.acted) == ("", "none")  # the failed one is tried again next time

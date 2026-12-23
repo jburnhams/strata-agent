@@ -68,6 +68,7 @@ from strataagent import (
     worker,
 )
 from strataagent.authoring import saved as authoring_saved
+from strataagent.authoring import verdicts as authoring_verdicts
 from strataagent.diagrams import plan
 from strataagent.etch import http as etch_http
 from strataagent.review import bench_results
@@ -270,6 +271,12 @@ def create_app() -> FastAPI:
     @app.get("/api/authoring/{authoring_run_id}")
     def get_authoring_run(authoring_run_id: int, s: DbSession) -> authoring_saved.AuthoringRunDoc:
         return authoring_saved.get_run(s, authoring_run_id)
+
+    @app.post("/api/authoring/{authoring_run_id}/verdicts")
+    def post_authoring_verdict(
+        authoring_run_id: int, b: authoring_verdicts.VerdictIn, s: DbSession
+    ) -> authoring_verdicts.VerdictOut:
+        return authoring_verdicts.record(s, authoring_run_id, b, version=b.version, source=b.source)
 
     @app.get("/api/vectorise/backends")
     def get_vectorise_backends() -> list[vec_backends.BackendInfo]:
