@@ -32,6 +32,7 @@ from strataagent import artifacts, settings
 from strataagent.authoring.diagnostics import complaints_of
 from strataagent.authoring.kind import Kind, Reader, ReaderContext, Source, Verdict, register
 from strataagent.models import AgentRun, Artifact, AuthoringCandidate, AuthoringChoice, AuthoringReading, AuthoringRun
+from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 VERIFY_SEEDS = 200
 REVIEW_SEEDS = 2
@@ -48,6 +49,11 @@ First call `Read` / `Grep` on the sources listed in your brief:
   `params_schema`, `data_schema`, `extensions_schema`, and `placeholders` when provided), the available `input_sources`, and
   pinned `snapshots`. Never invent a generator ref, mechanic, input source, or placeholder.
 - `kind-dossier` and `word-table`, when present, give the template's skills, curriculum text, step ladder, and allowed words.
+
+Generators differ in what they use. A step's `params` are merged over the generator's. A generator whose capability lists
+no `placeholders` writes its own prompt from the round and may ignore your wording, and may ignore an aid or a renderer
+too. `preview` shows what is really drawn: look before you rely on a setting, and when the generator ignores it, report
+that instead of trying variations.
 
 How to work, with few turns:
 1. `write` the full `RoundTemplate` JSON object (must set `"schema_version": 1` and `"id"` matching the brief), or `edit`
@@ -883,6 +889,7 @@ def review(
         "findings": [f.model_dump() for f in res.findings],
         "solver_disagreed": res.solver_disagreed,
         "render_issues": render_issues,
+        "notes": res.notes,
     }
 
 
@@ -900,7 +907,8 @@ def review_passes(v: Verdict) -> tuple[bool, list[str]]:
         if str(ri.get("severity") or "error") in BLOCKING_RENDER_SEVERITIES
     )
     if not v.get("completed"):
-        return False, ["the reviewer did not finish, so there is no review"]
+        why = [str(n) for n in cast(list[Any], v.get("notes") or [])]
+        return False, ["the reviewer did not finish, so there is no review", *why, *bad]
     return not bad, bad
 
 
@@ -963,6 +971,38 @@ def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
     if not isinstance(raw, dict) or cast(dict[str, Any], raw).get("verdict") not in ("pass", "review", "fail"):
         raise ValueError("the sanity answer holds no verdict")
     return cast(dict[str, Any], raw)
+
+
+def preview_rounds(brief: Mapping[str, Any], artifact: Any) -> str:
+    """The sampled rounds of each step as the generator draws them now, with what each tap says."""
+    from strataagent.roundreview import kit as kitlib
+
+    with tempfile.TemporaryDirectory(prefix="template-preview-") as d:
+        folder, _ = make_kit(brief, artifact, Path(d), shots=False)
+        kit = kitlib.load(folder)
+        return "\n\n".join(kitlib.render_blind(kit, r, notes=False) + "\n" + kitlib.render_key(r) for r in kit.rounds)
+
+
+def preview_tools(session: Any) -> list[ToolSpec]:
+    def preview(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        if session.artifact is None:
+            return ToolResult("Write the template first.", is_error=True)
+        try:
+            return ToolResult(preview_rounds(session.brief, session.artifact))
+        except (RuntimeError, ValueError) as exc:
+            return ToolResult(str(exc), is_error=True)
+
+    return [
+        ToolSpec(
+            name="preview",
+            description=(
+                "Show sample rounds of every step of the current template exactly as its generator draws them, with the "
+                "answer and what each tap says. Cheap: use it after a change to see whether the generator honoured it."
+            ),
+            parameters={"type": "object", "properties": {}},
+            handler=preview,
+        )
+    ]
 
 
 def sanity_passes(v: Verdict) -> tuple[bool, list[str]]:
@@ -1164,6 +1204,7 @@ ROUND_TEMPLATE = register(
         default_models=default_models,
         min_versions_before_giving_up=3,
         sources=kind_sources,
+        extra_tools=preview_tools,
         shape_problems=shape_problems,
         apply_patch=apply_patch,
         code_checks=code_checks,

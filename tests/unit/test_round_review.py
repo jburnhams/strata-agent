@@ -322,6 +322,20 @@ def test_a_review_is_refused_until_the_gate_passes_then_ends_with_its_findings(
     assert [r.run_id for r in saved.list_reviews(db_session, root=tmp_path)] == [res.run.id]
 
 
+def test_a_blocked_review_says_why_and_keeps_what_it_found(kit_dir: Path, db_session: Session, tmp_path: Path) -> None:
+    finding = {"round": "kind", "severity": "blocker", "category": "visual", "title": "The round never appears",
+               "body": "A learner meets nothing to tap.", "evidence": "the screenshot could not be made"}  # fmt: skip
+    blocked = _c(1, "Complete", status="blocked", summary="No round loads.", findings=[finding],
+                 criteria=[{"criterion": c, "status": "unmet", "evidence": "nothing loads"} for c in harness.CRITERIA])  # fmt: skip
+    res = harness.run_round_review(
+        db_session, kit_dir, model="reviewer", solver_model="solver", llm_client=Reviewer([[blocked]]), root=tmp_path,
+        max_turns=2,
+    )  # fmt: skip
+    assert res.summary == ""
+    assert [f.title for f in res.findings] == ["The round never appears"]
+    assert any("No round loads." in n for n in res.notes)
+
+
 def test_the_reviewer_and_the_solver_must_differ(kit_dir: Path, db_session: Session, tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="different models"):
         harness.run_round_review(db_session, kit_dir, model="m", solver_model="m", root=tmp_path)

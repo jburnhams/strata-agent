@@ -248,6 +248,7 @@ def review(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
         "summary": res.summary,
         "findings": findings,
         "solver_disagreed": res.solver_disagreed,
+        "notes": res.notes,
     }
 
 
@@ -265,7 +266,8 @@ def review_passes(v: Verdict) -> tuple[bool, list[str]]:
         if f.get("severity") in ("blocker", "major") and f.get("category") not in ADVISORY_CATEGORIES
     ]
     if not v.get("completed"):
-        return False, ["the reviewer did not finish, so there is no review"]
+        why = [str(n) for n in cast(list[Any], v.get("notes") or [])]
+        return False, ["the reviewer did not finish, so there is no review", *why, *bad]
     return not bad, bad
 
 
