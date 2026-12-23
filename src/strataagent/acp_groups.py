@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 PREFIX = "acp-"
 DEFAULT_GROUPS = (
     "acp-small=google-ai-plan/gemini-helium,agy/gemini-helium,codex/gpt-6-luna,claude-code/haiku,small-fast;"
-    "acp-medium=google-ai-plan/gemini-4-hydrogen,agy/gemini-4-hydrogen,claude-code/sonnet,codex/gpt-6.1-terra,medium;"
+    "acp-medium=google-ai-plan/gemini-4-hydrogen,agy/gemini-4-hydrogen,claude-code/sonnet,codex/gpt-6.2-sol,medium;"
     "acp-large=claude-code/opus,codex/gpt-6.3-astra,agy/gemini-4-neon,large"
 )
 # How long a plan's figure is trusted before it is asked again.
