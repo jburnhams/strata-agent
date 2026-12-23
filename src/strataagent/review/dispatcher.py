@@ -338,6 +338,9 @@ def review_pr(
     split_refused = (
         f"large pull requests are reviewed {ON_REQUEST}: {_how_to_ask(rt)}" if gated and not rt.auto_large else ""
     )
+    # A large or follow-up review is the expensive kind: one somebody asked for runs on `requested_model`.
+    costly = prior is not None or size_reason(pr.additions + pr.deletions, pr.changed_files) is not None
+    requested_model = rt.requested_model if requested and costly and not (pinned or allow_closed) else ""
     why = skip_reason(
         pr,
         review_bots=review_bots,
@@ -368,6 +371,7 @@ def review_pr(
         fresh=fresh,
         requested=requested,
         split_refused=split_refused,
+        requested_model=requested_model,
     )
 
 
@@ -520,6 +524,7 @@ def _run_review(
     fresh: bool = False,
     requested: bool = False,
     split_refused: str = "",
+    requested_model: str = "",
 ) -> PrReview:
     """Run the review pipeline for the claimed row (or resume its run), with its first cohort frozen for every later attempt."""
     repo, number, head = row.repo, row.number, row.head_sha
@@ -550,6 +555,7 @@ def _run_review(
             "repo": repo, "number": number, "head_sha": head, "attempt": row.id, "pinned": pinned,
             **({"retrigger": True} if retrigger else {}), **({"fresh": True} if fresh else {}),
             **({"requested": True} if requested else {}), **({"split_refused": split_refused} if split_refused else {}),
+            **({"requested_model": requested_model} if requested_model else {}),
         }  # fmt: skip
     rt, run_input = admit_live_review(
         s,
@@ -575,6 +581,8 @@ def _run_review(
             s.commit()
     else:
         reserve_admission_pipeline(s, rt, row, run_input, pipeline=build_pipeline(rt))
+    reserved = s.get(PipelineRun, row.pipeline_run_id) if row.pipeline_run_id is not None else None
+    prun_input = reserved.input_json if reserved is not None else "{}"
     workdir = workdir_for(rt, repo, number, head, row.id)
     status: ReviewStatus | None = None
     if (
@@ -586,7 +594,8 @@ def _run_review(
             repo,
             number,
             head,
-            modelshare.label(rt, repo, number),
+            # From the pipeline's input, so a resumed review names the model it started with.
+            str(policy.parsed_input(prun_input).get("requested_model") or "") or modelshare.label(rt, repo, number),
             prior_head_sha=prior.last_head_sha if prior is not None else "",
             details_base=rt.details_url,
         )

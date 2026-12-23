@@ -26,6 +26,8 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_auto_large   `false` (default): the poller does not split a large pull request between reviewers; an authorised
                       `@<bot> review` comment (or `review run`) does. `true` splits it without being asked.
   review_auto_followup `false` (default): a later push of a reviewed pull request is reviewed only when asked the same way.
+  review_requested_model  model of a large or follow-up review that was asked for (default the `free` group; `free-medium`,
+                      or `free:<model>` to try one first; empty: `review_model`, as any other review).
   review_large        `true` (default) reviews a pull request over 1,500 changed lines or 40 files by splitting it between reviewers, each reading
                       its share in pages; `false` skips it, as before 2026-12-11 (docs/review.md, "Large pull requests").
   review_split_chars  a pull request under the size limits whose diff is over this many characters is split between reviewers (as a large one
@@ -190,6 +192,14 @@ def _review_model(value: str) -> str:
     return modelshare.canonical(value.strip())
 
 
+def _requested_model(value: str) -> str:
+    """One model id or group, or empty: it is used as written, with no draw between alternatives."""
+    model = value.strip()
+    if "|" in model or (model and model.endswith(":")):
+        raise ValueError(f"review_requested_model is one model or group such as free or free:<model>, not {value!r}")
+    return model
+
+
 def _review_sandbox_runner(value: str) -> str:
     """Empty, or runner names that can reach a checkout, as alternatives separated by `|`: each pull request draws one."""
     names = [a.strip() for a in value.split("|")]
@@ -338,6 +348,7 @@ SETTINGS = Settings(
         Setting("review_large", default="true", normalise=boolean),
         Setting("review_auto_large", default="false", normalise=boolean),
         Setting("review_auto_followup", default="false", normalise=boolean),
+        Setting("review_requested_model", default="free", normalise=_requested_model),
         Setting("review_large_max_comments", default="none", normalise=_large_max_comments),
         Setting("review_report_findings", default="false", normalise=boolean),
         Setting("review_tool_shares", default="", normalise=_tool_shares),
@@ -447,6 +458,10 @@ def review_auto_large() -> bool:
 
 def review_auto_followup() -> bool:
     return SETTINGS.get("review_auto_followup") == "true"
+
+
+def review_requested_model() -> str:
+    return SETTINGS.get("review_requested_model")
 
 
 def review_compaction() -> tuple[int, int] | None:

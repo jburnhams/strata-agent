@@ -2,6 +2,16 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-23
+
+**Large and follow-up reviews that are asked for run on the free group**
+Jonathan: use the free group for them.
+
+- `src/strataagent/settings.py`: **new** `review_requested_model`, default `free`.
+- `review/dispatcher.py`, `review/modelshare.py`: the model goes into that review's data and the draw reads it.
+- `review/pipeline.py`: no switch up to a paid model, no resumed conversation on it. `review/runtime.py`, `review/policy.py`: wiring; `--model` wins.
+- `web/openapi.json`, mocks, tests, `docs/review.md`.
+
 ## 2026-12-22
 
 **Review fixes to acted-on findings, repeated complaints and verdicts**

@@ -121,6 +121,9 @@ class ReviewRuntime:
     # Not part of a review's frozen configuration: they decide whether it starts, not how it runs.
     auto_large: bool = True
     auto_followup: bool = True
+    # The model of a large or follow-up review that somebody asked for, in place of `model` ("" leaves it): the dispatcher puts it in
+    # that review's data, where the model draw reads it, so it is not part of the frozen configuration either.
+    requested_model: str = ""
     # Comments a large pull request posts at most; None is no limit.
     large_max_comments: int | None = DEFAULT_LARGE_MAX_COMMENTS
     # The reviewers get `ReportFindings` (review/tools.py): findings are recorded as they are made, a few per call (every reviewer, since 2026-12-15;
@@ -189,7 +192,9 @@ def engine_for(rt: ReviewRuntime, data: dict[str, Any]) -> str:
 def cope_for(rt: ReviewRuntime, data: dict[str, Any]) -> str:
     """How this pull request's reviews cope with a growing context: its draw among the alternatives, else the one setting."""
     alts = getattr(rt, "context_cope_alts", None)  # a runtime built without __init__ (tests) lacks the list
-    return choice.pick(alts, data, "context_cope") if alts else getattr(rt, "context_cope", "off")
+    cope = choice.pick(alts, data, "context_cope") if alts else getattr(rt, "context_cope", "off")
+    # The models above a requested review's free group are paid ones: it compacts where it would have switched up.
+    return "compact" if data.get("requested_model") and "switch" in cope else cope
 
 
 def context_limits(rt: ReviewRuntime) -> list[tuple[str, int]]:
@@ -362,7 +367,8 @@ def follow_up_context(
     # Nothing changed in the code and nobody replied: the earlier review's unposted findings are as true as they were, so they go
     # on to the post stage as they stand and no model is asked.
     passthrough = unchanged and not to_reconcile and bool(prior.carried)
-    resume = prior.resume_run_id is not None and not passthrough and not split
+    # A conversation is not handed to another provider's model: a review on `requested_model` starts its own.
+    resume = prior.resume_run_id is not None and not passthrough and not split and not data.get("requested_model")
     issue_comments = [c for c in rt.gh.issue_comments(repo, number) if MARKER not in c.body]
     fu.update(
         {
