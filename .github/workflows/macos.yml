@@ -44,10 +44,6 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --extra engines
       - name: Install vectorisation CLI tools (macOS)
-        if: matrix.os == 'macos-latest'
         run: brew install potrace librsvg
       - name: Unit tests with coverage (unit suite only)
         run: uv run pytest tests/unit --cov --cov-report=term --cov-report=xml
-      # The models are portable and a deployment may use the shared Postgres, so the database tests also run on a
-      # throwaway Postgres the run starts for itself (strata-python's --pg; needs the server binaries, which the
-      # Ubuntu image ships). SQLite alone would hide Postgres-only behaviour (types, time zones, locking).
