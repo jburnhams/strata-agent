@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-23
 
+**Round review handles checked rounds and shows what a template board draws**
+Every `verifier_check` template (53 of them) failed preview, review and sanity with `KeyError: 'places'`.
+
+- `roundreview/kit.py`: judges and shows a checked round's key; a reader is shown the board data under `stimulus`.
+- `roundreview/harness.py`: `Attempt` says how to answer such a round.
+
 **Round template authoring runs on an ACP group**
 The sanity reading asked strata-models directly, which does not know `acp-small`.
 

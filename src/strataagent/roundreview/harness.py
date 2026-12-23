@@ -410,7 +410,7 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                  {"type": "object", "properties": rid_param, "required": ["round"]}, screenshot, read_only=True),
         ToolSpec("Listen", "What a speech model hears in the audio clip of a line the round says before any answer (all of them, or one `line`).",
                  {"type": "object", "properties": {**rid_param, "line": {"type": "string"}}, "required": ["round"]}, listen, read_only=True),
-        ToolSpec("Attempt", "Answer a round as a learner would: `answer` is a tile id, or for a place round an object of place id to a list of piece ids. Your first answer is recorded.",
+        ToolSpec("Attempt", "Answer a round as a learner would: `answer` is a tile id, for a place round an object of place id to a list of piece ids, or for a board with neither (paints, a beat) the answer as a string, parts joined by `+`. Your first answer is recorded.",
                  {"type": "object", "properties": {**rid_param, "answer": {}}, "required": ["round", "answer"]}, attempt),
         ToolSpec("ShowKey", "After your Attempt: the keyed answer, each tile's feedback and how each wrong tile was made.",
                  {"type": "object", "properties": rid_param, "required": ["round"]}, show_key, read_only=True),
