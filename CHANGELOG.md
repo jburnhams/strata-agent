@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-23
 
+**The temporary strata-python git pin is gone**
+strata-python 1.0.30 is on PyPI with the `reasoning_effort` the pin was for.
+
+- `pyproject.toml`, `uv.lock`: `strata-python[db,svg]>=1.0.30`, no `[tool.uv.sources]`.
+
 **Model turns can come from an ACP agent.** Asked: a generic ACP ability for any agent job instead of strata-models, keeping as much turn information as possible.
 
 - **new** `src/strataagent/acp.py`: `AcpClient`, an `LlmClient` over `opencode acp` that hands the agent's tool calls to our engine, falls back to strata-models when the plan's allowance is spent.
