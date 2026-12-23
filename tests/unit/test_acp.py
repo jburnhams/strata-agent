@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +39,7 @@ class Fake:
 
 @pytest.fixture
 def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
+    monkeypatch.setenv("STRATA_AGENT_HOME", str(tmp_path / "home"))
     script = Path(__file__).parent.parent / "utils" / "fake_acp.py"
     command = stand_in(tmp_path, script)
     usage, prompts = tmp_path / "usage.jsonl", tmp_path / "prompts.jsonl"
@@ -131,12 +133,34 @@ class Direct:
         return llm.LlmResponse(text=f"polled {job_id}")
 
 
-def test_a_spent_allowance_moves_the_run_to_the_fallback(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+class Woken(Exception):
+    """Raised by the faked sleep: the call was about to wait."""
+
+
+def waits(client: acp.AcpClient, times: list[float], then: Callable[[], None] | None = None) -> None:
+    """Fake the client's sleep: note how long, then move the gate's clock on; after `then`, or give up without one."""
+    now = [time.time()]
+    client.gate.clock = lambda: now[0]
+
+    def sleep(seconds: float) -> None:
+        times.append(seconds)
+        if then is None:
+            raise Woken
+        now[0] += seconds + 1
+        then()
+
+    client.sleep = sleep
+
+
+def test_a_spent_allowance_waits_and_tries_again(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FAKE_ACP_ERROR", "You've reached your monthly allowance")
     client = fake(fallback=Direct())
-    assert client.complete(request()).text == "direct:small"
-    assert client.complete(request()).text == "direct:small"
-    assert len(fake.prompts()) == 1
+    slept: list[float] = []
+    waits(client, slept, lambda: monkeypatch.delenv("FAKE_ACP_ERROR"))
+    assert client.complete(request()).text != "direct:small"
+    assert len(slept) == 1 and 590 < slept[0] <= 600
+    assert len(fake.prompts()) == 2
+    assert client.gate.wait("plan") == 0
 
 
 def test_another_failure_is_raised(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -145,7 +169,7 @@ def test_another_failure_is_raised(fake: Fake, monkeypatch: pytest.MonkeyPatch) 
         fake(fallback=Direct()).complete(request())
 
 
-def test_a_passing_rate_limit_does_not_move_the_run_and_a_spent_model_rests(
+def test_a_passing_rate_limit_is_raised_and_a_spent_harness_is_left_alone(
     fake: Fake, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("FAKE_ACP_ERROR", "rate limit, try again")
@@ -153,8 +177,13 @@ def test_a_passing_rate_limit_does_not_move_the_run_and_a_spent_model_rests(
     with pytest.raises(llm.LlmInfrastructureError, match="rate limit"):
         client.complete(request())
     monkeypatch.setenv("FAKE_ACP_ERROR", "Free usage limit reached.")
-    assert client.complete(request(run_id=None)).text == "direct:small"
-    assert client.complete(request(run_id=None)).text == "direct:small"
+    waits(client, [])
+    with pytest.raises(Woken):
+        client.complete(request(run_id=None))
+    other = fake(fallback=Direct())  # another process: the same marks
+    waits(other, [])
+    with pytest.raises(Woken):
+        other.complete(request(run_id=None))
     assert len(fake.prompts()) == 2
 
 
@@ -248,19 +277,9 @@ def test_an_agent_id_goes_to_its_agent_whatever_the_backend() -> None:
     assert client.model_for("z-ai/glm-5.3:free") is None  # a strata-models id with a slash
 
 
-def test_the_fallback_is_asked_for_a_model_it_knows(fake: Fake) -> None:
-    asked: list[str] = []
-
-    class Recording(Direct):
-        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
-            asked.append(req.model)
-            return super().complete(req)
-
-    client = fake(fallback=Recording())
-    client._fall_back(request(model="agy/gemini-helium"))  # pyright: ignore[reportPrivateUsage]
-    client._fall_back(request(model="small"))  # pyright: ignore[reportPrivateUsage]
-    assert asked == [acp.FALLBACK_MODEL, "small"]
-    assert not client.holding(1)
+def test_an_unmapped_id_needs_strata_models(fake: Fake) -> None:
+    with pytest.raises(llm.LlmInfrastructureError, match="no ACP model"):
+        fake(models={}).complete(request())
 
 
 def test_agy_gets_our_prompt_and_tools_and_reports_usage_as_it_goes(

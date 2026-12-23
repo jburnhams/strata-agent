@@ -30,8 +30,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, cast
 
-from strataagent import llm
+from strataagent import acp_gate, llm
 from strataagent.acp_agents import HOLD_S, OPENCODE_PREFIXES, SERVER, Agent, Usage, UsageReader, agent_for, is_agent_id
+from strataagent.acp_gate import Gate
 from strataagent.acp_groups import Limits, Member
 
 log = logging.getLogger(__name__)
@@ -44,13 +45,12 @@ _EVICTED = "[Evicted one-turn image(s)"
 # The plan's own words for a used-up allowance. A passing rate limit is not one: the agent waits and retries those itself.
 _SPENT = re.compile(
     r"reached your (monthly|today's).*(allowance|limit)|usage limit reached|free-limit|quota (exceeded|exhausted|reached)|insufficient.quota"
-    r"|hit your (session|weekly|usage|monthly|opus|sonnet)[ a-z-]*limit",  # Claude Code and Codex
+    r"|exhausted your (capacity|quota)|resource.exhausted|hit your (session|weekly|usage|monthly|opus|sonnet)[ a-z-]*limit",  # Claude Code and Codex
     re.IGNORECASE,
 )
-# How long a spent model is not tried again by calls that belong to no run (and by new runs).
-SPENT_RETRY_S = 3600.0
+# How long a group member that failed, its allowance aside, is tried after the others.
+REST_S = 600.0
 DEFAULT_EFFORT = "low"
-FALLBACK_MODEL = "small-fast"  # what strata-models is asked for in place of an agent id it does not know
 
 
 def as_usage(steps: list[Usage]) -> llm.LlmUsage:
@@ -353,7 +353,7 @@ class _Conversation:
 
 class AcpClient:
     """`llm.LlmClient` over ACP. `models` maps a requested strata-models id to an agent model (`provider/model`); `*` is the rest, and
-    the value `strata-models` keeps that id on `fallback`, which also takes a conversation whose plan allowance is spent."""
+    the value `strata-models` keeps that id on `fallback`. An agent's work never moves there: with no allowance left, the call waits."""
 
     def __init__(
         self,
@@ -369,12 +369,15 @@ class AcpClient:
         groups: Mapping[str, list[Member]] | None = None,
         reserve: float = 0.0,
         limits: Limits | None = None,
+        gate: Gate | None = None,
     ) -> None:
         self.models = dict(models)
         self.groups = dict(groups or {})
         self.reserve = reserve
         self.limits = limits or Limits(agy=agy_command)
         self.random: Callable[[], float] = random.random
+        self.gate = gate or Gate()
+        self.sleep: Callable[[float], None] = time.sleep
         self._member: dict[tuple[str, int], str] = {}  # (group, run) to the member it is on
         self.fallback = fallback
         self.command = command
@@ -385,8 +388,7 @@ class AcpClient:
         self.usage_reader = usage_reader
         self._open: list[_Conversation] = []
         self._lock = threading.Lock()
-        self._spent: set[int] = set()  # runs moved to the fallback: they stay there
-        self._spent_models: dict[str, float] = {}  # model to when it may be tried again
+        self._failed: dict[str, float] = {}  # group member to when it stops being tried last
         atexit.register(self.close)
 
     def model_for(self, requested: str) -> str | None:
@@ -398,65 +400,88 @@ class AcpClient:
         model = self.models.get(name) or self.models.get("*")
         return None if model in (None, "strata-models") else model
 
-    def _usable(self, member: Member, held: str | None) -> bool:
-        """Not resting after a failure, and above the reserve unless the run is already on it."""
-        if not is_agent_id(member.model):
-            return True
-        if time.monotonic() < self._spent_models.get(member.model, 0.0):
+    def _low(self, member: Member, held: str | None) -> bool:
+        """Its plan is down to the reserve, and the run is not already on it."""
+        if member.model == held or not self.reserve:
             return False
-        if member.model == held:
-            return True
-        left = self.limits.left(member.model) if self.reserve else None
-        return left is None or left > self.reserve
+        left = self.limits.left(member.model)
+        return left is not None and left <= self.reserve
+
+    def _ask(self, model: str, req: llm.LlmRequest) -> llm.LlmResponse | None:
+        """One turn on the agent, or None when its harness has no allowance: found now, or not yet due another try."""
+        name = acp_gate.harness(model)
+        probe = self.gate.claim(name)
+        if probe is None:
+            return None
+        try:
+            response = self._agent_turn(model, req)
+        except AllowanceSpent as e:
+            log.warning("acp: %s has no allowance: %s", name, e)
+            self.gate.block(name)
+            return None
+        if probe:
+            self.gate.clear(name)
+        return response
+
+    def _pause(self, what: str, models: list[str]) -> None:
+        """Sleep until the first of these harnesses is due another try, or for the whole interval when none is marked spent."""
+        waits = [w for m in models if (w := self.gate.wait(acp_gate.harness(m))) > 0]
+        seconds = max(1.0, min(waits, default=self.gate.every))
+        log.warning("acp: no allowance for %s, trying again in %d s", what, int(seconds))
+        self.sleep(seconds)
 
     def _draw(self, members: list[Member]) -> list[Member]:
         """OpenCode's members first, as listed: its plan has an allowance of its own. Then the other agents in a random order, one with
-        more of its plan left the likelier to come sooner, then the strata-models members in theirs. A plan that does not say what it
+        more of its plan left the likelier to come sooner. A plan that does not say what it
         has left is weighted as the average of those that do."""
         first = [m for m in members if m.model.startswith(OPENCODE_PREFIXES)]
-        agents = [m for m in members if is_agent_id(m.model) and m not in first]
+        agents = [m for m in members if m not in first]
         left = {m.model: self.limits.left(m.model) for m in agents}
         known = [v for v in left.values() if v is not None]
         unknown = sum(known) / len(known) if known else 100.0
         weight = {m: max(unknown if v is None else v, 0.01) for m, v in left.items()}
         drawn = sorted(agents, key=lambda m: self.random() ** (1.0 / weight[m.model]), reverse=True)
-        return first + drawn + [m for m in members if not is_agent_id(m.model)]
+        return first + drawn
 
     def _group(self, name: str, req: llm.LlmRequest) -> llm.LlmResponse:
-        """The group's agents, OpenCode's first and the rest in a weighted random order, its strata-models group last. A run stays on the one that served it until that one fails; the reserve keeps new runs
-        off a low plan but does not move a run already on it."""
+        """The group's agents, OpenCode's first and the rest in a weighted random order. A run stays on the one that served it until that
+        one fails; the reserve keeps new runs off a low plan but does not move a run already on it. When none can take it for want of
+        allowance, wait and go round again."""
         key = (name, req.run_id if req.run_id is not None else -1)
         members = self.groups[name]
-        held = self._member.get(key) if req.run_id is not None else None
-        order = sorted(self._draw(members), key=lambda m: m.model != held)
-        failure: llm.LlmError | None = None
-        for i, member in enumerate(order):
-            last = i == len(order) - 1
-            if not last and not self._usable(member, held):
-                continue
-            asked = req.model_copy(
-                update={"model": member.model, "reasoning_effort": member.effort or req.reasoning_effort}
+        while True:
+            held = self._member.get(key) if req.run_id is not None else None
+            order = sorted(
+                self._draw(members),
+                key=lambda m: (time.monotonic() < self._failed.get(m.model, 0.0), m.model != held),
             )
-            try:
-                if is_agent_id(member.model):
-                    response = self._agent_turn(member.model, asked)
-                elif self.fallback is not None:
-                    response = self.fallback.complete(asked)
-                else:
+            failure: llm.LlmError | None = None
+            short = False  # some member was passed over for its allowance
+            for member in order:
+                if self._low(member, held):
+                    short = True
                     continue
-            except llm.ContextOverflowError:
-                raise
-            except llm.LlmError as e:
-                if not is_agent_id(member.model):
+                asked = req.model_copy(
+                    update={"model": member.model, "reasoning_effort": member.effort or req.reasoning_effort}
+                )
+                try:
+                    response = self._ask(member.model, asked)
+                except llm.ContextOverflowError:
                     raise
-                log.warning("acp: %s of %s failed, trying the next: %s", member.model, name, e)
-                self._spent_models[member.model] = time.monotonic() + SPENT_RETRY_S
-                failure = e
-                continue
-            if req.run_id is not None:
-                self._member[key] = member.model
-            return response
-        raise failure or llm.LlmInfrastructureError(f"no member of {name} can be asked")
+                except llm.LlmError as e:
+                    log.warning("acp: %s of %s failed, trying the next: %s", member.model, name, e)
+                    self._failed[member.model] = time.monotonic() + REST_S
+                    failure = e
+                    continue
+                if response is None:
+                    short = True
+                    continue
+                if req.run_id is not None:
+                    self._member[key] = member.model
+                return response
+            if failure is not None and not short:
+                raise failure
+            self._pause(name, [m.model for m in members])
 
     def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
         name = llm.split_fallback(req.model)[0].partition(":")[0]
@@ -465,19 +490,13 @@ class AcpClient:
         model = self.model_for(req.model)
         if model in self.groups:
             return self._group(model, req)
-        resting = self.fallback is not None and time.monotonic() < self._spent_models.get(model or "", 0.0)
-        if model is None or req.run_id in self._spent or resting:
-            return self._fall_back(req)
-        try:
-            return self._agent_turn(model, req)
-        except AllowanceSpent as e:
+        if model is None:
             if self.fallback is None:
-                raise
-            log.warning("acp: %s; asking strata-models instead", e)
-            self._spent_models[model] = time.monotonic() + SPENT_RETRY_S
-            if req.run_id is not None:
-                self._spent.add(req.run_id)
-            return self._fall_back(req)
+                raise llm.LlmInfrastructureError(f"no ACP model for {req.model!r} and no strata-models")
+            return self.fallback.complete(req)
+        while (response := self._ask(model, req)) is None:
+            self._pause(model, [model])
+        return response
 
     def _agent_turn(self, model: str, req: llm.LlmRequest) -> llm.LlmResponse:
         """One turn on an agent, keeping it for the next while it waits on tool results."""
@@ -494,13 +513,6 @@ class AcpClient:
         else:
             conversation.agent.close()
         return response
-
-    def _fall_back(self, req: llm.LlmRequest) -> llm.LlmResponse:
-        if self.fallback is None:
-            raise llm.LlmInfrastructureError(f"no ACP model for {req.model!r} and no fallback")
-        if is_agent_id(llm.split_fallback(req.model)[0]):
-            req = req.model_copy(update={"model": FALLBACK_MODEL})
-        return self.fallback.complete(req)
 
     def _take(self, key: tuple[str, str, str], req: llm.LlmRequest) -> _Conversation:
         """The open conversation this request extends, with its held calls answered; else a new one."""
@@ -645,7 +657,8 @@ class AcpClient:
     def answers_now(self, model: str) -> bool:
         """A plan has no batch price, and a held agent lives in this process: the engine takes these turns at once, whatever the
         run's priority, instead of parking the run on a job."""
-        return self.model_for(model) is not None
+        name = llm.split_fallback(model)[0].partition(":")[0]
+        return name in self.groups or self.model_for(model) is not None
 
     def submit_async(self, req: llm.LlmRequest) -> int:
         """Only for a model that stays on strata-models (see `answers_now`)."""

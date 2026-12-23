@@ -13,6 +13,7 @@ Code faults were buried in run summaries, and a run killed from outside at an ho
 **The temporary strata-python git pin is gone**
 strata-python 1.0.30 is on PyPI with the `reasoning_effort` the pin was for.
 
+- Work sent over ACP no longer moves to strata-models: a spent plan is waited for, tried again once every 10 minutes per harness across processes, and groups hold agents only.
 - Review effort can be alternatives (`none|low|medium`), drawn per pull request and recorded, to compare time, tokens and findings.
 - Model groups over ACP: `acp-small`, `acp-medium`, `acp-large` give each run its OpenCode member first (an allowance of its own), else one at random weighted by what each plan has left, with failover and a 10% reserve of each plan's 5-hour window and week (`acp_groups`, `acp_reserve_percent`).
 - `claude-code/<model>` and `codex/<model>` run jobs on the Claude and ChatGPT sign-ins over ACP (`acp_claude_command`, `acp_codex_command`).
