@@ -307,3 +307,68 @@ def test_reviews_can_use_acp_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.llm_backend() == "strata-models"
     assert models_of(clients.make_client(backend=settings.review_llm_backend())) == settings.acp_models()
     assert models_of(clients.make_client()) == {}
+
+
+def test_claude_code_and_codex_ids_name_their_agents() -> None:
+    for prefix, kind in (("claude-code/", acp_agents.ClaudeCode), ("codex/", acp_agents.Codex)):
+        agent, name = acp_agents.agent_for(prefix + "m", opencode="o", agy="a")
+        assert (type(agent), name) == (kind, "m")
+    assert (
+        acp_agents.reviewer_label("x", ["claude-code/sonnet", "codex/gpt"]) == "Claude Code sonnet, Codex gpt via ACP"
+    )
+
+
+def test_claude_code_gets_only_our_tools_and_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    agent = acp_agents.ClaudeCode("claude-agent-acp")
+    env, servers = agent.prepare(tmp_path, "be brief", "http://x/mcp")
+    assert "ANTHROPIC_API_KEY" not in env
+    assert "CLAUDECODE" not in env
+    assert [s["name"] for s in servers] == ["keel"]
+    meta = agent.session_extra("be brief")["_meta"]
+    assert meta["systemPrompt"] == "be brief"
+    assert meta["claudeCode"]["options"]["tools"] == []
+
+
+def test_claude_code_usage_is_read_once_per_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    log = tmp_path / "projects" / "p" / "s1.jsonl"
+    log.parent.mkdir(parents=True)
+    used = {"input_tokens": 2, "output_tokens": 3, "cache_read_input_tokens": 5, "cache_creation_input_tokens": 7}
+    row = json.dumps({"type": "assistant", "message": {"id": "m1", "usage": used}})
+    log.write_text(f"{row}\n{row}\n{{half", encoding="utf-8")
+    assert acp_agents.ClaudeCode("c").steps("s1") == [{"input": 2, "output": 3, "cache": {"read": 5, "write": 7}}]
+
+
+def test_codex_is_locked_down_and_its_usage_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    (tmp_path / "config.toml").write_text('[mcp_servers.node_repl]\ncommand = "x"\n', encoding="utf-8")
+    env, servers = acp_agents.Codex("codex-acp").prepare(tmp_path, "be brief", "http://x/mcp")
+    config = json.loads(env["CODEX_CONFIG"])
+    assert servers == []
+    assert config["mcp_servers"]["node_repl"] == {"enabled": False}
+    assert config["mcp_servers"]["keel"]["default_tools_approval_mode"] == "approve"
+    assert config["features"]["shell_tool"] is False
+    used = {"input_tokens": 10, "cached_input_tokens": 4, "output_tokens": 6, "reasoning_output_tokens": 2}
+    info = {"last_token_usage": used, "total_token_usage": {"total_tokens": 16}}
+    row = json.dumps({"payload": {"type": "token_count", "info": info}})
+    log = tmp_path / "sessions" / "2026" / "rollout-x-s1.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text(f"{row}\n{row}\n", encoding="utf-8")
+    assert acp_agents.Codex("c").steps("s1") == [{"input": 6, "output": 4, "reasoning": 2, "cache": {"read": 4}}]
+    (tmp_path / "config.toml").unlink()
+    assert acp_agents.Codex("c").prepare(tmp_path, "s", "u")[0]["CODEX_CONFIG"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "You've hit your weekly limit \u00b7 resets 9pm",
+        "You've hit your session limit",
+        "You've hit your usage limit. Upgrade to Pro.",
+        "Individual quota reached. Resets in 3h.",
+    ],
+)
+def test_each_plans_used_up_wording_is_recognised(message: str) -> None:
+    assert acp._SPENT.search(message)  # pyright: ignore[reportPrivateUsage]

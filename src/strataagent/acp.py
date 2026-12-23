@@ -41,7 +41,8 @@ USAGE_WAIT_S = 20.0
 _EVICTED = "[Evicted one-turn image(s)"
 # The plan's own words for a used-up allowance. A passing rate limit is not one: the agent waits and retries those itself.
 _SPENT = re.compile(
-    r"reached your (monthly|today's).*(allowance|limit)|usage limit reached|free-limit|quota (exceeded|exhausted)|insufficient.quota",
+    r"reached your (monthly|today's).*(allowance|limit)|usage limit reached|free-limit|quota (exceeded|exhausted|reached)|insufficient.quota"
+    r"|hit your (session|weekly|usage|monthly|opus|sonnet)[ a-z-]*limit",  # Claude Code and Codex
     re.IGNORECASE,
 )
 # How long a spent model is not tried again by calls that belong to no run (and by new runs).
@@ -172,7 +173,9 @@ class _Process:
         self.effort: str | None = None  # what the agent was set to
         try:
             self.request("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
-            session = self.request("session/new", {"cwd": self.cwd, "mcpServers": servers})
+            session = self.request(
+                "session/new", {"cwd": self.cwd, "mcpServers": servers, **agent.session_extra(system)}
+            )
             self.session_id = str(session["sessionId"])
             configured = self._configure("model", model)  # the options that follow are this model's
             options = [o.get("id") for o in cast(list[dict[str, Any]], configured.get("configOptions") or [])]
@@ -349,6 +352,8 @@ class AcpClient:
         fallback: llm.LlmClient | None = None,
         command: str = "opencode",
         agy_command: str = "agy",
+        claude_command: str = "claude-agent-acp",
+        codex_command: str = "codex-acp",
         timeout: float = 1800.0,
         usage_reader: UsageReader | None = None,
     ) -> None:
@@ -356,6 +361,8 @@ class AcpClient:
         self.fallback = fallback
         self.command = command
         self.agy_command = agy_command
+        self.claude_command = claude_command
+        self.codex_command = codex_command
         self.timeout = timeout
         self.usage_reader = usage_reader
         self._open: list[_Conversation] = []
@@ -430,7 +437,14 @@ class AcpClient:
                 return found
             found.agent.close()
         model = key[0]
-        kind, name = agent_for(model, opencode=self.command, agy=self.agy_command, usage_reader=self.usage_reader)
+        kind, name = agent_for(
+            model,
+            opencode=self.command,
+            agy=self.agy_command,
+            claude=self.claude_command,
+            codex=self.codex_command,
+            usage_reader=self.usage_reader,
+        )
         agent = _Process(kind, name, req.system, req.tools, req.reasoning_effort)
         conversation = _Conversation(agent, key, list(messages))
         try:

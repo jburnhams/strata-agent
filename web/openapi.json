@@ -5538,6 +5538,14 @@
       "title": "Acp Agy Command",
       "type": "string"
      },
+     "acp_claude_command": {
+      "title": "Acp Claude Command",
+      "type": "string"
+     },
+     "acp_codex_command": {
+      "title": "Acp Codex Command",
+      "type": "string"
+     },
      "acp_command": {
       "title": "Acp Command",
       "type": "string"
@@ -5899,7 +5907,9 @@
      "review_llm_backend",
      "acp_models",
      "acp_command",
-     "acp_agy_command"
+     "acp_agy_command",
+     "acp_claude_command",
+     "acp_codex_command"
     ],
     "title": "StrataAgentSettings",
     "type": "object"

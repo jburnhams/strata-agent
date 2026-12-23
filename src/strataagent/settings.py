@@ -11,6 +11,8 @@
   acp_models        `requested=agent-model` pairs for `llm_backend=acp`; `*` is the rest and the value `strata-models` keeps an id there.
   acp_command       OpenCode's executable (default `opencode`).
   acp_agy_command   Antigravity's executable, for `agy/<model>` ids (default `agy`).
+  acp_claude_command  Claude Code's ACP adapter, for `claude-code/<model>` ids (default `claude-agent-acp`).
+  acp_codex_command   Codex's ACP adapter, for `codex/<model>` ids (default `codex-acp`).
 
 Pull-request review (`strata-agent review`, see docs/review.md); the GitHub token is `GITHUB_TOKEN` or `GH_TOKEN`, never a setting:
 
@@ -447,6 +449,8 @@ SETTINGS = Settings(
         Setting("acp_models", default="*=google-ai-plan/gemini-helium", normalise=_acp_models),
         Setting("acp_command", default="opencode", normalise=non_empty),
         Setting("acp_agy_command", default="agy", normalise=non_empty),
+        Setting("acp_claude_command", default="claude-agent-acp", normalise=non_empty),
+        Setting("acp_codex_command", default="codex-acp", normalise=non_empty),
     ],
 )
 
@@ -468,6 +472,14 @@ def acp_models() -> dict[str, str]:
 
 def acp_command() -> str:
     return SETTINGS.get("acp_command")
+
+
+def acp_claude_command() -> str:
+    return SETTINGS.get("acp_claude_command")
+
+
+def acp_codex_command() -> str:
+    return SETTINGS.get("acp_codex_command")
 
 
 def acp_agy_command() -> str:

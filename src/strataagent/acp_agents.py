@@ -6,8 +6,10 @@ import json
 import logging
 import os
 import shlex
+import shutil
 import subprocess
 import sys
+import tomllib
 from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
@@ -41,8 +43,9 @@ def read_usage(command: str, session_id: str) -> list[Usage]:
 
 def reviewer_label(requested: str, answered: list[str]) -> str:
     """What to call the reviewer: the model asked for, unless ACP agents answered, which are then named (`agy gemini-helium via ACP`)."""
+    agents = {AGY: "agy", CLAUDE: "Claude Code", CODEX: "Codex"}
     names = [
-        f"{'agy' if m.startswith(AGY) else 'OpenCode'} {m.partition('/')[2]}"
+        f"{agents.get(m.partition('/')[0] + '/', 'OpenCode')} {m.partition('/')[2]}"
         for m in dict.fromkeys(answered)
         if is_agent_id(m)
     ]
@@ -66,6 +69,10 @@ class Agent:
     def prepare(self, workspace: Path, system: str, url: str) -> tuple[dict[str, str], list[dict[str, Any]]]:
         """Set up the empty `workspace` the agent runs in. Returns its environment and the `mcpServers` of `session/new`."""
         raise NotImplementedError
+
+    def session_extra(self, system: str) -> dict[str, Any]:
+        """Extra parameters of `session/new`."""
+        return {}
 
     def permits(self, tool: str) -> bool:
         """False for a tool call that must never have run."""
@@ -180,19 +187,168 @@ class Antigravity(Agent):
         return list(self._steps)
 
 
+def _plan_env(*secrets: str) -> dict[str, str]:
+    """The environment without API keys (the plan is what pays) and without the marks of a session we may be inside."""
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if k not in secrets and k != "CLAUDECODE" and not k.startswith("CLAUDE_CODE_")
+    }
+
+
+class ClaudeCode(Agent):
+    """`claude-agent-acp`, the Claude Agent SDK over ACP, on the Claude Code sign-in. Usage is read from the session's own log."""
+
+    def argv(self) -> list[str]:
+        return [self.command]
+
+    def prepare(self, workspace: Path, system: str, url: str) -> tuple[dict[str, str], list[dict[str, Any]]]:
+        env = _plan_env("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+        if cli := shutil.which("claude"):
+            env["CLAUDE_CODE_EXECUTABLE"] = cli
+        return env, [{"type": "http", "name": SERVER, "url": url, "headers": []}]
+
+    def session_extra(self, system: str) -> dict[str, Any]:
+        # No tools of its own, none of the user's settings, memory or MCP servers: only what we give it.
+        options = {"tools": [], "settingSources": [], "strictMcpConfig": True, "allowedTools": [f"mcp__{SERVER}"]}
+        return {"_meta": {"systemPrompt": system or "Follow the instructions.", "claudeCode": {"options": options}}}
+
+    def steps(self, session_id: str) -> list[Usage]:
+        root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+        seen: dict[str, Usage] = {}  # one message is logged once per content block
+        for log_file in root.glob(f"*/{session_id}.jsonl"):
+            for row in _rows(log_file):
+                message = cast(dict[str, Any], row.get("message") or {})
+                used = cast(dict[str, int], message.get("usage") or {})
+                if row.get("type") == "assistant" and used:
+                    seen[str(message.get("id"))] = {
+                        "input": used.get("input_tokens", 0),
+                        "output": used.get("output_tokens", 0),
+                        "cache": {
+                            "read": used.get("cache_read_input_tokens", 0),
+                            "write": used.get("cache_creation_input_tokens", 0),
+                        },
+                    }
+        return list(seen.values())
+
+
+# Codex's own tools and add-ons, all off: it is to act only through ours.
+_CODEX_OFF = (
+    "shell_tool",
+    "unified_exec",
+    "apps",
+    "plugins",
+    "remote_plugin",
+    "multi_agent",
+    "computer_use",
+    "browser_use",
+    "browser_use_external",
+    "in_app_browser",
+    "image_generation",
+    "goals",
+    "sleep_tool",
+    "view_image",
+    "code_mode_host",
+    "tool_suggest",
+    "hooks",
+)
+
+
+class Codex(Agent):
+    """`codex-acp` on the ChatGPT sign-in. Our system prompt goes in as developer instructions; usage is read from the session's log."""
+
+    effort_option = "reasoning_effort"
+
+    def argv(self) -> list[str]:
+        return [self.command]
+
+    def prepare(self, workspace: Path, system: str, url: str) -> tuple[dict[str, str], list[dict[str, Any]]]:
+        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        try:
+            users = tomllib.loads((home / "config.toml").read_text(encoding="utf-8")).get("mcp_servers", {})
+        except (OSError, ValueError):
+            users = {}
+        servers: dict[str, Any] = {name: {"enabled": False} for name in cast(dict[str, Any], users)}
+        # Given here, not in `session/new`, so its calls can be approved in advance: with `never` they are refused otherwise.
+        servers[SERVER] = {"url": url, "default_tools_approval_mode": "approve", "tool_timeout_sec": int(HOLD_S)}
+        config = {
+            "developer_instructions": system,
+            "approval_policy": "never",
+            "sandbox_mode": "read-only",
+            "web_search": "disabled",
+            "project_doc_max_bytes": 0,
+            "mcp_servers": servers,
+            "features": dict.fromkeys(_CODEX_OFF, False),
+        }
+        env = _plan_env("OPENAI_API_KEY", "CODEX_API_KEY")
+        env["CODEX_CONFIG"] = json.dumps(config)
+        if cli := shutil.which("codex"):
+            env["CODEX_PATH"] = cli
+        return env, []
+
+    def steps(self, session_id: str) -> list[Usage]:
+        root = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "sessions"
+        out: list[Usage] = []
+        total: object = None
+        for log_file in root.glob(f"**/rollout-*{session_id}.jsonl"):
+            for row in _rows(log_file):
+                payload = cast(dict[str, Any], row.get("payload") or {})
+                info = cast(dict[str, Any], payload.get("info") or {})
+                used = cast(dict[str, int], info.get("last_token_usage") or {})
+                # the same count is logged again when only the rate limits moved
+                if payload.get("type") != "token_count" or not used or info.get("total_token_usage") == total:
+                    continue
+                total = info.get("total_token_usage")
+                cached = used.get("cached_input_tokens", 0)
+                thought = used.get("reasoning_output_tokens", 0)
+                out.append(
+                    {
+                        "input": used.get("input_tokens", 0) - cached,
+                        "output": used.get("output_tokens", 0) - thought,
+                        "reasoning": thought,
+                        "cache": {"read": cached},
+                    }
+                )
+        return out
+
+
+def _rows(path: Path) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            out.append(cast(dict[str, Any], json.loads(line)))
+        except ValueError:
+            continue  # a line still being written
+    return out
+
+
 AGY = "agy/"
+CLAUDE = "claude-code/"
+CODEX = "codex/"
 # The ids that name an agent outright. Listed, not "anything with a slash": strata-models has ids such as `vendor/model` too.
-AGENT_PREFIXES = (AGY, "google-ai-plan/", "opencode/")
+AGENT_PREFIXES = (AGY, CLAUDE, CODEX, "google-ai-plan/", "opencode/")
 
 
 def is_agent_id(model: str) -> bool:
     return model.startswith(AGENT_PREFIXES)
 
 
-def agent_for(model: str, *, opencode: str, agy: str, usage_reader: UsageReader | None = None) -> tuple[Agent, str]:
+def agent_for(
+    model: str,
+    *,
+    opencode: str,
+    agy: str,
+    claude: str = "claude-agent-acp",
+    codex: str = "codex-acp",
+    usage_reader: UsageReader | None = None,
+) -> tuple[Agent, str]:
     """The agent that serves `model`, and the model's name to that agent."""
     if model.startswith(AGY):
         return Antigravity(agy), model.removeprefix(AGY)
+    if model.startswith(CLAUDE):
+        return ClaudeCode(claude), model.removeprefix(CLAUDE)
+    if model.startswith(CODEX):
+        return Codex(codex), model.removeprefix(CODEX)
     if "/" not in model:
         raise llm.LlmError(f"an agent model is provider/model or {AGY}model, not {model!r}")
     return OpenCode(opencode, usage_reader), model
