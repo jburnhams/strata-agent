@@ -5534,6 +5534,10 @@
    },
    "StrataAgentSettings": {
     "properties": {
+     "acp_agy_command": {
+      "title": "Acp Agy Command",
+      "type": "string"
+     },
      "acp_command": {
       "title": "Acp Command",
       "type": "string"
@@ -5889,7 +5893,8 @@
      "authoring_flashtap_dir",
      "llm_backend",
      "acp_models",
-     "acp_command"
+     "acp_command",
+     "acp_agy_command"
     ],
     "title": "StrataAgentSettings",
     "type": "object"

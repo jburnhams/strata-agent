@@ -8,7 +8,8 @@
   llm_backend       who takes model turns: `strata-models` (default) or `acp`, an ACP agent (OpenCode) on its own plan sign-in,
                     with strata-models as the fallback when the plan's allowance is spent (docs/acp.md).
   acp_models        `requested=agent-model` pairs for `llm_backend=acp`; `*` is the rest and the value `strata-models` keeps an id there.
-  acp_command       the ACP agent's executable (default `opencode`).
+  acp_command       OpenCode's executable (default `opencode`).
+  acp_agy_command   Antigravity's executable, for `agy/<model>` ids (default `agy`).
 
 Pull-request review (`strata-agent review`, see docs/review.md); the GitHub token is `GITHUB_TOKEN` or `GH_TOKEN`, never a setting:
 
@@ -439,6 +440,7 @@ SETTINGS = Settings(
         Setting("llm_backend", default="strata-models", normalise=_llm_backend),
         Setting("acp_models", default="*=google-ai-plan/gemini-4-neon", normalise=_acp_models),
         Setting("acp_command", default="opencode", normalise=non_empty),
+        Setting("acp_agy_command", default="agy", normalise=non_empty),
     ],
 )
 
@@ -455,6 +457,10 @@ def acp_models() -> dict[str, str]:
 
 def acp_command() -> str:
     return SETTINGS.get("acp_command")
+
+
+def acp_agy_command() -> str:
+    return SETTINGS.get("acp_agy_command")
 
 
 def models_url() -> str:

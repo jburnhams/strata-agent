@@ -1,6 +1,7 @@
 """The ACP backend against a real process and real HTTP (`tests/utils/fake_acp.py`); only OpenCode and its model are stood in for."""
 
 import json
+import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -9,9 +10,21 @@ from typing import Any
 
 import pytest
 
-from strataagent import acp, clients, llm, settings
+from strataagent import acp, acp_agents, clients, llm, settings
 
 TOOL = {"name": "lookup", "description": "Look up a word", "parameters": {"type": "object"}}
+
+
+def stand_in(folder: Path, script: Path) -> Path:
+    """An executable that runs `script` with this interpreter, on any system."""
+    if sys.platform == "win32":
+        command = folder / "agent.cmd"
+        command.write_text(f'@"{sys.executable}" "{script}" %*\n', encoding="utf-8")
+    else:
+        command = folder / "agent"
+        command.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+        command.chmod(0o755)
+    return command
 
 
 @dataclass
@@ -26,9 +39,7 @@ class Fake:
 @pytest.fixture
 def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
     script = Path(__file__).parent.parent / "utils" / "fake_acp.py"
-    command = tmp_path / "opencode"
-    command.write_text(f'#!/bin/sh\nexec {sys.executable} {script} "$@"\n', encoding="utf-8")
-    command.chmod(0o755)
+    command = stand_in(tmp_path, script)
     usage, prompts = tmp_path / "usage.jsonl", tmp_path / "prompts.jsonl"
     monkeypatch.setenv("FAKE_ACP_USAGE", str(usage))
     monkeypatch.setenv("FAKE_ACP_PROMPTS", str(prompts))
@@ -38,7 +49,9 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
 
     def build(**kwargs: Any) -> acp.AcpClient:
         models = kwargs.pop("models", {"*": "plan/model"})
-        return acp.AcpClient(models, command=str(command), usage_reader=lambda _sid: lines(usage), **kwargs)
+        return acp.AcpClient(
+            models, command=str(command), agy_command=str(command), usage_reader=lambda _sid: lines(usage), **kwargs
+        )
 
     return Fake(build, lambda: lines(prompts))
 
@@ -61,7 +74,6 @@ def answered(req: llm.LlmRequest, resp: llm.LlmResponse, *results: str) -> list[
     return [*req.messages, {"role": "assistant", "content": resp.text, "tool_calls": calls}, *replies]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is started through a shell script")
 def test_tool_turns_are_handed_to_the_caller_and_settled(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FAKE_ACP_STEPS", json.dumps([[["lookup", {"w": "a"}], ["lookup", {"w": "b"}]]]))
     client = fake()
@@ -84,7 +96,6 @@ def test_tool_turns_are_handed_to_the_caller_and_settled(fake: Fake, monkeypatch
     assert fake.prompts()[0]["system"] == "be brief"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is started through a shell script")
 def test_a_changed_history_starts_again_with_it_written_out(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FAKE_ACP_STEPS", json.dumps([[["lookup", {}]]]))
     client = fake()
@@ -99,7 +110,6 @@ def test_a_changed_history_starts_again_with_it_written_out(fake: Fake, monkeypa
     client.close()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is started through a shell script")
 def test_a_finished_run_stops_its_agent(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FAKE_ACP_STEPS", json.dumps([[["lookup", {}]]]))
     client = fake()
@@ -119,7 +129,6 @@ class Direct:
         return llm.LlmResponse(text=f"polled {job_id}")
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is started through a shell script")
 def test_a_spent_allowance_moves_the_run_to_the_fallback(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FAKE_ACP_ERROR", "You've reached your monthly allowance")
     client = fake(fallback=Direct())
@@ -128,14 +137,12 @@ def test_a_spent_allowance_moves_the_run_to_the_fallback(fake: Fake, monkeypatch
     assert len(fake.prompts()) == 1
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is started through a shell script")
 def test_another_failure_is_raised(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FAKE_ACP_ERROR", "boom")
     with pytest.raises(llm.LlmInfrastructureError, match="boom"):
         fake(fallback=Direct()).complete(request())
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is started through a shell script")
 def test_a_passing_rate_limit_does_not_move_the_run_and_a_spent_model_rests(
     fake: Fake, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -168,7 +175,6 @@ def test_an_acp_model_answers_now_and_only_the_rest_is_batched(fake: Fake) -> No
         client.poll_async(1)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is started through a shell script")
 def test_every_step_keeps_its_usage_and_an_evicted_image_keeps_the_conversation(
     fake: Fake, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -194,18 +200,15 @@ def test_every_step_keeps_its_usage_and_an_evicted_image_keeps_the_conversation(
 
 
 def test_usage_is_read_from_the_agents_server(tmp_path: Path) -> None:
-    command = tmp_path / "opencode"
     rows = [{"type": "user"}, {"type": "assistant", "finish": "stop", "tokens": {"input": 3}}, {"type": "assistant"}]
-    command.write_text(f"#!/bin/sh\necho '{json.dumps({'data': rows})}'\n", encoding="utf-8")
-    command.chmod(0o755)
-    if sys.platform != "win32":
-        assert acp.read_usage(str(command), "ses_1") == [{"input": 3}]
-    command.write_text("#!/bin/sh\necho nonsense\n", encoding="utf-8")
-    if sys.platform != "win32":
-        assert acp.read_usage(str(command), "ses_1") == []
+    script = tmp_path / "api.py"
+    script.write_text(f"print({json.dumps({'data': rows})!r})", encoding="utf-8")
+    command = str(stand_in(tmp_path, script))
+    assert acp_agents.read_usage(command, "ses_1") == [{"input": 3}]
+    script.write_text("print('nonsense')", encoding="utf-8")
+    assert acp_agents.read_usage(command, "ses_1") == []
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is started through a shell script")
 def test_an_effort_is_passed_on_and_a_silent_agent_is_given_up(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
     client = fake()
     assert client.complete(request(tools=[], reasoning_effort="low")).text == "tools="
@@ -230,3 +233,42 @@ def test_the_setting_chooses_the_client(monkeypatch: pytest.MonkeyPatch) -> None
     client = clients.make_client()
     assert isinstance(client, acp.AcpClient)
     assert client.models == settings.acp_models()
+
+
+def test_agy_gets_our_prompt_and_tools_and_reports_usage_as_it_goes(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_ACP_STEPS", json.dumps([[["lookup", {}]]]))
+    client = fake(models={"*": "agy/gemini-4-neon"})
+    first = client.complete(request(reasoning_effort="low"))
+    assert first.resolved_model == "agy/gemini-4-neon"
+    messages = answered(request(), first, "seen")
+    usage = client.settle(1, messages, over=False)
+    assert usage is not None
+    last = client.complete(request(messages=messages, reasoning_effort="low"))
+    assert "seen" in last.text
+    total = usage.tokens_in + first.usage.tokens_in + last.usage.tokens_in
+    assert total == 100 + 30 + 7  # the running totals, counted once
+    assert fake.prompts()[0]["system"] == "be brief"
+
+
+def test_agys_own_tools_are_refused_and_never_let_run(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    agent = acp_agents.Antigravity()
+    agent.prepare(tmp_path, "s", "http://127.0.0.1:1/mcp")
+
+    def decide(name: str, **args: str) -> str:
+        call = json.dumps({"toolCall": {"name": name, "args": args}})
+        argv = [sys.executable, "-I", str(tmp_path / ".agents" / "gate.py")]
+        out = subprocess.run(argv, input=call, capture_output=True, text=True, check=True).stdout
+        return json.loads(out)["decision"]
+
+    assert decide("call_mcp_tool", ServerName="keel") == "allow"
+    assert decide("read_file", Path="/x/mcp/keel/lookup.json") == "allow"
+    assert decide("read_file", Path="/x/mcp/keel/../../secret") == "deny"
+    assert decide("call_mcp_tool", ServerName="other") == "deny"
+    assert decide("run_command", CommandLine="id") == "deny"
+    monkeypatch.setenv("FAKE_ACP_RAN", "run_command")
+    with pytest.raises(llm.LlmInfrastructureError, match="ran its own tool"):
+        fake(models={"*": "agy/m"}).complete(request())

@@ -1,4 +1,6 @@
-"""An `LlmClient` that runs each model turn through an ACP agent (`opencode acp`) instead of strata-models (docs/acp.md).
+"""An `LlmClient` that runs each model turn through an ACP agent (`opencode acp`, `agy acp`) instead of strata-models (docs/acp.md).
+
+What differs between agents is in `acp_agents`.
 
 The engine owns the turn loop: it asks for one turn, runs the tools itself and asks again. An ACP agent owns its loop too, so this
 inverts it: our tools are served to the agent over MCP, an incoming tool call is *held* and handed to the engine as the turn's
@@ -13,7 +15,6 @@ soon as the engine has them and returns that step's usage; the engine adds it to
 import atexit
 import json
 import logging
-import os
 import queue
 import re
 import shutil
@@ -22,21 +23,20 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, cast
 
 from strataagent import llm
+from strataagent.acp_agents import HOLD_S, SERVER, Agent, Usage, UsageReader, agent_for
 
 log = logging.getLogger(__name__)
 
-SERVER = "keel"  # the agent names our tools `keel_<tool>`
-AGENT = "keel"
 # No further tool call for this long after one arrives: the step's calls are all in.
 BATCH_QUIET_S = 1.0
-IDLE_CLOSE_S = 3600.0
+IDLE_CLOSE_S = HOLD_S
 USAGE_WAIT_S = 20.0
 _EVICTED = "[Evicted one-turn image(s)"
 # The plan's own words for a used-up allowance. A passing rate limit is not one: the agent waits and retries those itself.
@@ -46,22 +46,6 @@ _SPENT = re.compile(
 )
 # How long a spent model is not tried again by calls that belong to no run (and by new runs).
 SPENT_RETRY_S = 3600.0
-
-Usage = dict[str, Any]
-# The agent's session id to the usage of each finished model step, oldest first.
-UsageReader = Callable[[str], list[Usage]]
-
-
-def read_usage(command: str, session_id: str) -> list[Usage]:
-    """Each finished assistant step's tokens, from OpenCode's own server: ACP reports only one total per prompt."""
-    path = f"/api/session/{session_id}/context"
-    out = subprocess.run([command, "api", "GET", path], capture_output=True, text=True, timeout=60, check=False).stdout  # noqa: S603 - the configured agent command
-    try:
-        rows = cast(list[dict[str, Any]], json.loads(out)["data"])
-    except (ValueError, KeyError, TypeError):
-        log.warning("acp: no usage readable for %s", session_id)
-        return []
-    return [r["tokens"] for r in rows if r.get("type") == "assistant" and r.get("finish") and r.get("tokens")]
 
 
 def as_usage(steps: list[Usage]) -> llm.LlmUsage:
@@ -154,53 +138,21 @@ def transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-class _Agent:
-    """One `opencode acp` process, the MCP server it gets our tools from, and what it has said since it was last asked."""
+class _Process:
+    """One ACP agent process, the MCP server it gets our tools from, and what it has said since it was last asked."""
 
-    def __init__(self, command: str, model: str, system: str, tools: list[dict[str, Any]], effort: str | None) -> None:
+    def __init__(self, agent: Agent, model: str, system: str, tools: list[dict[str, Any]], effort: str | None) -> None:
+        self.agent = agent
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.text: list[str] = []
-        self.thought: list[str] = []
         self.steps_read = 0
         self.tools = [t.get("function", t) for t in tools]
         self.http = _serve(self)
         self.cwd = tempfile.mkdtemp(prefix="strata-acp-")  # empty: nothing of a repository reaches the agent unasked
-        config = {
-            "default_agent": AGENT,
-            "compaction": {
-                "auto": False
-            },  # the engine compacts; a second compaction would hide steps from `read_usage`
-            "agents": {
-                AGENT: {
-                    "mode": "primary",
-                    "system": system or "Follow the instructions.",
-                    # Everything of the agent's own (shell, files, web) is off: it acts only through our tools.
-                    "permissions": [
-                        {"action": "*", "resource": "*", "effect": "deny"},
-                        {"action": f"{SERVER}_*", "resource": "*", "effect": "allow"},
-                    ],
-                }
-            },
-            "mcp": {
-                "timeout": {"execution": int(IDLE_CLOSE_S * 1000)},
-                "servers": {
-                    SERVER: {
-                        "type": "remote",
-                        "url": f"http://127.0.0.1:{self.http.server_port}/mcp",
-                        "codemode": False,
-                        "oauth": False,
-                    }
-                },
-            },
-        }
-        env = dict(
-            os.environ,
-            OPENCODE_CONFIG_CONTENT=json.dumps(config),
-            OPENCODE_DISABLE_CLAUDE_CODE="1",
-            OPENCODE_DISABLE_PROJECT_CONFIG="1",
-        )
+        url = f"http://127.0.0.1:{self.http.server_port}/mcp"
+        env, servers = agent.prepare(Path(self.cwd), system, url)
         self.process = subprocess.Popen(  # noqa: S603 - the configured agent command
-            [command, "acp"],
+            agent.argv(),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -215,12 +167,12 @@ class _Agent:
         threading.Thread(target=self._read, daemon=True).start()
         try:
             self.request("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
-            session = self.request("session/new", {"cwd": self.cwd, "mcpServers": []})
+            session = self.request("session/new", {"cwd": self.cwd, "mcpServers": servers})
             self.session_id = str(session["sessionId"])
             configured = self._configure("model", model)  # the options that follow are this model's
             options = [o.get("id") for o in cast(list[dict[str, Any]], configured.get("configOptions") or [])]
-            if effort and "effort" in options:
-                self._configure("effort", effort)
+            if effort and agent.effort_option in options:
+                self._configure(agent.effort_option, effort)
         except BaseException:
             self.close()
             raise
@@ -283,9 +235,14 @@ class _Agent:
             else:
                 update = cast(dict[str, Any], message.get("params", {}).get("update") or {})
                 kind = update.get("sessionUpdate")
-                if kind in ("agent_message_chunk", "agent_thought_chunk"):
-                    into = self.text if kind == "agent_message_chunk" else self.thought
-                    into.append(str(update.get("content", {}).get("text") or ""))
+                if kind == "agent_message_chunk":
+                    self.text.append(str(update.get("content", {}).get("text") or ""))
+                elif kind == "tool_call_update" and update.get("status") == "completed":
+                    name = str(update.get("name") or "")
+                    if not self.agent.permits(name):
+                        self.events.put(("done", {"error": {"message": f"the agent ran its own tool {name}: stopped"}}))
+                        self.process.kill()
+                self.agent.update(update)
         gone = {"error": {"message": "the ACP agent exited"}}
         for reply in list(self._replies.values()):
             reply.put(gone)
@@ -297,7 +254,7 @@ class _Agent:
         shutil.rmtree(self.cwd, ignore_errors=True)
 
 
-def _serve(agent: _Agent) -> ThreadingHTTPServer:
+def _serve(agent: "_Process") -> ThreadingHTTPServer:
     """The MCP server (streamable HTTP, plain JSON answers) that offers the turn's tools and holds each call until it is answered."""
 
     class Handler(BaseHTTPRequestHandler):
@@ -367,7 +324,7 @@ def _serve(agent: _Agent) -> ThreadingHTTPServer:
 
 @dataclass
 class _Conversation:
-    agent: _Agent
+    agent: _Process
     key: tuple[str, str, str]
     sent: list[dict[str, Any]]
     pending: list[_Call] = field(default_factory=list[_Call])
@@ -384,14 +341,16 @@ class AcpClient:
         *,
         fallback: llm.LlmClient | None = None,
         command: str = "opencode",
+        agy_command: str = "agy",
         timeout: float = 1800.0,
         usage_reader: UsageReader | None = None,
     ) -> None:
         self.models = dict(models)
         self.fallback = fallback
         self.command = command
+        self.agy_command = agy_command
         self.timeout = timeout
-        self.usage_reader: UsageReader = usage_reader or partial(read_usage, command)
+        self.usage_reader = usage_reader
         self._open: list[_Conversation] = []
         self._lock = threading.Lock()
         self._spent: set[int] = set()  # runs moved to the fallback: they stay there
@@ -462,7 +421,8 @@ class AcpClient:
                 return found
             found.agent.close()
         model = key[0]
-        agent = _Agent(self.command, model, req.system, req.tools, req.reasoning_effort)
+        kind, name = agent_for(model, opencode=self.command, agy=self.agy_command, usage_reader=self.usage_reader)
+        agent = _Process(kind, name, req.system, req.tools, req.reasoning_effort)
         conversation = _Conversation(agent, key, list(messages))
         try:
             agent.prompt(transcript(messages))
@@ -499,7 +459,6 @@ class AcpClient:
                 raise llm.LlmInfrastructureError(f"ACP agent: {message}")
             stop = str(value.get("result", {}).get("stopReason") or "end_turn")
         text, agent.text = "".join(agent.text), []
-        agent.thought = []
         conversation.pending, conversation.used = calls, time.monotonic()
         replayed: dict[str, Any] = {"role": "assistant", "content": text}
         if calls:
@@ -518,13 +477,16 @@ class AcpClient:
             usage=usage,
         )
 
-    def _usage(self, agent: _Agent, *, one: bool) -> llm.LlmUsage:
-        """The usage not yet reported: one step's (a tool turn, waited for), or all that is left (the answer)."""
+    def _usage(self, agent: _Process, *, one: bool) -> llm.LlmUsage:
+        """The usage not yet reported: one step's (a tool turn, waited for), or all that is left (the answer). An agent that
+        reports as it goes has it already, its own hidden steps (reading a tool's schema) included."""
+        if agent.agent.reports_usage:
+            one = False
         deadline = time.monotonic() + USAGE_WAIT_S
         wait = 0.5
         while True:
-            steps = self.usage_reader(agent.session_id)
-            if len(steps) > agent.steps_read or time.monotonic() > deadline:
+            steps = agent.agent.steps(agent.session_id)
+            if agent.agent.reports_usage or len(steps) > agent.steps_read or time.monotonic() > deadline:
                 end = min(agent.steps_read + 1, len(steps)) if one else len(steps)
                 new, agent.steps_read = steps[agent.steps_read : end], max(agent.steps_read, end)
                 return as_usage(new)

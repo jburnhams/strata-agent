@@ -1,7 +1,7 @@
 # Model turns over ACP (`llm_backend=acp`)
 
-strata-agent can take its model turns from an [ACP](https://agentclientprotocol.com) agent, `opencode acp`, on that agent's own plan
-sign-in, in place of strata-models. It applies to every job that goes through `llm.LlmClient`: agent runs, reviews, judges, lessons,
+strata-agent can take its model turns from an [ACP](https://agentclientprotocol.com) agent, `opencode acp` or `agy acp`, on that
+agent's own plan sign-in, in place of strata-models. It applies to every job that goes through `llm.LlmClient`: agent runs, reviews, judges, lessons,
 stories, diagrams. Embeddings and other non-chat calls stay on strata-models.
 
 ## Turning it on
@@ -10,10 +10,25 @@ stories, diagrams. Embeddings and other non-chat calls stay on strata-models.
 |---|---|---|
 | `llm_backend` | `strata-models` or `acp` | `strata-models` |
 | `acp_models` | `requested=agent-model` pairs; `*` is every other id; the value `strata-models` keeps an id there | `*=google-ai-plan/gemini-4-neon` |
-| `acp_command` | the agent's executable | `opencode` |
+| `acp_command` | OpenCode's executable | `opencode` |
+| `acp_agy_command` | Antigravity's executable | `agy` |
 
 Sign the agent in first (`opencode`, then `/connect`), as the user the services run as. A model id with a `/` in it
-(`--model google-ai-plan/gemini-helium`) goes to the agent whatever `acp_models` says.
+(`--model google-ai-plan/gemini-helium`) goes to an agent whatever `acp_models` says: `agy/<model>` to Antigravity
+(`agy/gemini-4-neon`), any other `provider/model` to OpenCode. The two can be compared as `a|b` alternatives of `review_model`.
+
+## What differs between the agents
+
+One client (`acp.py`) serves both; `acp_agents.py` holds the differences.
+
+| | OpenCode | Antigravity |
+|---|---|---|
+| system prompt | its agent configuration (replaces its own) | `AGENTS.md` of an empty workspace (added to its own) |
+| own tools | denied by permissions | refused by a `PreToolUse` hook; a run of one stops the turn |
+| usage per turn | read from its server after the step | reported over ACP as it goes, with its own hidden steps |
+
+Antigravity reads each tool's schema before calling it and keeps its own long prompt (about 13,000 tokens), and adds the user's
+global rules (`~/.gemini/config/GEMINI.md`).
 
 ## How a turn works
 

@@ -2954,6 +2954,8 @@ export interface components {
         };
         /** StrataAgentSettings */
         StrataAgentSettings: {
+            /** Acp Agy Command */
+            acp_agy_command: string;
             /** Acp Command */
             acp_command: string;
             /** Acp Models */

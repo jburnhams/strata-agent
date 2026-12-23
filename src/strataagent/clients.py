@@ -12,4 +12,10 @@ def make_client(*args: Any, **kwargs: Any) -> llm.LlmClient:
     if settings.llm_backend() != "acp":
         return direct
     timeout = max(float(kwargs.get("timeout") or 0), 1800.0)
-    return AcpClient(settings.acp_models(), fallback=direct, command=settings.acp_command(), timeout=timeout)
+    return AcpClient(
+        settings.acp_models(),
+        fallback=direct,
+        command=settings.acp_command(),
+        agy_command=settings.acp_agy_command(),
+        timeout=timeout,
+    )

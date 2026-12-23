@@ -11,8 +11,11 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-config = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
-url = config["mcp"]["servers"]["keel"]["url"]
+# As OpenCode it reads its configuration from the environment; as Antigravity from its workspace and `session/new`.
+config = json.loads(os.environ.get("OPENCODE_CONFIG_CONTENT", "null"))
+url = config["mcp"]["servers"]["keel"]["url"] if config else ""
+system = config["agents"]["keel"]["system"] if config else ""
+totals = 0
 
 
 def send(message: dict[str, Any]) -> None:
@@ -28,17 +31,27 @@ def mcp(method: str, params: dict[str, Any]) -> dict[str, Any]:
 
 
 def step(tokens: int, finish: str) -> None:
+    global totals
+    if not config:  # Antigravity reports running totals as it goes
+        totals += tokens
+        meta = {"antigravity": {"turnUsage": {"inputTokens": totals, "outputTokens": 1, "thoughtTokens": 1}}}
+        send({"method": "session/update", "params": {"update": {"sessionUpdate": "usage_update", "_meta": meta}}})
+        return
     with open(os.environ["FAKE_ACP_USAGE"], "a", encoding="utf-8") as f:
         f.write(json.dumps({"input": tokens, "output": 1, "finish": finish}) + "\n")
 
 
 def run(number: int, content: list[dict[str, Any]]) -> None:
     with open(os.environ["FAKE_ACP_PROMPTS"], "a", encoding="utf-8") as f:
-        f.write(json.dumps({"content": content, "system": config["agents"]["keel"]["system"]}) + "\n")
+        f.write(json.dumps({"content": content, "system": system}) + "\n")
     if error := os.environ.get("FAKE_ACP_ERROR"):
         send({"id": number, "error": {"code": -32603, "message": error}})
         return
     if os.environ.get("FAKE_ACP_SILENT"):
+        return
+    if ran := os.environ.get("FAKE_ACP_RAN"):
+        update = {"sessionUpdate": "tool_call_update", "status": "completed", "name": ran}
+        send({"method": "session/update", "params": {"update": update}})
         return
     mcp("initialize", {"protocolVersion": "2026-01-01"})
     names = [t["name"] for t in mcp("tools/list", {})["tools"]]
@@ -48,6 +61,8 @@ def run(number: int, content: list[dict[str, Any]]) -> None:
             results = list(pool.map(lambda c: mcp("tools/call", {"name": c[0], "arguments": c[1]}), calls))
         said += [block.get("text", "image") for r in results for block in r["content"]]
         step(100 * (i + 1), "tool-calls")
+        if not config:
+            step(30, "tool-calls")  # a step of its own the engine never sees, such as reading a tool's schema
     step(7, "stop")
     send(
         {
@@ -64,6 +79,10 @@ for line in sys.stdin:
     if method == "initialize":
         send({"id": number, "result": {"protocolVersion": 1}})
     elif method == "session/new":
+        if not config:
+            url = message["params"]["mcpServers"][0]["url"]
+            with open("AGENTS.md", encoding="utf-8") as f:
+                system = f.read()
         send(
             {
                 "id": number,
