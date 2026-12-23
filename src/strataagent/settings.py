@@ -192,6 +192,14 @@ def _review_model(value: str) -> str:
     return modelshare.canonical(value.strip())
 
 
+def _requested_model(value: str) -> str:
+    """One model id or group, or empty: it is used as written, with no draw between alternatives."""
+    model = value.strip()
+    if "|" in model or (model and model.endswith(":")):
+        raise ValueError(f"review_requested_model is one model or group such as free or free:<model>, not {value!r}")
+    return model
+
+
 def _review_sandbox_runner(value: str) -> str:
     """Empty, or runner names that can reach a checkout, as alternatives separated by `|`: each pull request draws one."""
     names = [a.strip() for a in value.split("|")]
@@ -340,7 +348,7 @@ SETTINGS = Settings(
         Setting("review_large", default="true", normalise=boolean),
         Setting("review_auto_large", default="false", normalise=boolean),
         Setting("review_auto_followup", default="false", normalise=boolean),
-        Setting("review_requested_model", default="free"),
+        Setting("review_requested_model", default="free", normalise=_requested_model),
         Setting("review_large_max_comments", default="none", normalise=_large_max_comments),
         Setting("review_report_findings", default="false", normalise=boolean),
         Setting("review_tool_shares", default="", normalise=_tool_shares),
