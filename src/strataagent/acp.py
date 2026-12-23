@@ -46,6 +46,7 @@ _SPENT = re.compile(
 )
 # How long a spent model is not tried again by calls that belong to no run (and by new runs).
 SPENT_RETRY_S = 3600.0
+DEFAULT_EFFORT = "low"
 
 
 def as_usage(steps: list[Usage]) -> llm.LlmUsage:
@@ -171,8 +172,9 @@ class _Process:
             self.session_id = str(session["sessionId"])
             configured = self._configure("model", model)  # the options that follow are this model's
             options = [o.get("id") for o in cast(list[dict[str, Any]], configured.get("configOptions") or [])]
-            if effort and agent.effort_option in options:
-                self._configure(agent.effort_option, effort)
+            # Set even for a job that asks for none: the agents' own defaults differ (agy starts at high).
+            if agent.effort_option in options:
+                self._configure(agent.effort_option, effort or DEFAULT_EFFORT)
         except BaseException:
             self.close()
             raise

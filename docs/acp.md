@@ -9,13 +9,14 @@ stories, diagrams. Embeddings and other non-chat calls stay on strata-models.
 | Setting | Meaning | Default |
 |---|---|---|
 | `llm_backend` | `strata-models` or `acp` | `strata-models` |
-| `acp_models` | `requested=agent-model` pairs; `*` is every other id; the value `strata-models` keeps an id there | `*=google-ai-plan/gemini-4-neon` |
+| `acp_models` | `requested=agent-model` pairs; `*` is every other id; the value `strata-models` keeps an id there | `*=google-ai-plan/gemini-helium` |
 | `acp_command` | OpenCode's executable | `opencode` |
 | `acp_agy_command` | Antigravity's executable | `agy` |
 
 Sign the agent in first (`opencode`, then `/connect`), as the user the services run as. A model id with a `/` in it
 (`--model google-ai-plan/gemini-helium`) goes to an agent whatever `acp_models` says: `agy/<model>` to Antigravity
-(`agy/gemini-4-neon`), any other `provider/model` to OpenCode. The two can be compared as `a|b` alternatives of `review_model`.
+(`agy/gemini-helium`), any other `provider/model` to OpenCode. The two can be compared as `a|b` alternatives of `review_model`.
+A job that asks for no reasoning effort gets `low` from either agent, so the two are like for like.
 
 ## What differs between the agents
 

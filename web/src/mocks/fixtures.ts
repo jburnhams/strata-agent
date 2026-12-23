@@ -21,7 +21,7 @@ import type {
 
 export const defaultSettings: Settings = {
   llm_backend: 'strata-models',
-  acp_models: '*=google-ai-plan/gemini-4-neon',
+  acp_models: '*=google-ai-plan/gemini-helium',
   acp_command: 'opencode',
   acp_agy_command: 'agy',
   models_url: 'http://127.0.0.1:8366',

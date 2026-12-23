@@ -239,9 +239,9 @@ def test_agy_gets_our_prompt_and_tools_and_reports_usage_as_it_goes(
     fake: Fake, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("FAKE_ACP_STEPS", json.dumps([[["lookup", {}]]]))
-    client = fake(models={"*": "agy/gemini-4-neon"})
+    client = fake(models={"*": "agy/gemini-helium"})
     first = client.complete(request(reasoning_effort="low"))
-    assert first.resolved_model == "agy/gemini-4-neon"
+    assert first.resolved_model == "agy/gemini-helium"
     messages = answered(request(), first, "seen")
     usage = client.settle(1, messages, over=False)
     assert usage is not None

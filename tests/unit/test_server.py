@@ -88,7 +88,7 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
     assert client.get("/api/settings").json() == {
         "models_url": "http://127.0.0.1:8366",
         "llm_backend": "strata-models",
-        "acp_models": "*=google-ai-plan/gemini-4-neon",
+        "acp_models": "*=google-ai-plan/gemini-helium",
         "acp_command": "opencode",
         "acp_agy_command": "agy",
         "default_model": "claude-haiku-5-5-api",
@@ -159,7 +159,7 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
     assert client.put("/api/settings", json={"default_model": "claude-opus", "default_priority": "high"}).json() == {
         "models_url": "http://127.0.0.1:8366",
         "llm_backend": "strata-models",
-        "acp_models": "*=google-ai-plan/gemini-4-neon",
+        "acp_models": "*=google-ai-plan/gemini-helium",
         "acp_command": "opencode",
         "acp_agy_command": "agy",
         "default_model": "claude-opus",

@@ -203,7 +203,7 @@ def _llm_backend(value: str) -> str:
 def _pairs(value: str) -> list[tuple[str, str]]:
     pairs = [tuple(part.strip() for part in item.partition("=")[::2]) for item in value.split(",") if item.strip()]
     if not all(k and v for k, v in pairs):
-        raise ValueError("acp_models is comma-separated requested=model pairs, such as *=google-ai-plan/gemini-4-neon")
+        raise ValueError("acp_models is comma-separated requested=model pairs, such as *=google-ai-plan/gemini-helium")
     return cast("list[tuple[str, str]]", pairs)
 
 
@@ -438,7 +438,7 @@ SETTINGS = Settings(
         Setting("authoring_report_problem_share", default="15", normalise=_percent),
         Setting("authoring_flashtap_dir", default="~/code/github/flashtap", normalise=non_empty),
         Setting("llm_backend", default="strata-models", normalise=_llm_backend),
-        Setting("acp_models", default="*=google-ai-plan/gemini-4-neon", normalise=_acp_models),
+        Setting("acp_models", default="*=google-ai-plan/gemini-helium", normalise=_acp_models),
         Setting("acp_command", default="opencode", normalise=non_empty),
         Setting("acp_agy_command", default="agy", normalise=non_empty),
     ],
