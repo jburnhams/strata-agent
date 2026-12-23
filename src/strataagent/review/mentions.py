@@ -273,7 +273,7 @@ def answer_question(
         spec = engine.RunSpec(
             template_name=QA_TEMPLATE_NAME,
             model=model,
-            reasoning_effort=effort_for(rt, model),
+            reasoning_effort=effort_for(rt, model, {"repo": pr.repo, "number": pr.number}),
             priority="high",
             system_prompt=QA_SYSTEM_PROMPT,
             initial_user_message=envelope,

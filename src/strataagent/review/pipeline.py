@@ -18,7 +18,7 @@ import secrets
 import shutil
 import stat
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -205,10 +205,13 @@ def context_limits(rt: ReviewRuntime) -> list[tuple[str, int]]:
     return rt.context_limits or context.parse_limits(context.DEFAULT_LIMITS)
 
 
-def effort_for(rt: ReviewRuntime, model: str) -> Literal["low", "medium", "high"] | None:
-    """The thinking effort of a review run that asks for `model`. `free:<model>` is the free group. A named model with a fallback (`model>free`) counts as paid: it is asked first."""
-    effort = rt.effort_free if settings.is_free_group(model) else rt.effort_paid
-    return cast(Literal["low", "medium", "high"], effort) if effort else None
+def effort_for(
+    rt: ReviewRuntime, model: str, data: Mapping[str, Any]
+) -> Literal["none", "low", "medium", "high"] | None:
+    """The thinking effort of a review run that asks for `model`. `free:<model>` is the free group. A named model with a fallback (`model>free`) counts as paid: it is asked first. Of alternatives (`none|low|medium`), the pull request's draw."""
+    spec = rt.effort_free if settings.is_free_group(model) else rt.effort_paid
+    effort = choice.pick(choice.split(spec), data, "effort")
+    return cast(Literal["none", "low", "medium", "high"], effort) if effort else None
 
 
 def context_policy_for(rt: ReviewRuntime, data: dict[str, Any]) -> engine.ContextPolicy | None:
@@ -683,7 +686,7 @@ def review_stage(
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
             model=model,
-            reasoning_effort=effort_for(rt, model),
+            reasoning_effort=effort_for(rt, model, data),
             priority="high",
             system_prompt=prompt,
             initial_user_message=message(data) if message else str(data["envelope"]),

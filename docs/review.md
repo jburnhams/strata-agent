@@ -160,7 +160,7 @@ A large or follow-up review that was asked for runs on `review_requested_model` 
 
 ## Thinking effort
 
-Reviewers (and a mention's question) are sent a thinking effort: `review_effort_free` (default `medium`) on a free group, `review_effort_paid` (default `low`) on any other model, a named model with a free fallback included (owner, 2026-12-23). Empty leaves the model's own setting in strata-models. It was not measured: the recall figures in `docs/review-prompt-changes.md` were taken at each model's own setting.
+Reviewers (and a mention's question) are sent a thinking effort: `review_effort_free` (default `medium`) on a free group, `review_effort_paid` (default `low`) on any other model, a named model with a free fallback included (owner, 2026-12-23). Empty leaves the model's own setting in strata-models. Either can be alternatives such as `none|low|medium`: each pull request draws one, with equal chance, and keeps it for its passes and follow-ups (`none` is the least the model offers: `minimal` on OpenCode Helium, else `low`). The arm is `effort` in `rd_review_runs.config_json`; each model turn's event has the effort actually set. It was not measured: the recall figures in `docs/review-prompt-changes.md` were taken at each model's own setting.
 
 ## Tagging the bot (`@mention`)
 
