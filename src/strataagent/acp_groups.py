@@ -1,6 +1,6 @@
 """Model groups over ACP (`acp-small`, `acp-medium`, `acp-large`): a list of members a job can name instead of one model.
 
-A run is given one of a group's agents at random, in proportion to what each plan has left. The members are agent ids, ended by a strata-models group as the last resort. A member is skipped when its plan is down to the reserve
+A run goes to a group's OpenCode member first, which has an allowance of its own, and otherwise to one of the other agents at random, in proportion to what each plan has left. The members are agent ids, ended by a strata-models group as the last resort. A member is skipped when its plan is down to the reserve
 (`acp_reserve_percent` of its 5-hour window or week), and rested for a while after it fails. `acp.AcpClient` does the trying; this module says what the
 groups are and how much each plan has left."""
 

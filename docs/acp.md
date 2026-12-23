@@ -89,8 +89,9 @@ Usage per step is read from each one's session log (`~/.claude/projects`, `~/.co
 ## Groups
 
 `acp-small`, `acp-medium` and `acp-large` (`acp_groups`) are named like a model, by a job, `review_model` or `a|b` alternative,
-and work whatever `llm_backend` says. Each run draws one of the group's agents at random, weighted by what its plan has left (the
-smaller of the 5-hour window and the week; a plan that does not say, OpenCode's, gets the average of those that do):
+and work whatever `llm_backend` says. A run goes to the group's OpenCode member first, since that plan has an allowance of its own.
+The other agents are drawn at random, weighted by what each plan has left (the smaller of the 5-hour window and the week; a plan
+that does not say gets the average of those that do):
 
 
 - A member that fails (plan used up, agent not starting or gone) is rested for an hour and the next is tried; a later turn of a

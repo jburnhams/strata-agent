@@ -141,3 +141,11 @@ def test_each_plan_says_what_is_left(monkeypatch: pytest.MonkeyPatch, tmp_path: 
 
 def test_a_missing_command_says_nothing() -> None:
     assert acp_groups.claude_left("no-such-command-here") is None
+
+
+def test_opencode_goes_first_wherever_listed() -> None:
+    client = Client(agy=90)
+    client.groups = acp_groups.parse("acp-g=agy/a,google-ai-plan/x,small-fast")
+    assert client.complete(request(model="acp-g")).resolved_model == "google-ai-plan/x"
+    client.down = {"google-ai-plan/x"}
+    assert client.complete(request(model="acp-g", run_id=2)).resolved_model == "agy/a"

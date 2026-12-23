@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from strataagent import llm
-from strataagent.acp_agents import HOLD_S, SERVER, Agent, Usage, UsageReader, agent_for, is_agent_id
+from strataagent.acp_agents import HOLD_S, OPENCODE_PREFIXES, SERVER, Agent, Usage, UsageReader, agent_for, is_agent_id
 from strataagent.acp_groups import Limits, Member
 
 log = logging.getLogger(__name__)
@@ -399,18 +399,20 @@ class AcpClient:
         return left is None or left > self.reserve
 
     def _draw(self, members: list[Member]) -> list[Member]:
-        """The agents in a random order, one with more of its plan left the likelier to come sooner, then the strata-models members
-        in theirs. A plan that does not say what it has left is weighted as the average of those that do."""
-        agents = [m for m in members if is_agent_id(m.model)]
+        """OpenCode's members first, as listed: its plan has an allowance of its own. Then the other agents in a random order, one with
+        more of its plan left the likelier to come sooner, then the strata-models members in theirs. A plan that does not say what it
+        has left is weighted as the average of those that do."""
+        first = [m for m in members if m.model.startswith(OPENCODE_PREFIXES)]
+        agents = [m for m in members if is_agent_id(m.model) and m not in first]
         left = {m.model: self.limits.left(m.model) for m in agents}
         known = [v for v in left.values() if v is not None]
         unknown = sum(known) / len(known) if known else 100.0
         weight = {m: max(unknown if v is None else v, 0.01) for m, v in left.items()}
         drawn = sorted(agents, key=lambda m: self.random() ** (1.0 / weight[m.model]), reverse=True)
-        return drawn + [m for m in members if not is_agent_id(m.model)]
+        return first + drawn + [m for m in members if not is_agent_id(m.model)]
 
     def _group(self, name: str, req: llm.LlmRequest) -> llm.LlmResponse:
-        """The group's agents in a weighted random order, its strata-models group last. A run stays on the one that served it until that one fails; the reserve keeps new runs
+        """The group's agents, OpenCode's first and the rest in a weighted random order, its strata-models group last. A run stays on the one that served it until that one fails; the reserve keeps new runs
         off a low plan but does not move a run already on it."""
         key = (name, req.run_id if req.run_id is not None else -1)
         members = self.groups[name]
