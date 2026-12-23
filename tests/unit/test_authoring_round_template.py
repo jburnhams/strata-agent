@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from strataagent import engine, llm, settings
+from strataagent import clients, engine, llm, settings
 from strataagent.authoring import runner, saved
 from strataagent.authoring.kind import KINDS, ReaderContext
 from strataagent.authoring.kinds import round_spec as rs
@@ -786,6 +786,10 @@ def test_http_and_server_and_sanity_error_paths(monkeypatch: pytest.MonkeyPatch,
     assert rt.sanity(BRIEF, TEMPLATE, "m", None)["problems"] == ["check"]
     with pytest.raises(ValueError, match="no verdict"):
         rt.sanity(BRIEF, TEMPLATE, "m", None)
+
+    # An acp- group is not a strata-models id: the reading goes to the agent
+    monkeypatch.setattr(clients, "ask_json", lambda prompt, model, schema: '{"verdict": "pass", "problems": []}')
+    assert rt.sanity(BRIEF, TEMPLATE, "acp-small", None)["verdict"] == "pass"
 
 
 def test_remaining_edge_cases_for_save_verify_and_render_checks(
