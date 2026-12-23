@@ -31,6 +31,7 @@ from typing import Any, cast
 
 from strataagent import llm
 from strataagent.acp_agents import HOLD_S, SERVER, Agent, Usage, UsageReader, agent_for, is_agent_id
+from strataagent.acp_groups import Limits, Member
 
 log = logging.getLogger(__name__)
 
@@ -356,8 +357,15 @@ class AcpClient:
         codex_command: str = "codex-acp",
         timeout: float = 1800.0,
         usage_reader: UsageReader | None = None,
+        groups: Mapping[str, list[Member]] | None = None,
+        reserve: float = 0.0,
+        limits: Limits | None = None,
     ) -> None:
         self.models = dict(models)
+        self.groups = dict(groups or {})
+        self.reserve = reserve
+        self.limits = limits or Limits(agy=agy_command)
+        self._member: dict[tuple[str, int], str] = {}  # (group, run) to the member it is on
         self.fallback = fallback
         self.command = command
         self.agy_command = agy_command
@@ -380,17 +388,61 @@ class AcpClient:
         model = self.models.get(name) or self.models.get("*")
         return None if model in (None, "strata-models") else model
 
+    def _usable(self, member: Member) -> bool:
+        if not is_agent_id(member.model):
+            return True
+        if time.monotonic() < self._spent_models.get(member.model, 0.0):
+            return False
+        left = self.limits.week_left(member.model) if self.reserve else None
+        return left is None or left > self.reserve
+
+    def _group(self, name: str, req: llm.LlmRequest) -> llm.LlmResponse:
+        """The group's members in order. A run stays on the one that served it until that one fails; the reserve keeps new runs
+        off a low plan but does not move a run already on it."""
+        key = (name, req.run_id if req.run_id is not None else -1)
+        members = self.groups[name]
+        held = self._member.get(key) if req.run_id is not None else None
+        order = sorted(members, key=lambda m: m.model != held)
+        failure: llm.LlmError | None = None
+        for i, member in enumerate(order):
+            last = i == len(order) - 1
+            if not last and not (self._usable(member) or member.model == held):
+                continue
+            asked = req.model_copy(
+                update={"model": member.model, "reasoning_effort": member.effort or req.reasoning_effort}
+            )
+            try:
+                if is_agent_id(member.model):
+                    response = self._agent_turn(member.model, asked)
+                elif self.fallback is not None:
+                    response = self.fallback.complete(asked)
+                else:
+                    continue
+            except llm.ContextOverflowError:
+                raise
+            except llm.LlmError as e:
+                if not is_agent_id(member.model):
+                    raise
+                log.warning("acp: %s of %s failed, trying the next: %s", member.model, name, e)
+                self._spent_models[member.model] = time.monotonic() + SPENT_RETRY_S
+                failure = e
+                continue
+            if req.run_id is not None:
+                self._member[key] = member.model
+            return response
+        raise failure or llm.LlmInfrastructureError(f"no member of {name} can be asked")
+
     def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+        name = llm.split_fallback(req.model)[0].partition(":")[0]
+        if name in self.groups:
+            return self._group(name, req)
         model = self.model_for(req.model)
         resting = self.fallback is not None and time.monotonic() < self._spent_models.get(model or "", 0.0)
         if model is None or req.run_id in self._spent or resting:
             return self._fall_back(req)
-        key = (model, req.system, json.dumps([req.tools, req.reasoning_effort, req.run_id], sort_keys=True))
-        conversation = self._take(key, req)
         try:
-            response = self._turn(conversation, model)
+            return self._agent_turn(model, req)
         except AllowanceSpent as e:
-            conversation.agent.close()
             if self.fallback is None:
                 raise
             log.warning("acp: %s; asking strata-models instead", e)
@@ -398,6 +450,13 @@ class AcpClient:
             if req.run_id is not None:
                 self._spent.add(req.run_id)
             return self._fall_back(req)
+
+    def _agent_turn(self, model: str, req: llm.LlmRequest) -> llm.LlmResponse:
+        """One turn on an agent, keeping it for the next while it waits on tool results."""
+        key = (model, req.system, json.dumps([req.tools, req.reasoning_effort, req.run_id], sort_keys=True))
+        conversation = self._take(key, req)
+        try:
+            response = self._turn(conversation, model)
         except llm.LlmError:
             conversation.agent.close()
             raise

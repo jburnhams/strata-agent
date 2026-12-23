@@ -9,6 +9,8 @@
                     with strata-models as the fallback when the plan's allowance is spent (docs/acp.md).
   review_llm_backend  the same for pull-request reviews alone; empty (default) follows `llm_backend`.
   acp_models        `requested=agent-model` pairs for `llm_backend=acp`; `*` is the rest and the value `strata-models` keeps an id there.
+  acp_groups        `acp-small`, `acp-medium`, `acp-large`: `name=model,model;...`, members tried in order, a strata-models group last.
+  acp_reserve_percent  a plan with no more than this share of its week left is not given new runs by a group (default 20; 0: no reserve).
   acp_command       OpenCode's executable (default `opencode`).
   acp_agy_command   Antigravity's executable, for `agy/<model>` ids (default `agy`).
   acp_claude_command  Claude Code's ACP adapter, for `claude-code/<model>` ids (default `claude-agent-acp`).
@@ -118,6 +120,7 @@ from typing import Literal, cast
 
 from strata_python.settings import ListSetting, Setting, Settings, boolean, non_empty
 
+from strataagent import acp_groups as acp_groups_spec
 from strataagent.review import policy
 
 Priority = Literal["high", "normal", "low"]
@@ -201,6 +204,11 @@ def _llm_backend(value: str) -> str:
     if value not in ("strata-models", "acp"):
         raise ValueError("llm_backend is strata-models or acp")
     return value
+
+
+def _acp_groups(value: str) -> str:
+    acp_groups_spec.parse(value)
+    return value.strip()
 
 
 def _review_llm_backend(value: str) -> str:
@@ -447,6 +455,8 @@ SETTINGS = Settings(
         Setting("llm_backend", default="strata-models", normalise=_llm_backend),
         Setting("review_llm_backend", default="", normalise=_review_llm_backend),
         Setting("acp_models", default="*=google-ai-plan/gemini-helium", normalise=_acp_models),
+        Setting("acp_groups", default=acp_groups_spec.DEFAULT_GROUPS, normalise=_acp_groups),
+        Setting("acp_reserve_percent", default="20", normalise=_percent),
         Setting("acp_command", default="opencode", normalise=non_empty),
         Setting("acp_agy_command", default="agy", normalise=non_empty),
         Setting("acp_claude_command", default="claude-agent-acp", normalise=non_empty),
@@ -472,6 +482,14 @@ def acp_models() -> dict[str, str]:
 
 def acp_command() -> str:
     return SETTINGS.get("acp_command")
+
+
+def acp_groups() -> dict[str, list[acp_groups_spec.Member]]:
+    return acp_groups_spec.parse(SETTINGS.get("acp_groups"))
+
+
+def acp_reserve_percent() -> float:
+    return float(SETTINGS.get("acp_reserve_percent"))
 
 
 def acp_claude_command() -> str:

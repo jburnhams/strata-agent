@@ -2962,8 +2962,12 @@ export interface components {
             acp_codex_command: string;
             /** Acp Command */
             acp_command: string;
+            /** Acp Groups */
+            acp_groups: string;
             /** Acp Models */
             acp_models: string;
+            /** Acp Reserve Percent */
+            acp_reserve_percent: string;
             /** Authoring Code Mode */
             authoring_code_mode: string;
             /** Authoring Flashtap Dir */

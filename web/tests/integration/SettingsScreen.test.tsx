@@ -29,6 +29,8 @@ describe('Settings', () => {
       acp_agy_command: 'agy',
       acp_claude_command: 'claude-agent-acp',
       acp_codex_command: 'codex-acp',
+      acp_groups: 'acp-small=small-fast',
+      acp_reserve_percent: '20',
       default_model: 'claude-opus',
       default_priority: 'high',
       review_repos: [],
