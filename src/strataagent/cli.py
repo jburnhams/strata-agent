@@ -771,7 +771,14 @@ def cmd_author(a: argparse.Namespace) -> int:
     with db.session() as s:
         try:
             res, artifact = authoring_runner.run_authoring(
-                s, kind, brief, models=models, max_turns=a.max_turns, max_cost_usd=a.max_cost, code_mode=a.code_mode
+                s,
+                kind,
+                brief,
+                models=models,
+                max_turns=a.max_turns,
+                max_cost_usd=a.max_cost,
+                code_mode=a.code_mode,
+                max_seconds=a.max_minutes * 60 if a.max_minutes else None,
             )
         except (KeyError, ValueError, RuntimeError) as e:
             sys.exit(str(e))
@@ -1828,6 +1835,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     sp.add_argument("--max-turns", type=int, default=24)
     sp.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the author's run")
+    sp.add_argument(
+        "--max-minutes",
+        type=float,
+        help="time budget: once reached the author gets a final turn to write up (use this rather than killing the process)",
+    )
     sp.add_argument(
         "--code-mode",
         choices=["off", "python"],

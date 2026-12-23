@@ -5,6 +5,7 @@ and the tools are real `ToolSpec`s whose handlers change rows the way a sub-agen
 
 from __future__ import annotations
 
+import datetime
 import json
 from typing import Any
 
@@ -230,3 +231,32 @@ def test_a_refused_spawn_names_the_sub_agent_spawn_admission_point(db_session: S
     assert "sub_agent_spawn" in points
     children = db_session.scalars(select(AgentRun.id).where(AgentRun.parent_run_id == root.id)).all()
     assert sorted(children) == sorted([sibling.id])  # no child run was created for the refused spawn
+
+
+def test_a_run_over_its_time_gets_a_final_turn_to_write_up(db_session: Session):
+    spec = engine.RunSpec(initial_user_message="go", budgets=engine.RunBudgets(max_seconds=60))
+    run = engine.create_run(db_session, spec)
+    assert engine.ledger_reason(db_session, run, spec) is None
+
+    run.created = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=61)
+    db_session.commit()
+    # Only a model request is refused: a tool scheduled inside an admitted turn still runs.
+    assert engine.ledger_reason(db_session, run, spec, count_turns=False) is None
+
+    fake = _FakeLlm(
+        [
+            llm.LlmResponse(
+                tool_calls=[
+                    llm.LlmToolCall(
+                        id="end", name="Complete", arguments={"status": "blocked", "summary": "out of time"}
+                    )
+                ]
+            )
+        ]
+    )
+    finished = engine.drive_run(
+        db_session, run.id, llm_client=fake, tools=ToolGroup([make_complete_tool()]), artifact_root=None
+    )
+
+    assert finished.status == "blocked"
+    assert [e.kind for e in _events(db_session, run.id)].count("budget_stop") == 1

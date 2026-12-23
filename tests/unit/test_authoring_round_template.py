@@ -457,6 +457,7 @@ def test_review_and_sanity_readers_and_render_issue_gating(monkeypatch: pytest.M
         summary = "ok"
         findings: ClassVar[list[Any]] = []
         solver_disagreed: ClassVar[list[str]] = ["r1"]
+        notes: ClassVar[list[str]] = []
 
     @contextmanager
     def fake_session() -> Generator[object]:
@@ -1359,3 +1360,34 @@ def test_kit_pages_ask_for_the_throwaway_version(tmp_path: Path) -> None:
 def test_the_author_is_told_not_to_hide_a_problem() -> None:
     assert "Never get a pass by hiding a problem" in rt.SYSTEM_PROMPT
     assert "call `Complete` with status 'blocked', listing every stuck" in rt.SYSTEM_PROMPT
+
+
+def test_preview_shows_the_drawn_rounds_and_needs_a_template(monkeypatch: pytest.MonkeyPatch) -> None:
+    session: Any = type("S", (), {"artifact": None, "brief": BRIEF})()
+    (tool,) = rt.preview_tools(session)
+    ctx: Any = None
+    assert tool.handler(ctx, {}).is_error
+    session.artifact = TEMPLATE
+    monkeypatch.setattr(rt, "preview_rounds", lambda b, a: "round one")
+    assert tool.handler(ctx, {}).text == "round one"
+
+
+def test_a_template_that_draws_from_overlays_gets_them_in_its_throwaway_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    assert not rt._uses_overlays(TEMPLATE)
+    assert rt._uses_overlays({**TEMPLATE, "inputs": {"lesson": {"source": "overlay:spoken_lesson"}}})
+    calls: list[tuple[str, ...]] = []
+
+    def run(*args: str, **kw: Any) -> Any:
+        calls.append(args)
+        if args[1] == "export":
+            Path(args[-1]).write_text(json.dumps({"templates": [{"id": "x"}], "overlays": [{"id": "o"}]}))
+        else:
+            assert json.loads(Path(args[2]).read_text()) == {"templates": [], "overlays": [{"id": "o"}]}
+            assert kw["env"]["FLASHTAP_HOME"] == str(tmp_path / "home")
+        return type("Done", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.setattr(rt, "_flashtap", run)
+    rt._copy_overlays(tmp_path / "home")
+    assert [c[1] for c in calls] == ["export", "import"]

@@ -311,6 +311,7 @@ def _prepare_authoring(
     priority: llm.Priority = "high",
     max_turns: int = 24,
     max_cost_usd: float = 1.0,
+    max_seconds: float | None = None,
     reader_fns: dict[str, ReaderFn] | None = None,
     root: Path | None = None,
     code_mode: str | None = None,
@@ -336,7 +337,7 @@ def _prepare_authoring(
         raise ValueError("artifact_session belongs to another kind.")
     sess.client = llm_client
     sess.code_mode = code_mode or draw_code_mode()
-    sess.report_problem = secrets.randbelow(100) < settings.authoring_report_problem_share()
+    sess.report_problem = kind.report_faults or secrets.randbelow(100) < settings.authoring_report_problem_share()
     refs = store_sources(s, kind, sess.brief, sess, root)
     tools = build_tool_group(sess, ToolContext(session=s, run_id=0, artifact_root=root))
     user = (
@@ -361,7 +362,10 @@ def _prepare_authoring(
         initial_image_refs=images,
         inject_promoted_learnings=inject_promoted_learnings,
         max_tokens=16_000,
-        budgets=budgets or engine.RunBudgets(max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=2_000_000),
+        budgets=budgets
+        or engine.RunBudgets(
+            max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=2_000_000, max_seconds=max_seconds
+        ),
         criteria=kind.criteria_of(sess.brief),
         context={
             "workload": WORKLOAD,
@@ -390,6 +394,7 @@ def queue_authoring(
     priority: llm.Priority = "high",
     max_turns: int = 24,
     max_cost_usd: float = 1.0,
+    max_seconds: float | None = None,
     reader_fns: dict[str, ReaderFn] | None = None,
     root: Path | None = None,
     code_mode: str | None = None,
@@ -414,6 +419,7 @@ def queue_authoring(
         priority=priority,
         max_turns=max_turns,
         max_cost_usd=max_cost_usd,
+        max_seconds=max_seconds,
         reader_fns=reader_fns,
         root=root,
         code_mode=code_mode,
@@ -441,6 +447,7 @@ def run_authoring(
     priority: llm.Priority = "high",
     max_turns: int = 24,
     max_cost_usd: float = 1.0,
+    max_seconds: float | None = None,
     llm_client: llm.LlmClient | None = None,
     reader_fns: dict[str, ReaderFn] | None = None,
     root: Path | None = None,
@@ -471,6 +478,7 @@ def run_authoring(
         priority=priority,
         max_turns=max_turns,
         max_cost_usd=max_cost_usd,
+        max_seconds=max_seconds,
         reader_fns=reader_fns,
         root=root,
         code_mode=code_mode,

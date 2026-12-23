@@ -4244,6 +4244,18 @@
       "title": "Max Cost Usd",
       "type": "number"
      },
+     "max_seconds": {
+      "anyOf": [
+       {
+        "exclusiveMinimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Seconds"
+     },
      "max_tokens_in": {
       "default": 500000,
       "title": "Max Tokens In",
@@ -4264,6 +4276,7 @@
      "max_turns",
      "max_tokens_in",
      "max_cost_usd",
+     "max_seconds",
      "overflow_stub_floor",
      "consecutive_error_note_threshold"
     ],

@@ -24,7 +24,7 @@ from typing import Any, cast
 
 from strataagent import settings
 from strataagent.authoring.diagnostics import complaints_of
-from strataagent.authoring.kind import Kind, Reader, Source, Verdict, no_hiding, register
+from strataagent.authoring.kind import REPORT_FAULTS, Kind, Reader, Source, Verdict, no_hiding, register
 from strataagent.authoring.kinds.round_template import throwaway_env
 
 SWEEP_SEEDS = 300
@@ -248,6 +248,7 @@ def review(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
         "summary": res.summary,
         "findings": findings,
         "solver_disagreed": res.solver_disagreed,
+        "notes": res.notes,
     }
 
 
@@ -265,7 +266,8 @@ def review_passes(v: Verdict) -> tuple[bool, list[str]]:
         if f.get("severity") in ("blocker", "major") and f.get("category") not in ADVISORY_CATEGORIES
     ]
     if not v.get("completed"):
-        return False, ["the reviewer did not finish, so there is no review"]
+        why = [str(n) for n in cast(list[Any], v.get("notes") or [])]
+        return False, ["the reviewer did not finish, so there is no review", *why, *bad]
     return not bad, bad
 
 
@@ -341,7 +343,9 @@ ROUND_SPEC = register(
         system_prompt=SYSTEM_PROMPT
         + no_hiding(
             "Do not empty, shorten or blur a line, or drop a field, only so that a reader has nothing to object to."
-        ),
+        )
+        + REPORT_FAULTS,
+        report_faults=True,
         criteria=CRITERIA,
         artifact_description='The whole spec file as {"toml": "<text>"}.',
         artifact_schema={

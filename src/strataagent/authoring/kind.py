@@ -105,6 +105,14 @@ def no_hiding(hiding: str) -> str:
     )
 
 
+REPORT_FAULTS = (
+    "\n\nSome faults are in code and not in what you write: how the app draws or marks something, a generator, a library component "
+    "or a check that is wrong. Before `Complete`, call `ReportProblem` once for each such fault that you cannot fix from your artifact, "
+    "saying what you saw, where (the artifact, seed or level) and what should happen. That list is where they get fixed; a fault "
+    "mentioned only in your final summary is easily lost. Do not report faults that you fixed."
+)
+
+
 @dataclass(frozen=True)
 class Kind:
     name: str
@@ -143,6 +151,7 @@ class Kind:
     replayed_tools: tuple[
         str, ...
     ] = ()  # names of extra tools whose calls a rebuild replays (those that change the artifact)
+    report_faults: bool = False  # always offer `ReportProblem`, not only to a share of runs
     min_versions_before_giving_up: int = 0  # a blocked/failed `Complete` is refused until this many versions were tried
     starter: Callable[[Brief], Artifact] | None = None  # an optional deterministic first artifact
     starter_name: str = "blank"  # recorded when the starter creates a candidate; "blank" if the author writes first

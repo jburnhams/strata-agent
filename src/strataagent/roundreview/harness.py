@@ -163,6 +163,7 @@ class ReviewSession:
     transcripts: dict[str, str] = field(default_factory=lambda: {})
     solve_failed: bool = False  # the solver could not run (rate limit, budget): its use is then waived by the gate
     done: fnd.RoundReport | None = None
+    blocked: fnd.RoundReport | None = None  # what a reviewer that could not finish the review reported
 
     def untried(self) -> list[str]:
         return [r["id"] for r in self.kit.rounds if r["id"] not in self.tried]
@@ -388,9 +389,13 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
 
     def complete_capture(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         res = complete.handler(ctx, args)
-        if res.ending_status == "done":
+        if res.ending_status in ("done", "blocked"):
             found, _ = fnd.parse(args.get("findings"))
-            sess.done = fnd.RoundReport(summary=str(args.get("summary") or ""), findings=found)
+            report = fnd.RoundReport(summary=str(args.get("summary") or ""), findings=found)
+            if res.ending_status == "done":
+                sess.done = report
+            else:  # not a review, but what stopped it is what the caller needs to hear
+                sess.blocked = report
         return res
 
     rid_param = {"round": {"type": "string", "description": "A round id from ListRounds."}}
@@ -489,7 +494,10 @@ def run_round_review(
     summary = store.get_run(s, row.id)
     notes: list[str] = []
     if sess.done is None:
-        notes.append("The reviewer did not complete, so there are no findings.")
+        if sess.blocked is None:
+            notes.append(f"The reviewer did not complete (run {row.id} ended as {row.status}), so there is no review.")
+        else:
+            notes.append(f"The reviewer stopped as blocked (run {row.id}): {sess.blocked.summary}")
     else:
         saved.save(
             s,
@@ -506,7 +514,7 @@ def run_round_review(
         kind=kitlib.kind_id(kit.kind),
         rounds=len(kit.rounds),
         summary=sess.done.summary if sess.done else "",
-        findings=sess.done.findings if sess.done else [],
+        findings=report.findings if (report := sess.done or sess.blocked) else [],
         solver_disagreed=sorted(k for k, v in sess.solves.items() if v.get("agrees_with_key") is False),
         notes=notes,
     )
