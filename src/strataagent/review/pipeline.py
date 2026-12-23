@@ -205,7 +205,7 @@ def context_limits(rt: ReviewRuntime) -> list[tuple[str, int]]:
 
 
 def effort_for(rt: ReviewRuntime, model: str) -> Literal["low", "medium", "high"] | None:
-    """The thinking effort of a review run that asks for `model`. A named model with a free fallback counts as paid: it is asked first."""
+    """The thinking effort of a review run that asks for `model`. `free:<model>` is the free group. A named model with a fallback (`model>free`) counts as paid: it is asked first."""
     effort = rt.effort_free if settings.is_free_group(model) else rt.effort_paid
     return cast(Literal["low", "medium", "high"], effort) if effort else None
 
@@ -678,10 +678,11 @@ def review_stage(
         prompt += toolnotes.text(
             now, data, sandbox_engine
         )  # the notes of the tools this review is offered (run_python, History)
+        model = modelshare.pick_for(rt, data)
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
-            model=modelshare.pick_for(rt, data),
-            reasoning_effort=effort_for(rt, modelshare.pick_for(rt, data)),
+            model=model,
+            reasoning_effort=effort_for(rt, model),
             priority="high",
             system_prompt=prompt,
             initial_user_message=message(data) if message else str(data["envelope"]),
