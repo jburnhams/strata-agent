@@ -15,7 +15,7 @@ dependencies = [
     # It brings FastAPI, uvicorn and pydantic at the versions it was tested with; [db] adds SQLAlchemy, Alembic and psycopg; [svg] adds the SVG drawing model, guard and renderer (resvg-py, pillow).
     # While 0.x a minor release may break, so cap below the next minor; dependabot moves the lock inside the range.
     "pydantic-monty>=1.7.0",
-    "strata-python[db,svg]>=1.0.9,<2",
+    "strata-python[db,svg]>=1.0.30,<2",
     "tzdata; sys_platform == 'win32'",   # IANA timezone database, needed on Windows for zoneinfo
     "vtracer>=1.0.0",
     "xmlschema>=4.3.2",
@@ -104,7 +104,3 @@ typeCheckingMode = "strict"
 
 [tool.strata-db]
 file = "src/strataagent/strata-db.toml"
-
-[tool.uv.sources]
-# Until the release after 1.0.29 is on PyPI: the merged commit whose chat client takes reasoning_effort (strata-python #326).
-strata-python = { git = "https://github.com/jburnhams/strata-python", rev = "08c1bbab47b013f528883755a688bbe41c49ef9d" }
