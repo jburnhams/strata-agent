@@ -382,4 +382,14 @@ describe('Work a run proposed', () => {
     openApp('/?runner=agy')
     expect(await screen.findByText('No runs match')).toBeInTheDocument()
   })
+
+  it.each([
+    ['agy', 'agy/gemini-helium'],
+    ['opencode', 'google-ai-plan/gemini-helium'],
+    ['strata-models', 'claude-haiku'],
+  ])('keeps only the runs of %s', async (runner, model) => {
+    mock.runs[0] = { ...mock.runs[0], model, resolved_model: null }
+    openApp(`/?runner=${runner}`)
+    expect((await screen.findAllByText(model)).length).toBeGreaterThan(0)
+  })
 })
