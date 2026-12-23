@@ -717,3 +717,13 @@ def test_a_checked_round_is_judged_and_shown_without_places() -> None:
     assert kitlib.judge(r, "blue+red") == (False, "Not yet. (one_paint_right)")
     assert kitlib.judge(r, "red+yellow") == (False, "Not yet.")
     assert kitlib.render_key(r).startswith("Right answer: blue+yellow")
+
+
+def test_a_template_boards_data_is_shown_without_its_names_and_capped() -> None:
+    k = kitlib.Kit(Path("."), {"kind": {"name": "Mix"}, "rounds": []})
+    stimulus = {"mode": "mix_colours", "mechanic": "mix_paints", "empty": {}, "mixer": {"title": "Mix"}}
+    r = {"id": "r1", "mechanic": "mix_paints", "blind": {"prompt": "p", "say": "p", "stimulus": stimulus}, "said": []}
+    assert 'On the board: {"mixer": {"title": "Mix"}}' in kitlib.render_blind(k, r)
+    r["blind"] = {"prompt": "p", "say": "p", "stimulus": {"board": "x" * 5000}}
+    line = next(x for x in kitlib.render_blind(k, r).splitlines() if x.startswith("On the board: "))
+    assert len(line) == len("On the board: ") + kitlib.MAX_STIMULUS
