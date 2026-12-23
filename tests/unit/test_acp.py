@@ -359,3 +359,16 @@ def test_codex_is_locked_down_and_its_usage_read(tmp_path: Path, monkeypatch: py
     assert acp_agents.Codex("c").steps("s1") == [{"input": 6, "output": 4, "reasoning": 2, "cache": {"read": 4}}]
     (tmp_path / "config.toml").unlink()
     assert acp_agents.Codex("c").prepare(tmp_path, "s", "u")[0]["CODEX_CONFIG"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "You've hit your weekly limit \u00b7 resets 9pm",
+        "You've hit your session limit",
+        "You've hit your usage limit. Upgrade to Pro.",
+        "Individual quota reached. Resets in 3h.",
+    ],
+)
+def test_each_plans_used_up_wording_is_recognised(message: str) -> None:
+    assert acp._SPENT.search(message)  # pyright: ignore[reportPrivateUsage]

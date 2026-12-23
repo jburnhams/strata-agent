@@ -41,7 +41,8 @@ USAGE_WAIT_S = 20.0
 _EVICTED = "[Evicted one-turn image(s)"
 # The plan's own words for a used-up allowance. A passing rate limit is not one: the agent waits and retries those itself.
 _SPENT = re.compile(
-    r"reached your (monthly|today's).*(allowance|limit)|usage limit reached|free-limit|quota (exceeded|exhausted)|insufficient.quota",
+    r"reached your (monthly|today's).*(allowance|limit)|usage limit reached|free-limit|quota (exceeded|exhausted|reached)|insufficient.quota"
+    r"|hit your (session|weekly|usage|monthly|opus|sonnet)[ a-z-]*limit",  # Claude Code and Codex
     re.IGNORECASE,
 )
 # How long a spent model is not tried again by calls that belong to no run (and by new runs).
