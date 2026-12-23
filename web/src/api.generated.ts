@@ -160,6 +160,114 @@ export interface paths {
         patch: operations["patch_cluster_api_clusters__cluster_id__patch"];
         trace?: never;
     };
+    "/api/etch/drawings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit */
+        post: operations["submit_api_etch_drawings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/etch/drawings/{drawing_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Poll */
+        get: operations["poll_api_etch_drawings__drawing_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/etch/drawings/{drawing_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel */
+        post: operations["cancel_api_etch_drawings__drawing_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/etch/drawings/{drawing_id}/consume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Consume
+         * @description The receipt makes Etch responsible for preserving and approving its own copy.
+         */
+        post: operations["consume_api_etch_drawings__drawing_id__consume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/etch/drawings/{drawing_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry */
+        post: operations["retry_api_etch_drawings__drawing_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/etch/drawings/{drawing_id}/verdict": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verdict
+         * @description A person approved, edited or rejected the picture in Etch. Send it again to change it; the newest stands.
+         */
+        post: operations["verdict_api_etch_drawings__drawing_id__verdict_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/gates": {
         parameters: {
             query?: never;
@@ -1398,6 +1506,74 @@ export interface components {
             /** Novel Tp Count */
             novel_tp_count: number;
         };
+        /** Budget */
+        "Budget-Input": {
+            /**
+             * Max Attempts
+             * @default 1
+             */
+            max_attempts: number;
+            /**
+             * Max Cost Usd
+             * @default 0
+             */
+            max_cost_usd: number;
+            /**
+             * Max Tokens In
+             * @default 100000
+             */
+            max_tokens_in: number;
+            /**
+             * Max Turns
+             * @default 15
+             */
+            max_turns: number;
+        };
+        /** Budget */
+        "Budget-Output": {
+            /**
+             * Max Attempts
+             * @default 1
+             */
+            max_attempts: number;
+            /**
+             * Max Cost Usd
+             * @default 0
+             */
+            max_cost_usd: number;
+            /**
+             * Max Tokens In
+             * @default 100000
+             */
+            max_tokens_in: number;
+            /**
+             * Max Turns
+             * @default 15
+             */
+            max_turns: number;
+        };
+        /**
+         * Candidate
+         * @description The one version that passed the gate. Never live: Etch stores it as an unapproved candidate.
+         */
+        Candidate: {
+            /** Reviewed By */
+            reviewed_by: string[];
+            /**
+             * State
+             * @default candidate_unapproved
+             * @constant
+             */
+            state: "candidate_unapproved";
+            /** Svg */
+            svg: string;
+            /** Svg Bytes */
+            svg_bytes: number;
+            /** Svg Sha256 */
+            svg_sha256: string;
+            /** Version */
+            version: number;
+        };
         /** CandidateView */
         CandidateView: {
             /** Code Problems */
@@ -1613,6 +1789,15 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** ConsumeDrawing */
+        ConsumeDrawing: {
+            /** Candidate Id */
+            candidate_id: number;
+            /** Picture Id */
+            picture_id: string;
+            /** Svg Sha256 */
+            svg_sha256: string;
+        };
         /**
          * Continuation
          * @description An edge from this run's outcome back into the same template (`run-spec.schema.json` `Continuation`).
@@ -1700,6 +1885,119 @@ export interface components {
              * @constant
              */
             template: "self";
+        };
+        /** DrawingDefinition */
+        DrawingDefinition: {
+            /**
+             * Background
+             * @default #ffffff
+             */
+            background: string;
+            /**
+             * Key
+             * @default
+             */
+            key: string;
+            /** Palette */
+            palette?: {
+                [key: string]: string;
+            };
+            picture: components["schemas"]["PictureSpec"];
+            /** Version */
+            version: number;
+        };
+        /** DrawingStatus */
+        DrawingStatus: {
+            /** Agent Run Id */
+            agent_run_id: number | null;
+            /** Attempt */
+            attempt: number;
+            /** Authoring Run Id */
+            authoring_run_id: number | null;
+            budget: components["schemas"]["Budget-Output"];
+            candidate: components["schemas"]["Candidate"] | null;
+            /**
+             * Consumed
+             * @default false
+             */
+            consumed: boolean;
+            /**
+             * Consumed By
+             * @default
+             */
+            consumed_by: string;
+            /** Cost Usd */
+            cost_usd: number;
+            /** Created At */
+            created_at: string;
+            /** Definition Sha256 */
+            definition_sha256: string;
+            /** Failure Code */
+            failure_code: string | null;
+            /** Failure Detail */
+            failure_detail: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Live Candidate
+             * @default false
+             * @constant
+             */
+            live_candidate: false;
+            /** Max Attempts */
+            max_attempts: number;
+            models: components["schemas"]["Models"];
+            /** Picture Spec Sha256 */
+            picture_spec_sha256: string;
+            /**
+             * Schema Version
+             * @default 1
+             * @constant
+             */
+            schema_version: 1;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "succeeded" | "failed" | "cancelled";
+            /** Target */
+            target: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /**
+         * DrawingVerdict
+         * @description What a person made of the picture. The hash says which one they saw: a drawing cancelled as it finished can be drawn again under its id.
+         */
+        DrawingVerdict: {
+            /**
+             * Final Text
+             * @default
+             */
+            final_text: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /**
+             * Reason
+             * @default
+             * @enum {string}
+             */
+            reason: "" | "incorrect" | "unclear" | "too_hard" | "too_easy" | "looks_wrong" | "off_brief" | "not_needed" | "other";
+            /**
+             * Request Id
+             * @default
+             */
+            request_id: string;
+            /** Svg Sha256 */
+            svg_sha256: string;
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "approved" | "edited" | "rejected";
         };
         /**
          * EventRecord
@@ -2031,6 +2329,49 @@ export interface components {
              */
             status: "candidate" | "promoted" | "rejected";
         };
+        /**
+         * Look
+         * @description Etch's current look metadata. It is provenance, not an invented drawing look.
+         */
+        Look: {
+            /**
+             * Attribution
+             * @default
+             */
+            attribution: string;
+            /**
+             * Id
+             * @default
+             */
+            id: string;
+            /**
+             * Licence
+             * @default
+             */
+            licence: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Revision
+             * @default 1
+             */
+            revision: number;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+        };
+        /** Models */
+        Models: {
+            /** Author */
+            author: string;
+            /** Judge */
+            judge: string;
+        };
         /** Named */
         "Named-Input": {
             /** Id */
@@ -2122,6 +2463,30 @@ export interface components {
             next: string | null;
             /** Total */
             total: number | null;
+        };
+        /** PictureSpec */
+        PictureSpec: {
+            /** Alt */
+            alt: string;
+            /** Canvas */
+            canvas: {
+                [key: string]: unknown;
+            };
+            /** Elements */
+            elements: {
+                [key: string]: unknown;
+            }[];
+            /** Forbidden */
+            forbidden: string[];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "illustration" | "diagram" | "map";
+            /** Labels */
+            labels: string[];
+            /** Relations */
+            relations: string[];
         };
         /**
          * PilotReport
@@ -2320,6 +2685,8 @@ export interface components {
             /** Repo */
             repo: string;
         };
+        /** RetryDrawing */
+        RetryDrawing: Record<string, never>;
         /**
          * ReviewItem
          * @description One reviewed (or skipped) PR head.
@@ -3036,6 +3403,8 @@ export interface components {
             review_large: string;
             /** Review Large Max Comments */
             review_large_max_comments: string;
+            /** Review Llm Backend */
+            review_llm_backend: string;
             /** Review Llm Timeout */
             review_llm_timeout: string;
             /** Review Max Comments */
@@ -3129,6 +3498,30 @@ export interface components {
             version: string;
         } & {
             [key: string]: unknown;
+        };
+        /** SubmitDrawing */
+        SubmitDrawing: {
+            /**
+             * Authoring Kind
+             * @default diagram_svg
+             * @enum {string}
+             */
+            authoring_kind: "diagram_svg" | "diagram_shapes";
+            budget: components["schemas"]["Budget-Input"];
+            definition: components["schemas"]["DrawingDefinition"];
+            /** External Id */
+            external_id?: string | null;
+            /** Idempotency Key */
+            idempotency_key: string;
+            look?: components["schemas"]["Look"] | null;
+            models: components["schemas"]["Models"];
+            /** Target */
+            target: string;
+            /**
+             * Version
+             * @constant
+             */
+            version: 1;
         };
         /**
          * SvgComplexity
@@ -3924,6 +4317,218 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClusterOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_api_etch_drawings_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitDrawing"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DrawingStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    poll_api_etch_drawings__drawing_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                drawing_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DrawingStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_api_etch_drawings__drawing_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                drawing_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DrawingStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    consume_api_etch_drawings__drawing_id__consume_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                drawing_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsumeDrawing"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DrawingStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_api_etch_drawings__drawing_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                drawing_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetryDrawing"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DrawingStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verdict_api_etch_drawings__drawing_id__verdict_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                drawing_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DrawingVerdict"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerdictOut"];
                 };
             };
             /** @description Validation Error */

@@ -272,3 +272,11 @@ def test_agys_own_tools_are_refused_and_never_let_run(
     monkeypatch.setenv("FAKE_ACP_RAN", "run_command")
     with pytest.raises(llm.LlmInfrastructureError, match="ran its own tool"):
         fake(models={"*": "agy/m"}).complete(request())
+
+
+def test_reviews_can_use_acp_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STRATA_AGENT_REVIEW_LLM_BACKEND", "acp")
+    assert settings.llm_backend() == "strata-models"
+    assert settings.review_llm_backend() == "acp"
+    assert isinstance(clients.make_client("http://127.0.0.1:1", backend=settings.review_llm_backend()), acp.AcpClient)
+    assert not isinstance(clients.make_client("http://127.0.0.1:1"), acp.AcpClient)

@@ -7,6 +7,7 @@
   default_priority  default scheduling priority: `high` (sync), `normal` (batched), or `low` (batched evals).
   llm_backend       who takes model turns: `strata-models` (default) or `acp`, an ACP agent (OpenCode) on its own plan sign-in,
                     with strata-models as the fallback when the plan's allowance is spent (docs/acp.md).
+  review_llm_backend  the same for pull-request reviews alone; empty (default) follows `llm_backend`.
   acp_models        `requested=agent-model` pairs for `llm_backend=acp`; `*` is the rest and the value `strata-models` keeps an id there.
   acp_command       OpenCode's executable (default `opencode`).
   acp_agy_command   Antigravity's executable, for `agy/<model>` ids (default `agy`).
@@ -198,6 +199,10 @@ def _llm_backend(value: str) -> str:
     if value not in ("strata-models", "acp"):
         raise ValueError("llm_backend is strata-models or acp")
     return value
+
+
+def _review_llm_backend(value: str) -> str:
+    return _llm_backend(value) if value.strip() else ""
 
 
 def _pairs(value: str) -> list[tuple[str, str]]:
@@ -438,6 +443,7 @@ SETTINGS = Settings(
         Setting("authoring_report_problem_share", default="15", normalise=_percent),
         Setting("authoring_flashtap_dir", default="~/code/github/flashtap", normalise=non_empty),
         Setting("llm_backend", default="strata-models", normalise=_llm_backend),
+        Setting("review_llm_backend", default="", normalise=_review_llm_backend),
         Setting("acp_models", default="*=google-ai-plan/gemini-helium", normalise=_acp_models),
         Setting("acp_command", default="opencode", normalise=non_empty),
         Setting("acp_agy_command", default="agy", normalise=non_empty),
@@ -448,6 +454,11 @@ SETTINGS = Settings(
 def llm_backend() -> str:
     """Who takes model turns: `strata-models`, or `acp` (docs/acp.md)."""
     return SETTINGS.get("llm_backend")
+
+
+def review_llm_backend() -> str:
+    """Who takes a pull-request review's model turns."""
+    return SETTINGS.get("review_llm_backend") or llm_backend()
 
 
 def acp_models() -> dict[str, str]:

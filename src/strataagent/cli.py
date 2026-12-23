@@ -313,7 +313,9 @@ def cmd_review(a: argparse.Namespace) -> int:
             post=True if a.post else (False if a.dry_run else None), model=a.model, diff_format=a.diff_format
         )
         review_runtime.require_token_for_post(rt)
-        client: llm.LlmClient = clients.make_client(settings.models_url(), timeout=settings.review_llm_timeout())
+        client: llm.LlmClient = clients.make_client(
+            settings.models_url(), timeout=settings.review_llm_timeout(), backend=settings.review_llm_backend()
+        )
         with db.session() as s:
             if a.review_cmd == "run":
                 repo, number = review_runtime.parse_ref(a.ref)

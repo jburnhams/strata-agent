@@ -23,6 +23,7 @@ describe('Settings', () => {
     expect(mock.settings).toEqual({
       models_url: 'http://127.0.0.1:9000',
       llm_backend: 'strata-models',
+      review_llm_backend: '',
       acp_models: '*=google-ai-plan/gemini-helium',
       acp_command: 'opencode',
       acp_agy_command: 'agy',

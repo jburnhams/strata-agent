@@ -9,6 +9,7 @@ stories, diagrams. Embeddings and other non-chat calls stay on strata-models.
 | Setting | Meaning | Default |
 |---|---|---|
 | `llm_backend` | `strata-models` or `acp` | `strata-models` |
+| `review_llm_backend` | the same, for `strata-agent review` alone (poll, run, @mentions, follow-ups); empty follows `llm_backend` | empty |
 | `acp_models` | `requested=agent-model` pairs; `*` is every other id; the value `strata-models` keeps an id there | `*=google-ai-plan/gemini-helium` |
 | `acp_command` | OpenCode's executable | `opencode` |
 | `acp_agy_command` | Antigravity's executable | `agy` |
