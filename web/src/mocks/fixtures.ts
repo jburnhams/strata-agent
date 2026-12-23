@@ -81,6 +81,7 @@ export const defaultSettings: Settings = {
   review_workers: '12',
   review_auto_large: 'false',
   review_auto_followup: 'false',
+  review_requested_model: 'free',
 }
 
 export const initialTemplates: TemplateRecord[] = [

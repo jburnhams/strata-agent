@@ -5710,6 +5710,10 @@
       "title": "Review Repos",
       "type": "array"
      },
+     "review_requested_model": {
+      "title": "Review Requested Model",
+      "type": "string"
+     },
      "review_retrospect": {
       "title": "Review Retrospect",
       "type": "string"
@@ -5816,6 +5820,7 @@
      "review_large",
      "review_auto_large",
      "review_auto_followup",
+     "review_requested_model",
      "review_large_max_comments",
      "review_report_findings",
      "review_tool_shares",

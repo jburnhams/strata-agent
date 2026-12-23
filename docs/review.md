@@ -156,6 +156,8 @@ The poller and the queue start only a first review of a pull request under the s
 
 The head is recorded as skipped and the PR's comment says how to ask: `@<bot> review`, from a login allowed to tag the bot (below). Later pushes to a reviewed pull request share one such comment. `review run` and the Reviews page's Retry are requests too. A request is for the head the pull request has when it is taken; the next push waits again. A requested review that fails or is interrupted is taken again without a new request. With `review_large` `false` a large pull request is skipped even when asked for.
 
+A large or follow-up review that was asked for runs on `review_requested_model` (default the `free` group; owner, 2026-12-23), not `review_model`: it never switches up to a paid model when its context grows, and a follow-up starts its own conversation instead of resuming the earlier model's. `review run --model` overrides it; setting it empty uses `review_model`.
+
 ## Tagging the bot (`@mention`)
 
 `review/mentions.py` scans open PR conversation comments and inline review threads during `review poll` (opt out with `--no-mentions`) for unhandled `@<bot>` mentions (deduped in `pr_review_triggers` by `(repo, number, comment_kind, comment_id)`, bounded by `max_reviews` alongside new-head reviews, with failed or interrupted triggers retried on the next pass):

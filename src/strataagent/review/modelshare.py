@@ -33,6 +33,8 @@ def pick_for(rt: Any, data: Mapping[str, Any]) -> str:
     """The model this pull request's reviews use under the runtime `rt`: `pick`, but with `review_context_route` on and the pull request's size in `data`
     (`pr_lines`, `pr_files`) each alternative's chance is scaled by how likely the review is to stay under its limit (`context.weights`). Without a size the
     draw is the equal one, so a caller that does not know it (a status line before the review starts) must not name the model."""
+    if data.get("requested_model"):  # a large or follow-up review somebody asked for (dispatcher)
+        return str(data["requested_model"])
     models = parse(rt.model)
     size = context.size_of(data) if getattr(rt, "context_route", False) else None
     if size is None or len(models) == 1:

@@ -3042,6 +3042,8 @@ export interface components {
             review_report_findings: string;
             /** Review Repos */
             review_repos: string[];
+            /** Review Requested Model */
+            review_requested_model: string;
             /** Review Retrospect */
             review_retrospect: string;
             /** Review Retrospect Model */

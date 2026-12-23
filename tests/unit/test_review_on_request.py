@@ -5,9 +5,11 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python.http_server import ScriptedServer
 
+from strataagent.models import AgentRun
 from strataagent.review import dispatcher
 from tests.unit.test_engine import FakeLlm
 from tests.unit.test_review_followup import APP_ROUND2, _push_commit, _route_graphql, _status_bodies
@@ -35,7 +37,7 @@ def test_a_follow_up_waits_for_a_comment(http_server: ScriptedServer, tmp_path: 
     remote = make_remote(tmp_path)
     _script(http_server, remote)
     http_server.route("POST", f"/repos/{REPO}/pulls/7/reviews", {"id": 9})
-    rt = runtime(http_server, remote, tmp_path, post_reviews=True, auto_followup=False)
+    rt = runtime(http_server, remote, tmp_path, post_reviews=True, auto_followup=False, requested_model="free")
     first = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm(read_then_complete([FINDING])))
     assert [r.status for r in first] == ["done"]  # a small first review still runs by itself
 
@@ -53,6 +55,8 @@ def test_a_follow_up_waits_for_a_comment(http_server: ScriptedServer, tmp_path: 
     row = dispatcher.find(db_session, REPO, 7, remote2.head)
     assert row is not None
     assert row.status == "done"
+    models = db_session.scalars(select(AgentRun.model).order_by(AgentRun.id)).all()
+    assert models == ["test-model", "free"]  # the first review as configured, the one asked for on the free group
 
 
 def test_a_large_pr_waits_to_be_asked(http_server: ScriptedServer, tmp_path: Path, db_session: Session) -> None:
