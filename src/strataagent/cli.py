@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, cast, get_args
 from strata_python import cli as shared
 from strata_python.tasks import Ticker
 
-from strataagent import __version__, db, engine, llm, settings, store, worker
+from strataagent import __version__, clients, db, engine, llm, settings, store, worker
 from strataagent.models import ReportCluster
 from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, TeamRule
 from strataagent.review import dispatcher as review_dispatcher
@@ -204,7 +204,7 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
             "or pass --allow-paid to spend money on purpose."
         )
     chosen = profile(a.profile)
-    client: llm.LlmClient = llm.StrataModelsClient(settings.models_url(), timeout=settings.review_llm_timeout())
+    client: llm.LlmClient = clients.make_client(settings.models_url(), timeout=settings.review_llm_timeout())
     with db.session() as s:
         out = bench.run_bench_task(
             s,
@@ -313,7 +313,7 @@ def cmd_review(a: argparse.Namespace) -> int:
             post=True if a.post else (False if a.dry_run else None), model=a.model, diff_format=a.diff_format
         )
         review_runtime.require_token_for_post(rt)
-        client: llm.LlmClient = llm.StrataModelsClient(settings.models_url(), timeout=settings.review_llm_timeout())
+        client: llm.LlmClient = clients.make_client(settings.models_url(), timeout=settings.review_llm_timeout())
         with db.session() as s:
             if a.review_cmd == "run":
                 repo, number = review_runtime.parse_ref(a.ref)
@@ -901,11 +901,11 @@ def cmd_diagram_export(a: argparse.Namespace) -> int:
 
 def cmd_diagram_overview(a: argparse.Namespace) -> int:
     """Write a copy of a corpus folder in which every brief has a layout overview, written by a model that reads the whole specification."""
-    from strataagent import llm, settings
+    from strataagent import settings
     from strataagent.diagrams import overview
 
     tiers = {t.strip() for t in str(a.tier).split(",")} if a.tier else None
-    client = llm.StrataModelsClient(base_url=settings.models_url())
+    client = clients.make_client(base_url=settings.models_url())
     with db.session() as s:
         done = overview.add_to_corpus(
             s,
@@ -1187,9 +1187,9 @@ def cmd_diagram_arms(a: argparse.Namespace) -> int:
 
 def cmd_retrospective(a: argparse.Namespace) -> int:
     """Have a model read a run's record and file what got in its way as problem reports."""
-    from strataagent import llm, retrospective
+    from strataagent import retrospective
 
-    client = llm.StrataModelsClient(base_url=settings.models_url())
+    client = clients.make_client(base_url=settings.models_url())
     with db.session() as s:
         try:
             found = retrospective.analyse(s, a.run_id, client=client, model=a.model or settings.retrospective_model())
@@ -1207,11 +1207,11 @@ def cmd_retrospective(a: argparse.Namespace) -> int:
 
 def cmd_clusters(a: argparse.Namespace) -> int:
     """List the groups of problem reports or learnings; `refresh` first embeds what is new, regroups and names."""
-    from strataagent import llm, reportclusters
+    from strataagent import reportclusters
     from strataagent.reviewdata import hints
 
     if a.action == "refresh":
-        client = None if a.no_names else llm.StrataModelsClient(base_url=settings.models_url())
+        client = None if a.no_names else clients.make_client(base_url=settings.models_url())
         embedder = hints.strata_embedder(base_url=settings.models_url(), app=reportclusters.EMBED_APP)
         with db.session() as s:
             try:

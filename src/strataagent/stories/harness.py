@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session, object_session
 from strata_python import stories as ss
 from strata_python.contracts import ApiModel
 
-from strataagent import artifacts, engine, llm, settings, store
+from strataagent import artifacts, clients, engine, llm, settings, store
 from strataagent.builtins import keel_builtin_tools
 from strataagent.models import AgentRun, RunEvent
 from strataagent.stories import sanity
@@ -609,7 +609,7 @@ def run_story(
         raise ValueError(
             f"The author, the judge and the sanity checker must be three different models (got {author}, {j_model}, {s_model})."
         )
-    client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
+    client = llm_client or clients.make_client(base_url=settings.models_url())
     sess = new_session(
         spec,
         judge_model=j_model,

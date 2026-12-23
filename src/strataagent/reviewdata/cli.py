@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from strataagent import db, llm, settings
+from strataagent import clients, db, settings
 from strataagent.models import RdItem, RdPr, RdReviewRun
 from strataagent.review.github import ReviewGitHub
 from strataagent.reviewdata import (
@@ -164,7 +164,7 @@ def cmd_features(a: argparse.Namespace) -> int:
 
 
 def cmd_judge(a: argparse.Namespace) -> int:
-    client = llm.StrataModelsClient(settings.models_url(), timeout=300)
+    client = clients.make_client(settings.models_url(), timeout=300)
     with db.session() as s:
         ruled = triage.apply_rules(s)
         left = s.scalar(select(func.count()).select_from(RdItem).where(RdItem.cls == "")) or 0
@@ -552,7 +552,7 @@ def cmd_replay_hints(a: argparse.Namespace) -> int:
     if not targets:
         sys.exit(f"no targets under {out}: run `review-data replay --dry-run` first")
     model = a.model or settings.review_data_model()
-    client = llm.StrataModelsClient(settings.models_url(), timeout=300)
+    client = clients.make_client(settings.models_url(), timeout=300)
     with db.session() as s:
         created = {(r.repo, r.number): r.created for r in s.scalars(select(RdPr))}
         inputs = hints.load_inputs(s, targets)
@@ -643,7 +643,7 @@ def cmd_replay_one(a: argparse.Namespace) -> int:
     out, repos = _replay_dirs(a)
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
     gh = ReviewGitHub(token, user_agent="strata-agent-review-replay")
-    client = llm.StrataModelsClient(settings.models_url(), timeout=settings.review_llm_timeout())
+    client = clients.make_client(settings.models_url(), timeout=settings.review_llm_timeout())
     arm = replay.arms(a.model)[a.arm]
     with db.session() as s:
         row = replay.run_one(
@@ -733,7 +733,7 @@ def cmd_resume_one(a: argparse.Namespace) -> int:
     out, repos = _replay_dirs(a)
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
     gh = ReviewGitHub(token, user_agent="strata-agent-review-replay")
-    client = llm.StrataModelsClient(settings.models_url(), timeout=settings.review_llm_timeout())
+    client = clients.make_client(settings.models_url(), timeout=settings.review_llm_timeout())
     arm = replay.arms(a.model)[a.arm]
     dump = json.loads(Path(a.dump).read_text())
     with db.session() as s:
@@ -750,7 +750,7 @@ def cmd_resume_one(a: argparse.Namespace) -> int:
 def cmd_replay_score(a: argparse.Namespace) -> int:
     """Score the result files in the folder against their gold findings (one model call each) and print the report."""
     out, _ = _replay_dirs(a)
-    client = llm.StrataModelsClient(settings.models_url(), timeout=300)
+    client = clients.make_client(settings.models_url(), timeout=300)
     scores = replay.score_dir(
         client, a.model or settings.review_data_model(), out, arm=a.arm, redo=a.redo, workers=a.workers, bulk=a.bulk
     )

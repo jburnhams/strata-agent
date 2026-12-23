@@ -14,7 +14,7 @@ from typing import Any, Literal
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from strataagent import channels, clarify, engine, gates, llm, mcp_client, settings, spinoffs
+from strataagent import channels, clarify, clients, engine, gates, llm, mcp_client, settings, spinoffs
 from strataagent.authoring import runner as authoring_runner
 from strataagent.builtins import keel_builtin_tools, make_ask_user_tool
 from strataagent.continuations import statuses_for
@@ -134,9 +134,9 @@ def _mcp_failure(e: mcp_client.McpError) -> str:
     return f"MCP tool discovery failed: {e}"
 
 
-def default_client() -> llm.StrataModelsClient:
-    """Build a `StrataModelsClient` from the configured `models_url` setting."""
-    return llm.StrataModelsClient(settings.models_url())
+def default_client() -> llm.LlmClient:
+    """Build the client the `llm_backend` setting names."""
+    return clients.make_client(settings.models_url())
 
 
 def _superseded(s: Session, run: AgentRun) -> bool:

@@ -5534,6 +5534,14 @@
    },
    "StrataAgentSettings": {
     "properties": {
+     "acp_command": {
+      "title": "Acp Command",
+      "type": "string"
+     },
+     "acp_models": {
+      "title": "Acp Models",
+      "type": "string"
+     },
      "authoring_code_mode": {
       "title": "Authoring Code Mode",
       "type": "string"
@@ -5605,6 +5613,10 @@
      },
      "lesson_sanity_model": {
       "title": "Lesson Sanity Model",
+      "type": "string"
+     },
+     "llm_backend": {
+      "title": "Llm Backend",
       "type": "string"
      },
      "models_url": {
@@ -5874,7 +5886,10 @@
      "round_spec_sanity_model",
      "authoring_code_mode",
      "authoring_report_problem_share",
-     "authoring_flashtap_dir"
+     "authoring_flashtap_dir",
+     "llm_backend",
+     "acp_models",
+     "acp_command"
     ],
     "title": "StrataAgentSettings",
     "type": "object"

@@ -87,6 +87,9 @@ def test_templates_runs_events_and_artifacts_api(client: TestClient):
 def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     assert client.get("/api/settings").json() == {
         "models_url": "http://127.0.0.1:8366",
+        "llm_backend": "strata-models",
+        "acp_models": "*=google-ai-plan/gemini-4-neon",
+        "acp_command": "opencode",
         "default_model": "claude-haiku-5-5-api",
         "default_priority": "normal",
         "review_repos": [],
@@ -154,6 +157,9 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
     assert client.put("/api/settings", json={"default_priority": "urgent"}).status_code == 400
     assert client.put("/api/settings", json={"default_model": "claude-opus", "default_priority": "high"}).json() == {
         "models_url": "http://127.0.0.1:8366",
+        "llm_backend": "strata-models",
+        "acp_models": "*=google-ai-plan/gemini-4-neon",
+        "acp_command": "opencode",
         "default_model": "claude-opus",
         "default_priority": "high",
         "review_repos": [],

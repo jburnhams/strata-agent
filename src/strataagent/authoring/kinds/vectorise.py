@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session as DbSession
 from strata_python.svg import guard as svg_guard
 from strata_python.svg import render
 
-from strataagent import engine
+from strataagent import clients, engine
 from strataagent.authoring import runner
 from strataagent.authoring.kind import Kind, ToolBinding, no_hiding, register
 from strataagent.authoring.session import Session as AuthoringSession
@@ -246,7 +246,7 @@ def run_agent_arm_on_authoring(
     models = {"author": model or v.ARM_DEFAULT_MODEL[arm]}
     sess = runner.new_session(kind, {"item_id": item.id, "arm": arm, "policy": policy}, models)
     sess.state["vector_session"] = vs
-    client = llm_client or v.llm.StrataModelsClient(base_url=v.settings.SETTINGS.get("models_url"))
+    client = llm_client or clients.make_client(base_url=v.settings.SETTINGS.get("models_url"))
     if direct:
         user = f"Vectorise item '{item.name}' ({item.width}x{item.height}, policy={policy}). Source image ref: artifact://{vs.source_sha256}."
     else:

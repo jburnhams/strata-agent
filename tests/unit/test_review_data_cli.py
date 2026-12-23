@@ -66,7 +66,7 @@ def gh(monkeypatch: pytest.MonkeyPatch, db_session: Session) -> FakeGh:
     fake = FakeGh([node(1)])
     monkeypatch.setattr(cli, "ReviewGitHub", lambda **_: fake)
     monkeypatch.setattr(cli.db, "session", lambda: _Same(db_session))
-    monkeypatch.setattr(cli.llm, "StrataModelsClient", lambda *a, **k: Model())
+    monkeypatch.setattr(llm, "StrataModelsClient", lambda *a, **k: Model())
     return fake
 
 
@@ -388,12 +388,12 @@ def test_replay_score_prints_the_report(
         )
     )
     monkeypatch.setattr(
-        cli.llm,
+        llm,
         "StrataModelsClient",
         lambda *a, **k: type(
             "M",
             (),
-            {"complete": lambda self, req: cli.llm.LlmResponse(text='{"matches": [{"gold": 0, "posted": [0]}]}')},
+            {"complete": lambda self, req: llm.LlmResponse(text='{"matches": [{"gold": 0, "posted": [0]}]}')},
         )(),
     )
     ns_ = argparse.Namespace(

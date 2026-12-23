@@ -20,6 +20,9 @@ import type {
 } from '../api'
 
 export const defaultSettings: Settings = {
+  llm_backend: 'strata-models',
+  acp_models: '*=google-ai-plan/gemini-4-neon',
+  acp_command: 'opencode',
   models_url: 'http://127.0.0.1:8366',
   default_model: 'claude-haiku',
   default_priority: 'normal',

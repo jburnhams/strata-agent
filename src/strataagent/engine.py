@@ -868,6 +868,61 @@ def spawn_subagent(
     return create_run(s, child_spec, parent_run_id=parent.id)
 
 
+def _count_usage(s: Session, run: AgentRun, state: dict[str, Any], usage: llm.LlmUsage) -> None:
+    """Add one model request's usage to the run's totals and its context and cache measures."""
+    run.tokens_in += usage.tokens_in
+    run.tokens_out += usage.tokens_out
+    run.cache_read += usage.cache_read
+    run.cache_write += usage.cache_write
+    run.list_cost_usd = round(
+        (run.cost_usd if run.list_cost_usd is None else run.list_cost_usd) + usage.listed_usd, 6
+    )  # before cost_usd moves: a run begun before the column counts its earlier turns at what they cost
+    run.cost_usd = round(run.cost_usd + usage.cost_usd, 6)
+    state["overflow_retried"] = False
+    seen = context_of(usage)
+    state["ctx_last"] = seen
+    state["ctx_peak"] = max(int(state.get("ctx_peak") or 0), seen)
+
+    tracker = llm.CacheTracker()
+    tracker.established_tokens = int(state.get("cache_established", 0))
+    collapse = tracker.observe(usage)
+    state["cache_established"] = tracker.established_tokens
+    if collapse is not None:
+        _emit(
+            s,
+            run,
+            state,
+            "cache_collapse",
+            {
+                "reason": collapse.reason,
+                "established_tokens": collapse.established_tokens,
+                "cache_read_tokens": collapse.cache_read_tokens,
+                "missed_tokens": collapse.missed_tokens,
+                "model": run.resolved_model or run.model,
+            },
+        )
+
+
+def _settle(
+    s: Session, run: AgentRun, state: dict[str, Any], llm_client: llm.LlmClient, *, artifact_root: Path | None
+) -> None:
+    """A client that learns a tool turn's usage only once it has the results (`acp.AcpClient.settle`) is handed them now, and the
+    usage goes on the turn that spent it. It is also told when the run is over, so it can stop."""
+    settle = getattr(llm_client, "settle", None)
+    if settle is None:
+        return
+    messages = _materialise_messages(s, state["messages"], artifact_root=artifact_root)  # as the next request holds it
+    usage = cast("llm.LlmUsage | None", settle(run.id, messages, over=run.status in TERMINAL_STATUSES))
+    if usage is None:
+        return
+    _count_usage(s, run, state, usage)
+    event = s.scalars(
+        select(RunEvent).where(RunEvent.run_id == run.id, RunEvent.kind == "llm_response").order_by(RunEvent.id.desc())
+    ).first()
+    if event is not None:
+        event.payload_json = json.dumps({**json.loads(event.payload_json), "usage": usage.model_dump()})
+
+
 def _apply_response(
     s: Session,
     run: AgentRun,
@@ -886,37 +941,7 @@ def _apply_response(
         state["served_by"] = (
             resp.served_by
         )  # the first answer's model: later calls prefer it while its group still has it (llm.preferring)
-    run.tokens_in += resp.usage.tokens_in
-    run.tokens_out += resp.usage.tokens_out
-    run.cache_read += resp.usage.cache_read
-    run.cache_write += resp.usage.cache_write
-    run.list_cost_usd = round(
-        (run.cost_usd if run.list_cost_usd is None else run.list_cost_usd) + resp.usage.listed_usd, 6
-    )  # before cost_usd moves: a run begun before the column counts its earlier turns at what they cost
-    run.cost_usd = round(run.cost_usd + resp.usage.cost_usd, 6)
-    state["overflow_retried"] = False
-    seen = context_of(resp.usage)
-    state["ctx_last"] = seen
-    state["ctx_peak"] = max(int(state.get("ctx_peak") or 0), seen)
-
-    tracker = llm.CacheTracker()
-    tracker.established_tokens = int(state.get("cache_established", 0))
-    collapse = tracker.observe(resp.usage)
-    state["cache_established"] = tracker.established_tokens
-    if collapse is not None:
-        _emit(
-            s,
-            run,
-            state,
-            "cache_collapse",
-            {
-                "reason": collapse.reason,
-                "established_tokens": collapse.established_tokens,
-                "cache_read_tokens": collapse.cache_read_tokens,
-                "missed_tokens": collapse.missed_tokens,
-                "model": run.resolved_model or run.model,
-            },
-        )
+    _count_usage(s, run, state, resp.usage)
 
     state.pop(
         "empty_retries", None
@@ -1493,7 +1518,10 @@ def step_run(
             run_id=run.id,
         )
 
-    if spec.priority in ("normal", "low"):
+    answers_now = getattr(llm_client, "answers_now", None)
+    if spec.priority in ("normal", "low") and not (
+        answers_now and answers_now(str(state.get("model_now") or spec.model))
+    ):
         try:
             job_id = llm_client.submit_async(build_request())
         except llm.LlmError as e:
@@ -1543,6 +1571,7 @@ def step_run(
         return run
 
     _apply_response(s, run, spec, state, resp, tools, endings_only=endings_only, artifact_root=artifact_root)
+    _settle(s, run, state, llm_client, artifact_root=artifact_root)
     run.state_json = json.dumps(state)
     run.updated = datetime.datetime.now(datetime.UTC)
     s.commit()

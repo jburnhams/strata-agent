@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from strata_python.clients import models as sm
 from strata_python.contracts import ApiModel
 
-from strataagent import artifacts, engine, llm, settings, store
+from strataagent import artifacts, clients, engine, llm, settings, store
 from strataagent.builtins import keel_builtin_tools
 from strataagent.roundreview import findings as fnd
 from strataagent.roundreview import kit as kitlib
@@ -464,7 +464,7 @@ def run_round_review(
         sess.listen_fn = listen_fn
     if solve_fn:
         sess.solve_fn = solve_fn
-    client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
+    client = llm_client or clients.make_client(base_url=settings.models_url())
     tools = build_tool_group(sess)
     user = (
         f"Review this kind of round. {len(kit.rounds)} sampled rounds are in the kit.\n\nGUIDE\n{kit.doc['guide']}\n\n"

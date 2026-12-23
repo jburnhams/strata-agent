@@ -22,7 +22,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import artifacts, llm, settings
+from strataagent import artifacts, clients, llm, settings
 from strataagent.diagrams import authoring_arm, components, fidelity, gold, harness, layout, profiles, specialist
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import AgentRun, RunEvent
@@ -329,7 +329,7 @@ def compare(
                     run=specialist_run or specialist.runner(),
                     fonts=harness.resolve_fonts(by_title[row.brief], font_files),
                     score_model=(score_model or judge_model or settings.diagram_judge_model()) if score else None,
-                    client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
+                    client=llm_client or clients.make_client(base_url=settings.models_url()),
                     root=root,
                     experiment=experiment,
                 )
@@ -347,7 +347,7 @@ def compare(
                     model=planner,
                     specialist_model=drawer or None,
                     run=specialist_run or (specialist.runner() if drawer else None),
-                    client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
+                    client=llm_client or clients.make_client(base_url=settings.models_url()),
                     root=root,
                     experiment=experiment,
                 )
@@ -358,7 +358,7 @@ def compare(
                     db_session,
                     by_title[row.brief],
                     model=start_model.removeprefix(gold.PREFIX),
-                    client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
+                    client=llm_client or clients.make_client(base_url=settings.models_url()),
                     root=root,
                     experiment=experiment,
                     run=specialist_run
@@ -409,7 +409,7 @@ def compare(
                         whole,
                         planner=planner,
                         drawer=drawer,
-                        client=llm_client or llm.StrataModelsClient(base_url=settings.models_url()),
+                        client=llm_client or clients.make_client(base_url=settings.models_url()),
                         root=root,
                         experiment=experiment,
                         full=full,
@@ -471,7 +471,7 @@ def compare(
             row.fidelity = 0.0
             return
         name = score_model or judge_model or settings.diagram_judge_model()
-        client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
+        client = llm_client or clients.make_client(base_url=settings.models_url())
         try:
             row.fidelity = fidelity.score_run(
                 db_session, res.run.id, by_title[row.brief], res.render_sha256, model=name, client=client, root=root
@@ -774,7 +774,7 @@ def score_unscored(
 
     name = model or settings.diagram_judge_model()
     _require_free_scorer(name, allow_paid)
-    ask = client or llm.StrataModelsClient(base_url=settings.models_url())
+    ask = client or clients.make_client(base_url=settings.models_url())
     done: list[tuple[int, float | None, str]] = []
     runs = s.scalars(
         select(AgentRun)

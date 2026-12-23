@@ -27,7 +27,7 @@ from strata_python import lessons as sl
 from strata_python import readaloud
 from strata_python.contracts import ApiModel
 
-from strataagent import artifacts, engine, llm, settings, store
+from strataagent import artifacts, clients, engine, llm, settings, store
 from strataagent.builtins import keel_builtin_tools
 from strataagent.lessons import readers
 from strataagent.models import AgentRun, RunEvent
@@ -657,7 +657,7 @@ def run_lesson(
         raise ValueError(
             f"The author, the judge and the sanity checker must be three different models (got {author}, {j_model}, {s_model})."
         )
-    client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
+    client = llm_client or clients.make_client(base_url=settings.models_url())
     sess = new_session(spec, judge_model=j_model, sanity_model=s_model, judge_fn=judge_fn, sanity_fn=sanity_fn)
     tools = build_tool_group(sess)
     user = (

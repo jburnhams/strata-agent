@@ -5,6 +5,10 @@
   models_url        base URL of the local strata-models service (default: `http://127.0.0.1:8366`).
   default_model     default strata-models model key for new runs (default: `claude-haiku-5-5-api`, the `chat` role's model).
   default_priority  default scheduling priority: `high` (sync), `normal` (batched), or `low` (batched evals).
+  llm_backend       who takes model turns: `strata-models` (default) or `acp`, an ACP agent (OpenCode) on its own plan sign-in,
+                    with strata-models as the fallback when the plan's allowance is spent (docs/acp.md).
+  acp_models        `requested=agent-model` pairs for `llm_backend=acp`; `*` is the rest and the value `strata-models` keeps an id there.
+  acp_command       the ACP agent's executable (default `opencode`).
 
 Pull-request review (`strata-agent review`, see docs/review.md); the GitHub token is `GITHUB_TOKEN` or `GH_TOKEN`, never a setting:
 
@@ -186,6 +190,24 @@ def _compaction(value: str) -> str:
     if chars < 1000 or turns < 1:
         raise ValueError("review_compaction needs at least 1000 characters and 1 turn kept")
     return f"{chars}:{turns}"
+
+
+def _llm_backend(value: str) -> str:
+    value = value.strip()
+    if value not in ("strata-models", "acp"):
+        raise ValueError("llm_backend is strata-models or acp")
+    return value
+
+
+def _pairs(value: str) -> list[tuple[str, str]]:
+    pairs = [tuple(part.strip() for part in item.partition("=")[::2]) for item in value.split(",") if item.strip()]
+    if not all(k and v for k, v in pairs):
+        raise ValueError("acp_models is comma-separated requested=model pairs, such as *=google-ai-plan/gemini-4-neon")
+    return cast("list[tuple[str, str]]", pairs)
+
+
+def _acp_models(value: str) -> str:
+    return ",".join(f"{k}={v}" for k, v in _pairs(value))
 
 
 def _review_model(value: str) -> str:
@@ -414,8 +436,25 @@ SETTINGS = Settings(
         Setting("authoring_code_mode", default="off|python", normalise=_code_mode),
         Setting("authoring_report_problem_share", default="15", normalise=_percent),
         Setting("authoring_flashtap_dir", default="~/code/github/flashtap", normalise=non_empty),
+        Setting("llm_backend", default="strata-models", normalise=_llm_backend),
+        Setting("acp_models", default="*=google-ai-plan/gemini-4-neon", normalise=_acp_models),
+        Setting("acp_command", default="opencode", normalise=non_empty),
     ],
 )
+
+
+def llm_backend() -> str:
+    """Who takes model turns: `strata-models`, or `acp` (docs/acp.md)."""
+    return SETTINGS.get("llm_backend")
+
+
+def acp_models() -> dict[str, str]:
+    """`requested=agent-model` pairs; `*` is every id not named."""
+    return dict(_pairs(SETTINGS.get("acp_models")))
+
+
+def acp_command() -> str:
+    return SETTINGS.get("acp_command")
 
 
 def models_url() -> str:
