@@ -5,7 +5,7 @@ import uvicorn
 from fastapi.testclient import TestClient
 from strata_python.testing import assert_openapi_current
 
-from strataagent import __version__, artifacts, db
+from strataagent import __version__, artifacts, db, settings
 from strataagent.server import app as server_app
 from strataagent.server.app import create_app
 
@@ -94,6 +94,8 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "acp_agy_command": "agy",
         "acp_claude_command": "claude-agent-acp",
         "acp_codex_command": "codex-acp",
+        "acp_groups": settings.SETTINGS.get("acp_groups"),
+        "acp_reserve_percent": "10",
         "default_model": "claude-haiku-5-5-api",
         "default_priority": "normal",
         "review_repos": [],
@@ -168,6 +170,8 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "acp_agy_command": "agy",
         "acp_claude_command": "claude-agent-acp",
         "acp_codex_command": "codex-acp",
+        "acp_groups": settings.SETTINGS.get("acp_groups"),
+        "acp_reserve_percent": "10",
         "default_model": "claude-opus",
         "default_priority": "high",
         "review_repos": [],

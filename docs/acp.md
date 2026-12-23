@@ -85,3 +85,21 @@ sessions; API keys are removed from their environment so nothing is billed per t
   sub-agents), so it is less bare than the others.
 
 Usage per step is read from each one's session log (`~/.claude/projects`, `~/.codex/sessions`).
+
+## Groups
+
+`acp-small`, `acp-medium` and `acp-large` (`acp_groups`) are named like a model, by a job, `review_model` or `a|b` alternative,
+and work whatever `llm_backend` says. `acp_models` can map to one (`*=acp-small`), so that ids
+such as `free` fail over too. A run goes to the group's OpenCode member first, since that plan has an allowance of its own.
+The other agents are drawn at random, weighted by what each plan has left (the smaller of the 5-hour window and the week; a plan
+that does not say gets the average of those that do):
+
+
+- A member that fails (plan used up, agent not starting or gone) is rested for an hour and the next is tried; a later turn of a
+  run picks up from the transcript. A context overflow is not a reason to change member.
+- A run stays on the member that served it.
+- **Reserve:** a plan with `acp_reserve_percent` (10) or less left of its 5-hour window or its week takes no new runs. Read from `agy -p /usage`,
+  `claude -p /usage` and Codex's session logs, at most every five minutes. OpenCode reports nothing, so it only fails over.
+- The last member is a strata-models group, the last resort.
+
+`model@high` gives a member its own effort; otherwise the job's, else `low`.

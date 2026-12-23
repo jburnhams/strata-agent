@@ -326,7 +326,8 @@ AGY = "agy/"
 CLAUDE = "claude-code/"
 CODEX = "codex/"
 # The ids that name an agent outright. Listed, not "anything with a slash": strata-models has ids such as `vendor/model` too.
-AGENT_PREFIXES = (AGY, CLAUDE, CODEX, "google-ai-plan/", "opencode/")
+OPENCODE_PREFIXES = ("google-ai-plan/", "opencode/")
+AGENT_PREFIXES = (AGY, CLAUDE, CODEX, *OPENCODE_PREFIXES)
 
 
 def is_agent_id(model: str) -> bool:
