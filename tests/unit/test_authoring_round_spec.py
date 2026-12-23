@@ -232,6 +232,7 @@ def test_the_review_reader_runs_the_round_review_on_a_kit_of_the_candidate(
         summary = "ok"
         findings: ClassVar[list[Any]] = []
         solver_disagreed: ClassVar[list[str]] = ["r1"]
+        notes: ClassVar[list[str]] = []
 
     @contextmanager
     def fake_session():

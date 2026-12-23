@@ -56,6 +56,8 @@ class RunBudgets(ApiModel):
     max_turns: int = 20
     max_tokens_in: int = 500_000
     max_cost_usd: float = 5.0
+    # Wall-clock limit from the run's creation. Like turns it is checked before a model request, so the run gets its final turn to write up.
+    max_seconds: float | None = Field(default=None, gt=0)
     overflow_stub_floor: int = 200
     # Keel agent-design `spec/tools.md` §425: inject a `<system-reminder>` note after N consecutive errors on one tool.
     consecutive_error_note_threshold: int = 3
@@ -655,7 +657,16 @@ def _usage_reason(
 
 def _budget_reason(run: AgentRun, budgets: RunBudgets, *, count_turns: bool = True) -> str | None:
     """The run's own totals against `budgets` (a child's copy is capped by its parent; see `ledger_reason`)."""
-    return _usage_reason(run.turns, run.tokens_in, run.cost_usd, budgets, count_turns=count_turns)
+    reason = _usage_reason(run.turns, run.tokens_in, run.cost_usd, budgets, count_turns=count_turns)
+    return reason or (_time_reason(run, budgets) if count_turns else None)
+
+
+def _time_reason(run: AgentRun, budgets: RunBudgets) -> str | None:
+    if budgets.max_seconds is None:
+        return None
+    if (datetime.datetime.now(datetime.UTC) - _aware(run.created)).total_seconds() < budgets.max_seconds:
+        return None
+    return f"max_seconds ({budgets.max_seconds:g}) reached"
 
 
 def _run_root(s: Session, run: AgentRun) -> AgentRun:
@@ -702,7 +713,8 @@ def ledger_reason(s: Session, run: AgentRun, spec: RunSpec, *, count_turns: bool
     root = _run_root(s, run)
     root_spec = RunSpec.model_validate_json(root.spec_json)
     turns, tokens_in, cost = _tree_usage(s, root)
-    return _usage_reason(turns, tokens_in, cost, root_spec.budgets, count_turns=count_turns)
+    reason = _usage_reason(turns, tokens_in, cost, root_spec.budgets, count_turns=count_turns)
+    return reason or (_time_reason(root, root_spec.budgets) if count_turns else None)
 
 
 def record_budget_stop(s: Session, run: AgentRun, reason: str, point: str) -> None:

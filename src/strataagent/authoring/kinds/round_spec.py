@@ -24,7 +24,7 @@ from typing import Any, cast
 
 from strataagent import settings
 from strataagent.authoring.diagnostics import complaints_of
-from strataagent.authoring.kind import Kind, Reader, Source, Verdict, no_hiding, register
+from strataagent.authoring.kind import REPORT_FAULTS, Kind, Reader, Source, Verdict, no_hiding, register
 from strataagent.authoring.kinds.round_template import throwaway_env
 
 SWEEP_SEEDS = 300
@@ -343,7 +343,9 @@ ROUND_SPEC = register(
         system_prompt=SYSTEM_PROMPT
         + no_hiding(
             "Do not empty, shorten or blur a line, or drop a field, only so that a reader has nothing to object to."
-        ),
+        )
+        + REPORT_FAULTS,
+        report_faults=True,
         criteria=CRITERIA,
         artifact_description='The whole spec file as {"toml": "<text>"}.',
         artifact_schema={

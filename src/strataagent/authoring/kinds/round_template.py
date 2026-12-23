@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from strataagent import artifacts, settings
 from strataagent.authoring.diagnostics import complaints_of
-from strataagent.authoring.kind import Kind, Reader, ReaderContext, Source, Verdict, register
+from strataagent.authoring.kind import REPORT_FAULTS, Kind, Reader, ReaderContext, Source, Verdict, register
 from strataagent.models import AgentRun, Artifact, AuthoringCandidate, AuthoringChoice, AuthoringReading, AuthoringRun
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
@@ -1207,7 +1207,8 @@ def default_models() -> dict[str, str]:
 ROUND_TEMPLATE = register(
     Kind(
         name="round_template",
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=SYSTEM_PROMPT + REPORT_FAULTS,
+        report_faults=True,
         criteria=CRITERIA,
         artifact_description="The whole universal RoundTemplate JSON object (schema_version=1).",
         artifact_schema={

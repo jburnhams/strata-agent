@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-23
 
+**Template authoring records code faults and can write up before a time limit**
+Code faults were buried in run summaries, and a run killed from outside at an hour lost its write-up.
+
+- `round_template` and `round_spec` authoring always have `ReportProblem`, and are told to use it for faults in code; read them with `strata-agent problems`.
+- `RunBudgets.max_seconds` and `strata-agent author --max-minutes`: at the limit the run gets its final turn to write up.
+
 **The temporary strata-python git pin is gone**
 strata-python 1.0.30 is on PyPI with the `reasoning_effort` the pin was for.
 
