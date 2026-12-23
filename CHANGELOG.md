@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-23
 
+**The refusal comments say when not to ask**
+Jonathan: a follow-up is not needed once comments are addressed with nothing significant added, and large pull requests should be split rather than reviewed.
+
+- `src/strataagent/review/dispatcher.py`: both messages reworded.
+
 **Large and follow-up reviews that are asked for run on the free group**
 Jonathan: use the free group for them.
 

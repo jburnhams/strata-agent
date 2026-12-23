@@ -49,7 +49,7 @@ def test_a_follow_up_waits_for_a_comment(http_server: ScriptedServer, tmp_path: 
     assert dispatcher.enqueue_pass(db_session, rt, [REPO]) == [(REPO, 7, "queued to skip")]
     rows = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm())
     assert [r.status for r in rows] == ["skipped"]
-    assert "follow-up reviews run on request only: comment `@" in rows[0].detail
+    assert "follow-up reviews run on request only, and one is not needed" in rows[0].detail
     assert "<!-- strata-agent-review-waiting -->" in _status_bodies(http_server)[-1]
 
     # The comment arrives in the same pass as anything else the queue does with the PR.

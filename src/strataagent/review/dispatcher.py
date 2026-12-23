@@ -334,9 +334,16 @@ def review_pr(
         return skip(f"head committed before the review start ({since.isoformat()})")
     gated = not (requested or pinned or allow_closed)
     if gated and prior is not None and not rt.auto_followup:
-        return skip(f"follow-up reviews run {ON_REQUEST}: {_how_to_ask(rt)}")
+        return skip(
+            f"follow-up reviews run {ON_REQUEST}, and one is not needed if you have addressed the previous comments "
+            f"and made no further significant changes. If you still need one, {_how_to_ask(rt)}"
+        )
     split_refused = (
-        f"large pull requests are reviewed {ON_REQUEST}: {_how_to_ask(rt)}" if gated and not rt.auto_large else ""
+        f"large pull requests are reviewed {ON_REQUEST}, and a review should not generally be requested. Consider "
+        "splitting this one instead: keep documentation changes separate, as they do not need a pull request, and make "
+        f"large code changes as smaller, feature-specific ones. If a review is still needed, {_how_to_ask(rt)}"
+        if gated and not rt.auto_large
+        else ""
     )
     # A large or follow-up review is the expensive kind: one somebody asked for runs on `requested_model`.
     costly = prior is not None or size_reason(pr.additions + pr.deletions, pr.changed_files) is not None
