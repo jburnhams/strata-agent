@@ -162,7 +162,7 @@ def test_models_can_stay_on_strata_models(fake: Fake) -> None:
     client = fake(models={"small": "strata-models", "*": "plan/model"}, fallback=Direct())
     assert client.complete(request()).text == "direct:small"
     assert client.model_for("free:some-model") == "plan/model"
-    assert client.model_for("plan/other>free") == "plan/other"
+    assert client.model_for("google-ai-plan/other>free") == "google-ai-plan/other"
     assert client.submit_async(request()) == 5
     assert client.poll_async(5) is not None
 
@@ -245,6 +245,7 @@ def test_an_agent_id_goes_to_its_agent_whatever_the_backend() -> None:
     assert isinstance(client, acp.AcpClient)
     assert client.model_for("agy/gemini-helium") == "agy/gemini-helium"
     assert client.model_for("small-fast") is None
+    assert client.model_for("z-ai/glm-5.3:free") is None  # a strata-models id with a slash
 
 
 def test_the_fallback_is_asked_for_a_model_it_knows(fake: Fake) -> None:

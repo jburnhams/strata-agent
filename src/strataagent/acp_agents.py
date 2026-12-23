@@ -171,6 +171,12 @@ class Antigravity(Agent):
 
 
 AGY = "agy/"
+# The ids that name an agent outright. Listed, not "anything with a slash": strata-models has ids such as `vendor/model` too.
+AGENT_PREFIXES = (AGY, "google-ai-plan/", "opencode/")
+
+
+def is_agent_id(model: str) -> bool:
+    return model.startswith(AGENT_PREFIXES)
 
 
 def agent_for(model: str, *, opencode: str, agy: str, usage_reader: UsageReader | None = None) -> tuple[Agent, str]:

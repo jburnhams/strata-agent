@@ -690,3 +690,7 @@ def test_a_follow_up_that_ends_before_its_plan_names_the_earlier_head(http_serve
     st.finish("failed", "head moved", 0, 0)  # no plan was ever published
     body = json.loads([r for r in http_server.requests if r.method in ("POST", "PATCH")][-1].body)["body"]
     assert "since `aaaaaaaa`" in body
+
+
+def test_a_review_on_a_plan_costs_nothing():
+    assert "$0 (on a plan)" in Usage(turns=1, models="agy/gemini-helium").line(1)

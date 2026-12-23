@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from strataagent import llm
-from strataagent.acp_agents import HOLD_S, SERVER, Agent, Usage, UsageReader, agent_for
+from strataagent.acp_agents import HOLD_S, SERVER, Agent, Usage, UsageReader, agent_for, is_agent_id
 
 log = logging.getLogger(__name__)
 
@@ -367,7 +367,7 @@ class AcpClient:
     def model_for(self, requested: str) -> str | None:
         """The agent model for a requested id, or None for one that stays on strata-models."""
         name = llm.split_fallback(requested)[0]
-        if "/" in name:
+        if is_agent_id(name):
             return name
         name = name.partition(":")[0]
         model = self.models.get(name) or self.models.get("*")
@@ -404,7 +404,7 @@ class AcpClient:
     def _fall_back(self, req: llm.LlmRequest) -> llm.LlmResponse:
         if self.fallback is None:
             raise llm.LlmInfrastructureError(f"no ACP model for {req.model!r} and no fallback")
-        if "/" in llm.split_fallback(req.model)[0]:
+        if is_agent_id(llm.split_fallback(req.model)[0]):
             req = req.model_copy(update={"model": FALLBACK_MODEL})
         return self.fallback.complete(req)
 

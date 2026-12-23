@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from strataagent.acp_agents import is_agent_id
 from strataagent.review.github import ReviewGitHub
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
@@ -48,7 +49,10 @@ class Usage:
             f"{self.tokens_out:,} output",
         ]
         listed = self.cost_usd if self.list_cost_usd is None else self.list_cost_usd
-        if self.cost_usd <= 0 and listed <= 0:
+        answered = [m.strip() for m in self.models.split(",") if m.strip()]
+        if self.cost_usd <= 0 and listed <= 0 and answered and all(is_agent_id(m) for m in answered):
+            cost = "$0 (on a plan)"
+        elif self.cost_usd <= 0 and listed <= 0:
             cost = "cost not reported"  # a model on a plan answers with no price
         elif abs(listed - self.cost_usd) < 1e-9:
             cost = _dollars(self.cost_usd)
