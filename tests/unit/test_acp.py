@@ -229,12 +229,37 @@ def test_usage_counts_cache_and_reasoning() -> None:
     assert (usage.tokens_in, usage.tokens_out, usage.cache_read, usage.cache_write) == (31, 5, 20, 1)
 
 
-def test_the_setting_chooses_the_client(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert isinstance(clients.make_client(), llm.StrataModelsClient)
+def models_of(client: llm.LlmClient) -> dict[str, str]:
+    assert isinstance(client, acp.AcpClient)
+    return client.models
+
+
+def test_the_setting_chooses_what_goes_to_an_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert models_of(clients.make_client()) == {}
     monkeypatch.setenv("STRATA_AGENT_LLM_BACKEND", "acp")
+    assert models_of(clients.make_client()) == settings.acp_models()
+
+
+def test_an_agent_id_goes_to_its_agent_whatever_the_backend() -> None:
     client = clients.make_client()
     assert isinstance(client, acp.AcpClient)
-    assert client.models == settings.acp_models()
+    assert client.model_for("agy/gemini-helium") == "agy/gemini-helium"
+    assert client.model_for("small-fast") is None
+
+
+def test_the_fallback_is_asked_for_a_model_it_knows(fake: Fake) -> None:
+    asked: list[str] = []
+
+    class Recording(Direct):
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            asked.append(req.model)
+            return super().complete(req)
+
+    client = fake(fallback=Recording())
+    client._fall_back(request(model="agy/gemini-helium"))  # pyright: ignore[reportPrivateUsage]
+    client._fall_back(request(model="small"))  # pyright: ignore[reportPrivateUsage]
+    assert asked == [acp.FALLBACK_MODEL, "small"]
+    assert not client.holding(1)
 
 
 def test_agy_gets_our_prompt_and_tools_and_reports_usage_as_it_goes(
@@ -279,6 +304,5 @@ def test_agys_own_tools_are_refused_and_never_let_run(
 def test_reviews_can_use_acp_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STRATA_AGENT_REVIEW_LLM_BACKEND", "acp")
     assert settings.llm_backend() == "strata-models"
-    assert settings.review_llm_backend() == "acp"
-    assert isinstance(clients.make_client("http://127.0.0.1:1", backend=settings.review_llm_backend()), acp.AcpClient)
-    assert not isinstance(clients.make_client("http://127.0.0.1:1"), acp.AcpClient)
+    assert models_of(clients.make_client(backend=settings.review_llm_backend())) == settings.acp_models()
+    assert models_of(clients.make_client()) == {}

@@ -62,3 +62,12 @@ there. Other calls on that agent model go to strata-models for an hour, then try
 
 Money is always zero: a plan bills nothing. Each turn's `llm_response` event holds the model, the reasoning effort the agent
 was set to, and its tokens: in, out, cache read and write, the thinking part of the output, and how many model requests they cover.
+
+## Choosing an agent for one job
+
+Name an agent id as the job's model and it runs on that agent, whatever `llm_backend` says: `--model agy/gemini-helium`
+(Antigravity) or `--model google-ai-plan/gemini-helium` (OpenCode). If the plan's allowance is spent, strata-models is asked
+for `small-fast` instead, and the run records the model that answered.
+
+To compare the two on real reviews, give `review_model` both: `google-ai-plan/gemini-helium|agy/gemini-helium`. Each pull
+request is drawn one and keeps it.

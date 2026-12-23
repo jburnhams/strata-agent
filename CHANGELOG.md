@@ -6,6 +6,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 **Model turns can come from an ACP agent.** Asked: a generic ACP ability for any agent job instead of strata-models, keeping as much turn information as possible.
 
+- An agent model id (`agy/…`, `provider/model`) now runs on its agent for any job, without switching `llm_backend`; a spent allowance asks strata-models for `small-fast`.
 - **new** `src/strataagent/acp.py`: `AcpClient`, an `LlmClient` over `opencode acp` that hands the agent's tool calls to our engine, falls back to strata-models when the plan's allowance is spent.
 - **new** `src/strataagent/acp_agents.py`: what differs between OpenCode and Antigravity (`agy/<model>`), so both use one client.
 - **new** `src/strataagent/clients.py`: `make_client`, used by every command in place of `llm.StrataModelsClient`.

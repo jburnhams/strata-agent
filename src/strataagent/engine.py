@@ -909,8 +909,9 @@ def _settle(
     """A client that learns a tool turn's usage only once it has the results (`acp.AcpClient.settle`) is handed them now, and the
     usage goes on the turn that spent it. It is also told when the run is over, so it can stop."""
     settle = getattr(llm_client, "settle", None)
-    if settle is None:
-        return
+    holding = getattr(llm_client, "holding", None)
+    if settle is None or (holding is not None and not holding(run.id)):
+        return  # nothing held for this run: most runs, on strata-models
     run_id, over = run.id, run.status in TERMINAL_STATUSES
     # Reading the usage can take seconds: no transaction is held meanwhile, and a lease keeps other drivers off a live run.
     token = _begin_lease(s, run, state) if run.status == "running" else None

@@ -47,6 +47,7 @@ _SPENT = re.compile(
 # How long a spent model is not tried again by calls that belong to no run (and by new runs).
 SPENT_RETRY_S = 3600.0
 DEFAULT_EFFORT = "low"
+FALLBACK_MODEL = "small-fast"  # what strata-models is asked for in place of an agent id it does not know
 
 
 def as_usage(steps: list[Usage]) -> llm.LlmUsage:
@@ -403,6 +404,8 @@ class AcpClient:
     def _fall_back(self, req: llm.LlmRequest) -> llm.LlmResponse:
         if self.fallback is None:
             raise llm.LlmInfrastructureError(f"no ACP model for {req.model!r} and no fallback")
+        if "/" in llm.split_fallback(req.model)[0]:
+            req = req.model_copy(update={"model": FALLBACK_MODEL})
         return self.fallback.complete(req)
 
     def _take(self, key: tuple[str, str, str], req: llm.LlmRequest) -> _Conversation:
@@ -517,6 +520,11 @@ class AcpClient:
         if over:
             self.release(run_id)
         return usage
+
+    def holding(self, run_id: int) -> bool:
+        """True while an agent is kept for the run."""
+        with self._lock:
+            return any(json.loads(c.key[2])[2] == run_id for c in self._open)
 
     def release(self, run_id: int) -> None:
         """Stop the agents of a finished run."""
