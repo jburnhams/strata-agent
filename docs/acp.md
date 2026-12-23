@@ -102,4 +102,7 @@ that does not say gets the average of those that do):
   `claude -p /usage` and Codex's session logs, at most every five minutes. OpenCode reports nothing, so it only fails over.
 - The last member is a strata-models group, the last resort.
 
+For authoring, name a group per role (`strata-agent author round_template brief.json --models author=acp-small review=acp-small
+sanity=acp-small`). The round review's blind solver stays on its own setting.
+
 `model@high` gives a member its own effort; otherwise the job's, else `low`.

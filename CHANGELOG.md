@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-23
 
+**Round template authoring runs on an ACP group**
+The sanity reading asked strata-models directly, which does not know `acp-small`.
+
+- `strata-agent author round_template --models sanity=acp-small` (or an agent id) asks over ACP; the schema goes in the prompt.
+
 **Template authoring records code faults and can write up before a time limit**
 Code faults were buried in run summaries, and a run killed from outside at an hour lost its write-up.
 

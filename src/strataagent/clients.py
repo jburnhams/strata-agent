@@ -1,9 +1,10 @@
 """The model client every command uses: each request goes to strata-models or an ACP agent by its model id."""
 
+import json
 from typing import Any
 
 from strataagent import llm, settings
-from strataagent.acp import AcpClient
+from strataagent.acp import AcpClient, is_agent_id
 
 
 def make_client(*args: Any, backend: str | None = None, **kwargs: Any) -> llm.LlmClient:
@@ -22,3 +23,19 @@ def make_client(*args: Any, backend: str | None = None, **kwargs: Any) -> llm.Ll
         reserve=settings.acp_reserve_percent(),
         timeout=timeout,
     )
+
+
+def over_acp(model: str) -> bool:
+    """Whether a model id is one only an agent can serve: an agent id or an `acp-` group, which strata-models does not know."""
+    name = llm.split_fallback(model)[0].partition(":")[0]
+    return is_agent_id(name) or name in settings.acp_groups()
+
+
+def ask_json(prompt: str, model: str, schema: dict[str, Any], client: llm.LlmClient | None = None) -> str:
+    """One question to an agent, for a JSON answer. ACP has no structured output, so the schema goes in the prompt and the
+    caller reads the object out of the text."""
+    client = client or make_client(base_url=settings.models_url())
+    asked = f"{prompt}\n\nAnswer with only a JSON object that matches this schema:\n{json.dumps(schema)}"
+    return client.complete(
+        llm.LlmRequest(model=model, priority="low", messages=[{"role": "user", "content": asked}])
+    ).text
