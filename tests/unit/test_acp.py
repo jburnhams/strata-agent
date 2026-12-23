@@ -1,0 +1,284 @@
+"""The ACP backend against a real process and real HTTP (`tests/utils/fake_acp.py`); only OpenCode and its model are stood in for."""
+
+import json
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from strataagent import acp, acp_agents, clients, llm, settings
+
+TOOL = {"name": "lookup", "description": "Look up a word", "parameters": {"type": "object"}}
+
+
+def stand_in(folder: Path, script: Path) -> Path:
+    """An executable that runs `script` with this interpreter, on any system."""
+    if sys.platform == "win32":
+        command = folder / "agent.cmd"
+        command.write_text(f'@"{sys.executable}" "{script}" %*\n', encoding="utf-8")
+    else:
+        command = folder / "agent"
+        command.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+        command.chmod(0o755)
+    return command
+
+
+@dataclass
+class Fake:
+    build: Callable[..., acp.AcpClient]
+    prompts: Callable[[], list[dict[str, Any]]]
+
+    def __call__(self, **kwargs: Any) -> acp.AcpClient:
+        return self.build(**kwargs)
+
+
+@pytest.fixture
+def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
+    script = Path(__file__).parent.parent / "utils" / "fake_acp.py"
+    command = stand_in(tmp_path, script)
+    usage, prompts = tmp_path / "usage.jsonl", tmp_path / "prompts.jsonl"
+    monkeypatch.setenv("FAKE_ACP_USAGE", str(usage))
+    monkeypatch.setenv("FAKE_ACP_PROMPTS", str(prompts))
+
+    def lines(path: Path) -> list[dict[str, Any]]:
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+    def build(**kwargs: Any) -> acp.AcpClient:
+        models = kwargs.pop("models", {"*": "plan/model"})
+        return acp.AcpClient(
+            models, command=str(command), agy_command=str(command), usage_reader=lambda _sid: lines(usage), **kwargs
+        )
+
+    return Fake(build, lambda: lines(prompts))
+
+
+def request(**kwargs: Any) -> llm.LlmRequest:
+    fields: dict[str, Any] = {"model": "small", "system": "be brief", "tools": [TOOL], "run_id": 1}
+    fields["messages"] = [{"role": "user", "content": "go"}]
+    return llm.LlmRequest.model_validate(fields | kwargs)
+
+
+def answered(req: llm.LlmRequest, resp: llm.LlmResponse, *results: str) -> list[dict[str, Any]]:
+    """The history the engine builds after a tool turn."""
+    calls = [
+        {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.arguments}}
+        for c in resp.tool_calls
+    ]
+    replies = [
+        {"role": "tool", "tool_call_id": c.id, "content": r} for c, r in zip(resp.tool_calls, results, strict=True)
+    ]
+    return [*req.messages, {"role": "assistant", "content": resp.text, "tool_calls": calls}, *replies]
+
+
+def test_tool_turns_are_handed_to_the_caller_and_settled(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_ACP_STEPS", json.dumps([[["lookup", {"w": "a"}], ["lookup", {"w": "b"}]]]))
+    client = fake()
+    first = client.complete(request())
+    assert [(c.name, c.arguments["w"]) for c in first.tool_calls] in (
+        [("lookup", "a"), ("lookup", "b")],
+        [("lookup", "b"), ("lookup", "a")],
+    )
+    assert first.stop_reason == "tool_use"
+    assert first.usage.tokens_in == 0  # the step is not over until it has the results
+    messages = answered(request(), first, "one", "two")
+    usage = client.settle(1, messages, over=False)
+    assert usage is not None
+    assert (usage.tokens_in, usage.tokens_out) == (100, 1)
+    assert (usage.model_steps, usage.cost_usd, usage.listed_usd) == (1, 0, 0)
+    assert first.reasoning_effort == acp.DEFAULT_EFFORT
+    last = client.complete(request(messages=messages))
+    assert sorted(last.text.split()) == ["one", "tools=lookup", "two"]  # parallel calls arrive in either order
+    assert last.usage.tokens_in == 7
+    assert last.resolved_model == "plan/model"
+    assert len(fake.prompts()) == 1  # one conversation, not one per turn
+    assert fake.prompts()[0]["system"] == "be brief"
+
+
+def test_a_changed_history_starts_again_with_it_written_out(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_ACP_STEPS", json.dumps([[["lookup", {}]]]))
+    client = fake()
+    first = client.complete(request())
+    messages = answered(request(), first, "one")
+    messages[0] = {"role": "user", "content": "go (compacted)"}
+    client.complete(request(messages=messages))
+    second = "".join(b.get("text", "") for b in fake.prompts()[1]["content"])
+    assert "already under way" in second
+    assert "go (compacted)" in second
+    assert "Called lookup" in second
+    client.close()
+
+
+def test_a_finished_run_stops_its_agent(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_ACP_STEPS", json.dumps([[["lookup", {}]]]))
+    client = fake()
+    first = client.complete(request())
+    assert client.settle(1, answered(request(), first, "done"), over=True) is not None
+    assert client.settle(1, [], over=False) is None
+
+
+class Direct:
+    def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+        return llm.LlmResponse(text=f"direct:{req.model}")
+
+    def submit_async(self, req: llm.LlmRequest) -> int:
+        return 5
+
+    def poll_async(self, job_id: int) -> llm.LlmResponse | None:
+        return llm.LlmResponse(text=f"polled {job_id}")
+
+
+def test_a_spent_allowance_moves_the_run_to_the_fallback(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_ACP_ERROR", "You've reached your monthly allowance")
+    client = fake(fallback=Direct())
+    assert client.complete(request()).text == "direct:small"
+    assert client.complete(request()).text == "direct:small"
+    assert len(fake.prompts()) == 1
+
+
+def test_another_failure_is_raised(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_ACP_ERROR", "boom")
+    with pytest.raises(llm.LlmInfrastructureError, match="boom"):
+        fake(fallback=Direct()).complete(request())
+
+
+def test_a_passing_rate_limit_does_not_move_the_run_and_a_spent_model_rests(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_ACP_ERROR", "rate limit, try again")
+    client = fake(fallback=Direct())
+    with pytest.raises(llm.LlmInfrastructureError, match="rate limit"):
+        client.complete(request())
+    monkeypatch.setenv("FAKE_ACP_ERROR", "Free usage limit reached.")
+    assert client.complete(request(run_id=None)).text == "direct:small"
+    assert client.complete(request(run_id=None)).text == "direct:small"
+    assert len(fake.prompts()) == 2
+
+
+def test_models_can_stay_on_strata_models(fake: Fake) -> None:
+    client = fake(models={"small": "strata-models", "*": "plan/model"}, fallback=Direct())
+    assert client.complete(request()).text == "direct:small"
+    assert client.model_for("free:some-model") == "plan/model"
+    assert client.model_for("plan/other>free") == "plan/other"
+    assert client.submit_async(request()) == 5
+    assert client.poll_async(5) is not None
+
+
+def test_an_acp_model_answers_now_and_only_the_rest_is_batched(fake: Fake) -> None:
+    client = fake(models={"small": "strata-models", "*": "plan/model"})
+    assert client.answers_now("free")
+    assert not client.answers_now("small")
+    with pytest.raises(llm.LlmInfrastructureError):
+        client.submit_async(request())
+    with pytest.raises(llm.LlmInfrastructureError):
+        client.poll_async(1)
+
+
+def test_every_step_keeps_its_usage_and_an_evicted_image_keeps_the_conversation(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_ACP_STEPS", json.dumps([[["lookup", {}]], [["lookup", {}]]]))
+    client = fake()
+    image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,aGk="}}
+    req = request()
+    first = client.complete(req)
+    history = answered(req, first, "one")
+    shown = [*history, {"role": "user", "content": [{"type": "text", "text": "the render"}, image]}]
+    usage = client.settle(1, shown, over=False)
+    assert usage is not None
+    assert usage.tokens_in == 100
+    second = client.complete(request(messages=shown))
+    evicted = [*history, {"role": "user", "content": "the render\n[Evicted one-turn image(s) from earlier turn: x.]"}]
+    again = answered(request(messages=evicted), second, "two")
+    usage = client.settle(1, again, over=False)
+    assert usage is not None
+    assert usage.tokens_in == 200
+    last = client.complete(request(messages=again))
+    assert "two" in last.text
+    assert len(fake.prompts()) == 1
+
+
+def test_usage_is_read_from_the_agents_server(tmp_path: Path) -> None:
+    rows = [{"type": "user"}, {"type": "assistant", "finish": "stop", "tokens": {"input": 3}}, {"type": "assistant"}]
+    script = tmp_path / "api.py"
+    script.write_text(f"print({json.dumps({'data': rows})!r})", encoding="utf-8")
+    command = str(stand_in(tmp_path, script))
+    assert acp_agents.read_usage(command, "ses_1") == [{"input": 3}]
+    script.write_text("print('nonsense')", encoding="utf-8")
+    assert acp_agents.read_usage(command, "ses_1") == []
+
+
+def test_an_effort_is_passed_on_and_a_silent_agent_is_given_up(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    client = fake()
+    assert client.complete(request(tools=[], reasoning_effort="low")).text == "tools="
+    monkeypatch.setenv("FAKE_ACP_ERROR", "the context is too long")
+    with pytest.raises(llm.ContextOverflowError):
+        client.complete(request())
+    monkeypatch.setenv("FAKE_ACP_ERROR", "")
+    monkeypatch.setenv("FAKE_ACP_SILENT", "1")
+    slow = fake(timeout=0.5)
+    with pytest.raises(llm.LlmInfrastructureError):
+        slow.complete(request())
+
+
+def test_usage_counts_cache_and_reasoning() -> None:
+    usage = acp.as_usage([{"input": 10, "output": 2, "reasoning": 3, "cache": {"read": 20, "write": 1}}])
+    assert (usage.tokens_in, usage.tokens_out, usage.cache_read, usage.cache_write) == (31, 5, 20, 1)
+
+
+def test_the_setting_chooses_the_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert isinstance(clients.make_client(), llm.StrataModelsClient)
+    monkeypatch.setenv("STRATA_AGENT_LLM_BACKEND", "acp")
+    client = clients.make_client()
+    assert isinstance(client, acp.AcpClient)
+    assert client.models == settings.acp_models()
+
+
+def test_agy_gets_our_prompt_and_tools_and_reports_usage_as_it_goes(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_ACP_STEPS", json.dumps([[["lookup", {}]]]))
+    client = fake(models={"*": "agy/gemini-helium"})
+    first = client.complete(request(reasoning_effort="low"))
+    assert first.resolved_model == "agy/gemini-helium"
+    messages = answered(request(), first, "seen")
+    usage = client.settle(1, messages, over=False)
+    assert usage is not None
+    last = client.complete(request(messages=messages, reasoning_effort="low"))
+    assert "seen" in last.text
+    total = usage.tokens_in + first.usage.tokens_in + last.usage.tokens_in
+    assert total == 100 + 30 + 7  # the running totals, counted once
+    assert fake.prompts()[0]["system"] == "be brief"
+
+
+def test_agys_own_tools_are_refused_and_never_let_run(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    agent = acp_agents.Antigravity()
+    agent.prepare(tmp_path, "s", "http://127.0.0.1:1/mcp")
+
+    def decide(name: str, **args: str) -> str:
+        call = json.dumps({"toolCall": {"name": name, "args": args}})
+        argv = [sys.executable, "-I", str(tmp_path / ".agents" / "gate.py")]
+        out = subprocess.run(argv, input=call, capture_output=True, text=True, check=True).stdout
+        return json.loads(out)["decision"]
+
+    assert decide("call_mcp_tool", ServerName="keel") == "allow"
+    assert decide("read_file", Path="/x/mcp/keel/lookup.json") == "allow"
+    assert decide("read_file", Path="/x/mcp/keel/../../secret") == "deny"
+    assert decide("call_mcp_tool", ServerName="other") == "deny"
+    assert decide("run_command", CommandLine="id") == "deny"
+    monkeypatch.setenv("FAKE_ACP_RAN", "run_command")
+    with pytest.raises(llm.LlmInfrastructureError, match="ran its own tool"):
+        fake(models={"*": "agy/m"}).complete(request())
+
+
+def test_reviews_can_use_acp_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STRATA_AGENT_REVIEW_LLM_BACKEND", "acp")
+    assert settings.llm_backend() == "strata-models"
+    assert settings.review_llm_backend() == "acp"
+    assert isinstance(clients.make_client("http://127.0.0.1:1", backend=settings.review_llm_backend()), acp.AcpClient)
+    assert not isinstance(clients.make_client("http://127.0.0.1:1"), acp.AcpClient)

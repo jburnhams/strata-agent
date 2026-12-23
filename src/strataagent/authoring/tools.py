@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable
 from typing import Any, cast
 
-from strataagent import artifacts, llm, sandbox, settings
+from strataagent import artifacts, clients, llm, sandbox, settings
 from strataagent.authoring.diagnostics import REPEATS_RECONSIDER, REPEATS_STALL, same_complaint, shown
 from strataagent.authoring.kind import Reader, ReaderContext, ToolBinding, Verdict
 from strataagent.authoring.session import Session
@@ -116,7 +116,7 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
                         approved,
                         ReaderContext(
                             ctx,
-                            sess.client or llm.StrataModelsClient(base_url=settings.models_url()),
+                            sess.client or clients.make_client(base_url=settings.models_url()),
                             previous,
                             repeats,
                         ),

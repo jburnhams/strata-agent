@@ -2954,6 +2954,12 @@ export interface components {
         };
         /** StrataAgentSettings */
         StrataAgentSettings: {
+            /** Acp Agy Command */
+            acp_agy_command: string;
+            /** Acp Command */
+            acp_command: string;
+            /** Acp Models */
+            acp_models: string;
             /** Authoring Code Mode */
             authoring_code_mode: string;
             /** Authoring Flashtap Dir */
@@ -2991,6 +2997,8 @@ export interface components {
             lesson_model: string;
             /** Lesson Sanity Model */
             lesson_sanity_model: string;
+            /** Llm Backend */
+            llm_backend: string;
             /** Models Url */
             models_url: string;
             /** Redraw Judge Model */
@@ -3028,6 +3036,8 @@ export interface components {
             review_large: string;
             /** Review Large Max Comments */
             review_large_max_comments: string;
+            /** Review Llm Backend */
+            review_llm_backend: string;
             /** Review Llm Timeout */
             review_llm_timeout: string;
             /** Review Max Comments */

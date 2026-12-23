@@ -1,0 +1,550 @@
+"""An `LlmClient` that runs each model turn through an ACP agent (`opencode acp`, `agy acp`) instead of strata-models (docs/acp.md).
+
+What differs between agents is in `acp_agents`.
+
+The engine owns the turn loop: it asks for one turn, runs the tools itself and asks again. An ACP agent owns its loop too, so this
+inverts it: our tools are served to the agent over MCP, an incoming tool call is *held* and handed to the engine as the turn's
+`tool_calls`, and the engine's tool results, found in the next request, answer it. Tools, gates, budgets and records stay ours.
+
+One agent process serves one conversation. Its history lives inside the agent, so a request that no longer extends what the agent has
+seen (compaction, a resumed run, another process) starts a new one with the history written out as text.
+
+A turn that calls tools has no usage report until the agent has its results (the step is not over), so `settle` hands the results in as
+soon as the engine has them and returns that step's usage; the engine adds it to the turn it belongs to."""
+
+import atexit
+import json
+import logging
+import queue
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, cast
+
+from strataagent import llm
+from strataagent.acp_agents import HOLD_S, SERVER, Agent, Usage, UsageReader, agent_for
+
+log = logging.getLogger(__name__)
+
+# No further tool call for this long after one arrives: the step's calls are all in.
+BATCH_QUIET_S = 1.0
+IDLE_CLOSE_S = HOLD_S
+USAGE_WAIT_S = 20.0
+_EVICTED = "[Evicted one-turn image(s)"
+# The plan's own words for a used-up allowance. A passing rate limit is not one: the agent waits and retries those itself.
+_SPENT = re.compile(
+    r"reached your (monthly|today's).*(allowance|limit)|usage limit reached|free-limit|quota (exceeded|exhausted)|insufficient.quota",
+    re.IGNORECASE,
+)
+# How long a spent model is not tried again by calls that belong to no run (and by new runs).
+SPENT_RETRY_S = 3600.0
+DEFAULT_EFFORT = "low"
+
+
+def as_usage(steps: list[Usage]) -> llm.LlmUsage:
+    """OpenCode counts cached and reasoning tokens apart; ours are inside `tokens_in` and `tokens_out`. A plan bills no money."""
+    total = llm.LlmUsage()
+    for s in steps:
+        cache = cast(Mapping[str, int], s.get("cache") or {})
+        total.tokens_in += int(s.get("input") or 0) + int(cache.get("read") or 0) + int(cache.get("write") or 0)
+        total.tokens_out += int(s.get("output") or 0) + int(s.get("reasoning") or 0)
+        total.cache_read += int(cache.get("read") or 0)
+        total.cache_write += int(cache.get("write") or 0)
+        total.tokens_reasoning += int(s.get("reasoning") or 0)
+        total.model_steps += 1
+    return total
+
+
+class AllowanceSpent(llm.LlmInfrastructureError):
+    """The agent's plan has nothing left."""
+
+
+@dataclass
+class _Call:
+    id: str
+    name: str
+    arguments: dict[str, Any]
+    answered: threading.Event = field(default_factory=threading.Event)
+    content: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+
+
+def _blocks(content: object) -> list[dict[str, Any]]:
+    """Our message content (text, or OpenAI-style blocks) as MCP/ACP content blocks."""
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    out: list[dict[str, Any]] = []
+    for b in cast(list[dict[str, Any]], content or []):
+        url = cast(dict[str, str], b.get("image_url") or {}).get("url", "")
+        if url.startswith("data:"):
+            head, _, data = url.partition(",")
+            out.append({"type": "image", "mimeType": head[5:].split(";")[0], "data": data})
+        elif b.get("type") == "text":
+            out.append({"type": "text", "text": str(b.get("text") or "")})
+    return out
+
+
+def _shape(message: Mapping[str, Any]) -> tuple[str, str, str, tuple[str, ...]]:
+    """What makes two histories the same conversation. Images are left out: the engine swaps a one-turn image for a note once it has
+    been answered, and the agent, which has already seen it, need not start again for that."""
+    content = message.get("content")
+    text = (
+        content
+        if isinstance(content, str)
+        else "".join(str(b.get("text") or "") for b in cast(list[dict[str, Any]], content or []))
+    )
+    calls = tuple(str(c.get("id")) for c in cast(list[dict[str, Any]], message.get("tool_calls") or []))
+    return (
+        str(message.get("role")),
+        str(message.get("tool_call_id") or ""),
+        text.partition(_EVICTED)[0].strip(),
+        calls,
+    )
+
+
+def _answer(conversation: "_Conversation", messages: list[dict[str, Any]]) -> bool:
+    """Give the held calls their results from `messages`; False when they are not all there yet."""
+    new = messages[len(conversation.sent) :]
+    results = {m["tool_call_id"]: m for m in new if m.get("role") == "tool"}
+    if not all(c.id in results for c in conversation.pending):
+        return False
+    # What followed the results (a steer, a rendered image) goes with the last one: the agent takes nothing else mid-turn.
+    extra = [b for m in new if m.get("role") == "user" for b in _blocks(m.get("content"))]
+    for c in conversation.pending:
+        c.content = _blocks(results[c.id].get("content")) + (extra if c is conversation.pending[-1] else [])
+        c.answered.set()
+    conversation.pending, conversation.sent = [], list(messages)
+    return True
+
+
+def transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A conversation as one prompt: a single user message as it is, anything longer with each turn labelled."""
+    if len(messages) == 1 and messages[0].get("role") == "user":
+        return _blocks(messages[0].get("content"))
+    out: list[dict[str, Any]] = [
+        {"type": "text", "text": "This conversation is already under way; continue it from the end.\n"}
+    ]
+    for m in messages:
+        calls = [c["function"] for c in cast(list[dict[str, Any]], m.get("tool_calls") or [])]
+        head = f"\n## {m.get('role')}" + (f" (call {m['tool_call_id']})" if m.get("tool_call_id") else "")
+        out.append({"type": "text", "text": head + "\n"})
+        out.extend(_blocks(m.get("content")))
+        for c in calls:
+            out.append({"type": "text", "text": f"Called {c['name']} with {c['arguments']}\n"})
+    return out
+
+
+class _Process:
+    """One ACP agent process, the MCP server it gets our tools from, and what it has said since it was last asked."""
+
+    def __init__(self, agent: Agent, model: str, system: str, tools: list[dict[str, Any]], effort: str | None) -> None:
+        self.agent = agent
+        self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
+        self.text: list[str] = []
+        self.steps_read = 0
+        self.tools = [t.get("function", t) for t in tools]
+        self.http = _serve(self)
+        self.cwd = tempfile.mkdtemp(prefix="strata-acp-")  # empty: nothing of a repository reaches the agent unasked
+        url = f"http://127.0.0.1:{self.http.server_port}/mcp"
+        env, servers = agent.prepare(Path(self.cwd), system, url)
+        self.process = subprocess.Popen(  # noqa: S603 - the configured agent command
+            agent.argv(),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            env=env,
+            cwd=self.cwd,
+        )
+        self._ids = 0
+        self._replies: dict[int, queue.Queue[dict[str, Any]]] = {}
+        self._write = threading.Lock()
+        threading.Thread(target=self._read, daemon=True).start()
+        self.effort: str | None = None  # what the agent was set to
+        try:
+            self.request("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+            session = self.request("session/new", {"cwd": self.cwd, "mcpServers": servers})
+            self.session_id = str(session["sessionId"])
+            configured = self._configure("model", model)  # the options that follow are this model's
+            options = [o.get("id") for o in cast(list[dict[str, Any]], configured.get("configOptions") or [])]
+            # Set even for a job that asks for none: the agents' own defaults differ (agy starts at high).
+            if agent.effort_option in options:
+                self.effort = effort or DEFAULT_EFFORT
+                self._configure(agent.effort_option, self.effort)
+        except BaseException:
+            self.close()
+            raise
+
+    def _configure(self, option: str, value: str) -> dict[str, Any]:
+        return self.request(
+            "session/set_config_option", {"sessionId": self.session_id, "configId": option, "value": value}
+        )
+
+    def _send(self, message: dict[str, Any]) -> None:
+        stdin = self.process.stdin
+        with self._write:
+            try:
+                if stdin is None:
+                    raise BrokenPipeError
+                stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+                stdin.flush()
+            except (BrokenPipeError, ValueError) as e:
+                raise llm.LlmInfrastructureError("the ACP agent is gone") from e
+
+    def _start(self, method: str, params: dict[str, Any], reply: queue.Queue[dict[str, Any]]) -> None:
+        with self._write:
+            self._ids += 1
+            number = self._ids
+            self._replies[number] = reply
+        self._send({"id": number, "method": method, "params": params})
+
+    def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        reply: queue.Queue[dict[str, Any]] = queue.Queue()
+        self._start(method, params, reply)
+        try:
+            answer = reply.get(timeout=120)
+        except queue.Empty:
+            raise llm.LlmInfrastructureError(f"the ACP agent did not answer {method}") from None
+        if "error" in answer:
+            raise llm.LlmInfrastructureError(f"ACP {method}: {answer['error'].get('message')}")
+        return cast(dict[str, Any], answer.get("result") or {})
+
+    def prompt(self, content: list[dict[str, Any]]) -> None:
+        """Send a prompt; its end arrives as a `done` event, after any tool calls it makes."""
+        done: queue.Queue[dict[str, Any]] = queue.Queue()
+        self._start("session/prompt", {"sessionId": self.session_id, "prompt": content}, done)
+        threading.Thread(target=lambda: self.events.put(("done", done.get())), daemon=True).start()
+
+    def cancel(self) -> None:
+        self._send({"method": "session/cancel", "params": {"sessionId": self.session_id}})
+
+    def _read(self) -> None:
+        for line in self.process.stdout or ():
+            try:
+                message = cast(dict[str, Any], json.loads(line))
+            except ValueError:
+                continue
+            if "method" not in message:
+                reply = self._replies.pop(int(message.get("id") or 0), None)
+                if reply is not None:
+                    reply.put(message)
+            elif "id" in message:  # it asks us something (a permission): nothing is granted
+                self._send({"id": message["id"], "result": {"outcome": {"outcome": "cancelled"}}})
+            else:
+                update = cast(dict[str, Any], message.get("params", {}).get("update") or {})
+                kind = update.get("sessionUpdate")
+                if kind == "agent_message_chunk":
+                    self.text.append(str(update.get("content", {}).get("text") or ""))
+                elif kind == "tool_call_update" and update.get("status") == "completed":
+                    name = str(update.get("name") or "")
+                    if not self.agent.permits(name):
+                        self.events.put(("done", {"error": {"message": f"the agent ran its own tool {name}: stopped"}}))
+                        self.process.kill()
+                self.agent.update(update)
+        gone = {"error": {"message": "the ACP agent exited"}}
+        for reply in list(self._replies.values()):
+            reply.put(gone)
+
+    def close(self) -> None:
+        self.process.kill()
+        self.http.shutdown()
+        self.http.server_close()
+        shutil.rmtree(self.cwd, ignore_errors=True)
+
+
+def _serve(agent: "_Process") -> ThreadingHTTPServer:
+    """The MCP server (streamable HTTP, plain JSON answers) that offers the turn's tools and holds each call until it is answered."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+        def _empty(self, status: int) -> None:
+            self.send_response(status)
+            self.send_header("content-length", "0")
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            self._empty(405)
+
+        def do_DELETE(self) -> None:
+            self._empty(200)
+
+        def do_POST(self) -> None:
+            message = cast(dict[str, Any], json.loads(self.rfile.read(int(self.headers.get("content-length") or 0))))
+            if "id" not in message:
+                return self._empty(202)
+            method = message.get("method")
+            params = cast(dict[str, Any], message.get("params") or {})
+            result: dict[str, Any] = {}
+            if method == "initialize":
+                result = {
+                    "protocolVersion": params.get("protocolVersion"),
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": SERVER, "version": "1"},
+                }
+            elif method == "tools/list":
+                result = {
+                    "tools": [
+                        {
+                            "name": t["name"],
+                            "description": t.get("description", ""),
+                            "inputSchema": t.get("parameters") or t.get("input_schema") or {"type": "object"},
+                        }
+                        for t in agent.tools
+                    ]
+                }
+            elif method == "tools/call":
+                call = _Call(f"acp_{uuid.uuid4().hex[:16]}", str(params["name"]), dict(params.get("arguments") or {}))
+                agent.events.put(("call", call))
+                if not call.answered.wait(IDLE_CLOSE_S):
+                    call.content = [{"type": "text", "text": "Error: the tool did not finish."}]
+                result = {"content": call.content}
+            body = json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}).encode()
+            try:
+                self.send_response(200)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except OSError:
+                pass  # the agent went away while the call was held
+
+    class Server(ThreadingHTTPServer):
+        def handle_error(self, request: object, client_address: object) -> None:
+            log.debug("acp: the agent dropped a connection")  # it probes with a GET and closes without reading
+
+    server = Server(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+@dataclass
+class _Conversation:
+    agent: _Process
+    key: tuple[str, str, str]
+    sent: list[dict[str, Any]]
+    pending: list[_Call] = field(default_factory=list[_Call])
+    used: float = 0.0
+
+
+class AcpClient:
+    """`llm.LlmClient` over ACP. `models` maps a requested strata-models id to an agent model (`provider/model`); `*` is the rest, and
+    the value `strata-models` keeps that id on `fallback`, which also takes a conversation whose plan allowance is spent."""
+
+    def __init__(
+        self,
+        models: Mapping[str, str],
+        *,
+        fallback: llm.LlmClient | None = None,
+        command: str = "opencode",
+        agy_command: str = "agy",
+        timeout: float = 1800.0,
+        usage_reader: UsageReader | None = None,
+    ) -> None:
+        self.models = dict(models)
+        self.fallback = fallback
+        self.command = command
+        self.agy_command = agy_command
+        self.timeout = timeout
+        self.usage_reader = usage_reader
+        self._open: list[_Conversation] = []
+        self._lock = threading.Lock()
+        self._spent: set[int] = set()  # runs moved to the fallback: they stay there
+        self._spent_models: dict[str, float] = {}  # model to when it may be tried again
+        atexit.register(self.close)
+
+    def model_for(self, requested: str) -> str | None:
+        """The agent model for a requested id, or None for one that stays on strata-models."""
+        name = llm.split_fallback(requested)[0]
+        if "/" in name:
+            return name
+        name = name.partition(":")[0]
+        model = self.models.get(name) or self.models.get("*")
+        return None if model in (None, "strata-models") else model
+
+    def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+        model = self.model_for(req.model)
+        resting = self.fallback is not None and time.monotonic() < self._spent_models.get(model or "", 0.0)
+        if model is None or req.run_id in self._spent or resting:
+            return self._fall_back(req)
+        key = (model, req.system, json.dumps([req.tools, req.reasoning_effort, req.run_id], sort_keys=True))
+        conversation = self._take(key, req)
+        try:
+            response = self._turn(conversation, model)
+        except AllowanceSpent as e:
+            conversation.agent.close()
+            if self.fallback is None:
+                raise
+            log.warning("acp: %s; asking strata-models instead", e)
+            self._spent_models[model] = time.monotonic() + SPENT_RETRY_S
+            if req.run_id is not None:
+                self._spent.add(req.run_id)
+            return self._fall_back(req)
+        except llm.LlmError:
+            conversation.agent.close()
+            raise
+        if response.tool_calls:
+            with self._lock:
+                self._open.append(conversation)
+        else:
+            conversation.agent.close()
+        return response
+
+    def _fall_back(self, req: llm.LlmRequest) -> llm.LlmResponse:
+        if self.fallback is None:
+            raise llm.LlmInfrastructureError(f"no ACP model for {req.model!r} and no fallback")
+        return self.fallback.complete(req)
+
+    def _take(self, key: tuple[str, str, str], req: llm.LlmRequest) -> _Conversation:
+        """The open conversation this request extends, with its held calls answered; else a new one."""
+        messages = req.messages
+        shapes = [_shape(m) for m in messages]
+        with self._lock:
+            stale = [c for c in self._open if time.monotonic() - c.used > IDLE_CLOSE_S]
+            # An earlier conversation of this run with the same model and prompt is this one or is out of date.
+            same = [c for c in self._open if c.key == key and c not in stale]
+            self._open = [c for c in self._open if c not in same and c not in stale]
+        for c in stale:
+            c.agent.close()
+        found = next((c for c in same if shapes[: len(c.sent)] == [_shape(m) for m in c.sent]), None)
+        for c in same:
+            if c is not found:
+                c.agent.close()
+        if found is not None:
+            waiting = bool(found.pending)
+            # Already answered by `settle`: only a request that adds nothing since can carry on.
+            if _answer(found, messages) if waiting else len(messages) == len(found.sent):
+                return found
+            found.agent.close()
+        model = key[0]
+        kind, name = agent_for(model, opencode=self.command, agy=self.agy_command, usage_reader=self.usage_reader)
+        agent = _Process(kind, name, req.system, req.tools, req.reasoning_effort)
+        conversation = _Conversation(agent, key, list(messages))
+        try:
+            agent.prompt(transcript(messages))
+        except BaseException:
+            agent.close()
+            raise
+        return conversation
+
+    def _turn(self, conversation: _Conversation, model: str) -> llm.LlmResponse:
+        """Wait for the agent to either call tools or finish."""
+        agent = conversation.agent
+        calls: list[_Call] = []
+        stop = ""
+        deadline = time.monotonic() + self.timeout
+        while not stop:
+            try:
+                kind, value = agent.events.get(
+                    timeout=BATCH_QUIET_S if calls else max(0.1, deadline - time.monotonic())
+                )
+            except queue.Empty:
+                if calls:
+                    break
+                agent.cancel()
+                raise llm.LlmInfrastructureError(f"the ACP agent said nothing in {int(self.timeout)} s") from None
+            if kind == "call":
+                calls.append(value)
+                continue
+            if "error" in value:
+                message = str(value["error"].get("message"))
+                if _SPENT.search(message):
+                    raise AllowanceSpent(f"ACP agent: {message}")
+                if "context" in message.lower() or "too long" in message.lower():
+                    raise llm.ContextOverflowError(message)
+                raise llm.LlmInfrastructureError(f"ACP agent: {message}")
+            stop = str(value.get("result", {}).get("stopReason") or "end_turn")
+        text, agent.text = "".join(agent.text), []
+        conversation.pending, conversation.used = calls, time.monotonic()
+        replayed: dict[str, Any] = {"role": "assistant", "content": text}
+        if calls:
+            replayed["tool_calls"] = [
+                {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.arguments}} for c in calls
+            ]
+        conversation.sent = [*conversation.sent, replayed]
+        usage = llm.LlmUsage() if calls else self._usage(agent, one=False)
+        return llm.LlmResponse(
+            text=text,
+            tool_calls=[
+                llm.LlmToolCall(id=c.id, name=c.name.removeprefix(f"{SERVER}_"), arguments=c.arguments) for c in calls
+            ],
+            stop_reason="tool_use" if calls else {"max_tokens": "max_tokens"}.get(stop, "end_turn"),
+            resolved_model=model,
+            reasoning_effort=agent.effort,
+            usage=usage,
+        )
+
+    def _usage(self, agent: _Process, *, one: bool) -> llm.LlmUsage:
+        """The usage not yet reported: one step's (a tool turn, waited for), or all that is left (the answer). An agent that
+        reports as it goes has it already, its own hidden steps (reading a tool's schema) included."""
+        if agent.agent.reports_usage:
+            one = False
+        deadline = time.monotonic() + USAGE_WAIT_S
+        wait = 0.5
+        while True:
+            steps = agent.agent.steps(agent.session_id)
+            if agent.agent.reports_usage or len(steps) > agent.steps_read or time.monotonic() > deadline:
+                end = min(agent.steps_read + 1, len(steps)) if one else len(steps)
+                new, agent.steps_read = steps[agent.steps_read : end], max(agent.steps_read, end)
+                return as_usage(new)
+            time.sleep(wait)  # each look is a process: back off
+            wait = min(wait * 2, 4.0)
+
+    def settle(self, run_id: int, messages: list[dict[str, Any]], *, over: bool) -> llm.LlmUsage | None:
+        """Hand the last turn's tool results to the agent and return that step's usage. `over`: no further turn is wanted, so the
+        agent is stopped. None when there is nothing held for the run, or some result is not in yet (the next turn brings it)."""
+        with self._lock:
+            conversation = next((c for c in self._open if json.loads(c.key[2])[2] == run_id and c.pending), None)
+        if conversation is None:
+            if over:
+                self.release(run_id)
+            return None
+        if not _answer(conversation, messages):
+            if over:
+                self.release(run_id)
+            return None
+        usage = self._usage(conversation.agent, one=True)
+        if over:
+            self.release(run_id)
+        return usage
+
+    def release(self, run_id: int) -> None:
+        """Stop the agents of a finished run."""
+        with self._lock:
+            done = [c for c in self._open if json.loads(c.key[2])[2] == run_id]
+            self._open = [c for c in self._open if c not in done]
+        for c in done:
+            c.agent.cancel()
+            c.agent.close()
+
+    def close(self) -> None:
+        with self._lock:
+            open_, self._open = self._open, []
+        for c in open_:
+            c.agent.close()
+
+    def answers_now(self, model: str) -> bool:
+        """A plan has no batch price, and a held agent lives in this process: the engine takes these turns at once, whatever the
+        run's priority, instead of parking the run on a job."""
+        return self.model_for(model) is not None
+
+    def submit_async(self, req: llm.LlmRequest) -> int:
+        """Only for a model that stays on strata-models (see `answers_now`)."""
+        if self.fallback is None:
+            raise llm.LlmInfrastructureError("there is no batch over ACP")
+        return self.fallback.submit_async(req)
+
+    def poll_async(self, job_id: int) -> llm.LlmResponse | None:
+        if self.fallback is None:
+            raise llm.LlmInfrastructureError("there is no batch over ACP")
+        return self.fallback.poll_async(job_id)

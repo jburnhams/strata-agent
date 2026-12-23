@@ -4,6 +4,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-23
 
+**Model turns can come from an ACP agent.** Asked: a generic ACP ability for any agent job instead of strata-models, keeping as much turn information as possible.
+
+- **new** `src/strataagent/acp.py`: `AcpClient`, an `LlmClient` over `opencode acp` that hands the agent's tool calls to our engine, falls back to strata-models when the plan's allowance is spent.
+- **new** `src/strataagent/acp_agents.py`: what differs between OpenCode and Antigravity (`agy/<model>`), so both use one client.
+- **new** `src/strataagent/clients.py`: `make_client`, used by every command in place of `llm.StrataModelsClient`.
+- `src/strataagent/engine.py`: a turn's usage is added once the agent has the tool results; an ACP turn is never parked as a batch job.
+- `src/strataagent/settings.py`: `llm_backend` (default `strata-models`), `review_llm_backend` (reviews alone), `acp_models`, `acp_command`; `web/openapi.json`, generated types and mocks follow.
+- **new** `docs/acp.md`, `tests/unit/test_acp.py`, `tests/utils/fake_acp.py`.
+
 **macOS CI runs in its own workflow, so nothing waits for it**
 Asked: still see real macOS failures, without waiting for runners that are slow to start.
 

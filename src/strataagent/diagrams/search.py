@@ -20,6 +20,8 @@ from typing import TYPE_CHECKING
 
 from strata_python import search
 
+from strataagent import clients
+
 if TYPE_CHECKING:
     from strataagent import llm
     from strataagent.diagrams.brief import DiagramBrief
@@ -82,7 +84,7 @@ def evaluator(
                 root=root,
                 experiment=f"{experiment}/{label(combo)}",
             )
-            ask = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
+            ask = llm_client or clients.make_client(base_url=settings.models_url())
             values: dict[Hashable, float | None] = {}
             own: dict[Hashable, float | None] = {}
             cost = overhead = 0.0

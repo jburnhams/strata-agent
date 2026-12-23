@@ -5534,6 +5534,18 @@
    },
    "StrataAgentSettings": {
     "properties": {
+     "acp_agy_command": {
+      "title": "Acp Agy Command",
+      "type": "string"
+     },
+     "acp_command": {
+      "title": "Acp Command",
+      "type": "string"
+     },
+     "acp_models": {
+      "title": "Acp Models",
+      "type": "string"
+     },
      "authoring_code_mode": {
       "title": "Authoring Code Mode",
       "type": "string"
@@ -5607,6 +5619,10 @@
       "title": "Lesson Sanity Model",
       "type": "string"
      },
+     "llm_backend": {
+      "title": "Llm Backend",
+      "type": "string"
+     },
      "models_url": {
       "title": "Models Url",
       "type": "string"
@@ -5677,6 +5693,10 @@
      },
      "review_large_max_comments": {
       "title": "Review Large Max Comments",
+      "type": "string"
+     },
+     "review_llm_backend": {
+      "title": "Review Llm Backend",
       "type": "string"
      },
      "review_llm_timeout": {
@@ -5874,7 +5894,12 @@
      "round_spec_sanity_model",
      "authoring_code_mode",
      "authoring_report_problem_share",
-     "authoring_flashtap_dir"
+     "authoring_flashtap_dir",
+     "llm_backend",
+     "review_llm_backend",
+     "acp_models",
+     "acp_command",
+     "acp_agy_command"
     ],
     "title": "StrataAgentSettings",
     "type": "object"

@@ -35,7 +35,7 @@ from strata_python.contracts import ApiModel
 from strata_python.svg import Drawing, Shape, render, validate_shape
 from strata_python.svg import guard as svg_guard
 
-from strataagent import artifacts, engine, llm, retrospective, settings, store
+from strataagent import artifacts, clients, engine, llm, retrospective, settings, store
 from strataagent.builtins import keel_builtin_tools
 from strataagent.diagrams import (
     checks,
@@ -1010,7 +1010,7 @@ def run_diagram(
                 f"The {role} model {name!r} is not in a free group: use a `free:<model>` id (or `free`, `free-small`...), "
                 "or pass allow_paid / --allow-paid to spend money on purpose."
             )
-    client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
+    client = llm_client or clients.make_client(base_url=settings.models_url())
     if arm == "svg":
         svg_session = svg_harness.new_session(
             brief,

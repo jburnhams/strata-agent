@@ -5,11 +5,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from strataagent import artifacts, engine, llm
-from strataagent.models import AgentRun
+from strataagent.models import AgentRun, RunEvent
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
 
@@ -923,3 +923,46 @@ def test_a_run_over_its_context_limit_switches_model_and_keeps_the_new_one(db_se
     assert state["limit_now"] == 400_000
     again = engine.continue_run(db_session, db_session.get(AgentRun, run.id))  # type: ignore[arg-type]
     assert json.loads(again.state_json)["model_now"] == "big"  # a continued run keeps the model it moved to
+
+
+def test_a_settled_turn_gets_its_usage_and_an_answers_now_model_is_not_batched(db_session: Session, tmp_path: Path):
+    class Settling(FakeLlm):
+        def __init__(self) -> None:
+            super().__init__(
+                [
+                    llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="c1", name="look", arguments={})]),
+                    llm.LlmResponse(
+                        tool_calls=[
+                            llm.LlmToolCall(id="c2", name="Complete", arguments={"status": "done", "summary": "ok"})
+                        ]
+                    ),
+                ]
+            )
+            self.settled: list[bool] = []
+
+        def answers_now(self, model: str) -> bool:
+            return True
+
+        def settle(self, run_id: int, messages: list[dict[str, Any]], *, over: bool) -> llm.LlmUsage:
+            assert messages[-1]["role"] == "tool"
+            self.settled.append(over)
+            return llm.LlmUsage(tokens_in=100 * len(self.settled), tokens_out=1)
+
+    look = ToolSpec(
+        name="look",
+        description="Look",
+        parameters={"type": "object", "properties": {}},
+        handler=lambda _ctx, _args: ToolResult(text="seen"),
+    )
+    client = Settling()
+    run = engine.create_run(db_session, engine.RunSpec(model="m", priority="normal", initial_user_message="go"))
+    tools = ToolGroup([look, make_complete_tool()])
+    done = engine.drive_run(db_session, run.id, llm_client=client, tools=tools, artifact_root=tmp_path)
+    assert done.status == "done"
+    assert client.jobs == {}
+    assert client.settled == [False, True]
+    assert (done.tokens_in, done.tokens_out) == (300, 2)
+    events = db_session.scalars(
+        select(RunEvent).where(RunEvent.run_id == done.id, RunEvent.kind == "llm_response").order_by(RunEvent.id)
+    ).all()
+    assert [json.loads(e.payload_json)["usage"]["tokens_in"] for e in events] == [100, 200]

@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from sqlalchemy.orm import Session
 
+from strataagent import llm
 from strataagent.models import RdAnalysis, RdEmbedding, RdHint
 from strataagent.reviewdata import cli, hints, replay, studystore
 
@@ -143,7 +144,7 @@ def test_replay_hints_can_use_the_stored_vectors_and_store_hints_needs_hint_file
     from tests.unit.test_review_data_cli import Model as _Model
 
     monkeypatch.setattr(cli.db, "session", lambda: _Same(db_session))
-    monkeypatch.setattr(cli.llm, "StrataModelsClient", lambda *a, **k: _Model())
+    monkeypatch.setattr(llm, "StrataModelsClient", lambda *a, **k: _Model())
     monkeypatch.setattr(cli, "ReviewGitHub", lambda **_: FakeGh())
     monkeypatch.setenv("GITHUB_TOKEN", "t")
     _labelled_store(db_session)

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 from strata_python.svg.render import render_svg_to_png
 
-from strataagent import artifacts, gates, llm, pipelines
+from strataagent import artifacts, clients, gates, pipelines
 from strataagent.models import VectorCandidate, VectorItem
 from strataagent.vectorise.backends import ALL_ADAPTERS, TracerAdapter, TracerPreset, get_backend
 from strataagent.vectorise.corpus import STARTER_FIXTURES, render_fixture_raster
@@ -363,7 +363,7 @@ def run_baseline_sweep(
         s,
         pipe,
         initial_input={"item_id": item.id, "backends": [a.name for a in adapters]},
-        llm_client=llm.StrataModelsClient(),
+        llm_client=clients.make_client(),
         artifact_root=root,
     )
     if pr.status == "failed":

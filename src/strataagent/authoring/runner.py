@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session as DbSession
 from sqlalchemy.orm import object_session
 from strata_python.contracts import ApiModel
 
-from strataagent import artifacts, engine, llm, settings, store
+from strataagent import artifacts, clients, engine, llm, settings, store
 from strataagent.authoring import candidates
 from strataagent.authoring.diagnostics import listed_complaints
 from strataagent.authoring.kind import KINDS, Kind, ReaderFn
@@ -462,7 +462,7 @@ def run_authoring(
     acceptance policy. Synchronous runs finish here; worker-resumable runs return pending and keep their candidates."""
     if priority != "high" and not allow_parked:
         raise ValueError("Only a high-priority authoring run is synchronous unless allow_parked=True.")
-    client = llm_client or llm.StrataModelsClient(base_url=settings.models_url())
+    client = llm_client or clients.make_client(base_url=settings.models_url())
     run, sess, tools = _prepare_authoring(
         s,
         kind,
