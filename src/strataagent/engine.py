@@ -115,7 +115,7 @@ class RunSpec(ApiModel):
     budgets: RunBudgets = Field(default_factory=RunBudgets)
     criteria: list[str] = Field(default_factory=list)
     max_tokens: int | None = None
-    reasoning_effort: Literal["low", "medium", "high"] | None = None
+    reasoning_effort: Literal["none", "low", "medium", "high"] | None = None
     # Compacts the history as it grows (`Compaction`); None keeps it whole, as before.
     compaction: Compaction | None = None
     # Copes with a growing context by measured size: compacts, switches to a larger model, or both (`ContextPolicy`); None leaves it to `compaction`.

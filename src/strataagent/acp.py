@@ -145,6 +145,12 @@ def transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _least_effort(option: dict[str, Any]) -> str:
+    """What `none` means on this model: the least of the efforts it offers."""
+    offered = {v.get("value") for v in cast(list[dict[str, Any]], option.get("options") or [])}
+    return next((e for e in ("none", "minimal") if e in offered), "low")
+
+
 class _Process:
     """One ACP agent process, the MCP server it gets our tools from, and what it has said since it was last asked."""
 
@@ -180,10 +186,12 @@ class _Process:
             )
             self.session_id = str(session["sessionId"])
             configured = self._configure("model", model)  # the options that follow are this model's
-            options = [o.get("id") for o in cast(list[dict[str, Any]], configured.get("configOptions") or [])]
+            options = {o.get("id"): o for o in cast(list[dict[str, Any]], configured.get("configOptions") or [])}
             # Set even for a job that asks for none: the agents' own defaults differ (agy starts at high).
             if agent.effort_option in options:
                 self.effort = effort or DEFAULT_EFFORT
+                if self.effort == "none":
+                    self.effort = _least_effort(options[agent.effort_option])
                 self._configure(agent.effort_option, self.effort)
         except BaseException:
             self.close()

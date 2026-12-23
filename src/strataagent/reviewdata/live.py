@@ -42,6 +42,10 @@ def config_of(rt: Any, repo: str = "", number: int = 0) -> dict[str, Any]:
         "post_clean": rt.post_clean,
         "methods": methods.active_methods(rt),
     }
+    if (
+        "|" in f"{getattr(rt, 'effort_free', '')}{getattr(rt, 'effort_paid', '')}"
+    ):  # only when drawn, so earlier configurations keep their ids
+        cfg["effort"] = pipeline.effort_for(rt, str(cfg["model"]), data)
     if getattr(rt, "profile_options", ()) or getattr(rt, "profile", None) is not None:
         cfg["review_profile"] = rt.profile
     if getattr(rt, "tool_shares_alts", None) or getattr(rt, "tool_reveal_alts", None):
@@ -319,6 +323,10 @@ def record_review(
     ctx = context_of_review(s, row.pipeline_run_id) if row.pipeline_run_id is not None else {}
     if cfg.get("context_route") and ctx.get("model"):
         cfg["model"] = ctx["model"]  # routing is an outcome of the PR's size, not a new profile assignment
+        if "effort" in cfg:
+            from strataagent.review import pipeline
+
+            cfg["effort"] = pipeline.effort_for(rt, cfg["model"], {"repo": row.repo, "number": row.number})
     if ctx.get("cope") and ctx["cope"] != "off":
         cfg["context_cope"] = ctx["cope"]
     # A retry whose usage lookup fails keeps the earlier measured snapshot rather than overwriting it with zeros.

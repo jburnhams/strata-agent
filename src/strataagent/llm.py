@@ -420,7 +420,7 @@ class StrataModelsClient:
                     tools=req.tools or None,
                     tool_choice=req.tool_choice,
                     max_tokens=req.max_tokens,
-                    reasoning_effort=req.reasoning_effort,
+                    reasoning_effort="low" if req.reasoning_effort == "none" else req.reasoning_effort,
                     priority=req.priority,
                     run_id=req.run_id,
                     timeout=self.timeout,
@@ -479,7 +479,7 @@ class StrataModelsClient:
                 tools=req.tools or None,
                 tool_choice=req.tool_choice,
                 max_tokens=req.max_tokens,
-                reasoning_effort=req.reasoning_effort,
+                reasoning_effort="low" if req.reasoning_effort == "none" else req.reasoning_effort,
                 priority=req.priority,
                 base_url=self.base_url,
             )
