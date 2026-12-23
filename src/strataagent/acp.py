@@ -16,6 +16,7 @@ import atexit
 import json
 import logging
 import queue
+import random
 import re
 import shutil
 import subprocess
@@ -23,7 +24,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -365,6 +366,7 @@ class AcpClient:
         self.groups = dict(groups or {})
         self.reserve = reserve
         self.limits = limits or Limits(agy=agy_command)
+        self.random: Callable[[], float] = random.random
         self._member: dict[tuple[str, int], str] = {}  # (group, run) to the member it is on
         self.fallback = fallback
         self.command = command
@@ -396,13 +398,24 @@ class AcpClient:
         left = self.limits.left(member.model) if self.reserve else None
         return left is None or left > self.reserve
 
+    def _draw(self, members: list[Member]) -> list[Member]:
+        """The agents in a random order, one with more of its plan left the likelier to come sooner, then the strata-models members
+        in theirs. A plan that does not say what it has left is weighted as the average of those that do."""
+        agents = [m for m in members if is_agent_id(m.model)]
+        left = {m.model: self.limits.left(m.model) for m in agents}
+        known = [v for v in left.values() if v is not None]
+        unknown = sum(known) / len(known) if known else 100.0
+        weight = {m: max(unknown if v is None else v, 0.01) for m, v in left.items()}
+        drawn = sorted(agents, key=lambda m: self.random() ** (1.0 / weight[m.model]), reverse=True)
+        return drawn + [m for m in members if not is_agent_id(m.model)]
+
     def _group(self, name: str, req: llm.LlmRequest) -> llm.LlmResponse:
-        """The group's members in order. A run stays on the one that served it until that one fails; the reserve keeps new runs
+        """The group's agents in a weighted random order, its strata-models group last. A run stays on the one that served it until that one fails; the reserve keeps new runs
         off a low plan but does not move a run already on it."""
         key = (name, req.run_id if req.run_id is not None else -1)
         members = self.groups[name]
         held = self._member.get(key) if req.run_id is not None else None
-        order = sorted(members, key=lambda m: m.model != held)
+        order = sorted(self._draw(members), key=lambda m: m.model != held)
         failure: llm.LlmError | None = None
         for i, member in enumerate(order):
             last = i == len(order) - 1

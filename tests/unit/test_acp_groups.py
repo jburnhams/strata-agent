@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import time
 from pathlib import Path
 from typing import Any
@@ -40,8 +41,11 @@ class Client(acp.AcpClient):
     """The group logic with the agent turn faked: `down` members fail."""
 
     def __init__(self, down: tuple[str, ...] = (), **left: float) -> None:
+        self.spread: list[float] = []
         super().__init__({}, fallback=Strata(), groups=GROUPS, reserve=10, limits=Plans(**left))
         self.down = set(down)
+        draws = iter(range(99, 0, -1))
+        self.random = lambda: next(draws) / 100 if not self.spread else self.spread.pop(0)  # listed order, unless given
         self.asked: list[tuple[str, str | None]] = []
 
     def _agent_turn(self, model: str, req: llm.LlmRequest) -> llm.LlmResponse:
@@ -49,6 +53,22 @@ class Client(acp.AcpClient):
         if model in self.down:
             raise llm.LlmInfrastructureError(f"{model} is gone")
         return llm.LlmResponse(text="agent", resolved_model=model)
+
+
+def test_runs_are_shared_in_proportion_to_what_is_left() -> None:
+    client = Client(agy=90, codex=30)
+    seeded = random.Random(1)  # noqa: S311 - a repeatable draw
+    client.random = seeded.random
+    served = [client.complete(request(run_id=i)).resolved_model for i in range(2000)]
+    assert 0.72 < served.count("agy/a") / len(served) < 0.78  # 90 of 120
+
+
+def test_a_plan_that_does_not_say_gets_the_average() -> None:
+    client = Client(agy=40)
+    seeded = random.Random(1)  # noqa: S311 - a repeatable draw
+    client.random = seeded.random
+    served = [client.complete(request(run_id=i)).resolved_model for i in range(2000)]
+    assert 0.45 < served.count("codex/b") / len(served) < 0.55
 
 
 def test_the_first_member_serves_and_a_failed_one_is_skipped_and_rested() -> None:
