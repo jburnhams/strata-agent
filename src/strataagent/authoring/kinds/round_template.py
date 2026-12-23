@@ -597,6 +597,33 @@ def _save_to_throwaway_home(
     return None
 
 
+def _uses_overlays(artifact: Any) -> bool:
+    """Whether the template draws from content kept in Flashtap's database (stories, spoken lessons)."""
+    inputs = cast(Mapping[str, Any], artifact).get("inputs") if isinstance(artifact, Mapping) else None
+    if not isinstance(inputs, Mapping):
+        return False
+    return any(
+        isinstance(b, Mapping) and str(cast(Mapping[str, Any], b).get("source", "")).startswith("overlay:")
+        for b in cast(Mapping[str, Any], inputs).values()
+    )
+
+
+def _copy_overlays(home: Path) -> None:
+    """Give a throwaway home the source database's overlays: without them a kind that draws from one makes no rounds."""
+    home.mkdir(parents=True, exist_ok=True)
+    bundle = home.parent / "overlays.json"
+    done = _flashtap("templates", "export", "--include-drafts", "--out", str(bundle), timeout=300)
+    if done.returncode != 0:
+        raise RuntimeError("Could not export the overlays: " + (done.stderr or done.stdout).strip()[-300:])
+    doc = cast(dict[str, Any], json.loads(bundle.read_text(encoding="utf-8")))
+    doc["templates"] = []
+    bundle.write_text(json.dumps(doc), encoding="utf-8")
+    cmd = ("templates", "import", str(bundle), "--skip-voice-check", "--no-publish")
+    done = _flashtap(*cmd, env=throwaway_env(home), timeout=300)
+    if done.returncode != 0:
+        raise RuntimeError("Could not load the overlays: " + (done.stderr or done.stdout).strip()[-300:])
+
+
 @contextlib.contextmanager
 def _server(home: Path) -> Generator[str]:
     """A throwaway Flashtap server backed by its DB in `home` (no `FLASHTAP_SPEC_FILES`)."""
@@ -799,6 +826,8 @@ def make_kit(
         if not shots:
             return kit_dir, load_render_checks(kit_dir)
         home = out / "home"
+        if _uses_overlays(artifact):
+            _copy_overlays(home)
         saved = _save_to_throwaway_home(path, home, author_run_id=author_run_id, note=str(brief.get("note") or ""))
         if saved is None:
             raise RuntimeError("The throwaway Flashtap save did not say which version it made.")

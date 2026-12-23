@@ -1370,3 +1370,24 @@ def test_preview_shows_the_drawn_rounds_and_needs_a_template(monkeypatch: pytest
     session.artifact = TEMPLATE
     monkeypatch.setattr(rt, "preview_rounds", lambda b, a: "round one")
     assert tool.handler(ctx, {}).text == "round one"
+
+
+def test_a_template_that_draws_from_overlays_gets_them_in_its_throwaway_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    assert not rt._uses_overlays(TEMPLATE)
+    assert rt._uses_overlays({**TEMPLATE, "inputs": {"lesson": {"source": "overlay:spoken_lesson"}}})
+    calls: list[tuple[str, ...]] = []
+
+    def run(*args: str, **kw: Any) -> Any:
+        calls.append(args)
+        if args[1] == "export":
+            Path(args[-1]).write_text(json.dumps({"templates": [{"id": "x"}], "overlays": [{"id": "o"}]}))
+        else:
+            assert json.loads(Path(args[2]).read_text()) == {"templates": [], "overlays": [{"id": "o"}]}
+            assert kw["env"]["FLASHTAP_HOME"] == str(tmp_path / "home")
+        return type("Done", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.setattr(rt, "_flashtap", run)
+    rt._copy_overlays(tmp_path / "home")
+    assert [c[1] for c in calls] == ["export", "import"]
