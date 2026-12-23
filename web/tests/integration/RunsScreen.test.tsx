@@ -370,4 +370,16 @@ describe('Work a run proposed', () => {
     await waitFor(() => expect(answered).toEqual(['approve', 'reject']))
     await waitFor(() => expect(screen.getAllByText(/This approval is no longer open for that proposal/)).toHaveLength(2)) // one under each button's error
   })
+
+  it('filters runs by what ran them', async () => {
+    mock.runs[0] = { ...mock.runs[0], model: 'small-fast', resolved_model: 'google-ai-plan/gemini-helium' }
+    openApp('/?runner=acp')
+    expect(await screen.findByText('google-ai-plan/gemini-helium')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /#2 / })).not.toBeInTheDocument()
+  })
+
+  it('says when nothing matches the filter', async () => {
+    openApp('/?runner=agy')
+    expect(await screen.findByText('No runs match')).toBeInTheDocument()
+  })
 })

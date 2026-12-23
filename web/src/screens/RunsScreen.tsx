@@ -8,6 +8,7 @@ import {
   DataView,
   EmptyState,
   Field,
+  FilterBar,
   format,
   Input,
   Metric,
@@ -20,6 +21,7 @@ import {
   UndoBar,
   useAsyncAction,
   useLoad,
+  useSearchParam,
   useUndoable,
 } from 'strata-react'
 import { api, keys, type RunSummary, statusTone } from '../api'
@@ -31,7 +33,25 @@ export function describeRuns(runs: RunSummary[]): string {
   return `${format.count(runs.length, 'run')}, ${waiting} parked on strata-models batches, ${format.currency(totalCost, { decimals: 4 })} total spend.`
 }
 
+// An ACP agent's model ids; every other id is a strata-models one (some of those have a slash too).
+export function runnerOf(run: Pick<RunSummary, 'model' | 'resolved_model'>): 'opencode' | 'agy' | 'strata-models' {
+  const model = run.resolved_model ?? run.model
+  if (model.startsWith('agy/')) return 'agy'
+  return model.startsWith('google-ai-plan/') ? 'opencode' : 'strata-models'
+}
+
+const RUNNERS = [
+  { value: 'acp', label: 'ACP (OpenCode or agy)' },
+  { value: 'opencode', label: 'OpenCode' },
+  { value: 'agy', label: 'agy' },
+  { value: 'strata-models', label: 'strata-models' },
+]
+
+const matches = (run: RunSummary, runner: string) =>
+  !runner || (runner === 'acp' ? runnerOf(run) !== 'strata-models' : runnerOf(run) === runner)
+
 export function RunsScreen() {
+  const [runner] = useSearchParam<string>('runner', { default: '' })
   const queryClient = useQueryClient()
   const load = useLoad({ queryKey: keys.runs, queryFn: () => api.get('/api/runs') })
   const [prompt, setPrompt] = useState('')
@@ -100,7 +120,17 @@ export function RunsScreen() {
         </div>
       ),
     },
-    { key: 'model', header: 'Model', value: r => r.model, cell: r => <span className="font-mono">{r.model}</span> },
+    {
+      key: 'model',
+      header: 'Model',
+      value: r => r.model,
+      cell: r => (
+        <span className="font-mono">
+          {r.model}
+          {r.resolved_model && r.resolved_model !== r.model && <span className="block text-muted">{r.resolved_model}</span>}
+        </span>
+      ),
+    },
     { key: 'priority', header: 'Priority', value: r => r.priority },
     { key: 'turns', header: 'Turns', value: r => r.turns, numeric: true, cell: r => format.integer(r.turns) },
     { key: 'cost', header: 'Cost', value: r => r.cost_usd, numeric: true, cell: r => format.currency(r.cost_usd, { decimals: 4 }) },
@@ -113,7 +143,7 @@ export function RunsScreen() {
     },
   ]
 
-  const visible = load.status === 'ready' ? load.data.filter(r => !remove.isRemoved(String(r.id))) : []
+  const visible = load.status === 'ready' ? load.data.filter(r => !remove.isRemoved(String(r.id)) && matches(r, runner)) : []
   const waitingCount = visible.filter(r => r.status === 'waiting_llm').length
   const totalCost = visible.reduce((acc, r) => acc + r.cost_usd, 0)
 
@@ -163,11 +193,19 @@ export function RunsScreen() {
         </div>
       </form>
 
+      <FilterBar label="Filter runs" fields={[{ param: 'runner', label: 'Ran by', any: 'Anything', options: RUNNERS }]} />
+
       <DataView
         state={load}
-        isEmpty={rows => rows.filter(r => !remove.isRemoved(String(r.id))).length === 0}
+        isEmpty={() => visible.length === 0}
         skeleton={<TableSkeleton columns={7} rows={5} />}
-        empty={<EmptyState title="No runs yet">Queue a run above or from the CLI with ./strata-agent run.</EmptyState>}
+        empty={
+          runner ? (
+            <EmptyState title="No runs match">Choose another option under Ran by.</EmptyState>
+          ) : (
+            <EmptyState title="No runs yet">Queue a run above or from the CLI with ./strata-agent run.</EmptyState>
+          )
+        }
       >
         {() => <DataTable caption="Recorded runs" rows={visible} rowKey={r => String(r.id)} columns={columns} sortParam="sort" />}
       </DataView>
