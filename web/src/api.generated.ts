@@ -2490,6 +2490,8 @@ export interface components {
              * @default 5
              */
             max_cost_usd: number;
+            /** Max Seconds */
+            max_seconds: number | null;
             /**
              * Max Tokens In
              * @default 500000
