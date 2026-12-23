@@ -16,5 +16,7 @@ def make_client(*args: Any, backend: str | None = None, **kwargs: Any) -> llm.Ll
         fallback=direct,
         command=settings.acp_command(),
         agy_command=settings.acp_agy_command(),
+        claude_command=settings.acp_claude_command(),
+        codex_command=settings.acp_codex_command(),
         timeout=timeout,
     )

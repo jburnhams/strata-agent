@@ -71,3 +71,17 @@ for `small-fast` instead, and the run records the model that answered.
 
 To compare the two on real reviews, give `review_model` both: `google-ai-plan/gemini-helium|agy/gemini-helium`. Each pull
 request is drawn one and keeps it.
+
+## Claude Code and Codex
+
+`claude-code/<model>` (such as `claude-code/sonnet`) and `codex/<model>` (such as `codex/gpt-6-luna`) run on the Claude and
+ChatGPT sign-ins through their ACP adapters, installed with
+`npm install -g @agentclientprotocol/claude-agent-acp @agentclientprotocol/codex-acp`. They use the same plan limits as your own
+sessions; API keys are removed from their environment so nothing is billed per token.
+
+- Claude Code gets no built-in tools, no user or project settings, and only our MCP server; our system prompt replaces its own.
+- Codex has its shell and add-ons turned off, a read-only sandbox, your MCP servers disabled, and our tools approved in
+  advance. Its system prompt goes in as developer instructions, on top of its own, and it keeps a few built-ins (code mode,
+  sub-agents), so it is less bare than the others.
+
+Usage per step is read from each one's session log (`~/.claude/projects`, `~/.codex/sessions`).

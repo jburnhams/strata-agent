@@ -27,6 +27,8 @@ describe('Settings', () => {
       acp_models: '*=google-ai-plan/gemini-helium',
       acp_command: 'opencode',
       acp_agy_command: 'agy',
+      acp_claude_command: 'claude-agent-acp',
+      acp_codex_command: 'codex-acp',
       default_model: 'claude-opus',
       default_priority: 'high',
       review_repos: [],

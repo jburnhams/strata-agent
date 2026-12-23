@@ -7,6 +7,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 **The temporary strata-python git pin is gone**
 strata-python 1.0.30 is on PyPI with the `reasoning_effort` the pin was for.
 
+- `claude-code/<model>` and `codex/<model>` run jobs on the Claude and ChatGPT sign-ins over ACP (`acp_claude_command`, `acp_codex_command`).
 - `pyproject.toml`, `uv.lock`: `strata-python[db,svg]>=1.0.30`, no `[tool.uv.sources]`.
 
 **Model turns can come from an ACP agent.** Asked: a generic ACP ability for any agent job instead of strata-models, keeping as much turn information as possible.

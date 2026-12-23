@@ -385,6 +385,8 @@ describe('Work a run proposed', () => {
 
   it.each([
     ['agy', 'agy/gemini-helium'],
+    ['claude-code', 'claude-code/sonnet'],
+    ['codex', 'codex/gpt-6-luna'],
     ['opencode', 'google-ai-plan/gemini-helium'],
     ['strata-models', 'claude-haiku'],
   ])('keeps only the runs of %s', async (runner, model) => {

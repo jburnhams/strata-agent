@@ -25,6 +25,8 @@ export const defaultSettings: Settings = {
   acp_models: '*=google-ai-plan/gemini-helium',
   acp_command: 'opencode',
   acp_agy_command: 'agy',
+  acp_claude_command: 'claude-agent-acp',
+  acp_codex_command: 'codex-acp',
   models_url: 'http://127.0.0.1:8366',
   default_model: 'claude-haiku',
   default_priority: 'normal',
