@@ -335,8 +335,8 @@ def review_pr(
     gated = not (requested or pinned or allow_closed)
     if gated and prior is not None and not rt.auto_followup:
         return skip(
-            f"follow-up reviews run {ON_REQUEST}: {_how_to_ask(rt)}. One is not needed if you have addressed the "
-            "previous comments and made no further significant changes"
+            f"follow-up reviews run {ON_REQUEST}, and one is not needed if you have addressed the previous comments "
+            f"and made no further significant changes. If you still need one, {_how_to_ask(rt)}"
         )
     split_refused = (
         f"large pull requests are reviewed {ON_REQUEST}, and a review should not generally be requested. Consider "
