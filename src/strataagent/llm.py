@@ -84,6 +84,8 @@ class LlmRequest(ApiModel):
     tools: list[dict[str, Any]] = Field(default_factory=_empty_dict_list)
     tool_choice: str | dict[str, Any] | None = None
     max_tokens: int | None = None
+    # How hard the model thinks (low, medium, high); None leaves it to the model's own setting in strata-models.
+    reasoning_effort: str | None = None
     run_id: int | None = None
     app: str = "strata-agent"
 
@@ -415,6 +417,7 @@ class StrataModelsClient:
                     tools=req.tools or None,
                     tool_choice=req.tool_choice,
                     max_tokens=req.max_tokens,
+                    reasoning_effort=req.reasoning_effort,
                     priority=req.priority,
                     run_id=req.run_id,
                     timeout=self.timeout,
@@ -473,6 +476,7 @@ class StrataModelsClient:
                 tools=req.tools or None,
                 tool_choice=req.tool_choice,
                 max_tokens=req.max_tokens,
+                reasoning_effort=req.reasoning_effort,
                 priority=req.priority,
                 base_url=self.base_url,
             )

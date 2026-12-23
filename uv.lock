@@ -1715,7 +1715,7 @@ requires-dist = [
     { name = "pydantic-monty", specifier = ">=1.7.0" },
     { name = "pyeryx", marker = "python_full_version >= '3.12' and extra == 'engines'", specifier = ">=0.17.1" },
     { name = "quickjs-rs", marker = "extra == 'engines'", specifier = ">=0.4.0" },
-    { name = "strata-python", extras = ["db", "svg"], specifier = ">=1.0.9,<2" },
+    { name = "strata-python", extras = ["db", "svg"], git = "https://github.com/jburnhams/strata-python?rev=08c1bbab47b013f528883755a688bbe41c49ef9d" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "vtracer", specifier = ">=1.0.0" },
     { name = "xmlschema", specifier = ">=4.3.2" },
@@ -1726,25 +1726,21 @@ provides-extras = ["engines"]
 dev = [
     { name = "diff-cover", specifier = ">=9" },
     { name = "hypothesis", specifier = ">=6" },
-    { name = "strata-python", extras = ["dev"] },
+    { name = "strata-python", extras = ["dev"], git = "https://github.com/jburnhams/strata-python?rev=08c1bbab47b013f528883755a688bbe41c49ef9d" },
     { name = "xgboost-cpu", marker = "sys_platform != 'darwin'", specifier = ">=3" },
 ]
 learn = [{ name = "xgboost-cpu", marker = "sys_platform != 'darwin'", specifier = ">=3" }]
 
 [[package]]
 name = "strata-python"
-version = "1.0.9"
-source = { registry = "https://pypi.org/simple" }
+version = "1.0.29"
+source = { git = "https://github.com/jburnhams/strata-python?rev=08c1bbab47b013f528883755a688bbe41c49ef9d#08c1bbab47b013f528883755a688bbe41c49ef9d" }
 dependencies = [
     { name = "fastapi" },
     { name = "pydantic" },
     { name = "pytest" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "uvicorn" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/ef/21/0be4152c8c0e2e14b0e07fa71d111245e4a429af812430d2e30f507a79d4/strata_python-1.0.9.tar.gz", hash = "sha256:ea178de300ba7fc11ad9e85644f7e99c9b247f363eabb73490a3f79972a5590a", size = 841519, upload-time = "2026-12-16T12:12:31.787Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c9/48/668b69cf8e645a7780a715afdcc9ee02bd3b28d9c4d79ffcb26881b36672/strata_python-1.0.9-py3-none-any.whl", hash = "sha256:0161cb323741eef7e2959d46b2a3878175b3571d14de11acb1d783745101bb21", size = 559564, upload-time = "2026-12-16T12:12:30.149Z" },
 ]
 
 [package.optional-dependencies]

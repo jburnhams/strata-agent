@@ -5663,6 +5663,14 @@
       "title": "Review Diff Format",
       "type": "string"
      },
+     "review_effort_free": {
+      "title": "Review Effort Free",
+      "type": "string"
+     },
+     "review_effort_paid": {
+      "title": "Review Effort Paid",
+      "type": "string"
+     },
      "review_large": {
       "title": "Review Large",
       "type": "string"
@@ -5820,6 +5828,8 @@
      "review_large",
      "review_auto_large",
      "review_auto_followup",
+     "review_effort_free",
+     "review_effort_paid",
      "review_requested_model",
      "review_large_max_comments",
      "review_report_findings",

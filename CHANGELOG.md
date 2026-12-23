@@ -9,6 +9,13 @@ Jonathan: a follow-up is not needed once comments are addressed with nothing sig
 
 - `src/strataagent/review/dispatcher.py`: both messages reworded.
 
+**Review thinking effort: medium on free models, low on paid**
+Jonathan: set medium effort for free and paid to low.
+
+- `settings.py`: **new** `review_effort_free`, `review_effort_paid`.
+- `llm.py`, `engine.py`: a run can carry `reasoning_effort`. `review/pipeline.py`, `mentions.py`, `runtime.py`, `policy.py`: reviewers set it.
+- `pyproject.toml`, `uv.lock`: the strata-python release whose chat client takes it. Mocks, tests, `docs/review.md`.
+
 **Large and follow-up reviews that are asked for run on the free group**
 Jonathan: use the free group for them.
 

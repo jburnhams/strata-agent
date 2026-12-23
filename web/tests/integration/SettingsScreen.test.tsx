@@ -82,6 +82,8 @@ describe('Settings', () => {
       review_workers: '12',
       review_auto_large: 'false',
       review_auto_followup: 'false',
+      review_effort_free: 'medium',
+      review_effort_paid: 'low',
       review_requested_model: 'free',
     })
   })

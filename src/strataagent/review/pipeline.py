@@ -21,13 +21,13 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from sqlalchemy.orm import Session
 from strata_python.gitrepo import Checkout, checkout
 from strata_python.http import HttpError
 
-from strataagent import engine, pipelines
+from strataagent import engine, pipelines, settings
 from strataagent.builtins import make_read_tool, make_report_problem_tool
 from strataagent.models import AgentRun
 from strataagent.review import (
@@ -124,6 +124,9 @@ class ReviewRuntime:
     # The model of a large or follow-up review that somebody asked for, in place of `model` ("" leaves it): the dispatcher puts it in
     # that review's data, where the model draw reads it, so it is not part of the frozen configuration either.
     requested_model: str = ""
+    # Thinking effort of the reviewers on a free group and on any other model ("" leaves the model's own). Read when a run starts.
+    effort_free: str = ""
+    effort_paid: str = ""
     # Comments a large pull request posts at most; None is no limit.
     large_max_comments: int | None = DEFAULT_LARGE_MAX_COMMENTS
     # The reviewers get `ReportFindings` (review/tools.py): findings are recorded as they are made, a few per call (every reviewer, since 2026-12-15;
@@ -199,6 +202,12 @@ def cope_for(rt: ReviewRuntime, data: dict[str, Any]) -> str:
 
 def context_limits(rt: ReviewRuntime) -> list[tuple[str, int]]:
     return rt.context_limits or context.parse_limits(context.DEFAULT_LIMITS)
+
+
+def effort_for(rt: ReviewRuntime, model: str) -> Literal["low", "medium", "high"] | None:
+    """The thinking effort of a review run that asks for `model`. A named model with a free fallback counts as paid: it is asked first."""
+    effort = rt.effort_free if settings.is_free_group(model) else rt.effort_paid
+    return cast(Literal["low", "medium", "high"], effort) if effort else None
 
 
 def context_policy_for(rt: ReviewRuntime, data: dict[str, Any]) -> engine.ContextPolicy | None:
@@ -672,6 +681,7 @@ def review_stage(
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
             model=modelshare.pick_for(rt, data),
+            reasoning_effort=effort_for(rt, modelshare.pick_for(rt, data)),
             priority="high",
             system_prompt=prompt,
             initial_user_message=message(data) if message else str(data["envelope"]),
