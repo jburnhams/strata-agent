@@ -911,8 +911,14 @@ def _settle(
     settle = getattr(llm_client, "settle", None)
     if settle is None:
         return
+    run_id, over = run.id, run.status in TERMINAL_STATUSES
+    # Reading the usage can take seconds: no transaction is held meanwhile, and a lease keeps other drivers off a live run.
+    token = _begin_lease(s, run, state) if run.status == "running" else None
     messages = _materialise_messages(s, state["messages"], artifact_root=artifact_root)  # as the next request holds it
-    usage = cast("llm.LlmUsage | None", settle(run.id, messages, over=run.status in TERMINAL_STATUSES))
+    s.commit()
+    usage = cast("llm.LlmUsage | None", settle(run_id, messages, over=over))
+    if token is not None:
+        _end_lease(s, run_id, token)
     if usage is None:
         return
     _count_usage(s, run, state, usage)

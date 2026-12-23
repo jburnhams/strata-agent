@@ -135,6 +135,20 @@ def test_another_failure_is_raised(fake: Fake, monkeypatch: pytest.MonkeyPatch) 
         fake(fallback=Direct()).complete(request())
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in agent is started through a shell script")
+def test_a_passing_rate_limit_does_not_move_the_run_and_a_spent_model_rests(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_ACP_ERROR", "rate limit, try again")
+    client = fake(fallback=Direct())
+    with pytest.raises(llm.LlmInfrastructureError, match="rate limit"):
+        client.complete(request())
+    monkeypatch.setenv("FAKE_ACP_ERROR", "Free usage limit reached.")
+    assert client.complete(request(run_id=None)).text == "direct:small"
+    assert client.complete(request(run_id=None)).text == "direct:small"
+    assert len(fake.prompts()) == 2
+
+
 def test_models_can_stay_on_strata_models(fake: Fake) -> None:
     client = fake(models={"small": "strata-models", "*": "plan/model"}, fallback=Direct())
     assert client.complete(request()).text == "direct:small"

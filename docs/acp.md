@@ -32,7 +32,8 @@ Not available: money cost or list price (a plan bills none, so `max_cost_usd` ne
 
 ## When the allowance is spent
 
-A quota error moves that run to strata-models under the model id it asked for, and it stays there.
+The plan's used-up message (not a passing rate limit) moves that run to strata-models under the model id it asked for, and it stays
+there. Other calls on that agent model go to strata-models for an hour, then try again.
 
 ## Before turning it on
 

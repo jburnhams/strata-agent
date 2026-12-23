@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import queue
+import re
 import shutil
 import subprocess
 import tempfile
@@ -38,7 +39,13 @@ BATCH_QUIET_S = 1.0
 IDLE_CLOSE_S = 3600.0
 USAGE_WAIT_S = 20.0
 _EVICTED = "[Evicted one-turn image(s)"
-_SPENT = ("allowance", "usage limit", "quota", "rate limit", "free-limit", "reached your")
+# The plan's own words for a used-up allowance. A passing rate limit is not one: the agent waits and retries those itself.
+_SPENT = re.compile(
+    r"reached your (monthly|today's).*(allowance|limit)|usage limit reached|free-limit|quota (exceeded|exhausted)|insufficient.quota",
+    re.IGNORECASE,
+)
+# How long a spent model is not tried again by calls that belong to no run (and by new runs).
+SPENT_RETRY_S = 3600.0
 
 Usage = dict[str, Any]
 # The agent's session id to the usage of each finished model step, oldest first.
@@ -67,6 +74,10 @@ def as_usage(steps: list[Usage]) -> llm.LlmUsage:
         total.cache_read += int(cache.get("read") or 0)
         total.cache_write += int(cache.get("write") or 0)
     return total
+
+
+class AllowanceSpent(llm.LlmInfrastructureError):
+    """The agent's plan has nothing left."""
 
 
 @dataclass
@@ -384,6 +395,7 @@ class AcpClient:
         self._open: list[_Conversation] = []
         self._lock = threading.Lock()
         self._spent: set[int] = set()  # runs moved to the fallback: they stay there
+        self._spent_models: dict[str, float] = {}  # model to when it may be tried again
         atexit.register(self.close)
 
     def model_for(self, requested: str) -> str | None:
@@ -397,20 +409,25 @@ class AcpClient:
 
     def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
         model = self.model_for(req.model)
-        if model is None or req.run_id in self._spent:
+        resting = self.fallback is not None and time.monotonic() < self._spent_models.get(model or "", 0.0)
+        if model is None or req.run_id in self._spent or resting:
             return self._fall_back(req)
         key = (model, req.system, json.dumps([req.tools, req.reasoning_effort, req.run_id], sort_keys=True))
         conversation = self._take(key, req)
         try:
             response = self._turn(conversation, model)
-        except llm.LlmError as e:
+        except AllowanceSpent as e:
             conversation.agent.close()
-            if self.fallback is None or not any(w in str(e).lower() for w in _SPENT):
+            if self.fallback is None:
                 raise
             log.warning("acp: %s; asking strata-models instead", e)
+            self._spent_models[model] = time.monotonic() + SPENT_RETRY_S
             if req.run_id is not None:
                 self._spent.add(req.run_id)
             return self._fall_back(req)
+        except llm.LlmError:
+            conversation.agent.close()
+            raise
         if response.tool_calls:
             with self._lock:
                 self._open.append(conversation)
@@ -475,6 +492,8 @@ class AcpClient:
                 continue
             if "error" in value:
                 message = str(value["error"].get("message"))
+                if _SPENT.search(message):
+                    raise AllowanceSpent(f"ACP agent: {message}")
                 if "context" in message.lower() or "too long" in message.lower():
                     raise llm.ContextOverflowError(message)
                 raise llm.LlmInfrastructureError(f"ACP agent: {message}")
@@ -502,13 +521,15 @@ class AcpClient:
     def _usage(self, agent: _Agent, *, one: bool) -> llm.LlmUsage:
         """The usage not yet reported: one step's (a tool turn, waited for), or all that is left (the answer)."""
         deadline = time.monotonic() + USAGE_WAIT_S
+        wait = 0.5
         while True:
             steps = self.usage_reader(agent.session_id)
             if len(steps) > agent.steps_read or time.monotonic() > deadline:
                 end = min(agent.steps_read + 1, len(steps)) if one else len(steps)
                 new, agent.steps_read = steps[agent.steps_read : end], max(agent.steps_read, end)
                 return as_usage(new)
-            time.sleep(0.5)
+            time.sleep(wait)  # each look is a process: back off
+            wait = min(wait * 2, 4.0)
 
     def settle(self, run_id: int, messages: list[dict[str, Any]], *, over: bool) -> llm.LlmUsage | None:
         """Hand the last turn's tool results to the agent and return that step's usage. `over`: no further turn is wanted, so the
