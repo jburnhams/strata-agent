@@ -393,7 +393,7 @@ class AcpClient:
             return True
         if time.monotonic() < self._spent_models.get(member.model, 0.0):
             return False
-        left = self.limits.week_left(member.model) if self.reserve else None
+        left = self.limits.left(member.model) if self.reserve else None
         return left is None or left > self.reserve
 
     def _group(self, name: str, req: llm.LlmRequest) -> llm.LlmResponse:

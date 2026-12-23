@@ -19,10 +19,10 @@ def request(**kwargs: Any) -> llm.LlmRequest:
 class Plans(acp_groups.Limits):
     def __init__(self, **left: float) -> None:
         super().__init__()
-        self.left = left
+        self.plans = left
 
-    def week_left(self, agent_model: str) -> float | None:
-        return self.left.get(agent_model.partition("/")[0])
+    def left(self, agent_model: str) -> float | None:
+        return self.plans.get(agent_model.partition("/")[0])
 
 
 class Strata:
@@ -40,7 +40,7 @@ class Client(acp.AcpClient):
     """The group logic with the agent turn faked: `down` members fail."""
 
     def __init__(self, down: tuple[str, ...] = (), **left: float) -> None:
-        super().__init__({}, fallback=Strata(), groups=GROUPS, reserve=20, limits=Plans(**left))
+        super().__init__({}, fallback=Strata(), groups=GROUPS, reserve=10, limits=Plans(**left))
         self.down = set(down)
         self.asked: list[tuple[str, str | None]] = []
 
@@ -69,7 +69,7 @@ def test_a_low_plan_takes_no_new_run_but_keeps_its_own() -> None:
 
 
 def test_the_strata_group_is_the_last_resort() -> None:
-    assert Client(agy=1, codex=20).complete(request()).resolved_model == "small-fast"
+    assert Client(agy=1, codex=10).complete(request()).resolved_model == "small-fast"
     assert Client(down=("agy/a", "codex/b")).complete(request(run_id=None)).resolved_model == "small-fast"
 
 
@@ -94,29 +94,30 @@ def test_a_bad_group_is_refused(spec: str) -> None:
 
 def test_each_plan_says_what_is_left(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     printed = {
-        "claude": "Current week (all models): 98% used · resets 9pm",
-        "agy": "Gemini Models\tWeekly Limit Remaining\t27%\t2026\nClaude and GPT models\tWeekly Limit Remaining\t90%\t",
+        "claude": "Current session: 7% used · 5h\nCurrent week (all models): 98% used · resets 9pm",
+        "agy": "Gemini Models\tWeekly Limit Remaining\t27%\t2026\nGemini Models\tFive Hour Limit Remaining\t81%\t2026\nClaude and GPT models\tWeekly Limit Remaining\t90%\t",
     }
     monkeypatch.setattr(acp_groups, "_output", lambda argv: printed[argv[0]])
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
     limits = acp_groups.Limits()
-    assert limits.week_left("claude-code/opus") == 2
-    assert limits.week_left("agy/gemini-helium") == 27
-    assert limits.week_left("agy/claude-x") == 90
-    assert limits.week_left("google-ai-plan/gemini-helium") is None
-    assert limits.week_left("codex/b") is None
+    assert limits.left("claude-code/opus") == 2
+    assert limits.left("agy/gemini-helium") == 27
+    assert limits.left("agy/claude-x") == 90
+    assert limits.left("google-ai-plan/gemini-helium") is None
+    assert limits.left("codex/b") is None
     log = tmp_path / "sessions" / "rollout-1.jsonl"
     log.parent.mkdir()
     week = {"used_percent": 14.0, "resets_at": time.time() + 100}
-    log.write_text(json.dumps({"payload": {"rate_limits": {"secondary": week}}}) + '\n{"rate_limits": \n')
-    assert acp_groups.codex_week_left() == 86
+    both = {"primary": week | {"used_percent": 30.0}, "secondary": week}
+    log.write_text(json.dumps({"payload": {"rate_limits": both}}) + '\n{"rate_limits": \n')
+    assert acp_groups.codex_left() == 70
     log.write_text(json.dumps({"payload": {"rate_limits": {"secondary": week | {"resets_at": 1}}}}))
     os.utime(log)
-    assert acp_groups.codex_week_left() == 100
+    assert acp_groups.codex_left() == 100
     printed["agy"] = printed["claude"] = ""
-    assert acp_groups.agy_week_left("gemini") is None
-    assert acp_groups.claude_week_left() is None
+    assert acp_groups.agy_left("gemini") is None
+    assert acp_groups.claude_left() is None
 
 
 def test_a_missing_command_says_nothing() -> None:
-    assert acp_groups.claude_week_left("no-such-command-here") is None
+    assert acp_groups.claude_left("no-such-command-here") is None

@@ -1,7 +1,7 @@
 """Model groups over ACP (`acp-small`, `acp-medium`, `acp-large`): an ordered list of members a job can name instead of one model.
 
 The members are agent ids, ended by a strata-models group as the last resort. A member is skipped when its plan is down to the reserve
-(`acp_reserve_percent` of the week), and rested for a while after it fails. `acp.AcpClient` does the trying; this module says what the
+(`acp_reserve_percent` of its 5-hour window or week), and rested for a while after it fails. `acp.AcpClient` does the trying; this module says what the
 groups are and how much each plan has left."""
 
 import json
@@ -52,23 +52,22 @@ def _output(argv: list[str]) -> str:
         return ""
 
 
-def claude_week_left(command: str = "claude") -> float | None:
-    used = re.search(r"Current week \(all models\): (\d+(?:\.\d+)?)% used", _output([command, "-p", "/usage"]))
-    return None if used is None else 100.0 - float(used.group(1))
+def claude_left(command: str = "claude") -> float | None:
+    """The smaller of what `claude -p /usage` says is left of the 5-hour session and of the week."""
+    text = _output([command, "-p", "/usage"])
+    used = re.findall(r"Current (?:session|week \(all models\)): (\d+(?:\.\d+)?)% used", text)
+    return min((100.0 - float(u) for u in used), default=None)
 
 
-def agy_week_left(model: str, command: str = "agy") -> float | None:
-    """`agy -p /usage` prints a line per window of each family of models."""
+def agy_left(model: str, command: str = "agy") -> float | None:
+    """`agy -p /usage` prints a line per window of each family of models: the smaller of the model's family's."""
     family = "Gemini" if model.startswith("gemini") else "Claude and GPT"
-    for line in _output([command, "-p", "/usage"]).splitlines():
-        cells = [c.strip() for c in line.split("\t")]
-        if len(cells) > 2 and cells[0].startswith(family) and cells[1].startswith("Weekly"):
-            return float(cells[2].rstrip("%"))
-    return None
+    rows = ([c.strip() for c in line.split("\t")] for line in _output([command, "-p", "/usage"]).splitlines())
+    return min((float(c[2].rstrip("%")) for c in rows if len(c) > 2 and c[0].startswith(family)), default=None)
 
 
-def codex_week_left() -> float | None:
-    """Codex logs its limits with each session: the newest log that has them, unless that week has since reset."""
+def codex_left() -> float | None:
+    """Codex logs its limits with each session: the newest log that has them. A window that has since reset is full again."""
     root = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "sessions"
     for log_file in sorted(root.glob("**/rollout-*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)[:20]:
         for line in reversed(log_file.read_text(encoding="utf-8", errors="replace").splitlines()):
@@ -76,25 +75,26 @@ def codex_week_left() -> float | None:
                 continue
             try:
                 limits = cast(dict[str, Any], json.loads(line)["payload"]["rate_limits"])
-                week = cast(dict[str, float], limits["secondary"])
-                return 100.0 if week["resets_at"] < time.time() else 100.0 - week["used_percent"]
+                windows = [cast(dict[str, float], limits[k]) for k in ("primary", "secondary") if limits.get(k)]
+                left = [100.0 if w["resets_at"] < time.time() else 100.0 - w["used_percent"] for w in windows]
             except (ValueError, KeyError, TypeError):
                 continue
+            return min(left, default=None)
     return None
 
 
 class Limits:
-    """What each plan has left of its week, asked at most every `USAGE_TTL_S`. None where a plan does not say (OpenCode's)."""
+    """What each plan has left, of its 5-hour window or its week whichever is less, asked at most every `USAGE_TTL_S`. None where a plan does not say (OpenCode's)."""
 
     def __init__(self, agy: str = "agy", claude: str = "claude") -> None:
         self.readers: dict[str, Callable[[str], float | None]] = {
-            "agy": lambda model: agy_week_left(model, agy),
-            "claude-code": lambda _model: claude_week_left(claude),
-            "codex": lambda _model: codex_week_left(),
+            "agy": lambda model: agy_left(model, agy),
+            "claude-code": lambda _model: claude_left(claude),
+            "codex": lambda _model: codex_left(),
         }
         self._seen: dict[tuple[str, str], tuple[float, float | None]] = {}
 
-    def week_left(self, agent_model: str) -> float | None:
+    def left(self, agent_model: str) -> float | None:
         plan, _, model = agent_model.partition("/")
         reader = self.readers.get(plan)
         if reader is None:
@@ -104,5 +104,5 @@ class Limits:
         if not at or time.monotonic() - at > USAGE_TTL_S:
             left = reader(model)
             self._seen[key] = (time.monotonic(), left)
-            log.info("acp: %s has %s%% of its week left", plan, left)
+            log.info("acp: %s has %s%% left", plan, left)
         return left

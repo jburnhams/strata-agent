@@ -94,7 +94,7 @@ and work whatever `llm_backend` says. Members are tried in order:
 - A member that fails (plan used up, agent not starting or gone) is rested for an hour and the next is tried; a later turn of a
   run picks up from the transcript. A context overflow is not a reason to change member.
 - A run stays on the member that served it.
-- **Reserve:** a plan with `acp_reserve_percent` (20) or less of its week left takes no new runs. Read from `agy -p /usage`,
+- **Reserve:** a plan with `acp_reserve_percent` (10) or less left of its 5-hour window or its week takes no new runs. Read from `agy -p /usage`,
   `claude -p /usage` and Codex's session logs, at most every five minutes. OpenCode reports nothing, so it only fails over.
 - The last member is a strata-models group, the last resort.
 

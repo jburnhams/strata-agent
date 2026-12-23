@@ -10,7 +10,7 @@
   review_llm_backend  the same for pull-request reviews alone; empty (default) follows `llm_backend`.
   acp_models        `requested=agent-model` pairs for `llm_backend=acp`; `*` is the rest and the value `strata-models` keeps an id there.
   acp_groups        `acp-small`, `acp-medium`, `acp-large`: `name=model,model;...`, members tried in order, a strata-models group last.
-  acp_reserve_percent  a plan with no more than this share of its week left is not given new runs by a group (default 20; 0: no reserve).
+  acp_reserve_percent  a plan with no more than this share of its 5-hour window or week left gets no new runs from a group (default 10; 0: none).
   acp_command       OpenCode's executable (default `opencode`).
   acp_agy_command   Antigravity's executable, for `agy/<model>` ids (default `agy`).
   acp_claude_command  Claude Code's ACP adapter, for `claude-code/<model>` ids (default `claude-agent-acp`).
@@ -456,7 +456,7 @@ SETTINGS = Settings(
         Setting("review_llm_backend", default="", normalise=_review_llm_backend),
         Setting("acp_models", default="*=google-ai-plan/gemini-helium", normalise=_acp_models),
         Setting("acp_groups", default=acp_groups_spec.DEFAULT_GROUPS, normalise=_acp_groups),
-        Setting("acp_reserve_percent", default="20", normalise=_percent),
+        Setting("acp_reserve_percent", default="10", normalise=_percent),
         Setting("acp_command", default="opencode", normalise=non_empty),
         Setting("acp_agy_command", default="agy", normalise=non_empty),
         Setting("acp_claude_command", default="claude-agent-acp", normalise=non_empty),
