@@ -10,6 +10,11 @@ Every `verifier_check` template (53 of them) failed preview, review and sanity w
 - `roundreview/kit.py`: judges and shows a checked round's key; a reader is shown the board data under `stimulus`.
 - `roundreview/harness.py`: `Attempt` says how to answer such a round.
 
+**Round template authoring runs on an ACP group**
+The sanity reading asked strata-models directly, which does not know `acp-small`.
+
+- `strata-agent author round_template --models sanity=acp-small` (or an agent id) asks over ACP; the schema goes in the prompt.
+
 **Template authoring records code faults and can write up before a time limit**
 Code faults were buried in run summaries, and a run killed from outside at an hour lost its write-up.
 
