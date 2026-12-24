@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-24
 
+**Round review marks the rounds Flashtap's generators mark**
+Counts, tallies, grids and drawings have no single keyed answer, so every attempt read "Not yet".
+
+- `roundreview/kit.py`, `harness.py`: an object answer is marked by `flashtap kinds mark` (needs a kit made by the Flashtap
+  that has it); a kit without it says "Not marked", never wrong. ShowRound gives the answer's shape.
+- Reviewer and template-author prompts take in what earlier runs learned (constant right answers, drawings that show the
+  answer, pinning screenshots, what `edit` matches).
+
 **Reviewer of an authored round is no longer given the author's task as its own**
 The brief ("fix what you find by saving a new version") was passed as a bare review note, and the reviewer, whose tools only
 read, reported it could not save.

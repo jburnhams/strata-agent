@@ -727,3 +727,60 @@ def test_a_template_boards_data_is_shown_without_its_names_and_capped() -> None:
     r["blind"] = {"prompt": "p", "say": "p", "stimulus": {"board": "x" * 5000}}
     line = next(x for x in kitlib.render_blind(k, r).splitlines() if x.startswith("On the board: "))
     assert len(line) == len("On the board: ") + kitlib.MAX_STIMULUS
+
+
+def test_a_round_its_generator_marks_is_marked_by_it_and_never_called_wrong_without_it():
+    r: dict[str, Any] = {
+        "id": "r1",
+        "key": {
+            "kind": "verifier_check",
+            "answer": None,
+            "key": {"count": 11},
+            "generator": {"ref": "g", "version": 1},
+            "example": {"count": 11},
+            "done_feedback": "Yes!",
+        },
+    }
+    seen: list[tuple[str, Any]] = []
+
+    def mark(rid: str, response: Any) -> dict[str, Any]:
+        seen.append((rid, response))
+        ok = response == {"count": 11}
+        return {"correct": ok, "score": float(ok), "reason": "" if ok else "miscount"}
+
+    assert kitlib.judge(r, {"count": 11}, mark) == (True, "Yes!")
+    assert kitlib.judge(r, '{"count": 12}', mark) == (False, "Not yet. (miscount)")
+    assert seen[0] == ("r1", {"count": 11})
+    assert kitlib.judge(r, {"count": 11})[1].startswith(kitlib.NOT_MARKED)
+    with pytest.raises(ValueError, match="JSON object"):
+        kitlib.judge(r, "11", mark)
+    old = {"id": "r1", "key": {"kind": "verifier_check", "answer": None, "key": {}}}  # a kit made before marking
+    assert kitlib.judge(old, "11")[1].startswith(kitlib.NOT_MARKED)
+    assert 'Right answer: {"count": 11}' in kitlib.render_key(r)
+
+
+def test_the_attempt_of_an_unmarked_round_is_neither_right_nor_wrong(
+    kit_dir: Path, monkeypatch: pytest.MonkeyPatch, db_session: Session, tmp_path: Path
+):
+    k = kitlib.load(kit_dir)
+    r = k.rounds[0]
+    r["key"] = {"kind": "verifier_check", "answer": None, "key": {}, "generator": {"ref": "g", "version": 1}}
+    r["blind"]["response_shape"] = {"count": "<number>"}
+    assert '{"count": "<number>"}' in kitlib.render_blind(k, r)
+    assert kitlib.judge(r, {"count": 1}, lambda _i, _a: {"correct": False, "reason": "answered"})[1].startswith(
+        kitlib.NOT_MARKED
+    )
+
+    def missing(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("No Flashtap checkout")
+
+    monkeypatch.setattr("strataagent.authoring.kinds.round_template.flashtap_cli", missing)
+    with pytest.raises(ValueError, match="could not mark"):
+        harness.flashtap_mark(kit_dir, r["id"], {"count": 1})
+    monkeypatch.setattr(harness, "flashtap_mark", lambda *_a: {"correct": False, "score": 0.0, "reason": "answered"})
+    sess = _session(kit_dir)
+    sess.kit.rounds[0].update(r)
+    got = _run(sess, "Attempt", db_session, tmp_path, round=r["id"], answer={"count": 1})
+    assert json.loads(got.text)["right"] is None
+    assert json.loads(got.text)["first_attempt_right"] is None
+    assert sess.tried == {r["id"]: None}

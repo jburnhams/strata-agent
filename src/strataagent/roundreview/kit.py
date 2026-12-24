@@ -5,7 +5,7 @@ renders a round as a learner meets it (the `blind` view: nothing that gives the 
 `key`, so the reviewer can try a round before it is shown what is right. It never imports Flashtap."""
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -158,6 +158,11 @@ def render_blind(kit: Kit, r: Mapping[str, Any], *, notes: bool = True) -> str:
     stimulus = {k: v for k, v in cast(Json, b.get("stimulus") or {}).items() if k not in ("mode", "mechanic") and v}
     if stimulus:  # a template round keeps what its board draws here (paints, a ten frame, the tiles' drawings)
         out.append(f"On the board: {json.dumps(stimulus, ensure_ascii=False)[:MAX_STIMULUS]}")
+    if b.get("response_shape"):
+        out.append(
+            "Answer with Attempt as a JSON object of this shape (the values are yours to work out): "
+            f"{json.dumps(b['response_shape'], ensure_ascii=False)}"
+        )
     if b.get("pieces"):
         out.append("Pieces to place:")
         out.extend(f"  {p['id']}: picture={p['picture']!r} word={p['word']!r}" for p in b["pieces"])
@@ -192,7 +197,8 @@ def render_key(r: Mapping[str, Any]) -> str:
             for o in k["options"]
         )
     elif k["kind"] != "place":  # a checked round (`verifier_check`): an answer the game works out, with its parameters
-        out = [f"Right answer: {k['answer']}", f"  checked against: {json.dumps(k.get('key'), ensure_ascii=False)}"]
+        right = k["answer"] if k.get("answer") is not None else json.dumps(k.get("example"), ensure_ascii=False)
+        out = [f"Right answer: {right}", f"  checked against: {json.dumps(k.get('key'), ensure_ascii=False)}"]
     else:
         out = ["Right arrangement:"]
         out.extend(f"  {p['id']} ({p['word']}) holds {p['holds']} of {p['takes']}" for p in k["places"])
@@ -201,7 +207,23 @@ def render_key(r: Mapping[str, Any]) -> str:
     return "\n".join(out)
 
 
-def judge(r: Mapping[str, Any], answer: Any) -> tuple[bool, str]:
+def _as_object(answer: Any) -> dict[str, Any] | None:
+    """The answer as a JSON object, also when it was sent as its text."""
+    if isinstance(answer, str) and answer.lstrip().startswith("{"):
+        try:
+            answer = json.loads(answer)
+        except ValueError:
+            return None
+    return cast("dict[str, Any]", answer) if isinstance(answer, dict) else None
+
+
+# Reasons a generator gives for not marking an answer at all (`strata_python.templates.verify`).
+UNMARKED = ("answered", "unscored", "review")
+NOT_MARKED = "Not marked:"  # how `judge` begins when it cannot say right or wrong
+Marker = Callable[[str, Mapping[str, Any]], Mapping[str, Any]]
+
+
+def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tuple[bool, str]:
     """Whether `answer` is right for the round, and what a learner would hear: an option id for a choose round, a mapping
     of place id to piece ids for a place round, and for any other round the answer as a string (parts joined by `+`,
     in any order)."""
@@ -213,6 +235,20 @@ def judge(r: Mapping[str, Any], answer: Any) -> tuple[bool, str]:
             raise ValueError(f"{answer!r} is not one of this round's tiles ({ids})")
         return bool(opt["correct"]), str(opt["feedback"])
     if k["kind"] != "place":
+        response = _as_object(answer)
+        if "generator" in k and (response is not None or k.get("answer") is None):  # only the generator can mark it
+            if response is None:
+                raise ValueError("this round takes a JSON object, in the shape ShowRound gives")
+            if mark is None:
+                return False, "Not marked: Flashtap, which marks this round, is not at hand."
+            verdict = mark(str(r["id"]), response)
+            if verdict["correct"]:
+                return True, str(k.get("done_feedback") or "")
+            if verdict["reason"] in UNMARKED:
+                return False, f"Not marked: the game records this answer without judging it ({verdict['reason']})."
+            return False, f"Not yet. ({verdict['reason']})"
+        if k.get("answer") is None:  # a kit from a Flashtap that cannot mark: say so, never call an answer wrong
+            return False, "Not marked: this round's kit holds no answer. Judge it from ShowRound and Screenshot."
         given = "+".join(map(str, cast(list[Any], answer))) if isinstance(answer, list) else str(answer)
         if sorted(given.split("+")) == sorted(str(k["answer"]).split("+")):
             return True, str(k.get("done_feedback") or "")

@@ -9,6 +9,7 @@ findings, through a completion gate that insists every round was tried and looke
 to Flashtap: a finding is advice for a person (docs/round-review.md)."""
 
 import json
+import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -58,6 +59,12 @@ How to work:
    one that matches a word in the speech, the only plausible one.
 3. Then ShowKey: is the keyed answer right? Is any wrong tile arguably right? Are the wrong tiles slips a learner of this skill might
    make (a near number, a similar letter) or just silly or random? Is the feedback kind, accurate, and does it teach?
+   Things that slip through: the right answer always the same across rounds (always 'no', always 'True', always the first or
+   the longer tile); a drawing that itself shows the answer (a taller bar for the higher sound); matching with no spare piece,
+   so the last pair is forced. A tile that prints a candidate spelling gives nothing away unless the target word is printed
+   too. The board can carry labels and stimulus that ShowRound's text leaves out, and Solve sees only the text: judge a
+   picture round from the Screenshot. A screenshot is shown for one turn: pin it (InspectImage, pin=true) to compare boards,
+   and two rounds with the same screenshot reference are the same board.
 4. {listen_step}
 5. Compare the steps: do they climb (more tiles, larger numbers, shorter looks, aids taken away), and does each step ask the skill it is
    credited with, with its aids matched (a `heard` step credits hearing, an `unaided` step credits reading)? Is the first step easy
@@ -97,7 +104,7 @@ def system_prompt(audio: bool) -> str:
 
 SOLVER_PROMPT = """You are a learner meeting this round of a learning game. You have the skill the round is about only as far as a
 learner at the step would. Answer the round from what is shown and said. Reply with JSON: {{"answer": "<a tile id, or for a place
-round an object of place id to piece ids>", "sure": true|false, "also_possible": ["<other tile ids that seem right too>"],
+round an object of place id to piece ids; for a round that gives an answer shape, a JSON object of that shape>", "sure": true|false, "also_possible": ["<other tile ids that seem right too>"],
 "reason": "<one sentence>"}}. `sure` is false when more than one answer seems right, the question is unclear or you had to guess.
 
 {round}"""
@@ -154,7 +161,7 @@ class ReviewSession:
     audio: bool = False  # opt-in: Listen and its gate are only there when the review is of the audio too
     listen_fn: ListenFn = models_listen
     solve_fn: SolveFn = models_solve
-    tried: dict[str, bool] = field(default_factory=lambda: {})  # round id -> whether the attempt was right
+    tried: dict[str, bool | None] = field(default_factory=lambda: {})  # round id -> first attempt right; None: unmarked
     keyed: set[str] = field(default_factory=lambda: set())
     seen: set[str] = field(default_factory=lambda: set())
     solves: dict[str, dict[str, Any]] = field(default_factory=lambda: {})
@@ -186,6 +193,19 @@ class ReviewSession:
         """Rounds whose screenshot was not looked at, a round with no screenshot file included: a kit made without them
         (or one whose shot failed) cannot be signed off as seen."""
         return [r["id"] for r in self.kit.rounds if r["id"] not in self.seen]
+
+
+def flashtap_mark(kit_dir: Path, rid: str, response: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Ask Flashtap (the checkout `authoring_flashtap_dir` names) to mark an answer its generator marks."""
+    from strataagent.authoring.kinds.round_template import flashtap_cli
+
+    try:
+        done = flashtap_cli("kinds", "mark", str(kit_dir.resolve()), rid, json.dumps(response), timeout=120)
+        if done.returncode != 0:
+            raise ValueError((done.stderr or done.stdout).strip()[-300:])
+        return cast("dict[str, Any]", json.loads(done.stdout.strip().splitlines()[-1]))
+    except (RuntimeError, OSError, subprocess.SubprocessError, IndexError, ValueError) as e:
+        raise ValueError(f"Flashtap could not mark it: {e}") from e
 
 
 def _listenable(s: Mapping[str, Any]) -> bool:
@@ -328,18 +348,27 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
             sess.listened.add(str(r["id"]))
         return ToolResult(text=json.dumps(out, ensure_ascii=False), audio_refs=played)
 
+    def marker(rid: str, response: Mapping[str, Any]) -> Mapping[str, Any]:
+        return flashtap_mark(kit.root, rid, response)
+
     def attempt(_c: ToolContext, args: dict[str, Any]) -> ToolResult:
         r = pick(args)
         if isinstance(r, ToolResult):
             return r
         try:
-            ok, said = kitlib.judge(r, args.get("answer"))
+            ok, said = kitlib.judge(r, args.get("answer"), marker)
         except ValueError as e:
             return _err(str(e))
-        sess.tried.setdefault(str(r["id"]), ok)  # the first attempt is the evidence: later ones are learning the key
+        right = None if said.startswith(kitlib.NOT_MARKED) else ok
+        sess.tried.setdefault(str(r["id"]), right)  # the first attempt is the evidence: later ones are learning the key
         return ToolResult(
             text=json.dumps(
-                {"right": ok, "said": said, "first_attempt_right": sess.tried[str(r["id"])]}, ensure_ascii=False
+                {
+                    "right": right,
+                    "said": said,
+                    "first_attempt_right": sess.tried[str(r["id"])],
+                },
+                ensure_ascii=False,
             )
         )
 
@@ -369,10 +398,10 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                 sess.solve_failed = True
                 return _err(f"the solver could not run: {e}")
             try:
-                ok, _ = kitlib.judge(r, got.get("answer"))
+                ok, said = kitlib.judge(r, got.get("answer"), marker)
             except ValueError:
-                ok = False
-            got["agrees_with_key"] = ok
+                ok, said = False, ""
+            got["agrees_with_key"] = None if said.startswith(kitlib.NOT_MARKED) else ok
             sess.solves[rid] = got
         return ToolResult(text=json.dumps(sess.solves[rid], ensure_ascii=False))
 
@@ -410,7 +439,7 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                  {"type": "object", "properties": rid_param, "required": ["round"]}, screenshot, read_only=True),
         ToolSpec("Listen", "What a speech model hears in the audio clip of a line the round says before any answer (all of them, or one `line`).",
                  {"type": "object", "properties": {**rid_param, "line": {"type": "string"}}, "required": ["round"]}, listen, read_only=True),
-        ToolSpec("Attempt", "Answer a round as a learner would: `answer` is a tile id, for a place round an object of place id to a list of piece ids, or for a board with neither (paints, a beat) the answer as a string, parts joined by `+`. Your first answer is recorded.",
+        ToolSpec("Attempt", "Answer a round as a learner would: `answer` is a tile id, for a place round an object of place id to a list of piece ids, or for a round ShowRound gives an answer shape a JSON object of that shape, and for another board the answer as a string, parts joined by `+`. Your first answer is recorded.",
                  {"type": "object", "properties": {**rid_param, "answer": {}}, "required": ["round", "answer"]}, attempt),
         ToolSpec("ShowKey", "After your Attempt: the keyed answer, each tile's feedback and how each wrong tile was made.",
                  {"type": "object", "properties": rid_param, "required": ["round"]}, show_key, read_only=True),
