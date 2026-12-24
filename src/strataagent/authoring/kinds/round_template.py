@@ -73,6 +73,8 @@ too. `preview` shows what is really drawn: look before you rely on a setting, an
 that instead of trying variations. When what the brief needs is something the generator draws or cannot do (too
 few different rounds, a fixed line, an ignored setting with no other way), call `RequestGeneratorChange` as soon as
 `preview` or `check` shows it, then `Complete` with status 'blocked'. Do not spend turns rewording around it.
+A kind the dossier marks `held_out` checks a skill in another form on purpose (a yes or no on a robot's claim, say):
+do not ask for it to become the form that is practised.
 
 How to work, with few turns:
 1. `write` the full `RoundTemplate` JSON object (must set `"schema_version": 1` and `"id"` matching the brief), or `edit`
@@ -1055,12 +1057,38 @@ def preview_rounds(brief: Mapping[str, Any], artifact: Any) -> str:
         return "\n\n".join(kitlib.render_blind(kit, r, notes=False) + "\n" + kitlib.render_key(r) for r in kit.rounds)
 
 
+CHANGE_KINDS = ("fault", "option", "redesign")
+
+
+def _open_requests(db_session: DbSession, artifact: Mapping[str, Any]) -> str:
+    """What has already been asked of this template's generator and is still open, so it is not asked again."""
+    spec = cast(dict[str, Any], artifact.get("generator") or {})
+    if not spec.get("ref"):
+        return ""
+    reports = db_session.scalars(
+        select(ProblemReport)
+        .where(ProblemReport.subject_name == f"generator:{spec.get('ref')}@{spec.get('version')}"[:120])
+        .where(ProblemReport.status.in_(("open", "triaged")))
+        .order_by(ProblemReport.id.desc())
+        .limit(12)
+    ).all()
+    if not reports:
+        return ""
+    lines = "\n".join(f"#{r.id} {' '.join(r.problem.split())[:200]}" for r in reports)
+    return (
+        f"\n\nChanges already asked of this generator and not yet made:\n{lines}\nIf one of these is what stops you, "
+        f"name it and `Complete` with status 'blocked' instead of filing it again."
+    )
+
+
 def preview_tools(session: Any) -> list[ToolSpec]:
-    def preview(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+    def preview(ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
         if session.artifact is None:
             return ToolResult("Write the template first.", is_error=True)
         try:
-            return ToolResult(preview_rounds(session.brief, session.artifact))
+            return ToolResult(
+                preview_rounds(session.brief, session.artifact) + _open_requests(ctx.session, session.artifact)
+            )
         except (RuntimeError, ValueError) as exc:
             return ToolResult(str(exc), is_error=True)
 
@@ -1098,9 +1126,12 @@ def _generator_change(session: Any, args: Mapping[str, Any]) -> dict[str, str] |
     )
     steps = cast(list[dict[str, Any]], artifact.get("steps") or [])
     now: dict[str, Any] = {"generator": spec.get("params") or {}, "steps": [s.get("params") for s in steps]}
+    kind = str(args.get("kind") or "fault")
+    if kind not in CHANGE_KINDS:
+        return f"`kind` is one of {', '.join(CHANGE_KINDS)}."
     return {
         "subject_name": f"generator:{ref}@{version}"[:120],
-        "problem": said["missing"],
+        "problem": f"[{kind}] {said['missing']}",
         "expected": said["change"],
         "evidence": "\n".join(
             [
@@ -1159,8 +1190,14 @@ def author_tools(session: Any) -> list[ToolSpec | ToolBinding]:
                     "description": "The change wanted, such as a new parameter, what it accepts and what it would draw.",
                 },
                 "evidence": {"type": "string", "description": "The step, seed and drawn round that show it."},
+                "kind": {
+                    "type": "string",
+                    "enum": list(CHANGE_KINDS),
+                    "description": "fault: it draws something wrong. option: a setting is missing. redesign: the round "
+                    "as built cannot test the skill.",
+                },
             },
-            "required": ["missing", "change", "evidence"],
+            "required": ["missing", "change", "evidence", "kind"],
         },
         handler=request,
     )
