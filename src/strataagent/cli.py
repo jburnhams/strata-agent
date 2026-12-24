@@ -12,13 +12,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, cast, get_args
 
+from sqlalchemy import select
 from strata_python import cli as shared
 from strata_python.tasks import Ticker
 
 from strataagent import __version__, clients, db, engine, llm, service, settings, store, worker
 from strataagent import slots as slots_module
 from strataagent.authoring import submit as authoring_submit
-from strataagent.models import ReportCluster
+from strataagent.models import ProblemReport, ReportCluster
 from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, TeamRule
 from strataagent.review import dispatcher as review_dispatcher
 from strataagent.review import queue as review_queue
@@ -1260,6 +1261,30 @@ def cmd_retrospective(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_requests(a: argparse.Namespace) -> int:
+    """The generator changes authoring runs have asked for; `--resolve` closes the ones that have shipped."""
+    with db.session() as s:
+        if a.resolve:
+            for rid in a.resolve:
+                report = s.get(ProblemReport, rid)
+                if report is None or not report.subject_name.startswith("generator:"):
+                    raise KeyError(f"No generator change request #{rid}.")
+                report.status = "resolved"
+            s.commit()
+            print(f"resolved {len(a.resolve)}")
+            return 0
+        query = select(ProblemReport).where(ProblemReport.subject_name.startswith("generator:"))
+        if a.generator:
+            query = query.where(ProblemReport.subject_name.contains(a.generator))
+        if not a.all:
+            query = query.where(ProblemReport.status.in_(("open", "triaged")))
+        for r in s.scalars(query.order_by(ProblemReport.subject_name, ProblemReport.id)):
+            print(
+                f"#{r.id} {r.subject_name.removeprefix('generator:')} {r.status}: {' '.join(r.problem.split())[:160]}"
+            )
+    return 0
+
+
 def cmd_clusters(a: argparse.Namespace) -> int:
     """List the groups of problem reports or learnings; `refresh` first embeds what is new, regroups and names."""
     from strataagent import reportclusters
@@ -1946,6 +1971,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     cl.add_argument("--no-names", action="store_true", help="refresh: embed and group only, no naming model")
     cl.add_argument("--json", action="store_true")
     cl.set_defaults(fn=cmd_clusters)
+    rq = sub.add_parser("requests", help="list or close the generator changes authoring runs have asked for")
+    rq.add_argument("--generator", help="only this generator, or part of its name")
+    rq.add_argument("--all", action="store_true", help="the resolved ones too")
+    rq.add_argument("--resolve", type=int, nargs="+", metavar="ID", help="close requests whose change has shipped")
+    rq.set_defaults(fn=cmd_requests)
     rt = sub.add_parser("retrospective", help="have a model read a finished run and file what got in its way")
     rt.add_argument("run_id", type=int)
     rt.add_argument("--model", help="model id (default: retrospective_model setting)")

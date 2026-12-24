@@ -5,6 +5,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 ## 2026-12-24: Python 3.13 or later
 
 - An Etch emoji drawing by `etch_one_reply_author` (default `acp-sonnet-low`) is now one reply: the new `diagram_solo` kind, checked by code with one retry and no judge. Its labelled and other drawings are `diagram_checked`: write, edit and code checks, no judge.
+**Generator change requests say their kind, are shown to later runs, and can be closed.** Asked: any tweaks to the request tool.
+- `authoring/kinds/round_template.py`: `kind` (fault, option, redesign); `preview` lists the open requests for the generator; the author is told what `held_out` means.
+- `roundreview/harness.py`: the reviewer is told the same.
+- `cli.py`: `strata-agent requests [--generator G] [--all] [--resolve ID...]`.
+- `tests/unit/test_authoring_round_template.py`.
+
 - `requires-python`, `uv.lock` and the lint and type-check targets now say 3.13, the version CI and the deployments already run.
 
 ## 2026-12-24: one CI job per PR

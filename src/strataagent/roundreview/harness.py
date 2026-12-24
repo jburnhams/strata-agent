@@ -53,6 +53,8 @@ it disagrees with the key, or is unsure, the round may be ambiguous); Complete.
 
 How to work:
 1. Read the dossier. Decide what the skill is, what a learner who has it can do, and what a learner who lacks it would do.
+   A `held_out` kind checks the skill in another form on purpose (a yes or no on a robot's claim, say) and is never
+   practised: judge whether that form tests the skill, not whether it is the practice form.
 2. For each round: ShowRound, Screenshot, then Attempt BEFORE ShowKey. Your own wrong or doubtful attempt is evidence. Look at
    the screenshot against the text: is anything cut off, overlapping, too small, the wrong picture for the word, or does a printed
    word give the answer away? Check the tiles for tricks: the right tile always first or last, the only one that differs, the only

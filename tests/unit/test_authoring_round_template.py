@@ -1375,10 +1375,12 @@ def test_the_author_is_told_not_to_hide_a_problem() -> None:
     assert "call `Complete` with status 'blocked', listing every stuck" in rt.SYSTEM_PROMPT
 
 
-def test_preview_shows_the_drawn_rounds_and_needs_a_template(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_preview_shows_the_drawn_rounds_and_needs_a_template(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
     session: Any = type("S", (), {"artifact": None, "brief": BRIEF})()
     (tool,) = rt.preview_tools(session)
-    ctx: Any = None
+    ctx = ToolContext(session=db_session, run_id=0)
     assert tool.handler(ctx, {}).is_error
     session.artifact = TEMPLATE
     monkeypatch.setattr(rt, "preview_rounds", lambda b, a: "round one")
@@ -1426,3 +1428,10 @@ def test_a_generator_change_request_names_the_generator_and_is_not_filed_twice(d
     binding.replay_recorded(ctx, args, {})
     assert session.state == {"give_up_early": True}
     assert len(db_session.scalars(select(ProblemReport)).all()) == 1
+    assert report.problem == "[fault] only three rounds"
+    assert binding.spec.handler(ctx, {**args, "kind": "wish"}).is_error
+    # The next run on this generator is told what has been asked, until it is closed.
+    said = rt._open_requests(db_session, TEMPLATE)
+    assert f"#{report.id} [fault] only three rounds" in said
+    report.status = "resolved"
+    assert rt._open_requests(db_session, TEMPLATE) == ""
