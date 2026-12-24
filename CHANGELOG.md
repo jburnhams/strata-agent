@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-24 (generator change requests)
+
+**A template author can ask for the generator to be changed and stop** (branch `claude/generator-change-request`)
+Asked: let the author mark a run as needing generator work early, with the generator's name and parameters, as a request to change it.
+
+- `src/strataagent/authoring/kinds/round_template.py`: new tool `RequestGeneratorChange` files a blocker problem report on `generator:<ref>@<version>` with its parameter schema and the parameters set; the prompt says when to use it.
+- `src/strataagent/authoring/tools.py`: after such a request `Complete` 'blocked' needs no three versions.
+- `tests/unit/test_authoring_round_template.py`: covers the report, the refusals and the rebuild.
+
 ## 2026-12-24 (dependency age)
 
 **Third-party releases wait 48 hours before we take them** (branch `claude/project-thread-h713dv`)
