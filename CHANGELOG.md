@@ -11,6 +11,12 @@ Asked: drop the ask-first rule for version updates, and hold third-party release
 
 ## 2026-12-24
 
+**An art director and CLIP inside the drawing loop**
+Asked: use CLIP and "how would you improve this" / "what is wrong with this" prompts as part of authoring.
+
+- **new** `diagrams/critic.py`: for a look with `critic` (child-vivid), each kept drawing's judge reading also carries a vision model's faults and a CLIP likeness; a major point holds "done" for the first three judgements.
+- `settings.py`: `diagram_critic_model`. The author is told not to give up while turns remain.
+
 **Round review marks the rounds Flashtap's generators mark**
 Counts, tallies, grids and drawings have no single keyed answer, so every attempt read "Not yet".
 

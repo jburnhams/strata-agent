@@ -52,6 +52,8 @@ How to work. Turns are limited, so write early and do several things in one turn
    requirement and which shape need work most, and whether the approved drawing is good enough to stop.
    With a drawn look, `judge` also passes on an art director's faults and a CLIP likeness score: fix the major points first, in
    one `write` or several edits, then judge again. A point that would break a requirement is not to be taken.
+   Until then keep going while turns remain: a run that stops as blocked gives no picture at all, so when a change is judged
+   worse, try a different one and judge again rather than giving up.
 5. As soon as `judge` says good enough to stop and `check` finds nothing, call `Complete`; do not polish further. Account for
    every requirement with the evidence you saw, using its text exactly as given."""
 
