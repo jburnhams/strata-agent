@@ -5563,6 +5563,10 @@
       "title": "Acp Command",
       "type": "string"
      },
+     "acp_concurrency": {
+      "title": "Acp Concurrency",
+      "type": "string"
+     },
      "acp_groups": {
       "title": "Acp Groups",
       "type": "string"
@@ -5944,6 +5948,7 @@
      "acp_models",
      "acp_groups",
      "acp_reserve_percent",
+     "acp_concurrency",
      "acp_command",
      "acp_agy_command",
      "acp_claude_command",
@@ -6094,6 +6099,16 @@
       },
       "title": "Models",
       "type": "object"
+     },
+     "priority": {
+      "default": "normal",
+      "enum": [
+       "high",
+       "normal",
+       "low"
+      ],
+      "title": "Priority",
+      "type": "string"
      },
      "version": {
       "anyOf": [

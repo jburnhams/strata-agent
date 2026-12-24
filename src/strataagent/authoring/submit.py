@@ -8,7 +8,7 @@ from pydantic import Field
 from strata_python.contracts import ApiModel
 from strata_python.db.web import DbSession
 
-from strataagent import store
+from strataagent import llm, store
 from strataagent.authoring import runner
 from strataagent.authoring.kind import KINDS
 from strataagent.engine import RunSummary
@@ -29,6 +29,7 @@ class SubmitIn(ApiModel):
     max_turns: int = Field(default=24, ge=1, le=200)
     max_cost_usd: float = Field(default=1.0, ge=0)
     max_minutes: float | None = Field(default=None, gt=0)
+    priority: llm.Priority = "normal"
     experiment: str | None = Field(default=None, max_length=200)
 
 
@@ -50,5 +51,6 @@ def submit(s: DbSession, body: SubmitIn) -> RunSummary:
         max_cost_usd=body.max_cost_usd,
         max_seconds=body.max_minutes * 60 if body.max_minutes else None,
         experiment=body.experiment,
+        priority=body.priority,
     )
     return store.get_run(s, run.id)
