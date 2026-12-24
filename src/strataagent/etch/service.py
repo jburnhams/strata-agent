@@ -9,6 +9,7 @@ its run is only queued here and the worker draws it. Free models only means an a
 import datetime
 import hashlib
 import json
+import re
 import uuid
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from strataagent import clients, engine, settings
 from strataagent.authoring import runner as authoring
 from strataagent.authoring import verdicts
 from strataagent.authoring.verdicts import VerdictOut
+from strataagent.diagrams import looks
 from strataagent.etch.adapter import compile_brief
 from strataagent.etch.contract import Candidate, ConsumeDrawing, DrawingStatus, DrawingVerdict, SubmitDrawing
 from strataagent.models import AgentRun, AuthoringCandidate, AuthoringReading, AuthoringRun, EtchRequest
@@ -141,7 +143,19 @@ def _row(s: Session, drawing_id: str) -> EtchRequest:
     return row
 
 
-def _candidate(s: Session, run: AuthoringRun) -> Candidate | None:
+_GROUND = re.compile(r"<(?:\w+:)?rect\b[^>]*\bdata-bg=\"1\"[^>]*/>")
+
+
+def _transparent(svg: str, look: str) -> str:
+    """`svg` without its ground rect when the look it was drawn in is stored without one."""
+    try:
+        drop = looks.resolve(look).transparent
+    except ValueError:
+        return svg
+    return _GROUND.sub("", svg, count=1) if drop else svg
+
+
+def _candidate(s: Session, run: AuthoringRun, look: str = "") -> Candidate | None:
     if run.passed_candidate_id is None:
         return None
     cand = s.get(AuthoringCandidate, run.passed_candidate_id)
@@ -157,6 +171,7 @@ def _candidate(s: Session, run: AuthoringRun) -> Candidate | None:
             return None
     else:
         svg = str(artifact.get("svg") or "")
+    svg = _transparent(svg, look)
     data = svg.encode()
     if not svg or len(data) > MAX_SVG_BYTES:
         return None
@@ -177,7 +192,8 @@ def status(s: Session, drawing_id: str) -> DrawingStatus:
     request = SubmitDrawing.model_validate_json(row.request_json)
     run = s.get(AuthoringRun, row.authoring_run_id) if row.authoring_run_id else None
     agent = s.get(AgentRun, run.run_id) if run is not None and run.run_id else None
-    candidate = _candidate(s, run) if run is not None else None
+    look = request.look.name if request.look else ""
+    candidate = _candidate(s, run, look) if run is not None else None
     code: str | None = None
     detail: str | None = None
     if row.cancelled_at is not None:

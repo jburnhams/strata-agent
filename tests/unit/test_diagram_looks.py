@@ -75,7 +75,7 @@ def test_the_author_reads_the_look_and_the_judge_and_scorer_are_given_it_to_mark
     b = make_brief(look="child-vivid")
     text = b.to_text()
     assert "Look: child-vivid" in text
-    assert "thick (3 to 4 px)" in text
+    assert "No outlines" in text
     assert any(r.startswith("Look to match: child-vivid") for r in b.rubric())
     assert "Look" not in make_brief().to_text()
 

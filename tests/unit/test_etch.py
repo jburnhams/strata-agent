@@ -483,3 +483,12 @@ def test_an_acp_model_is_queued_for_the_worker_and_takes_no_turn_in_the_request(
         run = s.scalars(select(AgentRun)).one()
         saved = s.scalars(select(AuthoringRun)).one()
     assert (run.status, saved.status, saved.run_id) == ("queued", "queued", run.id)
+
+
+def test_a_drawing_in_a_transparent_look_is_handed_back_without_its_ground(api: TestClient):
+    look = {"name": "child-vivid", "title": "Child vivid", "licence": "CC0"}
+    body = api.post("/api/etch/drawings", json=request_body("kt", look=look), headers=AUTH).json()
+    ground = '<rect data-bg="1" width="256" height="256" fill="#ffffff" />'
+    finish(body["id"], passed=True, artifact={"svg": SVG.replace("</svg>", "") + ground + "</svg>"})
+    got = api.get(f"/api/etch/drawings/{body['id']}", headers=AUTH).json()
+    assert "data-bg" not in got["candidate"]["svg"]

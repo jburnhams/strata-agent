@@ -115,6 +115,8 @@ class Look:
     avoid: tuple[str, ...] = field(default=())
     # The scorer's one-sentence version, asked as the "look" item of the fidelity score.
     standard: str = ""
+    # A picture in this look is stored without its ground, like an emoji, so it sits on whatever page shows it.
+    transparent: bool = False
 
     def lines(self) -> list[str]:
         """The look as the author reads it."""
@@ -155,18 +157,24 @@ def _neutrals(h: float, ground_l: float, ink_l: float, soft_l: float, c: float =
     }
 
 
+# Hues and tones taken from the Noto emoji set (most used fills 2026-12: #F44336, #FFCA28, #689F38, #40C4FF, #6D4C41).
 _CHILD_HUES: dict[str, float] = {
-    "red": 25,
-    "orange": 55,
-    "yellow": 95,
-    "green": 145,
-    "teal": 195,
-    "blue": 250,
-    "purple": 305,
+    "red": 30,
+    "orange": 52,
+    "yellow": 85,
+    "green": 135,
+    "teal": 205,
+    "blue": 245,
+    "purple": 295,
+    "pink": 0,
 }
 _CHILD = {
-    **_neutrals(250, 0.975, 0.28, 0.62),
-    **_ramp(_CHILD_HUES, base=(0.74, 0.16), light=(0.94, 0.06), dark=(0.45, 0.14), lifted={"yellow": 0.88}),
+    **_neutrals(250, 0.99, 0.27, 0.62, 0.008),
+    **_ramp(_CHILD_HUES, base=(0.67, 0.21), light=(0.9, 0.08), dark=(0.51, 0.18), lifted={"yellow": 0.86}),
+    # Wood, fur, soil, skin and metal: what a picture of a real thing is mostly made of besides the bright hues.
+    **_ramp({"brown": 45}, base=(0.46, 0.07), light=(0.88, 0.055), dark=(0.33, 0.05)),
+    **_ramp({"tan": 70}, base=(0.78, 0.075), light=(0.94, 0.04), dark=(0.52, 0.08)),
+    **_ramp({"grey": 235}, base=(0.72, 0.03), light=(0.91, 0.015), dark=(0.42, 0.03)),
 }
 _EDU_HUES: dict[str, float] = {
     "red": 25,
@@ -198,20 +206,28 @@ LOOKS: dict[str, Look] = {
     for look in (
         Look(
             name="child-vivid",
-            summary="fun, bright and friendly for young children: big simple shapes in strong clear colours.",
-            aliases=("child", "children", "kid", "kids", "fun", "vivid", "playful", "young"),
+            summary="a bright, chunky, friendly emoji picture, in the style of Google's Noto emoji, clear to a young child.",
+            aliases=("child", "children", "kid", "kids", "fun", "vivid", "playful", "young", "emoji", "noto-style"),
             ground=_CHILD["ground"],
             palette=_CHILD,
             guidelines=(
-                "Draw big, simple, rounded shapes; one idea per shape; show a thing by its most recognisable outline.",
-                "Outline every shape with a thick (3 to 4 px) round-capped line in `ink`; round every corner (rx at least 12).",
-                "Fill shapes with the strong base colours, a different hue for each thing that differs; use `-light` tints for big areas and `-dark` only for small details.",
-                "Use at most six hues in one picture, flat fills only (no gradients, shadows or textures).",
-                "Print labels large (at least 22 px) in `ink`, in short friendly words, never over a busy fill (put text on `paper` or a `-light` tint).",
-                "Leave generous space between things; a simple face or a small touch of fun on the main subject is welcome.",
+                "No outlines: never give a filled shape an `ink` or black stroke; parts stand apart by their colours.",
+                "Make each main part three tones of one hue: the base colour, a `-dark` shade as a crescent or band along its lower or right side, and a small `-light` or `paper` highlight stroke near its top left (a `clipPath` keeps shading inside the shape).",
+                "Draw big, chunky, rounded forms with smooth curves (`path` with curves), slightly exaggerated; the subject fills about nine tenths of the picture.",
+                "Draw the thing itself in its most recognisable view (often three quarters or front), with the few details that make it unmistakable (a stem and leaf, a dial's ticks, window panes); no ground, scenery or background shapes unless the brief asks.",
+                "An animal or character has a simple face: dark oval eyes with a tiny `paper` glint and a small nose or mouth.",
+                "Lines are only for thin details (whiskers, clock hands, spokes), in a `-dark` shade with round caps.",
+                "Print any labels large (at least 22 px) in `ink`, on empty ground.",
             ),
-            avoid=("thin or grey lines", "tiny detail", "muted or beige colours", "more than one outline weight"),
-            standard="a young child would find it bright, friendly and instantly clear",
+            avoid=(
+                "black outlines around shapes",
+                "flat one-tone shapes with no shade or highlight",
+                "muted or washed-out colours",
+                "bare geometric stand-ins (plain circles and rectangles)",
+                "tiny detail",
+            ),
+            standard="it would sit unnoticed among Google's Noto emoji: glossy, shaded, chunky and instantly clear",
+            transparent=True,
         ),
         Look(
             name="educational",
