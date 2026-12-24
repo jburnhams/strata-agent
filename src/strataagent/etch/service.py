@@ -1,7 +1,8 @@
 """Etch drawing requests over the ordinary authoring runs.
 
 No worker hook and no second queue: `accept` starts a low-priority authoring run that a worker resumes like any other,
-and every status is read from that run. Free models only means an allow-list of exact model IDs or strata-models free groups from the app home's
+and every status is read from that run. A model served by an ACP agent (`acp-haiku`, `claude-code/haiku`) answers at once, so
+its run is only queued here and the worker draws it. Free models only means an allow-list of exact model IDs or strata-models free groups from the app home's
 `etch-service.json` and a run that cost anything is never consumed.
 """
 
@@ -18,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import engine, settings
+from strataagent import clients, engine, settings
 from strataagent.authoring import runner as authoring
 from strataagent.authoring import verdicts
 from strataagent.authoring.verdicts import VerdictOut
@@ -75,18 +76,22 @@ def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
         authoring_kind=request.authoring_kind,
         look=request.look.name if request.look else "",
     )
+    budgets = engine.RunBudgets(
+        max_turns=request.budget.max_turns, max_cost_usd=cap, max_tokens_in=request.budget.max_tokens_in
+    )
+    models = {"author": request.models.author, "judge": request.models.judge}
+    if any(clients.over_acp(model) for model in models.values()):  # an agent answers at once: leave the run to the worker
+        return authoring.queue_saved_authoring(s, kind, brief, models=models, budgets=budgets, template_name="authoring.etch")
     result, _ = authoring.run_authoring(
         s,
         kind,
         brief,
-        models={"author": request.models.author, "judge": request.models.judge},
+        models=models,
         priority="low",
         allow_parked=True,
         max_turns=request.budget.max_turns,
         max_cost_usd=cap,
-        budgets=engine.RunBudgets(
-            max_turns=request.budget.max_turns, max_cost_usd=cap, max_tokens_in=request.budget.max_tokens_in
-        ),
+        budgets=budgets,
         template_name="authoring.etch",
     )
     return result.authoring_run_id

@@ -18,6 +18,12 @@ read, reported it could not save.
 
 - `roundreview/kit.py` `author_brief_note`, used by the `round_template` and `round_spec` reviews: the brief is framed as context.
 
+**Etch drawings can be drawn by an ACP agent**
+An ACP agent answers at once, so the drawing request would have drawn the whole picture inside Etch's call.
+
+- `etch/service.py`: a run whose author or judge is an agent id or `acp-` group is queued for the worker.
+- `authoring/runner.py`: `queue_authoring`.
+
 ## 2026-12-23
 
 **Round spec sanity reading runs on an ACP group too**

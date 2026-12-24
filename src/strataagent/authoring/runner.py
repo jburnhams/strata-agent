@@ -438,6 +438,34 @@ def queue_authoring(
     return run, sess
 
 
+def queue_saved_authoring(
+    s: DbSession,
+    kind: Kind,
+    brief: dict[str, Any],
+    *,
+    models: dict[str, str],
+    budgets: engine.RunBudgets,
+    template_name: str | None = None,
+) -> int:
+    """`queue_authoring` at low priority, keeping the authoring row too, for a caller that needs its id at once (an Etch
+    request with an ACP model, which would otherwise draw the whole picture inside the request). Returns that id; the
+    worker fills the row in when the run ends (`finalize_run`)."""
+    run, sess = queue_authoring(
+        s,
+        kind,
+        brief,
+        models=models,
+        priority="low",
+        max_turns=budgets.max_turns,
+        max_cost_usd=budgets.max_cost_usd,
+        budgets=budgets,
+        template_name=template_name,
+    )
+    saved, _ids = candidates.save_run(s, sess, run_id=run.id, status=run.status, models=models)
+    s.commit()
+    return saved.id
+
+
 def run_authoring(
     s: DbSession,
     kind: Kind,
