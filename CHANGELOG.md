@@ -18,6 +18,13 @@ read, reported it could not save.
 
 - `roundreview/kit.py` `author_brief_note`, used by the `round_template` and `round_spec` reviews: the brief is framed as context.
 
+**child-vivid is a Noto-like emoji look**
+Asked: the vivid look should be similar to Noto. It drew thick outlines and one flat tone.
+
+- `diagrams/looks.py`: no outlines, three tones a part, large subject; colours from Noto's most used; `transparent` and judge-citable `requirements`.
+- `etch/adapter.py`, `etch/service.py`: adds the look's requirements and hands a transparent look's picture back without its ground.
+- `authoring/kinds/diagram_svg.py`: flat colours only when the look does not ask for shading.
+
 **Etch drawings can be drawn by an ACP agent**
 An ACP agent answers at once, so the drawing request would have drawn the whole picture inside Etch's call.
 
