@@ -2530,6 +2530,8 @@ export interface components {
             max_cost_usd?: number | null;
             /** Max Turns */
             max_turns?: number | null;
+            /** Mcp Servers */
+            mcp_servers?: string[];
             /** Model */
             model?: string | null;
             /** Priority */
@@ -2996,8 +2998,6 @@ export interface components {
              * @enum {string}
              */
             default_priority: "high" | "normal" | "low";
-            /** Diagram Critic Model */
-            diagram_critic_model: string;
             /** Diagram Font */
             diagram_font: string;
             /** Diagram Judge Model */

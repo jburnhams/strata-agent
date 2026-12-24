@@ -32,20 +32,31 @@ class Says:
         return llm.LlmResponse(text=self.text)
 
 
-def test_the_art_director_is_asked_adversarially_about_the_picture_and_the_look():
-    points = {"points": [{"severity": "major", "fix": "thicken the spout"}, {"severity": "odd", "fix": "x"}, {}]}
-    client = Says(f"Here:\n{json.dumps(points)}")
+def test_one_call_looks_at_the_picture_first_and_gives_a_verdict_and_fixes():
+    points = [{"severity": "major", "fix": "thicken the spout"}, {"severity": "odd", "fix": "x"}, {}]
+    client = Says("Here:\n" + json.dumps({"verdict": "worse", "good_enough": False, "points": points}))
     look = looks.resolve("child-vivid")
-    got = critic.criticise(cast(llm.LlmClient, client), brief(), look, b"png", 0)
-    assert got == [{"severity": "major", "fix": "thicken the spout"}, {"severity": "minor", "fix": "x"}]
-    text = client.asked[0].messages[0]["content"][0]["text"]
-    for phrase in ("wrong or unrealistic", "improve it", "look more like this style", "teapot", look.summary):
+    got = critic.review(cast(llm.LlmClient, client), brief(), look, b"now", b"before", "m", 0)
+    assert got == critic.Review(
+        "worse", False, [{"severity": "major", "fix": "thicken the spout"}, {"severity": "minor", "fix": "x"}]
+    )
+    asked = client.asked[0]
+    text = asked.messages[0]["content"][0]["text"]
+    for phrase in ("Start with image 1 alone", "Image 2 is the version approved before", "body", look.summary):
         assert phrase in text
+    assert "a round body" not in text  # how a part is drawn is not asked of the judge: it anchored it
+    assert (asked.model, len(asked.messages[0]["content"])) == ("m", 3)
 
 
-@pytest.mark.parametrize("answer", ["", "no json", "{not json}"])
-def test_an_unusable_answer_is_no_advice(answer: str):
-    assert critic.parse(answer) == []
+def test_a_wrong_shape_is_never_good_enough():
+    got = critic.parse('{"shape_wrong": true, "good_enough": true}')
+    assert got == critic.Review("better", False, [])
+
+
+@pytest.mark.parametrize("answer", ["", "no json", "{not json}", '{"points": []}'])
+def test_an_unusable_answer_is_no_verdict(answer: str):
+    with pytest.raises(ValueError, match=r"."):
+        critic.parse(answer)
 
 
 def test_clip_scores_each_picture_against_the_subject_and_is_skipped_when_it_cannot_be_had(
@@ -64,29 +75,32 @@ def test_clip_scores_each_picture_against_the_subject_and_is_skipped_when_it_can
     assert critic.clip_score(brief(), [b"a"]) == []
 
 
-@pytest.mark.parametrize(("judged", "severity", "hold"), [(1, "major", True), (9, "major", False), (1, "minor", False)])
+@pytest.mark.parametrize(
+    ("judged", "severity", "done"),
+    [(1, "major", "no"), (critic.ROUNDS + 1, "major", "yes"), (1, "minor", "yes")],
+)
 def test_a_major_point_holds_done_for_the_first_judgements_only(
-    monkeypatch: pytest.MonkeyPatch, judged: int, severity: str, hold: bool
+    monkeypatch: pytest.MonkeyPatch, judged: int, severity: str, done: str
 ):
     events = [SimpleNamespace(kind="tool_call", seq=i, payload_json='{"name": "judge"}') for i in range(judged)]
 
     def scalars(_query: Any) -> list[SimpleNamespace]:
         return events
 
-    def says(*_args: Any) -> list[dict[str, str]]:
-        return [{"severity": severity, "fix": "thicken"}]
+    def says(*_args: Any) -> critic.Review:
+        return critic.Review("better", True, [{"severity": severity, "fix": "thicken"}])
 
     def scores(*_args: Any) -> list[float]:
         return [0.4, 0.3]
 
     session = SimpleNamespace(scalars=scalars, commit=lambda: None)
     rc = ReaderContext(tool=SimpleNamespace(session=session, run_id=1), client=object())
-    monkeypatch.setattr(critic, "criticise", says)
+    monkeypatch.setattr(critic, "review", says)
     monkeypatch.setattr(critic, "clip_score", scores)
-    monkeypatch.setattr(critic, "shape_wrong", lambda *_args: "")  # type: ignore[misc]
-    got = diagram_svg._advice(brief(), rc, "- body", [], b"now", b"before", "m")  # pyright: ignore[reportPrivateUsage]
-    assert got["hold"] is hold
-    passed, why = diagram_svg.judge_passes({"verdict": "better", **got})
+    look = looks.resolve("child-vivid")
+    got = diagram_svg._art_director(brief(), rc, look, "- body", [], b"now", b"before", "m")  # pyright: ignore[reportPrivateUsage]
+    assert got["done"] == done
+    passed, why = diagram_svg.judge_passes(got)
     assert passed
     assert why == [
         f"art director, {severity}: thicken",
@@ -138,26 +152,6 @@ def test_the_last_art_director_points_are_read_back_from_the_ledger():
     assert diagram_svg._asked([]) == ()  # pyright: ignore[reportPrivateUsage]
 
 
-def test_an_art_director_that_cannot_be_asked_and_a_short_clip_answer_say_nothing(monkeypatch: pytest.MonkeyPatch):
-    class Down:
-        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
-            raise llm.LlmError("busy")
-
-    look = looks.resolve("child-vivid")
-    assert critic.criticise(cast(llm.LlmClient, Down()), brief(), look, b"png", 1) == []
+def test_a_clip_answer_with_no_scores_says_nothing(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(strata, "run", lambda *a, **k: {"images": [], "texts": [], "dim": 2})  # type: ignore[misc]
     assert critic.clip_score(brief(), [b"a"]) == []
-
-
-@pytest.mark.parametrize(
-    ("answer", "fix"),
-    [
-        ('{"shape_wrong": true, "fix": "raise the saddle"}', "raise the saddle"),
-        ('{"shape_wrong": false, "fix": "nothing"}', ""),
-        ("no json", ""),
-    ],
-)
-def test_fresh_eyes_say_what_to_change_only_when_the_shape_is_wrong(answer: str, fix: str):
-    client = Says(answer)
-    assert critic.shape_wrong(cast(llm.LlmClient, client), brief(), b"png", "m", 1) == fix
-    assert client.asked[0].model == "m"

@@ -1,32 +1,30 @@
-"""A second pair of eyes for a picture, beside the judge: an art director that is asked to find fault, and CLIP.
+"""The judge of a drawing in a look with `critic` (`Look.critic`): an art director asked to find fault, and CLIP.
 
-The judge checks a drawing against its brief and says when it is good enough; a drawing can meet every line of a brief and
-still be a poor likeness. For a look that asks for it (`Look.critic`) the judge's reading of each kept drawing also asks a
-vision model, adversarially, what is wrong or unrealistic with the picture, how to improve it and how to bring it closer
-to the look, and measures with CLIP whether the picture still reads as its subject. The points go back to the author, and
-a major one holds "done" for the first few judgements. Both are advice from outside the gate: when either cannot be had,
-the drawing is judged as before."""
+A reviewer of diffs checks a drawing against its brief part by part and passed a squashed bicycle that had every part. For
+these looks one call takes the judge's place: it looks at the picture first as a stranger would (is the shape right, does
+it hold together), then at what the brief asks and the look, and answers better or worse, good enough or not, and what to
+change. CLIP's likeness score is advice beside it."""
 
 import io
 import json
 import logging
 import re
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
 from PIL import Image
 from strata_python.clients import models as strata
-from strata_python.clients.models import encode_image_block
 
-from strataagent import llm, settings
+from strataagent import llm
 from strataagent.diagrams import looks
 from strataagent.diagrams.brief import DiagramBrief
 
 log = logging.getLogger(__name__)
 
-# Judgements (the first ones of a run) on which a major point keeps the run going; after these the judge alone says done.
+# Judgements (the first ones of a run) on which a major point keeps the run going even when it is called good enough.
 ROUNDS = 5
 MAX_POINTS = 4
 CLIP_TIMEOUT_S = 60
@@ -39,77 +37,45 @@ def subject(brief: DiagramBrief) -> str:
     return brief.title.split("(")[0].strip() or brief.overview
 
 
-def prompt(brief: DiagramBrief, look: looks.Look, parts: str = "", earlier: tuple[str, ...] = ()) -> str:
-    rules = "\n".join(f"- {line}" for line in (*look.guidelines, *(f"Avoid: {a}" for a in look.avoid)))
+def prompt(
+    brief: DiagramBrief, look: looks.Look, parts: str = "", earlier: tuple[str, ...] = (), approved: bool = False
+) -> str:
     return (
-        f"You are a harsh art director. The picture is meant to show: {brief.overview}\n"
-        f"First picture to yourself how the best emoji of {subject(brief)} is built: the view, the few big shapes, their "
-        "proportions, and the features that make it unmistakable. Then compare this drawing with it.\n"
-        "First judge the proportions, before any detail: how big the main parts of the real thing are beside each other "
-        "and where they sit (heights, lengths, spacing), then the same measured in this picture. A thing that looks "
-        "squashed, stretched or has a part the wrong size or place is `major` and comes first, with the sizes and places it "
-        "should have, even when every part asked for is there.\n"
-        "Then check that it holds together: a part that floats, a gap where two parts should join, a head, limb, "
-        'handle or wheel not attached. Report each as `major`, in plain words first ("the head is not attached to the '
-        'body").\n'
-        "Then ask yourself three things: what is wrong or unrealistic with this picture of "
-        f"{subject(brief)}; how would you improve it; and how would you make it look more like this style: {look.summary}\n"
-        f"The style's rules:\n{rules}\n"
-        "What it must show and must not (do not ask for anything that breaks these):\n"
-        + "\n".join(f"- {r}" for r in brief.requirements)
+        f"You are a harsh art director judging a drawing meant to show: {brief.overview}\n"
+        "Image 1 is the drawing to judge."
+        + (" Image 2 is the version approved before it." if approved else "")
+        + "\n\nStart with image 1 alone, as a stranger who knows exactly what the real thing looks like, and forget the "
+        f"list of parts for now. How is a real {subject(brief)} built: what stands above what, what is longer than what, "
+        "how big each main part is beside the others? Then how is this picture built? An emoji simplifies detail but keeps "
+        "the shape people know, so a picture that looks squashed, stretched or has a part the wrong size or place is "
+        "wrong, however many of the asked parts it has.\n"
+        "Then check that it holds together: a part that floats, a gap where two parts should join, a head, limb, handle "
+        'or wheel not attached ("the head is not attached to the body").\n'
+        "Then: what else is wrong or unrealistic, what would improve it, and what would make it look more like this "
+        f"style: {look.summary}\n"
+        f"It should show these parts (how each is drawn is up to the artist): {', '.join(e.id for e in brief.elements)}."
+        + "".join(f"\n{r}" for r in brief.requirements if r.startswith("Forbidden: "))
         + (
-            "\nJudge what you see, not the code. The artist is a weak draughtsman and ignores vague advice, so say each change "
-            "plainly and exactly: which part, what shape it should be, where it goes and how big, as fractions of the picture "
-            f"or pixels ({brief.width} by {brief.height}). The parts, by name, with where each sits now:\n{parts}"
+            "\nThe artist is a weak draughtsman and ignores vague advice, so say each change plainly and exactly: which "
+            "part, what shape it should be, where it goes and how big, as fractions of the picture or pixels "
+            f"({brief.width} by {brief.height}). Where each part sits now:\n{parts}"
             if parts
             else ""
         )
         + (
-            "\nAlready asked for and still not right (do not repeat them as they were: give a simpler or more exact way, or "
-            "drop one that does not work):\n" + "\n".join(f"- {e}" for e in earlier)
+            "\nAlready asked for and still not right (do not repeat them as they were: give a simpler or more exact way, "
+            "or drop one that does not work):\n" + "\n".join(f"- {e}" for e in earlier)
             if earlier
             else ""
         )
-        + f'\nAnswer with JSON only: {{"proportions": "the real thing against this picture, as ratios", "points": [{{"severity": "major" or "minor", "fix": "..."}}]}}, at most '
-        f"{MAX_POINTS}, the most important first. Each fix is one concrete change to the drawing (which shape, its proportion, "
-        "curve, angle, colour or a missing part). `major` means a person would call the picture wrong, odd or amateur "
-        "because of it. An empty list when it is genuinely good."
+        + '\nAnswer with JSON only: {"real": "how the real thing is built", "picture": "how image 1 is built", '
+        '"shape_wrong": true or false, '
+        + ('"verdict": "better", "same" or "worse" (image 1 against image 2), ' if approved else "")
+        + '"good_enough": true or false, "points": [{"severity": "major" or "minor", "fix": "..."}]}. '
+        f"At most {MAX_POINTS} points, the most important first, a wrong shape before anything else. Each fix is one "
+        "concrete change to the drawing. `major` means a person would call the picture wrong, odd or amateur because of "
+        "it. `good_enough` is true only when nothing major is left."
     )
-
-
-_SHAPE = (
-    "This emoji drawing is meant to show: {subject}. Look only at the picture, as someone who knows exactly what the real "
-    "thing looks like. Is its overall shape right, or does it look squashed, stretched or have a part the wrong size or in "
-    "the wrong place? Be strict: an emoji simplifies detail but keeps the shape people know. First say in words how the real "
-    "one is built (what stands above what, what is longer than what), then how this picture is built. Answer with JSON "
-    'only: {{"real": "...", "picture": "...", "shape_wrong": true or false, "fix": "..."}}'
-)
-
-
-def shape_wrong(client: llm.LlmClient, brief: DiagramBrief, png: bytes, model: str, run_id: int) -> str:
-    """What to change when a model shown nothing but the picture finds its shape wrong, else empty. A judge that has
-    followed the drawing from blank passes one that has every part asked for, however squashed; fresh eyes do not."""
-    content = [
-        {"type": "text", "text": _SHAPE.format(subject=subject(brief))},
-        strata.encode_image_block("image/png", png),
-    ]
-    try:
-        answer = client.complete(
-            llm.LlmRequest(
-                model=model,
-                system="You are a strict art director.",
-                messages=[{"role": "user", "content": content}],
-                max_tokens=4000,
-                run_id=run_id or None,
-            )
-        ).text
-        got: Any = json.loads(answer[answer.find("{") : answer.rfind("}") + 1])
-    except (llm.LlmError, ValueError) as e:
-        log.warning("the shape could not be checked: %s", e)
-        return ""
-    if not isinstance(got, dict) or cast("dict[str, Any]", got).get("shape_wrong") is not True:
-        return ""
-    return str(cast("dict[str, Any]", got).get("fix") or "")[:900]
 
 
 def loose_parts(
@@ -152,46 +118,59 @@ def loose_parts(
     return names
 
 
-def parse(text: str) -> list[dict[str, str]]:
+@dataclass
+class Review:
+    verdict: str  # "better" | "same" | "worse", against the approved drawing
+    good_enough: bool
+    points: list[dict[str, str]]
+
+
+def parse(text: str) -> Review:
+    """The reviewer's answer. Raises ValueError when it holds no usable verdict. A wrong shape is never good enough."""
     m = re.search(r"\{.*\}", text, re.S)
     if not m:
-        return []
-    try:
-        data = cast("dict[str, Any]", json.loads(m.group(0)))
-    except ValueError:
-        return []
-    out: list[dict[str, str]] = []
+        raise ValueError("the reviewer's answer holds no JSON")
+    data = cast("dict[str, Any]", json.loads(m.group(0)))
+    if not isinstance(data.get("good_enough"), bool):
+        raise ValueError("the reviewer's answer does not say whether the drawing is good enough")
+    points: list[dict[str, str]] = []
     for p in cast("list[Any]", data.get("points") or []):
         if isinstance(p, dict) and str(cast("dict[str, Any]", p).get("fix") or "").strip():
             point = cast("dict[str, Any]", p)
             severity = "major" if point.get("severity") == "major" else "minor"
-            out.append({"severity": severity, "fix": str(point["fix"]).strip()[:900]})
-    return out[:MAX_POINTS]
+            points.append({"severity": severity, "fix": str(point["fix"]).strip()[:900]})
+    verdict = str(data.get("verdict") or "better")
+    return Review(
+        verdict if verdict in ("better", "same", "worse") else "same",
+        data["good_enough"] and data.get("shape_wrong") is not True,
+        points[:MAX_POINTS],
+    )
 
 
-def criticise(
+def review(
     client: llm.LlmClient,
     brief: DiagramBrief,
     look: looks.Look,
     png: bytes,
+    approved: bytes | None,
+    model: str,
     run_id: int,
     parts: str = "",
     earlier: tuple[str, ...] = (),
-) -> list[dict[str, str]]:
-    content = [{"type": "text", "text": prompt(brief, look, parts, earlier)}, encode_image_block("image/png", png)]
-    try:
-        answer = client.complete(
-            llm.LlmRequest(
-                model=settings.diagram_critic_model(),
-                priority="high",
-                messages=[{"role": "user", "content": content}],
-                max_tokens=8000,
-                run_id=run_id or None,
-            )
+) -> Review:
+    """Judge `png` in one call: better or worse than `approved`, good enough or not, and what to change. Raises
+    llm.LlmError or ValueError when no verdict could be had."""
+    content = [{"type": "text", "text": prompt(brief, look, parts, earlier, approved is not None)}]
+    content += [strata.encode_image_block("image/png", i) for i in (png, approved) if i is not None]
+    answer = client.complete(
+        llm.LlmRequest(
+            model=model,
+            priority="high",
+            messages=[{"role": "user", "content": content}],
+            max_tokens=8000,
+            run_id=run_id or None,
         )
-    except llm.LlmError as e:
-        log.warning("the art director could not be asked: %s", e)
-        return []
+    )
     return parse(answer.text)
 
 

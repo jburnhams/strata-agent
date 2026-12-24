@@ -19,7 +19,7 @@ from typing import Any, cast
 from sqlalchemy import select
 from strata_python.svg import SvgValidationError, render
 
-from strataagent import settings
+from strataagent import llm, settings
 from strataagent.authoring.kind import Kind, Reader, ReaderContext, Verdict, no_hiding, register
 from strataagent.authoring.svg_tools import raw_svg_tools
 from strataagent.diagrams import checks, critic, fonts, harness, judge, looks, review, svgsource
@@ -184,6 +184,11 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
             "done": "no",
             "reason": "Your step broke a position the approved drawing had right: " + "; ".join(broken) + ".",
         }
+    look = looks.resolve(b.look) if b.look else None
+    if look is not None and look.critic and rc.client is not None:
+        loose = _loose(b, now_text, now_report, files)
+        earlier = previous if approved is not None else None
+        return _art_director(b, rc, look, _parts(b, now_report), loose, candidate, earlier, model)
     try:
         v = review.review_step(
             rc.tool,
@@ -196,33 +201,15 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
             candidate_png=candidate,
             font_files=files,
             model=model,
-            client=rc.client,
+            client=cast(llm.LlmClient, rc.client),
             repeat_note=judge.RECONSIDER.format(finding=rc.previous_finding) if rc.previous_finding else "",
         )
     except judge.JudgeFailed as e:
         raise RuntimeError(f"the judge could not run: {e}") from e
     kept = v.verdict == "better"
-    done = settles(v.verdict, v.done, kept)
-    advice = (
-        _advice(
-            b,
-            rc,
-            _parts(b, now_report),
-            _loose(b, now_text, now_report, files),
-            candidate,
-            previous if approved is not None else None,
-            model,
-        )
-        if kept
-        else {}
-    )
-    if done and advice.pop("hold", False):
-        done = False
-    advice.pop("hold", None)
     return {
         "verdict": v.verdict,
-        "done": "yes" if done else "no",
-        **advice,
+        "done": "yes" if settles(v.verdict, v.done, kept) else "no",
         "good_enough_to_stop": v.done,
         "worst_part": v.worst_part,
         "worst_element": v.worst_element,
@@ -233,12 +220,12 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
 
 
 def _parts(b: DiagramBrief, report: checks.CheckReport) -> str:
-    """The picture's named parts and where each is drawn: enough to point at one without reading the code."""
+    """Where each named part is drawn: enough to point at one without reading the code."""
     lines: list[str] = []
     for e in b.elements:
         box = report.boxes.get(e.id)
         where = f" (x {box[0]:.0f} to {box[2]:.0f}, y {box[1]:.0f} to {box[3]:.0f})" if box else ""
-        lines.append(f"- {e.id}: {e.what}{where}")
+        lines.append(f"- {e.id}{where}")
     return "\n".join(lines)
 
 
@@ -254,33 +241,44 @@ def _loose(b: DiagramBrief, svg: str, report: checks.CheckReport, files: list[st
     return critic.loose_parts(on[0], on[1], report.boxes, b.width)
 
 
-def _advice(
-    b: DiagramBrief, rc: ReaderContext, parts: str, loose: list[str], png: bytes, before: bytes | None, judge_model: str
-) -> dict[str, Any]:
-    """What the art director and CLIP make of a kept drawing, for a look that asks (`critic.py`)."""
-    look = looks.resolve(b.look) if b.look else None
-    if look is None or not look.critic or rc.client is None:
-        return {}
+def _art_director(
+    b: DiagramBrief,
+    rc: ReaderContext,
+    look: looks.Look,
+    parts: str,
+    loose: list[str],
+    png: bytes,
+    before: bytes | None,
+    model: str,
+) -> Verdict:
+    """The judgement of a drawing in a look with an art director (`critic.py`), which is the judge for that look."""
     ledger = list(rc.tool.session.scalars(select(RunEvent).where(RunEvent.run_id == rc.tool.run_id)))
     judged = sum(1 for e in ledger if e.kind == "tool_call" and json.loads(e.payload_json).get("name") == "judge")
     asked = _asked(ledger)
     # The art director and CLIP can take minutes, longer than a transaction may sit idle (strata_python.db ends it).
     rc.tool.session.commit()
-    points = critic.criticise(rc.client, b, look, png, rc.tool.run_id, parts, asked)
-    if fix := critic.shape_wrong(rc.client, b, png, judge_model, rc.tool.run_id):
-        points = [{"severity": "major", "fix": f"the overall shape is wrong: {fix}"}, *points]
+    client = cast(llm.LlmClient, rc.client)
+    try:
+        got = critic.review(client, b, look, png, before, model, rc.tool.run_id, parts, asked)
+    except (llm.LlmError, ValueError) as e:
+        raise RuntimeError(f"the judge could not run: {e}") from e
     # What the pixels say is loose comes first: it needs no one's opinion.
-    points = [
+    unattached = [
         {"severity": "major", "fix": f"{n} is not attached to the rest of the picture: close the gap"} for n in loose
-    ] + points
-    out: dict[str, Any] = {}
+    ]
+    points = [*unattached, *got.points]
+    # Anything is better than the blank drawing.
+    verdict = got.verdict if before is not None else "better"
+    kept = verdict == "better"
+    # A major point holds the first judgements even when the drawing is called good enough.
+    held = judged <= critic.ROUNDS and any(p["severity"] == "major" for p in points)
+    done = settles(verdict, "yes" if got.good_enough and not held else "no", kept)
+    out: dict[str, Any] = {"verdict": verdict, "done": "yes" if done else "no"}
     if points:
         out["art_director"] = [f"{p['severity']}: {p['fix']}" for p in points]
     scores = critic.clip_score(b, [png] if before is None else [png, before])
     if scores:
         out["clip"] = {"this": scores[0], **({"approved_before": scores[1]} if len(scores) > 1 else {})}
-    # The call being answered is already in the ledger, so `judged` counts it.
-    out["hold"] = judged <= critic.ROUNDS and any(p["severity"] == "major" for p in points)
     return out
 
 

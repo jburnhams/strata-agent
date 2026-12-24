@@ -40,7 +40,6 @@ describe('Settings', () => {
       review_repos: [],
       diagram_model: 'ember',
       diagram_judge_model: 'nemotron',
-      diagram_critic_model: 'free:gemini-3.8-flash-api',
       diagram_retrospective_model: 'ember',
       diagram_font: '',
       sandbox_runner: 'auto',
