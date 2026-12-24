@@ -727,3 +727,33 @@ def test_a_template_boards_data_is_shown_without_its_names_and_capped() -> None:
     r["blind"] = {"prompt": "p", "say": "p", "stimulus": {"board": "x" * 5000}}
     line = next(x for x in kitlib.render_blind(k, r).splitlines() if x.startswith("On the board: "))
     assert len(line) == len("On the board: ") + kitlib.MAX_STIMULUS
+
+
+def test_a_round_its_generator_marks_is_marked_by_it_and_never_called_wrong_without_it():
+    r: dict[str, Any] = {
+        "id": "r1",
+        "key": {
+            "kind": "verifier_check",
+            "answer": None,
+            "key": {"count": 11},
+            "generator": {"ref": "g", "version": 1},
+            "example": {"count": 11},
+            "done_feedback": "Yes!",
+        },
+    }
+    seen: list[tuple[str, Any]] = []
+
+    def mark(rid: str, response: Any) -> dict[str, Any]:
+        seen.append((rid, response))
+        ok = response == {"count": 11}
+        return {"correct": ok, "score": float(ok), "reason": "" if ok else "miscount"}
+
+    assert kitlib.judge(r, {"count": 11}, mark) == (True, "Yes!")
+    assert kitlib.judge(r, '{"count": 12}', mark) == (False, "Not yet. (miscount)")
+    assert seen[0] == ("r1", {"count": 11})
+    assert kitlib.judge(r, {"count": 11})[1].startswith(kitlib.NOT_MARKED)
+    with pytest.raises(ValueError, match="JSON object"):
+        kitlib.judge(r, "11", mark)
+    old = {"id": "r1", "key": {"kind": "verifier_check", "answer": None, "key": {}}}  # a kit made before marking
+    assert kitlib.judge(old, "11")[1].startswith(kitlib.NOT_MARKED)
+    assert 'Right answer: {"count": 11}' in kitlib.render_key(r)

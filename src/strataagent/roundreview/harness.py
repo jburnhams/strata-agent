@@ -97,7 +97,7 @@ def system_prompt(audio: bool) -> str:
 
 SOLVER_PROMPT = """You are a learner meeting this round of a learning game. You have the skill the round is about only as far as a
 learner at the step would. Answer the round from what is shown and said. Reply with JSON: {{"answer": "<a tile id, or for a place
-round an object of place id to piece ids>", "sure": true|false, "also_possible": ["<other tile ids that seem right too>"],
+round an object of place id to piece ids; for a round that gives an answer shape, a JSON object of that shape>", "sure": true|false, "also_possible": ["<other tile ids that seem right too>"],
 "reason": "<one sentence>"}}. `sure` is false when more than one answer seems right, the question is unclear or you had to guess.
 
 {round}"""
@@ -186,6 +186,16 @@ class ReviewSession:
         """Rounds whose screenshot was not looked at, a round with no screenshot file included: a kit made without them
         (or one whose shot failed) cannot be signed off as seen."""
         return [r["id"] for r in self.kit.rounds if r["id"] not in self.seen]
+
+
+def flashtap_mark(kit_dir: Path, rid: str, response: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Ask Flashtap (the checkout `authoring_flashtap_dir` names) to mark an answer its generator marks."""
+    from strataagent.authoring.kinds.round_template import flashtap_cli
+
+    done = flashtap_cli("kinds", "mark", str(kit_dir.resolve()), rid, json.dumps(response), timeout=120)
+    if done.returncode != 0:
+        raise ValueError("Flashtap could not mark it: " + (done.stderr or done.stdout).strip()[-300:])
+    return cast("dict[str, Any]", json.loads(done.stdout.strip().splitlines()[-1]))
 
 
 def _listenable(s: Mapping[str, Any]) -> bool:
@@ -328,18 +338,26 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
             sess.listened.add(str(r["id"]))
         return ToolResult(text=json.dumps(out, ensure_ascii=False), audio_refs=played)
 
+    def marker(rid: str, response: Mapping[str, Any]) -> Mapping[str, Any]:
+        return flashtap_mark(kit.root, rid, response)
+
     def attempt(_c: ToolContext, args: dict[str, Any]) -> ToolResult:
         r = pick(args)
         if isinstance(r, ToolResult):
             return r
         try:
-            ok, said = kitlib.judge(r, args.get("answer"))
+            ok, said = kitlib.judge(r, args.get("answer"), marker)
         except ValueError as e:
             return _err(str(e))
         sess.tried.setdefault(str(r["id"]), ok)  # the first attempt is the evidence: later ones are learning the key
         return ToolResult(
             text=json.dumps(
-                {"right": ok, "said": said, "first_attempt_right": sess.tried[str(r["id"])]}, ensure_ascii=False
+                {
+                    "right": None if said.startswith(kitlib.NOT_MARKED) else ok,
+                    "said": said,
+                    "first_attempt_right": sess.tried[str(r["id"])],
+                },
+                ensure_ascii=False,
             )
         )
 
@@ -369,10 +387,10 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                 sess.solve_failed = True
                 return _err(f"the solver could not run: {e}")
             try:
-                ok, _ = kitlib.judge(r, got.get("answer"))
+                ok, said = kitlib.judge(r, got.get("answer"), marker)
             except ValueError:
-                ok = False
-            got["agrees_with_key"] = ok
+                ok, said = False, ""
+            got["agrees_with_key"] = None if said.startswith(kitlib.NOT_MARKED) else ok
             sess.solves[rid] = got
         return ToolResult(text=json.dumps(sess.solves[rid], ensure_ascii=False))
 
@@ -410,7 +428,7 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                  {"type": "object", "properties": rid_param, "required": ["round"]}, screenshot, read_only=True),
         ToolSpec("Listen", "What a speech model hears in the audio clip of a line the round says before any answer (all of them, or one `line`).",
                  {"type": "object", "properties": {**rid_param, "line": {"type": "string"}}, "required": ["round"]}, listen, read_only=True),
-        ToolSpec("Attempt", "Answer a round as a learner would: `answer` is a tile id, for a place round an object of place id to a list of piece ids, or for a board with neither (paints, a beat) the answer as a string, parts joined by `+`. Your first answer is recorded.",
+        ToolSpec("Attempt", "Answer a round as a learner would: `answer` is a tile id, for a place round an object of place id to a list of piece ids, or for a round ShowRound gives an answer shape a JSON object of that shape, and for another board the answer as a string, parts joined by `+`. Your first answer is recorded.",
                  {"type": "object", "properties": {**rid_param, "answer": {}}, "required": ["round", "answer"]}, attempt),
         ToolSpec("ShowKey", "After your Attempt: the keyed answer, each tile's feedback and how each wrong tile was made.",
                  {"type": "object", "properties": rid_param, "required": ["round"]}, show_key, read_only=True),

@@ -156,7 +156,7 @@ def test_capabilities_loading_over_cli_and_http(monkeypatch: pytest.MonkeyPatch,
         calls.append(args)
         return _done(json.dumps(CAPS))
 
-    monkeypatch.setattr(rt, "_flashtap", fake_cli)
+    monkeypatch.setattr(rt, "flashtap_cli", fake_cli)
     got, prov = rt.load_capabilities(BRIEF)
     assert got == CAPS
     assert calls == [("templates", "capabilities", "--json")]
@@ -170,13 +170,13 @@ def test_capabilities_loading_over_cli_and_http(monkeypatch: pytest.MonkeyPatch,
     }
     assert "+2 more" in rt._capabilities_summary(many)
 
-    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done("not json"))
+    monkeypatch.setattr(rt, "flashtap_cli", lambda *a, **k: _done("not json"))
     with pytest.raises(RuntimeError, match="invalid JSON"):
         rt.load_capabilities(BRIEF)
-    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done("", "boom", 2))
+    monkeypatch.setattr(rt, "flashtap_cli", lambda *a, **k: _done("", "boom", 2))
     with pytest.raises(RuntimeError, match="boom"):
         rt.load_capabilities(BRIEF)
-    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done(json.dumps({"unexpected": True})))
+    monkeypatch.setattr(rt, "flashtap_cli", lambda *a, **k: _done(json.dumps({"unexpected": True})))
     with pytest.raises(RuntimeError, match="generators"):
         rt.load_capabilities(BRIEF)
 
@@ -190,7 +190,7 @@ def test_capabilities_loading_over_cli_and_http(monkeypatch: pytest.MonkeyPatch,
 def test_missing_flashtap_checkout_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(settings, "authoring_flashtap_dir", lambda: str(tmp_path))
     with pytest.raises(RuntimeError, match="authoring_flashtap_dir"):
-        rt._flashtap("templates", "capabilities", "--json")
+        rt.flashtap_cli("templates", "capabilities", "--json")
 
 
 def test_kind_sources_injects_capabilities_and_template_sources(
@@ -218,7 +218,7 @@ def test_kind_sources_injects_capabilities_and_template_sources(
         )
         return _done()
 
-    monkeypatch.setattr(rt, "_flashtap", fake)
+    monkeypatch.setattr(rt, "flashtap_cli", fake)
     # 1. With base_template -> uses --template-file
     got = rt.kind_sources({**BRIEF, "base_template": TEMPLATE})
     assert [s.name for s in got] == ["capabilities", "kind-dossier", "word-table"]
@@ -237,7 +237,7 @@ def test_kind_sources_injects_capabilities_and_template_sources(
             return _done(json.dumps(CAPS))
         return _done("", "not found", 2)
 
-    monkeypatch.setattr(rt, "_flashtap", fake_missing)
+    monkeypatch.setattr(rt, "flashtap_cli", fake_missing)
     got3 = rt.kind_sources(BRIEF)
     assert [s.name for s in got3] == ["capabilities"]
 
@@ -285,7 +285,9 @@ def test_verification_report_formatting_and_gating(monkeypatch: pytest.MonkeyPat
         ],
     }
     seen_cmds: list[tuple[str, ...]] = []
-    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: seen_cmds.append(a) or _done(json.dumps(report_fail), code=1))
+    monkeypatch.setattr(
+        rt, "flashtap_cli", lambda *a, **k: seen_cmds.append(a) or _done(json.dumps(report_fail), code=1)
+    )
     problems = rt.code_checks(BRIEF, TEMPLATE)
     assert seen_cmds[0][:3] == ("templates", "verify", "--file")
     assert "--mode" in seen_cmds[0]
@@ -309,7 +311,7 @@ def test_verification_report_formatting_and_gating(monkeypatch: pytest.MonkeyPat
     ]
 
     # Non-JSON crash output surfaced cleanly
-    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done("not json", "boom traceback", 2))
+    monkeypatch.setattr(rt, "flashtap_cli", lambda *a, **k: _done("not json", "boom traceback", 2))
     assert rt.code_checks(BRIEF, TEMPLATE) == [("verify", "boom traceback")]
 
     # Real loopback HTTP verify (including 400 returning VerificationReport JSON)
@@ -319,7 +321,7 @@ def test_verification_report_formatting_and_gating(monkeypatch: pytest.MonkeyPat
     assert seen[0]["body"] == {"spec": TEMPLATE, "mode": "draft", "seeds": 200}
 
     # Artifact id mismatch caught even if report omitted template_id
-    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done(json.dumps({"ok": True, "issues": []})))
+    monkeypatch.setattr(rt, "flashtap_cli", lambda *a, **k: _done(json.dumps({"ok": True, "issues": []})))
     assert rt.code_checks(BRIEF, {**TEMPLATE, "id": "other"})[0][0] == "id"
 
 
@@ -370,7 +372,7 @@ def test_review_kit_uses_template_save_without_spec_files_and_loads_render_check
         calls.append(("serve", home))
         yield "http://127.0.0.1:9999"
 
-    monkeypatch.setattr(rt, "_flashtap", fake_flashtap)
+    monkeypatch.setattr(rt, "flashtap_cli", fake_flashtap)
     monkeypatch.setattr(rt, "_server", fake_srv)
     monkeypatch.setattr(rt.subprocess, "run", fake_node)
 
@@ -399,11 +401,11 @@ def test_review_kit_uses_template_save_without_spec_files_and_loads_render_check
     with pytest.raises(RuntimeError, match="screenshots"):
         rt.make_kit(BRIEF, TEMPLATE, tmp_path / "failshots", shots=True)
     monkeypatch.setattr(
-        rt, "_flashtap", lambda *a, **k: _done("", "save failed", 1) if a[:2] == ("templates", "save") else _done()
+        rt, "flashtap_cli", lambda *a, **k: _done("", "save failed", 1) if a[:2] == ("templates", "save") else _done()
     )
     with pytest.raises(RuntimeError, match="throwaway Flashtap home"):
         rt.make_kit(BRIEF, TEMPLATE, tmp_path / "failsave", shots=True)
-    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done("", "bad kit", 2))
+    monkeypatch.setattr(rt, "flashtap_cli", lambda *a, **k: _done("", "bad kit", 2))
     with pytest.raises(RuntimeError, match="review kit could not be made"):
         rt.make_kit(BRIEF, TEMPLATE, tmp_path / "failkit", shots=False)
 
@@ -821,7 +823,7 @@ def test_remaining_edge_cases_for_save_verify_and_render_checks(
         assert rt.verify_template({**BRIEF, "_flashtap_url": base}, TEMPLATE) == {
             "_raw_error": "Flashtap verify returned a non-object JSON payload."
         }
-    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done("[]"))
+    monkeypatch.setattr(rt, "flashtap_cli", lambda *a, **k: _done("[]"))
     assert rt.verify_template(BRIEF, TEMPLATE) == {"_raw_error": "verification returned a non-object JSON payload"}
 
     # Missing sources.json after exit 0 returns just capabilities
@@ -831,7 +833,7 @@ def test_remaining_edge_cases_for_save_verify_and_render_checks(
     monkeypatch.setattr(settings, "authoring_flashtap_dir", lambda: str(tmp_path))
     monkeypatch.setattr(
         rt,
-        "_flashtap",
+        "flashtap_cli",
         lambda *a, **k: _done(json.dumps(CAPS)) if a[:2] == ("templates", "capabilities") else _done(),
     )
     assert [s.name for s in rt.kind_sources(BRIEF)] == ["capabilities"]
@@ -840,7 +842,7 @@ def test_remaining_edge_cases_for_save_verify_and_render_checks(
     tpl = tmp_path / "m.json"
     tpl.write_text("{}", encoding="utf-8")
     outs = ["", "oops", json.dumps({"version": 7}), json.dumps([])]
-    monkeypatch.setattr(rt, "_flashtap", lambda *a, **k: _done(outs.pop(0)))
+    monkeypatch.setattr(rt, "flashtap_cli", lambda *a, **k: _done(outs.pop(0)))
     assert rt._save_to_throwaway_home(tpl, tmp_path / "h1", note="n") is None
     assert rt._save_to_throwaway_home(tpl, tmp_path / "h2") is None
     assert rt._save_to_throwaway_home(tpl, tmp_path / "h3") == 7
@@ -1392,6 +1394,6 @@ def test_a_template_that_draws_from_overlays_gets_them_in_its_throwaway_home(
             assert kw["env"]["FLASHTAP_HOME"] == str(tmp_path / "home")
         return type("Done", (), {"returncode": 0, "stdout": "", "stderr": ""})()
 
-    monkeypatch.setattr(rt, "_flashtap", run)
+    monkeypatch.setattr(rt, "flashtap_cli", run)
     rt._copy_overlays(tmp_path / "home")
     assert [c[1] for c in calls] == ["export", "import"]

@@ -247,7 +247,9 @@ def _review_seeds(brief: Mapping[str, Any]) -> int:
     return seeds
 
 
-def _flashtap(*args: str, env: Mapping[str, str] | None = None, timeout: int = 600) -> subprocess.CompletedProcess[str]:
+def flashtap_cli(
+    *args: str, env: Mapping[str, str] | None = None, timeout: int = 600
+) -> subprocess.CompletedProcess[str]:
     exe = _flashtap_exe()
     if not exe.is_file():
         raise RuntimeError(f"No Flashtap checkout with a venv at {_flashtap_dir()} (setting authoring_flashtap_dir).")
@@ -364,7 +366,7 @@ def load_capabilities(brief: Mapping[str, Any]) -> tuple[dict[str, Any], dict[st
         _, got = _http_json("GET", f"{base}/api/v1/templates/capabilities")
         provenance = {"repo": "flashtap", "url": f"{base}/api/v1/templates/capabilities"}
     else:
-        done = _flashtap("templates", "capabilities", "--json", timeout=120)
+        done = flashtap_cli("templates", "capabilities", "--json", timeout=120)
         if done.returncode != 0:
             raise RuntimeError(
                 "Could not read Flashtap template capabilities: " + (done.stderr or done.stdout).strip()[-300:]
@@ -413,7 +415,7 @@ def kind_sources(brief: Mapping[str, Any]) -> list[Source]:
             path = Path(d) / f"{tid}.json"
             path.write_text(canonical(dict(cast(Mapping[str, Any], base_template))), encoding="utf-8")
             cmd = ("kinds", "sources", "--template-file", str(path), "--out", d)
-            done = _flashtap(*cmd, timeout=300)
+            done = flashtap_cli(*cmd, timeout=300)
             if done.returncode != 0:
                 raise RuntimeError(
                     "The template sources could not be made: " + (done.stderr or done.stdout).strip()[-300:]
@@ -421,7 +423,7 @@ def kind_sources(brief: Mapping[str, Any]) -> list[Source]:
             src_cmd = f"flashtap kinds sources --template-file {tid}.json"
         else:
             cmd = ("kinds", "sources", tid, "--out", d)
-            done = _flashtap(*cmd, timeout=300)
+            done = flashtap_cli(*cmd, timeout=300)
             if done.returncode != 0:
                 # A brand-new template id may not exist in Flashtap's DB yet; keep `capabilities` and let authoring begin.
                 return sources
@@ -461,7 +463,7 @@ def verify_template(brief: Mapping[str, Any], artifact: Any, *, mode: str = "dra
             return {"_raw_error": f"Flashtap HTTP {status}: {_extract_error_detail(json.dumps(report))}"}
         return report
     with _template_file(brief, artifact) as path:
-        done = _flashtap(
+        done = flashtap_cli(
             "templates", "verify", "--file", str(path), "--mode", mode, "--seeds", str(seeds), "--json", timeout=300
         )
     try:
@@ -574,7 +576,7 @@ def _save_to_throwaway_home(
         cmd += ["--note", note[:MAX_NOTE_LEN]]
     cmd.append("--json")
     env = throwaway_env(home)
-    done = _flashtap(*cmd, env=env, timeout=180)
+    done = flashtap_cli(*cmd, env=env, timeout=180)
     if done.returncode != 0:
         raise RuntimeError(
             "Could not save draft into throwaway Flashtap home: " + (done.stderr or done.stdout).strip()[-300:]
@@ -612,14 +614,14 @@ def _copy_overlays(home: Path) -> None:
     """Give a throwaway home the source database's overlays: without them a kind that draws from one makes no rounds."""
     home.mkdir(parents=True, exist_ok=True)
     bundle = home.parent / "overlays.json"
-    done = _flashtap("templates", "export", "--include-drafts", "--out", str(bundle), timeout=300)
+    done = flashtap_cli("templates", "export", "--include-drafts", "--out", str(bundle), timeout=300)
     if done.returncode != 0:
         raise RuntimeError("Could not export the overlays: " + (done.stderr or done.stdout).strip()[-300:])
     doc = cast(dict[str, Any], json.loads(bundle.read_text(encoding="utf-8")))
     doc["templates"] = []
     bundle.write_text(json.dumps(doc), encoding="utf-8")
     cmd = ("templates", "import", str(bundle), "--skip-voice-check", "--no-publish")
-    done = _flashtap(*cmd, env=throwaway_env(home), timeout=300)
+    done = flashtap_cli(*cmd, env=throwaway_env(home), timeout=300)
     if done.returncode != 0:
         raise RuntimeError("Could not load the overlays: " + (done.stderr or done.stdout).strip()[-300:])
 
@@ -820,7 +822,7 @@ def make_kit(
             if template_ref is not None
             else ("kinds", "kit", "--template-file", str(path), "--out", str(out), "--seeds", seeds)
         )
-        done = _flashtap(*cmd)
+        done = flashtap_cli(*cmd)
         if done.returncode != 0:
             raise RuntimeError("The review kit could not be made: " + (done.stderr or done.stdout).strip()[-300:])
         if not shots:
