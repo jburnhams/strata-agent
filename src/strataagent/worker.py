@@ -6,8 +6,11 @@
 import datetime
 import json
 import logging
+import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, Literal
 
@@ -229,6 +232,51 @@ def step_one(
     return _finish(s, updated, artifact_root, client)
 
 
+class Slots:
+    """Runs driven beside the worker's pass, `size` at a time, each on its own thread and database session, so one long
+    run holds up neither the other queued runs nor the pass itself."""
+
+    def __init__(
+        self,
+        size: int,
+        new_session: Callable[[], AbstractContextManager[Session]],
+        drive: Callable[[Session, int], object] | None = None,
+    ) -> None:
+        self.size = size
+        self._new_session = new_session
+        self._drive = drive or step_one
+        self._busy: set[int] = set()
+        self._lock = threading.Lock()
+        self._pool = ThreadPoolExecutor(max_workers=size, thread_name_prefix="strata-agent-run")
+
+    def busy(self) -> set[int]:
+        with self._lock:
+            return set(self._busy)
+
+    def offer(self, run_id: int) -> bool:
+        """Start driving `run_id` if a slot is free and nothing here is driving it. A run not taken stays queued in the
+        database for a later pass, so nothing waits in memory."""
+        with self._lock:
+            if run_id in self._busy or len(self._busy) >= self.size:
+                return False
+            self._busy.add(run_id)
+        self._pool.submit(self._run, run_id)
+        return True
+
+    def _run(self, run_id: int) -> None:
+        try:
+            with self._new_session() as s:
+                self._drive(s, run_id)
+        except Exception:
+            logger.exception("driving run %s failed", run_id)
+        finally:
+            with self._lock:
+                self._busy.discard(run_id)
+
+    def close(self, *, wait: bool = True) -> None:
+        self._pool.shutdown(wait=wait, cancel_futures=True)
+
+
 def tick(
     s: Session,
     *,
@@ -237,10 +285,13 @@ def tick(
     artifact_root: Path | None = None,
     cluster_reports: Callable[[Session, llm.LlmClient | None], object] | None = None,
     review_retrospect: Callable[[Session, llm.LlmClient | None], object] | None = None,
+    slots: Slots | None = None,
 ) -> list[engine.RunSummary]:
     """One worker pass: advance parked model jobs and MCP tasks, then drive queued runs. `cluster_reports` (the worker command passes
-    `reportclusters.AutoRefresh`) then groups new problem reports and learnings."""
+    `reportclusters.AutoRefresh`) then groups new problem reports and learnings. With `slots`, queued runs are handed to them
+    instead of being driven inline."""
     client = llm_client or default_client()
+    busy = slots.busy() if slots is not None else set[int]()  # a slot finalises its own run
     touched: list[engine.RunSummary] = []
     resolver = _resolve_tools_for_run(tools_for_run, artifact_root, client)
 
@@ -266,7 +317,9 @@ def tick(
             )
         )
     )
-    touched.extend(_finish(s, row, artifact_root) for row in unfinished if not _superseded(s, row))
+    touched.extend(
+        _finish(s, row, artifact_root) for row in unfinished if row.id not in busy and not _superseded(s, row)
+    )
 
     # Standalone terminal authoring runs whose domain finalization stayed `finalizing` (e.g., Flashtap outage).
     unfinished_authoring = list(
@@ -280,7 +333,7 @@ def tick(
         )
     )
     for row in unfinished_authoring:
-        if _superseded(s, row):
+        if row.id in busy or _superseded(s, row):
             continue
         try:
             touched.append(_finish(s, row, artifact_root))
@@ -307,6 +360,9 @@ def tick(
     )
     for row in queued:
         if _is_stage_handover(s, row):
+            continue
+        if slots is not None:
+            slots.offer(row.id)
             continue
         try:
             tools = resolver(row)

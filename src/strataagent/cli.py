@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import threading
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, cast, get_args
@@ -13,7 +14,7 @@ from typing import TYPE_CHECKING, cast, get_args
 from strata_python import cli as shared
 from strata_python.tasks import Ticker
 
-from strataagent import __version__, clients, db, engine, llm, settings, store, worker
+from strataagent import __version__, clients, db, engine, llm, service, settings, store, worker
 from strataagent.models import ReportCluster
 from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, TeamRule
 from strataagent.review import dispatcher as review_dispatcher
@@ -95,9 +96,12 @@ def cmd_worker(args: argparse.Namespace) -> int:
 
         retros = reviewretro.AutoRetrospect(session_factory=None if args.once else new_session)
 
+        parallel = args.parallel or settings.worker_parallel()
+        slots = worker.Slots(parallel, new_session) if parallel > 1 and not args.once else None
+
         def _pass() -> None:
             with db.session() as s:
-                touched = worker.tick(s, cluster_reports=grouping, review_retrospect=retros)
+                touched = worker.tick(s, cluster_reports=grouping, review_retrospect=retros, slots=slots)
             if args.json:
                 print(json.dumps([r.model_dump(mode="json") for r in touched]))
             elif touched:
@@ -115,6 +119,8 @@ def cmd_worker(args: argparse.Namespace) -> int:
             threading.Event().wait()
         except KeyboardInterrupt:  # pragma: no cover
             ticker.stop()
+            if slots is not None:
+                slots.close(wait=False)
         return 0  # pragma: no cover
 
 
@@ -797,6 +803,34 @@ def cmd_author(a: argparse.Namespace) -> int:
     return 0 if res.approved else 1
 
 
+def cmd_submit(a: argparse.Namespace) -> int:
+    """Queue an authoring run on the running service, so the deployed worker runs it (docs/authoring.md)."""
+    src = Path(a.brief)
+    if not src.is_file():
+        sys.exit(f"No such brief: {src}")
+    body: dict[str, object] = {
+        "kind": a.kind,
+        "brief": json.loads(src.read_text(encoding="utf-8")),
+        "models": dict(x.split("=", 1) for x in a.models),
+        "version": a.version,
+        "draft": not a.no_draft,
+        "max_turns": a.max_turns,
+        "max_cost_usd": a.max_cost,
+        "max_minutes": a.max_minutes,
+        "experiment": a.experiment,
+    }
+    base = (a.url or settings.service_url()).rstrip("/")
+    try:
+        run = service.call(f"{base}/api/authoring", body)
+        while a.wait and run["status"] not in engine.TERMINAL_STATUSES:
+            time.sleep(a.poll_s)
+            run = service.call(f"{base}/api/runs/{run['id']}")["run"]
+    except service.ServiceError as e:
+        sys.exit(str(e))
+    print(json.dumps(run, indent=1) if a.json else f"  run #{run['id']} {run['status']} model={run['model']}")
+    return 1 if a.wait and run["status"] != "done" else 0
+
+
 def cmd_diagram(a: argparse.Namespace) -> int:
     """Draw a diagram from a written brief: the author builds named shapes, a second model judges each step."""
     from strata_python.svg import render
@@ -1328,6 +1362,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     wk = sub.add_parser("worker", help="drive queued runs and poll parked strata-models batch jobs")
     wk.add_argument("--once", action="store_true", help="run one pass and exit")
     wk.add_argument("--poll-s", type=float, default=10.0, help="seconds between passes")
+    wk.add_argument("--parallel", type=int, help="runs to drive at once (default: the worker_parallel setting)")
     wk.add_argument("--json", action="store_true")
     wk.set_defaults(fn=cmd_worker)
 
@@ -1847,6 +1882,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(fn=cmd_author)
+    sm = sub.add_parser(
+        "submit", help="queue an authoring run on the running service, for its worker to run (docs/authoring.md)"
+    )
+    sm.add_argument("kind", choices=["round_template", "round_spec"])
+    sm.add_argument("brief", help="the brief (JSON), as the kind takes it")
+    sm.add_argument("--url", help="the service's address (default: the service_url setting)")
+    sm.add_argument("--version", help="starting revision selector (`live`, `latest`, or integer version)")
+    sm.add_argument("--no-draft", action="store_true", help="do not submit a passing result to Flashtap as a draft")
+    sm.add_argument("--models", nargs="*", default=[], metavar="ROLE=MODEL", help="override a role's model")
+    sm.add_argument("--max-turns", type=int, default=24)
+    sm.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the author's run")
+    sm.add_argument("--max-minutes", type=float, help="time budget for the run")
+    sm.add_argument("--experiment", help="a tag recorded on the run, to find it again")
+    sm.add_argument("--wait", action="store_true", help="wait for the run to end; exit 1 unless it ended `done`")
+    sm.add_argument("--poll-s", type=float, default=15.0, help="seconds between checks while waiting")
+    sm.add_argument("--json", action="store_true")
+    sm.set_defaults(fn=cmd_submit)
     cl = sub.add_parser(
         "clusters", help="group problem reports or learnings that say the same thing (list, refresh, resolve)"
     )

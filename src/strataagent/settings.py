@@ -5,6 +5,8 @@
   models_url        base URL of the local strata-models service (default: `http://127.0.0.1:8366`).
   default_model     default strata-models model key for new runs (default: `claude-haiku-5-5-api`, the `chat` role's model).
   default_priority  default scheduling priority: `high` (sync), `normal` (batched), or `low` (batched evals).
+  service_url       where `strata-agent submit` finds the running service (default http://127.0.0.1:8360).
+  worker_parallel   runs the worker drives at once, 1 to 16 (default 1).
   llm_backend       who takes model turns: `strata-models` (default) or `acp`, an ACP agent (OpenCode) on its own plan sign-in,
                     waiting while the plan's allowance is spent (docs/acp.md).
   review_llm_backend  the same for pull-request reviews alone; empty (default) follows `llm_backend`.
@@ -389,6 +391,13 @@ def _base_url(value: str) -> str:
     return text
 
 
+def _parallel(value: str) -> str:
+    number = int(non_empty(value))
+    if not 1 <= number <= 16:
+        raise ValueError("Use a whole number of runs from 1 to 16.")
+    return str(number)
+
+
 SETTINGS = Settings(
     "strata-agent",
     [
@@ -459,6 +468,8 @@ SETTINGS = Settings(
         Setting("authoring_report_problem_share", default="15", normalise=_percent),
         Setting("authoring_flashtap_dir", default="~/code/github/flashtap", normalise=non_empty),
         Setting("llm_backend", default="strata-models", normalise=_llm_backend),
+        Setting("service_url", default="http://127.0.0.1:8360", normalise=non_empty),
+        Setting("worker_parallel", default="1", normalise=_parallel),
         Setting("review_llm_backend", default="", normalise=_review_llm_backend),
         Setting("acp_models", default="*=google-ai-plan/gemini-helium", normalise=_acp_models),
         Setting("acp_groups", default=acp_groups_spec.DEFAULT_GROUPS, normalise=_acp_groups),
@@ -762,6 +773,16 @@ def authoring_flashtap_dir() -> str:
     import pathlib
 
     return str(pathlib.Path(SETTINGS.get("authoring_flashtap_dir")).expanduser())
+
+
+def service_url() -> str:
+    """Where `strata-agent submit` finds the running service."""
+    return SETTINGS.get("service_url")
+
+
+def worker_parallel() -> int:
+    """How many runs the worker drives at once."""
+    return int(SETTINGS.get("worker_parallel"))
 
 
 def story_judge_model() -> str:
