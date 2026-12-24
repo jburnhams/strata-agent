@@ -1,6 +1,7 @@
 import json
 import os
 import random
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -226,6 +227,7 @@ def test_a_mark_cleared_while_claiming_is_not_put_back(tmp_path: Path, monkeypat
     assert gate.claim("agy") is False
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="places are POSIX file locks")
 def test_a_full_member_is_passed_over_and_a_held_one_is_waited_for(tmp_path: Path) -> None:
     client = Client()
     client.places = acp_gate.Places({"agy": 1}, tmp_path / "busy")
