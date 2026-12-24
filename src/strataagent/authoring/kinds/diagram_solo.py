@@ -10,7 +10,9 @@ from strataagent.authoring.kind import no_hiding, register
 from strataagent.authoring.kinds import diagram_svg
 from strataagent.diagrams import looks
 
-_LOOK = looks.resolve("child-vivid")
+# The one look the prompt speaks for: only drawings in it are sent here.
+LOOK = "child-vivid"
+_LOOK = looks.resolve(LOOK)
 
 SYSTEM_PROMPT = (
     "You draw one children's emoji picture as SVG from a written brief. Style, "

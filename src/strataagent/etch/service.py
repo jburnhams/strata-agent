@@ -70,10 +70,13 @@ def _canonical(value: Any) -> str:
 
 def _one_reply(author: str, kind: str, brief: dict[str, Any]) -> bool:
     """Whether this drawing is the strong author's to make in one reply: an emoji-like picture it was named for."""
-    if kind != "diagram_svg" or author != settings.etch_one_reply_author():
+    # Labels need text and layout rules the one-reply prompt does not carry.
+    if kind != "diagram_svg" or author != settings.etch_one_reply_author() or brief.get("labels"):
         return False
+    from strataagent.authoring.kinds import diagram_solo
+
     try:
-        return looks.resolve(str(brief.get("look") or "")).critic
+        return looks.resolve(str(brief.get("look") or "")).name == diagram_solo.LOOK
     except ValueError:
         return False
 

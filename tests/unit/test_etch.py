@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from strataagent import engine, settings
 from strataagent.authoring import runner
+from strataagent.authoring.kinds import diagram_solo
 from strataagent.diagrams import looks
 from strataagent.etch import service
 from strataagent.etch.adapter import compile_brief
@@ -555,6 +556,9 @@ def test_the_one_reply_author_draws_emoji_without_a_judge(
         assert c.post("/api/etch/drawings", json=request_body("k2"), headers=AUTH).status_code == 202
     assert [call["kind"] for call in started] == ["diagram_solo", "diagram_svg"]
     assert started[0]["max_turns"] == service.ONE_REPLY_TURNS
+    solo = diagram_solo.KIND
+    assert solo.readers == ()
+    assert solo.code_mode == "off"
 
 
 def test_one_reply_is_only_for_the_named_author_and_a_known_emoji_look():
@@ -562,4 +566,5 @@ def test_one_reply_is_only_for_the_named_author_and_a_known_emoji_look():
     assert service._one_reply("acp-sonnet-low", "diagram_svg", brief)  # pyright: ignore[reportPrivateUsage]
     assert not service._one_reply("acp-haiku", "diagram_svg", brief)  # pyright: ignore[reportPrivateUsage]
     assert not service._one_reply("acp-sonnet-low", "diagram_shapes", brief)  # pyright: ignore[reportPrivateUsage]
+    assert not service._one_reply("acp-sonnet-low", "diagram_svg", {**brief, "labels": ["hen"]})  # pyright: ignore[reportPrivateUsage]
     assert not service._one_reply("acp-sonnet-low", "diagram_svg", {"look": "nope"})  # pyright: ignore[reportPrivateUsage]
