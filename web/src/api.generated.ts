@@ -3188,6 +3188,12 @@ export interface components {
             models?: {
                 [key: string]: string;
             };
+            /**
+             * Priority
+             * @default normal
+             * @enum {string}
+             */
+            priority: "high" | "normal" | "low";
             /** Version */
             version?: string | null;
         };

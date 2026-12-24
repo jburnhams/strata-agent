@@ -6100,6 +6100,16 @@
       "title": "Models",
       "type": "object"
      },
+     "priority": {
+      "default": "normal",
+      "enum": [
+       "high",
+       "normal",
+       "low"
+      ],
+      "title": "Priority",
+      "type": "string"
+     },
      "version": {
       "anyOf": [
        {
