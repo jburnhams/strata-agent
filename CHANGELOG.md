@@ -28,8 +28,8 @@ Asked: the vivid look should be similar to Noto. It drew thick outlines and one 
 **Etch drawings can be drawn by an ACP agent**
 An ACP agent answers at once, so the drawing request would have drawn the whole picture inside Etch's call.
 
-- `etch/service.py`: a run whose author or judge is an agent id or `acp-` group is queued for the worker.
-- `authoring/runner.py`: `queue_authoring`.
+- `etch/service.py`: a run whose author or judge is an `acp-` group is queued for the worker.
+- `authoring/runner.py`: `queue_saved_authoring`.
 
 ## 2026-12-23
 

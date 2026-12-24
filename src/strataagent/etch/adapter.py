@@ -91,7 +91,8 @@ def compile_brief(definition: DrawingDefinition, *, authoring_kind: str, look: s
         spec=JudgeSpec(
             intent=picture.alt,
             facts=[*picture.relations, *(f"Forbidden: {v}" for v in picture.forbidden)],
-            style="Flat, clear, readable drawing; no unlisted words or forbidden content."
+            style=("Clear, readable drawing" if drawing_look else "Flat, clear, readable drawing")
+            + "; no unlisted words or forbidden content."
             + (
                 f" Look: {look}{f' ({drawing_look})' if drawing_look and drawing_look != look else ''}." if look else ""
             ),

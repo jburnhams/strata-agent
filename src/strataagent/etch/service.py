@@ -1,7 +1,7 @@
 """Etch drawing requests over the ordinary authoring runs.
 
 No worker hook and no second queue: `accept` starts a low-priority authoring run that a worker resumes like any other,
-and every status is read from that run. A model served by an ACP agent (`acp-haiku`, `claude-code/haiku`) answers at once, so
+and every status is read from that run. A model served by an ACP agent group (`acp-haiku`; the contract takes no slashed agent ids) answers at once, so
 its run is only queued here and the worker draws it. Free models only means an allow-list of exact model IDs or strata-models free groups from the app home's
 `etch-service.json` and a run that cost anything is never consumed.
 """
@@ -82,8 +82,12 @@ def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
         max_turns=request.budget.max_turns, max_cost_usd=cap, max_tokens_in=request.budget.max_tokens_in
     )
     models = {"author": request.models.author, "judge": request.models.judge}
-    if any(clients.over_acp(model) for model in models.values()):  # an agent answers at once: leave the run to the worker
-        return authoring.queue_saved_authoring(s, kind, brief, models=models, budgets=budgets, template_name="authoring.etch")
+    if any(
+        clients.over_acp(model) for model in models.values()
+    ):  # an agent answers at once: leave the run to the worker
+        return authoring.queue_saved_authoring(
+            s, kind, brief, models=models, budgets=budgets, template_name="authoring.etch"
+        )
     result, _ = authoring.run_authoring(
         s,
         kind,
@@ -192,7 +196,9 @@ def status(s: Session, drawing_id: str) -> DrawingStatus:
     request = SubmitDrawing.model_validate_json(row.request_json)
     run = s.get(AuthoringRun, row.authoring_run_id) if row.authoring_run_id else None
     agent = s.get(AgentRun, run.run_id) if run is not None and run.run_id else None
-    look = request.look.name if request.look else ""
+    # A background the request asked for stays; only the look's own ground is dropped.
+    asked = request.definition.background != type(request.definition).model_fields["background"].default
+    look = request.look.name if request.look and not asked else ""
     candidate = _candidate(s, run, look) if run is not None else None
     code: str | None = None
     detail: str | None = None
