@@ -23,6 +23,7 @@ from strata_python.contracts import ApiModel
 from strataagent import clients, engine, settings
 from strataagent.authoring import runner as authoring
 from strataagent.authoring import verdicts
+from strataagent.authoring.kind import Kind
 from strataagent.authoring.verdicts import VerdictOut
 from strataagent.diagrams import looks
 from strataagent.etch.adapter import compile_brief
@@ -31,6 +32,7 @@ from strataagent.models import AgentRun, AuthoringCandidate, AuthoringReading, A
 
 # One write, one retry and Complete, with room for a refused call.
 ONE_REPLY_TURNS = 8
+CHECKED_TURNS = 12  # a write, four edits and Complete, with room for refused calls
 MAX_SVG_BYTES = 1024 * 1024
 CONFIG_FILE = "etch-service.json"
 
@@ -68,17 +70,20 @@ def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
-def _one_reply(author: str, kind: str, brief: dict[str, Any]) -> bool:
-    """Whether this drawing is the strong author's to make in one reply: an emoji-like picture it was named for."""
-    # Labels need text and layout rules the one-reply prompt does not carry.
-    if kind != "diagram_svg" or author != settings.etch_one_reply_author() or brief.get("labels"):
-        return False
-    from strataagent.authoring.kinds import diagram_solo
+def _unjudged(author: str, kind: str, brief: dict[str, Any]) -> tuple[Kind, int] | None:
+    """The kind and turn limit for a drawing by the strong author, who answers to code checks and to no judge; None for
+    anyone else's. A child-vivid emoji with no labels is one reply; anything else may also edit."""
+    if kind != "diagram_svg" or author != settings.etch_one_reply_author():
+        return None
+    from strataagent.authoring.kinds import diagram_checked, diagram_solo
 
     try:
-        return looks.resolve(str(brief.get("look") or "")).name == diagram_solo.LOOK
+        look = looks.resolve(str(brief.get("look") or "")).name
     except ValueError:
-        return False
+        look = ""
+    if look == diagram_solo.LOOK and not brief.get("labels"):
+        return diagram_solo.KIND, ONE_REPLY_TURNS
+    return diagram_checked.KIND, CHECKED_TURNS
 
 
 def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
@@ -94,10 +99,8 @@ def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
         look=request.look.name if request.look else "",
     )
     max_turns = request.budget.max_turns
-    if _one_reply(request.models.author, kind.name, brief):
-        from strataagent.authoring.kinds import diagram_solo
-
-        kind, max_turns = diagram_solo.KIND, min(max_turns, ONE_REPLY_TURNS)
+    if unjudged := _unjudged(request.models.author, kind.name, brief):
+        kind, max_turns = unjudged[0], min(max_turns, unjudged[1])
     budgets = engine.RunBudgets(max_turns=max_turns, max_cost_usd=cap, max_tokens_in=request.budget.max_tokens_in)
     models = {"author": request.models.author, "judge": request.models.judge}
     if any(

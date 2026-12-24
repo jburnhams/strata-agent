@@ -97,8 +97,9 @@ Diagrams (`strata-agent diagram`, see docs/diagrams.md; a picture drawn to a wri
                       A diagram run only uses the free groups (`free`, `free:<model>`, `free-small`...); a paid model is refused unless `--allow-paid`.
   sandbox_runner  sandbox agents' code tools run Python in: auto (Monty, else a subprocess), monty, subprocess, eryx or quickjs
   etch_url            the Etch service the art director looks reference pictures up in (default: the local one)
-  etch_one_reply_author  an Etch emoji drawing by this author model is one reply, checked by code with one retry and no
-                      judge (default acp-sonnet-low, an ACP group you define in acp_groups; empty: off)
+  etch_one_reply_author  Etch drawings by this author model have no judge, only code checks: an emoji is one reply with
+                      one retry, a labelled diagram may also edit (default acp-sonnet-low, an ACP group you define in
+                      acp_groups; empty: off)
   diagram_font        path of a .ttf or .otf file the renderer draws labels in, instead of the bundled font for the brief's family (Instrument
                       Sans, flashtap's face, the default; or Geist, strata-react's). The renderer never uses system fonts. `--font` overrides it.
 
