@@ -40,6 +40,7 @@ export const defaultSettings: Settings = {
   redraw_judge_model: 'gemini-flash',
   diagram_model: 'ember',
   diagram_judge_model: 'nemotron',
+  diagram_critic_model: "free:gemini-3.8-flash-api",
   diagram_retrospective_model: 'ember',
   diagram_font: '',
   sandbox_runner: 'auto',

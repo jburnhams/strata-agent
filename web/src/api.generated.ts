@@ -2994,6 +2994,8 @@ export interface components {
              * @enum {string}
              */
             default_priority: "high" | "normal" | "low";
+            /** Diagram Critic Model */
+            diagram_critic_model: string;
             /** Diagram Font */
             diagram_font: string;
             /** Diagram Judge Model */
