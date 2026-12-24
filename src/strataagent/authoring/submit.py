@@ -14,14 +14,14 @@ from strataagent.authoring.kind import KINDS
 from strataagent.engine import RunSummary
 from strataagent.roundreview.triage import resolve_flashtap_url
 
-# Kinds whose brief names no file on this machine, so it may come over HTTP.
-SUBMITTABLE = ("round_template", "round_spec")
+# Only kinds whose brief names no file on this machine may come over HTTP.
+Submittable = Literal["round_template", "round_spec"]
 
 
 class SubmitIn(ApiModel):
     """An authoring run to queue. The Flashtap server is the service's own: a caller only says whether to submit a draft."""
 
-    kind: Literal["round_template", "round_spec"]
+    kind: Submittable
     brief: dict[str, Any]
     models: dict[str, str] = Field(default_factory=dict)
     version: str | None = None

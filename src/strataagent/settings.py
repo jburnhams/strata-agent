@@ -391,9 +391,12 @@ def _base_url(value: str) -> str:
     return text
 
 
+MAX_WORKER_PARALLEL = 16
+
+
 def _parallel(value: str) -> str:
     number = int(non_empty(value))
-    if not 1 <= number <= 16:
+    if not 1 <= number <= MAX_WORKER_PARALLEL:
         raise ValueError("Use a whole number of runs from 1 to 16.")
     return str(number)
 

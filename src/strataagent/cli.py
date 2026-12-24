@@ -15,6 +15,7 @@ from strata_python import cli as shared
 from strata_python.tasks import Ticker
 
 from strataagent import __version__, clients, db, engine, llm, service, settings, store, worker
+from strataagent.authoring import submit as authoring_submit
 from strataagent.models import ReportCluster
 from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, TeamRule
 from strataagent.review import dispatcher as review_dispatcher
@@ -96,7 +97,7 @@ def cmd_worker(args: argparse.Namespace) -> int:
 
         retros = reviewretro.AutoRetrospect(session_factory=None if args.once else new_session)
 
-        parallel = args.parallel or settings.worker_parallel()
+        parallel = settings.worker_parallel() if args.parallel is None else args.parallel
         slots = worker.Slots(parallel, new_session) if parallel > 1 and not args.once else None
 
         def _pass() -> None:
@@ -824,7 +825,7 @@ def cmd_submit(a: argparse.Namespace) -> int:
         run = service.call(f"{base}/api/authoring", body)
         while a.wait and run["status"] not in engine.TERMINAL_STATUSES:
             time.sleep(a.poll_s)
-            run = service.call(f"{base}/api/runs/{run['id']}")["run"]
+            run = service.call(f"{base}/api/runs/{run['id']}")
     except service.ServiceError as e:
         sys.exit(str(e))
     print(json.dumps(run, indent=1) if a.json else f"  run #{run['id']} {run['status']} model={run['model']}")
@@ -1362,7 +1363,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     wk = sub.add_parser("worker", help="drive queued runs and poll parked strata-models batch jobs")
     wk.add_argument("--once", action="store_true", help="run one pass and exit")
     wk.add_argument("--poll-s", type=float, default=10.0, help="seconds between passes")
-    wk.add_argument("--parallel", type=int, help="runs to drive at once (default: the worker_parallel setting)")
+    wk.add_argument(
+        "--parallel",
+        type=int,
+        choices=range(1, settings.MAX_WORKER_PARALLEL + 1),
+        metavar="N",
+        help="runs to drive at once (default: the worker_parallel setting)",
+    )
     wk.add_argument("--json", action="store_true")
     wk.set_defaults(fn=cmd_worker)
 
@@ -1885,7 +1892,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     sm = sub.add_parser(
         "submit", help="queue an authoring run on the running service, for its worker to run (docs/authoring.md)"
     )
-    sm.add_argument("kind", choices=["round_template", "round_spec"])
+    sm.add_argument("kind", choices=get_args(authoring_submit.Submittable))
     sm.add_argument("brief", help="the brief (JSON), as the kind takes it")
     sm.add_argument("--url", help="the service's address (default: the service_url setting)")
     sm.add_argument("--version", help="starting revision selector (`live`, `latest`, or integer version)")

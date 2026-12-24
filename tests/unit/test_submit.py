@@ -95,7 +95,7 @@ def test_the_submit_command_posts_the_brief_and_waits(
     def call(url: str, body: dict[str, object] | None = None) -> dict[str, Any]:
         calls.append((url, body))
         run = {"id": 7, "status": "queued" if body is not None else "done", "model": "m"}
-        return run if body is not None else {"run": run}
+        return run
 
     monkeypatch.setattr(service, "call", call)
     brief = tmp_path / "brief.json"
