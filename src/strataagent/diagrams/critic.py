@@ -1,0 +1,110 @@
+"""A second pair of eyes for a picture, beside the judge: an art director that is asked to find fault, and CLIP.
+
+The judge checks a drawing against its brief and says when it is good enough; a drawing can meet every line of a brief and
+still be a poor likeness. For a look that asks for it (`Look.critic`) the judge's reading of each kept drawing also asks a
+vision model, adversarially, what is wrong or unrealistic with the picture, how to improve it and how to bring it closer
+to the look, and measures with CLIP whether the picture still reads as its subject. The points go back to the author, and
+a major one holds "done" for the first few judgements. Both are advice from outside the gate: when either cannot be had,
+the drawing is judged as before."""
+
+import json
+import logging
+import re
+import tempfile
+from pathlib import Path
+from typing import Any, cast
+
+from strata_python.clients import models as strata
+from strata_python.clients.models import encode_image_block
+
+from strataagent import llm, settings
+from strataagent.diagrams import looks
+from strataagent.diagrams.brief import DiagramBrief
+
+log = logging.getLogger(__name__)
+
+# Judgements (the first ones of a run) on which a major point keeps the run going; after these the judge alone says done.
+ROUNDS = 3
+MAX_POINTS = 4
+CLIP_TIMEOUT_S = 60
+CLIP_MODEL = "clip-vit-bigg"
+
+
+def subject(brief: DiagramBrief) -> str:
+    return brief.title.split("(")[0].strip() or brief.overview
+
+
+def prompt(brief: DiagramBrief, look: looks.Look) -> str:
+    rules = "\n".join(f"- {line}" for line in (*look.guidelines, *(f"Avoid: {a}" for a in look.avoid)))
+    return (
+        f"You are a harsh art director. The picture is meant to show: {brief.overview}\n"
+        "Look hard and ask yourself three things: what is wrong or unrealistic with this picture of "
+        f"{subject(brief)}; how would you improve it; and how would you make it look more like this style: {look.summary}\n"
+        f"The style's rules:\n{rules}\n"
+        "What it must show and must not (do not ask for anything that breaks these):\n"
+        + "\n".join(f"- {r}" for r in brief.requirements)
+        + f'\nAnswer with JSON only: {{"points": [{{"severity": "major" or "minor", "fix": "..."}}]}}, at most '
+        f"{MAX_POINTS}, the most important first. Each fix is one concrete change to the drawing (which shape, its proportion, "
+        "curve, angle, colour or a missing part). `major` means a person would call the picture wrong, odd or amateur "
+        "because of it. An empty list when it is genuinely good."
+    )
+
+
+def parse(text: str) -> list[dict[str, str]]:
+    m = re.search(r"\{.*\}", text, re.S)
+    if not m:
+        return []
+    try:
+        data = cast("dict[str, Any]", json.loads(m.group(0)))
+    except ValueError:
+        return []
+    out: list[dict[str, str]] = []
+    for p in cast("list[Any]", data.get("points") or []):
+        if isinstance(p, dict) and str(cast("dict[str, Any]", p).get("fix") or "").strip():
+            point = cast("dict[str, Any]", p)
+            severity = "major" if point.get("severity") == "major" else "minor"
+            out.append({"severity": severity, "fix": str(point["fix"]).strip()[:400]})
+    return out[:MAX_POINTS]
+
+
+def criticise(
+    client: llm.LlmClient, brief: DiagramBrief, look: looks.Look, png: bytes, run_id: int
+) -> list[dict[str, str]]:
+    content = [{"type": "text", "text": prompt(brief, look)}, encode_image_block("image/png", png)]
+    try:
+        answer = client.complete(
+            llm.LlmRequest(
+                model=settings.diagram_critic_model(),
+                priority="high",
+                messages=[{"role": "user", "content": content}],
+                max_tokens=4000,
+                run_id=run_id or None,
+            )
+        )
+    except llm.LlmError as e:
+        log.warning("the art director could not be asked: %s", e)
+        return []
+    return parse(answer.text)
+
+
+def clip_score(brief: DiagramBrief, pngs: list[bytes]) -> list[float]:
+    """CLIP similarity of each picture to a plain description of the subject; empty when it cannot be had in time."""
+    text = f"a {subject(brief)}, emoji icon"
+    with tempfile.TemporaryDirectory(prefix="strata-clip-") as tmp:
+        paths: list[str] = []
+        for i, data in enumerate(pngs):
+            path = Path(tmp) / f"{i}.png"
+            path.write_bytes(data)
+            paths.append(str(path))
+        try:
+            made = strata.Embeddings.from_json(
+                strata.run(
+                    "image-embed", {"paths": paths, "texts": [text]}, "strata-agent", "high", CLIP_MODEL, CLIP_TIMEOUT_S
+                )
+            )
+        except Exception as e:  # a busy GPU, a service down or a changed shape: a score is only advice
+            log.warning("no CLIP score: %s", e)
+            return []
+    if len(made.images) != len(pngs) or not made.texts:
+        return []
+    return [round(sum(a * b for a, b in zip(image, made.texts[0], strict=True)), 3) for image in made.images]

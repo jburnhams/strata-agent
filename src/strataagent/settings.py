@@ -87,6 +87,7 @@ Diagrams (`strata-agent diagram`, see docs/diagrams.md; a picture drawn to a wri
 
   diagram_model       model that draws: the free group, Muse Ember 1.1 first (free, takes pictures and tools; it is free only until 2026-12-15 and then leaves the free groups by itself, the next free model taking over).
   diagram_judge_model model that judges each step, a different one from the author (default `free:nemotron-3.5-super-vl-free-opencode`, free, takes pictures).
+  diagram_critic_model  art director that finds fault with a drawing in a look with `critic` (default: the free group, Gemini Flash first).
   diagram_retrospective_model  model that reads a finished diagram run (default: the free group, Muse Ember preferred).
                       A diagram run only uses the free groups (`free`, `free:<model>`, `free-small`...); a paid model is refused unless `--allow-paid`.
   sandbox_runner  sandbox agents' code tools run Python in: auto (Monty, else a subprocess), monty, subprocess, eryx or quickjs
@@ -429,6 +430,7 @@ SETTINGS = Settings(
         Setting("redraw_judge_model", default="gemini-3.8-flash-api", normalise=non_empty),
         Setting("diagram_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("diagram_judge_model", default="free:nemotron-3.5-super-vl-free-opencode", normalise=non_empty),
+        Setting("diagram_critic_model", default="free:gemini-3.8-flash-api", normalise=non_empty),
         Setting("diagram_retrospective_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("diagram_font", default=""),
         Setting("sandbox_runner", default="auto", choices=["auto", "monty", "subprocess", "eryx", "quickjs"]),
@@ -702,6 +704,11 @@ def round_review_solver_model() -> str:
 def diagram_judge_model() -> str:
     """Model that judges each step of a diagram run (a different model from the drawer)."""
     return SETTINGS.get("diagram_judge_model")
+
+
+def diagram_critic_model() -> str:
+    """The art director asked to find fault with a picture in a look that wants it (diagrams/critic.py)."""
+    return SETTINGS.get("diagram_critic_model")
 
 
 def diagram_retrospective_model() -> str:

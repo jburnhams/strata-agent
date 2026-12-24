@@ -11,16 +11,19 @@ and tools to look closer; chosen over the pairwise judge on the eval of 2026-12-
 SVGThinker starts no better than the agent alone; the code-mode profile no better than plain XML at the same cost): the
 part-wise tools, code mode, the profile ladder, section sub-agents and the specialist drawing model."""
 
+import json
 from collections.abc import Mapping
 from typing import Any, cast
 
+from sqlalchemy import select
 from strata_python.svg import SvgValidationError, render
 
 from strataagent import settings
 from strataagent.authoring.kind import Kind, Reader, ReaderContext, Verdict, no_hiding, register
 from strataagent.authoring.svg_tools import raw_svg_tools
-from strataagent.diagrams import fonts, harness, judge, review, svgsource
+from strataagent.diagrams import critic, fonts, harness, judge, looks, review, svgsource
 from strataagent.diagrams.brief import DiagramBrief
+from strataagent.models import RunEvent
 from strataagent.redraw.judge import settles
 
 MAX_JUDGEMENTS = harness.MAX_JUDGEMENTS
@@ -47,6 +50,8 @@ How to work. Turns are limited, so write early and do several things in one turn
 4. When `check` finds nothing, call `judge`: a second model decides whether the drawing is now closer to meeting the requirements
    than the last approved one. If not, the harness puts the approved drawing back, so try something different. It says which
    requirement and which shape need work most, and whether the approved drawing is good enough to stop.
+   With a drawn look, `judge` also passes on an art director's faults and a CLIP likeness score: fix the major points first, in
+   one `write` or several edits, then judge again. A point that would break a requirement is not to be taken.
 5. As soon as `judge` says good enough to stop and `check` finds nothing, call `Complete`; do not polish further. Account for
    every requirement with the evidence you saw, using its text exactly as given."""
 
@@ -193,9 +198,15 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
     except judge.JudgeFailed as e:
         raise RuntimeError(f"the judge could not run: {e}") from e
     kept = v.verdict == "better"
+    done = settles(v.verdict, v.done, kept)
+    advice = _advice(b, rc, candidate, previous if approved is not None else None) if kept else {}
+    if done and advice.pop("hold", False):
+        done = False
+    advice.pop("hold", None)
     return {
         "verdict": v.verdict,
-        "done": "yes" if settles(v.verdict, v.done, kept) else "no",
+        "done": "yes" if done else "no",
+        **advice,
         "good_enough_to_stop": v.done,
         "worst_part": v.worst_part,
         "worst_element": v.worst_element,
@@ -203,6 +214,27 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
         "reason": v.reason,
         **({"ignored_complaint": v.ungrounded} if v.ungrounded else {}),
     }
+
+
+def _advice(b: DiagramBrief, rc: ReaderContext, png: bytes, before: bytes | None) -> dict[str, Any]:
+    """What the art director and CLIP make of a kept drawing, for a look that asks (`critic.py`)."""
+    look = looks.resolve(b.look) if b.look else None
+    if look is None or not look.critic or rc.client is None:
+        return {}
+    earlier = rc.tool.session.scalars(
+        select(RunEvent).where(RunEvent.run_id == rc.tool.run_id, RunEvent.kind == "tool_call")
+    )
+    judged = sum(1 for e in earlier if json.loads(e.payload_json).get("name") == "judge")
+    points = critic.criticise(rc.client, b, look, png, rc.tool.run_id)
+    out: dict[str, Any] = {}
+    if points:
+        out["art_director"] = [f"{p['severity']}: {p['fix']}" for p in points]
+    scores = critic.clip_score(b, [png] if before is None else [png, before])
+    if scores:
+        out["clip"] = {"this": scores[0], **({"approved_before": scores[1]} if len(scores) > 1 else {})}
+    # The call being answered is already in the ledger, so `judged` counts it.
+    out["hold"] = judged <= critic.ROUNDS and any(p["severity"] == "major" for p in points)
+    return out
 
 
 def judge_passes(v: Verdict) -> tuple[bool, list[str]]:
@@ -214,6 +246,10 @@ def judge_passes(v: Verdict) -> tuple[bool, list[str]]:
     )
     if v.get("worst_part"):
         why.append(f"worst: {v['worst_part']} ({v.get('worst_element') or 'the picture as a whole'})"[:240])
+    why += [f"art director, {p}"[:420] for p in cast("list[str]", v.get("art_director") or [])]
+    if clip := cast("dict[str, float]", v.get("clip") or {}):
+        was = f" (the approved drawing before: {clip['approved_before']})" if "approved_before" in clip else ""
+        why.append(f"CLIP likeness to the subject: {clip['this']}{was}")
     if v.get("ignored_complaint"):
         why.append(f"a complaint the rubric did not back was set aside: {v['ignored_complaint']}"[:240])
     return kept, why

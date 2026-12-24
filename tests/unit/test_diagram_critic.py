@@ -1,0 +1,60 @@
+"""The art director and CLIP beside the judge (`diagrams/critic.py`)."""
+
+import json
+from typing import Any, cast
+
+import pytest
+from strata_python.clients import models as strata
+
+from strataagent import llm
+from strataagent.diagrams import critic, looks
+from strataagent.diagrams.brief import DiagramBrief
+
+
+def brief() -> DiagramBrief:
+    return DiagramBrief.model_validate(
+        {"title": "teapot", "look": "child-vivid", "elements": [{"id": "body", "what": "a round body"}],
+         "overview": "A red teapot", "width": 64, "height": 64, "requirements": ["a teapot"]}
+    )  # fmt: skip
+
+
+class Says:
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.asked: list[llm.LlmRequest] = []
+
+    def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+        self.asked.append(req)
+        return llm.LlmResponse(text=self.text)
+
+
+def test_the_art_director_is_asked_adversarially_about_the_picture_and_the_look():
+    points = {"points": [{"severity": "major", "fix": "thicken the spout"}, {"severity": "odd", "fix": "x"}, {}]}
+    client = Says(f"Here:\n{json.dumps(points)}")
+    look = looks.resolve("child-vivid")
+    got = critic.criticise(cast(llm.LlmClient, client), brief(), look, b"png", 0)
+    assert got == [{"severity": "major", "fix": "thicken the spout"}, {"severity": "minor", "fix": "x"}]
+    text = client.asked[0].messages[0]["content"][0]["text"]
+    for phrase in ("wrong or unrealistic", "improve it", "look more like this style", "teapot", look.summary):
+        assert phrase in text
+
+
+@pytest.mark.parametrize("answer", ["", "no json", "{not json}"])
+def test_an_unusable_answer_is_no_advice(answer: str):
+    assert critic.parse(answer) == []
+
+
+def test_clip_scores_each_picture_against_the_subject_and_is_skipped_when_it_cannot_be_had(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    def answer(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"images": [[1.0, 0.0], [0.0, 1.0]], "texts": [[1.0, 0.0]], "model": "clip"}
+
+    monkeypatch.setattr(strata, "run", answer)
+    assert critic.clip_score(brief(), [b"a", b"b"]) == [1.0, 0.0]
+
+    def down(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        raise strata.Unavailable("strata-models is not reachable")
+
+    monkeypatch.setattr(strata, "run", down)
+    assert critic.clip_score(brief(), [b"a"]) == []
