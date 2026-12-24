@@ -511,7 +511,8 @@ def test_review_and_sanity_readers_and_render_issue_gating(monkeypatch: pytest.M
     assert "SOURCE word-table:\n| cat |" in asked[0]
     assert rt.WORDS_FIXED in asked[0]
     rt.sanity({**BRIEF, "_sources": {}}, TEMPLATE, "m", None)
-    assert rt.NO_WORD_TABLE in asked[1] and rt.WORDS_FIXED not in asked[1]
+    assert rt.NO_WORD_TABLE in asked[1]
+    assert rt.WORDS_FIXED not in asked[1]
     held = {"wording_clear": True, "nothing_given_away": True, "feedback_teaches": True, "safe_and_true": True}
     assert rt.sanity_passes({"verdict": "fail", "problems": ["note"], **held}) == (True, ["note"])
     assert rt.sanity_passes({"verdict": "fail", "problems": ["bad"], **{**held, "feedback_teaches": False}})[0] is False
