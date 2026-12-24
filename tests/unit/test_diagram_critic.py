@@ -1,12 +1,15 @@
 """The art director and CLIP beside the judge (`diagrams/critic.py`)."""
 
 import json
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 from strata_python.clients import models as strata
 
 from strataagent import llm
+from strataagent.authoring.kind import ReaderContext
+from strataagent.authoring.kinds import diagram_svg
 from strataagent.diagrams import critic, looks
 from strataagent.diagrams.brief import DiagramBrief
 
@@ -58,3 +61,22 @@ def test_clip_scores_each_picture_against_the_subject_and_is_skipped_when_it_can
 
     monkeypatch.setattr(strata, "run", down)
     assert critic.clip_score(brief(), [b"a"]) == []
+
+
+@pytest.mark.parametrize(("judged", "severity", "hold"), [(1, "major", True), (9, "major", False), (1, "minor", False)])
+def test_a_major_point_holds_done_for_the_first_judgements_only(
+    monkeypatch: pytest.MonkeyPatch, judged: int, severity: str, hold: bool
+):
+    events = [SimpleNamespace(kind="tool_call", seq=i, payload_json='{"name": "judge"}') for i in range(judged)]
+    session = SimpleNamespace(scalars=lambda _q: events, commit=lambda: None)
+    rc = ReaderContext(tool=SimpleNamespace(session=session, run_id=1), client=object())
+    monkeypatch.setattr(critic, "criticise", lambda *a: [{"severity": severity, "fix": "thicken"}])
+    monkeypatch.setattr(critic, "clip_score", lambda *a: [0.4, 0.3])
+    got = diagram_svg._advice(brief(), rc, "<svg/>", b"now", b"before")  # pyright: ignore[reportPrivateUsage]
+    assert got["hold"] is hold
+    passed, why = diagram_svg.judge_passes({"verdict": "better", **got})
+    assert passed
+    assert why == [
+        f"art director, {severity}: thicken",
+        "CLIP likeness to the subject: 0.4 (the approved drawing before: 0.3)",
+    ]
