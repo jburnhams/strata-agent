@@ -540,3 +540,26 @@ def test_a_run_that_passed_nothing_hands_over_its_best_attempt(api: TestClient):
         s.commit()
     got = api.get(f"/api/etch/drawings/{body['id']}", headers=AUTH).json()
     assert (got["status"], got["failure_code"], got["candidate"]["version"]) == ("succeeded", "best_attempt", 1)
+
+
+def test_the_one_reply_author_draws_emoji_without_a_judge(
+    db_env: str, started: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+):
+    from strataagent.server.app import create_app
+
+    write_config(allowed_models=[FREE, JUDGE])
+    monkeypatch.setenv("STRATA_AGENT_ETCH_ONE_REPLY_AUTHOR", FREE)
+    with TestClient(create_app()) as c:
+        look = {"name": "child-vivid"}
+        assert c.post("/api/etch/drawings", json=request_body(look=look), headers=AUTH).status_code == 202
+        assert c.post("/api/etch/drawings", json=request_body("k2"), headers=AUTH).status_code == 202
+    assert [call["kind"] for call in started] == ["diagram_solo", "diagram_svg"]
+    assert started[0]["max_turns"] == service.ONE_REPLY_TURNS
+
+
+def test_one_reply_is_only_for_the_named_author_and_a_known_emoji_look():
+    brief = {"look": "child-vivid"}
+    assert service._one_reply("acp-sonnet-low", "diagram_svg", brief)  # pyright: ignore[reportPrivateUsage]
+    assert not service._one_reply("acp-haiku", "diagram_svg", brief)  # pyright: ignore[reportPrivateUsage]
+    assert not service._one_reply("acp-sonnet-low", "diagram_shapes", brief)  # pyright: ignore[reportPrivateUsage]
+    assert not service._one_reply("acp-sonnet-low", "diagram_svg", {"look": "nope"})  # pyright: ignore[reportPrivateUsage]

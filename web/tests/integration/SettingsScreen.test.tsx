@@ -43,6 +43,7 @@ describe('Settings', () => {
       diagram_retrospective_model: 'ember',
       diagram_font: '',
       etch_url: 'http://127.0.0.1:8376',
+      etch_one_reply_author: 'acp-sonnet-low',
       sandbox_runner: 'auto',
       redraw_model: 'claude-haiku',
       redraw_judge_model: 'gemini-flash',

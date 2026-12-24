@@ -155,6 +155,7 @@ class Kind:
     min_versions_before_giving_up: int = 0  # a blocked/failed `Complete` is refused until this many versions were tried
     starter: Callable[[Brief], Artifact] | None = None  # an optional deterministic first artifact
     starter_name: str = "blank"  # recorded when the starter creates a candidate; "blank" if the author writes first
+    code_mode: str | None = None  # `off` or `python` for every run of the kind, instead of the drawn setting
     write_tool: bool = True  # suppress when a domain requires its own whole-artifact mutation
     edit_tool: bool = True  # while preserving common commits, checks, readers, replay and completion
     # Record existing application outcomes (e.g. a candidate + approval) on completion, never arbitrary external effects.

@@ -29,6 +29,8 @@ from strataagent.etch.adapter import compile_brief
 from strataagent.etch.contract import Candidate, ConsumeDrawing, DrawingStatus, DrawingVerdict, SubmitDrawing
 from strataagent.models import AgentRun, AuthoringCandidate, AuthoringReading, AuthoringRun, EtchRequest
 
+# One write, one retry and Complete, with room for a refused call.
+ONE_REPLY_TURNS = 8
 MAX_SVG_BYTES = 1024 * 1024
 CONFIG_FILE = "etch-service.json"
 
@@ -66,6 +68,16 @@ def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+def _one_reply(author: str, kind: str, brief: dict[str, Any]) -> bool:
+    """Whether this drawing is the strong author's to make in one reply: an emoji-like picture it was named for."""
+    if kind != "diagram_svg" or author != settings.etch_one_reply_author():
+        return False
+    try:
+        return looks.resolve(str(brief.get("look") or "")).critic
+    except ValueError:
+        return False
+
+
 def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
     """Start the authoring run for this request; it parks at its first model call for a worker to resume."""
     allowed = set(config.allowed_models)
@@ -78,9 +90,12 @@ def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
         authoring_kind=request.authoring_kind,
         look=request.look.name if request.look else "",
     )
-    budgets = engine.RunBudgets(
-        max_turns=request.budget.max_turns, max_cost_usd=cap, max_tokens_in=request.budget.max_tokens_in
-    )
+    max_turns = request.budget.max_turns
+    if _one_reply(request.models.author, kind.name, brief):
+        from strataagent.authoring.kinds import diagram_solo
+
+        kind, max_turns = diagram_solo.KIND, min(max_turns, ONE_REPLY_TURNS)
+    budgets = engine.RunBudgets(max_turns=max_turns, max_cost_usd=cap, max_tokens_in=request.budget.max_tokens_in)
     models = {"author": request.models.author, "judge": request.models.judge}
     if any(
         clients.over_acp(model) for model in models.values()
@@ -95,7 +110,7 @@ def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
         models=models,
         priority="low",
         allow_parked=True,
-        max_turns=request.budget.max_turns,
+        max_turns=max_turns,
         max_cost_usd=cap,
         budgets=budgets,
         template_name="authoring.etch",

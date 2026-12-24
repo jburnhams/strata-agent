@@ -4,6 +4,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-24: Python 3.13 or later
 
+- An Etch emoji drawing by `etch_one_reply_author` (default `acp-sonnet-low`) is now one reply: the new `diagram_solo` kind, checked by code with one retry and no judge.
 - `requires-python`, `uv.lock` and the lint and type-check targets now say 3.13, the version CI and the deployments already run.
 
 ## 2026-12-24: one CI job per PR

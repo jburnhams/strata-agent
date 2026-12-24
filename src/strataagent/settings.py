@@ -97,6 +97,8 @@ Diagrams (`strata-agent diagram`, see docs/diagrams.md; a picture drawn to a wri
                       A diagram run only uses the free groups (`free`, `free:<model>`, `free-small`...); a paid model is refused unless `--allow-paid`.
   sandbox_runner  sandbox agents' code tools run Python in: auto (Monty, else a subprocess), monty, subprocess, eryx or quickjs
   etch_url            the Etch service the art director looks reference pictures up in (default: the local one)
+  etch_one_reply_author  an Etch emoji drawing by this author model is one reply, checked by code with one retry and no
+                      judge (default acp-sonnet-low, an ACP group you define in acp_groups; empty: off)
   diagram_font        path of a .ttf or .otf file the renderer draws labels in, instead of the bundled font for the brief's family (Instrument
                       Sans, flashtap's face, the default; or Geist, strata-react's). The renderer never uses system fonts. `--font` overrides it.
 
@@ -461,6 +463,7 @@ SETTINGS = Settings(
         Setting("diagram_retrospective_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("diagram_font", default=""),
         Setting("etch_url", default="http://127.0.0.1:8376", normalise=non_empty),
+        Setting("etch_one_reply_author", default="acp-sonnet-low"),
         Setting("sandbox_runner", default="auto", choices=["auto", "monty", "subprocess", "eryx", "quickjs"]),
         Setting("story_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("story_judge_model", default="free:iceman-contributor-free-opencode-api", normalise=non_empty),
@@ -751,6 +754,10 @@ def diagram_retrospective_model() -> str:
 def etch_url() -> str:
     """Where the art director looks up reference pictures."""
     return SETTINGS.get("etch_url").rstrip("/")
+
+
+def etch_one_reply_author() -> str:
+    return SETTINGS.get("etch_one_reply_author").strip()
 
 
 def diagram_font() -> str:

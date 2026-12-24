@@ -44,6 +44,7 @@ export const defaultSettings: Settings = {
   diagram_retrospective_model: 'ember',
   diagram_font: '',
   etch_url: 'http://127.0.0.1:8376',
+  etch_one_reply_author: 'acp-sonnet-low',
   sandbox_runner: 'auto',
   story_model: 'ember',
   story_judge_model: 'iceman',

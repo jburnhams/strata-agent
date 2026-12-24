@@ -5648,6 +5648,10 @@
       "title": "Diagram Retrospective Model",
       "type": "string"
      },
+     "etch_one_reply_author": {
+      "title": "Etch One Reply Author",
+      "type": "string"
+     },
      "etch_url": {
       "title": "Etch Url",
       "type": "string"
@@ -5928,6 +5932,7 @@
      "diagram_retrospective_model",
      "diagram_font",
      "etch_url",
+     "etch_one_reply_author",
      "sandbox_runner",
      "story_model",
      "story_judge_model",
