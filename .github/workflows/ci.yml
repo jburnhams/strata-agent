@@ -60,6 +60,8 @@ jobs:
           npm run test:visual
       - name: site pages build
         working-directory: site
+        env:
+          VITE_BASE: /strata-agent/
         run: |-
           npm ci
           npm run test
