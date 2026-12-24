@@ -947,10 +947,17 @@ def review_passes(v: Verdict) -> tuple[bool, list[str]]:
     return not bad, bad
 
 
+# Only a template that draws words has a table: promised to every template, the reading failed those without one for
+# not supplying it.
+WORDS_FIXED = (
+    "The words a pool draws are fixed by the word table below: check a round's words against it (a word the table does "
+    "not hold is a fault), but how a picture is labelled is not yours to fail."
+)
+NO_WORD_TABLE = "This template comes with no word table: none is missing, so do not report or fail for that."
+
 SANITY_PROMPT = """You are the last check on a universal round template for a learning game for children aged about 4 to 7 in
 England. Below are sample rounds exactly as the game draws them, then what each tap says. Be strict but fair; a trivial style
-preference is not a problem. The words a pool draws are fixed by the word table below: check a round's words against it (a word
-the table does not hold is a fault), but how a picture is labelled is not yours to fail. The prompt and feedback lines are
+preference is not a problem. {words} The prompt and feedback lines are
 templates shared by every word, so a grammar slip that only some words cause (a plural such as "scissors", "a"/"an") cannot be
 cured in the template wording: mention it in problems but do not fail for it. Answer: wording_clear (every printed and said
 line is clear and natural for that age; British English), nothing_given_away (the printed prompt does not hand over the
@@ -958,7 +965,7 @@ answer; the wrong-tap lines do not mislead), feedback_teaches (a wrong tap says 
 safe_and_true (nothing frightening; any fact is true), problems (each in a few words), verdict (pass, review for a real doubt,
 fail for a clear error).
 Below, after the template JSON, are the sources the template is judged against (what its skill is and what the programmes say
-of it; the words it can draw, by level): check the lines and the words against them.
+of it; and any words it draws, by level): check the lines against them.
 {template}
 {sources}
 ROUNDS:
@@ -989,7 +996,13 @@ def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
         rounds = "\n\n".join(
             kitlib.render_blind(kit, r, notes=False) + "\n" + kitlib.render_key(r) for r in kit.rounds[:8]
         )
-    prompt = SANITY_PROMPT.format(template=canonical(artifact), rounds=rounds, sources=_source_text(brief))
+    table = "word-table" in cast(dict[str, str], brief.get("_sources") or {})
+    prompt = SANITY_PROMPT.format(
+        words=WORDS_FIXED if table else NO_WORD_TABLE,
+        template=canonical(artifact),
+        rounds=rounds,
+        sources=_source_text(brief),
+    )
     raw: Any
     if clients.over_acp(model):
         raw = clients.ask_json(prompt, model, SANITY_SCHEMA)
