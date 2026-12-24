@@ -1,5 +1,6 @@
 """Etch's drawing requests: a request becomes an ordinary authoring run, and every status is read from that run."""
 
+import hashlib
 import json
 from collections.abc import Iterator
 from pathlib import Path
@@ -462,3 +463,53 @@ def test_a_verdict_given_in_etch_is_kept_with_the_run_that_drew_the_picture(api:
         "etch",
     )
     assert api.post("/api/etch/drawings/nope/verdict", json=approved, headers=AUTH).status_code == 404
+
+
+def test_an_acp_model_is_queued_for_the_worker_and_takes_no_turn_in_the_request(
+    db_env: str, started: list[dict[str, Any]]
+):
+    from sqlalchemy import select
+
+    from strataagent import db
+    from strataagent.server.app import create_app
+
+    write_config(allowed_models=["acp-small"])
+    with TestClient(create_app()) as c:
+        body = request_body("ka", models={"author": "acp-small", "judge": "acp-small"})
+        response = c.post("/api/etch/drawings", json=body, headers=AUTH)
+    assert response.status_code == 202, response.text
+    assert response.json()["status"] == "running"
+    assert started == []
+    with db.session() as s:
+        run = s.scalars(select(AgentRun)).one()
+        saved = s.scalars(select(AuthoringRun)).one()
+    assert (run.status, saved.status, saved.run_id) == ("queued", "queued", run.id)
+
+
+def test_a_drawing_in_a_transparent_look_is_handed_back_without_its_ground(api: TestClient):
+    look = {"name": "child-vivid", "title": "Child vivid", "licence": "CC0"}
+    body = api.post("/api/etch/drawings", json=request_body("kt", look=look), headers=AUTH).json()
+    ground = '<rect data-bg="1" width="256" height="256" fill="#ffffff" />'
+    finish(body["id"], passed=True, artifact={"svg": SVG.replace("</svg>", "") + ground + "</svg>"})
+    got = api.get(f"/api/etch/drawings/{body['id']}", headers=AUTH).json()
+    candidate = got["candidate"]
+    assert "data-bg" not in candidate["svg"]
+    assert "<svg" in candidate["svg"]
+    assert candidate["svg_sha256"] == hashlib.sha256(candidate["svg"].encode()).hexdigest()
+    assert candidate["svg_bytes"] == len(candidate["svg"].encode())
+
+    for key, over in (
+        ("kp", {"look": {**look, "name": "educational"}}),
+        ("kb", {"look": look, "definition": {**request_body()["definition"], "background": "#ff0000"}}),
+    ):
+        body = api.post("/api/etch/drawings", json=request_body(key, **over), headers=AUTH).json()
+        finish(body["id"], passed=True, artifact={"svg": SVG.replace("</svg>", "") + ground + "</svg>"})
+        got = api.get(f"/api/etch/drawings/{body['id']}", headers=AUTH).json()
+        assert "data-bg" in got["candidate"]["svg"], key
+
+
+def test_a_look_adds_its_requirements_to_the_brief():
+    definition = DrawingDefinition.model_validate(request_body()["definition"])
+    _, brief = compile_brief(definition, authoring_kind="diagram_svg", look="child-vivid")
+    assert set(looks.LOOKS["child-vivid"].requirements) <= set(brief["requirements"])
+    assert not brief["spec"]["style"].startswith("Flat")

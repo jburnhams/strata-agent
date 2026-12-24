@@ -1,13 +1,15 @@
 """Etch drawing requests over the ordinary authoring runs.
 
 No worker hook and no second queue: `accept` starts a low-priority authoring run that a worker resumes like any other,
-and every status is read from that run. Free models only means an allow-list of exact model IDs or strata-models free groups from the app home's
+and every status is read from that run. A model served by an ACP agent group (`acp-haiku`; the contract takes no slashed agent ids) answers at once, so
+its run is only queued here and the worker draws it. Free models only means an allow-list of exact model IDs or strata-models free groups from the app home's
 `etch-service.json` and a run that cost anything is never consumed.
 """
 
 import datetime
 import hashlib
 import json
+import re
 import uuid
 from pathlib import Path
 from typing import Any
@@ -18,10 +20,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import engine, settings
+from strataagent import clients, engine, settings
 from strataagent.authoring import runner as authoring
 from strataagent.authoring import verdicts
 from strataagent.authoring.verdicts import VerdictOut
+from strataagent.diagrams import looks
 from strataagent.etch.adapter import compile_brief
 from strataagent.etch.contract import Candidate, ConsumeDrawing, DrawingStatus, DrawingVerdict, SubmitDrawing
 from strataagent.models import AgentRun, AuthoringCandidate, AuthoringReading, AuthoringRun, EtchRequest
@@ -75,18 +78,26 @@ def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
         authoring_kind=request.authoring_kind,
         look=request.look.name if request.look else "",
     )
+    budgets = engine.RunBudgets(
+        max_turns=request.budget.max_turns, max_cost_usd=cap, max_tokens_in=request.budget.max_tokens_in
+    )
+    models = {"author": request.models.author, "judge": request.models.judge}
+    if any(
+        clients.over_acp(model) for model in models.values()
+    ):  # an agent answers at once: leave the run to the worker
+        return authoring.queue_saved_authoring(
+            s, kind, brief, models=models, budgets=budgets, template_name="authoring.etch"
+        )
     result, _ = authoring.run_authoring(
         s,
         kind,
         brief,
-        models={"author": request.models.author, "judge": request.models.judge},
+        models=models,
         priority="low",
         allow_parked=True,
         max_turns=request.budget.max_turns,
         max_cost_usd=cap,
-        budgets=engine.RunBudgets(
-            max_turns=request.budget.max_turns, max_cost_usd=cap, max_tokens_in=request.budget.max_tokens_in
-        ),
+        budgets=budgets,
         template_name="authoring.etch",
     )
     return result.authoring_run_id
@@ -136,7 +147,19 @@ def _row(s: Session, drawing_id: str) -> EtchRequest:
     return row
 
 
-def _candidate(s: Session, run: AuthoringRun) -> Candidate | None:
+_GROUND = re.compile(r"<(?:\w+:)?rect\b[^>]*\bdata-bg=\"1\"[^>]*/>")
+
+
+def _transparent(svg: str, look: str) -> str:
+    """`svg` without its ground rect when the look it was drawn in is stored without one."""
+    try:
+        drop = looks.resolve(look).transparent
+    except ValueError:
+        return svg
+    return _GROUND.sub("", svg, count=1) if drop else svg
+
+
+def _candidate(s: Session, run: AuthoringRun, look: str = "") -> Candidate | None:
     if run.passed_candidate_id is None:
         return None
     cand = s.get(AuthoringCandidate, run.passed_candidate_id)
@@ -152,6 +175,7 @@ def _candidate(s: Session, run: AuthoringRun) -> Candidate | None:
             return None
     else:
         svg = str(artifact.get("svg") or "")
+    svg = _transparent(svg, look)
     data = svg.encode()
     if not svg or len(data) > MAX_SVG_BYTES:
         return None
@@ -172,7 +196,10 @@ def status(s: Session, drawing_id: str) -> DrawingStatus:
     request = SubmitDrawing.model_validate_json(row.request_json)
     run = s.get(AuthoringRun, row.authoring_run_id) if row.authoring_run_id else None
     agent = s.get(AgentRun, run.run_id) if run is not None and run.run_id else None
-    candidate = _candidate(s, run) if run is not None else None
+    # A background the request asked for stays; only the look's own ground is dropped.
+    asked = request.definition.background != type(request.definition).model_fields["background"].default
+    look = request.look.name if request.look and not asked else ""
+    candidate = _candidate(s, run, look) if run is not None else None
     code: str | None = None
     detail: str | None = None
     if row.cancelled_at is not None:
