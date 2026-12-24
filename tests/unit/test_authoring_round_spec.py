@@ -246,7 +246,8 @@ def test_the_review_reader_runs_the_round_review_on_a_kit_of_the_candidate(
     assert seen["shots"] is True
     assert seen["model"] == "claude-haiku-5-5-api"
     (note,) = seen["extra_notes"]  # the brief, framed as context: the reviewer changes nothing
-    assert BRIEF["request"] in note and "change or save nothing" in note
+    assert BRIEF["request"] in note
+    assert "change or save nothing" in note
 
 
 def test_the_sanity_reader_asks_a_model_about_sample_rounds_and_parses_its_verdict(
