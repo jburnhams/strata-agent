@@ -110,3 +110,39 @@ def test_a_part_drawn_apart_from_the_rest_is_named():
 
     assert look_at(svg) == ["head"]
     assert look_at(svg.replace('cx="15" cy="15"', 'cx="42" cy="42"')) == []
+
+
+def test_loose_parts_are_looked_for_only_under_a_look_with_an_art_director():
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">'
+        '<rect data-bg="1" width="64" height="64" fill="#fafcfe"/>'
+        '<circle cx="40" cy="40" r="20"/><circle cx="8" cy="8" r="6"/></svg>'
+    )
+    report = cast(Any, SimpleNamespace(boxes={"knob": (2, 2, 14, 14)}))
+    assert diagram_svg._loose(brief(), svg, report, []) == ["knob"]
+    assert diagram_svg._loose(brief().model_copy(update={"look": None}), svg, report, []) == []
+
+
+def test_the_last_art_director_points_are_read_back_from_the_ledger():
+    def result(seq: int, text: str) -> Any:
+        return SimpleNamespace(seq=seq, kind="tool_result", payload_json=json.dumps({"text": text}))
+
+    ledger = [
+        result(1, json.dumps({"problems": ["art director, major: join the lid", "worst: lid"]})),
+        result(2, "not json"),
+        result(3, json.dumps({"problems": ["worst: spout"]})),
+        SimpleNamespace(seq=4, kind="tool_call", payload_json="{}"),
+    ]
+    assert diagram_svg._asked(ledger) == ("art director, major: join the lid",)
+    assert diagram_svg._asked([]) == ()
+
+
+def test_an_art_director_that_cannot_be_asked_and_a_short_clip_answer_say_nothing(monkeypatch: pytest.MonkeyPatch):
+    class Down:
+        def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+            raise llm.LlmError("busy")
+
+    look = looks.resolve("child-vivid")
+    assert critic.criticise(cast(llm.LlmClient, Down()), brief(), look, b"png", 1) == []
+    monkeypatch.setattr(strata, "run", lambda *a, **k: {"images": [], "texts": [], "dim": 2})  # type: ignore[misc]
+    assert critic.clip_score(brief(), [b"a"]) == []
