@@ -24,7 +24,7 @@ from strataagent.authoring.kind import Kind, Reader, ReaderContext, Verdict, no_
 from strataagent.authoring.svg_tools import raw_svg_tools
 from strataagent.diagrams import checks, critic, fonts, harness, judge, looks, review, svgsource
 from strataagent.diagrams.brief import DiagramBrief
-from strataagent.models import RunEvent
+from strataagent.models import Artifact, RunEvent
 from strataagent.redraw.judge import settles
 
 MAX_JUDGEMENTS = harness.MAX_JUDGEMENTS
@@ -188,7 +188,7 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
     if look is not None and look.critic and rc.client is not None:
         loose = _loose(b, now_text, now_report, files)
         earlier = previous if approved is not None else None
-        return _art_director(b, rc, look, _parts(b, now_report), loose, candidate, earlier, model)
+        return _art_director(b, rc, look, _parts(b, now_report), loose, candidate, earlier, model, now_text)
     try:
         v = review.review_step(
             rc.tool,
@@ -250,6 +250,7 @@ def _art_director(
     png: bytes,
     before: bytes | None,
     model: str,
+    svg: str,
 ) -> Verdict:
     """The judgement of a drawing in a look with an art director (`critic.py`), which is the judge for that look."""
     ledger = list(rc.tool.session.scalars(select(RunEvent).where(RunEvent.run_id == rc.tool.run_id)))
@@ -259,7 +260,10 @@ def _art_director(
     rc.tool.session.commit()
     client = cast(llm.LlmClient, rc.client)
     try:
-        got = critic.review(client, b, look, png, before, model, rc.tool.run_id, parts, asked)
+        got = critic.review(
+            rc.tool.session, client, b, look, png, before, model, svg, parts=parts, earlier=asked,
+            attempts=_attempts(rc), parent_run_id=rc.tool.run_id, artifact_root=rc.tool.artifact_root,
+        )  # fmt: skip
     except (llm.LlmError, ValueError) as e:
         raise RuntimeError(f"the judge could not run: {e}") from e
     # What the pixels say is loose comes first: it needs no one's opinion.
@@ -280,6 +284,17 @@ def _art_director(
     if scores:
         out["clip"] = {"this": scores[0], **({"approved_before": scores[1]} if len(scores) > 1 else {})}
     return out
+
+
+def _attempts(rc: ReaderContext) -> tuple[str, ...]:
+    """Renders of the drawings this run has had judged before, the last few, oldest first."""
+    seen = rc.tool.session.scalars(
+        select(Artifact.sha256)
+        .where(Artifact.produced_by_run_id == rc.tool.run_id, Artifact.kind == "diagram_render")
+        .order_by(Artifact.created.desc())
+        .limit(4)
+    )
+    return tuple(reversed(list(seen)))
 
 
 def _asked(ledger: list[RunEvent]) -> tuple[str, ...]:

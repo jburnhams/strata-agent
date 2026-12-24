@@ -17,6 +17,7 @@ Asked: let the author mark a run as needing generator work early, with the gener
 Asked: drop the ask-first rule for version updates, and hold third-party releases for 48 hours, enforced in code.
 
 - For a look with an art director, it is now the judge: one call gives better or worse, good enough and what to change, looking at the whole shape before the parts. The separate critic model setting is gone.
+- That judge is now an agent (`diagram.art_director` runs, so it goes over ACP): it can zoom, read the source and earlier attempts, and look up a reference picture in Etch (`etch_url`).
 - A full-canvas rect in the look's ground colour that the author paints itself is dropped, so pictures in a transparent look have no background.
 - `.github/dependabot.yml`, `AGENTS.md`, `pyproject.toml`, `uv.lock`, `site/.npmrc` (**new**), `web/.npmrc` (**new**): uv `exclude-newer`, npm `min-release-age` and Dependabot `cooldown` where the repo uses them, and the written rule updated to match.
 

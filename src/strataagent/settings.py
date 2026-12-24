@@ -96,6 +96,7 @@ Diagrams (`strata-agent diagram`, see docs/diagrams.md; a picture drawn to a wri
   diagram_retrospective_model  model that reads a finished diagram run (default: the free group, Muse Ember preferred).
                       A diagram run only uses the free groups (`free`, `free:<model>`, `free-small`...); a paid model is refused unless `--allow-paid`.
   sandbox_runner  sandbox agents' code tools run Python in: auto (Monty, else a subprocess), monty, subprocess, eryx or quickjs
+  etch_url            the Etch service the art director looks reference pictures up in (default: the local one)
   diagram_font        path of a .ttf or .otf file the renderer draws labels in, instead of the bundled font for the brief's family (Instrument
                       Sans, flashtap's face, the default; or Geist, strata-react's). The renderer never uses system fonts. `--font` overrides it.
 
@@ -459,6 +460,7 @@ SETTINGS = Settings(
         Setting("diagram_judge_model", default="free:nemotron-3.5-super-vl-free-opencode", normalise=non_empty),
         Setting("diagram_retrospective_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("diagram_font", default=""),
+        Setting("etch_url", default="http://127.0.0.1:8376", normalise=non_empty),
         Setting("sandbox_runner", default="auto", choices=["auto", "monty", "subprocess", "eryx", "quickjs"]),
         Setting("story_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("story_judge_model", default="free:iceman-contributor-free-opencode-api", normalise=non_empty),
@@ -744,6 +746,11 @@ def diagram_judge_model() -> str:
 def diagram_retrospective_model() -> str:
     """Model that reads a finished diagram run and files what got in its way."""
     return SETTINGS.get("diagram_retrospective_model")
+
+
+def etch_url() -> str:
+    """Where the art director looks up reference pictures."""
+    return SETTINGS.get("etch_url").rstrip("/")
 
 
 def diagram_font() -> str:

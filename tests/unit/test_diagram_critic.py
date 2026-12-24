@@ -1,6 +1,9 @@
 """The art director and CLIP beside the judge (`diagrams/critic.py`)."""
 
+import io
 import json
+import urllib.error
+import urllib.request
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -8,7 +11,7 @@ import pytest
 from strata_python.clients import models as strata
 from strata_python.svg import render
 
-from strataagent import llm
+from strataagent import db, llm
 from strataagent.authoring.kind import ReaderContext
 from strataagent.authoring.kinds import diagram_svg
 from strataagent.diagrams import critic, looks
@@ -32,20 +35,77 @@ class Says:
         return llm.LlmResponse(text=self.text)
 
 
-def test_one_call_looks_at_the_picture_first_and_gives_a_verdict_and_fixes():
+class Agent:
+    """A scripted art director: looks a reference up, then completes with `answer`."""
+
+    def __init__(self, answer: str) -> None:
+        self.answer = answer
+        self.asked: list[llm.LlmRequest] = []
+
+    def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+        self.asked.append(req)
+        call = (
+            llm.LlmToolCall(id="a1", name="ReferencePicture", arguments={"name": "teapot"})
+            if len(self.asked) == 1
+            else llm.LlmToolCall(id="a2", name="Complete", arguments={"status": "done", "summary": self.answer})
+        )
+        return llm.LlmResponse(tool_calls=[call])
+
+
+class Served(io.BytesIO):
+    def __init__(self, data: bytes, sha: str = "other") -> None:
+        super().__init__(data)
+        self.headers = {"X-Etch-Sha256": sha}
+
+
+def test_the_art_director_compares_with_a_reference_and_gives_a_verdict(monkeypatch: pytest.MonkeyPatch, db_env: str):
+    png = render.render_svg_to_png('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>', width=8, height=8)
+    urls: list[str] = []
+
+    def urlopen(url: str, timeout: float) -> Served:
+        urls.append(url)
+        return Served(png)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
     points = [{"severity": "major", "fix": "thicken the spout"}, {"severity": "odd", "fix": "x"}, {}]
-    client = Says("Here:\n" + json.dumps({"verdict": "worse", "good_enough": False, "points": points}))
+    client = Agent(json.dumps({"verdict": "worse", "good_enough": False, "points": points}))
     look = looks.resolve("child-vivid")
-    got = critic.review(cast(llm.LlmClient, client), brief(), look, b"now", b"before", "m", 0)
+    with db.session() as s:
+        got = critic.review(s, cast(llm.LlmClient, client), brief(), look, png, png, "m", "<svg/>", attempts=("abc",))
     assert got == critic.Review(
         "worse", False, [{"severity": "major", "fix": "thicken the spout"}, {"severity": "minor", "fix": "x"}]
     )
-    asked = client.asked[0]
-    text = asked.messages[0]["content"][0]["text"]
-    for phrase in ("Start with image 1 alone", "Image 2 is the version approved before", "body", look.summary):
-        assert phrase in text
-    assert "a round body" not in text  # how a part is drawn is not asked of the judge: it anchored it
-    assert (asked.model, len(asked.messages[0]["content"])) == ("m", 3)
+    assert urls == ["http://127.0.0.1:8376/api/v1/pictures/teapot?format=png&size=512"]
+    first = json.dumps(client.asked[0].messages)
+    for phrase in ("Image 2 is the version approved before", "Earlier attempts", "artifact://abc", look.summary):
+        assert phrase in first
+    assert "a round body" not in first  # how a part is drawn is not asked of the judge: it anchored it
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_a_drawing_is_never_its_own_reference(monkeypatch: pytest.MonkeyPatch, db_env: str, missing: bool):
+    def urlopen(url: str, timeout: float) -> Served:
+        if "match" in url:
+            return Served(
+                json.dumps([{"name": "kettle", "picture_id": 2}, {"name": "cup", "picture_id": None}]).encode()
+            )
+        if missing:
+            raise urllib.error.HTTPError(url, 404, "no", cast(Any, {}), None)
+        return Served(b"png", "mine")
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    tool = critic._picture_tool("mine")  # pyright: ignore[reportPrivateUsage]
+    ctx = cast(Any, SimpleNamespace())
+    assert tool.handler(ctx, {"name": "Teapot"}).text == (
+        "No other picture of 'teapot'. Ask for one of the nearest: kettle"
+    )
+    assert tool.handler(ctx, {}).is_error
+
+    def down(url: str, timeout: float) -> Served:
+        raise OSError("refused")
+
+    monkeypatch.setattr(urllib.request, "urlopen", down)
+    assert tool.handler(ctx, {"name": "teapot"}).is_error
 
 
 def test_a_wrong_shape_is_never_good_enough():
@@ -87,18 +147,18 @@ def test_a_major_point_holds_done_for_the_first_judgements_only(
     def scalars(_query: Any) -> list[SimpleNamespace]:
         return events
 
-    def says(*_args: Any) -> critic.Review:
+    def says(*_args: Any, **_kwargs: Any) -> critic.Review:
         return critic.Review("better", True, [{"severity": severity, "fix": "thicken"}])
 
     def scores(*_args: Any) -> list[float]:
         return [0.4, 0.3]
 
     session = SimpleNamespace(scalars=scalars, commit=lambda: None)
-    rc = ReaderContext(tool=SimpleNamespace(session=session, run_id=1), client=object())
+    rc = ReaderContext(tool=SimpleNamespace(session=session, run_id=1, artifact_root=None), client=object())
     monkeypatch.setattr(critic, "review", says)
     monkeypatch.setattr(critic, "clip_score", scores)
     look = looks.resolve("child-vivid")
-    got = diagram_svg._art_director(brief(), rc, look, "- body", [], b"now", b"before", "m")  # pyright: ignore[reportPrivateUsage]
+    got = diagram_svg._art_director(brief(), rc, look, "- body", [], b"now", b"before", "m", "<svg/>")  # pyright: ignore[reportPrivateUsage]
     assert got["done"] == done
     passed, why = diagram_svg.judge_passes(got)
     assert passed
