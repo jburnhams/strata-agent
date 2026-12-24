@@ -119,6 +119,10 @@ class Look:
     transparent: bool = False
     # Checks a picture in this look has to pass, which the judge can cite; `lines` only advise the author.
     requirements: tuple[str, ...] = ()
+    # The judge's reading of a kept drawing also asks an art director to find fault and measures CLIP (`critic.py`).
+    critic: bool = False
+    # The palette is what to reach for, not a rule: a real thing has colours no short list holds (a snail's grey-brown).
+    open_palette: bool = False
 
     def lines(self) -> list[str]:
         """The look as the author reads it."""
@@ -230,6 +234,8 @@ LOOKS: dict[str, Look] = {
             ),
             standard="it would sit unnoticed among Google's Noto emoji: glossy, shaded, chunky and instantly clear",
             transparent=True,
+            critic=True,
+            open_palette=True,
             requirements=(
                 "Shaded like an emoji: every main part shows its base colour, a darker shade of it along one side and a "
                 "small light highlight, not one flat tone",

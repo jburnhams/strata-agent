@@ -5648,6 +5648,10 @@
       "title": "Diagram Retrospective Model",
       "type": "string"
      },
+     "etch_url": {
+      "title": "Etch Url",
+      "type": "string"
+     },
      "lesson_judge_model": {
       "title": "Lesson Judge Model",
       "type": "string"
@@ -5923,6 +5927,7 @@
      "diagram_judge_model",
      "diagram_retrospective_model",
      "diagram_font",
+     "etch_url",
      "sandbox_runner",
      "story_model",
      "story_judge_model",

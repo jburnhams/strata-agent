@@ -15,7 +15,7 @@ from typing import Any
 
 from strata_python.svg import SvgValidationError, validate_and_measure_svg
 
-from strataagent.diagrams import checks, lint, universal
+from strataagent.diagrams import checks, lint, looks, universal
 from strataagent.diagrams.brief import HEX, ID, DiagramBrief, norm_colour
 from strataagent.diagrams.checks import PART_JOIN, CheckReport
 
@@ -83,6 +83,21 @@ def _prop(el: ET.Element, name: str) -> str | None:
     return _style(el).get(name) or el.attrib.get(name)
 
 
+def _is_ground(el: ET.Element, brief: DiagramBrief) -> bool:
+    """A rect the author painted over the whole canvas in the brief's background colour: a second ground, which a look
+    stored without one would keep."""
+    a = el.attrib
+    return (
+        local(el.tag) == "rect"
+        and a.get("fill", "").strip().lower() == brief.background.lower()
+        and a.get("stroke", "none") == "none"
+        and a.get("x", "0") == "0"
+        and a.get("y", "0") == "0"
+        and a.get("width") in (str(brief.width), "100%")
+        and a.get("height") in (str(brief.height), "100%")
+    )
+
+
 def _normalise(root: ET.Element, brief: DiagramBrief) -> None:
     """The size, font and background are the brief's, whatever the author wrote: set on the root, and a background rect
     (marked `data-bg`, no id) is kept first, so a document written whole cannot lose the brief's background colour."""
@@ -105,7 +120,7 @@ def _normalise(root: ET.Element, brief: DiagramBrief) -> None:
                     for d in style.split(";")
                 ),
             )
-    for old in [el for el in root if el.attrib.get("data-bg")]:
+    for old in [el for el in root if el.attrib.get("data-bg") or _is_ground(el, brief)]:
         root.remove(old)
     bg = ET.Element(
         _q("rect"), {"data-bg": "1", "width": str(brief.width), "height": str(brief.height), "fill": brief.background}
@@ -189,6 +204,10 @@ def _drawn(el: ET.Element, parents: dict[ET.Element, ET.Element]) -> bool:
     return True
 
 
+def _open_palette(brief: DiagramBrief) -> bool:
+    return bool(brief.look) and looks.resolve(brief.look).open_palette
+
+
 def _colour_problems(root: ET.Element, brief: DiagramBrief) -> list[str]:
     out: list[str] = []
     names = brief.palette_text()
@@ -210,7 +229,7 @@ def _colour_problems(root: ET.Element, brief: DiagramBrief) -> list[str]:
                 continue
             if not HEX.match(v):
                 out.append(f"{where} has {attr}={value!r}: colours are hex like #c8b89a (or none).")
-            elif brief.palette and norm_colour(v) not in allowed:
+            elif brief.palette and not _open_palette(brief) and norm_colour(v) not in allowed:
                 out.append(f"{where} has {attr}={v}, which is not in the palette ({names}).{brief.nearest_hint(v)}")
     return out
 

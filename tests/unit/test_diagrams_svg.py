@@ -1089,3 +1089,13 @@ def test_a_reverted_same_verdict_that_is_good_enough_settles_only_an_approved_dr
     assert vs.approved_done
     vs.apply_judgement(kept=False, done=False)  # a verdict that settles nothing does not take it back
     assert vs.approved_done
+
+
+def test_a_ground_the_author_painted_again_is_dropped_so_a_look_without_one_stays_clear():
+    brief = make_brief(background="#e8f0d8")
+    again = '<rect width="300" height="160" fill="#E8F0D8"/>'
+    band = '<rect y="100" width="300" height="60" fill="#e8f0d8"/>'
+    open_tag = GOOD.index(">", GOOD.index("<svg")) + 1
+    text, _ = svgsource.normalise(GOOD[:open_tag] + again + band + GOOD[open_tag:], brief)
+    painted = [el for el in svgsource.parse(text) if el.attrib.get("fill", "").lower() == "#e8f0d8"]
+    assert [(el.attrib.get("data-bg"), el.attrib["height"]) for el in painted] == [("1", "160"), (None, "60")]
