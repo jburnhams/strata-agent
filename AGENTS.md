@@ -43,6 +43,10 @@ This file is for people and coding agents (`CLAUDE.md` imports it). It is the ba
 - Python coverage is calculated from the unit suite only (`fail_under` in `pyproject.toml`).
 - Style: pytest style tests (`def test_...` with `assert`; use `monkeypatch`/`tmp_path` instead of patching globals by hand).
 
+## Dependencies: stay current
+
+**Updating needs no permission: stay current, major versions included.** A third-party release must be 48 hours old before we take it, in case it was hijacked; our own packages are exempt. `[tool.uv]` `exclude-newer`, `.npmrc` `min-release-age` and the Dependabot `cooldown` enforce this where the repo has them. Override it only with the owner's permission, per package, with a comment saying why (`exclude-newer-package` in `pyproject.toml`; `min-release-age-exclude[]` in `.npmrc`; and `cooldown.exclude` in `.github/dependabot.yml`, or Dependabot keeps holding it). Dependabot security updates skip the cooldown, and one can fail on a fix younger than 48 hours: that needs the same override.
+
 ## Testing policy
 
 Prefer real code over mocks. A test that runs the real thing finds the bugs that matter; a mock only proves the code agrees with the test.
