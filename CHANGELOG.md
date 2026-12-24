@@ -12,6 +12,12 @@ Counts, tallies, grids and drawings have no single keyed answer, so every attemp
 - Reviewer and template-author prompts take in what earlier runs learned (constant right answers, drawings that show the
   answer, pinning screenshots, what `edit` matches).
 
+**Reviewer of an authored round is no longer given the author's task as its own**
+The brief ("fix what you find by saving a new version") was passed as a bare review note, and the reviewer, whose tools only
+read, reported it could not save.
+
+- `roundreview/kit.py` `author_brief_note`, used by the `round_template` and `round_spec` reviews: the brief is framed as context.
+
 ## 2026-12-23
 
 **Round spec sanity reading runs on an ACP group too**

@@ -6,6 +6,7 @@ without the machine that made the kit. So the end of a run stores the kit (`roun
 kit file to its artifact. Everything the page shows is read from those, never from Flashtap."""
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -70,7 +71,7 @@ def save(
     report: fnd.RoundReport,
     *,
     run_id: int,
-    tried: dict[str, bool],
+    tried: Mapping[str, bool | None],
     solves: dict[str, dict[str, Any]],
     transcripts: dict[str, str],
     root: Path | None = None,
@@ -165,7 +166,7 @@ def get_review(s: Session, run_id: int, *, root: Path | None = None) -> RoundRev
     kit = kitlib.Kit(root=Path("."), doc=doc)
     files = cast(dict[str, str], body["files"])
     heard_by_rel = cast(dict[str, str | None], body.get("transcripts") or {})
-    tried = cast(dict[str, bool], body["tried"])
+    tried = cast(dict[str, bool | None], body["tried"])
     solves = cast(dict[str, dict[str, Any]], body["solves"])
     views: list[RoundView] = []
     for r in kit.rounds:

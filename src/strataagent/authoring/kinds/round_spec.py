@@ -226,6 +226,7 @@ def review(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
     """The round review of the candidate on a model that is not the author (a nested agent run, minutes)."""
     from strataagent import db
     from strataagent.roundreview import harness as rr
+    from strataagent.roundreview.kit import author_brief_note
 
     with tempfile.TemporaryDirectory(prefix="spec-kit-") as d, db.session() as s:
         kit = make_kit(brief, artifact, Path(d), shots=True)
@@ -235,7 +236,7 @@ def review(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
             model=model,
             solver_model=settings.round_spec_review_solver_model(),
             extra_notes=[
-                *([str(brief["request"])] if brief.get("request") else []),
+                *([author_brief_note(str(brief["request"]))] if brief.get("request") else []),
                 *(
                     f"Source `{n}` (what the kind may draw): {t}"
                     for n, t in cast(dict[str, str], brief.get("_sources") or {}).items()

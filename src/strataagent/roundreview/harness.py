@@ -9,6 +9,7 @@ findings, through a completion gate that insists every round was tried and looke
 to Flashtap: a finding is advice for a person (docs/round-review.md)."""
 
 import json
+import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -160,7 +161,7 @@ class ReviewSession:
     audio: bool = False  # opt-in: Listen and its gate are only there when the review is of the audio too
     listen_fn: ListenFn = models_listen
     solve_fn: SolveFn = models_solve
-    tried: dict[str, bool] = field(default_factory=lambda: {})  # round id -> whether the attempt was right
+    tried: dict[str, bool | None] = field(default_factory=lambda: {})  # round id -> first attempt right; None: unmarked
     keyed: set[str] = field(default_factory=lambda: set())
     seen: set[str] = field(default_factory=lambda: set())
     solves: dict[str, dict[str, Any]] = field(default_factory=lambda: {})
@@ -198,10 +199,13 @@ def flashtap_mark(kit_dir: Path, rid: str, response: Mapping[str, Any]) -> Mappi
     """Ask Flashtap (the checkout `authoring_flashtap_dir` names) to mark an answer its generator marks."""
     from strataagent.authoring.kinds.round_template import flashtap_cli
 
-    done = flashtap_cli("kinds", "mark", str(kit_dir.resolve()), rid, json.dumps(response), timeout=120)
-    if done.returncode != 0:
-        raise ValueError("Flashtap could not mark it: " + (done.stderr or done.stdout).strip()[-300:])
-    return cast("dict[str, Any]", json.loads(done.stdout.strip().splitlines()[-1]))
+    try:
+        done = flashtap_cli("kinds", "mark", str(kit_dir.resolve()), rid, json.dumps(response), timeout=120)
+        if done.returncode != 0:
+            raise ValueError((done.stderr or done.stdout).strip()[-300:])
+        return cast("dict[str, Any]", json.loads(done.stdout.strip().splitlines()[-1]))
+    except (RuntimeError, OSError, subprocess.SubprocessError, IndexError, ValueError) as e:
+        raise ValueError(f"Flashtap could not mark it: {e}") from e
 
 
 def _listenable(s: Mapping[str, Any]) -> bool:
@@ -355,11 +359,12 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
             ok, said = kitlib.judge(r, args.get("answer"), marker)
         except ValueError as e:
             return _err(str(e))
-        sess.tried.setdefault(str(r["id"]), ok)  # the first attempt is the evidence: later ones are learning the key
+        right = None if said.startswith(kitlib.NOT_MARKED) else ok
+        sess.tried.setdefault(str(r["id"]), right)  # the first attempt is the evidence: later ones are learning the key
         return ToolResult(
             text=json.dumps(
                 {
-                    "right": None if said.startswith(kitlib.NOT_MARKED) else ok,
+                    "right": right,
                     "said": said,
                     "first_attempt_right": sess.tried[str(r["id"])],
                 },

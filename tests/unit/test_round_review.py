@@ -757,3 +757,30 @@ def test_a_round_its_generator_marks_is_marked_by_it_and_never_called_wrong_with
     old = {"id": "r1", "key": {"kind": "verifier_check", "answer": None, "key": {}}}  # a kit made before marking
     assert kitlib.judge(old, "11")[1].startswith(kitlib.NOT_MARKED)
     assert 'Right answer: {"count": 11}' in kitlib.render_key(r)
+
+
+def test_the_attempt_of_an_unmarked_round_is_neither_right_nor_wrong(
+    kit_dir: Path, monkeypatch: pytest.MonkeyPatch, db_session: Session, tmp_path: Path
+):
+    k = kitlib.load(kit_dir)
+    r = k.rounds[0]
+    r["key"] = {"kind": "verifier_check", "answer": None, "key": {}, "generator": {"ref": "g", "version": 1}}
+    r["blind"]["response_shape"] = {"count": "<number>"}
+    assert '{"count": "<number>"}' in kitlib.render_blind(k, r)
+    assert kitlib.judge(r, {"count": 1}, lambda _i, _a: {"correct": False, "reason": "answered"})[1].startswith(
+        kitlib.NOT_MARKED
+    )
+
+    def missing(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("No Flashtap checkout")
+
+    monkeypatch.setattr("strataagent.authoring.kinds.round_template.flashtap_cli", missing)
+    with pytest.raises(ValueError, match="could not mark"):
+        harness.flashtap_mark(kit_dir, r["id"], {"count": 1})
+    monkeypatch.setattr(harness, "flashtap_mark", lambda *_a: {"correct": False, "score": 0.0, "reason": "answered"})
+    sess = _session(kit_dir)
+    sess.kit.rounds[0].update(r)
+    got = _run(sess, "Attempt", db_session, tmp_path, round=r["id"], answer={"count": 1})
+    assert json.loads(got.text)["right"] is None
+    assert json.loads(got.text)["first_attempt_right"] is None
+    assert sess.tried == {r["id"]: None}

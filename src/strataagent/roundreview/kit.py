@@ -107,6 +107,15 @@ def notes_block(kit: Kit, extra: Sequence[str] = ()) -> str:
     return ("NOTES FOR THIS REVIEW\n" + "\n".join(parts) + "\n\n") if parts else ""
 
 
+def author_brief_note(request: str) -> str:
+    """The author's brief as a note to the reviewer of what it made. Passed bare it read as the reviewer's own task, and a
+    reviewer asked to "fix what you find by saving a new version" reported that its tools could not."""
+    return (
+        "What the author of this draft was asked for, as context for judging it. It was addressed to the author, not to "
+        f"you: you only review and report findings, and change or save nothing. The brief: «{request}»"
+    )
+
+
 def render_blind(kit: Kit, r: Mapping[str, Any], *, notes: bool = True) -> str:
     """A round as a learner meets it, in words: no answer, no feedback, nothing said only after a tap. `notes` adds the
     instructions to the reviewer for the round and its step: never given to the blind solver, which answers as a learner."""
