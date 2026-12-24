@@ -67,14 +67,12 @@ def test_the_art_director_compares_with_a_reference_and_gives_a_verdict(monkeypa
         return Served(png)
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-    points = [{"severity": "major", "fix": "thicken the spout"}, {"severity": "odd", "fix": "x"}, {}]
-    client = Agent(json.dumps({"verdict": "worse", "good_enough": False, "points": points}))
+    points = [{"fix": "thicken the spout"}, {"fix": "x"}, {}]
+    client = Agent(json.dumps({"verdict": "worse", "points": points}))
     look = looks.resolve("child-vivid")
     with db.session() as s:
         got = critic.review(s, cast(llm.LlmClient, client), brief(), look, png, png, "m", "<svg/>", attempts=("abc",))
-    assert got == critic.Review(
-        "worse", False, [{"severity": "major", "fix": "thicken the spout"}, {"severity": "minor", "fix": "x"}]
-    )
+    assert got == critic.Review("worse", ["thicken the spout", "x"])
     assert urls == ["http://127.0.0.1:8376/api/v1/pictures/teapot?format=png&size=512"]
     first = json.dumps(client.asked[0].messages)
     for phrase in ("Image 2 is the version approved before", "Earlier attempts", "artifact://abc", look.summary):
@@ -108,12 +106,7 @@ def test_a_drawing_is_never_its_own_reference(monkeypatch: pytest.MonkeyPatch, d
     assert tool.handler(ctx, {"name": "teapot"}).is_error
 
 
-def test_a_wrong_shape_is_never_good_enough():
-    got = critic.parse('{"shape_wrong": true, "good_enough": true}')
-    assert got == critic.Review("better", False, [])
-
-
-@pytest.mark.parametrize("answer", ["", "no json", "{not json}", '{"points": []}'])
+@pytest.mark.parametrize("answer", ["", "no json", "{not json}", '{"verdict": "better"}'])
 def test_an_unusable_answer_is_no_verdict(answer: str):
     with pytest.raises(ValueError, match=r"."):
         critic.parse(answer)
@@ -135,25 +128,17 @@ def test_clip_scores_each_picture_against_the_subject_and_is_skipped_when_it_can
     assert critic.clip_score(brief(), [b"a"]) == []
 
 
-@pytest.mark.parametrize(
-    ("judged", "severity", "done"),
-    [(1, "major", "no"), (critic.ROUNDS + 1, "major", "yes"), (1, "minor", "yes")],
-)
-def test_a_major_point_holds_done_for_the_first_judgements_only(
-    monkeypatch: pytest.MonkeyPatch, judged: int, severity: str, done: str
+@pytest.mark.parametrize(("points", "done"), [(["thicken"], "no"), ([], "yes")])
+def test_a_drawing_is_done_only_when_the_review_has_no_findings(
+    monkeypatch: pytest.MonkeyPatch, points: list[str], done: str
 ):
-    events = [SimpleNamespace(kind="tool_call", seq=i, payload_json='{"name": "judge"}') for i in range(judged)]
-
-    def scalars(_query: Any) -> list[SimpleNamespace]:
-        return events
-
     def says(*_args: Any, **_kwargs: Any) -> critic.Review:
-        return critic.Review("better", True, [{"severity": severity, "fix": "thicken"}])
+        return critic.Review("better", points)
 
     def scores(*_args: Any) -> list[float]:
         return [0.4, 0.3]
 
-    session = SimpleNamespace(scalars=scalars, commit=lambda: None)
+    session = SimpleNamespace(scalars=lambda _query: [], commit=lambda: None)  # type: ignore[misc]
     rc = ReaderContext(tool=SimpleNamespace(session=session, run_id=1, artifact_root=None), client=object())
     monkeypatch.setattr(critic, "review", says)
     monkeypatch.setattr(critic, "clip_score", scores)
@@ -163,7 +148,7 @@ def test_a_major_point_holds_done_for_the_first_judgements_only(
     passed, why = diagram_svg.judge_passes(got)
     assert passed
     assert why == [
-        f"art director, {severity}: thicken",
+        *(f"art director, {p}" for p in points),
         "CLIP likeness to the subject: 0.4 (the approved drawing before: 0.3)",
     ]
 

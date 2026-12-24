@@ -1,9 +1,7 @@
-"""The judge of a drawing in a look with `critic` (`Look.critic`): an art director asked to find fault, and CLIP.
+"""The judge of a drawing in a look with `critic` (`Look.critic`): an art director that reviews it like code, and CLIP.
 
-A reviewer of diffs checks a drawing against its brief part by part and passed a squashed bicycle that had every part. For
-these looks one call takes the judge's place: it looks at the picture first as a stranger would (is the shape right, does
-it hold together), then at what the brief asks and the look, and answers better or worse, good enough or not, and what to
-change. CLIP's likeness score is advice beside it."""
+A judge asked whether a drawing passes says yes too readily: one passed a squashed bicycle that had every part. This one is
+asked only what to change, and the drawing is done when it can name nothing. CLIP's likeness score is advice beside it."""
 
 import hashlib
 import io
@@ -32,9 +30,7 @@ from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec
 
 log = logging.getLogger(__name__)
 
-# Judgements (the first ones of a run) on which a major point keeps the run going even when it is called good enough.
-ROUNDS = 5
-MAX_POINTS = 4
+MAX_POINTS = 6
 MAX_TURNS = 12
 TEMPLATE = "diagram.art_director"
 CLIP_TIMEOUT_S = 60
@@ -47,26 +43,27 @@ def subject(brief: DiagramBrief) -> str:
     return brief.title.split("(")[0].strip() or brief.overview
 
 
-SYSTEM = """You are a fair art director judging one emoji-style drawing. You have tools: use them before you answer.
-1. Look at image 1 alone first. Say to yourself what a stranger would call it, and what looks wrong.
-2. Call ReferencePicture for the same thing (or the nearest there is). Compare heights, lengths, spacing and where each main
-   part sits. The reference is a guide to shape only: the drawing need not copy its view, colours or details, and is never
-   failed for differing from it.
-3. Where two parts meet or something looks odd, zoom in with InspectImage (`region`) before you claim it.
-4. Read the source only when you need it to say exactly what to change. Never judge the code itself.
+SYSTEM = """You are a demanding art director reviewing one drawing the way a good engineer reviews a pull request: your job is to
+make it better, not to approve it. Read it closely, assume there is something to fix, and report every change worth making,
+each naming where it is, what is wrong and what to do. No compliments. You never decide to pass a drawing: it passes when a
+review has no findings.
+You have tools. Look at image 1 alone first. You may call ReferencePicture to see how a good picture of the same or a
+similar thing is built (a guide to shape and construction, not something to copy), zoom into a join or an odd spot with
+InspectImage (`region`), and read the source when you need it to say exactly what to change.
 Finish by calling Complete with status "done" and, as the summary, the JSON object asked for and nothing else."""
 
 
 def prompt(
     brief: DiagramBrief, look: looks.Look, parts: str = "", earlier: tuple[str, ...] = (), approved: bool = False
 ) -> str:
+    what = subject(brief)
     return (
-        f"The drawing is meant to show: {brief.overview}\nImage 1 is the drawing to judge."
+        f"The drawing is meant to show: {brief.overview}\nImage 1 is the drawing to review."
         + (" Image 2 is the version approved before it." if approved else "")
-        + f"\nStyle: {look.summary}\nIt should show these parts (how each is drawn is up to the artist): "
-        + ", ".join(e.id for e in brief.elements)
-        + "."
+        + f"\nStyle: {look.summary}\nIts parts: {', '.join(e.id for e in brief.elements)}."
         + "".join(f"\n{r}" for r in brief.requirements if r.startswith("Forbidden: "))
+        + f"\n\nAnswer three questions about it. What is wrong or unrealistic with this picture of {what}? How would you "
+        f"improve it? How would you make it look more like a good emoji of {what}?"
         + (
             "\nThe artist is a weak draughtsman and ignores vague advice, so say each change plainly and exactly: which "
             "part, what shape it should be, where it goes and how big, as fractions of the picture or pixels "
@@ -75,19 +72,16 @@ def prompt(
             else ""
         )
         + (
-            "\nAlready asked for and still not right (give a simpler or more exact way, or drop one that does not work):\n"
-            + "\n".join(f"- {e}" for e in earlier)
+            "\nThis is a follow-up review. These were asked for last time: check each, do not raise one that is now done, "
+            "and for one still wrong give a simpler or more exact way:\n" + "\n".join(f"- {e}" for e in earlier)
             if earlier
             else ""
         )
-        + "\nCalibrate: a picture from a good emoji set passes, although it is simple and could always be improved. "
-        "A flat finish, a different view or colour and missing small details are not faults. `major` is only what a child "
-        "would point at and call wrong: not recognisable as the thing, a clearly wrong shape or proportion, a part that "
-        "floats or is detached, a part everyone expects missing, or something that is not part of the thing."
-        + '\nThe JSON: {"reference": "what you compared with and how the shapes differ", "shape_wrong": true or false, '
+        + "\n\nThe JSON: {"
         + ('"verdict": "better", "same" or "worse" (image 1 against image 2), ' if approved else "")
-        + '"good_enough": true or false, "points": [{"severity": "major" or "minor", "fix": "..."}]}. '
-        f"At most {MAX_POINTS} points, the most important first. `good_enough` is true when no point is major."
+        + '"points": [{"fix": "where: what is wrong -> the change to make"}]}. '
+        f"At most {MAX_POINTS} points, the most important first. An empty list only when you cannot name any change that "
+        "would make the picture better."
     )
 
 
@@ -176,30 +170,24 @@ def loose_parts(
 @dataclass
 class Review:
     verdict: str  # "better" | "same" | "worse", against the approved drawing
-    good_enough: bool
-    points: list[dict[str, str]]
+    points: list[str]  # changes still worth making: none is what passing means
 
 
 def parse(text: str) -> Review:
-    """The reviewer's answer. Raises ValueError when it holds no usable verdict. A wrong shape is never good enough."""
+    """The reviewer's answer. Raises ValueError when it holds no list of points: silence is not a pass."""
     m = re.search(r"\{.*\}", text, re.S)
     if not m:
         raise ValueError("the reviewer's answer holds no JSON")
     data = cast("dict[str, Any]", json.loads(m.group(0)))
-    if not isinstance(data.get("good_enough"), bool):
-        raise ValueError("the reviewer's answer does not say whether the drawing is good enough")
-    points: list[dict[str, str]] = []
-    for p in cast("list[Any]", data.get("points") or []):
-        if isinstance(p, dict) and str(cast("dict[str, Any]", p).get("fix") or "").strip():
-            point = cast("dict[str, Any]", p)
-            severity = "major" if point.get("severity") == "major" else "minor"
-            points.append({"severity": severity, "fix": str(point["fix"]).strip()[:900]})
+    if not isinstance(data.get("points"), list):
+        raise ValueError("the reviewer's answer has no list of points")
+    points = [
+        str(cast("dict[str, Any]", p).get("fix") or "").strip()[:900]
+        for p in cast("list[Any]", data["points"])
+        if isinstance(p, dict)
+    ]
     verdict = str(data.get("verdict") or "better")
-    return Review(
-        verdict if verdict in ("better", "same", "worse") else "same",
-        data["good_enough"] and data.get("shape_wrong") is not True,
-        points[:MAX_POINTS],
-    )
+    return Review(verdict if verdict in ("better", "same", "worse") else "same", [p for p in points if p][:MAX_POINTS])
 
 
 def review(

@@ -254,7 +254,6 @@ def _art_director(
 ) -> Verdict:
     """The judgement of a drawing in a look with an art director (`critic.py`), which is the judge for that look."""
     ledger = list(rc.tool.session.scalars(select(RunEvent).where(RunEvent.run_id == rc.tool.run_id)))
-    judged = sum(1 for e in ledger if e.kind == "tool_call" and json.loads(e.payload_json).get("name") == "judge")
     asked = _asked(ledger)
     # The art director and CLIP can take minutes, longer than a transaction may sit idle (strata_python.db ends it).
     rc.tool.session.commit()
@@ -267,19 +266,13 @@ def _art_director(
     except (llm.LlmError, ValueError) as e:
         raise RuntimeError(f"the judge could not run: {e}") from e
     # What the pixels say is loose comes first: it needs no one's opinion.
-    unattached = [
-        {"severity": "major", "fix": f"{n} is not attached to the rest of the picture: close the gap"} for n in loose
-    ]
-    points = [*unattached, *got.points]
+    points = [f"{n}: not attached to the rest of the picture -> close the gap" for n in loose] + got.points
     # Anything is better than the blank drawing.
     verdict = got.verdict if before is not None else "better"
-    kept = verdict == "better"
-    # A major point holds the first judgements even when the drawing is called good enough.
-    held = judged <= critic.ROUNDS and any(p["severity"] == "major" for p in points)
-    done = settles(verdict, "yes" if got.good_enough and not held else "no", kept)
+    done = settles(verdict, "no" if points else "yes", verdict == "better")
     out: dict[str, Any] = {"verdict": verdict, "done": "yes" if done else "no"}
     if points:
-        out["art_director"] = [f"{p['severity']}: {p['fix']}" for p in points]
+        out["art_director"] = points
     scores = critic.clip_score(b, [png] if before is None else [png, before])
     if scores:
         out["clip"] = {"this": scores[0], **({"approved_before": scores[1]} if len(scores) > 1 else {})}
