@@ -336,9 +336,6 @@ def test_code_that_runs_too_long_in_the_subprocess_runner_is_stopped(monkeypatch
 # --- the other engines (optional: the `engines` extra) ---
 
 
-NEEDS_ERYX = pytest.mark.skipif(sys.version_info < (3, 12), reason="pyeryx has no wheel for Python 3.11")
-
-
 def _only(name: str, monkeypatch: pytest.MonkeyPatch) -> sandbox.CodeSession:
     r = sandbox.RUNNERS[name]
     assert r.available(), f"{name} is not installed: `uv sync --extra engines`"
@@ -346,7 +343,6 @@ def _only(name: str, monkeypatch: pytest.MonkeyPatch) -> sandbox.CodeSession:
     return sandbox.CodeSession("")
 
 
-@NEEDS_ERYX
 def test_eryx_reads_the_mount_read_only_and_calls_host_functions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -378,7 +374,6 @@ def test_quickjs_runs_javascript_with_host_functions(monkeypatch: pytest.MonkeyP
     s.close()
 
 
-@NEEDS_ERYX
 def test_eryx_keeps_its_host_functions_after_a_failed_first_call(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -410,7 +405,7 @@ def test_the_subprocess_runner_is_not_hosted() -> None:
     assert sandbox.RUNNERS["eryx"].hosted
 
 
-@pytest.mark.parametrize("name", ["monty", pytest.param("eryx", marks=NEEDS_ERYX)])
+@pytest.mark.parametrize("name", ["monty", "eryx"])
 def test_await_is_optional_on_every_engine(name: str, monkeypatch: pytest.MonkeyPatch):
     r = sandbox.RUNNERS[name]
     assert r.available(), f"{name} is not installed: `uv sync --extra engines`"
@@ -469,7 +464,6 @@ def test_the_subprocess_runner_takes_await_on_plain_functions(monkeypatch: pytes
     assert got.output.strip() == "2"
 
 
-@NEEDS_ERYX
 def test_names_of_a_failed_call_are_forgotten(monkeypatch: pytest.MonkeyPatch):
     r = sandbox.RUNNERS["eryx"]
     assert r.available(), "eryx is not installed: `uv sync --extra engines`"

@@ -408,7 +408,7 @@ def _monty_available() -> bool:
     return True
 
 
-class _EryxSession:  # pragma: no cover - needs pyeryx (Python 3.12+); its tests run there
+class _EryxSession:  # pragma: no cover - needs pyeryx
     """eryx (the `pyeryx` package): full CPython in WebAssembly. The mounts are read-only volumes (symlinks and `..` out of the
     folder are refused, writes fail); no network, no processes, no shell. Host functions are async there, so code calls them with
     `await name(...)` (top-level await works). A failed call is undone by restoring the state taken after the last good call."""

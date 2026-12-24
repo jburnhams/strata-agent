@@ -25,7 +25,7 @@ from strataagent.tools import ToolContext, ToolResult, ToolSpec
 LegacyState = TypeVar("LegacyState")
 
 
-def bind_task_tools(
+def bind_task_tools[LegacyState](
     sess: Session,
     legacy: LegacyState,
     sync: Callable[[LegacyState, Any], None],

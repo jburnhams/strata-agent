@@ -1,4 +1,3 @@
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -13,7 +12,6 @@ from strataagent.review.diff import build_diff
 from strataagent.tools import ToolContext
 from tests.utils.gitfixtures import make_remote
 
-NEEDS_ERYX = pytest.mark.skipif(sys.version_info < (3, 12), reason="pyeryx has no wheel for Python 3.11")
 pytestmark = pytest.mark.skipif(not sandbox.available(), reason="no sandbox can run here")
 
 
@@ -128,7 +126,6 @@ def test_javascript_reads_the_checkout_through_the_same_tools(
     assert codetools.prompt_note() == codetools.PROMPT_NOTE_JS
 
 
-@NEEDS_ERYX
 def test_eryx_calls_the_tools_with_await_and_explains_what_it_lacks(
     ws: tools.ReviewWorkspace, db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:

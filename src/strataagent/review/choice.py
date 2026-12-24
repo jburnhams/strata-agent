@@ -35,7 +35,7 @@ def fraction(data: Mapping[str, Any], key: str) -> float:
     return int.from_bytes(hashlib.sha256(text.encode()).digest()[:8], "big") / 2**64
 
 
-def pick(options: list[T], data: Mapping[str, Any], key: str) -> T:
+def pick[T](options: list[T], data: Mapping[str, Any], key: str) -> T:
     """The alternative this pull request uses (`options` must not be empty)."""
     return options[index(len(options), data, key)]
 

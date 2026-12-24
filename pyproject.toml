@@ -7,7 +7,7 @@ name = "strata-agent"
 version = "0.1.0"        # the single source of truth: `strataagent.__version__` reads it back with importlib.metadata
 description = "Strata agent platform (Keel Core) on top of strata-models"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 dependencies = [
     "numpy>=2.4.6",
     "pillow>=13.0.0",
@@ -24,7 +24,7 @@ dependencies = [
 [project.optional-dependencies]
 # Other engines for the code-running tools (`sandbox_runner` setting: eryx, quickjs); Monty is the default and needs nothing here.
 engines = [
-    "pyeryx>=0.17.1; python_version >= '3.12'",  # no wheel for 3.11; eryx: full CPython in WebAssembly (the import name is `eryx`; PyPI's plain `eryx` is another project)
+    "pyeryx>=0.17.1",  # eryx: full CPython in WebAssembly (the import name is `eryx`; PyPI's plain `eryx` is another project)
     "quickjs-rs>=0.4.0",    # QuickJS in WebAssembly, driven from Python: the model writes JavaScript
 ]
 
@@ -82,7 +82,7 @@ fail_under = 95
 [tool.ruff]
 line-length = 120
 extend-exclude = ["bench"]  # research driver scripts (bench/README.md): not held to the app's strict style
-target-version = "py311"
+target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "C4", "PT", "S", "TID"]
@@ -99,7 +99,7 @@ ignore = ["E501"]        # the formatter wraps code; long comments and docstring
 
 [tool.pyright]
 include = ["src"]
-pythonVersion = "3.11"
+pythonVersion = "3.13"
 typeCheckingMode = "strict"
 
 [tool.strata-db]
