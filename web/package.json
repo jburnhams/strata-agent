@@ -53,14 +53,14 @@
     "@vitest/coverage-v8": "5.1.2",
     "jsdom": "^31.3.0",
     "msw": "^3.0.13",
-    "msw-storybook-addon": "^3.0.4",
+    "msw-storybook-addon": "3.0.3",
     "openapi-typescript": "^7.13.0",
     "playwright": "1.66.1",
     "storybook": "^11.0.4",
     "tailwindcss": "^4.3.5",
     "typescript": "npm:@typescript/typescript6@~6.0.2",
     "typescript7": "npm:typescript@~7.0.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
     "vite-plus": "1.11.1",
     "vitest": "5.1.2"
   },
@@ -74,7 +74,7 @@
       "typescript": "$typescript"
     },
     "vite-plus": "$vite-plus",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
     "vitest": "5.1.2"
   }
 }
