@@ -12,6 +12,7 @@ SVGThinker starts no better than the agent alone; the code-mode profile no bette
 part-wise tools, code mode, the profile ladder, section sub-agents and the specialist drawing model."""
 
 import json
+import re
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -27,6 +28,7 @@ from strataagent.models import RunEvent
 from strataagent.redraw.judge import settles
 
 MAX_JUDGEMENTS = harness.MAX_JUDGEMENTS
+_GROUND = re.compile(r"<(?:\w+:)?rect\b[^>]*\bdata-bg=\"1\"[^>]*/>")
 
 SYSTEM_PROMPT = """You draw a diagram from a written brief by writing SVG, so it is clean and exact: clear shapes and readable
 labels, in flat colours unless the brief's look asks for shading (then its guidelines are part of the job: draw them from the
@@ -202,7 +204,16 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
     kept = v.verdict == "better"
     done = settles(v.verdict, v.done, kept)
     advice = (
-        _advice(b, rc, _parts(b, now_report), candidate, previous if approved is not None else None) if kept else {}
+        _advice(
+            b,
+            rc,
+            _parts(b, now_report),
+            _loose(b, now_text, now_report, files),
+            candidate,
+            previous if approved is not None else None,
+        )
+        if kept
+        else {}
     )
     if done and advice.pop("hold", False):
         done = False
@@ -230,7 +241,17 @@ def _parts(b: DiagramBrief, report: checks.CheckReport) -> str:
     return "\n".join(lines)
 
 
-def _advice(b: DiagramBrief, rc: ReaderContext, parts: str, png: bytes, before: bytes | None) -> dict[str, Any]:
+def _loose(b: DiagramBrief, svg: str, report: checks.CheckReport, files: list[str]) -> list[str]:
+    """`critic.loose_parts` of a drawing, rendered without its ground."""
+    if not b.look or not looks.resolve(b.look).critic:
+        return []
+    png = render.render_svg_to_png(_GROUND.sub("", svg, count=1), width=b.width, height=b.height, font_files=files)
+    return critic.loose_parts(png, report.boxes, b.width)
+
+
+def _advice(
+    b: DiagramBrief, rc: ReaderContext, parts: str, loose: list[str], png: bytes, before: bytes | None
+) -> dict[str, Any]:
     """What the art director and CLIP make of a kept drawing, for a look that asks (`critic.py`)."""
     look = looks.resolve(b.look) if b.look else None
     if look is None or not look.critic or rc.client is None:
@@ -241,6 +262,10 @@ def _advice(b: DiagramBrief, rc: ReaderContext, parts: str, png: bytes, before: 
     # The art director and CLIP can take minutes, longer than a transaction may sit idle (strata_python.db ends it).
     rc.tool.session.commit()
     points = critic.criticise(rc.client, b, look, png, rc.tool.run_id, parts, asked)
+    # What the pixels say is loose comes first: it needs no one's opinion.
+    points = [
+        {"severity": "major", "fix": f"{n} is not attached to the rest of the picture: close the gap"} for n in loose
+    ] + points
     out: dict[str, Any] = {}
     if points:
         out["art_director"] = [f"{p['severity']}: {p['fix']}" for p in points]

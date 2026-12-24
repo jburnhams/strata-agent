@@ -6,6 +6,7 @@ from typing import Any, cast
 
 import pytest
 from strata_python.clients import models as strata
+from strata_python.svg import render
 
 from strataagent import llm
 from strataagent.authoring.kind import ReaderContext
@@ -82,7 +83,7 @@ def test_a_major_point_holds_done_for_the_first_judgements_only(
     rc = ReaderContext(tool=SimpleNamespace(session=session, run_id=1), client=object())
     monkeypatch.setattr(critic, "criticise", says)
     monkeypatch.setattr(critic, "clip_score", scores)
-    got = diagram_svg._advice(brief(), rc, "<svg/>", b"now", b"before")  # pyright: ignore[reportPrivateUsage]
+    got = diagram_svg._advice(brief(), rc, "- body", [], b"now", b"before")  # pyright: ignore[reportPrivateUsage]
     assert got["hold"] is hold
     passed, why = diagram_svg.judge_passes({"verdict": "better", **got})
     assert passed
@@ -90,3 +91,16 @@ def test_a_major_point_holds_done_for_the_first_judgements_only(
         f"art director, {severity}: thicken",
         "CLIP likeness to the subject: 0.4 (the approved drawing before: 0.3)",
     ]
+
+
+def test_a_part_drawn_apart_from_the_rest_is_named():
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">'
+        '<rect x="40" y="40" width="50" height="50" fill="#000000"/>'
+        '<circle cx="15" cy="15" r="10" fill="#000000"/></svg>'
+    )
+    boxes = {"body": (40.0, 40.0, 90.0, 90.0), "head": (5.0, 5.0, 25.0, 25.0)}
+    png = render.render_svg_to_png(svg, width=100, height=100)
+    assert critic.loose_parts(png, boxes, 100) == ["head"]
+    joined = svg.replace('cx="15" cy="15"', 'cx="42" cy="42"')
+    assert critic.loose_parts(render.render_svg_to_png(joined, width=100, height=100), boxes, 100) == []

@@ -7,6 +7,7 @@ to the look, and measures with CLIP whether the picture still reads as its subje
 a major one holds "done" for the first few judgements. Both are advice from outside the gate: when either cannot be had,
 the drawing is judged as before."""
 
+import io
 import json
 import logging
 import re
@@ -14,6 +15,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, cast
 
+import numpy as np
+from PIL import Image
 from strata_python.clients import models as strata
 from strata_python.clients.models import encode_image_block
 
@@ -27,6 +30,8 @@ log = logging.getLogger(__name__)
 ROUNDS = 5
 MAX_POINTS = 4
 CLIP_TIMEOUT_S = 60
+# Pixels an unattached island needs before it is worth naming: smaller is a speck or a glint.
+MIN_ISLAND = 40
 CLIP_MODEL = "clip-vit-bigg"
 
 
@@ -40,7 +45,10 @@ def prompt(brief: DiagramBrief, look: looks.Look, parts: str = "", earlier: tupl
         f"You are a harsh art director. The picture is meant to show: {brief.overview}\n"
         f"First picture to yourself how the best emoji of {subject(brief)} is built: the view, the few big shapes, their "
         "proportions, and the features that make it unmistakable. Then compare this drawing with it.\n"
-        "Look hard and ask yourself three things: what is wrong or unrealistic with this picture of "
+        "First check that it holds together: a part that floats, a gap where two parts should join, a head, limb, "
+        'handle or wheel not attached. Report each as `major`, in plain words first ("the head is not attached to the '
+        'body").\n'
+        "Then ask yourself three things: what is wrong or unrealistic with this picture of "
         f"{subject(brief)}; how would you improve it; and how would you make it look more like this style: {look.summary}\n"
         f"The style's rules:\n{rules}\n"
         "What it must show and must not (do not ask for anything that breaks these):\n"
@@ -63,6 +71,41 @@ def prompt(brief: DiagramBrief, look: looks.Look, parts: str = "", earlier: tupl
         "curve, angle, colour or a missing part). `major` means a person would call the picture wrong, odd or amateur "
         "because of it. An empty list when it is genuinely good."
     )
+
+
+def loose_parts(png: bytes, boxes: dict[str, tuple[float, float, float, float]], width: int) -> list[str]:
+    """The parts drawn apart from the main body of the picture, found in its pixels: `png` is the picture without a
+    ground, so each island of paint is something that touches nothing else. Several islands are right for some subjects
+    (rain, confetti), so this is advice, not a check."""
+    with Image.open(io.BytesIO(png)) as im:
+        paint = np.asarray(im.convert("RGBA"))[:, :, 3] > 32
+    scale = paint.shape[1] / width
+    islands: list[list[tuple[int, int]]] = []
+    left = {(int(y), int(x)) for y, x in zip(*np.nonzero(paint), strict=True)}
+    while left:
+        todo = [left.pop()]
+        island: list[tuple[int, int]] = []
+        while todo:
+            y, x = todo.pop()
+            island.append((y, x))
+            # Two pixels apart still counts as touching: an antialiased join is not a gap.
+            for dy in range(-2, 3):
+                for dx in range(-2, 3):
+                    if (y + dy, x + dx) in left:
+                        left.remove((y + dy, x + dx))
+                        todo.append((y + dy, x + dx))
+        islands.append(island)
+    islands.sort(key=len, reverse=True)
+    names: list[str] = []
+    for island in islands[1:]:
+        if len(island) < MIN_ISLAND:
+            continue
+        y, x = (sum(p[i] for p in island) / len(island) / scale for i in (0, 1))
+        holding = [(n, b) for n, b in boxes.items() if b[0] <= x <= b[2] and b[1] <= y <= b[3]]
+        name = min(holding, key=lambda h: (h[1][2] - h[1][0]) * (h[1][3] - h[1][1]))[0] if holding else ""
+        if name and name not in names:
+            names.append(name)
+    return names
 
 
 def parse(text: str) -> list[dict[str, str]]:
