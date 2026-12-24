@@ -152,6 +152,19 @@ def waiting(s: Session) -> int:
     )
 
 
+def claimed(s: Session) -> int:
+    """How many PRs a worker has now (a lapsed claim is waiting again, not claimed)."""
+    cutoff = _now() - LEASE
+    return int(
+        s.scalar(
+            select(func.count())
+            .select_from(PrReviewQueue)
+            .where(PrReviewQueue.status == "claimed", PrReviewQueue.claimed_at >= cutoff)
+        )
+        or 0
+    )
+
+
 def ahead_of(s: Session, repo: str, number: int) -> int:
     """How many PRs a worker takes before this one (0: next)."""
     row = s.scalar(select(PrReviewQueue).where(PrReviewQueue.repo == repo, PrReviewQueue.number == number))

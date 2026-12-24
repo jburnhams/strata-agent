@@ -5846,6 +5846,10 @@
       "title": "Sandbox Runner",
       "type": "string"
      },
+     "service_url": {
+      "title": "Service Url",
+      "type": "string"
+     },
      "story_judge_model": {
       "title": "Story Judge Model",
       "type": "string"
@@ -5856,6 +5860,14 @@
      },
      "story_sanity_model": {
       "title": "Story Sanity Model",
+      "type": "string"
+     },
+     "worker_parallel": {
+      "title": "Worker Parallel",
+      "type": "string"
+     },
+     "worker_review_command": {
+      "title": "Worker Review Command",
       "type": "string"
      }
     },
@@ -5925,6 +5937,9 @@
      "authoring_report_problem_share",
      "authoring_flashtap_dir",
      "llm_backend",
+     "service_url",
+     "worker_parallel",
+     "worker_review_command",
      "review_llm_backend",
      "acp_models",
      "acp_groups",
@@ -6013,6 +6028,90 @@
      "services"
     ],
     "title": "StrataAgentSystemInfo",
+    "type": "object"
+   },
+   "SubmitIn": {
+    "description": "An authoring run to queue. The Flashtap server is the service's own: a caller only says whether to submit a draft.",
+    "properties": {
+     "brief": {
+      "additionalProperties": true,
+      "title": "Brief",
+      "type": "object"
+     },
+     "draft": {
+      "default": true,
+      "title": "Draft",
+      "type": "boolean"
+     },
+     "experiment": {
+      "anyOf": [
+       {
+        "maxLength": 200,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Experiment"
+     },
+     "kind": {
+      "enum": [
+       "round_template",
+       "round_spec"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "max_cost_usd": {
+      "default": 1.0,
+      "minimum": 0.0,
+      "title": "Max Cost Usd",
+      "type": "number"
+     },
+     "max_minutes": {
+      "anyOf": [
+       {
+        "exclusiveMinimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Minutes"
+     },
+     "max_turns": {
+      "default": 24,
+      "maximum": 200.0,
+      "minimum": 1.0,
+      "title": "Max Turns",
+      "type": "integer"
+     },
+     "models": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Models",
+      "type": "object"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
+     }
+    },
+    "required": [
+     "kind",
+     "brief"
+    ],
+    "title": "SubmitIn",
     "type": "object"
    },
    "SvgComplexity": {
@@ -7289,6 +7388,42 @@
      }
     },
     "summary": "Get Authoring Runs"
+   },
+   "post": {
+    "operationId": "post_authoring_api_authoring_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SubmitIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RunSummary"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Authoring"
    }
   },
   "/api/authoring/{authoring_run_id}": {
