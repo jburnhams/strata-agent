@@ -211,6 +211,7 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
             _loose(b, now_text, now_report, files),
             candidate,
             previous if approved is not None else None,
+            model,
         )
         if kept
         else {}
@@ -254,7 +255,7 @@ def _loose(b: DiagramBrief, svg: str, report: checks.CheckReport, files: list[st
 
 
 def _advice(
-    b: DiagramBrief, rc: ReaderContext, parts: str, loose: list[str], png: bytes, before: bytes | None
+    b: DiagramBrief, rc: ReaderContext, parts: str, loose: list[str], png: bytes, before: bytes | None, judge_model: str
 ) -> dict[str, Any]:
     """What the art director and CLIP make of a kept drawing, for a look that asks (`critic.py`)."""
     look = looks.resolve(b.look) if b.look else None
@@ -266,6 +267,8 @@ def _advice(
     # The art director and CLIP can take minutes, longer than a transaction may sit idle (strata_python.db ends it).
     rc.tool.session.commit()
     points = critic.criticise(rc.client, b, look, png, rc.tool.run_id, parts, asked)
+    if fix := critic.shape_wrong(rc.client, b, png, judge_model, rc.tool.run_id):
+        points = [{"severity": "major", "fix": f"the overall shape is wrong: {fix}"}, *points]
     # What the pixels say is loose comes first: it needs no one's opinion.
     points = [
         {"severity": "major", "fix": f"{n} is not attached to the rest of the picture: close the gap"} for n in loose

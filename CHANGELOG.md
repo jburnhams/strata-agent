@@ -7,6 +7,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 **Third-party releases wait 48 hours before we take them** (branch `claude/project-thread-h713dv`)
 Asked: drop the ask-first rule for version updates, and hold third-party releases for 48 hours, enforced in code.
 
+- The art director checks proportions first, and the judge's model is also shown the picture alone and asked whether its shape is right; a wrong shape is a major point (a squashed bicycle had passed).
 - A full-canvas rect in the look's ground colour that the author paints itself is dropped, so pictures in a transparent look have no background.
 - `.github/dependabot.yml`, `AGENTS.md`, `pyproject.toml`, `uv.lock`, `site/.npmrc` (**new**), `web/.npmrc` (**new**): uv `exclude-newer`, npm `min-release-age` and Dependabot `cooldown` where the repo uses them, and the written rule updated to match.
 

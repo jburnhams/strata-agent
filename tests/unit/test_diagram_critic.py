@@ -83,7 +83,8 @@ def test_a_major_point_holds_done_for_the_first_judgements_only(
     rc = ReaderContext(tool=SimpleNamespace(session=session, run_id=1), client=object())
     monkeypatch.setattr(critic, "criticise", says)
     monkeypatch.setattr(critic, "clip_score", scores)
-    got = diagram_svg._advice(brief(), rc, "- body", [], b"now", b"before")  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(critic, "shape_wrong", lambda *_args: "")  # type: ignore[misc]
+    got = diagram_svg._advice(brief(), rc, "- body", [], b"now", b"before", "m")  # pyright: ignore[reportPrivateUsage]
     assert got["hold"] is hold
     passed, why = diagram_svg.judge_passes({"verdict": "better", **got})
     assert passed
@@ -119,8 +120,8 @@ def test_loose_parts_are_looked_for_only_under_a_look_with_an_art_director():
         '<circle cx="40" cy="40" r="20"/><circle cx="8" cy="8" r="6"/></svg>'
     )
     report = cast(Any, SimpleNamespace(boxes={"knob": (2, 2, 14, 14)}))
-    assert diagram_svg._loose(brief(), svg, report, []) == ["knob"]
-    assert diagram_svg._loose(brief().model_copy(update={"look": None}), svg, report, []) == []
+    assert diagram_svg._loose(brief(), svg, report, []) == ["knob"]  # pyright: ignore[reportPrivateUsage]
+    assert diagram_svg._loose(brief().model_copy(update={"look": None}), svg, report, []) == []  # pyright: ignore[reportPrivateUsage]
 
 
 def test_the_last_art_director_points_are_read_back_from_the_ledger():
@@ -133,8 +134,8 @@ def test_the_last_art_director_points_are_read_back_from_the_ledger():
         result(3, json.dumps({"problems": ["worst: spout"]})),
         SimpleNamespace(seq=4, kind="tool_call", payload_json="{}"),
     ]
-    assert diagram_svg._asked(ledger) == ("art director, major: join the lid",)
-    assert diagram_svg._asked([]) == ()
+    assert diagram_svg._asked(cast(Any, ledger)) == ("art director, major: join the lid",)  # pyright: ignore[reportPrivateUsage]
+    assert diagram_svg._asked([]) == ()  # pyright: ignore[reportPrivateUsage]
 
 
 def test_an_art_director_that_cannot_be_asked_and_a_short_clip_answer_say_nothing(monkeypatch: pytest.MonkeyPatch):
@@ -146,3 +147,17 @@ def test_an_art_director_that_cannot_be_asked_and_a_short_clip_answer_say_nothin
     assert critic.criticise(cast(llm.LlmClient, Down()), brief(), look, b"png", 1) == []
     monkeypatch.setattr(strata, "run", lambda *a, **k: {"images": [], "texts": [], "dim": 2})  # type: ignore[misc]
     assert critic.clip_score(brief(), [b"a"]) == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "fix"),
+    [
+        ('{"shape_wrong": true, "fix": "raise the saddle"}', "raise the saddle"),
+        ('{"shape_wrong": false, "fix": "nothing"}', ""),
+        ("no json", ""),
+    ],
+)
+def test_fresh_eyes_say_what_to_change_only_when_the_shape_is_wrong(answer: str, fix: str):
+    client = Says(answer)
+    assert critic.shape_wrong(cast(llm.LlmClient, client), brief(), b"png", "m", 1) == fix
+    assert client.asked[0].model == "m"

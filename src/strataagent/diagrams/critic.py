@@ -45,7 +45,11 @@ def prompt(brief: DiagramBrief, look: looks.Look, parts: str = "", earlier: tupl
         f"You are a harsh art director. The picture is meant to show: {brief.overview}\n"
         f"First picture to yourself how the best emoji of {subject(brief)} is built: the view, the few big shapes, their "
         "proportions, and the features that make it unmistakable. Then compare this drawing with it.\n"
-        "First check that it holds together: a part that floats, a gap where two parts should join, a head, limb, "
+        "First judge the proportions, before any detail: how big the main parts of the real thing are beside each other "
+        "and where they sit (heights, lengths, spacing), then the same measured in this picture. A thing that looks "
+        "squashed, stretched or has a part the wrong size or place is `major` and comes first, with the sizes and places it "
+        "should have, even when every part asked for is there.\n"
+        "Then check that it holds together: a part that floats, a gap where two parts should join, a head, limb, "
         'handle or wheel not attached. Report each as `major`, in plain words first ("the head is not attached to the '
         'body").\n'
         "Then ask yourself three things: what is wrong or unrealistic with this picture of "
@@ -66,11 +70,46 @@ def prompt(brief: DiagramBrief, look: looks.Look, parts: str = "", earlier: tupl
             if earlier
             else ""
         )
-        + f'\nAnswer with JSON only: {{"points": [{{"severity": "major" or "minor", "fix": "..."}}]}}, at most '
+        + f'\nAnswer with JSON only: {{"proportions": "the real thing against this picture, as ratios", "points": [{{"severity": "major" or "minor", "fix": "..."}}]}}, at most '
         f"{MAX_POINTS}, the most important first. Each fix is one concrete change to the drawing (which shape, its proportion, "
         "curve, angle, colour or a missing part). `major` means a person would call the picture wrong, odd or amateur "
         "because of it. An empty list when it is genuinely good."
     )
+
+
+_SHAPE = (
+    "This emoji drawing is meant to show: {subject}. Look only at the picture, as someone who knows exactly what the real "
+    "thing looks like. Is its overall shape right, or does it look squashed, stretched or have a part the wrong size or in "
+    "the wrong place? Be strict: an emoji simplifies detail but keeps the shape people know. First say in words how the real "
+    "one is built (what stands above what, what is longer than what), then how this picture is built. Answer with JSON "
+    'only: {{"real": "...", "picture": "...", "shape_wrong": true or false, "fix": "..."}}'
+)
+
+
+def shape_wrong(client: llm.LlmClient, brief: DiagramBrief, png: bytes, model: str, run_id: int) -> str:
+    """What to change when a model shown nothing but the picture finds its shape wrong, else empty. A judge that has
+    followed the drawing from blank passes one that has every part asked for, however squashed; fresh eyes do not."""
+    content = [
+        {"type": "text", "text": _SHAPE.format(subject=subject(brief))},
+        strata.encode_image_block("image/png", png),
+    ]
+    try:
+        answer = client.complete(
+            llm.LlmRequest(
+                model=model,
+                system="You are a strict art director.",
+                messages=[{"role": "user", "content": content}],
+                max_tokens=4000,
+                run_id=run_id or None,
+            )
+        ).text
+        got: Any = json.loads(answer[answer.find("{") : answer.rfind("}") + 1])
+    except (llm.LlmError, ValueError) as e:
+        log.warning("the shape could not be checked: %s", e)
+        return ""
+    if not isinstance(got, dict) or cast("dict[str, Any]", got).get("shape_wrong") is not True:
+        return ""
+    return str(cast("dict[str, Any]", got).get("fix") or "")[:900]
 
 
 def loose_parts(
