@@ -24,8 +24,9 @@ from strataagent.diagrams.brief import DiagramBrief
 log = logging.getLogger(__name__)
 
 # Judgements (the first ones of a run) on which a major point keeps the run going; after these the judge alone says done.
-ROUNDS = 3
+ROUNDS = 5
 MAX_POINTS = 4
+MAX_SVG = 16_000
 CLIP_TIMEOUT_S = 60
 CLIP_MODEL = "clip-vit-bigg"
 
@@ -34,15 +35,31 @@ def subject(brief: DiagramBrief) -> str:
     return brief.title.split("(")[0].strip() or brief.overview
 
 
-def prompt(brief: DiagramBrief, look: looks.Look) -> str:
+def prompt(brief: DiagramBrief, look: looks.Look, svg: str = "", earlier: tuple[str, ...] = ()) -> str:
     rules = "\n".join(f"- {line}" for line in (*look.guidelines, *(f"Avoid: {a}" for a in look.avoid)))
     return (
         f"You are a harsh art director. The picture is meant to show: {brief.overview}\n"
+        f"First picture to yourself how the best emoji of {subject(brief)} is built: the view, the few big shapes, their "
+        "proportions, and the features that make it unmistakable. Then compare this drawing with it.\n"
         "Look hard and ask yourself three things: what is wrong or unrealistic with this picture of "
         f"{subject(brief)}; how would you improve it; and how would you make it look more like this style: {look.summary}\n"
         f"The style's rules:\n{rules}\n"
         "What it must show and must not (do not ask for anything that breaks these):\n"
         + "\n".join(f"- {r}" for r in brief.requirements)
+        + (
+            "\nThe artist draws by editing this SVG, and is a weak draughtsman: vague advice is not acted on. Write each fix as "
+            "an instruction that can be typed in: name the element id, and give coordinates, sizes, radii or path points in "
+            f"the picture's own pixels ({brief.width} by {brief.height}), colours as hex from the drawing.\n"
+            f"```svg\n{svg[:MAX_SVG]}\n```"
+            if svg
+            else ""
+        )
+        + (
+            "\nAlready asked for and still not right (do not repeat them as they were: give a simpler or more exact way, or "
+            "drop one that does not work):\n" + "\n".join(f"- {e}" for e in earlier)
+            if earlier
+            else ""
+        )
         + f'\nAnswer with JSON only: {{"points": [{{"severity": "major" or "minor", "fix": "..."}}]}}, at most '
         f"{MAX_POINTS}, the most important first. Each fix is one concrete change to the drawing (which shape, its proportion, "
         "curve, angle, colour or a missing part). `major` means a person would call the picture wrong, odd or amateur "
@@ -63,21 +80,27 @@ def parse(text: str) -> list[dict[str, str]]:
         if isinstance(p, dict) and str(cast("dict[str, Any]", p).get("fix") or "").strip():
             point = cast("dict[str, Any]", p)
             severity = "major" if point.get("severity") == "major" else "minor"
-            out.append({"severity": severity, "fix": str(point["fix"]).strip()[:400]})
+            out.append({"severity": severity, "fix": str(point["fix"]).strip()[:900]})
     return out[:MAX_POINTS]
 
 
 def criticise(
-    client: llm.LlmClient, brief: DiagramBrief, look: looks.Look, png: bytes, run_id: int
+    client: llm.LlmClient,
+    brief: DiagramBrief,
+    look: looks.Look,
+    png: bytes,
+    run_id: int,
+    svg: str = "",
+    earlier: tuple[str, ...] = (),
 ) -> list[dict[str, str]]:
-    content = [{"type": "text", "text": prompt(brief, look)}, encode_image_block("image/png", png)]
+    content = [{"type": "text", "text": prompt(brief, look, svg, earlier)}, encode_image_block("image/png", png)]
     try:
         answer = client.complete(
             llm.LlmRequest(
                 model=settings.diagram_critic_model(),
                 priority="high",
                 messages=[{"role": "user", "content": content}],
-                max_tokens=4000,
+                max_tokens=8000,
                 run_id=run_id or None,
             )
         )

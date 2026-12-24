@@ -201,7 +201,7 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
         raise RuntimeError(f"the judge could not run: {e}") from e
     kept = v.verdict == "better"
     done = settles(v.verdict, v.done, kept)
-    advice = _advice(b, rc, candidate, previous if approved is not None else None) if kept else {}
+    advice = _advice(b, rc, now_text, candidate, previous if approved is not None else None) if kept else {}
     if done and advice.pop("hold", False):
         done = False
     advice.pop("hold", None)
@@ -218,16 +218,14 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
     }
 
 
-def _advice(b: DiagramBrief, rc: ReaderContext, png: bytes, before: bytes | None) -> dict[str, Any]:
+def _advice(b: DiagramBrief, rc: ReaderContext, svg: str, png: bytes, before: bytes | None) -> dict[str, Any]:
     """What the art director and CLIP make of a kept drawing, for a look that asks (`critic.py`)."""
     look = looks.resolve(b.look) if b.look else None
     if look is None or not look.critic or rc.client is None:
         return {}
-    earlier = rc.tool.session.scalars(
-        select(RunEvent).where(RunEvent.run_id == rc.tool.run_id, RunEvent.kind == "tool_call")
-    )
-    judged = sum(1 for e in earlier if json.loads(e.payload_json).get("name") == "judge")
-    points = critic.criticise(rc.client, b, look, png, rc.tool.run_id)
+    ledger = list(rc.tool.session.scalars(select(RunEvent).where(RunEvent.run_id == rc.tool.run_id)))
+    judged = sum(1 for e in ledger if e.kind == "tool_call" and json.loads(e.payload_json).get("name") == "judge")
+    points = critic.criticise(rc.client, b, look, png, rc.tool.run_id, svg, _asked(ledger))
     out: dict[str, Any] = {}
     if points:
         out["art_director"] = [f"{p['severity']}: {p['fix']}" for p in points]
@@ -239,6 +237,22 @@ def _advice(b: DiagramBrief, rc: ReaderContext, png: bytes, before: bytes | None
     return out
 
 
+def _asked(ledger: list[RunEvent]) -> tuple[str, ...]:
+    """The art director's points from the run's last judgement that carried any."""
+    for event in sorted(ledger, key=lambda e: e.seq, reverse=True):
+        if event.kind != "tool_result":
+            continue
+        try:
+            got: Any = json.loads(str(cast("dict[str, Any]", json.loads(event.payload_json)).get("text") or ""))
+        except ValueError:
+            continue
+        problems = cast("dict[str, Any]", got).get("problems") if isinstance(got, dict) else None
+        asked = tuple(str(p) for p in cast("list[Any]", problems or []) if str(p).startswith("art director"))
+        if asked:
+            return asked
+    return ()
+
+
 def judge_passes(v: Verdict) -> tuple[bool, list[str]]:
     kept = v.get("verdict") == "better"
     why = (
@@ -248,7 +262,7 @@ def judge_passes(v: Verdict) -> tuple[bool, list[str]]:
     )
     if v.get("worst_part"):
         why.append(f"worst: {v['worst_part']} ({v.get('worst_element') or 'the picture as a whole'})"[:240])
-    why += [f"art director, {p}"[:420] for p in cast("list[str]", v.get("art_director") or [])]
+    why += [f"art director, {p}"[:920] for p in cast("list[str]", v.get("art_director") or [])]
     if clip := cast("dict[str, float]", v.get("clip") or {}):
         was = f" (the approved drawing before: {clip['approved_before']})" if "approved_before" in clip else ""
         why.append(f"CLIP likeness to the subject: {clip['this']}{was}")
