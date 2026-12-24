@@ -4,6 +4,9 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-24: Python 3.13 or later
 
+**Authoring names missing artwork instead of blocking.** Asked: build templates that reference pictures not made yet.
+- `authoring/kinds/round_template.py`: the author is told the `picture:`, `diagram:` and `scene:` names and `extensions.assets`.
+
 **Generator change requests say their kind, are shown to later runs, and can be closed.** Asked: any tweaks to the request tool.
 - `authoring/kinds/round_template.py`: `kind` (fault, option, redesign); `preview` lists the open requests for the generator; the author is told what `held_out` means.
 - `roundreview/harness.py`: the reviewer is told the same.
