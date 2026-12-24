@@ -47,7 +47,8 @@ export interface paths {
         /** Get Authoring Runs */
         get: operations["get_authoring_runs_api_authoring_get"];
         put?: never;
-        post?: never;
+        /** Post Authoring */
+        post: operations["post_authoring_api_authoring_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3105,12 +3106,16 @@ export interface components {
              * @enum {string}
              */
             sandbox_runner: "auto" | "monty" | "subprocess" | "eryx" | "quickjs";
+            /** Service Url */
+            service_url: string;
             /** Story Judge Model */
             story_judge_model: string;
             /** Story Model */
             story_model: string;
             /** Story Sanity Model */
             story_sanity_model: string;
+            /** Worker Parallel */
+            worker_parallel: string;
         };
         /** StrataAgentSystemInfo */
         StrataAgentSystemInfo: {
@@ -3141,6 +3146,46 @@ export interface components {
             version: string;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * SubmitIn
+         * @description An authoring run to queue. The Flashtap server is the service's own: a caller only says whether to submit a draft.
+         */
+        SubmitIn: {
+            /** Brief */
+            brief: {
+                [key: string]: unknown;
+            };
+            /**
+             * Draft
+             * @default true
+             */
+            draft: boolean;
+            /** Experiment */
+            experiment?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "round_template" | "round_spec";
+            /**
+             * Max Cost Usd
+             * @default 1
+             */
+            max_cost_usd: number;
+            /** Max Minutes */
+            max_minutes?: number | null;
+            /**
+             * Max Turns
+             * @default 24
+             */
+            max_turns: number;
+            /** Models */
+            models?: {
+                [key: string]: string;
+            };
+            /** Version */
+            version?: string | null;
         };
         /**
          * SvgComplexity
@@ -3729,6 +3774,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthoringRunRow"][];
+                };
+            };
+        };
+    };
+    post_authoring_api_authoring_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
