@@ -1,15 +1,13 @@
-"""Queueing authoring on the service (`POST /api/authoring`, `strata-agent submit`) and the worker's parallel slots."""
+"""Queueing authoring on the service (`POST /api/authoring`, `strata-agent submit`)."""
 
 import json
-import threading
-from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from sqlalchemy.orm import Session
 
-from strataagent import cli, service, worker
+from strataagent import cli, service
 from strataagent.authoring import submit
 
 
@@ -52,39 +50,6 @@ def test_submit_without_a_draft_names_no_flashtap(monkeypatch: pytest.MonkeyPatc
     seen = _queued(monkeypatch)
     submit.submit(cast(Session, None), submit.SubmitIn(kind="round_template", brief={}, draft=False, version="live"))
     assert seen["brief"] == {"_flashtap_url": "", "base_version": "live"}
-
-
-def test_slots_drive_side_by_side_and_take_no_more_than_their_size():
-    started = threading.Barrier(3, timeout=10)
-    release = threading.Event()
-    driven: list[int] = []
-
-    def drive(_s: Session, run_id: int) -> None:
-        driven.append(run_id)
-        started.wait()
-        release.wait(10)
-
-    slots = worker.Slots(2, lambda: nullcontext(cast(Session, None)), drive)
-    assert slots.offer(1)
-    assert not slots.offer(1)
-    assert slots.offer(2)
-    assert not slots.offer(3)
-    started.wait()
-    assert slots.busy() == {1, 2}
-    release.set()
-    slots.close()
-    assert slots.busy() == set()
-    assert sorted(driven) == [1, 2]
-
-
-def test_a_failed_drive_frees_its_slot():
-    def drive(_s: Session, _run_id: int) -> None:
-        raise RuntimeError("boom")
-
-    slots = worker.Slots(1, lambda: nullcontext(cast(Session, None)), drive)
-    assert slots.offer(1)
-    slots.close()
-    assert slots.busy() == set()
 
 
 def test_the_submit_command_posts_the_brief_and_waits(

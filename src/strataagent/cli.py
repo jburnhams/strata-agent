@@ -4,6 +4,7 @@ Keel Core commands: `run` (queue a run), `runs` (list runs), `trace` (export tra
 import argparse
 import json
 import os
+import shlex
 import sys
 import threading
 import time
@@ -15,6 +16,7 @@ from strata_python import cli as shared
 from strata_python.tasks import Ticker
 
 from strataagent import __version__, clients, db, engine, llm, service, settings, store, worker
+from strataagent import slots as slots_module
 from strataagent.authoring import submit as authoring_submit
 from strataagent.models import ReportCluster
 from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, TeamRule
@@ -85,6 +87,11 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_worker(args: argparse.Namespace) -> int:
+    if args.run is not None:  # one slot's job
+        with db.session() as s:
+            worker.step_one(s, args.run)
+        return 0
+
     from strataagent import reportclusters, reviewretro
     from strataagent.reviewdata import hints
 
@@ -98,7 +105,12 @@ def cmd_worker(args: argparse.Namespace) -> int:
         retros = reviewretro.AutoRetrospect(session_factory=None if args.once else new_session)
 
         parallel = settings.worker_parallel() if args.parallel is None else args.parallel
-        slots = worker.Slots(parallel, new_session) if parallel > 1 and not args.once else None
+        reviews = shlex.split(settings.worker_review_command())
+        slots = (
+            slots_module.Slots(parallel, Path(settings.SETTINGS.home()) / "slots", reviews)
+            if (parallel > 1 or reviews) and not args.once
+            else None
+        )
 
         def _pass() -> None:
             with db.session() as s:
@@ -120,8 +132,6 @@ def cmd_worker(args: argparse.Namespace) -> int:
             threading.Event().wait()
         except KeyboardInterrupt:  # pragma: no cover
             ticker.stop()
-            if slots is not None:
-                slots.close(wait=False)
         return 0  # pragma: no cover
 
 
@@ -1361,6 +1371,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     r.set_defaults(fn=cmd_run)
 
     wk = sub.add_parser("worker", help="drive queued runs and poll parked strata-models batch jobs")
+    wk.add_argument("--run", type=int, help="drive this one run and exit (what a slot does)")
     wk.add_argument("--once", action="store_true", help="run one pass and exit")
     wk.add_argument("--poll-s", type=float, default=10.0, help="seconds between passes")
     wk.add_argument(
@@ -1937,3 +1948,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     shared.add_openapi(sub, create_app)
     a = p.parse_args(argv)
     return a.fn(a)
+
+
+if __name__ == "__main__":  # a worker slot starts its job this way
+    sys.exit(main())

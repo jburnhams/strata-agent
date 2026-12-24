@@ -31,6 +31,7 @@ export const defaultSettings: Settings = {
   acp_reserve_percent: '10',
   service_url: 'http://127.0.0.1:8360',
   worker_parallel: '1',
+  worker_review_command: '',
   models_url: 'http://127.0.0.1:8366',
   default_model: 'claude-haiku',
   default_priority: 'normal',

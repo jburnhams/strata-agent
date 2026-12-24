@@ -5865,6 +5865,10 @@
      "worker_parallel": {
       "title": "Worker Parallel",
       "type": "string"
+     },
+     "worker_review_command": {
+      "title": "Worker Review Command",
+      "type": "string"
      }
     },
     "required": [
@@ -5935,6 +5939,7 @@
      "llm_backend",
      "service_url",
      "worker_parallel",
+     "worker_review_command",
      "review_llm_backend",
      "acp_models",
      "acp_groups",

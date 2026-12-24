@@ -174,6 +174,12 @@ To limit a run's time use `author ... --max-minutes N` (`RunBudgets.max_seconds`
 ## Queueing on the running service
 
 `strata-agent submit <kind> <brief.json>` posts to `POST /api/authoring`, which prepares the brief and queues the run; the worker drives it,
-`worker_parallel` runs at a time, with the same gate, saved candidates and draft submission as `author`. Only `round_template` and `round_spec`
+each in a slot of its own, with the same gate, saved candidates and draft submission as `author`. Only `round_template` and `round_spec`
 are accepted, since other kinds' briefs name files. The Flashtap server is the service's `FLASHTAP_URL`; `--no-draft` submits nothing.
 `--wait` polls until the run ends. A worker restart leaves a run to be taken up from its checkpoint once its lease lapses.
+
+## Slots
+
+The worker has `worker_parallel` slots. A queued run (`worker --run ID`) and a queued pull request review (`worker_review_command`) each
+take one, as a process of their own, reviews first. A slot is a lock on a file in `~/.strata-agent/slots`, held by the job, so restarting
+the worker does not lose count of jobs that carry on (the unit needs `KillMode=process` for them to).

@@ -3116,6 +3116,8 @@ export interface components {
             story_sanity_model: string;
             /** Worker Parallel */
             worker_parallel: string;
+            /** Worker Review Command */
+            worker_review_command: string;
         };
         /** StrataAgentSystemInfo */
         StrataAgentSystemInfo: {
