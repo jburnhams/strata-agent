@@ -97,6 +97,11 @@ Diagrams (`strata-agent diagram`, see docs/diagrams.md; a picture drawn to a wri
                       A diagram run only uses the free groups (`free`, `free:<model>`, `free-small`...); a paid model is refused unless `--allow-paid`.
   sandbox_runner  sandbox agents' code tools run Python in: auto (Monty, else a subprocess), monty, subprocess, eryx or quickjs
   etch_url            the Etch service the art director looks reference pictures up in (default: the local one)
+  etch_grade_model    model that grades an Etch first draft 1-10 (empty, the default: off). With it on, a draft by
+                      etch_draft_author is drawn once; graded etch_redraw_at or lower, it is drawn again by etch_redraw_author.
+  etch_draft_author   the author model whose Etch drawings are graded (default acp-haiku)
+  etch_redraw_author  the author of the second drawing (default acp-sonnet; must be in etch-service.json's allowed_models)
+  etch_redraw_at      the highest grade that is still drawn again, 0 to 10 (default 6)
   diagram_font        path of a .ttf or .otf file the renderer draws labels in, instead of the bundled font for the brief's family (Instrument
                       Sans, flashtap's face, the default; or Geist, strata-react's). The renderer never uses system fonts. `--font` overrides it.
 
@@ -461,6 +466,10 @@ SETTINGS = Settings(
         Setting("diagram_retrospective_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("diagram_font", default=""),
         Setting("etch_url", default="http://127.0.0.1:8376", normalise=non_empty),
+        Setting("etch_grade_model", default=""),
+        Setting("etch_draft_author", default="acp-haiku", normalise=non_empty),
+        Setting("etch_redraw_author", default="acp-sonnet", normalise=non_empty),
+        Setting("etch_redraw_at", default="6", choices=[str(n) for n in range(11)]),
         Setting("sandbox_runner", default="auto", choices=["auto", "monty", "subprocess", "eryx", "quickjs"]),
         Setting("story_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("story_judge_model", default="free:iceman-contributor-free-opencode-api", normalise=non_empty),
@@ -751,6 +760,22 @@ def diagram_retrospective_model() -> str:
 def etch_url() -> str:
     """Where the art director looks up reference pictures."""
     return SETTINGS.get("etch_url").rstrip("/")
+
+
+def etch_grade_model() -> str:
+    return SETTINGS.get("etch_grade_model").strip()
+
+
+def etch_draft_author() -> str:
+    return SETTINGS.get("etch_draft_author")
+
+
+def etch_redraw_author() -> str:
+    return SETTINGS.get("etch_redraw_author")
+
+
+def etch_redraw_at() -> int:
+    return int(SETTINGS.get("etch_redraw_at"))
 
 
 def diagram_font() -> str:

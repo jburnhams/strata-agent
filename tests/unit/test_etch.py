@@ -540,3 +540,87 @@ def test_a_run_that_passed_nothing_hands_over_its_best_attempt(api: TestClient):
         s.commit()
     got = api.get(f"/api/etch/drawings/{body['id']}", headers=AUTH).json()
     assert (got["status"], got["failure_code"], got["candidate"]["version"]) == ("succeeded", "best_attempt", 1)
+
+
+STRONG = "strong-author-model"
+
+
+@pytest.fixture
+def grading(db_env: str, started: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    from strataagent.server.app import create_app
+
+    write_config(allowed_models=[FREE, JUDGE, STRONG])
+    for name, value in (("etch_grade_model", "grader"), ("etch_draft_author", FREE), ("etch_redraw_author", STRONG)):
+        monkeypatch.setenv(f"STRATA_AGENT_{name.upper()}", value)
+    with TestClient(create_app()) as c:
+        yield c
+
+
+def graded(drawing_id: str, score: int) -> None:
+    from sqlalchemy import select
+
+    from strataagent import db
+    from strataagent.models import AuthoringReading
+
+    finish(drawing_id, passed=True)
+    with db.session() as s:
+        cand = s.scalars(select(AuthoringCandidate).order_by(AuthoringCandidate.id.desc())).first()
+        assert cand is not None
+        s.add(AuthoringReading(candidate_id=cand.id, reader="judge", ok=True, detail_json=json.dumps({"grade": score})))
+        s.commit()
+
+
+def fetch(api: TestClient, drawing: str) -> dict[str, Any]:
+    return api.get(f"/api/etch/drawings/{drawing}", headers=AUTH).json()
+
+
+def test_a_draft_graded_well_is_the_drawing(grading: TestClient, started: list[dict[str, Any]]):
+    drawing = grading.post("/api/etch/drawings", json=request_body(), headers=AUTH).json()["id"]
+    assert started[0]["brief"]["_grade"] == "grader"
+    graded(drawing, 7)
+    assert fetch(grading, drawing)["status"] == "succeeded"
+    assert len(started) == 1
+
+
+def test_a_draft_graded_low_is_drawn_again_once_by_the_stronger_author(
+    grading: TestClient, started: list[dict[str, Any]]
+):
+    drawing = grading.post("/api/etch/drawings", json=request_body(), headers=AUTH).json()["id"]
+    graded(drawing, 6)
+    again = fetch(grading, drawing)
+    assert again["status"] == "running"
+    assert started[1]["models"] == {"author": STRONG, "judge": JUDGE}
+    assert started[1]["brief"]["_single"] is True
+    assert "_grade" not in started[1]["brief"]
+    finish(drawing, passed=True, artifact={"svg": SVG.replace('width="9"', 'width="8"')})
+    done = fetch(grading, drawing)
+    assert done["status"] == "succeeded"
+    assert 'width="8"' in done["candidate"]["svg"]
+    assert done["attempt"] == 1
+    assert len(started) == 2
+
+
+def test_a_draft_that_passed_nothing_is_drawn_again_and_kept_if_that_fails_too(
+    grading: TestClient, started: list[dict[str, Any]]
+):
+    drawing = grading.post("/api/etch/drawings", json=request_body(), headers=AUTH).json()["id"]
+    graded(drawing, 3)
+    assert fetch(grading, drawing)["status"] == "running"
+    finish(drawing, passed=False, status="failed")
+    done = fetch(grading, drawing)
+    assert done["status"] == "succeeded"
+    assert done["candidate"]["svg"] == SVG
+    other = grading.post("/api/etch/drawings", json=request_body("k9"), headers=AUTH).json()["id"]
+    finish(other, passed=False)
+    assert fetch(grading, other)["status"] == "running"
+    assert len(started) == 4
+
+
+def test_only_the_draft_author_is_graded_and_only_with_an_allowed_redraw_author(
+    grading: TestClient, started: list[dict[str, Any]]
+):
+    body = request_body("k2", models={"author": JUDGE, "judge": JUDGE})
+    assert grading.post("/api/etch/drawings", json=body, headers=AUTH).status_code == 202
+    write_config()  # the redraw author is no longer allowed
+    assert grading.post("/api/etch/drawings", json=request_body("k3"), headers=AUTH).status_code == 202
+    assert all("_grade" not in call["brief"] for call in started)

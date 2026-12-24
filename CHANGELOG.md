@@ -7,6 +7,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 **A template author can ask for the generator to be changed and stop** (branch `claude/generator-change-request`)
 Asked: let the author mark a run as needing generator work early, with the generator's name and parameters, as a request to change it.
 
+- Etch drawings can be graded: with `etch_grade_model` set, a draft by `etch_draft_author` is drawn once and scored 1-10, and at `etch_redraw_at` or lower it is drawn again by `etch_redraw_author`.
 - `src/strataagent/authoring/kinds/round_template.py`: new tool `RequestGeneratorChange` files a blocker problem report on `generator:<ref>@<version>` with its parameter schema and the parameters set; the prompt says when to use it.
 - `src/strataagent/authoring/tools.py`: after such a request `Complete` 'blocked' needs no three versions.
 - `tests/unit/test_authoring_round_template.py`: covers the report, the refusals and the rebuild.

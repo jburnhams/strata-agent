@@ -9,13 +9,14 @@ its run is only queued here and the worker draws it. Free models only means an a
 import datetime
 import hashlib
 import json
+import logging
 import re
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from pydantic import Field, SecretStr
-from sqlalchemy import select
+from sqlalchemy import CursorResult, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
@@ -29,6 +30,7 @@ from strataagent.etch.adapter import compile_brief
 from strataagent.etch.contract import Candidate, ConsumeDrawing, DrawingStatus, DrawingVerdict, SubmitDrawing
 from strataagent.models import AgentRun, AuthoringCandidate, AuthoringReading, AuthoringRun, EtchRequest
 
+log = logging.getLogger(__name__)
 MAX_SVG_BYTES = 1024 * 1024
 CONFIG_FILE = "etch-service.json"
 
@@ -66,8 +68,9 @@ def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
-def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
-    """Start the authoring run for this request; it parks at its first model call for a worker to resume."""
+def _start(s: Session, request: SubmitDrawing, config: EtchSettings, *, redraw: bool = False) -> int:
+    """Start the authoring run for this request; it parks at its first model call for a worker to resume. With grading
+    on, a draft by the draft author is scored, and `redraw` is the second drawing by the stronger one."""
     allowed = set(config.allowed_models)
     for role, model in (("author", request.models.author), ("judge", request.models.judge)):
         if model not in allowed:
@@ -82,6 +85,11 @@ def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
         max_turns=request.budget.max_turns, max_cost_usd=cap, max_tokens_in=request.budget.max_tokens_in
     )
     models = {"author": request.models.author, "judge": request.models.judge}
+    if redraw:
+        models["author"] = settings.etch_redraw_author()
+        brief["_single"] = True
+    elif grader := _grader(request, config):
+        brief["_grade"] = grader
     if any(
         clients.over_acp(model) for model in models.values()
     ):  # an agent answers at once: leave the run to the worker
@@ -101,6 +109,48 @@ def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
         template_name="authoring.etch",
     )
     return result.authoring_run_id
+
+
+def _grader(request: SubmitDrawing, config: EtchSettings) -> str:
+    """The model that grades this request's draft, or empty when it is not one to grade."""
+    grader = settings.etch_grade_model()
+    if not grader or request.authoring_kind != "diagram_svg" or request.models.author != settings.etch_draft_author():
+        return ""
+    if settings.etch_redraw_author() not in config.allowed_models:
+        log.warning("not grading: the redraw author %s is not in allowed_models", settings.etch_redraw_author())
+        return ""
+    return grader
+
+
+def _needs_redraw(s: Session, run: AuthoringRun) -> bool:
+    """Whether this finished run is a graded draft that is not good enough: scored low, or nothing passed at all."""
+    if not json.loads(run.brief_json).get("_grade"):
+        return False
+    if run.passed_candidate_id is None:
+        return True
+    for reading in s.scalars(select(AuthoringReading).where(AuthoringReading.candidate_id == run.passed_candidate_id)):
+        score = json.loads(reading.detail_json).get("grade")
+        if isinstance(score, int):
+            return score <= settings.etch_redraw_at()
+    return False  # the grader could not be had: keep the draft
+
+
+def _redraw(s: Session, row: EtchRequest, run: AuthoringRun, request: SubmitDrawing) -> None:
+    """Draw it again with the stronger author. Two readers may arrive together: one wins and the other's run is stopped."""
+    old = run.id
+    run_id = _start(s, request, configuration(), redraw=True)
+    history = json.loads(row.previous_authoring_runs_json)
+    won = s.execute(
+        update(EtchRequest)
+        .where(EtchRequest.id == row.id, EtchRequest.authoring_run_id == old)
+        .values(authoring_run_id=run_id, previous_authoring_runs_json=json.dumps([*history, old]), updated=_now())
+    )
+    if cast("CursorResult[Any]", won).rowcount == 0:
+        saved = s.get(AuthoringRun, run_id)
+        if saved is not None and saved.run_id:
+            engine.fail_run(s, saved.run_id, "Duplicate Etch redraw.", commit=False)
+    s.commit()
+    s.refresh(row)
 
 
 def accept(s: Session, request: SubmitDrawing) -> DrawingStatus:
@@ -219,7 +269,27 @@ def status(s: Session, drawing_id: str) -> DrawingStatus:
     # A background the request asked for stays; only the look's own ground is dropped.
     asked = request.definition.background != type(request.definition).model_fields["background"].default
     look = request.look.name if request.look and not asked else ""
+    if (
+        run is not None
+        and row.cancelled_at is None
+        and run.status in engine.TERMINAL_STATUSES
+        and agent is not None
+        and agent.status in engine.TERMINAL_STATUSES
+        and _needs_redraw(s, run)
+    ):
+        _redraw(s, row, run, request)
+        run = s.get_one(AuthoringRun, row.authoring_run_id)
+        agent = s.get(AgentRun, run.run_id) if run.run_id else None
     candidate = _candidate(s, run, look) if run is not None else None
+    # A redraw that came to nothing: the graded draft is still worth a person's look.
+    if (
+        candidate is None
+        and run is not None
+        and run.status in engine.TERMINAL_STATUSES
+        and json.loads(run.brief_json).get("_single")
+        and (history := json.loads(row.previous_authoring_runs_json))
+    ):
+        candidate = _candidate(s, s.get_one(AuthoringRun, history[-1]), look)
     code: str | None = None
     detail: str | None = None
     if row.cancelled_at is not None:

@@ -3006,6 +3006,17 @@ export interface components {
             diagram_model: string;
             /** Diagram Retrospective Model */
             diagram_retrospective_model: string;
+            /** Etch Draft Author */
+            etch_draft_author: string;
+            /** Etch Grade Model */
+            etch_grade_model: string;
+            /**
+             * Etch Redraw At
+             * @enum {string}
+             */
+            etch_redraw_at: "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10";
+            /** Etch Redraw Author */
+            etch_redraw_author: string;
             /** Etch Url */
             etch_url: string;
             /** Lesson Judge Model */

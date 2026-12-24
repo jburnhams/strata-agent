@@ -12,6 +12,7 @@ SVGThinker starts no better than the agent alone; the code-mode profile no bette
 part-wise tools, code mode, the profile ladder, section sub-agents and the specialist drawing model."""
 
 import json
+import logging
 import re
 from collections.abc import Mapping
 from typing import Any, cast
@@ -27,6 +28,7 @@ from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import Artifact, RunEvent
 from strataagent.redraw.judge import settles
 
+log = logging.getLogger(__name__)
 MAX_JUDGEMENTS = harness.MAX_JUDGEMENTS
 _GROUND = re.compile(r"<(?:\w+:)?rect\b[^>]*\bdata-bg=\"1\"[^>]*/>")
 
@@ -185,6 +187,10 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
             "reason": "Your step broke a position the approved drawing had right: " + "; ".join(broken) + ".",
         }
     look = looks.resolve(b.look) if b.look else None
+    if brief.get("_single"):  # a redraw after a low grade: one draft, nothing left to compare it with
+        return {"verdict": "better", "done": "yes"}
+    if (grader := brief.get("_grade")) and rc.client is not None:
+        return _grade(b, rc, candidate, str(grader))
     if look is not None and look.critic and rc.client is not None:
         loose = _loose(b, now_text, now_report, files)
         earlier = previous if approved is not None else None
@@ -239,6 +245,21 @@ def _loose(b: DiagramBrief, svg: str, report: checks.CheckReport, files: list[st
         for ground in ("#ffffff", "#000000")
     ]
     return critic.loose_parts(on[0], on[1], report.boxes, b.width)
+
+
+def _grade(b: DiagramBrief, rc: ReaderContext, png: bytes, model: str) -> Verdict:
+    """A first draft is kept and only scored: whoever asked decides from the score whether to draw it again."""
+    rc.tool.session.commit()
+    out: dict[str, Any] = {"verdict": "better", "done": "yes"}
+    try:
+        got = critic.grade(
+            rc.tool.session, cast(llm.LlmClient, rc.client), b, png, model,
+            parent_run_id=rc.tool.run_id, artifact_root=rc.tool.artifact_root,
+        )  # fmt: skip
+    except (llm.LlmError, ValueError) as e:  # an ungraded draft is still a draft
+        log.warning("no grade: %s", e)
+        return out
+    return {**out, "grade": got.score, "problem": got.problem}
 
 
 def _art_director(

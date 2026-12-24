@@ -272,6 +272,67 @@ def review(
     return parse(str(outcome.get("summary") or ""))
 
 
+GRADE_TEMPLATE = "diagram.grade"
+GRADE_SYSTEM = "You grade emoji drawings. Judge only the overall picture, not details."
+
+
+@dataclass
+class Grade:
+    score: int  # 1 to 10, 10 as good as a phone emoji
+    problem: str
+
+
+def parse_grade(text: str) -> Grade:
+    """The grader's JSON. Raises ValueError when there is no score."""
+    start, end = text.find("{"), text.rfind("}")
+    data: Any = json.loads(text[start : end + 1]) if 0 <= start < end else None
+    score: Any = cast("dict[str, Any]", data).get("score") if isinstance(data, dict) else None
+    if not isinstance(score, int | float):
+        raise ValueError(f"the grader gave no score: {text[:200]}")
+    return Grade(round(score), str(cast("dict[str, Any]", data).get("problem") or "")[:600])
+
+
+def grade(
+    s: Session,
+    client: llm.LlmClient,
+    brief: DiagramBrief,
+    png: bytes,
+    model: str,
+    *,
+    parent_run_id: int | None = None,
+    artifact_root: Path | None = None,
+) -> Grade:
+    """One look at the whole picture and a score: whether a first draft is good enough to keep."""
+    ref = artifacts.store_bytes(
+        s, png, kind="diagram_render", media_type="image/png", produced_by_run_id=parent_run_id, root=artifact_root
+    ).sha256
+    task = (
+        f"This is a children's emoji drawing meant to show: {subject(brief)}. It is a simple flat style; missing small "
+        "detail is fine. Look at the whole picture once, as a child would. Is the thing itself drawn convincingly (right "
+        'overall shape, proportions, parts joined)? Finish by calling Complete with status "done" and, as the summary, '
+        'only the JSON {"problem": "the biggest structural problem, or none", "score": 1-10 where 10 is as good as a phone '
+        "emoji, 7 is fine to use, 4 is clearly off}."
+    )
+    spec = engine.RunSpec(
+        template_name=GRADE_TEMPLATE,
+        system_prompt=GRADE_SYSTEM,
+        model=model,
+        initial_user_message=task,
+        initial_image_refs=[ref],
+        max_tokens=4000,
+        budgets=engine.RunBudgets(max_turns=4),
+    )
+    run = engine.create_run(s, spec, parent_run_id=parent_run_id)
+    done = engine.drive_or_yield(
+        s, run.id, llm_client=client, tools=ToolGroup([make_complete_tool()]), artifact_root=artifact_root
+    )
+    row = done or s.get_one(AgentRun, run.id)
+    outcome = cast("dict[str, Any]", json.loads(row.outcome_json or "{}"))
+    if row.status != "done":
+        raise ValueError(str(outcome.get("error") or f"the grader's run ended {row.status}"))
+    return parse_grade(str(outcome.get("summary") or ""))
+
+
 def clip_score(brief: DiagramBrief, pngs: list[bytes]) -> list[float]:
     """CLIP similarity of each picture to a plain description of the subject; empty when it cannot be had in time."""
     text = f"a {subject(brief)}, emoji icon"

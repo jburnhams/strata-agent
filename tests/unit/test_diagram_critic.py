@@ -232,3 +232,39 @@ def test_earlier_reviews_are_weighed_from_the_ledger():
         result(1, ["art director, major: x", "art director, minor: y", "CLIP likeness to the subject: 0.4"]),
     ]
     assert diagram_svg._weights(cast(Any, ledger)) == [11, None]  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_grade_is_read_from_the_grader_and_junk_is_refused():
+    assert critic.parse_grade('x {"score": 6.4, "problem": "no neck"} y') == critic.Grade(6, "no neck")
+    with pytest.raises(ValueError, match="no score"):
+        critic.parse_grade("fine")
+
+
+def _scored(rc: Any) -> Any:
+    from strataagent.authoring.kinds import diagram_svg
+
+    return diagram_svg._grade(cast(Any, None), rc, b"", "g")  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_redraw_passes_unjudged_and_a_draft_is_only_scored(db_env: str, monkeypatch: pytest.MonkeyPatch):
+    rc: Any = SimpleNamespace(
+        tool=SimpleNamespace(session=SimpleNamespace(commit=lambda: None), run_id=1, artifact_root=None),
+        client=object(),
+    )
+
+    def lumpy(*a: Any, **k: Any) -> critic.Grade:
+        return critic.Grade(4, "lumpy")
+
+    monkeypatch.setattr(critic, "grade", lumpy)
+    assert _scored(rc) == {
+        "verdict": "better",
+        "done": "yes",
+        "grade": 4,
+        "problem": "lumpy",
+    }
+
+    def broken(*a: Any, **k: Any) -> Any:
+        raise ValueError("down")
+
+    monkeypatch.setattr(critic, "grade", broken)
+    assert _scored(rc) == {"verdict": "better", "done": "yes"}
