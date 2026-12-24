@@ -23,12 +23,16 @@ from strata_python.contracts import ApiModel
 from strataagent import clients, engine, settings
 from strataagent.authoring import runner as authoring
 from strataagent.authoring import verdicts
+from strataagent.authoring.kind import Kind
 from strataagent.authoring.verdicts import VerdictOut
 from strataagent.diagrams import looks
 from strataagent.etch.adapter import compile_brief
 from strataagent.etch.contract import Candidate, ConsumeDrawing, DrawingStatus, DrawingVerdict, SubmitDrawing
 from strataagent.models import AgentRun, AuthoringCandidate, AuthoringReading, AuthoringRun, EtchRequest
 
+# One write, one retry and Complete, with room for a refused call.
+ONE_REPLY_TURNS = 8
+CHECKED_TURNS = 12  # a write, four edits and Complete, with room for refused calls
 MAX_SVG_BYTES = 1024 * 1024
 CONFIG_FILE = "etch-service.json"
 
@@ -66,6 +70,22 @@ def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+def _unjudged(author: str, kind: str, brief: dict[str, Any]) -> tuple[Kind, int] | None:
+    """The kind and turn limit for a drawing by the strong author, who answers to code checks and to no judge; None for
+    anyone else's. A child-vivid emoji with no labels is one reply; anything else may also edit."""
+    if kind != "diagram_svg" or author != settings.etch_one_reply_author():
+        return None
+    from strataagent.authoring.kinds import diagram_checked, diagram_solo
+
+    try:
+        look = looks.resolve(str(brief.get("look") or "")).name
+    except ValueError:
+        look = ""
+    if look == diagram_solo.LOOK and not brief.get("labels"):
+        return diagram_solo.KIND, ONE_REPLY_TURNS
+    return diagram_checked.KIND, CHECKED_TURNS
+
+
 def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
     """Start the authoring run for this request; it parks at its first model call for a worker to resume."""
     allowed = set(config.allowed_models)
@@ -78,9 +98,10 @@ def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
         authoring_kind=request.authoring_kind,
         look=request.look.name if request.look else "",
     )
-    budgets = engine.RunBudgets(
-        max_turns=request.budget.max_turns, max_cost_usd=cap, max_tokens_in=request.budget.max_tokens_in
-    )
+    max_turns = request.budget.max_turns
+    if unjudged := _unjudged(request.models.author, kind.name, brief):
+        kind, max_turns = unjudged[0], min(max_turns, unjudged[1])
+    budgets = engine.RunBudgets(max_turns=max_turns, max_cost_usd=cap, max_tokens_in=request.budget.max_tokens_in)
     models = {"author": request.models.author, "judge": request.models.judge}
     if any(
         clients.over_acp(model) for model in models.values()
@@ -95,7 +116,7 @@ def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
         models=models,
         priority="low",
         allow_parked=True,
-        max_turns=request.budget.max_turns,
+        max_turns=max_turns,
         max_cost_usd=cap,
         budgets=budgets,
         template_name="authoring.etch",

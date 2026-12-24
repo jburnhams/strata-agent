@@ -3006,6 +3006,8 @@ export interface components {
             diagram_model: string;
             /** Diagram Retrospective Model */
             diagram_retrospective_model: string;
+            /** Etch One Reply Author */
+            etch_one_reply_author: string;
             /** Etch Url */
             etch_url: string;
             /** Lesson Judge Model */

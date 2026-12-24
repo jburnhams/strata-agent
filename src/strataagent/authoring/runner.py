@@ -336,7 +336,7 @@ def _prepare_authoring(
     if sess.kind is not kind:
         raise ValueError("artifact_session belongs to another kind.")
     sess.client = llm_client
-    sess.code_mode = code_mode or draw_code_mode()
+    sess.code_mode = code_mode or kind.code_mode or draw_code_mode()
     sess.report_problem = kind.report_faults or secrets.randbelow(100) < settings.authoring_report_problem_share()
     refs = store_sources(s, kind, sess.brief, sess, root)
     tools = build_tool_group(sess, ToolContext(session=s, run_id=0, artifact_root=root))
