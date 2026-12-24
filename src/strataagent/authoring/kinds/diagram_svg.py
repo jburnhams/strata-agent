@@ -21,7 +21,7 @@ from strata_python.svg import SvgValidationError, render
 from strataagent import settings
 from strataagent.authoring.kind import Kind, Reader, ReaderContext, Verdict, no_hiding, register
 from strataagent.authoring.svg_tools import raw_svg_tools
-from strataagent.diagrams import critic, fonts, harness, judge, looks, review, svgsource
+from strataagent.diagrams import checks, critic, fonts, harness, judge, looks, review, svgsource
 from strataagent.diagrams.brief import DiagramBrief
 from strataagent.models import RunEvent
 from strataagent.redraw.judge import settles
@@ -201,7 +201,9 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
         raise RuntimeError(f"the judge could not run: {e}") from e
     kept = v.verdict == "better"
     done = settles(v.verdict, v.done, kept)
-    advice = _advice(b, rc, now_text, candidate, previous if approved is not None else None) if kept else {}
+    advice = (
+        _advice(b, rc, _parts(b, now_report), candidate, previous if approved is not None else None) if kept else {}
+    )
     if done and advice.pop("hold", False):
         done = False
     advice.pop("hold", None)
@@ -218,7 +220,17 @@ def judge_reader(brief: Mapping[str, Any], artifact: Any, model: str, approved: 
     }
 
 
-def _advice(b: DiagramBrief, rc: ReaderContext, svg: str, png: bytes, before: bytes | None) -> dict[str, Any]:
+def _parts(b: DiagramBrief, report: checks.CheckReport) -> str:
+    """The picture's named parts and where each is drawn: enough to point at one without reading the code."""
+    lines: list[str] = []
+    for e in b.elements:
+        box = report.boxes.get(e.id)
+        where = f" (x {box[0]:.0f} to {box[2]:.0f}, y {box[1]:.0f} to {box[3]:.0f})" if box else ""
+        lines.append(f"- {e.id}: {e.what}{where}")
+    return "\n".join(lines)
+
+
+def _advice(b: DiagramBrief, rc: ReaderContext, parts: str, png: bytes, before: bytes | None) -> dict[str, Any]:
     """What the art director and CLIP make of a kept drawing, for a look that asks (`critic.py`)."""
     look = looks.resolve(b.look) if b.look else None
     if look is None or not look.critic or rc.client is None:
@@ -228,7 +240,7 @@ def _advice(b: DiagramBrief, rc: ReaderContext, svg: str, png: bytes, before: by
     asked = _asked(ledger)
     # The art director and CLIP can take minutes, longer than a transaction may sit idle (strata_python.db ends it).
     rc.tool.session.commit()
-    points = critic.criticise(rc.client, b, look, png, rc.tool.run_id, svg, asked)
+    points = critic.criticise(rc.client, b, look, png, rc.tool.run_id, parts, asked)
     out: dict[str, Any] = {}
     if points:
         out["art_director"] = [f"{p['severity']}: {p['fix']}" for p in points]

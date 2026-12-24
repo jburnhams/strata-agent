@@ -68,10 +68,20 @@ def test_a_major_point_holds_done_for_the_first_judgements_only(
     monkeypatch: pytest.MonkeyPatch, judged: int, severity: str, hold: bool
 ):
     events = [SimpleNamespace(kind="tool_call", seq=i, payload_json='{"name": "judge"}') for i in range(judged)]
-    session = SimpleNamespace(scalars=lambda _q: events, commit=lambda: None)
+
+    def scalars(_query: Any) -> list[SimpleNamespace]:
+        return events
+
+    def says(*_args: Any) -> list[dict[str, str]]:
+        return [{"severity": severity, "fix": "thicken"}]
+
+    def scores(*_args: Any) -> list[float]:
+        return [0.4, 0.3]
+
+    session = SimpleNamespace(scalars=scalars, commit=lambda: None)
     rc = ReaderContext(tool=SimpleNamespace(session=session, run_id=1), client=object())
-    monkeypatch.setattr(critic, "criticise", lambda *a: [{"severity": severity, "fix": "thicken"}])
-    monkeypatch.setattr(critic, "clip_score", lambda *a: [0.4, 0.3])
+    monkeypatch.setattr(critic, "criticise", says)
+    monkeypatch.setattr(critic, "clip_score", scores)
     got = diagram_svg._advice(brief(), rc, "<svg/>", b"now", b"before")  # pyright: ignore[reportPrivateUsage]
     assert got["hold"] is hold
     passed, why = diagram_svg.judge_passes({"verdict": "better", **got})

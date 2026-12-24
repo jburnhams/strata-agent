@@ -26,7 +26,6 @@ log = logging.getLogger(__name__)
 # Judgements (the first ones of a run) on which a major point keeps the run going; after these the judge alone says done.
 ROUNDS = 5
 MAX_POINTS = 4
-MAX_SVG = 16_000
 CLIP_TIMEOUT_S = 60
 CLIP_MODEL = "clip-vit-bigg"
 
@@ -35,7 +34,7 @@ def subject(brief: DiagramBrief) -> str:
     return brief.title.split("(")[0].strip() or brief.overview
 
 
-def prompt(brief: DiagramBrief, look: looks.Look, svg: str = "", earlier: tuple[str, ...] = ()) -> str:
+def prompt(brief: DiagramBrief, look: looks.Look, parts: str = "", earlier: tuple[str, ...] = ()) -> str:
     rules = "\n".join(f"- {line}" for line in (*look.guidelines, *(f"Avoid: {a}" for a in look.avoid)))
     return (
         f"You are a harsh art director. The picture is meant to show: {brief.overview}\n"
@@ -47,11 +46,10 @@ def prompt(brief: DiagramBrief, look: looks.Look, svg: str = "", earlier: tuple[
         "What it must show and must not (do not ask for anything that breaks these):\n"
         + "\n".join(f"- {r}" for r in brief.requirements)
         + (
-            "\nThe artist draws by editing this SVG, and is a weak draughtsman: vague advice is not acted on. Write each fix as "
-            "an instruction that can be typed in: name the element id, and give coordinates, sizes, radii or path points in "
-            f"the picture's own pixels ({brief.width} by {brief.height}), colours as hex from the drawing.\n"
-            f"```svg\n{svg[:MAX_SVG]}\n```"
-            if svg
+            "\nJudge what you see, not the code. The artist is a weak draughtsman and ignores vague advice, so say each change "
+            "plainly and exactly: which part, what shape it should be, where it goes and how big, as fractions of the picture "
+            f"or pixels ({brief.width} by {brief.height}). The parts, by name, with where each sits now:\n{parts}"
+            if parts
             else ""
         )
         + (
@@ -90,10 +88,10 @@ def criticise(
     look: looks.Look,
     png: bytes,
     run_id: int,
-    svg: str = "",
+    parts: str = "",
     earlier: tuple[str, ...] = (),
 ) -> list[dict[str, str]]:
-    content = [{"type": "text", "text": prompt(brief, look, svg, earlier)}, encode_image_block("image/png", png)]
+    content = [{"type": "text", "text": prompt(brief, look, parts, earlier)}, encode_image_block("image/png", png)]
     try:
         answer = client.complete(
             llm.LlmRequest(
