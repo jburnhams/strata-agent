@@ -27,7 +27,9 @@ class Slots:
     def _lock(self, path: Path) -> int | None:
         """An open descriptor holding `path`'s lock, or None when another process holds it."""
         if sys.platform == "win32":
-            raise RuntimeError("The worker's slots are POSIX file locks; run it with --parallel 1 and no review command.")
+            raise RuntimeError(
+                "The worker's slots are POSIX file locks; run it with --parallel 1 and no review command."
+            )
         import fcntl
 
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
