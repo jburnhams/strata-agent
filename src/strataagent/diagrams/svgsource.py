@@ -83,6 +83,21 @@ def _prop(el: ET.Element, name: str) -> str | None:
     return _style(el).get(name) or el.attrib.get(name)
 
 
+def _is_ground(el: ET.Element, brief: DiagramBrief) -> bool:
+    """A rect the author painted over the whole canvas in the brief's background colour: a second ground, which a look
+    stored without one would keep."""
+    a = el.attrib
+    return (
+        local(el.tag) == "rect"
+        and a.get("fill", "").strip().lower() == brief.background.lower()
+        and a.get("stroke", "none") == "none"
+        and a.get("x", "0") == "0"
+        and a.get("y", "0") == "0"
+        and a.get("width") in (str(brief.width), "100%")
+        and a.get("height") in (str(brief.height), "100%")
+    )
+
+
 def _normalise(root: ET.Element, brief: DiagramBrief) -> None:
     """The size, font and background are the brief's, whatever the author wrote: set on the root, and a background rect
     (marked `data-bg`, no id) is kept first, so a document written whole cannot lose the brief's background colour."""
@@ -105,7 +120,7 @@ def _normalise(root: ET.Element, brief: DiagramBrief) -> None:
                     for d in style.split(";")
                 ),
             )
-    for old in [el for el in root if el.attrib.get("data-bg")]:
+    for old in [el for el in root if el.attrib.get("data-bg") or _is_ground(el, brief)]:
         root.remove(old)
     bg = ET.Element(
         _q("rect"), {"data-bg": "1", "width": str(brief.width), "height": str(brief.height), "fill": brief.background}
