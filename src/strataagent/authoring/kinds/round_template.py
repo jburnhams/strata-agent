@@ -1080,9 +1080,11 @@ def _generator_change(session: Any, args: Mapping[str, Any]) -> dict[str, str] |
     # The registry's own account of the generator, so whoever changes it need not look it up or trust the author's memory.
     caps = cast(dict[str, Any], json.loads(session.sources.get("capabilities") or "{}"))
     generators = cast(list[dict[str, Any]], caps.get("generators") or [])
-    known: dict[str, Any] = next((g for g in generators if (g.get("ref"), g.get("version")) == (ref, version)), {})
+    known: dict[str, Any] = next(
+        (g for g in generators if (g.get("ref"), g.get("version")) == (ref, version)), dict[str, Any]()
+    )
     steps = cast(list[dict[str, Any]], artifact.get("steps") or [])
-    now = {"generator": spec.get("params") or {}, "steps": [s.get("params") or {} for s in steps]}
+    now: dict[str, Any] = {"generator": spec.get("params") or {}, "steps": [s.get("params") for s in steps]}
     return {
         "subject_name": f"generator:{ref}@{version}"[:120],
         "problem": said["missing"],
