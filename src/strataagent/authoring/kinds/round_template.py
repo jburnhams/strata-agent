@@ -57,14 +57,17 @@ that instead of trying variations.
 
 How to work, with few turns:
 1. `write` the full `RoundTemplate` JSON object (must set `"schema_version": 1` and `"id"` matching the brief), or `edit`
-   the canonical JSON text with exact replacements (each `before` occurring once).
+   the canonical JSON text with exact replacements (each `before` occurring once). That text is indented, one key a line:
+   edit a short fragment such as one key and its value. A step's `traps` are ids of the curriculum bundle's misconceptions,
+   not names of wrong tiles you would like.
 2. `check` runs Flashtap's 6-layer programmatic verifier in `draft` mode (200 seeds per step by default) and reports each
    error issue with `stage`, `code`, JSON Pointer `path`, optional `step`/`seed`, `message`, and `hint`. Follow each `path`
    and `hint` to fix every error; warnings are reported to human reviewers and do not block drafts.
 3. When `check` is clean, call `review` (builds a DB-backed review kit, captures screenshots and browser render checks from a
    throwaway Flashtap server, and runs blind `round-review`) and `sanity` (checks wording for children aged about 4 to 7 in
    England), together in one turn. Cure every blocking finding and every blocking render-check issue (`zero-size`, `overflow`,
-   `overlap`, `console_error`), then re-check and re-read.
+   `overlap`, `console_error`), then re-check and re-read. Each reader may be called only a few times: fix every listed
+   problem before the next reading.
 4. Call `Complete` with status 'done' only when `check`, `review`, and `sanity` all passed on the current JSON; account for
    every criterion. Passing drafts are saved to Flashtap as immutable `draft` revisions for a person to promote to `live` on
    `/kinds` — never assume your draft is live. If the brief requires a generator, mechanic, or input source that `capabilities`

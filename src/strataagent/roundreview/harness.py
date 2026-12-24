@@ -58,6 +58,12 @@ How to work:
    one that matches a word in the speech, the only plausible one.
 3. Then ShowKey: is the keyed answer right? Is any wrong tile arguably right? Are the wrong tiles slips a learner of this skill might
    make (a near number, a similar letter) or just silly or random? Is the feedback kind, accurate, and does it teach?
+   Things that slip through: the right answer always the same across rounds (always 'no', always 'True', always the first or
+   the longer tile); a drawing that itself shows the answer (a taller bar for the higher sound); matching with no spare piece,
+   so the last pair is forced. A tile that prints a candidate spelling gives nothing away unless the target word is printed
+   too. The board can carry labels and stimulus that ShowRound's text leaves out, and Solve sees only the text: judge a
+   picture round from the Screenshot. A screenshot is shown for one turn: pin it (InspectImage, pin=true) to compare boards,
+   and two rounds with the same screenshot reference are the same board.
 4. {listen_step}
 5. Compare the steps: do they climb (more tiles, larger numbers, shorter looks, aids taken away), and does each step ask the skill it is
    credited with, with its aids matched (a `heard` step credits hearing, an `unaided` step credits reading)? Is the first step easy

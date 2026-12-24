@@ -9,6 +9,8 @@ Counts, tallies, grids and drawings have no single keyed answer, so every attemp
 
 - `roundreview/kit.py`, `harness.py`: an object answer is marked by `flashtap kinds mark` (needs a kit made by the Flashtap
   that has it); a kit without it says "Not marked", never wrong. ShowRound gives the answer's shape.
+- Reviewer and template-author prompts take in what earlier runs learned (constant right answers, drawings that show the
+  answer, pinning screenshots, what `edit` matches).
 
 ## 2026-12-23
 
