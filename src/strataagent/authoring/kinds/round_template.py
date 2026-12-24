@@ -30,8 +30,25 @@ from sqlalchemy.orm import Session as DbSession
 
 from strataagent import artifacts, clients, settings
 from strataagent.authoring.diagnostics import complaints_of
-from strataagent.authoring.kind import REPORT_FAULTS, Kind, Reader, ReaderContext, Source, Verdict, register
-from strataagent.models import AgentRun, Artifact, AuthoringCandidate, AuthoringChoice, AuthoringReading, AuthoringRun
+from strataagent.authoring.kind import (
+    REPORT_FAULTS,
+    Kind,
+    Reader,
+    ReaderContext,
+    Source,
+    ToolBinding,
+    Verdict,
+    register,
+)
+from strataagent.models import (
+    AgentRun,
+    Artifact,
+    AuthoringCandidate,
+    AuthoringChoice,
+    AuthoringReading,
+    AuthoringRun,
+    ProblemReport,
+)
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 VERIFY_SEEDS = 200
@@ -53,7 +70,9 @@ First call `Read` / `Grep` on the sources listed in your brief:
 Generators differ in what they use. A step's `params` are merged over the generator's. A generator whose capability lists
 no `placeholders` writes its own prompt from the round and may ignore your wording, and may ignore an aid or a renderer
 too. `preview` shows what is really drawn: look before you rely on a setting, and when the generator ignores it, report
-that instead of trying variations.
+that instead of trying variations. When what the brief needs is something the generator draws or cannot do (too
+few different rounds, a fixed line, an ignored setting with no other way), call `RequestGeneratorChange` as soon as
+`preview` or `check` shows it, then `Complete` with status 'blocked'. Do not spend turns rewording around it.
 
 How to work, with few turns:
 1. `write` the full `RoundTemplate` JSON object (must set `"schema_version": 1` and `"id"` matching the brief), or `edit`
@@ -71,7 +90,7 @@ How to work, with few turns:
 4. Call `Complete` with status 'done' only when `check`, `review`, and `sanity` all passed on the current JSON; account for
    every criterion. Passing drafts are saved to Flashtap as immutable `draft` revisions for a person to promote to `live` on
    `/kinds` — never assume your draft is live. If the brief requires a generator, mechanic, or input source that `capabilities`
-   does not provide, try at least three versions or explain what is missing and call `Complete` with status 'blocked'.
+   does not provide, file `RequestGeneratorChange`, or try at least three versions or explain what is missing and call `Complete` with status 'blocked'.
 
 Never get a pass by hiding a problem. Do not remove or water down wording, a step, an aid, a choice, a trap or a level of
 difficulty only to silence a finding, and do not swap a line that names what was tapped for a vaguer one. A person must be
@@ -1058,6 +1077,97 @@ def preview_tools(session: Any) -> list[ToolSpec]:
     ]
 
 
+GENERATOR_CHANGE = "RequestGeneratorChange"
+
+
+def _generator_change(session: Any, args: Mapping[str, Any]) -> dict[str, str] | str:
+    """The request as a report would hold it, or what is wrong with the call."""
+    artifact = cast(dict[str, Any], session.artifact or {})
+    spec = cast(dict[str, Any], artifact.get("generator") or {})
+    ref, version = str(spec.get("ref") or ""), spec.get("version")
+    if not ref:
+        return "Write the template first: the request names the generator it uses."
+    said = {k: str(args.get(k) or "").strip() for k in ("missing", "change", "evidence")}
+    if not all(said.values()):
+        return "`missing`, `change` and `evidence` must all be non-empty."
+    # The registry's own account of the generator, so whoever changes it need not look it up or trust the author's memory.
+    caps = cast(dict[str, Any], json.loads(session.sources.get("capabilities") or "{}"))
+    generators = cast(list[dict[str, Any]], caps.get("generators") or [])
+    known: dict[str, Any] = next(
+        (g for g in generators if (g.get("ref"), g.get("version")) == (ref, version)), dict[str, Any]()
+    )
+    steps = cast(list[dict[str, Any]], artifact.get("steps") or [])
+    now: dict[str, Any] = {"generator": spec.get("params") or {}, "steps": [s.get("params") for s in steps]}
+    return {
+        "subject_name": f"generator:{ref}@{version}"[:120],
+        "problem": said["missing"],
+        "expected": said["change"],
+        "evidence": "\n".join(
+            [
+                f"Template {artifact.get('id')!r}: {said['evidence']}",
+                f"Generator: {ref}@{version}",
+                f"Parameters it takes: {json.dumps(known.get('params_schema') or {}, sort_keys=True)}",
+                f"Parameters set now: {json.dumps(now, sort_keys=True)}",
+            ]
+        ),
+    }
+
+
+def author_tools(session: Any) -> list[ToolSpec | ToolBinding]:
+    """`preview`, and the way out when what the brief asks for is in the generator and not the template."""
+
+    def request(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        got = _generator_change(session, args)
+        if isinstance(got, str):
+            return ToolResult(got, is_error=True)
+        run = ctx.session.get(AgentRun, ctx.run_id)
+        report = ProblemReport(
+            run_id=run.id if run is not None else None,
+            template_name=run.template_name if run is not None else "unknown",
+            subject_kind="capability",
+            priority="blocker",
+            subject_name=got["subject_name"],
+            problem=got["problem"],
+            expected=got["expected"],
+            evidence=got["evidence"],
+        )
+        ctx.session.add(report)
+        ctx.session.commit()
+        session.state["give_up_early"] = True
+        return ToolResult(
+            f"Filed generator change request #{report.id} for {got['subject_name']}. Stop here: call `Complete` with "
+            "status 'blocked' and name the request. No more versions or readings are needed."
+        )
+
+    def restore(_ctx: ToolContext, _args: dict[str, Any], _res: dict[str, Any]) -> ToolResult:
+        session.state["give_up_early"] = True  # the report is already filed; a rebuild must not file it again
+        return ToolResult("")
+
+    spec = ToolSpec(
+        name=GENERATOR_CHANGE,
+        description=(
+            "Ask for the template's generator to be changed, when `preview` or a reading shows that what is wrong or "
+            "missing is in what the generator draws, and none of its parameters or your wording changes it. The "
+            "generator's name and parameters are attached for you. Then `Complete` with status 'blocked' at once."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "missing": {"type": "string", "description": "What the generator does wrong or cannot do."},
+                "change": {
+                    "type": "string",
+                    "description": "The change wanted, such as a new parameter, what it accepts and what it would draw.",
+                },
+                "evidence": {"type": "string", "description": "The step, seed and drawn round that show it."},
+            },
+            "required": ["missing", "change", "evidence"],
+        },
+        handler=request,
+    )
+    # The same group as `preview`, so a run that began before this tool existed still rebuilds.
+    return [*preview_tools(session), ToolBinding(spec=spec, group="preview", replay_recorded=restore)]
+
+
 def sanity_passes(v: Verdict) -> tuple[bool, list[str]]:
     held = all(v.get(k) is True for k in ("wording_clear", "nothing_given_away", "feedback_teaches", "safe_and_true"))
     ok = v.get("verdict") == "pass" or held
@@ -1258,7 +1368,7 @@ ROUND_TEMPLATE = register(
         default_models=default_models,
         min_versions_before_giving_up=3,
         sources=kind_sources,
-        extra_tools=preview_tools,
+        extra_tools=author_tools,
         shape_problems=shape_problems,
         apply_patch=apply_patch,
         code_checks=code_checks,

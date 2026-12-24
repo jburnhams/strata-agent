@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-24 (generator change requests)
+
+**A template author can ask for the generator to be changed and stop** (branch `claude/generator-change-request`)
+Asked: let the author mark a run as needing generator work early, with the generator's name and parameters, as a request to change it.
+
+- `src/strataagent/authoring/kinds/round_template.py`: new tool `RequestGeneratorChange` files a blocker problem report on `generator:<ref>@<version>` with its parameter schema and the parameters set; the prompt says when to use it.
+- `src/strataagent/authoring/tools.py`: after such a request `Complete` 'blocked' needs no three versions.
+- `tests/unit/test_authoring_round_template.py`: covers the report, the refusals and the rebuild.
+
 ## 2026-12-24 (dependency age)
 
 **Third-party releases wait 48 hours before we take them** (branch `claude/project-thread-h713dv`)
@@ -19,6 +28,13 @@ Asked: use CLIP and "how would you improve this" / "what is wrong with this" pro
 - **new** `diagrams/critic.py`: for a look with `critic` (child-vivid), each kept drawing's judge reading also carries a vision model's faults and a CLIP likeness; a major point holds "done" for the first three judgements.
 - A run that passes nothing now hands Etch its best attempt (`best_attempt`), and child-vivid's palette is a suggestion: a judged-good snail was lost to three off-palette colours.
 - `settings.py`: `diagram_critic_model`. The author is told not to give up while turns remain.
+
+**A run asked for over the API can use another app's MCP servers** (branch `claude/project-thread-iesqfr`)
+Asked: strata-taxonomy offers its glossary as MCP tools and wants strata-agent jobs to check terms against them.
+The engine could already do it (`RunSpec.mcp_servers`); `POST /api/runs` had no way to ask.
+
+- `src/strataagent/store.py`: `RunCreateIn.mcp_servers` (at most 8). A URL that is not http(s), or carries a password, is refused when the run is asked for.
+- `tests/unit/test_store.py`: both. `web/openapi.json`, `web/src/api.generated.ts`: regenerated.
 
 **Round review marks the rounds Flashtap's generators mark**
 Counts, tallies, grids and drawings have no single keyed answer, so every attempt read "Not yet".
