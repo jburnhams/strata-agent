@@ -474,6 +474,9 @@ def test_review_and_sanity_readers_and_render_issue_gating(monkeypatch: pytest.M
     assert seen["author_run_id"] == "77"
     assert any("IMG_ZERO_SIZE" in n for n in seen["extra_notes"])
     assert any("Source `word-table`" in n for n in seen["extra_notes"])
+    # the author's brief reaches the reviewer as context, not as its own task
+    (asked,) = [n for n in seen["extra_notes"] if BRIEF["request"] in n]
+    assert "change or save nothing" in asked
 
     ok, why = rt.review_passes(got)
     assert not ok

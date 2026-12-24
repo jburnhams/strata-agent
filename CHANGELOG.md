@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-24
+
+**Reviewer of an authored round is no longer given the author's task as its own**
+The brief ("fix what you find by saving a new version") was passed as a bare review note, and the reviewer, whose tools only
+read, reported it could not save.
+
+- `roundreview/kit.py` `author_brief_note`, used by the `round_template` and `round_spec` reviews: the brief is framed as context.
+
 ## 2026-12-23
 
 **Round spec sanity reading runs on an ACP group too**
