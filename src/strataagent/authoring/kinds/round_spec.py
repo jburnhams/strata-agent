@@ -22,7 +22,7 @@ from collections.abc import Generator, Mapping
 from pathlib import Path
 from typing import Any, cast
 
-from strataagent import settings
+from strataagent import clients, settings
 from strataagent.authoring.diagnostics import complaints_of
 from strataagent.authoring.kind import REPORT_FAULTS, Kind, Reader, Source, Verdict, no_hiding, register
 from strataagent.authoring.kinds.round_template import throwaway_env
@@ -310,17 +310,22 @@ def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
         rounds = "\n\n".join(
             kitlib.render_blind(kit, r, notes=False) + "\n" + kitlib.render_key(r) for r in kit.rounds[:8]
         )
-    answer = models.ask(
-        SANITY_PROMPT.format(spec=canonical(artifact), rounds=rounds, sources=_source_text(brief)),
-        "strata-agent",
-        role="text",
-        model=model,
-        priority="low",
-        schema=SANITY_SCHEMA,
-        max_tokens=3000,  # Haiku spends tokens thinking before it answers
-        temperature=0,
-    )
-    raw: Any = answer.get("json") or answer.get("text")
+    prompt = SANITY_PROMPT.format(spec=canonical(artifact), rounds=rounds, sources=_source_text(brief))
+    raw: Any
+    if clients.over_acp(model):
+        raw = clients.ask_json(prompt, model, SANITY_SCHEMA)
+    else:
+        answer = models.ask(
+            prompt,
+            "strata-agent",
+            role="text",
+            model=model,
+            priority="low",
+            schema=SANITY_SCHEMA,
+            max_tokens=3000,  # Haiku spends tokens thinking before it answers
+            temperature=0,
+        )
+        raw = answer.get("json") or answer.get("text")
     if isinstance(raw, str):
         start, end = raw.find("{"), raw.rfind("}")
         raw = json.loads(raw[start : end + 1]) if start >= 0 else None

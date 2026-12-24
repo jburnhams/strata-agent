@@ -8,7 +8,7 @@ from typing import Any, ClassVar
 
 import pytest
 
-from strataagent import settings
+from strataagent import clients, settings
 from strataagent.authoring.kinds import round_spec as rs
 
 BRIEF = {"mode": "matching", "request": "Ask 'Where is the ...?'"}
@@ -275,6 +275,9 @@ def test_the_sanity_reader_asks_a_model_about_sample_rounds_and_parses_its_verdi
     assert rs.sanity(BRIEF, {"toml": TOML}, "m", None)["problems"] == ["odd"]
     with pytest.raises(ValueError, match="no verdict"):
         rs.sanity(BRIEF, {"toml": TOML}, "m", None)
+    # An acp- group is not a strata-models id: the reading goes to the agent
+    monkeypatch.setattr(clients, "ask_json", lambda prompt, model, schema: '{"verdict": "pass", "problems": []}')
+    assert rs.sanity(BRIEF, {"toml": TOML}, "acp-small", None)["verdict"] == "pass"
 
 
 def test_the_kinds_sources_come_from_flashtap_and_the_readers_get_them(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-23
 
+**Round spec sanity reading runs on an ACP group too**
+The default sanity model is shared with `round_template`, and strata-models does not know an `acp-` group.
+
+- `authoring/kinds/round_spec.py`: ACP ids and groups are asked over ACP.
+
 **Round review handles checked rounds and shows what a template board draws**
 Every `verifier_check` template (53 of them) failed preview, review and sanity with `KeyError: 'places'`.
 
