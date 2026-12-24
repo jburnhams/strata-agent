@@ -202,6 +202,8 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
     def check_complete(args: dict[str, Any]) -> list[str]:
         if str(args.get("status")) == "done":
             return sess.gate()
+        if str(args.get("status")) == "blocked" and sess.state.get("give_up_early"):
+            return []  # a kind's tool has filed why no version can pass, so more versions would only cost turns
         tried = len({c.version for c in sess.candidates})
         if str(args.get("status")) in ("failed", "blocked") and tried < kind.min_versions_before_giving_up:
             return [

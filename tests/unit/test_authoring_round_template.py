@@ -16,10 +16,10 @@ from sqlalchemy.orm import Session
 
 from strataagent import clients, engine, llm, settings
 from strataagent.authoring import runner, saved
-from strataagent.authoring.kind import KINDS, ReaderContext
+from strataagent.authoring.kind import KINDS, ReaderContext, ToolBinding
 from strataagent.authoring.kinds import round_spec as rs
 from strataagent.authoring.kinds import round_template as rt
-from strataagent.models import AgentRun, Artifact, AuthoringChoice
+from strataagent.models import AgentRun, Artifact, AuthoringChoice, ProblemReport
 from strataagent.roundreview import kit as kitlib
 from strataagent.roundreview import saved as rr_saved
 from strataagent.tools import ToolContext
@@ -1400,3 +1400,25 @@ def test_a_template_that_draws_from_overlays_gets_them_in_its_throwaway_home(
     monkeypatch.setattr(rt, "flashtap_cli", run)
     rt._copy_overlays(tmp_path / "home")
     assert [c[1] for c in calls] == ["export", "import"]
+
+
+def test_a_generator_change_request_names_the_generator_and_is_not_filed_twice(db_session: Session) -> None:
+    session: Any = type("S", (), {"artifact": None, "sources": {"capabilities": json.dumps(CAPS)}, "state": {}})()
+    _preview, binding = rt.author_tools(session)
+    assert isinstance(binding, ToolBinding)
+    assert binding.replay_recorded is not None
+    assert binding.group == "preview"
+    ctx = ToolContext(session=db_session, run_id=0)
+    args = {"missing": "only three rounds", "change": "a `words` parameter", "evidence": "step 1"}
+    assert binding.spec.handler(ctx, args).is_error  # nothing written yet
+    session.artifact = TEMPLATE
+    assert binding.spec.handler(ctx, {**args, "change": " "}).is_error
+    assert not session.state
+    assert not binding.spec.handler(ctx, args).is_error
+    (report,) = db_session.scalars(select(ProblemReport)).all()
+    assert (report.subject_name, report.priority) == ("generator:flashtap.pool_pick@1", "blocker")
+    assert "names_mode" in report.evidence
+    session.state = {}
+    binding.replay_recorded(ctx, args, {})
+    assert session.state == {"give_up_early": True}
+    assert len(db_session.scalars(select(ProblemReport)).all()) == 1
