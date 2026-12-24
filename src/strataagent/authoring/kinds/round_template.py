@@ -891,6 +891,7 @@ def review(
     """Run blind `round-review` on a DB-backed kit with screenshots and `review-shots.mjs` render-check findings."""
     from strataagent import db
     from strataagent.roundreview import harness as rr
+    from strataagent.roundreview.kit import author_brief_note
 
     run_id = str(reader_ctx.tool.run_id) if reader_ctx is not None and reader_ctx.tool.run_id else None
     with tempfile.TemporaryDirectory(prefix="template-kit-") as d, db.session() as s:
@@ -904,7 +905,7 @@ def review(
             model=model,
             solver_model=settings.round_spec_review_solver_model(),
             extra_notes=[
-                *([str(brief["request"])] if brief.get("request") else []),
+                *([author_brief_note(str(brief["request"]))] if brief.get("request") else []),
                 *render_notes,
                 *(
                     f"Source `{n}` (what the template may draw): {t}"
