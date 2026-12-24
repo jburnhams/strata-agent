@@ -238,7 +238,12 @@ def test_a_run_over_its_time_gets_a_final_turn_to_write_up(db_session: Session):
     run = engine.create_run(db_session, spec)
     assert engine.ledger_reason(db_session, run, spec) is None
 
-    run.created = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=61)
+    run.state_json = json.dumps(
+        {
+            **json.loads(run.state_json),
+            engine.DRIVEN_AT: (datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=61)).isoformat(),
+        }
+    )
     db_session.commit()
     # Only a model request is refused: a tool scheduled inside an admitted turn still runs.
     assert engine.ledger_reason(db_session, run, spec, count_turns=False) is None

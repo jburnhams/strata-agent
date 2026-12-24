@@ -44,8 +44,8 @@ RunStatus = Literal[
     "queued", "running", "waiting_llm", "waiting_tool", "waiting_human", "done", "failed", "blocked", "budget_exhausted"
 ]
 TERMINAL_STATUSES: frozenset[str] = frozenset({"done", "failed", "blocked", "budget_exhausted"})
-# Run state key holding `{server_key: catalog digest}` pins (see `worker._attach_mcp_tools`).
 DRIVEN_AT = "driven_at"  # run state: when a driver first took the run up (`max_seconds` counts from then)
+# Run state key holding `{server_key: catalog digest}` pins (see `worker._attach_mcp_tools`).
 MCP_SNAPSHOTS_KEY = "mcp_tool_snapshots"
 # Longest tool answer copied into a `tool_result` event.
 TOOL_TEXT_EVENT_CHARS = 2000
@@ -57,7 +57,7 @@ class RunBudgets(ApiModel):
     max_turns: int = 20
     max_tokens_in: int = 500_000
     max_cost_usd: float = 5.0
-    # Wall-clock limit from the run's creation. Like turns it is checked before a model request, so the run gets its final turn to write up.
+    # Wall-clock limit from when a driver first takes the run up. Like turns it is checked before a model request, so the run gets its final turn to write up.
     max_seconds: float | None = Field(default=None, gt=0)
     overflow_stub_floor: int = 200
     # Keel agent-design `spec/tools.md` §425: inject a `<system-reminder>` note after N consecutive errors on one tool.
@@ -1410,10 +1410,6 @@ def step_run(
         if claimed is None:
             s.rollback()
             raise RunClaimLost(run_id)
-    if DRIVEN_AT not in state:
-        state[DRIVEN_AT] = datetime.datetime.now(datetime.UTC).isoformat()
-        run.state_json = json.dumps(state)
-
     if run.status == "running" and run.lease_token is not None:
         if not lease_expired(run):
             raise RunClaimLost(run_id)  # another driver is waiting on the model for this step
@@ -1496,6 +1492,11 @@ def step_run(
         if stubbed:
             _emit(s, run, state, "compaction", {"stubbed_results": stubbed, "turns": run.turns})
 
+    # Here, past every claim and early return, so only the driver that owns the step writes it. A run with turns but no stamp
+    # began before stamps were kept: its time still counts from creation.
+    if DRIVEN_AT not in state and not run.turns:
+        state[DRIVEN_AT] = datetime.datetime.now(datetime.UTC).isoformat()
+        run.state_json = json.dumps(state)
     exhausted = _admit(s, run, state, spec, "model_request")
     if exhausted is not None:
         if state.get("final_turn_awaiting_ending") and tools.ending_names():

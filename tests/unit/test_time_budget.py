@@ -1,6 +1,7 @@
 """`max_seconds` is the run's own time, not the time it waited to be taken up."""
 
 import datetime
+import json
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -30,3 +31,5 @@ def test_a_run_that_waited_in_the_queue_still_has_its_time(db_session: Session, 
         artifact_root=tmp_path,
     )
     assert got.status != "budget_exhausted"
+    assert engine.DRIVEN_AT in json.loads(db_session.get_one(AgentRun, run.id).state_json)
+    assert not [e for e in engine.list_events(db_session, run.id) if e.kind == "budget_stop"]
