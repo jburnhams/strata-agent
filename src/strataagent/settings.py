@@ -120,6 +120,7 @@ Report clusters (`strata-agent clusters`, reportclusters.py):
 
 import datetime
 import math
+import shlex
 import urllib.parse
 from typing import Literal, cast
 
@@ -393,6 +394,11 @@ def _base_url(value: str) -> str:
     return text
 
 
+def _command(value: str) -> str:
+    shlex.split(value)  # an unbalanced quote is refused here rather than stopping the worker
+    return value.strip()
+
+
 MAX_WORKER_PARALLEL = 16
 
 
@@ -475,7 +481,7 @@ SETTINGS = Settings(
         Setting("llm_backend", default="strata-models", normalise=_llm_backend),
         Setting("service_url", default="http://127.0.0.1:8360", normalise=non_empty),
         Setting("worker_parallel", default="1", normalise=_parallel),
-        Setting("worker_review_command", default="", normalise=str.strip),
+        Setting("worker_review_command", default="", normalise=_command),
         Setting("review_llm_backend", default="", normalise=_review_llm_backend),
         Setting("acp_models", default="*=google-ai-plan/gemini-helium", normalise=_acp_models),
         Setting("acp_groups", default=acp_groups_spec.DEFAULT_GROUPS, normalise=_acp_groups),
