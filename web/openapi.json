@@ -4395,6 +4395,14 @@
       ],
       "title": "Max Turns"
      },
+     "mcp_servers": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 8,
+      "title": "Mcp Servers",
+      "type": "array"
+     },
      "model": {
       "anyOf": [
        {

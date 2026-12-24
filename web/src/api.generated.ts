@@ -2530,6 +2530,8 @@ export interface components {
             max_cost_usd?: number | null;
             /** Max Turns */
             max_turns?: number | null;
+            /** Mcp Servers */
+            mcp_servers?: string[];
             /** Model */
             model?: string | null;
             /** Priority */

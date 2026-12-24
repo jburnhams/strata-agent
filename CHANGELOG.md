@@ -11,6 +11,13 @@ Asked: drop the ask-first rule for version updates, and hold third-party release
 
 ## 2026-12-24
 
+**A run asked for over the API can use another app's MCP servers** (branch `claude/project-thread-iesqfr`)
+Asked: strata-taxonomy offers its glossary as MCP tools and wants strata-agent jobs to check terms against them.
+The engine could already do it (`RunSpec.mcp_servers`); `POST /api/runs` had no way to ask.
+
+- `src/strataagent/store.py`: `RunCreateIn.mcp_servers` (at most 8). A URL that is not http(s), or carries a password, is refused when the run is asked for.
+- `tests/unit/test_store.py`: both. `web/openapi.json`, `web/src/api.generated.ts`: regenerated.
+
 **Round review marks the rounds Flashtap's generators mark**
 Counts, tallies, grids and drawings have no single keyed answer, so every attempt read "Not yet".
 
