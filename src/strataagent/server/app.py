@@ -33,6 +33,7 @@ error answers ({detail, payload}), and the web app's pages. Keel Core routes:
     POST   /api/round-review/triage       run batch Stage 2 template triage against Flashtap
     GET    /api/round-review/triage/{id}  one Stage 2 template triage verdict
     POST   /api/round-review/triage/{id}/refine  queue a round_template refinement run from the verdict
+    POST   /api/authoring                 queue an authoring run from a brief, for the worker (`strata-agent submit`)
     GET    /api/artifacts/{sha256}        artifact metadata
     GET    /api/artifacts/{sha256}/raw    raw artifact bytes with media_type
     GET    /api/clusters                  groups of problem reports (`kind=problem`) or learnings (`kind=learning`) that say the same thing, most open blockers first
@@ -68,6 +69,7 @@ from strataagent import (
     worker,
 )
 from strataagent.authoring import saved as authoring_saved
+from strataagent.authoring import submit as authoring_submit
 from strataagent.authoring import verdicts as authoring_verdicts
 from strataagent.diagrams import plan
 from strataagent.etch import http as etch_http
@@ -267,6 +269,13 @@ def create_app() -> FastAPI:
     @app.get("/api/authoring")
     def get_authoring_runs(s: DbSession) -> list[authoring_saved.AuthoringRunRow]:
         return authoring_saved.list_runs(s)
+
+    @app.post("/api/authoring")
+    def post_authoring(b: authoring_submit.SubmitIn, s: DbSession) -> engine.RunSummary:
+        try:
+            return authoring_submit.submit(s, b)
+        except RuntimeError as e:
+            raise HTTPException(status_code=502, detail=str(e)) from e
 
     @app.get("/api/authoring/{authoring_run_id}")
     def get_authoring_run(authoring_run_id: int, s: DbSession) -> authoring_saved.AuthoringRunDoc:

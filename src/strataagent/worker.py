@@ -21,6 +21,8 @@ from strataagent.continuations import statuses_for
 from strataagent.diagrams import harness as diagram_harness
 from strataagent.lessons import harness as lesson_harness
 from strataagent.models import AgentRun, AuthoringRun, PipelineRun
+from strataagent.review import queue as review_queue
+from strataagent.slots import Slots
 from strataagent.stories import harness as story_harness
 from strataagent.tools import ToolGroup, ToolOverride, make_complete_tool
 from strataagent.vectorise import agent_harness
@@ -237,10 +239,15 @@ def tick(
     artifact_root: Path | None = None,
     cluster_reports: Callable[[Session, llm.LlmClient | None], object] | None = None,
     review_retrospect: Callable[[Session, llm.LlmClient | None], object] | None = None,
+    slots: Slots | None = None,
 ) -> list[engine.RunSummary]:
     """One worker pass: advance parked model jobs and MCP tasks, then drive queued runs. `cluster_reports` (the worker command passes
-    `reportclusters.AutoRefresh`) then groups new problem reports and learnings."""
+    `reportclusters.AutoRefresh`) then groups new problem reports and learnings. With `slots`, queued runs are handed to them
+    instead of being driven inline."""
     client = llm_client or default_client()
+    if slots is not None:  # reviews first: someone is waiting on them, and queued runs can be many
+        slots.offer_reviews(review_queue.waiting(s), review_queue.claimed(s))
+    busy = slots.busy() if slots is not None else set[int]()  # a slot finalises its own run
     touched: list[engine.RunSummary] = []
     resolver = _resolve_tools_for_run(tools_for_run, artifact_root, client)
 
@@ -266,7 +273,9 @@ def tick(
             )
         )
     )
-    touched.extend(_finish(s, row, artifact_root) for row in unfinished if not _superseded(s, row))
+    touched.extend(
+        _finish(s, row, artifact_root) for row in unfinished if row.id not in busy and not _superseded(s, row)
+    )
 
     # Standalone terminal authoring runs whose domain finalization stayed `finalizing` (e.g., Flashtap outage).
     unfinished_authoring = list(
@@ -280,7 +289,7 @@ def tick(
         )
     )
     for row in unfinished_authoring:
-        if _superseded(s, row):
+        if row.id in busy or _superseded(s, row):
             continue
         try:
             touched.append(_finish(s, row, artifact_root))
@@ -307,6 +316,9 @@ def tick(
     )
     for row in queued:
         if _is_stage_handover(s, row):
+            continue
+        if slots is not None:
+            slots.offer(row.id)
             continue
         try:
             tools = resolver(row)

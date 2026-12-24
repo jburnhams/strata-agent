@@ -170,3 +170,16 @@ To limit a run's time use `author ... --max-minutes N` (`RunBudgets.max_seconds`
 ## The Authoring page
 
 `/authoring` lists the runs and `/authoring/:id` shows one: the brief, the models, the sources it was checked against, and every version with its text, the diff from its parent and each reader's summary and problems (`src/strataagent/authoring/saved.py`; read only). Passing `round_template` runs pull their starting revision directly from `GET /api/v1/templates/{id}` (supporting `live`, `latest`, or an explicit `--version` selector, recording `starting_revision` provenance in persisted metadata while hiding `source_url` from the model prompt) and save drafts to Flashtap via `POST /api/v1/templates/{id}/versions` when `--flashtap-url` / `FLASHTAP_URL` is configured; a person promotes them to `live` on Flashtap `/kinds` (legacy `round_spec` runs were adopted by hand with `flashtap kinds adopt`). Passing `story` and `lesson` runs likewise submit drafts idempotently to `POST /api/v1/overlays/{id}/versions` (sending `idempotency_key` for server-side deduplication) when `FLASHTAP_URL` is configured (`src/strataagent/authoring/kinds/overlay_submit.py`); upgrade all queue workers before enabling `FLASHTAP_URL` so older workers do not finalize passing runs without submitting overlays.
+
+## Queueing on the running service
+
+`strata-agent submit <kind> <brief.json>` posts to `POST /api/authoring`, which prepares the brief and queues the run; the worker drives it,
+each in a slot of its own, with the same gate, saved candidates and draft submission as `author`. Only `round_template` and `round_spec`
+are accepted, since other kinds' briefs name files. The Flashtap server is the service's `FLASHTAP_URL`; `--no-draft` submits nothing.
+`--wait` polls until the run ends. A worker restart leaves a run to be taken up from its checkpoint once its lease lapses.
+
+## Slots
+
+The worker has `worker_parallel` slots. A queued run (`worker --run ID`) and a queued pull request review (`worker_review_command`) each
+take one, as a process of their own, reviews first. A slot is a lock on a file in `~/.strata-agent/slots`, held by the job, so restarting
+the worker does not lose count of jobs that carry on (the unit needs `KillMode=process` for them to).
