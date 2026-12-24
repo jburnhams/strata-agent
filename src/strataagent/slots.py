@@ -4,7 +4,6 @@ is a process of its own that holds one of `size` slots for as long as it lives.
 A slot is a locked file under the application's home, and the job's process inherits the lock, so the count stays right
 when the worker is restarted under jobs that carry on, and frees itself however a job ends."""
 
-import fcntl
 import logging
 import os
 import subprocess
@@ -27,6 +26,10 @@ class Slots:
 
     def _lock(self, path: Path) -> int | None:
         """An open descriptor holding `path`'s lock, or None when another process holds it."""
+        if sys.platform == "win32":
+            raise RuntimeError("The worker's slots are POSIX file locks; run it with --parallel 1 and no review command.")
+        import fcntl
+
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
