@@ -55,6 +55,12 @@ every process on the machine (`~/.strata-agent/acp-spent/`); the first that succ
 
 A waiting run keeps its process: a review holds its slot, and a slot stopped by its time limit is taken again later.
 
+## Turns at once
+
+`acp_concurrency` (`claude-code=4,codex=3`) limits how many turns a harness or agent id works on at once, over every process on the machine, as
+strata-models does per model. A group passes a full agent over, except the one a run's conversation is on, which it waits for. A conversation
+waiting on a tool result holds no place, so an author waiting on its own review cannot deadlock it.
+
 ## Before turning it on
 
 - The provider's terms apply to everything sent. Google's plan sign-in logs prompts and responses, may have people review them, and

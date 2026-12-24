@@ -32,7 +32,7 @@ from typing import Any, cast
 
 from strataagent import acp_gate, llm
 from strataagent.acp_agents import HOLD_S, OPENCODE_PREFIXES, SERVER, Agent, Usage, UsageReader, agent_for, is_agent_id
-from strataagent.acp_gate import Gate
+from strataagent.acp_gate import Gate, Places
 from strataagent.acp_groups import Limits, Member
 
 log = logging.getLogger(__name__)
@@ -50,6 +50,7 @@ _SPENT = re.compile(
 )
 # How long a group member that failed, its allowance aside, is tried after the others.
 REST_S = 600.0
+BUSY_S = 5.0  # between looks for a free place (`acp_concurrency`)
 DEFAULT_EFFORT = "low"
 
 
@@ -65,6 +66,10 @@ def as_usage(steps: list[Usage]) -> llm.LlmUsage:
         total.tokens_reasoning += int(s.get("reasoning") or 0)
         total.model_steps += 1
     return total
+
+
+class _Busy(Exception):
+    """No place free for this agent."""
 
 
 class AllowanceSpent(llm.LlmInfrastructureError):
@@ -370,6 +375,7 @@ class AcpClient:
         reserve: float = 0.0,
         limits: Limits | None = None,
         gate: Gate | None = None,
+        places: Places | None = None,
     ) -> None:
         self.models = dict(models)
         self.groups = dict(groups or {})
@@ -377,6 +383,7 @@ class AcpClient:
         self.limits = limits or Limits(agy=agy_command)
         self.random: Callable[[], float] = random.random
         self.gate = gate or Gate()
+        self.places = places or Places({})
         self.sleep: Callable[[float], None] = time.sleep
         self._member: dict[tuple[str, int], str] = {}  # (group, run) to the member it is on
         self.fallback = fallback
@@ -408,6 +415,12 @@ class AcpClient:
         return left is not None and left <= self.reserve
 
     def _ask(self, model: str, req: llm.LlmRequest) -> llm.LlmResponse | None:
+        with self.places.take(model) as free:
+            if not free:
+                raise _Busy
+            return self._ask_open(model, req)
+
+    def _ask_open(self, model: str, req: llm.LlmRequest) -> llm.LlmResponse | None:
         """One turn on the agent, or None when its harness has no allowance: found now, or not yet due another try."""
         name = acp_gate.harness(model)
         probe = self.gate.claim(name)
@@ -457,6 +470,7 @@ class AcpClient:
             )
             failure: llm.LlmError | None = None
             short = False  # some member was passed over for its allowance
+            busy = False  # some member has as many turns running as it may
             for member in order:
                 if self._low(member, held):
                     short = True
@@ -466,6 +480,11 @@ class AcpClient:
                 )
                 try:
                     response = self._ask(member.model, asked)
+                except _Busy:
+                    busy = True
+                    if member.model == held:  # its conversation is there: wait for a place rather than move
+                        break
+                    continue
                 except llm.ContextOverflowError:
                     raise
                 except llm.LlmError as e:
@@ -479,6 +498,9 @@ class AcpClient:
                 if req.run_id is not None:
                     self._member[key] = member.model
                 return response
+            if busy:
+                self.sleep(BUSY_S)
+                continue
             if failure is not None and not short:
                 raise failure
             self._pause(name, [m.model for m in members])
@@ -494,9 +516,15 @@ class AcpClient:
             if self.fallback is None:
                 raise llm.LlmInfrastructureError(f"no ACP model for {req.model!r} and no strata-models")
             return self.fallback.complete(req)
-        while (response := self._ask(model, req)) is None:
+        while True:
+            try:
+                response = self._ask(model, req)
+            except _Busy:
+                self.sleep(BUSY_S)
+                continue
+            if response is not None:
+                return response
             self._pause(model, [model])
-        return response
 
     def _agent_turn(self, model: str, req: llm.LlmRequest) -> llm.LlmResponse:
         """One turn on an agent, keeping it for the next while it waits on tool results."""

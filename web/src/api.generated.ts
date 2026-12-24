@@ -2965,6 +2965,8 @@ export interface components {
             acp_codex_command: string;
             /** Acp Command */
             acp_command: string;
+            /** Acp Concurrency */
+            acp_concurrency: string;
             /** Acp Groups */
             acp_groups: string;
             /** Acp Models */
