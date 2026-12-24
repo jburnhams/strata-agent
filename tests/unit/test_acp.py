@@ -349,6 +349,8 @@ def test_claude_code_gets_only_our_tools_and_prompt(tmp_path: Path, monkeypatch:
     meta = agent.session_extra("be brief")["_meta"]
     assert meta["systemPrompt"] == "be brief"
     assert meta["claudeCode"]["options"]["tools"] == []
+    assert env["MCP_TOOL_TIMEOUT"] == env["CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"] == "3600000"
+    assert env["CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS"] == "0"
 
 
 def test_claude_code_usage_is_read_once_per_message(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -384,6 +386,7 @@ def test_codex_is_locked_down_and_its_usage_read(tmp_path: Path, monkeypatch: py
 @pytest.mark.parametrize(
     "message",
     [
+        "You've hit your 5-hour limit · resets 10:40pm (Europe/London)",
         "You've hit your weekly limit \u00b7 resets 9pm",
         "You've hit your session limit",
         "You've hit your usage limit. Upgrade to Pro.",
