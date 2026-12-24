@@ -513,3 +513,30 @@ def test_a_look_adds_its_requirements_to_the_brief():
     _, brief = compile_brief(definition, authoring_kind="diagram_svg", look="child-vivid")
     assert set(looks.LOOKS["child-vivid"].requirements) <= set(brief["requirements"])
     assert not brief["spec"]["style"].startswith("Flat")
+
+
+def test_a_run_that_passed_nothing_hands_over_its_best_attempt(api: TestClient):
+    from sqlalchemy import select
+
+    from strataagent import db
+    from strataagent.models import EtchRequest
+
+    body = api.post("/api/etch/drawings", json=request_body("kbest"), headers=AUTH).json()
+    finish(body["id"], passed=False, status="blocked")
+    with db.session() as s:
+        row = s.scalars(select(EtchRequest).where(EtchRequest.uuid == body["id"])).one()
+        for version, problems in ((1, 0), (2, 3)):
+            s.add(
+                AuthoringCandidate(
+                    authoring_run_id=row.authoring_run_id,
+                    version=version,
+                    parent_version=None,
+                    artifact_sha256=str(version) * 64,
+                    artifact_json=json.dumps({"svg": SVG.replace("</svg>", f"<title>v{version}</title></svg>")}),
+                    code_problems=problems,
+                    passed=False,
+                )
+            )
+        s.commit()
+    got = api.get(f"/api/etch/drawings/{body['id']}", headers=AUTH).json()
+    assert (got["status"], got["failure_code"], got["candidate"]["version"]) == ("succeeded", "best_attempt", 1)

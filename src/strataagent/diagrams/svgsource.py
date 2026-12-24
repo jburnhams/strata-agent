@@ -15,7 +15,7 @@ from typing import Any
 
 from strata_python.svg import SvgValidationError, validate_and_measure_svg
 
-from strataagent.diagrams import checks, lint, universal
+from strataagent.diagrams import checks, lint, looks, universal
 from strataagent.diagrams.brief import HEX, ID, DiagramBrief, norm_colour
 from strataagent.diagrams.checks import PART_JOIN, CheckReport
 
@@ -189,6 +189,10 @@ def _drawn(el: ET.Element, parents: dict[ET.Element, ET.Element]) -> bool:
     return True
 
 
+def _open_palette(brief: DiagramBrief) -> bool:
+    return bool(brief.look) and looks.resolve(brief.look).open_palette
+
+
 def _colour_problems(root: ET.Element, brief: DiagramBrief) -> list[str]:
     out: list[str] = []
     names = brief.palette_text()
@@ -210,7 +214,7 @@ def _colour_problems(root: ET.Element, brief: DiagramBrief) -> list[str]:
                 continue
             if not HEX.match(v):
                 out.append(f"{where} has {attr}={value!r}: colours are hex like #c8b89a (or none).")
-            elif brief.palette and norm_colour(v) not in allowed:
+            elif brief.palette and not _open_palette(brief) and norm_colour(v) not in allowed:
                 out.append(f"{where} has {attr}={v}, which is not in the palette ({names}).{brief.nearest_hint(v)}")
     return out
 

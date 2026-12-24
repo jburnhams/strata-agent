@@ -159,10 +159,30 @@ def _transparent(svg: str, look: str) -> str:
     return _GROUND.sub("", svg, count=1) if drop else svg
 
 
+def _best_attempt(s: Session, run: AuthoringRun) -> AuthoringCandidate | None:
+    """What a finished run that passed nothing has to show: its latest version the judge kept, else its latest with
+    nothing for code to fault, else its latest. A person reviews every picture, so a near miss is worth their look."""
+    drawn = list(
+        s.scalars(
+            select(AuthoringCandidate)
+            .where(AuthoringCandidate.authoring_run_id == run.id)
+            .order_by(AuthoringCandidate.version.desc())
+        )
+    )
+    kept = set(
+        s.scalars(
+            select(AuthoringReading.candidate_id).where(
+                AuthoringReading.candidate_id.in_([c.id for c in drawn]), AuthoringReading.ok
+            )
+        )
+    )
+    return next(
+        (c for c in drawn if c.id in kept), next((c for c in drawn if not c.code_problems), drawn[0] if drawn else None)
+    )
+
+
 def _candidate(s: Session, run: AuthoringRun, look: str = "") -> Candidate | None:
-    if run.passed_candidate_id is None:
-        return None
-    cand = s.get(AuthoringCandidate, run.passed_candidate_id)
+    cand = s.get(AuthoringCandidate, run.passed_candidate_id) if run.passed_candidate_id else _best_attempt(s, run)
     if cand is None:
         return None
     artifact = json.loads(cand.artifact_json)
@@ -213,6 +233,11 @@ def status(s: Session, drawing_id: str) -> DrawingStatus:
         state = "running"  # a finished run's candidates are kept a moment after it ends: not a failure yet
     elif candidate is not None:
         state = "succeeded"
+        if run.passed_candidate_id is None:
+            code, detail = (
+                "best_attempt",
+                "No version passed the gate: this is the best attempt, for a person to judge.",
+            )
     else:
         state = "failed"
         code = "no_passing_candidate" if agent.status == "done" else agent.status
