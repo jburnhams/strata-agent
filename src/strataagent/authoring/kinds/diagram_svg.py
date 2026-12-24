@@ -25,8 +25,9 @@ from strataagent.redraw.judge import settles
 
 MAX_JUDGEMENTS = harness.MAX_JUDGEMENTS
 
-SYSTEM_PROMPT = """You draw a diagram from a written brief by writing SVG, so it is clean and exact: flat colours, clear shapes,
-readable labels. The brief says what is in it (each element has an id), where things sit, which colours and which words you
+SYSTEM_PROMPT = """You draw a diagram from a written brief by writing SVG, so it is clean and exact: clear shapes and readable
+labels, in flat colours unless the brief's look asks for shading (then its guidelines are part of the job: draw them from the
+first `write`, as extra `<id>__<part>` shapes). The brief says what is in it (each element has an id), where things sit, which colours and which words you
 may use, and the requirements you will be accounted for. You do not grade your own work: `check` runs the code checks and
 `judge` asks a second model, which looks at the picture; `Complete` refuses until the judge has said the approved drawing is
 good enough to stop and the code checks of that drawing find nothing.

@@ -29,8 +29,8 @@ def _drawing_look(name: str) -> str:
 REALISM = (
     "Anything that stands on, spans or hangs from something else visibly touches it: a bridge meets the ground at both "
     "ends, a thing on a surface rests on it, nothing floats with a gap beneath it",
-    "Parts that make up one object are drawn as one merged shape: any outline runs round the overall silhouette only, with no "
-    "outline or seam lines inside the object where its parts join (a bone is one shape, not a shaft with four circles outlined on it)",
+    "Parts that make up one object join with no gap and no seam or outline lines inside the object where they meet (a bone "
+    "is one shape, not a shaft with four circles outlined on it)",
     "The whole subject is inside the picture: nothing is cut off by the edge, and it fills a sensible share of the canvas",
     "A stranger would name the subject at a glance and find it plausible: its proportions, parts and details are those of the "
     "real thing, with enough detail to tell it from similar things, and nothing about it looks wrong or odd; when it falls "
@@ -84,6 +84,7 @@ def compile_brief(definition: DrawingDefinition, *, authoring_kind: str, look: s
                 + [f"Relation: {value}" for value in picture.relations]
                 + [f"Forbidden: {value}" for value in picture.forbidden]
                 + list(REALISM)
+                + list(looks.resolve(drawing_look).requirements if drawing_look else ())
             )
         ),
         overview=f"A {picture.kind}: {picture.alt}",

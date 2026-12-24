@@ -117,6 +117,8 @@ class Look:
     standard: str = ""
     # A picture in this look is stored without its ground, like an emoji, so it sits on whatever page shows it.
     transparent: bool = False
+    # Checks a picture in this look has to pass, which the judge can cite; `lines` only advise the author.
+    requirements: tuple[str, ...] = ()
 
     def lines(self) -> list[str]:
         """The look as the author reads it."""
@@ -228,6 +230,12 @@ LOOKS: dict[str, Look] = {
             ),
             standard="it would sit unnoticed among Google's Noto emoji: glossy, shaded, chunky and instantly clear",
             transparent=True,
+            requirements=(
+                "Shaded like an emoji: every main part shows its base colour, a darker shade of it along one side and a "
+                "small light highlight, not one flat tone",
+                "No dark or black outline runs round any shape",
+                "The subject is large: it spans at least four fifths of the picture's width or height",
+            ),
         ),
         Look(
             name="educational",
