@@ -225,7 +225,10 @@ def _advice(b: DiagramBrief, rc: ReaderContext, svg: str, png: bytes, before: by
         return {}
     ledger = list(rc.tool.session.scalars(select(RunEvent).where(RunEvent.run_id == rc.tool.run_id)))
     judged = sum(1 for e in ledger if e.kind == "tool_call" and json.loads(e.payload_json).get("name") == "judge")
-    points = critic.criticise(rc.client, b, look, png, rc.tool.run_id, svg, _asked(ledger))
+    asked = _asked(ledger)
+    # The art director and CLIP can take minutes, longer than a transaction may sit idle (strata_python.db ends it).
+    rc.tool.session.commit()
+    points = critic.criticise(rc.client, b, look, png, rc.tool.run_id, svg, asked)
     out: dict[str, Any] = {}
     if points:
         out["art_director"] = [f"{p['severity']}: {p['fix']}" for p in points]
