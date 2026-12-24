@@ -48,7 +48,7 @@ def test_clip_scores_each_picture_against_the_subject_and_is_skipped_when_it_can
     monkeypatch: pytest.MonkeyPatch,
 ):
     def answer(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        return {"images": [[1.0, 0.0], [0.0, 1.0]], "texts": [[1.0, 0.0]], "model": "clip"}
+        return {"images": [[1.0, 0.0], [0.0, 1.0]], "texts": [[1.0, 0.0]], "dim": 2}
 
     monkeypatch.setattr(strata, "run", answer)
     assert critic.clip_score(brief(), [b"a", b"b"]) == [1.0, 0.0]
