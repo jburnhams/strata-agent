@@ -100,7 +100,13 @@ def test_a_part_drawn_apart_from_the_rest_is_named():
         '<circle cx="15" cy="15" r="10" fill="#000000"/></svg>'
     )
     boxes = {"body": (40.0, 40.0, 90.0, 90.0), "head": (5.0, 5.0, 25.0, 25.0)}
-    png = render.render_svg_to_png(svg, width=100, height=100)
-    assert critic.loose_parts(png, boxes, 100) == ["head"]
-    joined = svg.replace('cx="15" cy="15"', 'cx="42" cy="42"')
-    assert critic.loose_parts(render.render_svg_to_png(joined, width=100, height=100), boxes, 100) == []
+
+    def look_at(picture: str) -> list[str]:
+        on = [
+            render.render_svg_to_png(picture, width=100, height=100, background=ground)
+            for ground in ("#ffffff", "#000000")
+        ]
+        return critic.loose_parts(on[0], on[1], boxes, 100)
+
+    assert look_at(svg) == ["head"]
+    assert look_at(svg.replace('cx="15" cy="15"', 'cx="42" cy="42"')) == []

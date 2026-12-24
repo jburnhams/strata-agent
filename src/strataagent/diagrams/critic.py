@@ -73,12 +73,17 @@ def prompt(brief: DiagramBrief, look: looks.Look, parts: str = "", earlier: tupl
     )
 
 
-def loose_parts(png: bytes, boxes: dict[str, tuple[float, float, float, float]], width: int) -> list[str]:
-    """The parts drawn apart from the main body of the picture, found in its pixels: `png` is the picture without a
-    ground, so each island of paint is something that touches nothing else. Several islands are right for some subjects
+def loose_parts(
+    on_white: bytes, on_black: bytes, boxes: dict[str, tuple[float, float, float, float]], width: int
+) -> list[str]:
+    """The parts drawn apart from the main body of the picture, found in its pixels: the picture without its
+    ground rendered on white and on black (paint looks the same on both), so each island of paint is something that touches nothing else. Several islands are right for some subjects
     (rain, confetti), so this is advice, not a check."""
-    with Image.open(io.BytesIO(png)) as im:
-        paint = np.asarray(im.convert("RGBA"))[:, :, 3] > 32
+    renders: list[Any] = []
+    for png in (on_white, on_black):
+        with Image.open(io.BytesIO(png)) as im:
+            renders.append(np.asarray(im.convert("RGB"), dtype=np.int16))
+    paint = np.abs(renders[0] - renders[1]).sum(axis=2) < 384
     scale = paint.shape[1] / width
     islands: list[list[tuple[int, int]]] = []
     left = {(int(y), int(x)) for y, x in zip(*np.nonzero(paint), strict=True)}

@@ -245,8 +245,12 @@ def _loose(b: DiagramBrief, svg: str, report: checks.CheckReport, files: list[st
     """`critic.loose_parts` of a drawing, rendered without its ground."""
     if not b.look or not looks.resolve(b.look).critic:
         return []
-    png = render.render_svg_to_png(_GROUND.sub("", svg, count=1), width=b.width, height=b.height, font_files=files)
-    return critic.loose_parts(png, report.boxes, b.width)
+    bare = _GROUND.sub("", svg, count=1)
+    on = [
+        render.render_svg_to_png(bare, width=b.width, height=b.height, background=ground, font_files=files)
+        for ground in ("#ffffff", "#000000")
+    ]
+    return critic.loose_parts(on[0], on[1], report.boxes, b.width)
 
 
 def _advice(
