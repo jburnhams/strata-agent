@@ -6,6 +6,7 @@ share one validated contract."""
 import datetime
 import hashlib
 import json
+import urllib.parse
 from typing import Any, Literal, cast
 
 from pydantic import Field, model_validator
@@ -103,6 +104,9 @@ class RunCreateIn(ApiModel):
     spinoffs: SpinoffPolicy | None = None
     continuations: list[Continuation] | None = None
     subject: str | None = Field(default=None, max_length=200)
+    # Streamable HTTP MCP servers whose tools this run gets beside the built-ins and `Complete`: another app's own tools,
+    # so that app can ask for work on what it holds without being copied into the prompt (`RunSpec.mcp_servers`).
+    mcp_servers: list[str] = Field(default_factory=_empty_strs, max_length=8)
     # Let the run ask a person a question with `AskUser` and wait for the answer.
     ask_user: bool | None = None
     # Also post the run's gate questions on a GitHub PR or issue (`owner/repo#N`) and take replies from there.
@@ -299,6 +303,14 @@ def create_run_from_input(s: Session, body: RunCreateIn) -> engine.RunSummary:
 
     if body.channel and not body.ask_user:
         raise ValueError("A channel carries a run's questions, so the run needs ask_user.")
+    for url in body.mcp_servers:
+        # Said now, to the caller: the worker would only find out later, and fail a run nobody is watching.
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError(f"An MCP server is an http or https URL, not {url!r}.")
+        if parts.username or parts.password:
+            # The spec is stored and shown on the run's page.
+            raise ValueError("An MCP server URL must not carry a user name or password.")
     if (body.answerable_by or body.requested_by) and not body.channel:
         raise ValueError("Who may answer is decided on a channel, so name one with channel.")
 
@@ -343,6 +355,7 @@ def create_run_from_input(s: Session, body: RunCreateIn) -> engine.RunSummary:
         budgets=budgets,
         criteria=body.criteria if body.criteria is not None else (tpl_spec.criteria if tpl_spec else []),
         ask_user=bool(body.ask_user),
+        mcp_servers=body.mcp_servers,
         channel=engine.GateChannel(target=body.channel) if body.channel else None,
         spinoffs=body.spinoffs if body.spinoffs is not None else (tpl_spec.spinoffs if tpl_spec else None),
         continuations=body.continuations

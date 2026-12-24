@@ -1,7 +1,8 @@
 import pytest
 from sqlalchemy.orm import Session
 
-from strataagent import artifacts, store
+from strataagent import artifacts, engine, store
+from strataagent.models import AgentRun
 
 
 def test_template_versioning_validation_and_delete(db_session: Session):
@@ -82,3 +83,18 @@ def test_run_crud_paging_and_counts(db_session: Session):
         store.create_run_from_input(db_session, store.RunCreateIn(initial_user_message="go", max_turns=0))
     with pytest.raises(ValueError, match="max_cost_usd"):
         store.create_run_from_input(db_session, store.RunCreateIn(initial_user_message="go", max_cost_usd=-0.5))
+
+
+def test_a_run_can_be_asked_for_with_another_apps_mcp_servers(db_session: Session):
+    run = store.create_run_from_input(
+        db_session, store.RunCreateIn(initial_user_message="read", mcp_servers=["http://127.0.0.1:9/mcp"])
+    )
+    spec = engine.RunSpec.model_validate_json(db_session.get_one(AgentRun, run.id).spec_json)
+    assert spec.mcp_servers == ["http://127.0.0.1:9/mcp"]
+
+
+@pytest.mark.parametrize("url", ["file:///etc/hosts", "models", "http://", "http://ada:pw@127.0.0.1/mcp"])
+def test_a_bad_mcp_server_url_is_refused_when_the_run_is_asked_for(db_session: Session, url: str):
+    with pytest.raises(ValueError, match="MCP server"):
+        store.create_run_from_input(db_session, store.RunCreateIn(initial_user_message="read", mcp_servers=[url]))
+    assert store.list_runs(db_session) == []
