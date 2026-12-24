@@ -1,7 +1,8 @@
 """The judge of a drawing in a look with `critic` (`Look.critic`): an art director that reviews it like code, and CLIP.
 
 A judge asked whether a drawing passes says yes too readily: one passed a squashed bicycle that had every part. This one is
-asked only what to change, and the drawing is done when it can name nothing. CLIP's likeness score is advice beside it."""
+asked only what to change, each finding rated major or minor, and code decides: done with no major and few minor ones,
+or when more rounds stop making it better. CLIP's likeness score is advice beside it."""
 
 import hashlib
 import io
@@ -31,6 +32,10 @@ from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec
 log = logging.getLogger(__name__)
 
 MAX_POINTS = 6
+# A drawing passes with no major finding and at most this many minor ones.
+MAX_MINOR = 2
+# It also stops after this many reviews in a row that bring no kept drawing with less wrong than the best before.
+STALL = 3
 MAX_TURNS = 12
 TEMPLATE = "diagram.art_director"
 CLIP_TIMEOUT_S = 60
@@ -45,8 +50,8 @@ def subject(brief: DiagramBrief) -> str:
 
 SYSTEM = """You are a demanding art director reviewing one drawing the way a good engineer reviews a pull request: your job is to
 make it better, not to approve it. Read it closely, assume there is something to fix, and report every change worth making,
-each naming where it is, what is wrong and what to do. No compliments. You never decide to pass a drawing: it passes when a
-review has no findings.
+each naming where it is, what is wrong and what to do, and how much it matters. No compliments. You never decide to pass a
+drawing: your findings and their weight decide that.
 You have tools. Look at image 1 alone first. You may call ReferencePicture to see how a good picture of the same or a
 similar thing is built (a guide to shape and construction, not something to copy), zoom into a join or an odd spot with
 InspectImage (`region`), and read the source when you need it to say exactly what to change.
@@ -79,9 +84,12 @@ def prompt(
         )
         + "\n\nThe JSON: {"
         + ('"verdict": "better", "same" or "worse" (image 1 against image 2), ' if approved else "")
-        + '"points": [{"fix": "where: what is wrong -> the change to make"}]}. '
-        f"At most {MAX_POINTS} points, the most important first. An empty list only when you cannot name any change that "
-        "would make the picture better."
+        + '"points": [{"severity": "major" or "minor", "fix": "where: what is wrong -> the change to make"}]}. '
+        "Rate each by what a person looking at the picture would think. `major`: they would call it wrong (not recognisable "
+        "as the thing, a wrong shape or proportion, a part that floats, gaps or is detached, an expected part missing or "
+        "unreadable, something that does not belong). `minor`: it would only be nicer (finish, shading, thickness, a small "
+        f"detail). At most {MAX_POINTS} points, the most important first. An empty list only when you cannot name any change "
+        "that would make the picture better."
     )
 
 
@@ -170,7 +178,7 @@ def loose_parts(
 @dataclass
 class Review:
     verdict: str  # "better" | "same" | "worse", against the approved drawing
-    points: list[str]  # changes still worth making: none is what passing means
+    points: list[dict[str, str]]  # changes still worth making, each with its "severity" and "fix"
 
 
 def parse(text: str) -> Review:
@@ -181,13 +189,31 @@ def parse(text: str) -> Review:
     data = cast("dict[str, Any]", json.loads(m.group(0)))
     if not isinstance(data.get("points"), list):
         raise ValueError("the reviewer's answer has no list of points")
-    points = [
-        str(cast("dict[str, Any]", p).get("fix") or "").strip()[:900]
-        for p in cast("list[Any]", data["points"])
-        if isinstance(p, dict)
-    ]
+    points: list[dict[str, str]] = []
+    for p in cast("list[Any]", data["points"]):
+        if isinstance(p, dict) and str(cast("dict[str, Any]", p).get("fix") or "").strip():
+            point = cast("dict[str, Any]", p)
+            # Only what is called minor is: an unrated finding must not let a drawing through.
+            severity = "minor" if point.get("severity") == "minor" else "major"
+            points.append({"severity": severity, "fix": str(point["fix"]).strip()[:900]})
     verdict = str(data.get("verdict") or "better")
-    return Review(verdict if verdict in ("better", "same", "worse") else "same", [p for p in points if p][:MAX_POINTS])
+    return Review(verdict if verdict in ("better", "same", "worse") else "same", points[:MAX_POINTS])
+
+
+def weight(findings: list[str]) -> int:
+    """How much is wrong, from a review's findings as "major: ..." / "minor: ..." lines: one major outweighs any minors."""
+    return sum(10 if f.startswith("major:") else 1 for f in findings)
+
+
+def passes(findings: list[str]) -> bool:
+    return not any(f.startswith("major:") for f in findings) and len(findings) <= MAX_MINOR
+
+
+def stalled(history: list[int | None]) -> bool:
+    """Whether the run has stopped getting better: `history` is each review's weight in order, None for a drawing that
+    was not kept. True when the last `STALL` reviews did not beat the best before them."""
+    before = [w for w in history[:-STALL] if w is not None]
+    return bool(before) and not any(w is not None and w < min(before) for w in history[-STALL:])
 
 
 def review(

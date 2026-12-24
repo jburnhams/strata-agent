@@ -67,12 +67,14 @@ def test_the_art_director_compares_with_a_reference_and_gives_a_verdict(monkeypa
         return Served(png)
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-    points = [{"fix": "thicken the spout"}, {"fix": "x"}, {}]
+    points = [{"severity": "minor", "fix": "thicken the spout"}, {"fix": "x"}, {}]
     client = Agent(json.dumps({"verdict": "worse", "points": points}))
     look = looks.resolve("child-vivid")
     with db.session() as s:
         got = critic.review(s, cast(llm.LlmClient, client), brief(), look, png, png, "m", "<svg/>", attempts=("abc",))
-    assert got == critic.Review("worse", ["thicken the spout", "x"])
+    assert got == critic.Review(
+        "worse", [{"severity": "minor", "fix": "thicken the spout"}, {"severity": "major", "fix": "x"}]
+    )
     assert urls == ["http://127.0.0.1:8376/api/v1/pictures/teapot?format=png&size=512"]
     first = json.dumps(client.asked[0].messages)
     for phrase in ("Image 2 is the version approved before", "Earlier attempts", "artifact://abc", look.summary):
@@ -128,12 +130,15 @@ def test_clip_scores_each_picture_against_the_subject_and_is_skipped_when_it_can
     assert critic.clip_score(brief(), [b"a"]) == []
 
 
-@pytest.mark.parametrize(("points", "done"), [(["thicken"], "no"), ([], "yes")])
-def test_a_drawing_is_done_only_when_the_review_has_no_findings(
-    monkeypatch: pytest.MonkeyPatch, points: list[str], done: str
+@pytest.mark.parametrize(
+    ("severities", "done"),
+    [(["major"], "no"), (["minor"] * 3, "no"), (["minor"] * critic.MAX_MINOR, "yes"), ([], "yes")],
+)
+def test_a_drawing_is_done_with_no_major_and_few_minor_findings(
+    monkeypatch: pytest.MonkeyPatch, severities: list[str], done: str
 ):
     def says(*_args: Any, **_kwargs: Any) -> critic.Review:
-        return critic.Review("better", points)
+        return critic.Review("better", [{"severity": v, "fix": "thicken"} for v in severities])
 
     def scores(*_args: Any) -> list[float]:
         return [0.4, 0.3]
@@ -148,7 +153,7 @@ def test_a_drawing_is_done_only_when_the_review_has_no_findings(
     passed, why = diagram_svg.judge_passes(got)
     assert passed
     assert why == [
-        *(f"art director, {p}" for p in points),
+        *(f"art director, {v}: thicken" for v in severities),
         "CLIP likeness to the subject: 0.4 (the approved drawing before: 0.3)",
     ]
 
@@ -200,3 +205,30 @@ def test_the_last_art_director_points_are_read_back_from_the_ledger():
 def test_a_clip_answer_with_no_scores_says_nothing(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(strata, "run", lambda *a, **k: {"images": [], "texts": [], "dim": 2})  # type: ignore[misc]
     assert critic.clip_score(brief(), [b"a"]) == []
+
+
+@pytest.mark.parametrize(
+    ("history", "stop"),
+    [
+        ([20, 20, 20], False),
+        ([20, 20, None, 30], True),
+        ([20, 30, 12, 20], False),
+        ([12, 12, 12, 12], True),
+        ([None, None, None, None], False),
+    ],
+)
+def test_a_run_stops_after_three_reviews_that_do_not_improve(history: list[int | None], stop: bool):
+    assert critic.stalled(history) is stop
+
+
+def test_earlier_reviews_are_weighed_from_the_ledger():
+    def result(seq: int, problems: list[str]) -> Any:
+        return SimpleNamespace(
+            seq=seq, kind="tool_result", payload_json=json.dumps({"text": json.dumps({"problems": problems})})
+        )
+
+    ledger = [
+        result(2, ["the judge said worse: reverted", "art director, major: x"]),
+        result(1, ["art director, major: x", "art director, minor: y", "CLIP likeness to the subject: 0.4"]),
+    ]
+    assert diagram_svg._weights(cast(Any, ledger)) == [11, None]  # pyright: ignore[reportPrivateUsage]

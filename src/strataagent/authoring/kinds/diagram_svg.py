@@ -266,13 +266,16 @@ def _art_director(
     except (llm.LlmError, ValueError) as e:
         raise RuntimeError(f"the judge could not run: {e}") from e
     # What the pixels say is loose comes first: it needs no one's opinion.
-    points = [f"{n}: not attached to the rest of the picture -> close the gap" for n in loose] + got.points
+    findings = [f"major: {n}: not attached to the rest of the picture -> close the gap" for n in loose]
+    findings += [f"{p['severity']}: {p['fix']}" for p in got.points]
     # Anything is better than the blank drawing.
     verdict = got.verdict if before is not None else "better"
-    done = settles(verdict, "no" if points else "yes", verdict == "better")
+    kept = verdict == "better"
+    history = [*_weights(ledger), critic.weight(findings) if kept else None]
+    done = settles(verdict, "yes" if critic.passes(findings) else "no", kept) or critic.stalled(history)
     out: dict[str, Any] = {"verdict": verdict, "done": "yes" if done else "no"}
-    if points:
-        out["art_director"] = points
+    if findings:
+        out["art_director"] = findings
     scores = critic.clip_score(b, [png] if before is None else [png, before])
     if scores:
         out["clip"] = {"this": scores[0], **({"approved_before": scores[1]} if len(scores) > 1 else {})}
@@ -290,18 +293,34 @@ def _attempts(rc: ReaderContext) -> tuple[str, ...]:
     return tuple(reversed(list(seen)))
 
 
-def _asked(ledger: list[RunEvent]) -> tuple[str, ...]:
-    """The art director's points from the run's last judgement that carried any."""
-    for event in sorted(ledger, key=lambda e: e.seq, reverse=True):
+def _weights(ledger: list[RunEvent]) -> list[int | None]:
+    """The weight of each earlier review of this run, None where the drawing was not kept."""
+    out: list[int | None] = []
+    for problems in _reviews(ledger):
+        found = [p.removeprefix("art director, ") for p in problems if p.startswith("art director, ")]
+        out.append(None if any(p.startswith("the judge said") for p in problems) else critic.weight(found))
+    return out
+
+
+def _reviews(ledger: list[RunEvent]) -> list[list[str]]:
+    """The problem lines of each judgement in the ledger, oldest first."""
+    out: list[list[str]] = []
+    for event in sorted(ledger, key=lambda e: e.seq):
         if event.kind != "tool_result":
             continue
         try:
             got: Any = json.loads(str(cast("dict[str, Any]", json.loads(event.payload_json)).get("text") or ""))
         except ValueError:
             continue
-        problems = cast("dict[str, Any]", got).get("problems") if isinstance(got, dict) else None
-        asked = tuple(str(p) for p in cast("list[Any]", problems or []) if str(p).startswith("art director"))
-        if asked:
+        if isinstance(got, dict) and "problems" in got:
+            out.append([str(p) for p in cast("list[Any]", cast("dict[str, Any]", got)["problems"] or [])])
+    return out
+
+
+def _asked(ledger: list[RunEvent]) -> tuple[str, ...]:
+    """The art director's points from the run's last judgement that carried any."""
+    for problems in reversed(_reviews(ledger)):
+        if asked := tuple(p for p in problems if p.startswith("art director")):
             return asked
     return ()
 
