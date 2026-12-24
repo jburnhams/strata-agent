@@ -4,14 +4,23 @@
 version: 2
 updates:
   - package-ecosystem: uv
+    cooldown: # 48 hours for third-party releases; ours are exempt. Security updates skip this.
+      default-days: 2
+      exclude: ["strata-python", "strata-models-client", "omarchy-db", "etch"]
     directory: /
     schedule: { interval: weekly }
     groups: { python: { patterns: ["*"] } }
   - package-ecosystem: npm
+    cooldown: # 48 hours for third-party releases; ours are exempt. Security updates skip this.
+      default-days: 2
+      exclude: ["strata-react", "@omarchy/db"]
     directory: /web
     schedule: { interval: weekly }
     groups: { web: { patterns: ["*"] } }
   - package-ecosystem: github-actions
+    cooldown: # 48 hours for third-party releases; ours are exempt. Security updates skip this.
+      default-days: 2
+      exclude: ["jburnhams/*"]
     directory: /
     schedule: { interval: monthly }
     groups: { actions: { patterns: ["*"] } }
