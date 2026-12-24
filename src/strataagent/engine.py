@@ -45,6 +45,7 @@ RunStatus = Literal[
 ]
 TERMINAL_STATUSES: frozenset[str] = frozenset({"done", "failed", "blocked", "budget_exhausted"})
 # Run state key holding `{server_key: catalog digest}` pins (see `worker._attach_mcp_tools`).
+DRIVEN_AT = "driven_at"  # run state: when a driver first took the run up (`max_seconds` counts from then)
 MCP_SNAPSHOTS_KEY = "mcp_tool_snapshots"
 # Longest tool answer copied into a `tool_result` event.
 TOOL_TEXT_EVENT_CHARS = 2000
@@ -664,7 +665,10 @@ def _budget_reason(run: AgentRun, budgets: RunBudgets, *, count_turns: bool = Tr
 def _time_reason(run: AgentRun, budgets: RunBudgets) -> str | None:
     if budgets.max_seconds is None:
         return None
-    if (datetime.datetime.now(datetime.UTC) - _aware(run.created)).total_seconds() < budgets.max_seconds:
+    # From when a driver first took the run up: the wait in the queue is not the run's time.
+    driven = json.loads(run.state_json).get(DRIVEN_AT)
+    started = datetime.datetime.fromisoformat(driven) if driven else _aware(run.created)
+    if (datetime.datetime.now(datetime.UTC) - started).total_seconds() < budgets.max_seconds:
         return None
     return f"max_seconds ({budgets.max_seconds:g}) reached"
 
@@ -1406,6 +1410,9 @@ def step_run(
         if claimed is None:
             s.rollback()
             raise RunClaimLost(run_id)
+    if DRIVEN_AT not in state:
+        state[DRIVEN_AT] = datetime.datetime.now(datetime.UTC).isoformat()
+        run.state_json = json.dumps(state)
 
     if run.status == "running" and run.lease_token is not None:
         if not lease_expired(run):
