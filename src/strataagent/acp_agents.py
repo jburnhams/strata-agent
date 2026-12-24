@@ -206,6 +206,10 @@ class ClaudeCode(Agent):
         env = _plan_env("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
         if cli := shutil.which("claude"):
             env["CLAUDE_CODE_EXECUTABLE"] = cli
+        # Our calls are held until the engine has run the tool, which can take many minutes (a review by another agent): no
+        # per-request or idle limit short of the hold, and no moving a slow call to a background task.
+        env["MCP_TOOL_TIMEOUT"] = env["CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"] = str(int(HOLD_S * 1000))
+        env["CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS"] = "0"
         return env, [{"type": "http", "name": SERVER, "url": url, "headers": []}]
 
     def session_extra(self, system: str) -> dict[str, Any]:

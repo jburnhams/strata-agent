@@ -45,7 +45,7 @@ _EVICTED = "[Evicted one-turn image(s)"
 # The plan's own words for a used-up allowance. A passing rate limit is not one: the agent waits and retries those itself.
 _SPENT = re.compile(
     r"reached your (monthly|today's).*(allowance|limit)|usage limit reached|free-limit|quota (exceeded|exhausted|reached)|insufficient.quota"
-    r"|exhausted your (capacity|quota)|resource.exhausted|hit your (session|weekly|usage|monthly|opus|sonnet)[ a-z-]*limit",  # Claude Code and Codex
+    r"|exhausted your (capacity|quota)|resource.exhausted|hit your (session|weekly|usage|monthly|opus|sonnet|\d+[- ]hour)[ a-z-]*limit",  # Claude Code and Codex
     re.IGNORECASE,
 )
 # How long a group member that failed, its allowance aside, is tried after the others.
