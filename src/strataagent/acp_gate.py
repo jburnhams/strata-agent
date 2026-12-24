@@ -3,8 +3,10 @@
 
 import contextlib
 import os
+import re
+import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator, Mapping
 from pathlib import Path
 
 from strataagent.acp_agents import OPENCODE_PREFIXES
@@ -76,3 +78,60 @@ class Gate:
         for claim in self.root.glob(f"{name}.*.claim"):
             if claim.name != f"{name}.{keep}.claim":
                 claim.unlink(missing_ok=True)
+
+
+def parse_concurrency(value: str) -> dict[str, int]:
+    """`acp_concurrency`: `name=N,...`, where a name is a harness (`claude-code`) or an agent id (`claude-code/haiku`)."""
+    out: dict[str, int] = {}
+    for item in filter(str.strip, value.split(",")):
+        name, _, number = (part.strip() for part in item.partition("="))
+        if not name or not number.isdigit() or int(number) < 1:
+            raise ValueError(f"acp_concurrency is name=N pairs with N of 1 or more, not {item.strip()!r}")
+        out[name] = int(number)
+    return out
+
+
+class Places:
+    """How many turns an agent may be working on at once, across every process on the machine: a locked file a place. Only
+    the agent's own work holds one, not the time it waits for a tool result, so a run whose tool starts another run (an
+    author asking for a review) never holds the place that run needs."""
+
+    def __init__(self, limits: Mapping[str, int], root: Path | None = None) -> None:
+        self.limits = dict(limits)
+        self.root = root or _default_root().with_name("acp-busy")
+
+    @contextlib.contextmanager
+    def take(self, model: str) -> Generator[bool]:
+        """Hold a place for `model` under its own limit and its harness's; yields False, holding none, when either is full."""
+        held: list[int] = []
+        try:
+            free = True
+            for name in (model, harness(model)):
+                if name not in self.limits or sys.platform == "win32":  # file locks are POSIX: no limit on Windows
+                    continue
+                fd = self._lock(name, self.limits[name])
+                if fd is None:
+                    free = False
+                    break
+                held.append(fd)
+            yield free
+        finally:
+            for fd in held:
+                os.close(fd)
+
+    def _lock(self, name: str, size: int) -> int | None:
+        if sys.platform == "win32":
+            return None
+        import fcntl
+
+        self.root.mkdir(parents=True, exist_ok=True)
+        stem = re.sub(r"[^A-Za-z0-9.-]", "_", name)
+        for n in range(size):
+            fd = os.open(self.root / f"{stem}.{n}", os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                os.close(fd)
+                continue
+            return fd
+        return None

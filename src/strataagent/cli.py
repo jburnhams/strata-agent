@@ -829,6 +829,7 @@ def cmd_submit(a: argparse.Namespace) -> int:
         "max_cost_usd": a.max_cost,
         "max_minutes": a.max_minutes,
         "experiment": a.experiment,
+        "priority": a.priority,
     }
     base = (a.url or settings.service_url()).rstrip("/")
     try:
@@ -1912,6 +1913,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     sm.add_argument("--max-turns", type=int, default=24)
     sm.add_argument("--max-cost", type=float, default=1.0, help="USD budget for the author's run")
     sm.add_argument("--max-minutes", type=float, help="time budget for the run")
+    sm.add_argument(
+        "--priority",
+        choices=list(settings.PRIORITIES),
+        default="normal",
+        help="low for bulk loads, so other work goes first",
+    )
     sm.add_argument("--experiment", help="a tag recorded on the run, to find it again")
     sm.add_argument("--wait", action="store_true", help="wait for the run to end; exit 1 unless it ended `done`")
     sm.add_argument("--poll-s", type=float, default=15.0, help="seconds between checks while waiting")

@@ -3,10 +3,13 @@
 import sys
 import time
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy.orm import Session
 
-from strataagent import slots
+from strataagent import engine, slots, worker
+from strataagent.models import AgentRun
 
 if sys.platform == "win32":  # the worker's slots are file locks
     pytest.skip("slots need POSIX file locks", allow_module_level=True)
@@ -68,3 +71,20 @@ def test_a_run_takes_one_slot_once(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert pool.busy() == {7}
     stop.touch()
     _until_free(pool, 2)
+
+
+def test_the_worker_offers_queued_runs_by_priority(db_session: Session, tmp_path: Path):
+    for priority in ("low", "normal", "high", "normal"):
+        engine.create_run(
+            db_session,
+            engine.RunSpec(system_prompt="s", model="m", priority=priority, initial_user_message="go"),
+        )
+    offered: list[str] = []
+
+    class Pool(slots.Slots):
+        def offer(self, run_id: int) -> bool:
+            offered.append(db_session.get_one(AgentRun, run_id).priority)
+            return True
+
+    worker.tick(db_session, llm_client=MagicMock(), artifact_root=tmp_path, slots=Pool(1, tmp_path / "slots"))
+    assert offered == ["high", "normal", "normal", "low"]

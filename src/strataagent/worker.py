@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, case, or_, select
 from sqlalchemy.orm import Session
 
 from strataagent import channels, clarify, clients, engine, gates, llm, mcp_client, settings, spinoffs
@@ -311,7 +311,14 @@ def tick(
                     and_(AgentRun.status == "running", AgentRun.lease_token.is_not(None), AgentRun.lease_until < now),
                 )
             )
-            .order_by(AgentRun.id)
+            .order_by(
+                case(
+                    {name: n for n, name in enumerate(settings.PRIORITIES)},
+                    value=AgentRun.priority,
+                    else_=len(settings.PRIORITIES),
+                ),
+                AgentRun.id,
+            )
         ).all()
     )
     for row in queued:

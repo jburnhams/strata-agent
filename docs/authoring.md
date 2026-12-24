@@ -183,3 +183,5 @@ are accepted, since other kinds' briefs name files. The Flashtap server is the s
 The worker has `worker_parallel` slots. A queued run (`worker --run ID`) and a queued pull request review (`worker_review_command`) each
 take one, as a process of their own, reviews first. A slot is a lock on a file in `~/.strata-agent/slots`, held by the job, so restarting
 the worker does not lose count of jobs that carry on (the unit needs `KillMode=process` for them to).
+
+Free slots go to reviews first, then queued runs by priority (`submit --priority high|normal|low`), oldest first within one. Submit bulk loads as `low`.

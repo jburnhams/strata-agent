@@ -14,6 +14,8 @@
   review_llm_backend  the same for pull-request reviews alone; empty (default) follows `llm_backend`.
   acp_models        `requested=agent-model` pairs for `llm_backend=acp`; `*` is the rest and the value `strata-models` keeps an id there.
   acp_groups        `acp-small`, `acp-medium`, `acp-large`: `name=model,model;...`: agent ids only, OpenCode members first, the rest by allowance left.
+  acp_concurrency   `name=N,...`: turns a harness (`claude-code`) or agent (`claude-code/haiku`) may work on at once, across all
+                    processes (default empty: no limit). A group passes a full agent over; time waiting on tools does not count.
   acp_reserve_percent  a plan with no more than this share of its 5-hour window or week left gets no new runs from a group (default 10; 0: none).
   acp_command       OpenCode's executable (default `opencode`).
   acp_agy_command   Antigravity's executable, for `agy/<model>` ids (default `agy`).
@@ -127,6 +129,7 @@ from typing import Literal, cast
 
 from strata_python.settings import ListSetting, Setting, Settings, boolean, non_empty
 
+from strataagent import acp_gate
 from strataagent import acp_groups as acp_groups_spec
 from strataagent.review import policy
 
@@ -215,6 +218,11 @@ def _llm_backend(value: str) -> str:
 
 def _acp_groups(value: str) -> str:
     acp_groups_spec.parse(value)
+    return value.strip()
+
+
+def _acp_concurrency(value: str) -> str:
+    acp_gate.parse_concurrency(value)
     return value.strip()
 
 
@@ -488,6 +496,7 @@ SETTINGS = Settings(
         Setting("acp_models", default="*=google-ai-plan/gemini-helium", normalise=_acp_models),
         Setting("acp_groups", default=acp_groups_spec.DEFAULT_GROUPS, normalise=_acp_groups),
         Setting("acp_reserve_percent", default="10", normalise=_percent),
+        Setting("acp_concurrency", default="", normalise=_acp_concurrency),
         Setting("acp_command", default="opencode", normalise=non_empty),
         Setting("acp_agy_command", default="agy", normalise=non_empty),
         Setting("acp_claude_command", default="claude-agent-acp", normalise=non_empty),
@@ -517,6 +526,11 @@ def acp_command() -> str:
 
 def acp_groups() -> dict[str, list[acp_groups_spec.Member]]:
     return acp_groups_spec.parse(SETTINGS.get("acp_groups"))
+
+
+def acp_concurrency() -> dict[str, int]:
+    """How many turns each agent or harness may work on at once; one not named has no limit."""
+    return acp_gate.parse_concurrency(SETTINGS.get("acp_concurrency"))
 
 
 def acp_reserve_percent() -> float:
