@@ -245,6 +245,7 @@ def tools(sess: Session) -> list[ToolSpec | ToolBinding]:
                     "required": ["picture", "into", "x", "y", "width", "height"],
                 },
                 handler=place,
+                read_only=False,
             ),
             replay=True,
         ),

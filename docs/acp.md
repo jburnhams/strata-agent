@@ -39,6 +39,15 @@ and our tools offered over MCP. A tool call it makes is held and returned as the
 the result answers the held call. A request whose history the agent has not seen (compaction, a resumed run, a second process) starts
 a new agent with the history written out.
 
+## Several calls in one turn
+
+A turn is whatever calls arrive together. Claude Code and Codex run an MCP tool beside others only when it is marked
+`readOnlyHint`; without the mark every call was its own turn. The engine names the tools that are safe side by side
+(`ToolGroup.parallel_names`: read-only, which is `ToolSpec`'s default, or `ToolSpec.parallel` for a write that touches only its own item) and the MCP server marks
+those. Antigravity makes one call a turn whatever the mark says, so the tools a run repeats also take a list (`tools.with_many`):
+`Read reads`, `Grep patterns`, `InspectImage images`, `ReportProblem problems`, `Retrospect learnings`, and in a round review
+`ShowRound`, `Screenshot`, `ShowKey`, `Listen`, `Solve` (`rounds`) and `Attempt attempts`.
+
 ## What is recorded, compared with strata-models
 
 Kept per turn: response text, tool calls and arguments, tool results, stop reason, model, input, output and cache-read tokens

@@ -274,6 +274,7 @@ def make_report_findings(diff: ReviewDiff, *, max_findings: int | None = None) -
             },
         },
         handler=handle,
+        read_only=False,
     )
 
 

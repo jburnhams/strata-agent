@@ -532,6 +532,7 @@ def build_pixel_specs(vs: RedrawSession) -> list[ToolSpec]:
                 "required": ["parts"],
             },
             handler=handle_parts,
+            read_only=False,
         ),
         ToolSpec(
             name="set_white_point",
@@ -542,6 +543,7 @@ def build_pixel_specs(vs: RedrawSession) -> list[ToolSpec]:
                 "required": ["region"],
             },
             handler=handle_white,
+            read_only=False,
         ),
         ToolSpec(
             name="trace_pattern",
@@ -572,6 +574,7 @@ def build_pixel_specs(vs: RedrawSession) -> list[ToolSpec]:
                 },
             },
             handler=handle_trace,
+            read_only=False,
         ),
         ToolSpec(
             name="fit_lattice",
@@ -614,6 +617,7 @@ def build_pixel_specs(vs: RedrawSession) -> list[ToolSpec]:
                 },
             },
             handler=handle_positions,
+            read_only=False,
         ),
     ]
     return specs

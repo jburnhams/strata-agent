@@ -198,7 +198,11 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
             )
 
         return ToolSpec(
-            name=r.name, description=r.description, parameters={"type": "object", "properties": {}}, handler=handle
+            name=r.name,
+            description=r.description,
+            parameters={"type": "object", "properties": {}},
+            handler=handle,
+            read_only=False,
         )
 
     def check_complete(args: dict[str, Any]) -> list[str]:
@@ -227,6 +231,7 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
                     "required": ["artifact"],
                 },
                 handler=handle_write,
+                read_only=False,
             ),
         )
     if kind.edit_tool:
@@ -236,6 +241,7 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
                 description=f"Change the artifact. {kind.patch_description} Nothing is applied if any change fails.",
                 parameters={"type": "object", "properties": {"patch": kind.patch_schema}, "required": ["patch"]},
                 handler=handle_edit,
+                read_only=False,
             ),
         )
 
