@@ -8,6 +8,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 - `acp_agents.py`, `acp_gate.py`: `opencode-go/…` is an agent id, with its own spent mark.
 
+**`asset_model`: our own agent writes 3D models** — Jonathan: take USDCraft's approach, tools and prompts, not its SDK, and use our own agent over ACP.
+
+- **new** `src/strataagent/authoring/kinds/asset_model.py`: the kind; model programs are built in bubblewrap with strata-threedee's `modelkit`, checked, and shown after every change; `render_candidate` looks from any angle and pose. Prompt adapted from USDCraft's (Apache-2.0).
+- `settings.py`: `model_kit_dir`. `authoring/submit.py`: `asset_model` can be submitted. `authoring/kinds/__init__.py` imports it.
+- **new** `docs/asset-models.md`, `tests/unit/test_authoring_asset_model.py`.
+
 **Priorities within an ACP group.** Asked: use Antigravity's Sonnet as a lower priority in the Sonnet groups.
 
 - `acp_groups.py`, `acp.py`: `>` in `acp_groups` starts a lower priority, asked only when the members before it cannot take the call.

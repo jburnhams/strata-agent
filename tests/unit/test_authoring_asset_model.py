@@ -1,0 +1,89 @@
+"""The `asset_model` kind: the program it takes, the sandbox it is built in, and what the author is shown. The kit
+itself is strata-threedee's, so a small stand-in with its command line takes its place here."""
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from strataagent import settings
+from strataagent.authoring.kind import KINDS
+from strataagent.authoring.kinds import asset_model as am
+
+# The kit's contract: `python -m modelkit model.py --out out [--views json]` writes report.json and look.png.
+STANDIN = """
+import json, pathlib, sys
+source, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[3])
+out.mkdir()
+code = source.read_text()
+if "crash" in code:
+    sys.exit("boom")
+exec_problems = ["a part floats"] if "float" in code else []
+report = {"problems": exec_problems, "failed_tests": ["the lid lifts"] if "stuck" in code else [],
+          "facts": {"views": sys.argv[5] if len(sys.argv) > 5 else "",
+                    "secret": pathlib.Path("/home").exists() and any(pathlib.Path("/home").iterdir())}}
+(out / "report.json").write_text(json.dumps(report))
+if "nopicture" not in code:
+    (out / "look.png").write_bytes(b"\\x89PNG stand-in")
+"""
+
+linux = pytest.mark.skipif(sys.platform != "linux", reason="the program only runs inside bubblewrap, a Linux tool")
+
+
+@pytest.fixture
+def kit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "kit"
+    for sub in ("modelkit/examples", "src", ".venv/bin"):
+        (folder / sub).mkdir(parents=True)
+    (folder / "modelkit" / "__main__.py").write_text(STANDIN)
+    (folder / "modelkit" / "README.md").write_text("# The model kit")
+    (folder / "modelkit" / "examples" / "chest.py").write_text("def build(): ...")
+    (folder / ".venv" / "bin" / "python").symlink_to("/usr/bin/python3")
+    monkeypatch.setattr(am, "kit_dir", lambda: folder)
+    am._build.cache_clear()
+    return folder
+
+
+def test_the_kind_is_registered_and_defaults_to_our_agent_over_acp():
+    kind = KINDS["asset_model"]
+    assert kind.default_models() == {"author": "claude-code/sonnet"}
+    assert "USDCraft" in (am.__doc__ or "")
+
+
+def test_a_program_is_patched_by_exact_text():
+    art = {"code": "a = 1\nb = 1\n"}
+    assert am.apply_patch({}, art, {"edits": [{"old": "a = 1", "new": "a = 2"}]}) == ({"code": "a = 2\nb = 1\n"}, [])
+    for bad in ({}, {"edits": [{"old": "= 1", "new": ""}]}, {"edits": [{"old": "c", "new": ""}]}, {"edits": ["x"]}):
+        same, errs = am.apply_patch({}, art, bad)
+        assert same == art
+        assert errs
+    assert am.shape_problems({"code": " "})
+    assert am.shape_problems({"code": "x" * (am.MAX_CODE + 1)})
+    assert am.shape_problems({"code": "x"}) == []
+
+
+def test_without_a_kit_the_kind_says_how_to_set_it_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(settings, "model_kit_dir", lambda: "")
+    with pytest.raises(ValueError, match="model_kit_dir"):
+        am.kit_dir()
+    monkeypatch.setattr(settings, "model_kit_dir", lambda: str(tmp_path))
+    with pytest.raises(ValueError, match="uv sync"):
+        am.kit_dir()
+
+
+def test_without_bubblewrap_nothing_is_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(am.shutil, "which", lambda _name: None)
+    with pytest.raises(ValueError, match="bubblewrap"):
+        am.sandbox(tmp_path, tmp_path, "")
+
+
+@linux
+def test_the_program_is_built_in_the_sandbox_and_its_faults_are_code_problems(kit: Path):
+    assert am.code_checks({}, {"code": "fine"}) == []
+    assert am.render({}, {"code": "fine"}) == (b"\x89PNG stand-in", "image/png")
+    assert am.code_checks({}, {"code": "float stuck"}) == [("model", "a part floats"), ("test", "the lid lifts")]
+    assert "boom" in am.code_checks({}, {"code": "crash"})[0][1]
+    with pytest.raises(ValueError, match="no model"):
+        am.render({}, {"code": "nopicture"})
+    assert am.build({"code": "fine"})[0]["facts"]["secret"] is False  # no home inside
+    assert [s.name for s in am.sources({})] == ["kit.md", "example_chest.py"]

@@ -31,7 +31,10 @@ jobs:
           web/package-lock.json
           site/package-lock.json
     - name: Install vectorisation CLI tools (Ubuntu)
-      run: sudo apt-get update && sudo apt-get install -y potrace librsvg2-bin
+      run: sudo apt-get update && sudo apt-get install -y potrace librsvg2-bin bubblewrap
+    # asset_model's tests run a program in bubblewrap; Ubuntu 24.04 otherwise refuses the user namespace it needs.
+    - name: Let bubblewrap make user namespaces
+      run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
     - parallel:
       - name: Python dependencies
         run: uv sync --locked --extra engines
