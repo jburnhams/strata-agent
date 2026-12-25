@@ -28,8 +28,10 @@ from typing import Any, cast
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
+from strata_python.templates import RoundTemplate
 
 from strataagent import artifacts, clients, settings
+from strataagent.authoring import templatesearch
 from strataagent.authoring.diagnostics import complaints_of
 from strataagent.authoring.kind import (
     REPORT_FAULTS,
@@ -64,6 +66,10 @@ until the programmatic verifier and both readers agree it is done. You do not gr
 
 First call `Read` / `Grep` on the sources listed in your brief:
 - `example`, when present (a new template), is a finished template: read it whole and write yours in the same shape.
+- `schema` is the JSON Schema of a whole template: `Grep` it for any field you are unsure of, and after a `schema`
+  error from `check`, rather than guessing.
+- `find_templates` searches the templates Flashtap already holds; `read_template` shows one. Look for the closest skill
+  or kind of question before choosing a generator and writing.
 - `generators` lists every generator on one line: pick from it, then `Grep` `capabilities` for that ref only.
 - `capabilities` holds every registered Python generator (`ref`, `version`, `allowed_mechanics`, `allowed_scoring`,
   `params_schema`, `data_schema`, `extensions_schema`, and `placeholders` when provided), the available `input_sources`, and
@@ -499,6 +505,15 @@ def kind_sources(brief: Mapping[str, Any]) -> list[Source]:
             provenance=prov,
         ),
     ]
+    sources.append(
+        Source(
+            name="schema",
+            why="The JSON Schema of a whole template: every field, which are required and what each accepts.",
+            text=json.dumps(RoundTemplate.model_json_schema(), indent=1),
+            media_type="application/json",
+            provenance={"package": "strata-python"},
+        )
+    )
     tid = _template_id(brief)
     base_template = brief.get("base_template")
     if _flashtap_url(brief) is not None and not _flashtap_exe().is_file():
@@ -1213,6 +1228,64 @@ def _generator_change(session: Any, args: Mapping[str, Any]) -> dict[str, str] |
     }
 
 
+def template_tools(session: Any) -> list[ToolSpec]:
+    """Looking through the templates Flashtap already holds: how others practise a skill, and in what shape."""
+
+    def base() -> str:
+        url = _flashtap_url(session.brief)
+        if url is None:
+            raise RuntimeError("Templates can only be searched where Flashtap is running.")
+        return url
+
+    def get(url: str) -> Any:
+        return _http_json("GET", url)[1]
+
+    def find(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        query = str(args.get("query") or "").strip()
+        if not query:
+            return ToolResult("Say what to look for in `query`.", is_error=True)
+        try:
+            return ToolResult(
+                templatesearch.search(base(), query, get, templatesearch.embedder(), templatesearch.cache_path())
+            )
+        except Exception as exc:  # a model or Flashtap that is away must not end the run
+            return ToolResult(f"The search failed: {exc}", is_error=True)
+
+    def read(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        tid = str(args.get("id") or "").strip()
+        try:
+            got = cast(dict[str, Any], get(f"{base()}/api/v1/templates/{urllib.parse.quote(tid, safe='')}"))
+            spec = cast(dict[str, Any], got.get("latest") or got.get("live") or {}).get("spec")
+        except RuntimeError as exc:
+            return ToolResult(str(exc), is_error=True)
+        return ToolResult(json.dumps(spec, indent=1, ensure_ascii=False))
+
+    def text(name: str, description: str) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {name: {"type": "string", "description": description}},
+            "required": [name],
+        }
+
+    return [
+        ToolSpec(
+            name="find_templates",
+            description=(
+                "Search Flashtap's existing templates by meaning, such as a skill, what the learner does or a kind of "
+                "question. Shows each match's generator, skills and steps."
+            ),
+            parameters=text("query", "What to look for, in a few words."),
+            handler=find,
+        ),
+        ToolSpec(
+            name="read_template",
+            description="The whole JSON of one template that `find_templates` listed, to copy its shape or step ladder.",
+            parameters=text("id", "The template's id."),
+            handler=read,
+        ),
+    ]
+
+
 def author_tools(session: Any) -> list[ToolSpec | ToolBinding]:
     """`preview`, and the way out when what the brief asks for is in the generator and not the template."""
 
@@ -1272,7 +1345,11 @@ def author_tools(session: Any) -> list[ToolSpec | ToolBinding]:
         read_only=False,
     )
     # The same group as `preview`, so a run that began before this tool existed still rebuilds.
-    return [*preview_tools(session), ToolBinding(spec=spec, group="preview", replay_recorded=restore)]
+    return [
+        *preview_tools(session),
+        ToolBinding(spec=spec, group="preview", replay_recorded=restore),
+        *template_tools(session),
+    ]
 
 
 def sanity_passes(v: Verdict) -> tuple[bool, list[str]]:
