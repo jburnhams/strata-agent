@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from pydantic import Field, model_validator
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
@@ -1022,6 +1022,14 @@ def _apply_response(
     )
 
 
+def _allow_slow_tool(s: Session) -> None:
+    """A step holds its transaction, and the run's row with it, while its tools run. Postgres ends a session idle in a
+    transaction after 120 s, and one tool can take longer (building a model and drawing it), losing the whole turn at the
+    commit. Raised for this transaction only, to the lease's length, so a driver that dies is still let go."""
+    if s.get_bind().dialect.name == "postgresql":
+        s.execute(text(f"SET LOCAL idle_in_transaction_session_timeout = {int(LEASE_SECONDS * 1000)}"))
+
+
 def _apply_tool_calls(
     s: Session,
     run: AgentRun,
@@ -1072,6 +1080,7 @@ def _apply_tool_calls(
         ctx.pending_mcp = pending if following else None
         if not following:
             _emit(s, run, state, "tool_call", {"id": tc.id, "name": tc.name, "arguments": tc.arguments})
+        _allow_slow_tool(s)  # each time: a tool that commits starts a new transaction
         if following:
             res = tools.execute(ctx, tc.name, tc.arguments)
             if res.is_error and res.outcome is None and res.pending_mcp is None and not ctx.mcp_polled:
