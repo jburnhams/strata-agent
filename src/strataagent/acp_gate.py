@@ -20,8 +20,11 @@ def harness(model: str) -> str:
 
 
 def allowance(model: str) -> str:
-    """What a spent mark covers: the harness, but Antigravity counts Claude apart from Gemini."""
+    """What a spent mark covers: the harness, but Antigravity counts Claude apart from Gemini, and
+    OpenCode Go is a plan of its own beside the others OpenCode signs in to."""
     name = harness(model)
+    if model.startswith("opencode-go/"):
+        return "opencode-go"
     return "agy-claude" if name == "agy" and model.startswith("agy/claude") else name
 
 

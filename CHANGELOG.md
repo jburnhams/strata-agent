@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-25
 
+**OpenCode Go's models can be group members.** Asked: use its Haiku as a lower priority.
+
+- `acp_agents.py`, `acp_gate.py`: `opencode-go/…` is an agent id, with its own spent mark.
+
 **Priorities within an ACP group.** Asked: use Antigravity's Sonnet as a lower priority in the Sonnet groups.
 
 - `acp_groups.py`, `acp.py`: `>` in `acp_groups` starts a lower priority, asked only when the members before it cannot take the call.
