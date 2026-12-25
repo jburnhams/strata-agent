@@ -15,9 +15,14 @@ this engine; the prompt is adapted from theirs (Apache-2.0). The program runs on
 
 ## Set up
 
-- `model_kit_dir`: a strata-threedee checkout after `uv sync` (`strata-agent set model_kit_dir <folder>`).
-- `bubblewrap`: the program is model-written Python, so it runs only with no network, no home and the kit read-only.
-  Without `bwrap` the kind refuses to run; there is no unsandboxed fallback.
+`model_kit_dir` (`strata-agent set model_kit_dir <folder>`) names the kit, and what is there says which sandbox runs the
+program. It is model-written Python, so both give it no network, no home and the kit read-only, and there is no
+unsandboxed fallback.
+
+- **A folder made by strata-threedee's `wheels/site.py`** runs it in eryx (CPython in WebAssembly; `uv sync --extra engines`).
+  The kit there has no CadQuery. Make the folder again after the kit changes.
+- **A strata-threedee checkout after `uv sync`** runs it in bubblewrap (`bwrap` must be installed). This stays until eryx
+  has taken its place on the running service.
 
 ## Run
 

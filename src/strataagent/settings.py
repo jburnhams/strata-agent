@@ -96,7 +96,8 @@ Diagrams (`strata-agent diagram`, see docs/diagrams.md; a picture drawn to a wri
   diagram_retrospective_model  model that reads a finished diagram run (default: the free group, Muse Ember preferred).
                       A diagram run only uses the free groups (`free`, `free:<model>`, `free-small`...); a paid model is refused unless `--allow-paid`.
   sandbox_runner  sandbox agents' code tools run Python in: auto (Monty, else a subprocess), monty, subprocess, eryx or quickjs
-  model_kit_dir       a strata-threedee checkout (after `uv sync`) whose modelkit builds `asset_model` programs
+  model_kit_dir       the modelkit that builds `asset_model` programs: a folder from strata-threedee's `wheels/site.py` (eryx)
+                      or a checkout after `uv sync` (bubblewrap)
                       (docs/asset-models.md); empty (default): the kind cannot run
   etch_url            the Etch service the art director looks reference pictures up in (default: the local one)
   etch_one_reply_author  Etch drawings by this author model have no judge, only code checks: an emoji is one reply with

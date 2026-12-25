@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-25
 
+**The model sandbox can be eryx** — asked: build the model kit for eryx rather than add a second sandbox.
+
+- `src/strataagent/authoring/kinds/asset_model.py`: when `model_kit_dir` is a folder made by strata-threedee's `wheels/site.py`, programs are built in eryx (10 minute limit, 2 GB); a checkout still runs in bubblewrap. A link the program leaves in place of its report or picture is not read.
+- `tests/unit/test_authoring_asset_model.py`, `docs/asset-models.md`, `src/strataagent/settings.py`.
+
 **A long tool call no longer loses the turn** — the desk fan and office chair runs hit `IdleInTransactionSessionTimeout` on the live database.
 
 - `engine.py`: while a tool runs, the step's transaction may sit idle for as long as its lease, not the pool's 120 s. `tests/unit/test_engine.py`: reproduces the error on Postgres.

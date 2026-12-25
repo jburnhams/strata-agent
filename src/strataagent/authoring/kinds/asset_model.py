@@ -6,9 +6,12 @@ check it, look at renders from any angle and pose, repair, finish. The prompt be
 kit and this engine; its SDK is not used. The kit is strata-threedee's `modelkit`, named by the `model_kit_dir` setting.
 
 The brief is `{"name": "swing", "brief": "what it is and what should move"}`; the artifact is `{"code": "<model.py>"}`.
-The program is the model's own Python, so it is only ever run inside bubblewrap: no network, no home, the kit read-only."""
+The program is the model's own Python, so it is only ever run in a sandbox with no network, no home and the kit
+read-only: eryx (CPython in WebAssembly) when `model_kit_dir` is a folder made by strata-threedee's `wheels/site.py`,
+bubblewrap when it is a checkout with its `.venv`."""
 
 import hashlib
+import importlib
 import json
 import os
 import shutil
@@ -25,6 +28,16 @@ from strataagent.authoring.session import Session
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 TIMEOUT_S = 180  # a model is small; this is for a slow machine drawing four views
+ERYX_TIMEOUT_S = 600  # WebAssembly is several times slower than native, and a busy machine slower again
+ERYX_MEMORY = 2 << 30
+# Run in the eryx sandbox, with the views (JSON, or "") set before it.
+ERYX_BUILD = """
+import json
+from pathlib import Path
+from modelkit.__main__ import run
+from modelkit.look import views_from
+run(Path("/work/model.py"), Path("/work/out"), views_from(json.loads(VIEWS)) if VIEWS else None)
+"""
 MAX_CODE = 40_000
 
 SYSTEM_PROMPT = """You write one 3D asset as a Python program for our model kit, and you finish only when you have looked
@@ -55,13 +68,53 @@ How to work.
 def kit_dir() -> Path:
     raw = settings.model_kit_dir()
     if not raw:
-        raise ValueError(
-            "asset_model needs the model kit: set model_kit_dir to a strata-threedee checkout after `uv sync`."
-        )
+        raise ValueError("asset_model needs the model kit: set model_kit_dir (docs/asset-models.md).")
     kit = Path(raw).expanduser().resolve()
-    if not (kit / "modelkit").is_dir() or not (kit / ".venv" / "bin" / "python").exists():
-        raise ValueError(f"{kit} is not a strata-threedee checkout with its .venv (run `uv sync` there).")
+    if not (kit / "modelkit").is_dir() or ((kit / "pyproject.toml").exists() and in_eryx(kit)):
+        raise ValueError(
+            f"{kit} is neither a folder made by strata-threedee's `wheels/site.py` "
+            "nor a checkout with its .venv (run `uv sync` there)."
+        )
     return kit
+
+
+def in_eryx(kit: Path) -> bool:
+    return not (kit / ".venv" / "bin" / "python").exists()
+
+
+@lru_cache(maxsize=2)
+def _factory(kit: Path) -> Any:
+    """The interpreter with the kit's compiled packages loaded, made once: making it takes far longer than using it.
+    trimesh is left out so that `modelkit` can stand in for bz2 before anything imports networkx."""
+    try:
+        eryx: Any = importlib.import_module("eryx")
+    except ImportError as e:
+        raise ValueError("asset_model runs the model's program in eryx: `uv sync --extra engines`.") from e
+    modules = [m for m in ("numpy", "manifold3d", "fcl", "PIL.Image") if (kit / m.split(".")[0]).exists()]
+    return eryx.SandboxFactory(site_packages=str(kit), imports=modules)
+
+
+def _run_eryx(kit: Path, work: Path, views: str) -> str:
+    """Builds `work/model.py` into `work/out`; what stopped it, or ""."""
+    factory = _factory(kit)
+    eryx: Any = importlib.import_module("eryx")
+    limits = eryx.ResourceLimits(execution_timeout_ms=ERYX_TIMEOUT_S * 1000, max_memory_bytes=ERYX_MEMORY)
+    box = factory.create_sandbox(volumes=[(str(work), "/work", False)], resource_limits=limits)
+    try:
+        box.execute(f"VIEWS = {views!r}\n{ERYX_BUILD}")
+    except Exception as e:  # a timeout, too much memory, or the program ending the interpreter
+        return "\n".join(str(e).strip().splitlines()[-4:])
+    return ""
+
+
+def _run_bwrap(kit: Path, work: Path, views: str) -> str:
+    try:
+        ran = subprocess.run(  # noqa: S603 - fixed argv; only model.py's text is the model's
+            sandbox(kit, work, views), capture_output=True, text=True, timeout=TIMEOUT_S, check=False
+        )
+    except subprocess.TimeoutExpired:
+        return f"it ran longer than {TIMEOUT_S} s"
+    return "\n".join(ran.stderr.strip().splitlines()[-4:]) or f"it stopped with exit {ran.returncode}"
 
 
 def _follow(path: Path, bound: list[Path]) -> list[str]:
@@ -120,18 +173,14 @@ def _build(kit: Path, code: str, views: str) -> tuple[dict[str, Any], bytes]:
     with tempfile.TemporaryDirectory(prefix="strata-model-") as scratch:
         work = Path(scratch)
         (work / "model.py").write_text(code, "utf-8")
-        try:
-            ran = subprocess.run(  # noqa: S603 - fixed argv; only model.py's text is the model's
-                sandbox(kit, work, views), capture_output=True, text=True, timeout=TIMEOUT_S, check=False
-            )
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "problems": [f"the program ran longer than {TIMEOUT_S} s"]}, b""
+        stopped = (_run_eryx if in_eryx(kit) else _run_bwrap)(kit, work, views)
         report = work / "out" / "report.json"
-        if not report.is_file():
-            last = "\n".join(ran.stderr.strip().splitlines()[-4:]) or f"it stopped with exit {ran.returncode}"
-            return {"ok": False, "problems": [f"the program could not be run: {last}"]}, b""
+        # The program could write in `work`: a link left there must not be read from out here.
+        if not report.is_file() or report.is_symlink():
+            return {"ok": False, "problems": [f"the program could not be run: {stopped}"]}, b""
         picture = work / "out" / "look.png"
-        return json.loads(report.read_text("utf-8")), picture.read_bytes() if picture.is_file() else b""
+        drawn = picture.is_file() and not picture.is_symlink()
+        return json.loads(report.read_text("utf-8")), picture.read_bytes() if drawn else b""
 
 
 def build(artifact: Any, views: str = "") -> tuple[dict[str, Any], bytes]:

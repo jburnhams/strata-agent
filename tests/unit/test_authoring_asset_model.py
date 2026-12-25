@@ -1,6 +1,7 @@
 """The `asset_model` kind: the program it takes, the sandbox it is built in, and what the author is shown. The kit
 itself is strata-threedee's, so a small stand-in with its command line takes its place here."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -71,6 +72,14 @@ def test_without_a_kit_the_kind_says_how_to_set_it_up(tmp_path: Path, monkeypatc
         am.kit_dir()
 
 
+def test_a_checkout_without_its_venv_is_not_taken_for_a_built_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    (tmp_path / "modelkit").mkdir()
+    (tmp_path / "pyproject.toml").write_text("")
+    monkeypatch.setattr(settings, "model_kit_dir", lambda: str(tmp_path))
+    with pytest.raises(ValueError, match="uv sync"):
+        am.kit_dir()
+
+
 def test_without_bubblewrap_nothing_is_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(am.shutil, "which", lambda _name: None)
     with pytest.raises(ValueError, match="bubblewrap"):
@@ -121,3 +130,45 @@ def test_a_shallow_interpreter_never_binds_the_whole_filesystem(tmp_path: Path, 
     monkeypatch.setattr(am.Path, "resolve", lambda self: Path("/opt/python3") if self.name == "python" else self)
     argv = am.sandbox(tmp_path, tmp_path, "")
     assert "/" not in [argv[i + 1] for i, a in enumerate(argv) if a == "--ro-bind"]
+
+
+# The same contract as STANDIN, as the functions the eryx sandbox calls.
+SITE_MAIN = """
+import json
+def run(source, out, views=None):
+    out.mkdir(parents=True, exist_ok=True)
+    code = source.read_text()
+    if "crash" in code:
+        raise RuntimeError("boom")
+    try:
+        import socket
+        socket.create_connection(("example.com", 80), timeout=1)
+        network = True
+    except Exception:
+        network = False
+    report = {"problems": [], "failed_tests": [], "facts": {"views": views, "network": network}}
+    (out / "report.json").write_text(json.dumps(report))
+    (out / "look.png").write_bytes(b"picture")
+"""
+
+
+@pytest.fixture
+def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "site"
+    (folder / "modelkit").mkdir(parents=True)
+    (folder / "modelkit" / "__init__.py").write_text("")
+    (folder / "modelkit" / "__main__.py").write_text(SITE_MAIN)
+    (folder / "modelkit" / "look.py").write_text("def views_from(views): return len(views)")
+    monkeypatch.setattr(settings, "model_kit_dir", lambda: str(folder))
+    am._build.cache_clear()
+    return folder
+
+
+def test_a_built_site_runs_the_program_in_eryx_with_no_network(site: Path):
+    assert am.in_eryx(am.kit_dir())
+    report, picture = am.build({"code": "x = 1"}, json.dumps([{}, {}]))
+    assert report["facts"] == {"views": 2, "network": False}
+    assert picture == b"picture"
+    report, picture = am.build({"code": "crash"})
+    assert "boom" in report["problems"][0]
+    assert picture == b""
