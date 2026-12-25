@@ -1,11 +1,12 @@
 import datetime
 import json
+import time
 from collections import deque
 from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import event, select, text, update
 from sqlalchemy.orm import Session
 
 from strataagent import artifacts, engine, llm
@@ -590,6 +591,34 @@ def test_no_transaction_is_open_while_the_model_call_runs_and_the_step_holds_a_l
     assert finished.status == "done"
     assert finished.lease_token is None
     assert finished.lease_until is None
+
+
+def test_a_slow_tool_does_not_lose_the_turn_to_the_idle_transaction_timeout(
+    db_session: Session, tmp_path: Path
+) -> None:
+    """The live database ends a session idle in a transaction; a tool that builds and draws a model can take longer. Only
+    Postgres has the timeout (CI's `--pg` run); on SQLite this checks just that the step completes."""
+
+    def slow(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        time.sleep(1.0)
+        return ToolResult(text="drawn")
+
+    def short_timeout(conn: Any) -> None:
+        if conn.dialect.name == "postgresql":
+            conn.execute(text("SET LOCAL idle_in_transaction_session_timeout = 300"))
+
+    call = llm.LlmResponse(text="", tool_calls=[llm.LlmToolCall(id="s1", name="Slow", arguments={})])
+    tools = ToolGroup([ToolSpec("Slow", "slow", {"type": "object"}, slow), make_complete_tool()])
+    run, _ = _leased_run(db_session)
+    bind = db_session.get_bind()
+    event.listen(bind, "begin", short_timeout)
+    try:
+        finished = engine.drive_run(
+            db_session, run.id, llm_client=FakeLlm([call, DONE]), tools=tools, artifact_root=tmp_path
+        )
+    finally:
+        event.remove(bind, "begin", short_timeout)
+    assert finished.status == "done"
 
 
 def test_a_lapsed_lease_is_taken_over_from_the_saved_checkpoint(db_session: Session, tmp_path: Path) -> None:
