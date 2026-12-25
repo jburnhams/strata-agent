@@ -97,7 +97,7 @@ def _svg(artifact: Any) -> str:
 
 
 FIRST_SCENE = (
-    "This picture is a later scene of one story; `svg` is its first scene. Draw whatever both show exactly as it was "
+    "This picture is a later scene of one story; `first_scene.svg` is its first scene. Draw whatever both show exactly as it was "
     "drawn there: copy those <g> elements' shapes, move or scale them with a `transform`, and redraw only what this brief "
     "says has changed."
 )

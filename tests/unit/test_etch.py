@@ -582,3 +582,11 @@ def test_a_later_scene_is_shown_its_first_one():
         assert shown["first_scene"]["svg"] == "<svg/>"
         assert "_first_scene" not in shown
     assert "first_scene" not in diagram_solo.KIND.public({"title": "t"})
+
+
+def test_a_request_with_a_first_scene_carries_it_into_the_brief(api: TestClient, started: list[dict[str, Any]]):
+    body = {**request_body("scene"), "first_scene_svg": "<svg/>"}
+    assert api.post("/api/etch/drawings", json=body, headers=AUTH).status_code == 202
+    assert api.post("/api/etch/drawings", json=request_body("alone"), headers=AUTH).status_code == 202
+    assert started[0]["brief"]["_first_scene"] == "<svg/>"
+    assert "_first_scene" not in started[1]["brief"]
