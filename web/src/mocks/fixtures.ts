@@ -65,6 +65,8 @@ export const defaultSettings: Settings = {
   cluster_title_model: 'claude-haiku-5-5-api',
   authoring_model: 'sonnet',
   model_kit_dir: '',
+  model_site_dir: '',
+  model_sandbox: 'monty|eryx',
   round_spec_review_model: 'haiku',
   round_spec_review_solver_model: 'nemotron',
   round_spec_sanity_model: 'gemini-flash',
