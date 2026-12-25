@@ -96,9 +96,9 @@ Diagrams (`strata-agent diagram`, see docs/diagrams.md; a picture drawn to a wri
   diagram_retrospective_model  model that reads a finished diagram run (default: the free group, Muse Ember preferred).
                       A diagram run only uses the free groups (`free`, `free:<model>`, `free-small`...); a paid model is refused unless `--allow-paid`.
   sandbox_runner  sandbox agents' code tools run Python in: auto (Monty, else a subprocess), monty, subprocess, eryx or quickjs
-  model_kit_dir       a strata-threedee checkout (after `uv sync`) whose modelkit checks and draws `asset_model` programs
-                      (docs/asset-models.md); empty (default): the kind cannot run
-  model_site_dir      a folder made by strata-threedee's `wheels/site.py`: the same kit built for eryx
+  model_kit_dir       a checkout (after `uv sync`) whose modelkit checks and draws `asset_model` programs
+                      (docs/asset-models.md); empty (default): the checkout strata-agent runs from
+  model_site_dir      a folder made by `wheels/site.py`: the same kit built for eryx
   model_sandbox       where an `asset_model` program runs (`monty`, `eryx`, or `monty|eryx` (default), drawn per run
                       with equal chance and kept in the run's brief as `_sandbox`)
   etch_url            the Etch service the art director looks reference pictures up in (default: the local one)
@@ -769,12 +769,12 @@ def diagram_retrospective_model() -> str:
 
 
 def model_kit_dir() -> str:
-    """A strata-threedee checkout after `uv sync`, whose modelkit builds `asset_model` programs; empty: not set up."""
+    """A checkout after `uv sync` whose modelkit builds `asset_model` programs; empty: the one strata-agent runs from."""
     return SETTINGS.get("model_kit_dir")
 
 
 def model_site_dir() -> str:
-    """The kit built for eryx (strata-threedee's `wheels/site.py`); empty: not made."""
+    """The kit built for eryx (`wheels/site.py`); empty: not made."""
     return SETTINGS.get("model_site_dir")
 
 

@@ -1,3 +1,7 @@
 Third-party material used or ported (see docs/progress.md for context):
 
 Structure, build configuration, test harness and conventions extracted from strata-360 and strata-stills.
+
+modelkit/ takes its approach (a model as a program that is compiled, checked and repaired) from USDCraft
+(https://github.com/NVlabs/USDCraft, Apache-2.0). assets/ converts picked assets of USDCraft-10K by NVIDIA
+(https://huggingface.co/datasets/nvidia/USDCraft-10K, Apache-2.0) from OpenUSD to GLB; none is kept here.

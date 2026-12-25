@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-25 (errors stay where they happen)
 
+**Model authoring moves here from strata-threedee** (branch `claude/project-thread-fjdgd7`). strata-threedee is being retired into Etch, which only keeps and serves assets; strata-agent owns how they are made.
+
+- `modelkit/`, `assets/`, `made/`, `movers/`, `wheels/`, `.github/workflows/wheels.yml`: **new**, copied from strata-threedee; they draw with `strata_python.model3d` in place of its `threedee` package. `made/manifest.py` now takes Etch's packs folder.
+- `pyproject.toml`: a `kit` dependency group (in `dev`) with their libraries, strata-python 1.3.3 or later, and the kit linted by `scripts/check`.
+- `authoring/kinds/asset_model.py`: with no `model_kit_dir` set, the checkout it runs from is the kit. `ci.yml` no longer checks strata-threedee out; its tests (**new** `test_modelkit.py`, `test_assets.py`) run here.
+- `modelkit/README.md`: name a material for each thing someone might recolour, because Etch repaints by material name; `test_modelkit.py` checks it against `strata_python.colours`.
+
+
 **strata-react 3.11.2 (branch `claude/project-thread-738ib8`)**
 Jonathan: apps should not die on one error.
 

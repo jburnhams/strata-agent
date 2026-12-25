@@ -1,0 +1,8 @@
+# manifold3d: C++ with nanobind, built by scikit-build-core, without TBB (no threads).
+name = "manifold3d"
+version = "4.0.0"
+sdist = "https://files.pythonhosted.org/packages/0c/be/f2f46848bc490adc1823d843152bcc5a4f0fda78a329f68163cb9df89e53/manifold3d-4.0.0.tar.gz"
+sha256 = "376129bc33ab3dcbde27ab01b123981765014c1a6681f5a1f5975b308a168ecc"
+requires = ["scikit-build-core", "nanobind>=2.2.0,<4.0.0"]
+native_requires = ["numpy"]
+imports = ["manifold3d"]

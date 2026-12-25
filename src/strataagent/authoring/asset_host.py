@@ -40,9 +40,10 @@ class _Tests:
 
 def monty_names(source: str, pool_of: list[Any]) -> dict[str, Callable[..., Any]]:
     """`build` and `tests` that run the program in Monty and hand back the kit's own objects."""
-    import modelkit  # ty: ignore
     import pydantic_monty as pm
-    import trimesh  # ty: ignore
+    import trimesh
+
+    import modelkit
 
     def wrap(value: Any) -> Any:
         if isinstance(value, (list, tuple)):
@@ -108,10 +109,11 @@ def monty_names(source: str, pool_of: list[Any]) -> dict[str, Callable[..., Any]
 
 def eryx_names(dump: Path) -> dict[str, Callable[..., Any]]:
     """`build` and `tests` that rebuild, from the sandbox's JSON, the model and test results it ran."""
-    import modelkit  # ty: ignore
     import numpy as np
-    import trimesh  # ty: ignore
-    from modelkit.model import Visual  # ty: ignore
+    import trimesh
+
+    import modelkit
+    from modelkit.model import Visual
 
     if dump.is_symlink() or dump.stat().st_size > MAX_JSON:
         raise ValueError("the sandbox's model file is not usable (a link, or too large)")
@@ -153,13 +155,13 @@ def main() -> None:
         resource.setrlimit(resource.RLIMIT_DATA, (memory, memory))
     except (ImportError, ValueError, OSError):
         pass
-    import modelkit.__main__ as kit  # ty: ignore
-    from modelkit.look import views_from  # ty: ignore
+    import modelkit.__main__ as kit
+    from modelkit.look import views_from
 
     opened: list[Any] = []
     names = monty_names((work / "model.py").read_text("utf-8"), opened) if engine == "monty" else None
     # The kit's own `run` checks, exports, draws and reports; only where `build` and `tests` come from is ours.
-    kit.runpy = SimpleNamespace(run_path=lambda _source: names or eryx_names(work / "model.json"))
+    kit.runpy = SimpleNamespace(run_path=lambda _source: names or eryx_names(work / "model.json"))  # ty: ignore[invalid-assignment]
     try:
         kit.run(work / "model.py", work / "out", views_from(json.loads(views)) if views else None)
     finally:

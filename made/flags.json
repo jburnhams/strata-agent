@@ -1,0 +1,962 @@
+[
+{
+"name": "flag:afghanistan",
+"title": "File:Flag of the Taliban.svg",
+"sha1": "fbfe78dee5dbaefbd21b488c0ae0231f3c5e2c9e"
+},
+{
+"name": "flag:albania",
+"title": "File:Flag of Albania.svg",
+"sha1": "f8bb02b0c98c07c5740df64a03a49c83a3ba041f"
+},
+{
+"name": "flag:algeria",
+"title": "File:Flag of Algeria.svg",
+"sha1": "8664749d5bd40091a7b408045f61da79175102fc"
+},
+{
+"name": "flag:andorra",
+"title": "File:Flag of Andorra.svg",
+"sha1": "75840808bfa5eed3dcba87619b2ceefda7976ea1"
+},
+{
+"name": "flag:angola",
+"title": "File:Flag of Angola.svg",
+"sha1": "a0fa18b257a13009d38e9a4973d8cd9d5af04321"
+},
+{
+"name": "flag:antigua and barbuda",
+"title": "File:Flag of Antigua and Barbuda.svg",
+"sha1": "1d9002da1df78f002cf249677477a43163affba1"
+},
+{
+"name": "flag:argentina",
+"title": "File:Flag of Argentina.svg",
+"sha1": "b54fa14d4d27a1dc3f763d650f9e5afe155e376b"
+},
+{
+"name": "flag:armenia",
+"title": "File:Flag of Armenia.svg",
+"sha1": "2ba6c196ed404719dee7241621a53fc895b26ba2"
+},
+{
+"name": "flag:australia",
+"title": "File:Flag of Australia (converted).svg",
+"sha1": "27ab3c995aa15c868289bd2a07bdeb7d1642d49d"
+},
+{
+"name": "flag:austria",
+"title": "File:Flag of Austria.svg",
+"sha1": "6183e2da9a0264dc227387294332895f1da4b9bf"
+},
+{
+"name": "flag:azerbaijan",
+"title": "File:Flag of Azerbaijan.svg",
+"sha1": "dd36b0bfbf6195e99fc4e4d18c23544554c8ebb3"
+},
+{
+"name": "flag:bahamas",
+"title": "File:Flag of the Bahamas.svg",
+"sha1": "3db489eff3b554033bf065b636c56850b9ad66a7"
+},
+{
+"name": "flag:bahrain",
+"title": "File:Flag of Bahrain.svg",
+"sha1": "ce1a7a7e608c1ba106a464d6663147f08cf52d77"
+},
+{
+"name": "flag:bangladesh",
+"title": "File:Flag of Bangladesh.svg",
+"sha1": "f389e7b62f088aaf358fe49bca292b25eeef8ebd"
+},
+{
+"name": "flag:barbados",
+"title": "File:Flag of Barbados.svg",
+"sha1": "d67ffab5291645673181446166d6bd02e8c1b01a"
+},
+{
+"name": "flag:belarus",
+"title": "File:Flag of Belarus.svg",
+"sha1": "b9740376d092d847b61aca7fbe1322acd3f487f4"
+},
+{
+"name": "flag:belgium",
+"title": "File:Flag of Belgium.svg",
+"sha1": "e72c4a39075c4816de6d1b87dce2fdd7a3be398a"
+},
+{
+"name": "flag:belize",
+"title": "File:Flag of Belize.svg",
+"sha1": "ff5ba8047243266955df6a518f83fbd2bc4354f2"
+},
+{
+"name": "flag:benin",
+"title": "File:Flag of Benin.svg",
+"sha1": "1f76ffc927e228a24ef30bc1702629203741bd73"
+},
+{
+"name": "flag:bhutan",
+"title": "File:Flag of Bhutan.svg",
+"sha1": "e4fef2630763f3a9f06168f536192d43b8733428"
+},
+{
+"name": "flag:bolivia",
+"title": "File:Flag of Bolivia.svg",
+"sha1": "a57c58925f69f4efde5c4bb9035971fd9bad8816"
+},
+{
+"name": "flag:bosnia and herzegovina",
+"title": "File:Flag of Bosnia and Herzegovina.svg",
+"sha1": "d7a3a8074eb6cb635cb16df0840a49a3dc711d5a"
+},
+{
+"name": "flag:botswana",
+"title": "File:Flag of Botswana.svg",
+"sha1": "d448e5572f59aad8b3848be8dcad4192f9ec2444"
+},
+{
+"name": "flag:brazil",
+"title": "File:Flag of Brazil.svg",
+"sha1": "cca9ce8271c6b21de0bd126681b1b04f9ad074f7"
+},
+{
+"name": "flag:brunei",
+"title": "File:Flag of Brunei.svg",
+"sha1": "1d720220dce031b06f33438448809c0ee8414a66"
+},
+{
+"name": "flag:bulgaria",
+"title": "File:Flag of Bulgaria.svg",
+"sha1": "b976f224d05a6732c4b31f4593418ce4dc09d652"
+},
+{
+"name": "flag:burkina faso",
+"title": "File:Flag of Burkina Faso.svg",
+"sha1": "f49705b03b052c119f368f6997ed907e9acdb4fc"
+},
+{
+"name": "flag:burundi",
+"title": "File:Flag of Burundi.svg",
+"sha1": "95aec38fe7d33775dfe85490b6fa1e32be289ee6"
+},
+{
+"name": "flag:cambodia",
+"title": "File:Flag of Cambodia.svg",
+"sha1": "2912059b3cbe85eb379a3317aa1d824f5c3ac352"
+},
+{
+"name": "flag:cameroon",
+"title": "File:Flag of Cameroon.svg",
+"sha1": "f51d50f8b4bda05e41463d108a4f11e59d0cbd15"
+},
+{
+"name": "flag:canada",
+"title": "File:Flag of Canada (Pantone).svg",
+"sha1": "82a9df4f13c5e617b82c4aa06be775c9afebddfe"
+},
+{
+"name": "flag:cape verde",
+"title": "File:Flag of Cape Verde (10-17).svg",
+"sha1": "90bf665f5f1db4f004155041ee1931a6b4cd0647"
+},
+{
+"name": "flag:central african republic",
+"title": "File:Flag of the Central African Republic.svg",
+"sha1": "c635f371af75db2dc4d6c3b47dfc8cca68f0d0b7"
+},
+{
+"name": "flag:chad",
+"title": "File:Flag of Chad.svg",
+"sha1": "228a81ce9adb18da5a1d443eb5e3979a16a013f2"
+},
+{
+"name": "flag:chile",
+"title": "File:Flag of Chile.svg",
+"sha1": "22a43c801d3d9f56988f6d9947e5a03e1fc59c4b"
+},
+{
+"name": "flag:china",
+"title": "File:Flag of the People's Republic of China.svg",
+"sha1": "e8782cb5c16e9b68b3b1539267ae99f726da0227"
+},
+{
+"name": "flag:colombia",
+"title": "File:Flag of Colombia.svg",
+"sha1": "a3c233df324c01babf5085147da5987767d72aac"
+},
+{
+"name": "flag:comoros",
+"title": "File:Flag of the Comoros.svg",
+"sha1": "bbb26f3bc09901ba55c0b63e4f8298398b525553"
+},
+{
+"name": "flag:costa rica",
+"title": "File:Flag of Costa Rica.svg",
+"sha1": "c34ebf92545fbf770469c05c5d79fa1102cf2c1e"
+},
+{
+"name": "flag:croatia",
+"title": "File:Flag of Croatia.svg",
+"sha1": "5327750b478604bb3e73f47c30ab08dfb196282d"
+},
+{
+"name": "flag:cuba",
+"title": "File:Flag of Cuba.svg",
+"sha1": "7602a27f1a47b84f621ed7fab13ed2451f31f7f8"
+},
+{
+"name": "flag:cyprus",
+"title": "File:Flag of Cyprus.svg",
+"sha1": "ba2288142abed21b6615f7ba24705c72972827c1"
+},
+{
+"name": "flag:czech republic",
+"title": "File:Flag of the Czech Republic.svg",
+"sha1": "1f52e6f58d295f3b764784cca775b96e86f45b2d"
+},
+{
+"name": "flag:democratic republic of the congo",
+"title": "File:Flag of the Democratic Republic of the Congo.svg",
+"sha1": "1726e2b7e9ddc9de5d9f851e84ea6df9c3c14bdb"
+},
+{
+"name": "flag:denmark",
+"title": "File:Flag of Denmark.svg",
+"sha1": "f22f7a2eb507e529f963ad514a03e0ca1bfd6cc6"
+},
+{
+"name": "flag:djibouti",
+"title": "File:Flag of Djibouti.svg",
+"sha1": "f744727d6cc835328afc6b5c5291ed1be79b471a"
+},
+{
+"name": "flag:dominica",
+"title": "File:Flag of Dominica.svg",
+"sha1": "74b9a24488678b5afed1337bbd002a5d6d9bdf11"
+},
+{
+"name": "flag:dominican republic",
+"title": "File:Flag of the Dominican Republic.svg",
+"sha1": "1593746a787f6d9d7e95068c14949a4cae211616"
+},
+{
+"name": "flag:east timor",
+"title": "File:Flag of East Timor.svg",
+"sha1": "f84542c2c7b0410e844dbea3119215955c4e29af"
+},
+{
+"name": "flag:ecuador",
+"title": "File:Flag of Ecuador.svg",
+"sha1": "784256b8eedc7c56fb0eb0557b06a66605b4dad9"
+},
+{
+"name": "flag:egypt",
+"title": "File:Flag of Egypt.svg",
+"sha1": "16fdb21de3768547227e8aecc3afb73387bd54eb"
+},
+{
+"name": "flag:el salvador",
+"title": "File:Flag of El Salvador.svg",
+"sha1": "a4d2dd4c90057dfc75b9bc865fe10d60a70d9faf"
+},
+{
+"name": "flag:equatorial guinea",
+"title": "File:Flag of Equatorial Guinea.svg",
+"sha1": "03062e98fb255b5c96760be9f91dc9d7a8e879b0"
+},
+{
+"name": "flag:eritrea",
+"title": "File:Flag of Eritrea.svg",
+"sha1": "7adfdf3f7308e3aaf6eaec98a3a33e9ccd1bad34"
+},
+{
+"name": "flag:estonia",
+"title": "File:Flag of Estonia.svg",
+"sha1": "32a8f18b8dff63f48888bae1513ec1f235461380"
+},
+{
+"name": "flag:eswatini",
+"title": "File:Flag of Eswatini.svg",
+"sha1": "a277a61b9ea21d38692b64585b0f71fb3dd58870"
+},
+{
+"name": "flag:ethiopia",
+"title": "File:Flag of Ethiopia.svg",
+"sha1": "26ad16f073f8bca5f5513701c2080f36bfbd9aec"
+},
+{
+"name": "flag:fiji",
+"title": "File:Flag of Fiji.svg",
+"sha1": "8b84e2748717be49d30aa7118419bcd2f8bbff6c"
+},
+{
+"name": "flag:finland",
+"title": "File:Flag of Finland.svg",
+"sha1": "4ba6e5300c3ddd64f581df014e3aea3ad7254882"
+},
+{
+"name": "flag:france",
+"title": "File:Flag of France.svg",
+"sha1": "66bdc8e9edf0515a0742b58a4f04fa1103084d56"
+},
+{
+"name": "flag:gabon",
+"title": "File:Flag of Gabon.svg",
+"sha1": "c2f2a45ff885946a5104d677c05b4b6a3a7909d3"
+},
+{
+"name": "flag:gambia",
+"title": "File:Flag of The Gambia.svg",
+"sha1": "914ff45b1f0d55300ef60d0cb7912db71631ce09"
+},
+{
+"name": "flag:georgia",
+"title": "File:Flag of Georgia.svg",
+"sha1": "d2e14ff7685e68eba86f65731f10d827e45450a7"
+},
+{
+"name": "flag:germany",
+"title": "File:Flag of Germany.svg",
+"sha1": "c48217a5ca039133249c04c1e4248af6e2021020"
+},
+{
+"name": "flag:ghana",
+"title": "File:Flag of Ghana.svg",
+"sha1": "007e055ad3b6564b9c0fbf1570ad6aed108cad6f"
+},
+{
+"name": "flag:greece",
+"title": "File:Flag of Greece.svg",
+"sha1": "b88251a34cc7e113a42296a0b2c6f8622d453373"
+},
+{
+"name": "flag:grenada",
+"title": "File:Flag of Grenada.svg",
+"sha1": "b58f6e45838470a00038f4518a6d243d0739a6f6"
+},
+{
+"name": "flag:guatemala",
+"title": "File:Flag of Guatemala.svg",
+"sha1": "c6eef241fbe63821ebf65572f4c709ea46a90dd1"
+},
+{
+"name": "flag:guinea",
+"title": "File:Flag of Guinea.svg",
+"sha1": "f875245fffdc4f51c954976455093b97e2b53e72"
+},
+{
+"name": "flag:guinea-bissau",
+"title": "File:Flag of Guinea-Bissau.svg",
+"sha1": "83a98160e6c20f2064f2799941628ab395853252"
+},
+{
+"name": "flag:guyana",
+"title": "File:Flag of Guyana.svg",
+"sha1": "70bf8e2dd672afab02ba486414d571f501634543"
+},
+{
+"name": "flag:haiti",
+"title": "File:Flag of Haiti.svg",
+"sha1": "c94c1bd328e4321c9f0f3872cdfd6b79bd42cac6"
+},
+{
+"name": "flag:honduras",
+"title": "File:Flag of Honduras (1949–2022, 2026–present).svg",
+"sha1": "f7beffafe4d697c80368c564007ed98d787e4bc6"
+},
+{
+"name": "flag:hungary",
+"title": "File:Flag of Hungary.svg",
+"sha1": "a7f7e6bcf8b6a00cbd3f26459f97a83105a5579b"
+},
+{
+"name": "flag:iceland",
+"title": "File:Flag of Iceland.svg",
+"sha1": "4fcd6e0f507312e9c58cf342abc97569a6d6af0e"
+},
+{
+"name": "flag:india",
+"title": "File:Flag of India.svg",
+"sha1": "e69ebcb30211f4f175bd61942547946a97c7340e"
+},
+{
+"name": "flag:indonesia",
+"title": "File:Flag of Indonesia.svg",
+"sha1": "0ca13a2bf4045886b3926eb9ed58bdf2245da7d3"
+},
+{
+"name": "flag:iran",
+"title": "File:Flag of Iran.svg",
+"sha1": "41993e3fe7cd02a33f2b8ff95f3403ceb2accec8"
+},
+{
+"name": "flag:iraq",
+"title": "File:Flag of Iraq.svg",
+"sha1": "cd3e16ff42b30a1bd464dc8d1321a516d48e513c"
+},
+{
+"name": "flag:ireland",
+"title": "File:Flag of Ireland.svg",
+"sha1": "fb73800615b9414c8f48323c96b121898523fea0"
+},
+{
+"name": "flag:israel",
+"title": "File:Flag of Israel.svg",
+"sha1": "c1bcb4a8adaf066ad105f8c48a17a2f947b3f14a"
+},
+{
+"name": "flag:italy",
+"title": "File:Flag of Italy.svg",
+"sha1": "ccfa27a8df75545ea163f49cf841fc39ec148667"
+},
+{
+"name": "flag:ivory coast",
+"title": "File:Flag of Côte d'Ivoire.svg",
+"sha1": "61b0985070dadccab89b476503a94aa38f1393fd"
+},
+{
+"name": "flag:jamaica",
+"title": "File:Flag of Jamaica.svg",
+"sha1": "ba10f319829880d36ae03260afda197986e8583b"
+},
+{
+"name": "flag:japan",
+"title": "File:Flag of Japan.svg",
+"sha1": "bda514e7fbea77ed21b325dec24b920cd42e31dd"
+},
+{
+"name": "flag:jordan",
+"title": "File:Flag of Jordan.svg",
+"sha1": "db728803f7a54a7d8ad2ddb6ffd9f0bb2cff8d88"
+},
+{
+"name": "flag:kazakhstan",
+"title": "File:Flag of Kazakhstan.svg",
+"sha1": "afc986e83e8d8f0993c1be542565f013a5a532e4"
+},
+{
+"name": "flag:kenya",
+"title": "File:Flag of Kenya.svg",
+"sha1": "e54aa68b93edb5a61e5c23a9fd480c9f4cc85905"
+},
+{
+"name": "flag:kiribati",
+"title": "File:Flag of Kiribati.svg",
+"sha1": "18fbc14a413988b646dd1ef557dd8c2aa6369093"
+},
+{
+"name": "flag:kuwait",
+"title": "File:Flag of Kuwait.svg",
+"sha1": "589656efc705b4306eb65712f0b673832c4d0f7b"
+},
+{
+"name": "flag:kyrgyzstan",
+"title": "File:Flag of Kyrgyzstan.svg",
+"sha1": "5cd47b048e3b7314ac62f97b7415faab2741410c"
+},
+{
+"name": "flag:laos",
+"title": "File:Flag of Laos.svg",
+"sha1": "174a0ea4f9a200823118a05c0101a04be42a7ec6"
+},
+{
+"name": "flag:latvia",
+"title": "File:Flag of Latvia.svg",
+"sha1": "3ecc84528084eca74366107c211584d36ae9f451"
+},
+{
+"name": "flag:lebanon",
+"title": "File:Flag of Lebanon.svg",
+"sha1": "9a84bbac85fa8a4f4b66c1320c4f814786b07292"
+},
+{
+"name": "flag:lesotho",
+"title": "File:Flag of Lesotho.svg",
+"sha1": "fe5597e9fae3723f8b1401d829d314e0f58910ea"
+},
+{
+"name": "flag:liberia",
+"title": "File:Flag of Liberia.svg",
+"sha1": "3eb8d20b0e144a48bd9e7bd80a054a8d7cc84483"
+},
+{
+"name": "flag:libya",
+"title": "File:Flag of Libya.svg",
+"sha1": "126b836bd743fa454520ece5851324a7da4db124"
+},
+{
+"name": "flag:liechtenstein",
+"title": "File:Flag of Liechtenstein.svg",
+"sha1": "645caaad65fc55c3dc5bd8daaa1dc7f16b691674"
+},
+{
+"name": "flag:lithuania",
+"title": "File:Flag of Lithuania.svg",
+"sha1": "b862c1efd7aa3166903f105493541b7e60f1e7a5"
+},
+{
+"name": "flag:luxembourg",
+"title": "File:Flag of Luxembourg.svg",
+"sha1": "82b0809e9809ce0ed139451900d498814ff9ccd1"
+},
+{
+"name": "flag:madagascar",
+"title": "File:Flag of Madagascar.svg",
+"sha1": "c1010f7b8e3f10aa017af5f582d5c9190fe48b56"
+},
+{
+"name": "flag:malawi",
+"title": "File:Flag of Malawi.svg",
+"sha1": "93a63a88897f215eee278063f0fe09a43751e188"
+},
+{
+"name": "flag:malaysia",
+"title": "File:Flag of Malaysia.svg",
+"sha1": "3b364de786db1f3473a19f4c6b2f178e1a89a7a8"
+},
+{
+"name": "flag:maldives",
+"title": "File:Flag of Maldives.svg",
+"sha1": "8fd5a0ec567bd781adafa377ffa6e4f39f7ec174"
+},
+{
+"name": "flag:mali",
+"title": "File:Flag of Mali.svg",
+"sha1": "e68d58b380f519b892acb191fd89f405977f087b"
+},
+{
+"name": "flag:malta",
+"title": "File:Flag of Malta.svg",
+"sha1": "7b014787bfc118cca00268e8d8808c8c92315ecf"
+},
+{
+"name": "flag:marshall islands",
+"title": "File:Flag of the Marshall Islands.svg",
+"sha1": "97e7466c8ef1cc836e036dc6f405691d696f0b6f"
+},
+{
+"name": "flag:mauritania",
+"title": "File:Flag of Mauritania.svg",
+"sha1": "e6d4340c516a4736dee9ce4910a7b5e2d913e2cf"
+},
+{
+"name": "flag:mauritius",
+"title": "File:Flag of Mauritius.svg",
+"sha1": "571de69df65b5eb36c7b0faf36ba444f10dc95ea"
+},
+{
+"name": "flag:mexico",
+"title": "File:Flag of Mexico.svg",
+"sha1": "580aa7f038cdab20cf0b91dccd4d23bbdeb44b1c"
+},
+{
+"name": "flag:micronesia",
+"title": "File:Flag of the Federated States of Micronesia.svg",
+"sha1": "5d912fb3d8a68406cea70e2918b9d7355c0218ef"
+},
+{
+"name": "flag:moldova",
+"title": "File:Flag of Moldova.svg",
+"sha1": "869c141fd01ec0ae4f6d911b535b1e6e18049e74"
+},
+{
+"name": "flag:monaco",
+"title": "File:Flag of Monaco.svg",
+"sha1": "9ef05499283f6841cbd8d04d6c1b80d53f4198f4"
+},
+{
+"name": "flag:mongolia",
+"title": "File:Flag of Mongolia.svg",
+"sha1": "ca10436a9346fa3a8d94d863b139d10e56dab922"
+},
+{
+"name": "flag:montenegro",
+"title": "File:Flag of Montenegro.svg",
+"sha1": "f86b0fe1d4ea92663be574f03404f498c63cc254"
+},
+{
+"name": "flag:morocco",
+"title": "File:Flag of Morocco.svg",
+"sha1": "13012b16d6e31cbf00f6a935227078d23d7447f6"
+},
+{
+"name": "flag:mozambique",
+"title": "File:Flag of Mozambique.svg",
+"sha1": "31416d6df6156eef3017ae9095c23d0273db56d9"
+},
+{
+"name": "flag:myanmar",
+"title": "File:Flag of Myanmar.svg",
+"sha1": "c9a2ee36d963bc30ff2b8b6f1034bad7eb654ce2"
+},
+{
+"name": "flag:namibia",
+"title": "File:Flag of Namibia.svg",
+"sha1": "e4af9b0de3c177a870004bcc9c1b7782bd18bd76"
+},
+{
+"name": "flag:nauru",
+"title": "File:Flag of Nauru.svg",
+"sha1": "4a369ac3a20b11c3bc4f83406d77dad33d724f12"
+},
+{
+"name": "flag:nepal",
+"title": "File:Flag of Nepal.svg",
+"sha1": "9ac8959c438341344230134b748f5ec57d9603c6"
+},
+{
+"name": "flag:netherlands",
+"title": "File:Flag of the Netherlands.svg",
+"sha1": "e9d6d9f2ffe57c6a8109651ecccb442e14e9a2fd"
+},
+{
+"name": "flag:new zealand",
+"title": "File:Flag of New Zealand.svg",
+"sha1": "ff6fceb20bbdf90878d8eb866a44d0edd281dfd2"
+},
+{
+"name": "flag:nicaragua",
+"title": "File:Flag of Nicaragua.svg",
+"sha1": "d81065bcb258a573ac1a66691e55b8e990b0988b"
+},
+{
+"name": "flag:niger",
+"title": "File:Flag of Niger.svg",
+"sha1": "24ab5136a2c593ac56b9dcc512be5da5de9c58b6"
+},
+{
+"name": "flag:nigeria",
+"title": "File:Flag of Nigeria.svg",
+"sha1": "8eb2ffd21d7710319ffdf84e8291a6748be4a17d"
+},
+{
+"name": "flag:north korea",
+"title": "File:Flag of North Korea (2026–present).svg",
+"sha1": "e20dafa7d2f87316ac898cc0e5851f6a2b12a0f1"
+},
+{
+"name": "flag:north macedonia",
+"title": "File:Flag of North Macedonia.svg",
+"sha1": "420fa7911079e27df35a54d6c99b8d7217dcdc45"
+},
+{
+"name": "flag:norway",
+"title": "File:Flag of Norway.svg",
+"sha1": "905b385ab20e146fbec17b14187c999d03970b30"
+},
+{
+"name": "flag:pakistan",
+"title": "File:Flag of Pakistan.svg",
+"sha1": "2d0be025bcc070cf2a03cef120d8982dcb48431d"
+},
+{
+"name": "flag:palau",
+"title": "File:Flag of Palau.svg",
+"sha1": "bdadc9c323d205777362702bb4d5e1290c04eee4"
+},
+{
+"name": "flag:panama",
+"title": "File:Flag of Panama.svg",
+"sha1": "a8422372fc1fe3b566cb75c3e5bf43719c1374af"
+},
+{
+"name": "flag:papua new guinea",
+"title": "File:Flag of Papua New Guinea.svg",
+"sha1": "e906d0ea050b1e5177189c0eef26d8ee8ba98638"
+},
+{
+"name": "flag:paraguay",
+"title": "File:Flag of Paraguay.svg",
+"sha1": "14034d186581df411b137d912f00ae1d1ff6de4e"
+},
+{
+"name": "flag:peru",
+"title": "File:Flag of Peru.svg",
+"sha1": "9bd26bf3325a894c32971cb4630322a611dcd15c"
+},
+{
+"name": "flag:philippines",
+"title": "File:Flag of the Philippines.svg",
+"sha1": "6da179a4631c8339eacccfa432ffe0ea69297f3a"
+},
+{
+"name": "flag:poland",
+"title": "File:Flag of Poland.svg",
+"sha1": "55b10f15941c2e8e8c8bb5501567cf96958d1a36"
+},
+{
+"name": "flag:portugal",
+"title": "File:Flag of Portugal (official).svg",
+"sha1": "4b389a5d76170ffb8c106cc89b3adc0e877af41b"
+},
+{
+"name": "flag:qatar",
+"title": "File:Flag of Qatar.svg",
+"sha1": "980eba023e7e12dc9a4f06491e0b6806c8fb69e9"
+},
+{
+"name": "flag:republic of the congo",
+"title": "File:Flag of the Republic of the Congo.svg",
+"sha1": "722928050e6d15c139c705034eaaf5a78da513b5"
+},
+{
+"name": "flag:romania",
+"title": "File:Flag of Romania.svg",
+"sha1": "36b353013c3044eb705d37975db75f489f08e8fc"
+},
+{
+"name": "flag:russia",
+"title": "File:Flag of Russia.svg",
+"sha1": "82d5af67d5fa23efd124d8a24941f7cc615907d4"
+},
+{
+"name": "flag:rwanda",
+"title": "File:Flag of Rwanda.svg",
+"sha1": "8ac797f66f01997959252bad208a3010312759dd"
+},
+{
+"name": "flag:saint kitts and nevis",
+"title": "File:Flag of Saint Kitts and Nevis.svg",
+"sha1": "5935e9985294bebe291d30bc099d68c08bbf2805"
+},
+{
+"name": "flag:saint lucia",
+"title": "File:Flag of Saint Lucia.svg",
+"sha1": "8d9b8d93b577570f5c44a45b7283440dac929d97"
+},
+{
+"name": "flag:saint vincent and the grenadines",
+"title": "File:Flag of Saint Vincent and the Grenadines.svg",
+"sha1": "97d130ac5e0214c6bf5af0ec5bcc930a77de314b"
+},
+{
+"name": "flag:samoa",
+"title": "File:Flag of Samoa.svg",
+"sha1": "db839f02df40768bba8515d9005031e5160204d2"
+},
+{
+"name": "flag:san marino",
+"title": "File:Flag of San Marino.svg",
+"sha1": "42f77cb42dff2ebfffaa5e90dca39abfa3a6e558"
+},
+{
+"name": "flag:saudi arabia",
+"title": "File:Flag of Saudi Arabia.svg",
+"sha1": "6dd7dc77fe79e821a28d8322afce4c1b68f2e6bb"
+},
+{
+"name": "flag:senegal",
+"title": "File:Flag of Senegal.svg",
+"sha1": "4eae3c0128eb5a07222213e959a269067d00027a"
+},
+{
+"name": "flag:serbia",
+"title": "File:Flag of Serbia.svg",
+"sha1": "43e029719ff3f5d517228da856669498dc79e9b2"
+},
+{
+"name": "flag:seychelles",
+"title": "File:Flag of Seychelles.svg",
+"sha1": "978c19d2d1f86d6e45834932a0bf7f15abc8ebbb"
+},
+{
+"name": "flag:sierra leone",
+"title": "File:Flag of Sierra Leone.svg",
+"sha1": "6bb138080e9a82c8cc1cb87cc3f63290a37e1cbe"
+},
+{
+"name": "flag:singapore",
+"title": "File:Flag of Singapore.svg",
+"sha1": "dab1659cd1ddca9d59ab430c9fef2dfb84bef9be"
+},
+{
+"name": "flag:slovakia",
+"title": "File:Flag of Slovakia.svg",
+"sha1": "b1320ef1eaa040af15a572f038a68f804dc32338"
+},
+{
+"name": "flag:slovenia",
+"title": "File:Flag of Slovenia.svg",
+"sha1": "e303bd704bf87d97b874f4c34e1877aafa7eda33"
+},
+{
+"name": "flag:solomon islands",
+"title": "File:Flag of the Solomon Islands.svg",
+"sha1": "0cb201d2aedda2a15b24efb1dbb3c307a024bb8b"
+},
+{
+"name": "flag:somalia",
+"title": "File:Flag of Somalia.svg",
+"sha1": "15cf319492ff27593cdbf23cba4477452e6b6053"
+},
+{
+"name": "flag:south africa",
+"title": "File:Flag of South Africa.svg",
+"sha1": "a6492326c0f2734ba0e35089a50e97cb476df574"
+},
+{
+"name": "flag:south korea",
+"title": "File:Flag of South Korea.svg",
+"sha1": "c2586af8d4b164b684d206037e4278af3c8d53c2"
+},
+{
+"name": "flag:south sudan",
+"title": "File:Flag of South Sudan.svg",
+"sha1": "d4500bc3c79de1ac692bc69f4acac9769b8ab4a3"
+},
+{
+"name": "flag:spain",
+"title": "File:Flag of Spain.svg",
+"sha1": "74282630c92cd0c990c0c32f09352a1ad927a342"
+},
+{
+"name": "flag:sri lanka",
+"title": "File:Flag of Sri Lanka.svg",
+"sha1": "0047be60534be7ebe93dd3d870aea76de6f5ad7b"
+},
+{
+"name": "flag:sudan",
+"title": "File:Flag of Sudan.svg",
+"sha1": "e517c2f8e34388f9cc28998dc7f041468a1bb98b"
+},
+{
+"name": "flag:suriname",
+"title": "File:Flag of Suriname.svg",
+"sha1": "b1bb21ac15859de28d94e9c0fe4bee752c35d9ca"
+},
+{
+"name": "flag:sweden",
+"title": "File:Flag of Sweden.svg",
+"sha1": "e2717718a2b2089843c6fc487d65cbe6fdceb9c3"
+},
+{
+"name": "flag:switzerland",
+"title": "File:Flag of Switzerland.svg",
+"sha1": "b59554bc284833d9f890531c537d862210d2215f"
+},
+{
+"name": "flag:syria",
+"title": "File:Flag of Syria (2025-).svg",
+"sha1": "ce342b675fcf2604f3cad0355397d72caf52a658"
+},
+{
+"name": "flag:são tomé and príncipe",
+"title": "File:Flag of São Tomé and Príncipe.svg",
+"sha1": "6ca03dc3b13558e52e28bda665e178f0ce7ce005"
+},
+{
+"name": "flag:tajikistan",
+"title": "File:Flag of Tajikistan.svg",
+"sha1": "5fd7fa205dd3f106a542bb47b97b3530e0d584c0"
+},
+{
+"name": "flag:tanzania",
+"title": "File:Flag of Tanzania.svg",
+"sha1": "f8ab9d6fec72a07b96ac733ce0a265dd7f5bd389"
+},
+{
+"name": "flag:thailand",
+"title": "File:Flag of Thailand.svg",
+"sha1": "271c0de39c27dee3efd2d49344e235ab5bf1eace"
+},
+{
+"name": "flag:togo",
+"title": "File:Flag of Togo (3-2).svg",
+"sha1": "a3b897130bd55f0925f8f46ea95635e33d9dc3e6"
+},
+{
+"name": "flag:tonga",
+"title": "File:Flag of Tonga.svg",
+"sha1": "943cafb933917bacf6f65a0d6f3017d0c74c95f9"
+},
+{
+"name": "flag:trinidad and tobago",
+"title": "File:Flag of Trinidad and Tobago.svg",
+"sha1": "52de7eb7e6f97943891cdcb7b2c9036f1d8531f6"
+},
+{
+"name": "flag:tunisia",
+"title": "File:Flag of Tunisia.svg",
+"sha1": "56d919e494164260a26c62e2f9ce4e216b1b9662"
+},
+{
+"name": "flag:turkey",
+"title": "File:Flag of Turkey.svg",
+"sha1": "09edc7fca05aa88c1b316f1d3f97c587cdec5adb"
+},
+{
+"name": "flag:turkmenistan",
+"title": "File:Flag of Turkmenistan.svg",
+"sha1": "a15a2a9b9e524f0649167c4c13efdd2aacd784aa"
+},
+{
+"name": "flag:tuvalu",
+"title": "File:Flag of Tuvalu.svg",
+"sha1": "d14310d90a8235c26f449f938e341fb6df9b124b"
+},
+{
+"name": "flag:uganda",
+"title": "File:Flag of Uganda.svg",
+"sha1": "404c124b5ae693a62742c6f9dbe1cd3e9c3a0df3"
+},
+{
+"name": "flag:ukraine",
+"title": "File:Flag of Ukraine.svg",
+"sha1": "28a07f3458e9c0c86fd252551e01e67ecc0f23ec"
+},
+{
+"name": "flag:united arab emirates",
+"title": "File:Flag of the United Arab Emirates.svg",
+"sha1": "e91118af6e217ac2fd4d26486ff392c7b59c0f0d"
+},
+{
+"name": "flag:united kingdom",
+"title": "File:Flag of the United Kingdom (3-5).svg",
+"sha1": "18b6a6db1e9d736dbf26182edbe63b299134fd7c"
+},
+{
+"name": "flag:united states",
+"title": "File:Flag of the United States (DDD-F-416E specifications).svg",
+"sha1": "b6b76c480b8366fbbbe874e68f01eb5a3a8c48fe"
+},
+{
+"name": "flag:uruguay",
+"title": "File:Flag of Uruguay.svg",
+"sha1": "61484b40376000c504e8ba273d4d521727c78749"
+},
+{
+"name": "flag:uzbekistan",
+"title": "File:Flag of Uzbekistan.svg",
+"sha1": "77bfa0e017ab89bc12e8744467d99dae5e88e4d6"
+},
+{
+"name": "flag:vanuatu",
+"title": "File:Flag of Vanuatu.svg",
+"sha1": "6628e03dadb834bca3c35ebdfca991fb9c1427f9"
+},
+{
+"name": "flag:venezuela",
+"title": "File:Flag of Venezuela.svg",
+"sha1": "2cc53adfde42fda71450e863301ce1c97e0cd136"
+},
+{
+"name": "flag:vietnam",
+"title": "File:Flag of Vietnam.svg",
+"sha1": "2780a2913815d3a9d69b5a516bef398c297d1ea6"
+},
+{
+"name": "flag:yemen",
+"title": "File:Flag of Yemen.svg",
+"sha1": "71e5a98c556e943dab98773790d874677fed80ad"
+},
+{
+"name": "flag:zambia",
+"title": "File:Flag of Zambia.svg",
+"sha1": "c1e13ce96a9ee17c37a70126bb85d6df24297a18"
+},
+{
+"name": "flag:zimbabwe",
+"title": "File:Flag of Zimbabwe.svg",
+"sha1": "4e413e51b8be7ee5b97d431f1dd31832529e0f83"
+}
+]
