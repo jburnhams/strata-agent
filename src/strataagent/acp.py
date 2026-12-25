@@ -432,7 +432,7 @@ class AcpClient:
 
     def _ask_open(self, model: str, req: llm.LlmRequest) -> llm.LlmResponse | None:
         """One turn on the agent, or None when its harness has no allowance: found now, or not yet due another try."""
-        name = acp_gate.harness(model)
+        name = acp_gate.allowance(model)
         probe = self.gate.claim(name)
         if probe is None:
             return None
@@ -448,12 +448,18 @@ class AcpClient:
 
     def _pause(self, what: str, models: list[str]) -> None:
         """Sleep until the first of these harnesses is due another try, or for the whole interval when none is marked spent."""
-        waits = [w for m in models if (w := self.gate.wait(acp_gate.harness(m))) > 0]
+        waits = [w for m in models if (w := self.gate.wait(acp_gate.allowance(m))) > 0]
         seconds = max(1.0, min(waits, default=self.gate.every))
         log.warning("acp: no allowance for %s, trying again in %d s", what, int(seconds))
         self.sleep(seconds)
 
     def _draw(self, members: list[Member]) -> list[Member]:
+        """Tier by tier, each ordered as `_draw_tier` says."""
+        return [
+            m for t in sorted({m.tier for m in members}) for m in self._draw_tier([m for m in members if m.tier == t])
+        ]
+
+    def _draw_tier(self, members: list[Member]) -> list[Member]:
         """OpenCode's members first, as listed: its plan has an allowance of its own. Then the other agents in a random order, one with
         more of its plan left the likelier to come sooner. A plan that does not say what it
         has left is weighted as the average of those that do."""

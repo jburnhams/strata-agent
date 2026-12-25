@@ -10,6 +10,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - `settings.py`: `model_kit_dir`. `authoring/submit.py`: `asset_model` can be submitted. `authoring/kinds/__init__.py` imports it.
 - **new** `docs/asset-models.md`, `tests/unit/test_authoring_asset_model.py`.
 
+**Priorities within an ACP group.** Asked: use Antigravity's Sonnet as a lower priority in the Sonnet groups.
+
+- `acp_groups.py`, `acp.py`: `>` in `acp_groups` starts a lower priority, asked only when the members before it cannot take the call.
+- `acp_gate.py`: **new** `allowance`: a spent Antigravity Claude model no longer marks its Gemini models spent, or the reverse.
+
 **Agents over ACP can make several tool calls in one turn.** Asked: our tools should take several items, and agents should be able to call several tools in a turn.
 
 - `acp.py`: tools safe side by side are marked `readOnlyHint`, without which Claude Code and Codex ran one call a turn (tried: five lookups took five turns without it, one with it; Antigravity took five either way).
