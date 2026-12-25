@@ -31,8 +31,8 @@ from strataagent.etch.contract import Candidate, ConsumeDrawing, DrawingStatus, 
 from strataagent.models import AgentRun, AuthoringCandidate, AuthoringReading, AuthoringRun, EtchRequest
 
 # One write, one retry and Complete, with room for a refused call.
-ONE_REPLY_TURNS = 12
-CHECKED_TURNS = 16  # a write, four edits and Complete, with room for refused calls
+ONE_REPLY_TURNS = 8
+CHECKED_TURNS = 12  # a write, four edits and Complete, with room for refused calls
 MAX_SVG_BYTES = 1024 * 1024
 CONFIG_FILE = "etch-service.json"
 
@@ -75,15 +75,17 @@ def _unjudged(author: str, kind: str, brief: dict[str, Any]) -> tuple[Kind, int]
     anyone else's. A child-vivid emoji with no labels is one reply; anything else may also edit."""
     if kind != "diagram_svg" or author != settings.etch_one_reply_author():
         return None
+    from strataagent.authoring import library
     from strataagent.authoring.kinds import diagram_checked, diagram_solo
 
     try:
         look = looks.resolve(str(brief.get("look") or "")).name
     except ValueError:
         look = ""
+    asked = library.asked(brief)
     if look == diagram_solo.LOOK and not brief.get("labels"):
-        return diagram_solo.KIND, ONE_REPLY_TURNS
-    return diagram_checked.KIND, CHECKED_TURNS
+        return (diagram_solo.LIBRARY_KIND, ONE_REPLY_TURNS + 4) if asked else (diagram_solo.KIND, ONE_REPLY_TURNS)
+    return (diagram_checked.LIBRARY_KIND, CHECKED_TURNS + 4) if asked else (diagram_checked.KIND, CHECKED_TURNS)
 
 
 def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:

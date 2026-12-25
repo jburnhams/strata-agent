@@ -569,5 +569,7 @@ def test_only_the_named_author_goes_unjudged():
     assert kind_for() == "diagram_solo"
     assert kind_for(labels=["hen"]) == "diagram_checked"
     assert kind_for(look="nope") == "diagram_checked"
+    assert kind_for(relations=["the hen is library picture #12"]) == "diagram_solo_library"
+    assert kind_for(relations=["library picture #12"], labels=["hen"]) == "diagram_checked_library"
     assert kind_for(author="acp-haiku") == ""
     assert kind_for(kind="diagram_shapes") == ""

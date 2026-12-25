@@ -28,7 +28,6 @@ the brief is a `<g>` whose `id` is exactly the element's id. Use only: rect circ
 defs use clipPath and gradients. If `code_problems` comes back empty, call `Complete` with status 'done' straight away. If
 it lists problems, `write` once more with them fixed, then call `Complete`: 'done' if none are left, else 'blocked'. Do not
 write a third time and do not polish."""
-    + library.GUIDANCE
 ) + no_hiding(
     "Do not shrink, fade, cover or drop a part only so that a code check no longer sees what is wrong with it."
 )
@@ -40,8 +39,7 @@ KIND = register(
         system_prompt=SYSTEM_PROMPT,
         mode="gate",
         readers=(),
-        extra_tools=library.tools,
-        carry=library.carry,
+        extra_tools=None,
         edit_tool=False,
         render=None,
         # Every turn and every line of a final account is paid for again: no code tools, nothing to account for.
@@ -50,3 +48,7 @@ KIND = register(
         criteria_for=None,
     )
 )
+
+# The same, with the library tools, for a brief that says which picture it must match: otherwise a drawing made from
+# scratch hangs together better than one with pictures from another set in it.
+LIBRARY_KIND = register(library.with_library(KIND, name="diagram_solo_library"))
