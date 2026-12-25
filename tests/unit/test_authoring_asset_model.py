@@ -72,6 +72,14 @@ def test_without_a_kit_the_kind_says_how_to_set_it_up(tmp_path: Path, monkeypatc
         am.kit_dir()
 
 
+def test_a_checkout_without_its_venv_is_not_taken_for_a_built_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    (tmp_path / "modelkit").mkdir()
+    (tmp_path / "pyproject.toml").write_text("")
+    monkeypatch.setattr(settings, "model_kit_dir", lambda: str(tmp_path))
+    with pytest.raises(ValueError, match="uv sync"):
+        am.kit_dir()
+
+
 def test_without_bubblewrap_nothing_is_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(am.shutil, "which", lambda _name: None)
     with pytest.raises(ValueError, match="bubblewrap"):

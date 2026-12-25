@@ -69,7 +69,7 @@ def kit_dir() -> Path:
     raw = settings.model_kit_dir()
     if not raw:
         raise ValueError(
-            "asset_model needs the model kit: set model_kit_dir to a strata-threedee checkout after `uv sync`."
+            "asset_model needs the model kit: set model_kit_dir (docs/asset-models.md)."
         )
     kit = Path(raw).expanduser().resolve()
     if not (kit / "modelkit").is_dir() or ((kit / "pyproject.toml").exists() and in_eryx(kit)):
