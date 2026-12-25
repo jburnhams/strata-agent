@@ -8,6 +8,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 - `authoring/kinds/asset_model.py`: the links on the way to the interpreter are made inside the sandbox; uv goes through an alias folder that was not there. `tests/unit/test_authoring_asset_model.py`: that layout.
 
+**OpenCode Go's models can be group members.** Asked: use its Haiku as a lower priority.
+
+- `acp_agents.py`, `acp_gate.py`: `opencode-go/…` is an agent id, with its own spent mark.
+
 **`asset_model`: our own agent writes 3D models** — Jonathan: take USDCraft's approach, tools and prompts, not its SDK, and use our own agent over ACP.
 
 - **new** `src/strataagent/authoring/kinds/asset_model.py`: the kind; model programs are built in bubblewrap with strata-threedee's `modelkit`, checked, and shown after every change; `render_candidate` looks from any angle and pose. Prompt adapted from USDCraft's (Apache-2.0).

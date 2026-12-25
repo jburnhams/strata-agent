@@ -330,7 +330,7 @@ AGY = "agy/"
 CLAUDE = "claude-code/"
 CODEX = "codex/"
 # The ids that name an agent outright. Listed, not "anything with a slash": strata-models has ids such as `vendor/model` too.
-OPENCODE_PREFIXES = ("google-ai-plan/", "opencode/")
+OPENCODE_PREFIXES = ("google-ai-plan/", "opencode/", "opencode-go/")
 AGENT_PREFIXES = (AGY, CLAUDE, CODEX, *OPENCODE_PREFIXES)
 
 

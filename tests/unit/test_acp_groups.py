@@ -258,3 +258,4 @@ def test_a_lower_priority_comes_after_the_whole_of_the_one_above() -> None:
 def test_antigravity_counts_claude_apart_from_gemini() -> None:
     assert acp_gate.allowance("agy/claude-sonnet-5-5") != acp_gate.allowance("agy/gemini-helium") == "agy"
     assert acp_gate.allowance("claude-code/sonnet") == "claude-code"
+    assert acp_gate.allowance("opencode-go/claude-haiku-5-5") != acp_gate.allowance("google-ai-plan/x")
