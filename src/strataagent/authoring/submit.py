@@ -15,7 +15,7 @@ from strataagent.engine import RunSummary
 from strataagent.roundreview.triage import resolve_flashtap_url
 
 # Only kinds whose brief names no file on this machine may come over HTTP.
-Submittable = Literal["round_template", "round_spec"]
+Submittable = Literal["round_template", "round_spec", "asset_model"]
 
 
 class SubmitIn(ApiModel):
@@ -39,7 +39,8 @@ def submit(s: DbSession, body: SubmitIn) -> RunSummary:
     # `_` keys are the engine's own, and the Flashtap endpoint is never the caller's to choose.
     brief = {k: v for k, v in body.brief.items() if not k.startswith("_") and k != "flashtap_url"}
     # An empty string means "submit nothing", whatever the environment configures.
-    brief["_flashtap_url"] = resolve_flashtap_url(enforce_configured=True) if body.draft else ""
+    if body.kind != "asset_model":  # its result is a program, not a draft for Flashtap
+        brief["_flashtap_url"] = resolve_flashtap_url(enforce_configured=True) if body.draft else ""
     if body.version:
         brief["base_version"] = body.version
     run, _session = runner.queue_authoring(

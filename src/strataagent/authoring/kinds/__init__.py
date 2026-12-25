@@ -1,5 +1,6 @@
 """Every kind of authored artifact; importing this registers them."""
 
+from strataagent.authoring.kinds import asset_model as asset_model
 from strataagent.authoring.kinds import diagram_checked as diagram_checked
 from strataagent.authoring.kinds import diagram_shapes as diagram_shapes
 from strataagent.authoring.kinds import diagram_solo as diagram_solo

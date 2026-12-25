@@ -3018,6 +3018,8 @@ export interface components {
             lesson_sanity_model: string;
             /** Llm Backend */
             llm_backend: string;
+            /** Model Kit Dir */
+            model_kit_dir: string;
             /** Models Url */
             models_url: string;
             /** Redraw Judge Model */
@@ -3177,7 +3179,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "round_template" | "round_spec";
+            kind: "round_template" | "round_spec" | "asset_model";
             /**
              * Max Cost Usd
              * @default 1

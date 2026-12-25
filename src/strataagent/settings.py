@@ -96,6 +96,8 @@ Diagrams (`strata-agent diagram`, see docs/diagrams.md; a picture drawn to a wri
   diagram_retrospective_model  model that reads a finished diagram run (default: the free group, Muse Ember preferred).
                       A diagram run only uses the free groups (`free`, `free:<model>`, `free-small`...); a paid model is refused unless `--allow-paid`.
   sandbox_runner  sandbox agents' code tools run Python in: auto (Monty, else a subprocess), monty, subprocess, eryx or quickjs
+  model_kit_dir       a strata-threedee checkout (after `uv sync`) whose modelkit builds `asset_model` programs
+                      (docs/asset-models.md); empty (default): the kind cannot run
   etch_url            the Etch service the art director looks reference pictures up in (default: the local one)
   etch_one_reply_author  Etch drawings by this author model have no judge, only code checks: an emoji is one reply with
                       one retry, a labelled diagram may also edit (default acp-sonnet-low, an ACP group you define in
@@ -463,6 +465,7 @@ SETTINGS = Settings(
         Setting("diagram_judge_model", default="free:nemotron-3.5-super-vl-free-opencode", normalise=non_empty),
         Setting("diagram_retrospective_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("diagram_font", default=""),
+        Setting("model_kit_dir", default=""),
         Setting("etch_url", default="http://127.0.0.1:8376", normalise=non_empty),
         Setting("etch_one_reply_author", default="acp-sonnet-low"),
         Setting("sandbox_runner", default="auto", choices=["auto", "monty", "subprocess", "eryx", "quickjs"]),
@@ -750,6 +753,11 @@ def diagram_judge_model() -> str:
 def diagram_retrospective_model() -> str:
     """Model that reads a finished diagram run and files what got in its way."""
     return SETTINGS.get("diagram_retrospective_model")
+
+
+def model_kit_dir() -> str:
+    """A strata-threedee checkout after `uv sync`, whose modelkit builds `asset_model` programs; empty: not set up."""
+    return SETTINGS.get("model_kit_dir")
 
 
 def etch_url() -> str:
