@@ -75,6 +75,11 @@ few different rounds, a fixed line, an ignored setting with no other way), call 
 `preview` or `check` shows it, then `Complete` with status 'blocked'. Do not spend turns rewording around it.
 A kind the dossier marks `held_out` checks a skill in another form on purpose (a yes or no on a robot's claim, say):
 do not ask for it to become the form that is practised.
+Artwork that does not exist yet is not a reason to block. Name it where a picture goes: `picture:tadpole` for one thing,
+`diagram:water-cycle` or `scene:farm-yard` for more, each diagram or scene with a `description` and a list of
+`requirements` (what it must show for the round to be fair) under `extensions.assets.<name>`. The draft saves with a
+stand-in and goes live only once the artwork is there, so say in your summary what it waits for. This works where a
+template names a picture itself; a picture the generator chooses for itself is still a generator change.
 
 How to work, with few turns:
 1. `write` the full `RoundTemplate` JSON object (must set `"schema_version": 1` and `"id"` matching the brief), or `edit`
