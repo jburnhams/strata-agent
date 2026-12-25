@@ -113,7 +113,10 @@ The other agents are drawn at random, weighted by what each plan has left (the s
 that does not say gets the average of those that do):
 
 
-- A member whose harness is spent is passed over. One that fails some other way (agent not starting or gone) is tried after the
+- `>` in place of a comma starts a lower priority: `acp-sonnet=claude-code/sonnet>agy/claude-sonnet-5-5`. The members before
+  it are ordered as above; those after are asked only when none of those can take the call (spent, at the reserve, failed or with
+  no place free). A run already on a lower member stays there.
+- A member whose harness is spent is passed over (Antigravity's Claude and Gemini models are marked apart, as their allowances are). One that fails some other way (agent not starting or gone) is tried after the
   others for 10 minutes, and the next is tried; a later turn of a run picks up from the transcript. A context overflow is not a
   reason to change member.
 - A run stays on the member that served it.
