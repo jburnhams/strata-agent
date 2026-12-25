@@ -522,6 +522,7 @@ def build_tool_group(sess: LessonSession) -> ToolGroup:
                 "required": ["lesson"],
             },
             handler=handle_write,
+            read_only=False,
         ),
         ToolSpec(
             name="check",
@@ -538,6 +539,7 @@ def build_tool_group(sess: LessonSession) -> ToolGroup:
             ),
             parameters={"type": "object", "properties": {}},
             handler=handle_judge,
+            read_only=False,
         ),
         ToolSpec(
             name="sanity",
@@ -547,6 +549,7 @@ def build_tool_group(sess: LessonSession) -> ToolGroup:
             ),
             parameters={"type": "object", "properties": {}},
             handler=handle_sanity,
+            read_only=False,
         ),
     ]
     complete = make_complete_tool(criteria=CRITERIA, check=check_complete)

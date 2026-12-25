@@ -11,6 +11,7 @@ import io
 import json
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -19,7 +20,15 @@ from pydantic import ValidationError
 
 from strataagent import artifacts, clarify, llm
 from strataagent.models import AgentRun, LearningCandidate, ProblemReport
-from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
+from strataagent.tools import (
+    MAX_MANY_IMAGES,
+    ToolContext,
+    ToolGroup,
+    ToolResult,
+    ToolSpec,
+    make_complete_tool,
+    with_many,
+)
 
 VALID_SUBJECT_KINDS = ("tool", "harness", "convention", "setup", "capability")
 VALID_PROBLEM_PRIORITIES = ("note", "impairment", "blocker")
@@ -943,6 +952,7 @@ def make_ask_user_tool() -> ToolSpec:
         },
         handler=_handle,
         parks_run=True,
+        read_only=False,
     )
 
 
@@ -1080,12 +1090,14 @@ def make_inspect_xml_tool() -> ToolSpec:
 
 
 def keel_builtin_tools() -> list[ToolSpec]:
-    """The standard Keel Core built-in tool bundle (`Read`, `Grep`, `InspectImage`, `InspectXml`, `ReportProblem`, `Retrospect`)."""
+    """The standard Keel Core built-in tool bundle (`Read`, `Grep`, `InspectImage`, `InspectXml`, `ReportProblem`, `Retrospect`).
+    The ones a run tends to call over and over take a list, so the lot costs one turn (`tools.with_many`)."""
+    report, retrospect = make_report_problem_tool(), make_retrospect_tool()
     return [
-        make_read_tool(),
-        make_grep_tool(),
-        make_inspect_image_tool(),
+        with_many(make_read_tool(), "reads", ("ref", "start_line", "end_line", "char_offset")),
+        with_many(make_grep_tool(), "patterns", ("pattern",)),
+        with_many(make_inspect_image_tool(), "images", ("id", "region"), limit=MAX_MANY_IMAGES),
         make_inspect_xml_tool(),
-        make_report_problem_tool(),
-        make_retrospect_tool(),
+        with_many(replace(report, parallel=True), "problems", tuple(report.parameters["properties"])),
+        with_many(replace(retrospect, parallel=True), "learnings", tuple(retrospect.parameters["properties"])),
     ]

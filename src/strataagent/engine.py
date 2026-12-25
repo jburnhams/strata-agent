@@ -1541,6 +1541,7 @@ def step_run(
             # Keep advertised tool schemas byte-identical across every turn so the prompt cache never collapses on
             # final-turn steer; `endings_only` and `allow_final_turn_bookkeeping` are enforced at execution time.
             tools=tools.advertised_schemas(),
+            parallel_tools=tools.parallel_names(),
             max_tokens=_turn_max_tokens(spec, state),
             reasoning_effort=spec.reasoning_effort,
             run_id=run.id,

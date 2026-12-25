@@ -159,8 +159,17 @@ def _least_effort(option: dict[str, Any]) -> str:
 class _Process:
     """One ACP agent process, the MCP server it gets our tools from, and what it has said since it was last asked."""
 
-    def __init__(self, agent: Agent, model: str, system: str, tools: list[dict[str, Any]], effort: str | None) -> None:
+    def __init__(
+        self,
+        agent: Agent,
+        model: str,
+        system: str,
+        tools: list[dict[str, Any]],
+        effort: str | None,
+        parallel: list[str] | None = None,
+    ) -> None:
         self.agent = agent
+        self.parallel = frozenset(parallel or ())
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.text: list[str] = []
         self.steps_read = 0
@@ -317,6 +326,7 @@ def _serve(agent: "_Process") -> ThreadingHTTPServer:
                             "name": t["name"],
                             "description": t.get("description", ""),
                             "inputSchema": t.get("parameters") or t.get("input_schema") or {"type": "object"},
+                            **({"annotations": {"readOnlyHint": True}} if t["name"] in agent.parallel else {}),
                         }
                         for t in agent.tools
                     ]
@@ -528,7 +538,11 @@ class AcpClient:
 
     def _agent_turn(self, model: str, req: llm.LlmRequest) -> llm.LlmResponse:
         """One turn on an agent, keeping it for the next while it waits on tool results."""
-        key = (model, req.system, json.dumps([req.tools, req.reasoning_effort, req.run_id], sort_keys=True))
+        key = (
+            model,
+            req.system,
+            json.dumps([req.tools, req.reasoning_effort, req.run_id, req.parallel_tools], sort_keys=True),
+        )
         conversation = self._take(key, req)
         try:
             response = self._turn(conversation, model)
@@ -572,7 +586,7 @@ class AcpClient:
             codex=self.codex_command,
             usage_reader=self.usage_reader,
         )
-        agent = _Process(kind, name, req.system, req.tools, req.reasoning_effort)
+        agent = _Process(kind, name, req.system, req.tools, req.reasoning_effort, req.parallel_tools)
         conversation = _Conversation(agent, key, list(messages))
         try:
             agent.prompt(transcript(messages))

@@ -11,7 +11,7 @@ to Flashtap: a finding is advice for a person (docs/round-review.md)."""
 import json
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -25,7 +25,16 @@ from strataagent.builtins import keel_builtin_tools
 from strataagent.roundreview import findings as fnd
 from strataagent.roundreview import kit as kitlib
 from strataagent.roundreview import saved
-from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
+from strataagent.tools import (
+    MAX_MANY,
+    MAX_MANY_IMAGES,
+    ToolContext,
+    ToolGroup,
+    ToolResult,
+    ToolSpec,
+    make_complete_tool,
+    with_many,
+)
 
 WORKLOAD = "round-review"
 TEMPLATE = "round-review.review"
@@ -55,7 +64,8 @@ How to work:
 1. Read the dossier. Decide what the skill is, what a learner who has it can do, and what a learner who lacks it would do.
    A `held_out` kind checks the skill in another form on purpose (a yes or no on a robot's claim, say) and is never
    practised: judge whether that form tests the skill, not whether it is the practice form.
-2. For each round: ShowRound, Screenshot, then Attempt BEFORE ShowKey. Your own wrong or doubtful attempt is evidence. Look at
+2. Take the rounds a few at a time, not one call each: ShowRound and Screenshot with `rounds`, then Attempt with `attempts`
+   BEFORE ShowKey with `rounds`. Every round gets all four. Your own wrong or doubtful attempt is evidence. Look at
    the screenshot against the text: is anything cut off, overlapping, too small, the wrong picture for the word, or does a printed
    word give the answer away? Check the tiles for tricks: the right tile always first or last, the only one that differs, the only
    one that matches a word in the speech, the only plausible one.
@@ -442,12 +452,14 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
         ToolSpec("Listen", "What a speech model hears in the audio clip of a line the round says before any answer (all of them, or one `line`).",
                  {"type": "object", "properties": {**rid_param, "line": {"type": "string"}}, "required": ["round"]}, listen, read_only=True),
         ToolSpec("Attempt", "Answer a round as a learner would: `answer` is a tile id, for a place round an object of place id to a list of piece ids, or for a round ShowRound gives an answer shape a JSON object of that shape, and for another board the answer as a string, parts joined by `+`. Your first answer is recorded.",
-                 {"type": "object", "properties": {**rid_param, "answer": {}}, "required": ["round", "answer"]}, attempt),
+                 {"type": "object", "properties": {**rid_param, "answer": {}}, "required": ["round", "answer"]}, attempt, read_only=False),
         ToolSpec("ShowKey", "After your Attempt: the keyed answer, each tile's feedback and how each wrong tile was made.",
                  {"type": "object", "properties": rid_param, "required": ["round"]}, show_key, read_only=True),
         ToolSpec("Solve", "A different model solves the round blind from the text as a learner at the step might: its answer, whether it was sure, what else seemed right, and whether it agrees with the key.",
-                 {"type": "object", "properties": rid_param, "required": ["round"]}, solve),
+                 {"type": "object", "properties": rid_param, "required": ["round"]}, solve, read_only=False),
     ]  # fmt: skip
+    # A review asks each of these once per sampled round, so each takes several rounds in one call.
+    specs = [_over_rounds(t) for t in specs]
     if not sess.audio:
         specs = [t for t in specs if t.name != "Listen"]
     if not kit.doc.get("words"):
@@ -461,8 +473,19 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
         parameters=complete.parameters,
         handler=complete_capture,
         use=complete.use,
+        read_only=False,
     )
     return ToolGroup([*specs, *keel_builtin_tools(), wrapped])
+
+
+def _over_rounds(spec: ToolSpec) -> ToolSpec:
+    """`spec` taking several rounds at once when it works on one; marked safe beside other calls where it only touches its own round."""
+    if spec.name == "Attempt":
+        return with_many(replace(spec, parallel=True), "attempts", ("round", "answer"))
+    if spec.name not in ("ShowRound", "Screenshot", "Listen", "ShowKey", "Solve"):
+        return spec
+    limit = MAX_MANY_IMAGES if spec.name == "Screenshot" else MAX_MANY
+    return with_many(replace(spec, parallel=True), "rounds", ("round",), limit=limit)
 
 
 class RoundReviewResult(ApiModel):

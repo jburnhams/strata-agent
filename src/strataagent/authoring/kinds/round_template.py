@@ -1205,6 +1205,7 @@ def author_tools(session: Any) -> list[ToolSpec | ToolBinding]:
             "required": ["missing", "change", "evidence", "kind"],
         },
         handler=request,
+        read_only=False,
     )
     # The same group as `preview`, so a run that began before this tool existed still rebuilds.
     return [*preview_tools(session), ToolBinding(spec=spec, group="preview", replay_recorded=restore)]

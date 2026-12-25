@@ -421,6 +421,7 @@ def build_tool_group(sess: StorySession) -> ToolGroup:
             description="Set the whole story (title, paragraphs, questions). Runs the code checks and answers with the numbered sentences.",
             parameters={"type": "object", "properties": {"story": story_prop}, "required": ["story"]},
             handler=handle_write,
+            read_only=False,
         ),
         ToolSpec(
             name="edit_story",
@@ -454,6 +455,7 @@ def build_tool_group(sess: StorySession) -> ToolGroup:
                 "required": ["changes"],
             },
             handler=handle_edit,
+            read_only=False,
         ),
         ToolSpec(
             name="check",
@@ -470,6 +472,7 @@ def build_tool_group(sess: StorySession) -> ToolGroup:
             ),
             parameters={"type": "object", "properties": {}},
             handler=handle_judge,
+            read_only=False,
         ),
         ToolSpec(
             name="sanity",
@@ -479,6 +482,7 @@ def build_tool_group(sess: StorySession) -> ToolGroup:
             ),
             parameters={"type": "object", "properties": {}},
             handler=handle_sanity,
+            read_only=False,
         ),
     ]
     specs.append(
@@ -491,6 +495,7 @@ def build_tool_group(sess: StorySession) -> ToolGroup:
             ),
             parameters={"type": "object", "properties": {}},
             handler=handle_structure,
+            read_only=False,
         )
     )
     complete = make_complete_tool(criteria=CRITERIA, check=check_complete)

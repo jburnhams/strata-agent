@@ -5,7 +5,7 @@ import copy
 import json
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -120,7 +120,9 @@ class ToolSpec:
     handler: ToolHandler
     use: ToolUse = "during"
     aliases: dict[str, str] = field(default_factory=_empty_str_dict)
-    read_only: bool = False
+    # Most tools only look, so that is the default. A tool that writes, records something in the session or ends the run says
+    # `read_only=False`: it is then replayed when a run is rebuilt, withheld from read-only sub-agents and called one at a time.
+    read_only: bool = True
     no_spill: bool = False
     follows_mcp_tasks: bool = False
     allow_on_final_turn: bool = False
@@ -132,6 +134,79 @@ class ToolSpec:
     # A short entry shown as the tool's description until it is first used: the first result then carries the full `description`
     # (progressive disclosure, so a tool that is rarely used costs a line of context, not its whole manual).
     brief: str | None = None
+    # Safe to run beside other calls of the same turn although it writes (appends a report, records an answer to its own item).
+    # A `read_only` tool is always safe. Agents over ACP only make calls side by side for tools marked so (`ToolGroup.parallel_names`).
+    parallel: bool = False
+
+
+# The most items one call of a `with_many` tool takes, so one turn cannot run a tool without limit.
+MAX_MANY = 20
+# Fewer for a tool that shows a picture per item: they all land in the next turn's context.
+MAX_MANY_IMAGES = 8
+
+
+def with_many(spec: ToolSpec, list_name: str, keys: tuple[str, ...], *, limit: int = MAX_MANY) -> ToolSpec:
+    """`spec` that also takes several items in one call, under `list_name`: a list of the values of `keys[0]` when it is the only key,
+    else of objects holding `keys`. Each item runs as its own call would, with the call's other arguments shared by all of them, and
+    the answers come back together. One item on its own is asked as before. An agent that makes one call a turn spends one turn on the lot.
+    """
+    props = cast(dict[str, Any], spec.parameters["properties"])
+    scalar = len(keys) == 1
+    needed = [k for k in cast(list[str], spec.parameters.get("required") or []) if k in keys]
+    items: dict[str, Any] = (
+        props[keys[0]]
+        if scalar
+        else {"type": "object", "properties": {k: props[k] for k in keys}, **({"required": needed} if needed else {})}
+    )
+    parameters = {
+        **spec.parameters,
+        "properties": {**props, list_name: {"type": "array", "items": items, "maxItems": limit}},
+        # Either the single form or the list satisfies the call, so the handler checks what each item needs.
+        "required": [k for k in cast(list[str], spec.parameters.get("required") or []) if k not in keys],
+    }
+
+    def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        given = args.get(list_name)
+        rest = {k: v for k, v in args.items() if k != list_name}
+        if given is None or given == []:
+            return spec.handler(ctx, rest)
+        many = cast(list[Any], given) if isinstance(given, list) else [given]
+        if any(k in rest for k in keys):  # both forms: the single one is one more item, never silently dropped
+            many = [rest[keys[0]] if scalar else {k: rest[k] for k in keys if k in rest}, *many]
+        if len(many) > limit:
+            return ToolResult(text=f"Error: `{list_name}` takes at most {limit} items, got {len(many)}.", is_error=True)
+        shared = {k: v for k, v in rest.items() if k not in keys}
+        results: list[tuple[str, ToolResult]] = []
+        normalised = 0
+        for item in many:
+            if not scalar and not isinstance(item, dict):
+                results.append(
+                    (repr(item), ToolResult(text=f"Error: each of `{list_name}` is an object.", is_error=True))
+                )
+                continue
+            one: dict[str, Any] = {keys[0]: item} if scalar else cast(dict[str, Any], item)
+            one_args, count = _normalise_args(spec, {**shared, **one})
+            normalised += count
+            label = ", ".join(str(one_args[k])[:80] for k in keys[:2] if k in one_args)
+            results.append((label, spec.handler(ctx, one_args)))
+        return ToolResult(
+            text="\n\n".join(f"## {n}. {label}\n{r.text}" for n, (label, r) in enumerate(results, 1)),
+            artifacts=[a for _, r in results for a in r.artifacts],
+            image_refs=[i for _, r in results for i in r.image_refs],
+            pinned_image_refs=[i for _, r in results for i in r.pinned_image_refs],
+            audio_refs=[i for _, r in results for i in r.audio_refs],
+            # One bad item is told in its own answer; the call as a whole failed only when nothing in it worked.
+            is_error=all(r.is_error for _, r in results),
+            truncated=any(r.truncated for _, r in results),
+            normalisations=normalised + sum(r.normalisations for _, r in results),
+        )
+
+    return replace(
+        spec,
+        parameters=parameters,
+        handler=handle,
+        description=f"{spec.description} For several at once, pass `{list_name}`.",
+    )
 
 
 @dataclass
@@ -266,6 +341,17 @@ class ToolGroup:
         """Whether `public_name` is a granted read-only tool (used for Keel §7a `unread` tracking)."""
         entry = self._by_public_name.get(public_name)
         return entry is not None and entry[0].read_only
+
+    def parallel_names(self) -> list[str]:
+        """The loaded tools whose calls may be made side by side in one turn."""
+        return [
+            public
+            for public, (spec, ov) in self._by_public_name.items()
+            if ov.visibility == "loaded"
+            and (spec.read_only or spec.parallel)
+            and not spec.parks_run
+            and spec.use not in ("finish", "both")
+        ]
 
     def is_final_turn_bookkeeping(self, public_name: str) -> bool:
         """Whether `public_name` is a non-ending tool permitted on the budget-steered final turn."""
@@ -582,4 +668,5 @@ def make_complete_tool(
         parameters={"type": "object", "properties": props, "required": required},
         handler=_handle,
         use="finish",
+        read_only=False,
     )

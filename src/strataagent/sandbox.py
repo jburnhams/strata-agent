@@ -1154,6 +1154,7 @@ def code_tools(
                 "required": ["code"],
             },
             handler=_run,
+            read_only=False,
         ),
         ToolSpec(
             name="get_python_docs",

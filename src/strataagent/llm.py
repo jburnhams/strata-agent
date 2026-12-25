@@ -76,6 +76,10 @@ class LlmUsage(ApiModel):
         return self.cost_usd if self.list_cost_usd is None else self.list_cost_usd
 
 
+def _empty_strs() -> list[str]:
+    return []
+
+
 class LlmRequest(ApiModel):
     """Provider-neutral multi-turn chat request sent to `strata-models`."""
 
@@ -90,6 +94,8 @@ class LlmRequest(ApiModel):
     reasoning_effort: str | None = None
     run_id: int | None = None
     app: str = "strata-agent"
+    # Names of the tools that may be called side by side. Only an ACP agent needs telling (`acp.py`); strata-models is not sent it.
+    parallel_tools: list[str] = Field(default_factory=_empty_strs)
 
 
 class LlmResponse(ApiModel):
