@@ -87,3 +87,14 @@ def test_the_program_is_built_in_the_sandbox_and_its_faults_are_code_problems(ki
         am.render({}, {"code": "nopicture"})
     assert am.build({"code": "fine"})[0]["facts"]["secret"] is False  # no home inside
     assert [s.name for s in am.sources({})] == ["kit.md", "example_chest.py"]
+
+
+@linux
+def test_a_python_linked_through_an_alias_folder_still_starts(kit: Path, tmp_path: Path):
+    # uv: .venv/bin/python -> cpython-3.13/bin/python3.13, and cpython-3.13 -> cpython-3.13.x.
+    (tmp_path / "python-3.13.7" / "bin").mkdir(parents=True)
+    (tmp_path / "python-3.13.7" / "bin" / "python3").symlink_to("/usr/bin/python3")
+    (tmp_path / "python-3.13").symlink_to("python-3.13.7")
+    (kit / ".venv" / "bin" / "python").unlink()
+    (kit / ".venv" / "bin" / "python").symlink_to(tmp_path / "python-3.13" / "bin" / "python3")
+    assert am.code_checks({}, {"code": "fine"}) == []

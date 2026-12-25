@@ -64,6 +64,21 @@ def kit_dir() -> Path:
     return kit
 
 
+def _follow(path: Path, bound: list[Path]) -> tuple[list[str], Path]:
+    """Where `path` really is, and the `--symlink` arguments that make the way there exist inside the sandbox. uv links a
+    venv's Python through an alias folder (cpython-3.13 -> cpython-3.13.x), so binding the real folder alone is not enough."""
+    links: list[str] = []
+    for _ in range(40):  # the kernel's own limit on a chain of links
+        link = next((p for p in [*reversed(path.parents), path] if p.is_symlink()), None)
+        if link is None:
+            break
+        target = os.readlink(link)
+        if not any(link.is_relative_to(folder) for folder in bound):  # a link inside a bound folder is already there
+            links += ["--symlink", target, str(link)]
+        path = Path(os.path.normpath(link.parent / target)) / path.relative_to(link)
+    return links, path
+
+
 def sandbox(kit: Path, work: Path, views: str) -> list[str]:
     """The argv that builds `work/model.py` into `work/out`. Only the kit, its venv and that venv's Python are visible."""
     bwrap = shutil.which("bwrap")
@@ -72,9 +87,6 @@ def sandbox(kit: Path, work: Path, views: str) -> list[str]:
     python = kit / ".venv" / "bin" / "python"
     # /etc/alternatives: a system Python is often linked through it.
     readable = [Path("/usr"), Path("/etc/alternatives"), kit / "modelkit", kit / "src", kit / ".venv"]
-    real = python.resolve().parents[1]  # where uv keeps the interpreter the venv links to
-    if not real.is_relative_to("/usr"):
-        readable.append(real)
     links: list[str] = []
     for name in ("bin", "sbin", "lib", "lib32", "lib64"):
         path = Path("/") / name
@@ -82,6 +94,10 @@ def sandbox(kit: Path, work: Path, views: str) -> list[str]:
             links += ["--symlink", os.readlink(path), str(path)]
         elif path.is_dir():
             readable.append(path)
+    on_the_way, real = _follow(python, [*readable, *(Path("/") / n for n in ("bin", "sbin", "lib", "lib32", "lib64"))])
+    links += on_the_way
+    if not real.is_relative_to("/usr"):
+        readable.append(real.parents[1])  # where uv keeps the interpreter the venv links to
     binds = [a for p in readable if p.exists() for a in ("--ro-bind", str(p), str(p))]
     extra = ["--views", views] if views else []
     return [

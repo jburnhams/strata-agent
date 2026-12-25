@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-25
 
+**`asset_model`'s sandbox starts a uv venv's Python** — the first run on the deployed service ended `blocked`: `bwrap: execvp .venv/bin/python: No such file or directory`.
+
+- `authoring/kinds/asset_model.py`: the links on the way to the interpreter are made inside the sandbox; uv goes through an alias folder that was not there. `tests/unit/test_authoring_asset_model.py`: that layout.
+
 **`asset_model`: our own agent writes 3D models** — Jonathan: take USDCraft's approach, tools and prompts, not its SDK, and use our own agent over ACP.
 
 - **new** `src/strataagent/authoring/kinds/asset_model.py`: the kind; model programs are built in bubblewrap with strata-threedee's `modelkit`, checked, and shown after every change; `render_candidate` looks from any angle and pose. Prompt adapted from USDCraft's (Apache-2.0).
