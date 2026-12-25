@@ -12,6 +12,11 @@ Jonathan: apps should not die on one error.
 
 ## 2026-12-25
 
+**Round template authors start from an example and a generator index.** Asked for: find why authoring runs run out of turns. In 36 runs, new templates guessed their layout through repeated schema errors and searched a 30,000-line capabilities source; a Flashtap deploy failed calls in 6.
+
+- `src/strataagent/authoring/kinds/round_template.py`: **new** sources `generators` (one line each) and, for a new template, `example` (a live template); a refused Flashtap connection is waited out.
+- `tests/unit/test_authoring_round_template.py`: covers the three.
+
 **`asset_model` runs in Monty or eryx, drawn evenly; bubblewrap is gone.** Asked for: build out Monty alongside eryx, with parity, and trial both on an even split to see issues.
 
 - `src/strataagent/authoring/asset_host.py` (**new**): the native half. Runs the program in Monty with `modelkit` as a host module, or rebuilds the model eryx left as JSON, then uses the kit's own checks, export and pictures.

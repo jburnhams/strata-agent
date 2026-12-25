@@ -149,6 +149,11 @@ def test_brief_helpers_shape_and_patch() -> None:
     assert errs == ["the edit leaves the template as something other than a JSON object"]
 
 
+@pytest.fixture(autouse=True)
+def _no_restart_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rt, "RESTART_WAITS", ())
+
+
 def test_capabilities_loading_over_cli_and_http(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     calls: list[tuple[str, ...]] = []
 
@@ -221,14 +226,14 @@ def test_kind_sources_injects_capabilities_and_template_sources(
     monkeypatch.setattr(rt, "flashtap_cli", fake)
     # 1. With base_template -> uses --template-file
     got = rt.kind_sources({**BRIEF, "base_template": TEMPLATE})
-    assert [s.name for s in got] == ["capabilities", "kind-dossier", "word-table"]
+    assert [s.name for s in got] == ["generators", "capabilities", "kind-dossier", "word-table"]
     assert seen_cmds[1][:3] == ("kinds", "sources", "--template-file")
-    assert json.loads(got[0].text)["generators"][0]["placeholders"] == ["word", "label"]
+    assert json.loads(got[1].text)["generators"][0]["placeholders"] == ["word", "label"]
 
     # 2. Without base_template -> DB fallback `flashtap kinds sources <template_id>`
     seen_cmds.clear()
     got2 = rt.kind_sources(BRIEF)
-    assert [s.name for s in got2] == ["capabilities", "kind-dossier", "word-table"]
+    assert [s.name for s in got2] == ["generators", "capabilities", "kind-dossier", "word-table"]
     assert seen_cmds[1][:3] == ("kinds", "sources", "matching")
 
     # 3. Brand-new template not in DB yet keeps `capabilities`
@@ -239,7 +244,7 @@ def test_kind_sources_injects_capabilities_and_template_sources(
 
     monkeypatch.setattr(rt, "flashtap_cli", fake_missing)
     got3 = rt.kind_sources(BRIEF)
-    assert [s.name for s in got3] == ["capabilities"]
+    assert [s.name for s in got3] == ["generators", "capabilities"]
 
     # 4. Explicit base_template failure raises instead of swallowing
     with pytest.raises(RuntimeError, match="template sources could not be made"):
@@ -249,7 +254,7 @@ def test_kind_sources_injects_capabilities_and_template_sources(
     monkeypatch.setattr(settings, "authoring_flashtap_dir", lambda: str(tmp_path / "absent"))
     with _loopback_flashtap({("GET", "/api/v1/templates/capabilities"): (200, CAPS)}) as (base, _seen):
         got4 = rt.kind_sources({**BRIEF, "_flashtap_url": base})
-    assert [s.name for s in got4] == ["capabilities"]
+    assert [s.name for s in got4] == ["generators", "capabilities"]
 
 
 def test_verification_report_formatting_and_gating(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -843,7 +848,7 @@ def test_remaining_edge_cases_for_save_verify_and_render_checks(
         "flashtap_cli",
         lambda *a, **k: _done(json.dumps(CAPS)) if a[:2] == ("templates", "capabilities") else _done(),
     )
-    assert [s.name for s in rt.kind_sources(BRIEF)] == ["capabilities"]
+    assert [s.name for s in rt.kind_sources(BRIEF)] == ["generators", "capabilities"]
 
     # _save_to_throwaway_home return variants (note, empty stdout, non-JSON, flat int version, non-dict)
     tpl = tmp_path / "m.json"
@@ -1435,3 +1440,36 @@ def test_a_generator_change_request_names_the_generator_and_is_not_filed_twice(d
     assert f"#{report.id} [fault] only three rounds" in said
     report.status = "resolved"
     assert rt._open_requests(db_session, TEMPLATE) == ""
+
+
+def test_a_new_template_gets_a_live_example_and_a_generator_index(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = {"id": "shapes", "mechanics": {"interaction": "select_one"}}
+    routes = {
+        ("GET", "/api/v1/templates/capabilities"): (200, CAPS),
+        ("GET", "/api/v1/templates"): (200, [{"id": "old", "status": "draft"}, {"id": "shapes", "status": "live"}]),
+        ("GET", "/api/v1/templates/shapes"): (200, {"live": {"spec": spec}}),
+    }
+    monkeypatch.setattr(rt, "_flashtap_exe", lambda: Path(__file__))
+    monkeypatch.setattr(rt, "flashtap_cli", lambda *a, **k: _done(code=1))
+    with _loopback_flashtap(routes) as (base, _seen):
+        got = rt.kind_sources({**BRIEF, "_flashtap_url": base})
+    assert [s.name for s in got] == ["generators", "capabilities", "example"]
+    assert "flashtap.pool_pick@1 |" in got[0].text
+    assert json.loads(got[2].text) == spec
+
+
+def test_a_flashtap_restart_is_waited_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[int] = []
+    real = rt.urllib.request.urlopen
+
+    def urlopen(req: Any, timeout: int) -> Any:
+        calls.append(1)
+        if len(calls) < 3:
+            raise rt.urllib.error.URLError(ConnectionRefusedError())
+        return real(req, timeout=timeout)
+
+    monkeypatch.setattr(rt, "RESTART_WAITS", (0, 0, 0))
+    monkeypatch.setattr(rt.urllib.request, "urlopen", urlopen)
+    with _loopback_flashtap({("GET", "/x"): (200, {"ok": True})}) as (base, _seen):
+        assert rt._http_json("GET", f"{base}/x")[1] == {"ok": True}
+    assert len(calls) == 3
