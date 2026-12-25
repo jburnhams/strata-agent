@@ -33,14 +33,19 @@ USAGE_TTL_S = 600.0
 class Member:
     model: str
     effort: str | None = None  # `model@high`: this member's own effort, over the job's
+    tier: int = 0  # 0 is asked first; a later tier only takes what the earlier ones cannot
 
 
 def parse(spec: str) -> dict[str, list[Member]]:
-    """`acp-small=agy/a,codex/b@high;acp-large=...`. Raises ValueError for a group without the prefix or without members."""
+    """`acp-small=agy/a,codex/b@high>agy/c;acp-large=...`: `>` starts a lower priority. Raises ValueError for a group without the prefix or without members."""
     groups: dict[str, list[Member]] = {}
     for part in (p.strip() for p in spec.split(";") if p.strip()):
         name, _, rest = part.partition("=")
-        members = [Member(m, e or None) for m, _, e in (x.strip().partition("@") for x in rest.split(",") if x.strip())]
+        members = [
+            Member(m, e or None, tier)
+            for tier, names in enumerate(rest.split(">"))
+            for m, _, e in (x.strip().partition("@") for x in names.split(",") if x.strip())
+        ]
         if not name.strip().startswith(PREFIX) or not members:
             raise ValueError(f"acp_groups is {PREFIX}name=model,model;... and not {part!r}")
         if others := [m.model for m in members if not is_agent_id(m.model)]:

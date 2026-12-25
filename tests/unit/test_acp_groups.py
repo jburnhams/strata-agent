@@ -240,3 +240,21 @@ def test_a_full_member_is_passed_over_and_a_held_one_is_waited_for(tmp_path: Pat
             client.complete(request())
     assert client.slept == [acp.BUSY_S]
     assert client.complete(request()).resolved_model == "agy/a"
+
+
+def test_a_lower_priority_comes_after_the_whole_of_the_one_above() -> None:
+    members = acp_groups.parse("acp-g=agy/c > agy/a, codex/b @high>google-ai-plan/x".replace(" ", ""))["acp-g"]
+    assert [(m.model, m.tier) for m in members] == [("agy/c", 0), ("agy/a", 1), ("codex/b", 1), ("google-ai-plan/x", 2)]
+    client = acp.AcpClient(None)
+    client.limits = acp_groups.Limits()
+    client.limits.readers = {}
+    client.random = iter([0.1, 0.9, 0.5, 0.5, 0.5]).__next__
+    drawn = [m.model for m in client._draw(members)]
+    assert drawn[0] == "agy/c"
+    assert set(drawn[1:3]) == {"agy/a", "codex/b"}
+    assert drawn[3] == "google-ai-plan/x"
+
+
+def test_antigravity_counts_claude_apart_from_gemini() -> None:
+    assert acp_gate.allowance("agy/claude-sonnet-5-5") != acp_gate.allowance("agy/gemini-helium") == "agy"
+    assert acp_gate.allowance("claude-code/sonnet") == "claude-code"

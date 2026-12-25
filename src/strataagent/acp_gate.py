@@ -19,6 +19,12 @@ def harness(model: str) -> str:
     return "opencode" if model.startswith(OPENCODE_PREFIXES) else model.partition("/")[0]
 
 
+def allowance(model: str) -> str:
+    """What a spent mark covers: the harness, but Antigravity counts Claude apart from Gemini."""
+    name = harness(model)
+    return "agy-claude" if name == "agy" and model.startswith("agy/claude") else name
+
+
 def _default_root() -> Path:
     return Path(os.environ.get("STRATA_AGENT_HOME") or Path.home() / ".strata-agent") / "acp-spent"
 
