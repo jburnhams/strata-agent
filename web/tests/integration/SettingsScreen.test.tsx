@@ -65,6 +65,7 @@ describe('Settings', () => {
       cluster_merge_similarity: '0.8',
       cluster_title_model: 'claude-haiku-5-5-api',
       authoring_model: 'sonnet',
+      model_kit_dir: '',
       round_spec_review_model: 'haiku',
       round_spec_review_solver_model: 'nemotron',
       round_spec_sanity_model: 'gemini-flash',
