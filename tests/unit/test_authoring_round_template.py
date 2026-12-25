@@ -1442,10 +1442,7 @@ def test_a_generator_change_request_names_the_generator_and_is_not_filed_twice(d
     assert rt._open_requests(db_session, TEMPLATE) == ""
 
 
-def test_a_new_template_gets_a_live_example_and_a_generator_index(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(rt, "_flashtap_exe", lambda: tmp_path / "none")
+def test_a_new_template_gets_a_live_example_and_a_generator_index(monkeypatch: pytest.MonkeyPatch) -> None:
     spec = {"id": "shapes", "mechanics": {"interaction": "select_one"}}
     routes = {
         ("GET", "/api/v1/templates/capabilities"): (200, CAPS),
