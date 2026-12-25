@@ -87,3 +87,37 @@ def test_the_program_is_built_in_the_sandbox_and_its_faults_are_code_problems(ki
         am.render({}, {"code": "nopicture"})
     assert am.build({"code": "fine"})[0]["facts"]["secret"] is False  # no home inside
     assert [s.name for s in am.sources({})] == ["kit.md", "example_chest.py"]
+
+
+@linux
+def test_a_python_linked_through_an_alias_folder_still_starts(kit: Path, tmp_path: Path):
+    # uv: .venv/bin/python -> cpython-3.13/bin/python3.13, and cpython-3.13 -> cpython-3.13.x.
+    (tmp_path / "python-3.13.7" / "bin").mkdir(parents=True)
+    (tmp_path / "python-3.13.7" / "bin" / "python3").symlink_to("/usr/bin/python3")
+    (tmp_path / "python-3.13").symlink_to("python-3.13.7")
+    (kit / ".venv" / "bin" / "python").unlink()
+    (kit / ".venv" / "bin" / "python").symlink_to(tmp_path / "python-3.13" / "bin" / "python3")
+    assert am.code_checks({}, {"code": "fine"}) == []
+
+
+@linux
+def test_links_inside_a_bound_interpreter_folder_are_not_made_again(kit: Path, tmp_path: Path):
+    real = tmp_path / "python-3.13.7" / "bin"
+    real.mkdir(parents=True)
+    (real / "python3.13").write_bytes(b"")
+    (real / "python3").symlink_to("python3.13")
+    (tmp_path / "python-3.13").symlink_to("python-3.13.7")
+    (kit / ".venv" / "bin" / "python").unlink()
+    (kit / ".venv" / "bin" / "python").symlink_to(tmp_path / "python-3.13" / "bin" / "python3")
+    argv = am.sandbox(kit, tmp_path, "")
+    made = [argv[i + 2] for i, a in enumerate(argv) if a == "--symlink"]
+    assert str(tmp_path / "python-3.13") in made
+    assert str(real / "python3") not in made
+    assert str(real.parent) in [argv[i + 1] for i, a in enumerate(argv) if a == "--ro-bind"]
+
+
+def test_a_shallow_interpreter_never_binds_the_whole_filesystem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(am.shutil, "which", lambda _name: "bwrap")
+    monkeypatch.setattr(am.Path, "resolve", lambda self: Path("/opt/python3") if self.name == "python" else self)
+    argv = am.sandbox(tmp_path, tmp_path, "")
+    assert "/" not in [argv[i + 1] for i, a in enumerate(argv) if a == "--ro-bind"]

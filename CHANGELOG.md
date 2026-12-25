@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-25
 
+**`asset_model`'s sandbox starts a uv venv's Python** — the first run on the deployed service ended `blocked`: `bwrap: execvp .venv/bin/python: No such file or directory`.
+
+- `authoring/kinds/asset_model.py`: the links on the way to the interpreter are made inside the sandbox; uv goes through an alias folder that was not there. `tests/unit/test_authoring_asset_model.py`: that layout.
+
 **OpenCode Go's models can be group members.** Asked: use its Haiku as a lower priority.
 
 - `acp_agents.py`, `acp_gate.py`: `opencode-go/…` is an agent id, with its own spent mark.
