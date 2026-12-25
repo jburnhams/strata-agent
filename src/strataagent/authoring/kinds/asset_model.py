@@ -6,16 +6,18 @@ check it, look at renders from any angle and pose, repair, finish. The prompt be
 kit and this engine; its SDK is not used. The kit is strata-threedee's `modelkit`, named by the `model_kit_dir` setting.
 
 The brief is `{"name": "swing", "brief": "what it is and what should move"}`; the artifact is `{"code": "<model.py>"}`.
-The program is the model's own Python, so it is only ever run in a sandbox with no network, no home and the kit
-read-only: eryx (CPython in WebAssembly) when `model_kit_dir` is a folder made by strata-threedee's `wheels/site.py`,
-bubblewrap when it is a checkout with its `.venv`."""
+The program is the model's own Python, so it only ever runs in a sandbox: **Monty** (a Python interpreter in Rust; the kit
+is offered to it as a host module) or **eryx** (CPython in WebAssembly, with the kit built for it). Both then hand the
+model to `asset_host.py`, which checks, exports and draws it natively. Each run draws one from `model_sandbox` and keeps
+it in its brief as `_sandbox`, so the two can be compared."""
 
 import hashlib
 import importlib
 import json
 import os
-import shutil
+import secrets
 import subprocess
+import sys
 import tempfile
 from collections.abc import Mapping
 from functools import lru_cache
@@ -27,16 +29,33 @@ from strataagent.authoring.kind import Kind, Source, no_hiding, register
 from strataagent.authoring.session import Session
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
-TIMEOUT_S = 180  # a model is small; this is for a slow machine drawing four views
+TIMEOUT_S = 600  # the kit's checks grow with the square of the shapes, and a busy machine is several times slower
+HOST = Path(__file__).resolve().parent.parent / "asset_host.py"
+HOST_MEMORY = 4 << 30
 ERYX_TIMEOUT_S = 600  # WebAssembly is several times slower than native, and a busy machine slower again
 ERYX_MEMORY = 2 << 30
-# Run in the eryx sandbox, with the views (JSON, or "") set before it.
+# Run in the eryx sandbox: the program and its tests, leaving the model as data for `asset_host.py`.
 ERYX_BUILD = """
-import json
-from pathlib import Path
-from modelkit.__main__ import run
-from modelkit.look import views_from
-run(Path("/work/model.py"), Path("/work/out"), views_from(json.loads(VIEWS)) if VIEWS else None)
+import dataclasses, json, runpy, traceback
+try:
+    from modelkit import Model, Tests
+    names = runpy.run_path("/work/model.py")
+    model = names["build"]()
+    if not isinstance(model, Model):
+        raise TypeError("build() must return a Model")
+    t = Tests(model)
+    if "tests" in names:
+        names["tests"](t)
+    data = {"name": model.name, "extras": model.extras, "results": t.results, "loose": list(t.loose),
+            "allowed": [list(pair) for pair in t.allowed], "joints": [dataclasses.asdict(j) for j in model.joints.values()],
+            "parts": [{"name": p.name, "mass": p.mass, "visuals": [
+                {"name": v.name, "v": v.mesh.vertices.tolist(), "f": v.mesh.faces.tolist(),
+                 "material": dataclasses.asdict(v.material)} for v in p.visuals]} for p in model.parts.values()]}
+    text = json.dumps(data, default=lambda o: o.tolist())  # numpy numbers
+except Exception:
+    text = json.dumps({"error": traceback.format_exc(limit=4)})
+with open("/work/model.json", "w") as f:
+    f.write(text)
 """
 MAX_CODE = 40_000
 
@@ -49,6 +68,9 @@ How to work.
    sizes in metres and masses in kg, and how each is supported. Then the behaviour: everything that opens, turns, slides
    or folds on the real thing gets a joint, with the real axis, origin and limits. Do not add joints to make it look
    clever, and do not fuse a part that moves into the one it moves on.
+   The program runs in a restricted Python. Import only from `modelkit` and `math`: no numpy, trimesh or other modules.
+   No `yield` (return a list instead) and no decorators. Treat a mesh as a shape to pass on: of its own methods there
+   are only `copy`, `apply_translation`, `apply_transform` and `apply_scale`, and `bounds` and `extents` to measure it.
 2. `write` the whole program as {"code": "..."}. It defines `build() -> Model` and `tests(t)`. In `tests`, pose each
    joint and check what a person would check: the lid lifts, the wheel stays on its axle, the drawer comes forward.
 3. Every write or edit is compiled and checked at once, and you are shown four views. `code_problems` are real defects:
@@ -70,112 +92,97 @@ def kit_dir() -> Path:
     if not raw:
         raise ValueError("asset_model needs the model kit: set model_kit_dir (docs/asset-models.md).")
     kit = Path(raw).expanduser().resolve()
-    if not (kit / "modelkit").is_dir() or ((kit / "pyproject.toml").exists() and in_eryx(kit)):
-        raise ValueError(
-            f"{kit} is neither a folder made by strata-threedee's `wheels/site.py` "
-            "nor a checkout with its .venv (run `uv sync` there)."
-        )
+    if not (kit / "modelkit").is_dir() or _site_packages(kit) is None:
+        raise ValueError(f"{kit} is not a strata-threedee checkout with its .venv (run `uv sync` there).")
     return kit
 
 
-def in_eryx(kit: Path) -> bool:
-    return not (kit / ".venv" / "bin" / "python").exists()
+def _site_packages(kit: Path) -> Path | None:
+    """The kit venv's packages, which the host process loads: it must be the same Python minor version as ours."""
+    version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    places = (kit / ".venv" / "lib" / version / "site-packages", kit / ".venv" / "Lib" / "site-packages")
+    return next((p for p in places if p.is_dir()), None)
+
+
+def site_dir() -> Path:
+    raw = settings.model_site_dir()
+    site = Path(raw).expanduser().resolve() if raw else None
+    if site is None or not (site / "modelkit").is_dir():
+        raise ValueError(
+            "eryx needs model_site_dir: a folder made by strata-threedee's `wheels/site.py` "
+            "(or set model_sandbox to monty)."
+        )
+    return site
+
+
+def prepare_brief(brief: dict[str, Any]) -> dict[str, Any]:
+    """Draws this run's sandbox with equal chance from the alternatives (a brief may name its own `_sandbox`)."""
+    engine = brief.get("_sandbox") or secrets.choice(settings.model_sandbox().split("|"))
+    if engine not in ("monty", "eryx"):
+        raise ValueError(f"_sandbox is monty or eryx, not {engine!r}")
+    if engine == "eryx":
+        site_dir()  # say what is missing before the run starts
+    return {**brief, "_sandbox": engine}
+
+
+def engine_of(brief: Mapping[str, Any]) -> str:
+    return str(brief.get("_sandbox") or "monty")  # a run queued before the draw existed
 
 
 @lru_cache(maxsize=2)
-def _factory(kit: Path) -> Any:
+def _factory(site: Path) -> Any:
     """The interpreter with the kit's compiled packages loaded, made once: making it takes far longer than using it.
     trimesh is left out so that `modelkit` can stand in for bz2 before anything imports networkx."""
     try:
         eryx: Any = importlib.import_module("eryx")
     except ImportError as e:
         raise ValueError("asset_model runs the model's program in eryx: `uv sync --extra engines`.") from e
-    modules = [m for m in ("numpy", "manifold3d", "fcl", "PIL.Image") if (kit / m.split(".")[0]).exists()]
-    return eryx.SandboxFactory(site_packages=str(kit), imports=modules)
+    modules = [m for m in ("numpy", "manifold3d", "fcl", "PIL.Image") if (site / m.split(".")[0]).exists()]
+    return eryx.SandboxFactory(site_packages=str(site), imports=modules)
 
 
-def _run_eryx(kit: Path, work: Path, views: str) -> str:
-    """Builds `work/model.py` into `work/out`; what stopped it, or ""."""
-    factory = _factory(kit)
+def _run_eryx(site: Path, work: Path) -> str:
+    """Runs `work/model.py` into `work/model.json`; what stopped it, or ""."""
+    factory = _factory(site)
     eryx: Any = importlib.import_module("eryx")
     limits = eryx.ResourceLimits(execution_timeout_ms=ERYX_TIMEOUT_S * 1000, max_memory_bytes=ERYX_MEMORY)
     box = factory.create_sandbox(volumes=[(str(work), "/work", False)], resource_limits=limits)
     try:
-        box.execute(f"VIEWS = {views!r}\n{ERYX_BUILD}")
+        box.execute(ERYX_BUILD)
     except Exception as e:  # a timeout, too much memory, or the program ending the interpreter
         return "\n".join(str(e).strip().splitlines()[-4:])
     return ""
 
 
-def _run_bwrap(kit: Path, work: Path, views: str) -> str:
+def _run_host(engine: str, kit: Path, work: Path, views: str) -> str:
+    """`asset_host.py` on the kit's libraries, with none of the worker's environment; what stopped it, or ""."""
+    path = os.pathsep.join(str(p) for p in (kit, kit / "src", _site_packages(kit)))
+    env = {"PYTHONPATH": path, "HOME": str(work), "LC_ALL": "C.UTF-8", "PATH": str(Path(sys.executable).parent)}
+    env |= {k: v for k, v in os.environ.items() if k.upper() == "SYSTEMROOT"}  # Windows cannot start without it
     try:
         ran = subprocess.run(  # noqa: S603 - fixed argv; only model.py's text is the model's
-            sandbox(kit, work, views), capture_output=True, text=True, timeout=TIMEOUT_S, check=False
+            [sys.executable, "-P", str(HOST), engine, str(work), views, str(HOST_MEMORY)],
+            cwd=work,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT_S,
+            check=False,
         )
     except subprocess.TimeoutExpired:
         return f"it ran longer than {TIMEOUT_S} s"
     return "\n".join(ran.stderr.strip().splitlines()[-4:]) or f"it stopped with exit {ran.returncode}"
 
 
-def _follow(path: Path, bound: list[Path]) -> list[str]:
-    """The `--symlink` arguments that make the way to `path`'s real file exist inside the sandbox. uv links a venv's Python
-    through an alias folder (cpython-3.13 -> cpython-3.13.x), so binding the real folder alone is not enough."""
-    links: list[str] = []
-    for _ in range(40):  # the kernel's own limit on a chain of links
-        link = next((p for p in [*reversed(path.parents), path] if p.is_symlink()), None)
-        if link is None:
-            break
-        target = os.readlink(link)
-        if not any(link.is_relative_to(folder) for folder in bound):  # a link inside a bound folder is already there
-            links += ["--symlink", target, str(link)]
-        path = Path(os.path.normpath(link.parent / target)) / path.relative_to(link)
-    return links
-
-
-def sandbox(kit: Path, work: Path, views: str) -> list[str]:
-    """The argv that builds `work/model.py` into `work/out`. Only the kit, its venv and that venv's Python are visible."""
-    bwrap = shutil.which("bwrap")
-    if not bwrap:
-        raise ValueError("asset_model runs the model's program only inside bubblewrap, which is not installed.")
-    python = kit / ".venv" / "bin" / "python"
-    # /etc/alternatives: a system Python is often linked through it.
-    readable = [Path("/usr"), Path("/etc/alternatives"), kit / "modelkit", kit / "src", kit / ".venv"]
-    links: list[str] = []
-    for name in ("bin", "sbin", "lib", "lib32", "lib64"):
-        path = Path("/") / name
-        if path.is_symlink():
-            links += ["--symlink", os.readlink(path), str(path)]
-        elif path.is_dir():
-            readable.append(path)
-    system = [Path("/") / n for n in ("bin", "sbin", "lib", "lib32", "lib64")]
-    real = python.resolve()
-    if not any(real.is_relative_to(folder) for folder in (*readable, *system)):
-        # Where uv keeps the interpreter the venv links to. Never "/": for one that shallow, only the file itself.
-        readable.append(real.parents[1] if len(real.parents) > 2 else real)
-    # Followed only once everything bound is known: a link cannot be made inside a read-only bind.
-    links += _follow(python, [*readable, *system])
-    binds = [a for p in readable if p.exists() for a in ("--ro-bind", str(p), str(p))]
-    extra = ["--views", views] if views else []
-    return [
-        bwrap,
-        *["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"],  # noqa: S108 - first, or it would hide a kit under /tmp
-        *binds,
-        *links,
-        *["--bind", str(work), "/work"],
-        *["--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--chdir", "/work"],
-        *["--setenv", "PYTHONPATH", str(kit), "--setenv", "HOME", "/tmp", "--setenv", "LC_ALL", "C.UTF-8"],  # noqa: S108
-        *[str(python), "-m", "modelkit", "model.py", "--out", "out", *extra],
-    ]
-
-
 @lru_cache(maxsize=8)
-def _build(kit: Path, code: str, views: str) -> tuple[dict[str, Any], bytes]:
+def _build(engine: str, kit: Path, site: Path | None, code: str, views: str) -> tuple[dict[str, Any], bytes]:
     with tempfile.TemporaryDirectory(prefix="strata-model-") as scratch:
         work = Path(scratch)
         (work / "model.py").write_text(code, "utf-8")
-        stopped = (_run_eryx if in_eryx(kit) else _run_bwrap)(kit, work, views)
+        stopped = _run_eryx(site, work) if site is not None else ""
+        if not stopped:
+            stopped = _run_host(engine, kit, work, views)
         report = work / "out" / "report.json"
-        # The program could write in `work`: a link left there must not be read from out here.
         if not report.is_file() or report.is_symlink():
             return {"ok": False, "problems": [f"the program could not be run: {stopped}"]}, b""
         picture = work / "out" / "look.png"
@@ -183,9 +190,11 @@ def _build(kit: Path, code: str, views: str) -> tuple[dict[str, Any], bytes]:
         return json.loads(report.read_text("utf-8")), picture.read_bytes() if drawn else b""
 
 
-def build(artifact: Any, views: str = "") -> tuple[dict[str, Any], bytes]:
+def build(brief: Mapping[str, Any], artifact: Any, views: str = "") -> tuple[dict[str, Any], bytes]:
     """The kit's report on the program and the picture it drew (empty when the model could not be built)."""
-    return _build(kit_dir(), str(cast(dict[str, Any], artifact).get("code", "")), views)
+    engine = engine_of(brief)
+    code = str(cast(dict[str, Any], artifact).get("code", ""))
+    return _build(engine, kit_dir(), site_dir() if engine == "eryx" else None, code, views)
 
 
 def shape_problems(artifact: Any) -> list[str]:
@@ -214,14 +223,14 @@ def apply_patch(_brief: Mapping[str, Any], artifact: Any, patch: dict[str, Any])
     return {"code": code}, shape_problems({"code": code})
 
 
-def code_checks(_brief: Mapping[str, Any], artifact: Any) -> list[tuple[str, str]]:
-    report, _ = build(artifact)
+def code_checks(brief: Mapping[str, Any], artifact: Any) -> list[tuple[str, str]]:
+    report, _ = build(brief, artifact)
     out = [("model", str(p)) for p in report.get("problems", [])]
     return out + [("test", str(t)) for t in report.get("failed_tests", [])]
 
 
-def render(_brief: Mapping[str, Any], artifact: Any) -> tuple[bytes, str]:
-    _, picture = build(artifact)
+def render(brief: Mapping[str, Any], artifact: Any) -> tuple[bytes, str]:
+    _, picture = build(brief, artifact)
     if not picture:
         raise ValueError("there is no model to draw")
     return picture, "image/png"
@@ -264,7 +273,7 @@ def extra_tools(sess: Session) -> list[ToolSpec]:
             return ToolResult(text="write the program first", is_error=True)
         if not isinstance(views, list) or not 1 <= len(cast(list[Any], views)) <= 4:
             return ToolResult(text="pass 'views': one to four views", is_error=True)
-        report, picture = build(sess.artifact, json.dumps(views, sort_keys=True))
+        report, picture = build(sess.brief, sess.artifact, json.dumps(views, sort_keys=True))
         if not picture:
             return ToolResult(text=json.dumps(report.get("problems", [])), is_error=True)
         ref = artifacts.store_bytes(
@@ -330,6 +339,7 @@ KIND = register(
         code_checks=code_checks,
         render=render,
         sources=sources,
+        prepare_brief=prepare_brief,
         extra_tools=extra_tools,
         default_models=lambda: {"author": "claude-code/sonnet"},
         code_mode="off",  # the program is the work: a second place to run code would only split it
