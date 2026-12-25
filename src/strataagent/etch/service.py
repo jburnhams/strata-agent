@@ -31,8 +31,8 @@ from strataagent.etch.contract import Candidate, ConsumeDrawing, DrawingStatus, 
 from strataagent.models import AgentRun, AuthoringCandidate, AuthoringReading, AuthoringRun, EtchRequest
 
 # One write, one retry and Complete, with room for a refused call.
-ONE_REPLY_TURNS = 8
-CHECKED_TURNS = 12  # a write, four edits and Complete, with room for refused calls
+ONE_REPLY_TURNS = 12
+CHECKED_TURNS = 16  # a write, four edits and Complete, with room for refused calls
 MAX_SVG_BYTES = 1024 * 1024
 CONFIG_FILE = "etch-service.json"
 

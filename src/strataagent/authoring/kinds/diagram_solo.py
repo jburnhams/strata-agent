@@ -6,6 +6,7 @@ see, so a drawing with a fault gets one more `write`."""
 
 from dataclasses import replace
 
+from strataagent.authoring import library
 from strataagent.authoring.kind import no_hiding, register
 from strataagent.authoring.kinds import diagram_svg
 from strataagent.diagrams import looks
@@ -27,6 +28,7 @@ the brief is a `<g>` whose `id` is exactly the element's id. Use only: rect circ
 defs use clipPath and gradients. If `code_problems` comes back empty, call `Complete` with status 'done' straight away. If
 it lists problems, `write` once more with them fixed, then call `Complete`: 'done' if none are left, else 'blocked'. Do not
 write a third time and do not polish."""
+    + library.GUIDANCE
 ) + no_hiding(
     "Do not shrink, fade, cover or drop a part only so that a code check no longer sees what is wrong with it."
 )
@@ -38,7 +40,8 @@ KIND = register(
         system_prompt=SYSTEM_PROMPT,
         mode="gate",
         readers=(),
-        extra_tools=None,
+        extra_tools=library.tools,
+        carry=library.carry,
         edit_tool=False,
         render=None,
         # Every turn and every line of a final account is paid for again: no code tools, nothing to account for.

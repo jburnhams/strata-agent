@@ -213,7 +213,10 @@ def _colour_problems(root: ET.Element, brief: DiagramBrief) -> list[str]:
     names = brief.palette_text()
     allowed = brief.palette_values()
     parents = {c: p for p in root.iter() for c in p}
+    placed = {c for el in root.iter() if "data-picture" in el.attrib for c in el.iter()}
     for el in root.iter():
+        if el in placed:  # a library picture keeps its own colours
+            continue
         if brief.palette and _default_black(el, parents) and "#000000" not in allowed:
             where = el.attrib.get("id") or f"<{local(el.tag)}>"
             out.append(
