@@ -56,6 +56,8 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
         bad = kind.shape_problems(artifact)
         if bad:
             raise ValueError("; ".join(bad))
+        if kind.carry is not None and sess.artifact is not None:
+            artifact = kind.carry(sess.artifact, artifact)
         sess.set_artifact(json.loads(json.dumps(artifact)))
         sess.record_if_passed()
         return [f"{w}: {m}" for w, m in sess.problems()]

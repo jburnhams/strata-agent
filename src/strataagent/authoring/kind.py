@@ -151,6 +151,9 @@ class Kind:
     replayed_tools: tuple[
         str, ...
     ] = ()  # names of extra tools whose calls a rebuild replays (those that change the artifact)
+    carry: Callable[[Artifact, Artifact], Artifact] | None = (
+        None  # (old, new): what a whole rewrite keeps of the artifact it replaces
+    )
     report_faults: bool = False  # always offer `ReportProblem`, not only to a share of runs
     min_versions_before_giving_up: int = 0  # a blocked/failed `Complete` is refused until this many versions were tried
     starter: Callable[[Brief], Artifact] | None = None  # an optional deterministic first artifact

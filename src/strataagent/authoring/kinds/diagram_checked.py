@@ -5,10 +5,12 @@ checks' findings cleared every fault code can detect at about the cost of one re
 
 from dataclasses import replace
 
+from strataagent.authoring import library
 from strataagent.authoring.kind import no_hiding, register
 from strataagent.authoring.kinds import diagram_svg
 
-SYSTEM_PROMPT = """You draw a diagram or story picture for children as SVG from a written brief: clear, bright, friendly
+SYSTEM_PROMPT = (
+    """You draw a diagram or story picture for children as SVG from a written brief: clear, bright, friendly
 shapes with soft shading and no heavy outlines. The brief's look, where it names one, and its requirements are part of the
 job. Labels are `<text>` with `x`, `y` (the baseline), `font-size` and `text-anchor`, only the listed words, on empty
 ground and never crossed by a line. Each element of the brief is a shape or `<g>` whose `id` is exactly the element's id.
@@ -17,8 +19,11 @@ brief's palette.
 
 Plan the layout, then `write` the whole document once, as {"svg": "<svg ...>...</svg>"}. Fix what `code_problems` lists
 with `edit` (exact replacements), not by writing the whole document again. As soon as it is empty, call `Complete` with
-status 'done' and do not polish. If problems are left after four edits, call `Complete` with status 'blocked'.""" + no_hiding(
-    "Do not shrink, fade, cover or drop a part or a label only so that a code check no longer sees what is wrong with it."
+status 'done' and do not polish. If problems are left after four edits, call `Complete` with status 'blocked'."""
+    + library.GUIDANCE
+    + no_hiding(
+        "Do not shrink, fade, cover or drop a part or a label only so that a code check no longer sees what is wrong with it."
+    )
 )
 
 KIND = register(
@@ -28,7 +33,8 @@ KIND = register(
         system_prompt=SYSTEM_PROMPT,
         mode="gate",
         readers=(),
-        extra_tools=None,
+        extra_tools=library.tools,
+        carry=library.carry,
         render=None,
         code_mode="off",
         criteria=[],
