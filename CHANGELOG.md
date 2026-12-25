@@ -10,6 +10,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - `settings.py`: `model_kit_dir`. `authoring/submit.py`: `asset_model` can be submitted. `authoring/kinds/__init__.py` imports it.
 - **new** `docs/asset-models.md`, `tests/unit/test_authoring_asset_model.py`.
 
+**Agents over ACP can make several tool calls in one turn.** Asked: our tools should take several items, and agents should be able to call several tools in a turn.
+
+- `acp.py`: tools safe side by side are marked `readOnlyHint`, without which Claude Code and Codex ran one call a turn (tried: five lookups took five turns without it, one with it; Antigravity took five either way).
+- `tools.py`: **new** `with_many` (a tool also takes a list of items), `ToolSpec.parallel` and `ToolGroup.parallel_names`.
+- `builtins.py`, `roundreview/harness.py`: list arguments on the tools runs repeat, and the review prompt asks for rounds a few at a time.
+- `llm.py`, `engine.py`: `LlmRequest.parallel_tools` carries the names to the ACP client; strata-models is not sent it.
+- `tools.py`: tools are read-only unless they say otherwise; every tool that writes, records or ends the run now says `read_only=False`. `RunCheck` and the round `preview` only look, so they are now read-only.
+- `docs/acp.md`: "Several calls in one turn". **new** `tests/unit/test_with_many.py`.
+
 ## 2026-12-24: Python 3.13 or later
 
 - **An Etch drawing can be a later scene of another.** Asked: keep scenes of one story matching. `first_scene_svg` on a drawing request is shown to the author, who copies what both scenes have in common.

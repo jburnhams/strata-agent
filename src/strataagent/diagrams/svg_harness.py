@@ -1023,6 +1023,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
                 "required": ["sections"],
             },
             handler=handle_section,
+            read_only=False,
         )
     ]
     scripts = sandbox.code_tools(
@@ -1042,6 +1043,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             description="Replace the whole document with `svg` (<svg>...</svg>; size, background and font are already set). All or nothing.",
             parameters={"type": "object", "properties": {"svg": {"type": "string"}, **show}, "required": ["svg"]},
             handler=handle_write,
+            read_only=False,
         ),
         ToolSpec(
             name="set_part",
@@ -1059,6 +1061,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
                 },
             },
             handler=handle_set_part,
+            read_only=False,
         ),
         ToolSpec(
             name="patch_svg",
@@ -1079,6 +1082,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
                 "required": ["edits"],
             },
             handler=handle_patch,
+            read_only=False,
         ),
         *(scripts if vs.profile.python else []),
         *([] if section else section_tool),
@@ -1090,6 +1094,7 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
                 "properties": {"id": {"type": "string"}, "ids": {"type": "array", "items": {"type": "string"}}},
             },
             handler=handle_remove,
+            read_only=False,
         ),
         ToolSpec(
             name="get_svg",
@@ -1234,12 +1239,14 @@ def build_tool_group(vs: SvgSession, *, section: bool = False) -> ToolGroup:
             ),
             parameters={"type": "object", "properties": {}},
             handler=handle_judge,
+            read_only=False,
         ),
         ToolSpec(
             name="rollback",
             description="Put the drawing back to an earlier version number (see get_svg or any change's answer).",
             parameters={"type": "object", "properties": {"version": {"type": "integer"}}, "required": ["version"]},
             handler=handle_rollback,
+            read_only=False,
         ),
     ]
 

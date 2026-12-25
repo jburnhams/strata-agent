@@ -555,6 +555,7 @@ def build_tool_group(vs: DiagramSession) -> ToolGroup:
                 },
             },
             handler=handle_add,
+            read_only=False,
         ),
         ToolSpec(
             name="edit_shape",
@@ -580,6 +581,7 @@ def build_tool_group(vs: DiagramSession) -> ToolGroup:
                 },
             },
             handler=handle_edit,
+            read_only=False,
         ),
         ToolSpec(
             name="remove_shape",
@@ -589,6 +591,7 @@ def build_tool_group(vs: DiagramSession) -> ToolGroup:
                 "properties": {"id": {"type": "string"}, "ids": {"type": "array", "items": {"type": "string"}}},
             },
             handler=handle_remove,
+            read_only=False,
         ),
         ToolSpec(
             name="list_shapes",
@@ -637,12 +640,14 @@ def build_tool_group(vs: DiagramSession) -> ToolGroup:
             ),
             parameters={"type": "object", "properties": {}},
             handler=handle_judge,
+            read_only=False,
         ),
         ToolSpec(
             name="rollback",
             description="Put the drawing back to an earlier version number (see list_shapes or any edit's answer).",
             parameters={"type": "object", "properties": {"version": {"type": "integer"}}, "required": ["version"]},
             handler=handle_rollback,
+            read_only=False,
         ),
     ]
     complete = make_complete_tool(criteria=vs.brief.criteria(), check=check_complete)

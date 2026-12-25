@@ -378,6 +378,7 @@ def _build_deferred_mcp_tools(
             },
             handler=_handle_call,
             follows_mcp_tasks=True,
+            read_only=False,
         ),
     ]
 

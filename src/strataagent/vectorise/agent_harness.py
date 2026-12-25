@@ -243,6 +243,7 @@ def build_direct_tool_group(vs: VectorSession) -> ToolGroup:
             "required": ["svg"],
         },
         handler=handle_submit_svg,
+        read_only=False,
     )
     complete_spec = make_complete_tool(
         criteria=["A valid pure-vector SVG has been submitted and rendered via submit_svg."],
@@ -980,6 +981,7 @@ def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | N
                 "required": ["expected_version"],
             },
             handler=handle_apply,
+            read_only=False,
         ),
         ToolSpec(
             name="classify_residuals",
@@ -1009,6 +1011,7 @@ def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | N
                 "required": ["expected_version"],
             },
             handler=handle_split_region,
+            read_only=False,
         ),
         ToolSpec(
             name="detect_hatching",
@@ -1063,6 +1066,7 @@ def build_harness_tool_group(vs: VectorSession, *, llm_client: llm.LlmClient | N
                 "required": ["version"],
             },
             handler=handle_rollback,
+            read_only=False,
         ),
     ]
     specs: list[ToolSpec] = [
