@@ -101,6 +101,8 @@ def _start(s: Session, request: SubmitDrawing, config: EtchSettings) -> int:
         look=request.look.name if request.look else "",
     )
     max_turns = request.budget.max_turns
+    if request.first_scene_svg:
+        brief["_first_scene"] = request.first_scene_svg
     if unjudged := _unjudged(request.models.author, kind.name, brief):
         kind, max_turns = unjudged[0], min(max_turns, unjudged[1])
     budgets = engine.RunBudgets(max_turns=max_turns, max_cost_usd=cap, max_tokens_in=request.budget.max_tokens_in)
