@@ -1,4 +1,5 @@
 // The app's route tree, shared by main.tsx, jsdom tests, and Storybook stories.
+import { RouteError } from 'strata-react'
 import type { RouteObject } from 'react-router'
 import { ArmsScreen } from './screens/ArmsScreen'
 import { Layout } from './screens/Layout'
@@ -24,6 +25,8 @@ import { VectoriseScreen } from './screens/VectoriseScreen'
 export const routes: RouteObject[] = [
   {
     element: <Layout />,
+    // a throw outside the shell's own boundaries shows Strata's page, not the router's
+    errorElement: <RouteError />,
     children: [
       { index: true, element: <RunsScreen /> },
       { path: 'runs/:id', element: <RunDetailScreen /> },
