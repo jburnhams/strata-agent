@@ -70,7 +70,8 @@ How to work.
    clever, and do not fuse a part that moves into the one it moves on.
    The program runs in a restricted Python. Import only from `modelkit` and `math`: no numpy, trimesh or other modules.
    No `yield` (return a list instead) and no decorators. Treat a mesh as a shape to pass on: of its own methods there
-   are only `copy`, `apply_translation`, `apply_transform` and `apply_scale`, and `bounds` and `extents` to measure it.
+   are only `copy`, `apply_translation`, `apply_transform`, `apply_scale`, `fix_normals` and `invert`, and `bounds` and
+   `extents` to measure it.
 2. `write` the whole program as {"code": "..."}. It defines `build() -> Model` and `tests(t)`. In `tests`, pose each
    joint and check what a person would check: the lid lifts, the wheel stays on its axle, the drawer comes forward.
 3. Every write or edit is compiled and checked at once, and you are shown four views. `code_problems` are real defects:
