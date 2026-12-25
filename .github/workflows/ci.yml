@@ -47,7 +47,9 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |-
         uv sync --locked
-        python wheels/site.py "$RUNNER_TEMP/model-site"
+        # Downloaded with the job's token: site.py's own unsigned API call is rate limited on shared runners.
+        gh release download wheels-6 -R jburnhams/strata-threedee -D "$RUNNER_TEMP/wheels"
+        python wheels/site.py "$RUNNER_TEMP/model-site" --wheels "$RUNNER_TEMP/wheels"
         mv "$PWD" "$RUNNER_TEMP/model-kit"
         echo "STRATA_THREEDEE_KIT=$RUNNER_TEMP/model-kit" >> "$GITHUB_ENV"
         echo "STRATA_THREEDEE_SITE=$RUNNER_TEMP/model-site" >> "$GITHUB_ENV"
