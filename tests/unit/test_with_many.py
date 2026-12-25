@@ -1,6 +1,12 @@
-from typing import Any
+import json
+import urllib.request
+from dataclasses import replace
+from types import SimpleNamespace
+from typing import Any, cast
 
+from strataagent.acp import _serve  # pyright: ignore[reportPrivateUsage]
 from strataagent.builtins import keel_builtin_tools
+from strataagent.roundreview.harness import _over_rounds  # pyright: ignore[reportPrivateUsage]
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, with_many
 
 
@@ -60,3 +66,36 @@ def test_only_tools_safe_side_by_side_are_named_parallel() -> None:
     assert ToolGroup([ToolSpec("Plain", "Plain.", {"type": "object"}, _echo)]).parallel_names() == ["Plain"]
     writes = _spec(read_only=False)
     assert ToolGroup([writes]).parallel_names() == []
+
+
+def test_a_call_with_neither_form_is_told_what_to_pass() -> None:
+    got = with_many(_spec(), "keys", ("key",)).handler(_ctx(), {"value": "v"})
+    assert got.is_error
+    assert got.text == "Error: pass `key`, or `keys`."
+
+
+def test_the_mcp_server_marks_only_the_parallel_tools() -> None:
+    agent = SimpleNamespace(tools=[{"name": "Read"}, {"name": "write"}], parallel=frozenset({"Read"}))
+    server = _serve(cast(Any, agent))
+    try:
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode()
+        url = f"http://127.0.0.1:{server.server_port}/mcp"
+        with urllib.request.urlopen(urllib.request.Request(url, data=body), timeout=10) as answer:
+            read, write = json.loads(answer.read())["result"]["tools"]
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert read["annotations"] == {"readOnlyHint": True}
+    assert "annotations" not in write
+
+
+def test_round_review_tools_take_several_rounds_and_run_side_by_side() -> None:
+    for name, listed in (("ShowRound", "rounds"), ("Screenshot", "rounds"), ("Attempt", "attempts")):
+        spec = ToolSpec(
+            name, name, {"type": "object", "properties": {"round": {}, "answer": {}}, "required": ["round"]}, _echo
+        )
+        got = _over_rounds(replace(spec, read_only=False))
+        assert got.parallel
+        assert listed in got.parameters["properties"]
+    other = _spec(read_only=False)
+    assert _over_rounds(other) is other

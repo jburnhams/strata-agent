@@ -165,11 +165,20 @@ def with_many(spec: ToolSpec, list_name: str, keys: tuple[str, ...], *, limit: i
         "required": [k for k in cast(list[str], spec.parameters.get("required") or []) if k not in keys],
     }
 
+    def ask(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        # The schema can no longer require these (the list stands in for them), so a call with neither is refused here.
+        missing = [k for k in needed if k not in args]
+        if missing:
+            return ToolResult(
+                text=f"Error: pass {', '.join(f'`{k}`' for k in missing)}, or `{list_name}`.", is_error=True
+            )
+        return spec.handler(ctx, args)
+
     def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         given = args.get(list_name)
         rest = {k: v for k, v in args.items() if k != list_name}
         if given is None or given == []:
-            return spec.handler(ctx, rest)
+            return ask(ctx, _normalise_args(spec, rest)[0])
         many = cast(list[Any], given) if isinstance(given, list) else [given]
         if any(k in rest for k in keys):  # both forms: the single one is one more item, never silently dropped
             many = [rest[keys[0]] if scalar else {k: rest[k] for k in keys if k in rest}, *many]
@@ -188,7 +197,7 @@ def with_many(spec: ToolSpec, list_name: str, keys: tuple[str, ...], *, limit: i
             one_args, count = _normalise_args(spec, {**shared, **one})
             normalised += count
             label = ", ".join(str(one_args[k])[:80] for k in keys[:2] if k in one_args)
-            results.append((label, spec.handler(ctx, one_args)))
+            results.append((label, ask(ctx, one_args)))
         return ToolResult(
             text="\n\n".join(f"## {n}. {label}\n{r.text}" for n, (label, r) in enumerate(results, 1)),
             artifacts=[a for _, r in results for a in r.artifacts],
