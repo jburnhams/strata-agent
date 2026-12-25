@@ -87,6 +87,8 @@ class SubmitDrawing(ApiModel):
     models: "Models"
     budget: "Budget"
     look: Look | None = None
+    # The picture this one is a later scene of: the author is shown it and draws what both have in common the same way.
+    first_scene_svg: str = Field(default="", max_length=100_000)
     authoring_kind: Literal["diagram_svg", "diagram_shapes"] = "diagram_svg"
 
 

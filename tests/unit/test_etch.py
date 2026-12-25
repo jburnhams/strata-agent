@@ -573,3 +573,12 @@ def test_only_the_named_author_goes_unjudged():
     assert kind_for(relations=["library picture #12"], labels=["hen"]) == "diagram_checked_library"
     assert kind_for(author="acp-haiku") == ""
     assert kind_for(kind="diagram_shapes") == ""
+
+
+def test_a_later_scene_is_shown_its_first_one():
+    brief = {"title": "t", "_first_scene": "<svg/>"}
+    for kind in (diagram_solo.KIND, diagram_checked.KIND):
+        shown = kind.public(brief)
+        assert shown["first_scene"]["svg"] == "<svg/>"
+        assert "_first_scene" not in shown
+    assert "first_scene" not in diagram_solo.KIND.public({"title": "t"})

@@ -96,6 +96,20 @@ def _svg(artifact: Any) -> str:
     return str(cast(dict[str, Any], artifact).get("svg", ""))
 
 
+FIRST_SCENE = (
+    "This picture is a later scene of one story; `svg` is its first scene. Draw whatever both show exactly as it was "
+    "drawn there: copy those <g> elements' shapes, move or scale them with a `transform`, and redraw only what this brief "
+    "says has changed."
+)
+
+
+def public(brief: Mapping[str, Any]) -> dict[str, Any]:
+    shown = {k: v for k, v in brief.items() if not k.startswith("_")}
+    if first := brief.get("_first_scene"):
+        shown["first_scene"] = {"how": FIRST_SCENE, "svg": first}
+    return shown
+
+
 def criteria_for(brief: Mapping[str, Any]) -> list[str]:
     return _brief(brief).criteria()
 
@@ -388,6 +402,7 @@ DIAGRAM_SVG = register(
         apply_patch=apply_patch,
         code_checks=code_checks,
         render=render_png,
+        public=public,
         extra_tools=raw_svg_tools,
         readers=(
             Reader(
