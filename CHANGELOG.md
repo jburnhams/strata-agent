@@ -10,7 +10,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - `src/strataagent/authoring/kinds/asset_model.py`: eryx runs only the program and its tests; each run draws `_sandbox` in its brief; the author is told the restrictions both share; the bubblewrap path removed.
 - `src/strataagent/settings.py`: **new** `model_site_dir` and `model_sandbox`.
 - `tests/unit/test_authoring_asset_model.py`, `tests/data/asset_model_parity.py` (**new**): tests on the real kit, the same program in both.
-- `.github/workflows/ci.yml`: fetches and builds the kit; bubblewrap no longer installed.
+- `.github/workflows/ci.yml`: fetches and builds the kit.
 - `docs/asset-models.md`: setup and how to compare the two.
 
 **The model sandbox can be eryx** — asked: build the model kit for eryx rather than add a second sandbox.

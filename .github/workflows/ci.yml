@@ -31,7 +31,10 @@ jobs:
           web/package-lock.json
           site/package-lock.json
     - name: Install vectorisation CLI tools (Ubuntu)
-      run: sudo apt-get update && sudo apt-get install -y potrace librsvg2-bin
+      run: sudo apt-get update && sudo apt-get install -y potrace librsvg2-bin bubblewrap
+    # The code sandbox's subprocess runner uses bubblewrap; Ubuntu 24.04 otherwise refuses the user namespace it needs.
+    - name: Let bubblewrap make user namespaces
+      run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
     # asset_model's tests run programs on the real model kit, natively and built for eryx.
     - uses: actions/checkout@v7
       with:
