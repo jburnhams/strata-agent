@@ -15,12 +15,12 @@ LOOK = "child-vivid"
 _LOOK = looks.resolve(LOOK)
 
 SYSTEM_PROMPT = (
-    "You draw one children's emoji picture as SVG from a written brief. Style, "
+    "You draw one children's picture in emoji style as SVG from a written brief: one thing, or a calm scene. Style, "
     + _LOOK.summary
     + " "
     + " ".join(_LOOK.guidelines)
-    + """ Only the thing itself: no ground, scenery or background shape. Use the brief's canvas size, and fill every shape
-from its palette (`fill="none"` on a path that is only stroked).
+    + """ Draw what the brief lists and nothing more: the walls, floor, sky or ground of a scene when they are
+among its elements, and otherwise none. Use the brief's canvas size, and fill every shape from its palette (`fill="none"` on a path that is only stroked).
 
 Plan the shapes and proportions, then `write` the whole document once, as {"svg": "<svg ...>...</svg>"}. Each element of
 the brief is a `<g>` whose `id` is exactly the element's id. Use only: rect circle ellipse line polyline polygon path g
