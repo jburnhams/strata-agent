@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Generator, Mapping
 from pathlib import Path
@@ -62,6 +63,8 @@ until the programmatic verifier and both readers agree it is done. You do not gr
 `sanity` do, and `Complete` refuses until each has passed on the exact JSON you have now.
 
 First call `Read` / `Grep` on the sources listed in your brief:
+- `example`, when present (a new template), is a finished template: read it whole and write yours in the same shape.
+- `generators` lists every generator on one line: pick from it, then `Grep` `capabilities` for that ref only.
 - `capabilities` holds every registered Python generator (`ref`, `version`, `allowed_mechanics`, `allowed_scoring`,
   `params_schema`, `data_schema`, `extensions_schema`, and `placeholders` when provided), the available `input_sources`, and
   pinned `snapshots`. Never invent a generator ref, mechanic, input source, or placeholder.
@@ -293,6 +296,23 @@ def flashtap_cli(
     )
 
 
+RESTART_WAITS = (2, 5, 10, 20, 30)
+
+
+def _answer(req: urllib.request.Request, timeout: int) -> tuple[int, str]:
+    """The status and body of `req`, waiting out a Flashtap that is restarting."""
+    for wait in (*RESTART_WAITS, None):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - configured Flashtap API
+                return int(resp.status), resp.read().decode("utf-8")
+        except urllib.error.URLError as exc:
+            # Refused means nothing was sent: a deploy restarts Flashtap, which takes some seconds.
+            if wait is None or not isinstance(exc.reason, ConnectionRefusedError):
+                raise
+            time.sleep(wait)
+    raise AssertionError("unreachable")
+
+
 def _http_json(
     method: str,
     url: str,
@@ -307,9 +327,7 @@ def _http_json(
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)  # noqa: S310 - configured Flashtap API
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - configured Flashtap API
-            body = resp.read().decode("utf-8")
-            status = int(resp.status)
+        status, body = _answer(req, timeout)
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
         status = int(exc.code)
@@ -423,17 +441,63 @@ def _capabilities_summary(caps: Mapping[str, Any]) -> str:
     )
 
 
+def _generator_index(caps: Mapping[str, Any]) -> str:
+    """One line per generator: the full capabilities run to tens of thousands of lines."""
+    lines: list[str] = []
+    for gen in cast(list[dict[str, Any]], caps.get("generators") or []):
+        schema = cast(dict[str, Any], gen.get("params_schema") or {})
+        params = ", ".join(cast(dict[str, Any], schema.get("properties") or {}))
+        lines.append(
+            f"{gen.get('ref')}@{gen.get('version')} | {' '.join(gen.get('allowed_mechanics') or [])} | "
+            f"{' '.join(gen.get('allowed_scoring') or [])} | params: {params}"
+        )
+    return "\n".join(lines)
+
+
+def _example_template(brief: Mapping[str, Any]) -> Source | None:
+    """A template Flashtap has published, so that a new one starts from the right shape instead of guessing it."""
+    base = _flashtap_url(brief)
+    if base is None:
+        return None
+    try:
+        _, listed = _http_json("GET", f"{base}/api/v1/templates")
+        for row in cast(list[dict[str, Any]], listed):
+            if row.get("status") != "live":
+                continue
+            url = f"{base}/api/v1/templates/{urllib.parse.quote(str(row['id']), safe='')}"
+            spec = cast(dict[str, Any], _http_json("GET", url)[1])["live"]["spec"]
+            if cast(dict[str, Any], spec["mechanics"]).get("interaction") != "select_one":
+                continue
+            return Source(
+                name="example",
+                why=f"A complete, live template (`{row['id']}`): copy its shape, not its content.",
+                text=json.dumps(spec, indent=2, ensure_ascii=False),
+                media_type="application/json",
+                provenance={"repo": "flashtap", "url": url},
+            )
+    except (RuntimeError, KeyError, TypeError):
+        return None  # an author can still work without it
+    return None
+
+
 def kind_sources(brief: Mapping[str, Any]) -> list[Source]:
     """Return discovered `capabilities` plus template sources (`--template-file` or DB fallback)."""
     caps, prov = load_capabilities(brief)
     sources = [
+        Source(
+            name="generators",
+            why="One line per generator (ref, mechanics, scoring, param names): choose here, then `Grep` capabilities.",
+            text=_generator_index(caps),
+            media_type="text/plain",
+            provenance=prov,
+        ),
         Source(
             name="capabilities",
             why=_capabilities_summary(caps),
             text=json.dumps(caps, indent=2, sort_keys=True, ensure_ascii=False),
             media_type="application/json",
             provenance=prov,
-        )
+        ),
     ]
     tid = _template_id(brief)
     base_template = brief.get("base_template")
@@ -454,8 +518,8 @@ def kind_sources(brief: Mapping[str, Any]) -> list[Source]:
             cmd = ("kinds", "sources", tid, "--out", d)
             done = flashtap_cli(*cmd, timeout=300)
             if done.returncode != 0:
-                # A brand-new template id may not exist in Flashtap's DB yet; keep `capabilities` and let authoring begin.
-                return sources
+                # A brand-new template id may not exist in Flashtap's DB yet: give it a finished one to start from.
+                return [*sources, *filter(None, [_example_template(brief)])]
             src_cmd = f"flashtap kinds sources {tid}"
         sources_file = Path(d) / "sources.json"
         if not sources_file.is_file():
