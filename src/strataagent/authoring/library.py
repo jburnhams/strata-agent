@@ -11,12 +11,13 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, cast
 
 from strata_python.svg.guard import SvgValidationError, validate_and_measure_svg
 
 from strataagent import artifacts, settings
-from strataagent.authoring.kind import ToolBinding
+from strataagent.authoring.kind import Kind, ToolBinding
 from strataagent.authoring.session import Session
 from strataagent.diagrams import svgsource
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
@@ -252,12 +253,22 @@ def tools(sess: Session) -> list[ToolSpec | ToolBinding]:
 
 # What a kind that offers these tools tells its author.
 GUIDANCE = """
-A library holds pictures a person has approved, of many things (animals, food, objects, plants, vehicles,
-buildings). Before drawing, call `find_pictures` once with every such thing in the brief, by its commonest name. Where a
-result is that thing (a ewe is a sheep; a bagel is not a baker), you must use it and not draw your own, even when its
-style differs a little: the same thing should look the same from one picture to the next. To use one, `write` your
+The brief names library pictures (approved drawings, as "library picture #12") that this one must match: use each of
+those, and draw everything else yourself. `find_pictures` searches the library by name. To use a picture, `write` your
 drawing with an empty <g id="..."/> where it belongs (document order is painting order), then `insert_picture` into that
 id with its box. You never handle its XML; it keeps its own colours. Insert again with the same id to move or resize it;
-another `write` keeps it where it is as long as its <g id="..."/> is still there, empty. Judge the code problems once your pictures are in. Draw yourself only what the library lacks,
-the setting, and a thing whose pose or state the picture plainly contradicts; `get_picture` shows one when its name does
-not settle that."""
+another `write` keeps it where it is as long as its <g id="..."/> is still there, empty. Judge the code problems once your pictures are in. `get_picture`
+shows one, or its source."""
+
+
+# How a brief asks for the library: it names the picture to match, as "library picture #12".
+_ASKED = re.compile(r"\blibrary picture #\d+", re.IGNORECASE)
+
+
+def asked(brief: Mapping[str, Any]) -> bool:
+    return bool(_ASKED.search(json.dumps(brief, default=str)))
+
+
+def with_library(kind: Kind, *, name: str) -> Kind:
+    """`kind` with the library tools and what its author is told about them."""
+    return replace(kind, name=name, system_prompt=kind.system_prompt + GUIDANCE, extra_tools=tools, carry=carry)
