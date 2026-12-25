@@ -1,8 +1,11 @@
-"""The `asset_model` kind: the program it takes, the sandbox it is built in, and what the author is shown. The kit
-itself is strata-threedee's, so a small stand-in with its command line takes its place here."""
+"""The `asset_model` kind: the program it takes, the sandbox each run draws, and what the author is shown.
 
-import json
-import sys
+The kit is strata-threedee's. The tests that run programs use the real one: `STRATA_THREEDEE_KIT` names a checkout after
+`uv sync`, and `STRATA_THREEDEE_SITE` a folder made by its `wheels/site.py` (eryx). CI sets both."""
+
+import ast
+import os
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -11,43 +14,28 @@ from strataagent import settings
 from strataagent.authoring.kind import KINDS
 from strataagent.authoring.kinds import asset_model as am
 
-# The kit's contract: `python -m modelkit model.py --out out [--views json]` writes report.json and look.png.
-STANDIN = """
-import json, pathlib, sys
-source, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[3])
-out.mkdir()
-code = source.read_text()
-if "crash" in code:
-    sys.exit("boom")
-exec_problems = ["a part floats"] if "float" in code else []
-report = {"problems": exec_problems, "failed_tests": ["the lid lifts"] if "stuck" in code else [],
-          "facts": {"views": sys.argv[5] if len(sys.argv) > 5 else "",
-                    "secret": pathlib.Path("/home").exists() and any(pathlib.Path("/home").iterdir())}}
-(out / "report.json").write_text(json.dumps(report))
-if "nopicture" not in code:
-    (out / "look.png").write_bytes(b"\\x89PNG stand-in")
-"""
-
-linux = pytest.mark.skipif(sys.platform != "linux", reason="the program only runs inside bubblewrap, a Linux tool")
+PARITY = (Path(__file__).parent.parent / "data" / "asset_model_parity.py").read_text("utf-8")
+KIT = os.environ.get("STRATA_THREEDEE_KIT", "")
+SITE = os.environ.get("STRATA_THREEDEE_SITE", "")
+needs_kit = pytest.mark.skipif(not KIT, reason="needs STRATA_THREEDEE_KIT, a strata-threedee checkout after `uv sync`")
+needs_site = pytest.mark.skipif(not (KIT and SITE), reason="needs STRATA_THREEDEE_KIT and STRATA_THREEDEE_SITE")
 
 
 @pytest.fixture
-def kit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    folder = tmp_path / "kit"
-    for sub in ("modelkit/examples", "src", ".venv/bin"):
-        (folder / sub).mkdir(parents=True)
-    (folder / "modelkit" / "__main__.py").write_text(STANDIN)
-    (folder / "modelkit" / "README.md").write_text("# The model kit")
-    (folder / "modelkit" / "examples" / "chest.py").write_text("def build(): ...")
-    (folder / ".venv" / "bin" / "python").symlink_to("/usr/bin/python3")
-    monkeypatch.setattr(am, "kit_dir", lambda: folder)
-    am._build.cache_clear()
-    return folder
+def kit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "model_kit_dir", lambda: KIT)
+    monkeypatch.setattr(settings, "model_site_dir", lambda: SITE)
+
+
+def run(engine: str, code: str) -> tuple[list[tuple[str, str]], dict[str, object]]:
+    brief = {"_sandbox": engine}
+    return am.code_checks(brief, {"code": code}), am.build(brief, {"code": code})[0]
 
 
 def test_the_kind_is_registered_and_defaults_to_our_agent_over_acp():
     kind = KINDS["asset_model"]
     assert kind.default_models() == {"author": "claude-code/sonnet"}
+    assert kind.prepare_brief is am.prepare_brief
     assert "USDCraft" in (am.__doc__ or "")
 
 
@@ -72,103 +60,82 @@ def test_without_a_kit_the_kind_says_how_to_set_it_up(tmp_path: Path, monkeypatc
         am.kit_dir()
 
 
-def test_a_checkout_without_its_venv_is_not_taken_for_a_built_site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_runs_are_split_evenly_between_the_sandboxes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (tmp_path / "modelkit").mkdir()
-    (tmp_path / "pyproject.toml").write_text("")
-    monkeypatch.setattr(settings, "model_kit_dir", lambda: str(tmp_path))
-    with pytest.raises(ValueError, match="uv sync"):
-        am.kit_dir()
+    monkeypatch.setattr(settings, "model_site_dir", lambda: str(tmp_path))
+    drawn = Counter(am.prepare_brief({"name": "x"})["_sandbox"] for _ in range(400))
+    assert set(drawn) == {"monty", "eryx"}
+    assert min(drawn.values()) > 130
+    assert am.prepare_brief({"_sandbox": "eryx"})["_sandbox"] == "eryx"
+    with pytest.raises(ValueError, match="monty or eryx"):
+        am.prepare_brief({"_sandbox": "bash"})
+    assert am.engine_of({}) == "monty"
 
 
-def test_without_bubblewrap_nothing_is_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(am.shutil, "which", lambda _name: None)
-    with pytest.raises(ValueError, match="bubblewrap"):
-        am.sandbox(tmp_path, tmp_path, "")
+def test_eryx_without_its_kit_folder_says_so_before_the_run(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(settings, "model_site_dir", lambda: "")
+    with pytest.raises(ValueError, match="model_site_dir"):
+        am.prepare_brief({"_sandbox": "eryx"})
 
 
-@linux
-def test_the_program_is_built_in_the_sandbox_and_its_faults_are_code_problems(kit: Path):
-    assert am.code_checks({}, {"code": "fine"}) == []
-    assert am.render({}, {"code": "fine"}) == (b"\x89PNG stand-in", "image/png")
-    assert am.code_checks({}, {"code": "float stuck"}) == [("model", "a part floats"), ("test", "the lid lifts")]
-    assert "boom" in am.code_checks({}, {"code": "crash"})[0][1]
+def test_the_setting_takes_only_the_two_sandboxes():
+    spec = settings.SETTINGS
+    assert spec.get("model_sandbox") == "monty|eryx"
+    with pytest.raises(ValueError, match="model_sandbox"):
+        settings._model_sandbox("monty|bwrap")  # pyright: ignore[reportPrivateUsage]
+    assert settings._model_sandbox(" eryx ") == "eryx"  # pyright: ignore[reportPrivateUsage]
+
+
+@needs_kit
+def test_the_parity_program_calls_everything_the_kit_offers():
+    module = ast.parse((Path(KIT) / "modelkit" / "__init__.py").read_text("utf-8"))
+    names = next(
+        ast.literal_eval(n.value)
+        for n in module.body
+        if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "__all__"
+    )
+    used = {n.id for n in ast.walk(ast.parse(PARITY)) if isinstance(n, ast.Name)}
+    assert set(names) - used - {"Tests", "Part"} == set()  # the two a program is handed rather than imports
+
+
+@needs_site
+def test_both_sandboxes_build_the_same_model(kit: None):
+    faults = [("test", "this one fails: on purpose")]
+    monty, eryx = run("monty", PARITY), run("eryx", PARITY)
+    assert monty[0] == faults
+    assert eryx == monty
+    assert am.render({"_sandbox": "monty"}, {"code": PARITY}) == am.render({"_sandbox": "eryx"}, {"code": PARITY})
+    assert next(s.name for s in am.sources({})) == "kit.md"
+
+
+HOSTILE = [
+    "import os",
+    "import numpy",
+    "open('/etc/passwd').read()",
+    "from modelkit import box\nbox((1, 1, 1)).export('/tmp/strata-escape.stl')",
+    "while True: pass",
+]
+
+
+@needs_kit
+@pytest.mark.parametrize("program", HOSTILE[:4])
+def test_a_monty_program_reaches_only_what_it_is_offered(kit: None, program: str):
+    faults, report = run("monty", program + "\ndef build(): pass\n")
+    assert faults
+    assert faults[0][0] == "model"
+    assert not report.get("facts")
+    assert not Path("/tmp/strata-escape.stl").exists()
+
+
+@needs_site
+def test_an_eryx_program_has_no_host(kit: None):
+    code = "import pathlib\nraise RuntimeError(str(pathlib.Path('/etc/passwd').exists()))\ndef build(): pass\n"
+    assert "False" in run("eryx", code)[0][0][1]
+
+
+@needs_kit
+def test_a_program_that_never_ends_is_stopped(kit: None, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(am, "TIMEOUT_S", 15)
+    assert "longer than 15 s" in run("monty", "def build():\n    while True: pass\n")[0][0][1]
     with pytest.raises(ValueError, match="no model"):
-        am.render({}, {"code": "nopicture"})
-    assert am.build({"code": "fine"})[0]["facts"]["secret"] is False  # no home inside
-    assert [s.name for s in am.sources({})] == ["kit.md", "example_chest.py"]
-
-
-@linux
-def test_a_python_linked_through_an_alias_folder_still_starts(kit: Path, tmp_path: Path):
-    # uv: .venv/bin/python -> cpython-3.13/bin/python3.13, and cpython-3.13 -> cpython-3.13.x.
-    (tmp_path / "python-3.13.7" / "bin").mkdir(parents=True)
-    (tmp_path / "python-3.13.7" / "bin" / "python3").symlink_to("/usr/bin/python3")
-    (tmp_path / "python-3.13").symlink_to("python-3.13.7")
-    (kit / ".venv" / "bin" / "python").unlink()
-    (kit / ".venv" / "bin" / "python").symlink_to(tmp_path / "python-3.13" / "bin" / "python3")
-    assert am.code_checks({}, {"code": "fine"}) == []
-
-
-@linux
-def test_links_inside_a_bound_interpreter_folder_are_not_made_again(kit: Path, tmp_path: Path):
-    real = tmp_path / "python-3.13.7" / "bin"
-    real.mkdir(parents=True)
-    (real / "python3.13").write_bytes(b"")
-    (real / "python3").symlink_to("python3.13")
-    (tmp_path / "python-3.13").symlink_to("python-3.13.7")
-    (kit / ".venv" / "bin" / "python").unlink()
-    (kit / ".venv" / "bin" / "python").symlink_to(tmp_path / "python-3.13" / "bin" / "python3")
-    argv = am.sandbox(kit, tmp_path, "")
-    made = [argv[i + 2] for i, a in enumerate(argv) if a == "--symlink"]
-    assert str(tmp_path / "python-3.13") in made
-    assert str(real / "python3") not in made
-    assert str(real.parent) in [argv[i + 1] for i, a in enumerate(argv) if a == "--ro-bind"]
-
-
-def test_a_shallow_interpreter_never_binds_the_whole_filesystem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(am.shutil, "which", lambda _name: "bwrap")
-    monkeypatch.setattr(am.Path, "resolve", lambda self: Path("/opt/python3") if self.name == "python" else self)
-    argv = am.sandbox(tmp_path, tmp_path, "")
-    assert "/" not in [argv[i + 1] for i, a in enumerate(argv) if a == "--ro-bind"]
-
-
-# The same contract as STANDIN, as the functions the eryx sandbox calls.
-SITE_MAIN = """
-import json
-def run(source, out, views=None):
-    out.mkdir(parents=True, exist_ok=True)
-    code = source.read_text()
-    if "crash" in code:
-        raise RuntimeError("boom")
-    try:
-        import socket
-        socket.create_connection(("example.com", 80), timeout=1)
-        network = True
-    except Exception:
-        network = False
-    report = {"problems": [], "failed_tests": [], "facts": {"views": views, "network": network}}
-    (out / "report.json").write_text(json.dumps(report))
-    (out / "look.png").write_bytes(b"picture")
-"""
-
-
-@pytest.fixture
-def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    folder = tmp_path / "site"
-    (folder / "modelkit").mkdir(parents=True)
-    (folder / "modelkit" / "__init__.py").write_text("")
-    (folder / "modelkit" / "__main__.py").write_text(SITE_MAIN)
-    (folder / "modelkit" / "look.py").write_text("def views_from(views): return len(views)")
-    monkeypatch.setattr(settings, "model_kit_dir", lambda: str(folder))
-    am._build.cache_clear()
-    return folder
-
-
-def test_a_built_site_runs_the_program_in_eryx_with_no_network(site: Path):
-    assert am.in_eryx(am.kit_dir())
-    report, picture = am.build({"code": "x = 1"}, json.dumps([{}, {}]))
-    assert report["facts"] == {"views": 2, "network": False}
-    assert picture == b"picture"
-    report, picture = am.build({"code": "crash"})
-    assert "boom" in report["problems"][0]
-    assert picture == b""
+        am.render({"_sandbox": "monty"}, {"code": "def build(): pass\n"})

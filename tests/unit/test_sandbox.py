@@ -51,7 +51,7 @@ def test_a_failed_call_has_no_effect_on_the_session(name: str):
 @pytest.mark.parametrize(
     ("code", "match"),
     [
-        ("while True: pass", "(time|Timeout)"),
+        ("while True: pass", "(time|Timeout|ran longer than)"),
         ("import socket; socket.create_connection(('1.1.1.1', 80), 2)", "Error"),
         ("print(open('/etc/passwd').read()[:5])", "Error"),
         ("x = [0] * (10**9)", "(MemoryError|memory)"),

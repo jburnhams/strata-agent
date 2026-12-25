@@ -5676,6 +5676,14 @@
       "title": "Model Kit Dir",
       "type": "string"
      },
+     "model_sandbox": {
+      "title": "Model Sandbox",
+      "type": "string"
+     },
+     "model_site_dir": {
+      "title": "Model Site Dir",
+      "type": "string"
+     },
      "models_url": {
       "title": "Models Url",
       "type": "string"
@@ -5936,6 +5944,8 @@
      "diagram_retrospective_model",
      "diagram_font",
      "model_kit_dir",
+     "model_site_dir",
+     "model_sandbox",
      "etch_url",
      "etch_one_reply_author",
      "sandbox_runner",

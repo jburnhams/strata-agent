@@ -3020,6 +3020,10 @@ export interface components {
             llm_backend: string;
             /** Model Kit Dir */
             model_kit_dir: string;
+            /** Model Sandbox */
+            model_sandbox: string;
+            /** Model Site Dir */
+            model_site_dir: string;
             /** Models Url */
             models_url: string;
             /** Redraw Judge Model */

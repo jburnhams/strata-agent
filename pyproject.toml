@@ -71,7 +71,7 @@ markers = [
 [tool.coverage.run]
 source = ["src/strataagent"]
 branch = true
-omit = ["*/__main__.py"]
+omit = ["*/__main__.py", "*/authoring/asset_host.py"]  # asset_host runs on the model kit, in its own process
 
 [tool.coverage.report]
 skip_empty = true

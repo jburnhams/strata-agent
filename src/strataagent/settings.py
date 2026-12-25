@@ -96,9 +96,11 @@ Diagrams (`strata-agent diagram`, see docs/diagrams.md; a picture drawn to a wri
   diagram_retrospective_model  model that reads a finished diagram run (default: the free group, Muse Ember preferred).
                       A diagram run only uses the free groups (`free`, `free:<model>`, `free-small`...); a paid model is refused unless `--allow-paid`.
   sandbox_runner  sandbox agents' code tools run Python in: auto (Monty, else a subprocess), monty, subprocess, eryx or quickjs
-  model_kit_dir       the modelkit that builds `asset_model` programs: a folder from strata-threedee's `wheels/site.py` (eryx)
-                      or a checkout after `uv sync` (bubblewrap)
+  model_kit_dir       a strata-threedee checkout (after `uv sync`) whose modelkit checks and draws `asset_model` programs
                       (docs/asset-models.md); empty (default): the kind cannot run
+  model_site_dir      a folder made by strata-threedee's `wheels/site.py`: the same kit built for eryx
+  model_sandbox       where an `asset_model` program runs (`monty`, `eryx`, or `monty|eryx` (default), drawn per run
+                      with equal chance and kept in the run's brief as `_sandbox`)
   etch_url            the Etch service the art director looks reference pictures up in (default: the local one)
   etch_one_reply_author  Etch drawings by this author model have no judge, only code checks: an emoji is one reply with
                       one retry, a labelled diagram may also edit (default acp-sonnet-low, an ACP group you define in
@@ -292,6 +294,14 @@ def _review_sandbox_runner(value: str) -> str:
     return "|".join(names)
 
 
+def _model_sandbox(value: str) -> str:
+    names = [a.strip() for a in value.split("|")]
+    bad = [n for n in names if n not in ("monty", "eryx")]
+    if bad:
+        raise ValueError(f"model_sandbox is monty or eryx (or both separated by |), not {bad[0]!r}")
+    return "|".join(names)
+
+
 def _context_cope(value: str) -> str:
     from strataagent.review import context  # local: review imports settings
 
@@ -467,6 +477,8 @@ SETTINGS = Settings(
         Setting("diagram_retrospective_model", default="free:muse-ember-1.1-api", normalise=non_empty),
         Setting("diagram_font", default=""),
         Setting("model_kit_dir", default=""),
+        Setting("model_site_dir", default=""),
+        Setting("model_sandbox", default="monty|eryx", normalise=_model_sandbox),
         Setting("etch_url", default="http://127.0.0.1:8376", normalise=non_empty),
         Setting("etch_one_reply_author", default="acp-sonnet-low"),
         Setting("sandbox_runner", default="auto", choices=["auto", "monty", "subprocess", "eryx", "quickjs"]),
@@ -759,6 +771,16 @@ def diagram_retrospective_model() -> str:
 def model_kit_dir() -> str:
     """A strata-threedee checkout after `uv sync`, whose modelkit builds `asset_model` programs; empty: not set up."""
     return SETTINGS.get("model_kit_dir")
+
+
+def model_site_dir() -> str:
+    """The kit built for eryx (strata-threedee's `wheels/site.py`); empty: not made."""
+    return SETTINGS.get("model_site_dir")
+
+
+def model_sandbox() -> str:
+    """Where `asset_model` programs run: `monty`, `eryx`, or both as alternatives separated by `|`."""
+    return SETTINGS.get("model_sandbox")
 
 
 def etch_url() -> str:

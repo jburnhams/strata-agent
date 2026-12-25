@@ -42,7 +42,7 @@ describe('Runs and Run Detail', () => {
     // With no tool name recorded, the notice still names the step, as "tool".
     expect(screen.getByText(/^tool asked for input, which no one answered/)).toBeInTheDocument()
     await waitFor(() => expect(mock.runs.find(r => r.id === 1)).toBeUndefined())
-  })
+  }, 15_000) // many steps in one test: 2 to 4 s on an idle runner, past the 5 s default on a slow one
 
   it('shows a lost MCP task as an unknown outcome', async () => {
     mock.events[2] = [
