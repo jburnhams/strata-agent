@@ -5672,6 +5672,10 @@
       "title": "Llm Backend",
       "type": "string"
      },
+     "model_kit_dir": {
+      "title": "Model Kit Dir",
+      "type": "string"
+     },
      "models_url": {
       "title": "Models Url",
       "type": "string"
@@ -5931,6 +5935,7 @@
      "diagram_judge_model",
      "diagram_retrospective_model",
      "diagram_font",
+     "model_kit_dir",
      "etch_url",
      "etch_one_reply_author",
      "sandbox_runner",
@@ -6081,7 +6086,8 @@
      "kind": {
       "enum": [
        "round_template",
-       "round_spec"
+       "round_spec",
+       "asset_model"
       ],
       "title": "Kind",
       "type": "string"

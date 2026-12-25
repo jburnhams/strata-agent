@@ -1,0 +1,269 @@
+"""The `asset_model` kind: a 3D model, with its joints, written as a program (docs/asset-models.md).
+
+The approach and the tools are USDCraft's (https://github.com/NVlabs/USDCraft, Apache-2.0): write a program, compile and
+check it, look at renders from any angle and pose, repair, finish. The prompt below is adapted from its generation task
+(`usdcraft/generation/prompt.py`, Copyright (c) 2026 NVIDIA Corporation and affiliates, Apache-2.0) and rewritten for our
+kit and this engine; its SDK is not used. The kit is strata-threedee's `modelkit`, named by the `model_kit_dir` setting.
+
+The brief is `{"name": "swing", "brief": "what it is and what should move"}`; the artifact is `{"code": "<model.py>"}`.
+The program is the model's own Python, so it is only ever run inside bubblewrap: no network, no home, the kit read-only."""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Mapping
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, cast
+
+from strataagent import artifacts, settings
+from strataagent.authoring.kind import Kind, Source, no_hiding, register
+from strataagent.authoring.session import Session
+from strataagent.tools import ToolContext, ToolResult, ToolSpec
+
+TIMEOUT_S = 180  # a model is small; this is for a slow machine drawing four views
+MAX_CODE = 40_000
+
+SYSTEM_PROMPT = """You write one 3D asset as a Python program for our model kit, and you finish only when you have looked
+at it and it is right. Read the kit's reference and the examples (the sources named in the brief, with `Read` and `Grep`)
+before you write: use only what they show.
+
+How to work.
+1. Design before code. From the brief and ordinary real-world knowledge, list the parts a person would name, their real
+   sizes in metres and masses in kg, and how each is supported. Then the behaviour: everything that opens, turns, slides
+   or folds on the real thing gets a joint, with the real axis, origin and limits. Do not add joints to make it look
+   clever, and do not fuse a part that moves into the one it moves on.
+2. `write` the whole program as {"code": "..."}. It defines `build() -> Model` and `tests(t)`. In `tests`, pose each
+   joint and check what a person would check: the lid lifts, the wheel stays on its axle, the drawer comes forward.
+3. Every write or edit is compiled and checked at once, and you are shown four views. `code_problems` are real defects:
+   read each, fix the cause in the program. `allow_overlap` and `allow_loose` are for a fit that is real (an axle through
+   a hub), with the reason, never to silence a fault.
+4. Look. Use `render_candidate` to see the far side, the underside, each joint at both ends of its travel, `parts` mode to
+   see that each part is what you named, and `clay` to judge form without colour. Fix what a person would notice: wrong
+   proportions, gaps, floating or sunk parts, a shape that does not read as the thing, a joint that swings through
+   another part. Passing the checks does not show it looks right or works.
+5. Prefer `edit` for a repair. When it is right, call `Complete`, saying what you looked at, what you corrected and what
+   the asset does not simulate (soft parts, chains, gears: the kit has rigid parts and simple joints only).
+""" + no_hiding(
+    "Do not delete or shrink a part, drop a joint, widen an allowance or weaken a test only so that a check passes."
+)
+
+
+def kit_dir() -> Path:
+    raw = settings.model_kit_dir()
+    if not raw:
+        raise ValueError(
+            "asset_model needs the model kit: set model_kit_dir to a strata-threedee checkout after `uv sync`."
+        )
+    kit = Path(raw).expanduser().resolve()
+    if not (kit / "modelkit").is_dir() or not (kit / ".venv" / "bin" / "python").exists():
+        raise ValueError(f"{kit} is not a strata-threedee checkout with its .venv (run `uv sync` there).")
+    return kit
+
+
+def sandbox(kit: Path, work: Path, views: str) -> list[str]:
+    """The argv that builds `work/model.py` into `work/out`. Only the kit, its venv and that venv's Python are visible."""
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        raise ValueError("asset_model runs the model's program only inside bubblewrap, which is not installed.")
+    python = kit / ".venv" / "bin" / "python"
+    # /etc/alternatives: a system Python is often linked through it.
+    readable = [Path("/usr"), Path("/etc/alternatives"), kit / "modelkit", kit / "src", kit / ".venv"]
+    real = python.resolve().parents[1]  # where uv keeps the interpreter the venv links to
+    if not real.is_relative_to("/usr"):
+        readable.append(real)
+    links: list[str] = []
+    for name in ("bin", "sbin", "lib", "lib32", "lib64"):
+        path = Path("/") / name
+        if path.is_symlink():
+            links += ["--symlink", os.readlink(path), str(path)]
+        elif path.is_dir():
+            readable.append(path)
+    binds = [a for p in readable if p.exists() for a in ("--ro-bind", str(p), str(p))]
+    extra = ["--views", views] if views else []
+    return [
+        bwrap,
+        *["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"],  # noqa: S108 - first, or it would hide a kit under /tmp
+        *binds,
+        *links,
+        *["--bind", str(work), "/work"],
+        *["--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--chdir", "/work"],
+        *["--setenv", "PYTHONPATH", str(kit), "--setenv", "HOME", "/tmp", "--setenv", "LC_ALL", "C.UTF-8"],  # noqa: S108
+        *[str(python), "-m", "modelkit", "model.py", "--out", "out", *extra],
+    ]
+
+
+@lru_cache(maxsize=8)
+def _build(kit: Path, code: str, views: str) -> tuple[dict[str, Any], bytes]:
+    with tempfile.TemporaryDirectory(prefix="strata-model-") as scratch:
+        work = Path(scratch)
+        (work / "model.py").write_text(code, "utf-8")
+        try:
+            ran = subprocess.run(  # noqa: S603 - fixed argv; only model.py's text is the model's
+                sandbox(kit, work, views), capture_output=True, text=True, timeout=TIMEOUT_S, check=False
+            )
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "problems": [f"the program ran longer than {TIMEOUT_S} s"]}, b""
+        report = work / "out" / "report.json"
+        if not report.is_file():
+            last = "\n".join(ran.stderr.strip().splitlines()[-4:]) or f"it stopped with exit {ran.returncode}"
+            return {"ok": False, "problems": [f"the program could not be run: {last}"]}, b""
+        picture = work / "out" / "look.png"
+        return json.loads(report.read_text("utf-8")), picture.read_bytes() if picture.is_file() else b""
+
+
+def build(artifact: Any, views: str = "") -> tuple[dict[str, Any], bytes]:
+    """The kit's report on the program and the picture it drew (empty when the model could not be built)."""
+    return _build(kit_dir(), str(cast(dict[str, Any], artifact).get("code", "")), views)
+
+
+def shape_problems(artifact: Any) -> list[str]:
+    code = cast(dict[str, Any], artifact).get("code") if isinstance(artifact, dict) else None
+    if not isinstance(code, str) or not code.strip():
+        return ['the artifact is {"code": "<the whole model.py>"}']
+    if len(code) > MAX_CODE:
+        return [f"the program is over {MAX_CODE} characters"]
+    return []
+
+
+def apply_patch(_brief: Mapping[str, Any], artifact: Any, patch: dict[str, Any]) -> tuple[Any, list[str]]:
+    code = str(cast(dict[str, Any], artifact).get("code", ""))
+    edits = patch.get("edits")
+    if not isinstance(edits, list) or not edits:
+        return artifact, ["pass 'edits': [{'old': text to replace, 'new': its replacement}]"]
+    for e in cast(list[Any], edits):
+        change = cast(dict[str, Any], e) if isinstance(e, dict) else {}
+        old, new = change.get("old"), change.get("new")
+        if not isinstance(old, str) or not isinstance(new, str) or code.count(old) != 1:
+            found = code.count(old) if isinstance(old, str) and old else 0
+            return artifact, [
+                f"each 'old' must be in the program exactly once; {str(old)[:60]!r} is there {found} times"
+            ]
+        code = code.replace(old, new)
+    return {"code": code}, shape_problems({"code": code})
+
+
+def code_checks(_brief: Mapping[str, Any], artifact: Any) -> list[tuple[str, str]]:
+    report, _ = build(artifact)
+    out = [("model", str(p)) for p in report.get("problems", [])]
+    return out + [("test", str(t)) for t in report.get("failed_tests", [])]
+
+
+def render(_brief: Mapping[str, Any], artifact: Any) -> tuple[bytes, str]:
+    _, picture = build(artifact)
+    if not picture:
+        raise ValueError("there is no model to draw")
+    return picture, "image/png"
+
+
+def sources(_brief: Mapping[str, Any]) -> list[Source]:
+    kit = kit_dir() / "modelkit"
+    files = [("kit.md", "the kit's whole reference: shapes, joints, tests, what is checked", kit / "README.md")]
+    files += [
+        (f"example_{p.stem}.py", "a whole model that passes its checks", p)
+        for p in sorted((kit / "examples").glob("*.py"))
+    ]
+    return [
+        Source(
+            name,
+            why,
+            path.read_text("utf-8"),
+            provenance={"repo": "jburnhams/strata-threedee", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()},
+        )
+        for name, why, path in files
+    ]
+
+
+VIEW = {
+    "type": "object",
+    "properties": {
+        "azimuth": {"type": "number", "description": "degrees round from the front, towards the model's +X"},
+        "elevation": {"type": "number", "description": "degrees above level; negative looks from below"},
+        "pose": {"type": "object", "description": "joint name to radians or metres", "additionalProperties": True},
+        "mode": {"type": "string", "enum": ["material", "clay", "parts"]},
+    },
+    "additionalProperties": False,
+}
+
+
+def extra_tools(sess: Session) -> list[ToolSpec]:
+    def render_candidate(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        views = args.get("views")
+        if sess.artifact is None:
+            return ToolResult(text="write the program first", is_error=True)
+        if not isinstance(views, list) or not 1 <= len(cast(list[Any], views)) <= 4:
+            return ToolResult(text="pass 'views': one to four views", is_error=True)
+        report, picture = build(sess.artifact, json.dumps(views, sort_keys=True))
+        if not picture:
+            return ToolResult(text=json.dumps(report.get("problems", [])), is_error=True)
+        ref = artifacts.store_bytes(
+            ctx.session,
+            picture,
+            kind="authoring_render",
+            media_type="image/png",
+            produced_by_run_id=ctx.run_id,
+            root=ctx.artifact_root,
+        )
+        text = json.dumps({"views": views, "facts": report.get("facts", {}), "render": f"artifact://{ref.sha256}"})
+        return ToolResult(text=text, artifacts=[ref], image_refs=[ref.sha256])
+
+    return [
+        ToolSpec(
+            name="render_candidate",
+            description="Look at the current program's model from up to four angles, poses or modes (two to a row, in "
+            "the order asked). Use it for the far side, the underside and each joint at both ends of its travel.",
+            parameters={
+                "type": "object",
+                "properties": {"views": {"type": "array", "items": VIEW, "minItems": 1, "maxItems": 4}},
+                "required": ["views"],
+                "additionalProperties": False,
+            },
+            handler=render_candidate,
+            read_only=True,
+        )
+    ]
+
+
+KIND = register(
+    Kind(
+        name="asset_model",
+        system_prompt=SYSTEM_PROMPT,
+        criteria=[
+            "It reads as the thing the brief asks for, at real size, from every side.",
+            "Everything that moves on the real thing moves here, on the right axis and within real limits.",
+        ],
+        artifact_description='The whole program: {"code": "<model.py>"}.',
+        artifact_schema={
+            "type": "object",
+            "properties": {"code": {"type": "string"}},
+            "required": ["code"],
+            "additionalProperties": False,
+        },
+        patch_description="Exact replacements in the program; each `old` occurs once.",
+        patch_schema={
+            "type": "object",
+            "properties": {
+                "edits": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"old": {"type": "string"}, "new": {"type": "string"}},
+                        "required": ["old", "new"],
+                    },
+                }
+            },
+            "required": ["edits"],
+        },
+        shape_problems=shape_problems,
+        apply_patch=apply_patch,
+        code_checks=code_checks,
+        render=render,
+        sources=sources,
+        extra_tools=extra_tools,
+        default_models=lambda: {"author": "claude-code/sonnet"},
+        code_mode="off",  # the program is the work: a second place to run code would only split it
+    )
+)
