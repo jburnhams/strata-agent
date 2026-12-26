@@ -98,7 +98,7 @@ def compile_brief(definition: DrawingDefinition, *, authoring_kind: str, look: s
                 + list(looks.resolve(drawing_look).requirements if drawing_look else ())
             )
         ),
-        overview=f"A {picture.kind}: {picture.alt}\n\n{PARTS}",
+        overview=f"A {picture.kind}: {picture.alt}" + (f"\n\n{PARTS}" if authoring_kind == "diagram_svg" else ""),
         spec=JudgeSpec(
             intent=picture.alt,
             facts=[*picture.relations, *(f"Forbidden: {v}" for v in picture.forbidden)],
