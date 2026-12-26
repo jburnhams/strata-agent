@@ -10,6 +10,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - `pyproject.toml`: a `kit` dependency group (in `dev`) with their libraries, strata-python 1.3.3 or later, and the kit linted by `scripts/check`.
 - `authoring/kinds/asset_model.py`: with no `model_kit_dir` set, the checkout it runs from is the kit. `ci.yml` no longer checks strata-threedee out; its tests (**new** `test_modelkit.py`, `test_assets.py`) run here.
 - `modelkit/README.md`: name a material for each thing someone might recolour, because Etch repaints by material name; `test_modelkit.py` checks it against `strata_python.colours`.
+- `authoring/kinds/asset_model.py`: a program that never ends is stopped on Windows too (its whole process tree is killed; the run hung before).
 
 
 **strata-react 3.11.2 (branch `claude/project-thread-738ib8`)**

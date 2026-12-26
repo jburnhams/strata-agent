@@ -24,6 +24,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
 
+from strata_python import oslib
+
 from strataagent import artifacts, settings
 from strataagent.authoring.kind import Kind, Source, no_hiding, register
 from strataagent.authoring.session import Session
@@ -164,19 +166,23 @@ def _run_host(engine: str, kit: Path, work: Path, views: str) -> str:
     path = os.pathsep.join(str(p) for p in (kit, kit / "src", _site_packages(kit)))
     env = {"PYTHONPATH": path, "HOME": str(work), "LC_ALL": "C.UTF-8", "PATH": str(Path(sys.executable).parent)}
     env |= {k: v for k, v in os.environ.items() if k.upper() == "SYSTEMROOT"}  # Windows cannot start without it
-    try:
-        ran = subprocess.run(  # noqa: S603 - fixed argv; only model.py's text is the model's
-            [sys.executable, "-P", str(HOST), engine, str(work), views, str(HOST_MEMORY)],
-            cwd=work,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=TIMEOUT_S,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return f"it ran longer than {TIMEOUT_S} s"
-    return "\n".join(ran.stderr.strip().splitlines()[-4:]) or f"it stopped with exit {ran.returncode}"
+    with subprocess.Popen(  # noqa: S603 - fixed argv; only model.py's text is the model's
+        [sys.executable, "-P", str(HOST), engine, str(work), views, str(HOST_MEMORY)],
+        cwd=work,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as ran:
+        try:
+            _, errors = ran.communicate(timeout=TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            # The whole tree: on Windows a venv's python is a launcher with the real one as its child, which holds the
+            # pipes open, so killing only the launcher waits for a runaway program for ever.
+            oslib.kill_tree(ran.pid, 9)
+            ran.communicate()
+            return f"it ran longer than {TIMEOUT_S} s"
+    return "\n".join(errors.strip().splitlines()[-4:]) or f"it stopped with exit {ran.returncode}"
 
 
 @lru_cache(maxsize=8)
