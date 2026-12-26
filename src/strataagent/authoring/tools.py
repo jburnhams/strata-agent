@@ -188,7 +188,7 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
                         "finding": detail["finding"],
                         **(
                             {
-                                "note_calls": f"No calls left, but if you fix that one finding you may call {r.name} once more."
+                                "note_calls": f"No calls left, but if you fix what is left you may call {r.name} once more."
                             }
                             if not ok and sess.calls[r.name] == r.max_calls and _one_left(sess, r.name)
                             else {}

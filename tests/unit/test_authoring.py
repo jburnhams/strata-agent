@@ -255,7 +255,7 @@ def test_a_reader_has_a_call_budget_and_a_bad_write_or_edit_changes_nothing(db_s
 
 def test_a_run_one_finding_from_passing_gets_one_confirming_read(db_session: Session, tmp_path: Path):
     one = {"ok": False, "problems": ["the line is flat"]}
-    rd = Readers(judge=[OK], sanity=[one, one])
+    rd = Readers(judge=[OK], sanity=[one, OK])
     res, _ = _run(
         db_session,
         tmp_path,
@@ -266,13 +266,15 @@ def test_a_run_one_finding_from_passing_gets_one_confirming_read(db_session: Ses
             [_call(3, "sanity")],  # nothing changed: no confirming read
             [_call(4, "edit", patch={"before": "sat", "after": "ran"})],
             [_call(5, "sanity")],
-            [_call(6, "edit", patch={"before": "ran", "after": "hid"})],
-            [_call(7, "sanity")],  # only one, ever
+            [_call(6, "judge")],  # the confirming read passed, so this completes the gate
+            [_call(7, "edit", patch={"before": "ran", "after": "hid"})],
+            [_call(8, "sanity")],  # only one, ever
             [_complete(GATE, "failed")],
         ],
         rd,
     )
-    assert res.calls == {"sanity": 2}
+    assert res.calls == {"sanity": 2, "judge": 1}
+    assert res.approved  # the confirming read's pass is what lets the run finish
 
 
 def test_every_role_needs_a_model_which_may_be_shared_and_the_run_is_synchronous(db_session: Session, tmp_path: Path):
