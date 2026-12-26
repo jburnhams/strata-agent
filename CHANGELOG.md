@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-26
 
+**Sandbox limits stop runaways, not slow work.** Jonathan: 10 s may be too short.
+- `sandbox.py`: a call now has 10 minutes (was 10 s) and a sandbox 6 hours (was 1 h). Time inside host functions never counted.
+- `tests/unit/test_sandbox.py`: tests keep a 10 s limit so an endless loop in one still ends quickly.
+- `docs/diagrams.md`: the new figure.
+
 **asset_model: an endless model program no longer leaves a process spinning.** Asked from a runaway process alert.
 - `authoring/kinds/asset_model.py`: the host runs in its own process group, which is killed at the time limit; before, only the host was, and Monty's worker kept running.
 - `authoring/asset_host.py`: the Monty session also has the time limit itself (`max_feed_duration_secs`).
