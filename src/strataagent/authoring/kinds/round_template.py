@@ -388,19 +388,59 @@ def canonical(artifact: Any) -> str:
     return json.dumps(artifact, indent=2, sort_keys=True, ensure_ascii=False)
 
 
+_JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[{}\[\]:,]|[^\s"{}\[\]:,]+')
+
+
+def _found(text: str, before: str) -> list[tuple[int, int]]:
+    """Where `before` stands in `text`: exactly, else with any spacing between its JSON tokens. The canonical text puts
+    one key a line, and authors quote it compactly."""
+    if not before:
+        return []
+    # A fragment that stops inside a number would leave its other digits behind: `2` is not found in `25`.
+    lead = r"(?<![\d.])" if before[0].isdigit() else ""
+    tail = r"(?![\d.])" if before[-1].isdigit() else ""
+    exact = [m.span() for m in re.finditer(lead + re.escape(before) + tail, text)]
+    if exact:
+        return exact
+    tokens = _JSON_TOKEN.findall(before)
+    if not tokens:
+        return []
+    # A quote left over means the fragment cuts a string in two: there is nothing safe to match loosely.
+    if _JSON_TOKEN.sub("", before).strip():
+        return []
+    return [m.span() for m in re.finditer(lead + r"\s*".join(map(re.escape, tokens)) + tail, text)]
+
+
+def _near(text: str, before: str) -> str:
+    """The lines of `text` around what `before` was after, so that the next edit can quote them."""
+    lines = text.splitlines()
+    # The longest quoted string that the template holds says most about where the author was aiming.
+    held = sorted((t for t in _JSON_TOKEN.findall(before) if t.startswith('"') and t in text), key=len, reverse=True)
+    hits = [i for i, line in enumerate(lines) if held and held[0] in line][:3]
+    if not hits:
+        return "none of its strings are in the template: read the text the last write returned"
+    return " ... ".join("\n" + "\n".join(lines[max(0, i - 2) : i + 3]) for i in hits)
+
+
 def apply_patch(_brief: Mapping[str, Any], artifact: Any, patch: dict[str, Any]) -> tuple[Any, list[str]]:
     text = canonical(artifact)
     changes = cast(list[dict[str, Any]], patch.get("changes") or [])
     if not changes:
         return artifact, ["give at least one change"]
     errs: list[str] = []
+    held_text = text  # what the author holds: a refused batch changes nothing, so hints quote this
     for i, c in enumerate(changes, 1):
         before, after = str(c.get("before", "")), str(c.get("after", ""))
-        n = text.count(before) if before else 0
-        if n != 1:
-            errs.append(f"change {i}: `before` must occur exactly once in the template JSON (found {n})")
+        spans = _found(text, before)
+        if len(spans) != 1:
+            why = "Add a neighbouring line so that it is unique. " if spans else ""
+            errs.append(
+                f"change {i}: `before` must occur exactly once in the template JSON (found {len(spans)}). {why}"
+                f"Keys are sorted, one a line. Closest text: {_near(held_text, before)}"
+            )
         else:
-            text = text.replace(before, after)
+            start, end = spans[0]
+            text = text[:start] + after + text[end:]
     if errs:
         return artifact, errs
     try:
