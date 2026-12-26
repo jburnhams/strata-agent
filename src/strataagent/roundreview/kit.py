@@ -248,7 +248,14 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
                 return True, str(k.get("done_feedback") or "")
             if verdict["reason"] in UNMARKED:
                 return False, f"Not marked: the game records this answer without judging it ({verdict['reason']})."
-            return False, f"Not yet. ({verdict['reason']})"
+            # Said outright: a reviewer otherwise reports the code as words the learner reads, and a badly shaped
+            # answer of its own as a right answer the game refused.
+            shape = (
+                " The answer was not in the shape the board sends (ShowRound gives it), so this says nothing about it."
+                if verdict["reason"] == "invalid_value"
+                else ""
+            )
+            return False, f"Not yet. [Marker's code, which the learner is never shown: {verdict['reason']}]{shape}"
         if k.get("answer") is None:  # a kit from a Flashtap that cannot mark: say so, never call an answer wrong
             return False, "Not marked: this round's kit holds no answer. Judge it from ShowRound and Screenshot."
         given = "+".join(map(str, cast(list[Any], answer))) if isinstance(answer, list) else str(answer)
