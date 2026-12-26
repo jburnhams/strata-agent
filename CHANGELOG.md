@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-26
 
+**Etch drawings record their moving parts.** Jonathan: the drawing agent should tag parts as it draws.
+- `etch/adapter.py`: the brief of an Etch drawing asks for `data-moves`, `data-pivot` and friends on parts that move; Etch (strata-etch PR 77) proposes them for approval.
+- Etch uses `diagram_svg` by default. `diagram_shapes` writes its document from shapes, so it cannot carry the marks yet.
+
 **Sandbox limits stop runaways, not slow work.** Jonathan: 10 s may be too short.
 - `sandbox.py`: a call now has 10 minutes (was 10 s) and a sandbox 6 hours (was 1 h). Time inside host functions never counted.
 - `tests/unit/test_sandbox.py`: tests keep a 10 s limit so an endless loop in one still ends quickly.

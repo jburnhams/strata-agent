@@ -44,6 +44,17 @@ REALISM = (
     "of the subject would show that this one lacks",
 )
 
+# How a drawing says what can move in it. Etch reads these attributes (`etch.tags.declared`) and proposes them to a person;
+# they change nothing that is drawn. It goes in the overview, not the requirements: the judge cannot see attributes.
+PARTS = (
+    "If the thing has parts that move on their own in real life (a wheel, a lid, a door, a hand, a wing, a flag), draw each "
+    'as its own shape or <g> with an id and record it: data-moves="wheel|hinge|slider|chain|soft|still|attached"; '
+    'data-pivot="x y" (where it turns, for wheel, hinge, chain and soft); data-limits="low high" in degrees for a hinge; '
+    'data-travel="dx dy" for a slider; data-on="id" when it hangs from a marked part it is not nested in. "still" stays on '
+    'the ground while the thing moves; "attached" goes with its parent. Coordinates are the picture\'s, so put no transform '
+    "on or around a marked part. Mark nothing on a thing that only moves as a whole."
+)
+
 
 def compile_brief(definition: DrawingDefinition, *, authoring_kind: str, look: str = "") -> tuple[Kind, dict[str, Any]]:
     """The same labels, elements and judge as an ordinary diagram task; Etch's relations stay verbatim criteria."""
@@ -87,7 +98,7 @@ def compile_brief(definition: DrawingDefinition, *, authoring_kind: str, look: s
                 + list(looks.resolve(drawing_look).requirements if drawing_look else ())
             )
         ),
-        overview=f"A {picture.kind}: {picture.alt}",
+        overview=f"A {picture.kind}: {picture.alt}\n\n{PARTS}",
         spec=JudgeSpec(
             intent=picture.alt,
             facts=[*picture.relations, *(f"Forbidden: {v}" for v in picture.forbidden)],

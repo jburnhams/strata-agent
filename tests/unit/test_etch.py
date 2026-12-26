@@ -296,6 +296,7 @@ def test_cancel_stops_a_running_drawing_and_an_unknown_one_is_a_404(api: TestCli
 def test_the_brief_keeps_elements_labels_forbidden_content_and_relations_for_the_judge():
     definition = DrawingDefinition.model_validate(request_body()["definition"])
     kind, brief = compile_brief(definition, authoring_kind="diagram_shapes", look="storybook")
+    assert 'data-moves="wheel|hinge' in brief["overview"]
     assert kind.name == "diagram_shapes"
     assert brief["width"] == 256
     assert [e["id"] for e in brief["elements"]] == ["hen"]
