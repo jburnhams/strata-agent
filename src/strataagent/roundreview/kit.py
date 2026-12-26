@@ -204,7 +204,7 @@ def render_key(r: Mapping[str, Any]) -> str:
         out.extend(f"  {p['id']} ({p['word']}) holds {p['holds']} of {p['takes']}" for p in k["places"])
     if k.get("done_feedback"):
         out.append(f"When done it says: {k['done_feedback']!r}")
-    if k.get("miss"):
+    if k["kind"] == "place" and k.get("miss"):  # Flashtap's kit key: what a wrong arrangement says
         out.append(f"After a wrong arrangement it says 'Not yet.' and then: {k['miss']!r}")
     return "\n".join(out)
 
