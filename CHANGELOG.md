@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-26
 
+**A finished asset_model run files itself in Etch.** Run 20809's letterbox had to be built and imported by hand, and its program was kept nowhere.
+- `authoring/kinds/asset_model.py`: a passing run sends its GLB to Etch (`etch_url`) as a candidate, once per run, with the program in `asset.extras.strata`. The brief may give `category` and `variant`.
+- `tests/unit/test_authoring_asset_model.py`, `docs/asset-models.md`: the same.
+
 **The model kit no longer reads from strata-threedee.** It is to be archived.
 - `.github/workflows/ci.yml`: the eryx wheels come from this repository's `wheels-4` release.
 - `authoring/kinds/asset_model.py`: the kit sources' provenance names this repository.

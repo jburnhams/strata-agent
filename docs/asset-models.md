@@ -55,4 +55,6 @@ uv run strata-agent submit asset_model swing.json --wait   # the running service
 ```
 
 The author is `claude-code/sonnet` over ACP ([acp.md](acp.md)) unless `--models author=...` says otherwise. The result
-is `{"code": "<model.py>"}`; a person looks at it, adds it to a pack and builds it, and Etch files it.
+is `{"code": "<model.py>"}`. A run that passes files its model in Etch (`etch_url`) as a candidate for a person to judge,
+with the program inside the GLB (`asset.extras.strata.program`). The brief may give `category` (else `object`) and
+`variant`. If Etch is down, the run stays `finalizing` and the worker retries.
