@@ -355,6 +355,9 @@ def test_a_round_with_pictured_things_a_run_and_a_premise_is_rendered_whole(kit_
         assert want in text
     assert "Right arrangement" in kitlib.render_key(k.rounds[2])
     assert "Well done!" in kitlib.render_key(k.rounds[2])
+    assert "After a wrong arrangement" not in kitlib.render_key(k.rounds[2])
+    missed = {**k.rounds[2], "key": {**k.rounds[2]["key"], "miss": "Start with one."}}
+    assert "then: 'Start with one.'" in kitlib.render_key(missed)
     with pytest.raises(ValueError, match="takes"):
         kitlib.judge(k.rounds[2], "p1")
     assert k.file("../kit.json") is None
