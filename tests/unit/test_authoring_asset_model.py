@@ -4,12 +4,17 @@ The tests that run programs use the real kit in this checkout; for eryx, `STRATA
 `wheels/site.py`. CI sets it."""
 
 import ast
+import base64
+import json
 import os
 import time
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
+from strata_python.model3d import gltf
 
 from strataagent import settings
 from strataagent.authoring.kind import KINDS
@@ -150,3 +155,22 @@ def _in_scratch() -> set[str]:
         except OSError:
             pass
     return found
+
+
+def test_a_passing_run_is_filed_in_etch_with_its_program(
+    kit: None, monkeypatch: pytest.MonkeyPatch, http_server: Any
+) -> None:
+    code = sorted((KIT / "modelkit" / "examples").glob("*.py"))[0].read_text("utf-8")
+    http_server.route("POST", "/api/v1/models", {"id": 5})
+    monkeypatch.setattr(settings, "etch_url", lambda: http_server.url)
+    sess = SimpleNamespace(
+        passed={"code": code}, brief={"_sandbox": "monty", "name": "Letter  Box"}, models={"author": "m"}
+    )
+    am.record_result(None, cast(Any, sess), SimpleNamespace(id=7), None)
+    sent = json.loads(http_server.requests[-1].body)
+    assert (sent["name"], sent["key"], sent["category"]) == ("letter box", "run-7", "object")
+    doc, _ = gltf.split_glb(base64.b64decode(sent["glb"]))
+    assert doc["asset"]["extras"]["strata"] == {"program": code, "run": 7}
+    sess.passed = None
+    am.record_result(None, cast(Any, sess), SimpleNamespace(id=8), None)
+    assert len(http_server.requests) == 1

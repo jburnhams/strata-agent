@@ -5,22 +5,29 @@ check it, look at renders from any angle and pose, repair, finish. The prompt be
 (`usdcraft/generation/prompt.py`, Copyright (c) 2026 NVIDIA Corporation and affiliates, Apache-2.0) and rewritten for our
 kit and this engine; its SDK is not used. The kit is this repository's `modelkit/`; the `model_kit_dir` setting names another checkout that has one.
 
-The brief is `{"name": "swing", "brief": "what it is and what should move"}`; the artifact is `{"code": "<model.py>"}`.
+The brief is `{"name": "swing", "brief": "what it is and what should move"}`, with an optional `category` and
+`variant`; the artifact is `{"code": "<model.py>"}`. A run that passes hands its model to Etch as a candidate
+(`etch_url`), with the program inside the file.
 The program is the model's own Python, so it only ever runs in a sandbox: **Monty** (a Python interpreter in Rust; the kit
 is offered to it as a host module) or **eryx** (CPython in WebAssembly, with the kit built for it). Both then hand the
 model to `asset_host.py`, which checks, exports and draws it natively. Each run draws one from `model_sandbox` and keeps
 it in its brief as `_sandbox`, so the two can be compared."""
 
+import base64
 import contextlib
 import hashlib
 import importlib
 import json
+import logging
 import os
 import secrets
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
@@ -33,6 +40,7 @@ from strataagent.authoring.kind import Kind, Source, no_hiding, register
 from strataagent.authoring.session import Session
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
+logger = logging.getLogger(__name__)
 TIMEOUT_S = 600  # the kit's checks grow with the square of the shapes, and a busy machine is several times slower
 HOST = Path(__file__).resolve().parent.parent / "asset_host.py"
 HOST_MEMORY = 4 << 30
@@ -201,7 +209,7 @@ def _kill_group(host: subprocess.Popen[str]) -> None:
 
 
 @lru_cache(maxsize=8)
-def _build(engine: str, kit: Path, site: Path | None, code: str, views: str) -> tuple[dict[str, Any], bytes]:
+def _build(engine: str, kit: Path, site: Path | None, code: str, views: str) -> tuple[dict[str, Any], bytes, bytes]:
     with tempfile.TemporaryDirectory(prefix="strata-model-") as scratch:
         work = Path(scratch)
         (work / "model.py").write_text(code, "utf-8")
@@ -210,17 +218,73 @@ def _build(engine: str, kit: Path, site: Path | None, code: str, views: str) -> 
             stopped = _run_host(engine, kit, work, views)
         report = work / "out" / "report.json"
         if not report.is_file() or report.is_symlink():
-            return {"ok": False, "problems": [f"the program could not be run: {stopped}"]}, b""
+            return {"ok": False, "problems": [f"the program could not be run: {stopped}"]}, b"", b""
         picture = work / "out" / "look.png"
         drawn = picture.is_file() and not picture.is_symlink()
-        return json.loads(report.read_text("utf-8")), picture.read_bytes() if drawn else b""
+        glb = work / "out" / "model.glb"
+        made = glb.is_file() and not glb.is_symlink()
+        return (
+            json.loads(report.read_text("utf-8")),
+            picture.read_bytes() if drawn else b"",
+            glb.read_bytes() if made else b"",
+        )
+
+
+def _built(brief: Mapping[str, Any], artifact: Any, views: str) -> tuple[dict[str, Any], bytes, bytes]:
+    engine = engine_of(brief)
+    code = str(cast(dict[str, Any], artifact).get("code", ""))
+    return _build(engine, kit_dir(), site_dir() if engine == "eryx" else None, code, views)
 
 
 def build(brief: Mapping[str, Any], artifact: Any, views: str = "") -> tuple[dict[str, Any], bytes]:
     """The kit's report on the program and the picture it drew (empty when the model could not be built)."""
-    engine = engine_of(brief)
-    code = str(cast(dict[str, Any], artifact).get("code", ""))
-    return _build(engine, kit_dir(), site_dir() if engine == "eryx" else None, code, views)
+    report, picture, _ = _built(brief, artifact, views)
+    return report, picture
+
+
+def with_program(glb: bytes, program: str, run_id: int) -> bytes:
+    """The same GLB with the program that made it in `asset.extras`, so the source goes wherever the model goes."""
+    length = struct.unpack_from("<I", glb, 12)[0]  # the JSON chunk's, after the 12-byte header
+    doc = json.loads(glb[20 : 20 + length])
+    doc["asset"].setdefault("extras", {})["strata"] = {"program": program, "run": run_id}
+    text = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode()
+    text += b" " * (-len(text) % 4)
+    rest = glb[20 + length :]
+    header = struct.pack("<4sIIII", b"glTF", 2, 20 + len(text) + len(rest), len(text), 0x4E4F534A)
+    return header + text + rest
+
+
+def record_result(_s: Any, sess: Session, run: Any, _root: Path | None) -> None:
+    """Files a passing model in Etch as a candidate, keyed by the run so a retry changes nothing. Etch being down
+    raises, which leaves the run `finalizing` for the worker to retry; Etch refusing it is only logged, since the
+    same bytes would be refused every time."""
+    if sess.passed is None:
+        return
+    code = str(cast(dict[str, Any], sess.passed)["code"])
+    _, _, glb = _built(sess.brief, sess.passed, "")
+    if not glb:
+        raise ValueError(f"run {run.id}'s passed program did not build again, so there is no model to file")
+    body = {
+        "name": " ".join(str(sess.brief.get("name") or "").lower().split()),
+        "variant": str(sess.brief.get("variant") or ""),
+        "category": str(sess.brief.get("category") or "object"),
+        "source": f"strata-agent run {run.id}, {sess.models.get('author', '')}; "
+        "program in the file (asset.extras.strata)"[:300],
+        "key": f"run-{run.id}",
+        "glb": base64.b64encode(with_program(glb, code, run.id)).decode(),
+    }
+    request = urllib.request.Request(  # noqa: S310 - the configured Etch service
+        settings.etch_url() + "/api/v1/models",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as reply:  # noqa: S310
+            logger.info("run %s filed in Etch as model %s", run.id, json.load(reply)["id"])
+    except urllib.error.HTTPError as e:
+        if e.code >= 500:
+            raise
+        logger.error("Etch refused run %s's model (%s): %s", run.id, e.code, e.read()[:500])
 
 
 def shape_problems(artifact: Any) -> list[str]:
@@ -367,6 +431,7 @@ KIND = register(
         sources=sources,
         prepare_brief=prepare_brief,
         extra_tools=extra_tools,
+        record_result=record_result,
         default_models=lambda: {"author": "claude-code/sonnet"},
         code_mode="off",  # the program is the work: a second place to run code would only split it
     )
