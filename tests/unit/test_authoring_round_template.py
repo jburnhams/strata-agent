@@ -1537,10 +1537,19 @@ def test_an_edit_may_quote_the_json_compactly_but_not_ambiguously() -> None:
 def test_a_failed_edit_shows_where_it_was_aiming() -> None:
     art = {"id": "t", "steps": [{"choices": 2, "label": "a b"}, {"choices": 2, "label": "c"}]}
     _, errs = rt.apply_patch({}, art, {"changes": [{"before": '"label":"a b","choices":2', "after": "x"}]})
-    assert "keys are sorted" in errs[0]
+    assert "Keys are sorted" in errs[0]
     assert '"label": "a b"' in errs[0]
     _, errs = rt.apply_patch({}, art, {"changes": [{"before": '"choices":2', "after": "x"}]})
     assert "found 2" in errs[0]
     assert "unique" in errs[0]
     _, errs = rt.apply_patch({}, art, {"changes": [{"before": '"nothing"', "after": "x"}]})
     assert "none of its strings" in errs[0]
+
+
+def test_an_edit_never_cuts_a_number_and_hints_quote_the_stored_text() -> None:
+    art = {"id": "t", "choices": 25}
+    for before in ('"choices":2', '"choices": 2', "5"):
+        assert rt.apply_patch({}, art, {"changes": [{"before": before, "after": "x"}]})[1]
+    changes = [{"before": '"t"', "after": '"changed"'}, {"before": '"id":"zz"', "after": "x"}]
+    _, errs = rt.apply_patch({}, art, {"changes": changes})
+    assert "changed" not in errs[0]

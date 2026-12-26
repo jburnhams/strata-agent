@@ -396,7 +396,10 @@ def _found(text: str, before: str) -> list[tuple[int, int]]:
     one key a line, and authors quote it compactly."""
     if not before:
         return []
-    exact = [m.span() for m in re.finditer(re.escape(before), text)]
+    # A fragment that stops inside a number would leave its other digits behind: `2` is not found in `25`.
+    lead = r"(?<![\d.])" if before[0].isdigit() else ""
+    tail = r"(?![\d.])" if before[-1].isdigit() else ""
+    exact = [m.span() for m in re.finditer(lead + re.escape(before) + tail, text)]
     if exact:
         return exact
     tokens = _JSON_TOKEN.findall(before)
@@ -405,7 +408,7 @@ def _found(text: str, before: str) -> list[tuple[int, int]]:
     # A quote left over means the fragment cuts a string in two: there is nothing safe to match loosely.
     if _JSON_TOKEN.sub("", before).strip():
         return []
-    return [m.span() for m in re.finditer(r"\s*".join(map(re.escape, tokens)), text)]
+    return [m.span() for m in re.finditer(lead + r"\s*".join(map(re.escape, tokens)) + tail, text)]
 
 
 def _near(text: str, before: str) -> str:
@@ -425,14 +428,15 @@ def apply_patch(_brief: Mapping[str, Any], artifact: Any, patch: dict[str, Any])
     if not changes:
         return artifact, ["give at least one change"]
     errs: list[str] = []
+    held_text = text  # what the author holds: a refused batch changes nothing, so hints quote this
     for i, c in enumerate(changes, 1):
         before, after = str(c.get("before", "")), str(c.get("after", ""))
         spans = _found(text, before)
         if len(spans) != 1:
-            why = "add a neighbouring line so that it is unique" if spans else "keys are sorted, one a line"
+            why = "Add a neighbouring line so that it is unique. " if spans else ""
             errs.append(
-                f"change {i}: `before` must occur exactly once in the template JSON (found {len(spans)}): {why}. "
-                f"Closest text: {_near(text, before)}"
+                f"change {i}: `before` must occur exactly once in the template JSON (found {len(spans)}). {why}"
+                f"Keys are sorted, one a line. Closest text: {_near(held_text, before)}"
             )
         else:
             start, end = spans[0]
