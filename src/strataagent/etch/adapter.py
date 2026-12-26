@@ -50,7 +50,8 @@ PARTS = (
     "If the thing has parts that move on their own in real life (a wheel, a lid, a door, a hand, a wing, a flag), draw each "
     'as its own shape or <g> with an id and record it: data-moves="wheel|hinge|slider|chain|soft|still|attached"; '
     'data-pivot="x y" (where it turns, for wheel, hinge, chain and soft); data-limits="low high" in degrees for a hinge; '
-    'data-travel="dx dy" for a slider; data-on="id" when it hangs from a marked part it is not nested in. "still" stays on '
+    'data-travel="dx dy" for a slider; data-turn="clockwise|anticlockwise" for a wheel, the way it goes round on screen '
+    'when the thing goes forwards (a vehicle facing left turns anticlockwise), left out if it goes either way; data-on="id" when it hangs from a marked part it is not nested in. "still" stays on '
     'the ground while the thing moves; "attached" goes with its parent. Coordinates are the picture\'s, so put no transform '
     "on or around a marked part. Mark nothing on a thing that only moves as a whole."
 )

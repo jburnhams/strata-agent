@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-26
 
+**Drawn wheels say which way they turn.** Jonathan: a bicycle's wheels went backwards.
+- `etch/adapter.py`: the brief asks for `data-turn` on a wheel (strata-etch PR 93 reads it).
+- `tests/unit/test_etch.py`: the same.
+
 **Round review says a marker's code is not shown to the learner.** Reviews of the first MEP rounds reported `(off_by_one)` as learner-facing text, and a badly shaped reviewer answer as a right answer refused.
 - `roundreview/kit.py`: Solve's reply labels the code; an answer the board could not have sent is refused, not marked wrong.
 - `tests/unit/test_round_review.py`: the same.
