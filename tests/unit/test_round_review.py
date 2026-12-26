@@ -752,7 +752,10 @@ def test_a_round_its_generator_marks_is_marked_by_it_and_never_called_wrong_with
         return {"correct": ok, "score": float(ok), "reason": "" if ok else "miscount"}
 
     assert kitlib.judge(r, {"count": 11}, mark) == (True, "Yes!")
-    assert kitlib.judge(r, '{"count": 12}', mark) == (False, "Not yet. [Marker's code, which the learner is never shown: miscount]")
+    assert kitlib.judge(r, '{"count": 12}', mark) == (
+        False,
+        "Not yet. [Marker's code, which the learner is never shown: miscount]",
+    )
     assert seen[0] == ("r1", {"count": 11})
     assert kitlib.judge(r, {"count": 11})[1].startswith(kitlib.NOT_MARKED)
     with pytest.raises(ValueError, match="JSON object"):
