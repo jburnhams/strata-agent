@@ -103,7 +103,10 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
             # database drops one idle for 120 s, so release it first (strata-agent #154 did the same for round reviews).
             ctx.session.commit()
             used = sess.calls.get(r.name, 0)
-            if used >= r.max_calls:
+            # One confirming read past the cap for a run that is converging: at most one complaint was left, and the text
+            # has changed since. Without it a last fix goes unread and the whole run is lost.
+            confirming = used == r.max_calls and r.name not in sess.readings and _one_left(sess, r.name)
+            if used >= r.max_calls and not confirming:
                 return _err(f"the most {r.name} readings a run may ask for is {r.max_calls}.")
             fn = sess.reader_fns.get(r.name) or r.run
             model = sess.models.get(r.model_key, "") if r.model_key else ""
@@ -183,6 +186,13 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
                         "calls_left": max(0, r.max_calls - sess.calls[r.name]),
                         "finding_repeats": repeats,
                         "finding": detail["finding"],
+                        **(
+                            {
+                                "note_calls": f"No calls left, but if you fix that one finding you may call {r.name} once more."
+                            }
+                            if not ok and sess.calls[r.name] == r.max_calls and _one_left(sess, r.name)
+                            else {}
+                        ),
                         "stalled": repeats >= REPEATS_STALL,
                         **(
                             {
@@ -288,6 +298,10 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
         duplicates = sorted({n for n in names if names.count(n) > 1})
         raise ValueError(f"Kind {kind.name}: duplicate tool names: {', '.join(duplicates)}")
     return ToolGroup(all_specs)
+
+
+def _one_left(sess: Session, name: str) -> bool:
+    return len(sess.complaint_counts.get(name, [])) <= 1
 
 
 def _readings(sess: Session) -> dict[str, dict[str, Any]]:
