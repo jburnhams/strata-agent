@@ -72,7 +72,7 @@ def index(base: str, get: Get, embed: Embedder, cache: Path) -> dict[str, dict[s
     if new:
         vectors = embed([out[t]["text"] for t in new])
         for tid, vector in zip(new, vectors, strict=True):
-            unit = hints.unit(vector)
+            unit = hints.unit(np.asarray(vector))
             out[tid]["vector"] = [round(float(x), 6) for x in unit]
         cache.parent.mkdir(parents=True, exist_ok=True)
         part = cache.with_suffix(f".{id(out)}.part")  # several authoring processes may write at once
@@ -86,7 +86,7 @@ def search(base: str, query: str, get: Get, embed: Embedder, cache: Path, *, lim
     held = index(base, get, embed, cache)
     if not held:
         return "Flashtap holds no templates."
-    asked = hints.unit(embed([query])[0])
+    asked = hints.unit(np.asarray(embed([query])[0]))
     ids = list(held)
     stored: Vectors = np.array([held[t]["vector"] for t in ids], dtype=np.float32)
     scores = stored @ asked
