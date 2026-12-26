@@ -35,24 +35,15 @@ jobs:
     # The code sandbox's subprocess runner uses bubblewrap; Ubuntu 24.04 otherwise refuses the user namespace it needs.
     - name: Let bubblewrap make user namespaces
       run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-    # asset_model's tests run programs on the real model kit, natively and built for eryx.
-    - uses: actions/checkout@v7
-      with:
-        repository: jburnhams/strata-threedee
-        ref: 7f734424b820728ce2114421331027f334d4366d
-        path: .kit
-    - name: Model kit
-      working-directory: .kit
+    # asset_model's eryx tests need the model kit built for WebAssembly: the folder wheels/site.py makes, from the newest
+    # release of the wheels workflow.
+    - name: Model kit for eryx
       env:
         GH_TOKEN: ${{ github.token }}
       run: |-
-        uv sync --locked
-        # Downloaded with the job's token: site.py's own unsigned API call is rate limited on shared runners.
-        gh release download wheels-6 -R jburnhams/strata-threedee -D "$RUNNER_TEMP/wheels"
+        gh release download wheels-4 -D "$RUNNER_TEMP/wheels"
         python wheels/site.py "$RUNNER_TEMP/model-site" --wheels "$RUNNER_TEMP/wheels"
-        mv "$PWD" "$RUNNER_TEMP/model-kit"
-        echo "STRATA_THREEDEE_KIT=$RUNNER_TEMP/model-kit" >> "$GITHUB_ENV"
-        echo "STRATA_THREEDEE_SITE=$RUNNER_TEMP/model-site" >> "$GITHUB_ENV"
+        echo "STRATA_MODEL_KIT_SITE=$RUNNER_TEMP/model-site" >> "$GITHUB_ENV"
       shell: bash
     - parallel:
       - name: Python dependencies

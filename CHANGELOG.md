@@ -7,6 +7,17 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 **Etch drawings record their moving parts.** Jonathan: the drawing agent should tag parts as it draws.
 - `etch/adapter.py`: the brief of an Etch drawing asks for `data-moves`, `data-pivot` and friends on parts that move; Etch (strata-etch PR 77) proposes them for approval.
 - Etch uses `diagram_svg` by default. `diagram_shapes` writes its document from shapes, so it cannot carry the marks yet.
+**Tuppence, the robot postie of strata-game's Post Island, as a kit program.** Asked: use Etch's models in the game, and add what it lacks; its only robot was a boxy purple one.
+- **new** `movers/robot-postie.py`: a round teal robot, 0.69 m tall, with two headlamps, a cap, a satchel of letters and wheels that turn. Filed in Etch as a candidate (`robot`, variant `postie`).
+
+**A finished asset_model run files itself in Etch.** Run 20809's letterbox had to be built and imported by hand, and its program was kept nowhere.
+- `authoring/kinds/asset_model.py`: a passing run sends its GLB to Etch (`etch_url`) as a candidate, once per run, with the program in `asset.extras.strata`. The brief may give `category` and `variant`.
+- `tests/unit/test_authoring_asset_model.py`, `docs/asset-models.md`: the same.
+
+**The model kit no longer reads from strata-threedee.** It is to be archived.
+- `.github/workflows/ci.yml`: the eryx wheels come from this repository's `wheels-4` release.
+- `authoring/kinds/asset_model.py`: the kit sources' provenance names this repository.
+- `README.md`, `wheels/README.md`: the same.
 
 **Sandbox limits stop runaways, not slow work.** Jonathan: 10 s may be too short.
 - `sandbox.py`: a call now has 10 minutes (was 10 s) and a sandbox 6 hours (was 1 h). Time inside host functions never counted.
@@ -23,6 +34,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - `tests/unit/test_sandbox.py`: tests for both limits.
 
 ## 2026-12-25 (errors stay where they happen)
+
+**Model authoring moves here from strata-threedee** (branch `claude/project-thread-fjdgd7`). strata-threedee is being retired into Etch, which only keeps and serves assets; strata-agent owns how they are made.
+
+- `modelkit/`, `assets/`, `made/`, `movers/`, `wheels/`, `.github/workflows/wheels.yml`: **new**, copied from strata-threedee; they draw with `strata_python.model3d` in place of its `threedee` package. `made/manifest.py` now takes Etch's packs folder.
+- `pyproject.toml`: a `kit` dependency group (in `dev`) with their libraries, strata-python 1.3.3 or later, and the kit linted by `scripts/check`.
+- `authoring/kinds/asset_model.py`: with no `model_kit_dir` set, the checkout it runs from is the kit. `ci.yml` no longer checks strata-threedee out; its tests (**new** `test_modelkit.py`, `test_assets.py`) run here.
+- `modelkit/README.md`: name a material for each thing someone might recolour, because Etch repaints by material name; `test_modelkit.py` checks it against `strata_python.colours`.
+- `authoring/kinds/asset_model.py`: a program that never ends is stopped on Windows too (its whole process tree is killed; the run hung before).
+
 
 **strata-react 3.11.2 (branch `claude/project-thread-738ib8`)**
 Jonathan: apps should not die on one error.

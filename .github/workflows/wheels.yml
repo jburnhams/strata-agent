@@ -1,0 +1,74 @@
+name: wheels
+
+# The model kit's compiled packages, built for eryx (wheels/README.md). Not a gate on other changes.
+on:
+  pull_request:
+    paths: ['wheels/**', 'modelkit/**', '.github/workflows/wheels.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONSAFEPATH: '1'
+  UV_EXCLUDE_NEWER: 48 hours
+
+jobs:
+  build:
+    # eryx-recipes builds on this image
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      # eryx-recipes is the root: its toolchain action and build.py expect it
+      - uses: actions/checkout@v7
+        with:
+          repository: eryx-org/eryx-recipes
+          ref: 7f471032fbfdf433e3500d682461df872532d73e
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          path: kit
+          persist-credentials: false
+      - name: Lay our recipes over it
+        run: |
+          cp -r kit/wheels/_cpp.sh kit/wheels/manifold3d kit/wheels/python-fcl kit/wheels/pillow wheels/
+          old='startswith("https://files.pythonhosted.org/")'
+          new='startswith(("https://files.pythonhosted.org/", "https://github.com/BerkeleyAutomation/python-fcl/archive/"))'
+          grep -qF "$old" wheels/build.py
+          sed -i "s|$old|$new|" wheels/build.py
+      - id: toolchain
+        uses: ./.github/actions/wheels-toolchain
+      - name: Build
+        env:
+          WASI_SDK_PATH: ${{ steps.toolchain.outputs.wasi-sdk }}
+          SYSROOT: ${{ steps.toolchain.outputs.sysroot }}
+        run: |
+          for p in manifold3d python-fcl pillow; do
+            python3 wheels/build.py build "wheels/$p" --sysroot "$SYSROOT" --out dist
+          done
+      - name: Build the kit's examples in eryx
+        run: |
+          python3 kit/wheels/site.py site --wheels dist
+          cd kit
+          uv run --no-project --python 3.13 --with pyeryx==0.17.1 python wheels/check.py ../site
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels
+          path: |
+            dist/*.whl
+            dist/deps/*.whl
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: wheels
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "wheels-$GITHUB_RUN_NUMBER" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "eryx wheels $GITHUB_RUN_NUMBER" --notes "The model kit's compiled packages for eryx (wheels/README.md)." $(find . -name '*.whl')

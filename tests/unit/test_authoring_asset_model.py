@@ -1,30 +1,34 @@
 """The `asset_model` kind: the program it takes, the sandbox each run draws, and what the author is shown.
 
-The kit is strata-threedee's. The tests that run programs use the real one: `STRATA_THREEDEE_KIT` names a checkout after
-`uv sync`, and `STRATA_THREEDEE_SITE` a folder made by its `wheels/site.py` (eryx). CI sets both."""
+The tests that run programs use the real kit in this checkout; for eryx, `STRATA_MODEL_KIT_SITE` names a folder made by
+`wheels/site.py`. CI sets it."""
 
 import ast
+import base64
+import json
 import os
 import time
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
+from strata_python.model3d import gltf
 
 from strataagent import settings
 from strataagent.authoring.kind import KINDS
 from strataagent.authoring.kinds import asset_model as am
 
 PARITY = (Path(__file__).parent.parent / "data" / "asset_model_parity.py").read_text("utf-8")
-KIT = os.environ.get("STRATA_THREEDEE_KIT", "")
-SITE = os.environ.get("STRATA_THREEDEE_SITE", "")
-needs_kit = pytest.mark.skipif(not KIT, reason="needs STRATA_THREEDEE_KIT, a strata-threedee checkout after `uv sync`")
-needs_site = pytest.mark.skipif(not (KIT and SITE), reason="needs STRATA_THREEDEE_KIT and STRATA_THREEDEE_SITE")
+KIT = Path(__file__).resolve().parents[2]
+SITE = os.environ.get("STRATA_MODEL_KIT_SITE", "")
+needs_site = pytest.mark.skipif(not SITE, reason="needs STRATA_MODEL_KIT_SITE, a folder made by wheels/site.py")
 
 
 @pytest.fixture
 def kit(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "model_kit_dir", lambda: KIT)
+    monkeypatch.setattr(settings, "model_kit_dir", lambda: "")
     monkeypatch.setattr(settings, "model_site_dir", lambda: SITE)
 
 
@@ -52,10 +56,9 @@ def test_a_program_is_patched_by_exact_text():
     assert am.shape_problems({"code": "x"}) == []
 
 
-def test_without_a_kit_the_kind_says_how_to_set_it_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_a_folder_without_a_kit_says_how_to_set_it_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "model_kit_dir", lambda: "")
-    with pytest.raises(ValueError, match="model_kit_dir"):
-        am.kit_dir()
+    assert am.kit_dir() == KIT  # the checkout it runs from
     monkeypatch.setattr(settings, "model_kit_dir", lambda: str(tmp_path))
     with pytest.raises(ValueError, match="uv sync"):
         am.kit_dir()
@@ -87,9 +90,8 @@ def test_the_setting_takes_only_the_two_sandboxes():
     assert settings._model_sandbox(" eryx ") == "eryx"  # pyright: ignore[reportPrivateUsage]
 
 
-@needs_kit
 def test_the_parity_program_calls_everything_the_kit_offers():
-    module = ast.parse((Path(KIT) / "modelkit" / "__init__.py").read_text("utf-8"))
+    module = ast.parse((KIT / "modelkit" / "__init__.py").read_text("utf-8"))
     names = next(
         ast.literal_eval(n.value)
         for n in module.body
@@ -118,7 +120,6 @@ HOSTILE = [
 ]
 
 
-@needs_kit
 @pytest.mark.parametrize("program", HOSTILE[:4])
 def test_a_monty_program_reaches_only_what_it_is_offered(kit: None, program: str):
     faults, report = run("monty", program + "\ndef build(): pass\n")
@@ -134,7 +135,6 @@ def test_an_eryx_program_has_no_host(kit: None):
     assert "False" in run("eryx", code)[0][0][1]
 
 
-@needs_kit
 def test_a_program_that_never_ends_is_stopped(kit: None, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(am, "TIMEOUT_S", 15)
     before = _in_scratch()
@@ -155,3 +155,22 @@ def _in_scratch() -> set[str]:
         except OSError:
             pass
     return found
+
+
+def test_a_passing_run_is_filed_in_etch_with_its_program(
+    kit: None, monkeypatch: pytest.MonkeyPatch, http_server: Any
+) -> None:
+    code = sorted((KIT / "modelkit" / "examples").glob("*.py"))[0].read_text("utf-8")
+    http_server.route("POST", "/api/v1/models", {"id": 5})
+    monkeypatch.setattr(settings, "etch_url", lambda: http_server.url)
+    sess = SimpleNamespace(
+        passed={"code": code}, brief={"_sandbox": "monty", "name": "Letter  Box"}, models={"author": "m"}
+    )
+    am.record_result(None, cast(Any, sess), SimpleNamespace(id=7), None)
+    sent = json.loads(http_server.requests[-1].body)
+    assert (sent["name"], sent["key"], sent["category"]) == ("letter box", "run-7", "object")
+    doc, _ = gltf.split_glb(base64.b64decode(sent["glb"]))
+    assert doc["asset"]["extras"]["strata"] == {"program": code, "run": 7}
+    sess.passed = None
+    am.record_result(None, cast(Any, sess), SimpleNamespace(id=8), None)
+    assert len(http_server.requests) == 1

@@ -35,7 +35,7 @@ export GITHUB_TOKEN=...                       # read PRs; also needed to post (n
 - **Code sandbox** (`sandbox.py`): any run can be given `run_python` (a persistent REPL: state survives between calls) and `get_python_docs`, running in a sandbox (Monty, else a bubblewrap subprocess; swappable behind `Runner`, setting `sandbox_runner`), with the output handed to the task. Diagrams use it first.
 - **Diagrams from a brief** ([docs/diagrams.md](docs/diagrams.md)): draws a picture from a written brief (elements, labels, palette, positions, requirements) with named shapes; code checks the render, a second model judges each step.
 - **Colour still redraw** ([docs/still-redraw.md](docs/still-redraw.md)): builds a clean SVG from a video still step by step, using a second model to judge whether each edit improves the render (`strata-agent author redraw`, a kind of the authoring engine).
-- **3D models** ([docs/asset-models.md](docs/asset-models.md)): a model, fixed or with moving parts and physics, written as a program against strata-threedee's model kit and built in bubblewrap (`strata-agent submit asset_model`).
+- **3D models** ([docs/asset-models.md](docs/asset-models.md)): a model, fixed or with moving parts and physics, written as a program against the model kit (`modelkit/`) and built in bubblewrap (`strata-agent submit asset_model`).
 
 ## Quick start
 
@@ -64,7 +64,7 @@ For hot-reload frontend development, run `./strata-agent serve` in one terminal 
 | [docs/stories.md](docs/stories.md) | Writing a listening story, checked three ways: the gate, the tools, the first live trials. |
 | [docs/diagrams.md](docs/diagrams.md) | Drawing a diagram from a written brief: render-based checks, a judge with no reference picture. |
 | [docs/still-redraw.md](docs/still-redraw.md) | Redrawing a colour still as a clean SVG with a second model judging each edit. |
-| [docs/asset-models.md](docs/asset-models.md) | Writing 3D models with moving parts against strata-threedee's model kit. |
+| [docs/asset-models.md](docs/asset-models.md) | Writing 3D models with moving parts against the model kit. |
 | [docs/authoring.md](docs/authoring.md) | The shared authoring engine: atomic revisions, starters, selected tool groups for text, diagrams, redraw and vectorisation, acceptance policies and replay. |
 | [docs/agent-design-gaps.md](docs/agent-design-gaps.md) | Feature-by-feature status against `agent-design` (implemented, prototype, not started). |
 | [docs/progress.md](docs/progress.md) | Log of what was tried, measured, and decided. |

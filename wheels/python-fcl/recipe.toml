@@ -1,0 +1,8 @@
+# python-fcl: Cython over FCL, which is built here with libccd, Eigen and octomap, all static. No sdist on PyPI.
+name = "python-fcl"
+version = "0.7.0.11"
+sdist = "https://github.com/BerkeleyAutomation/python-fcl/archive/refs/tags/v0.7.0.11.tar.gz"
+sha256 = "5aac8b9b8ba1b2e94971db7ae9b05649985df3ff099b6c6a2785bef9ff5f9b85"
+requires = ["setuptools>=70", "Cython>=3.0", "cmake", "ninja", "numpy"]
+native_requires = ["numpy"]
+imports = ["fcl"]

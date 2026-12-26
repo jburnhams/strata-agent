@@ -3,34 +3,44 @@
 The approach and the tools are USDCraft's (https://github.com/NVlabs/USDCraft, Apache-2.0): write a program, compile and
 check it, look at renders from any angle and pose, repair, finish. The prompt below is adapted from its generation task
 (`usdcraft/generation/prompt.py`, Copyright (c) 2026 NVIDIA Corporation and affiliates, Apache-2.0) and rewritten for our
-kit and this engine; its SDK is not used. The kit is strata-threedee's `modelkit`, named by the `model_kit_dir` setting.
+kit and this engine; its SDK is not used. The kit is this repository's `modelkit/`; the `model_kit_dir` setting names another checkout that has one.
 
-The brief is `{"name": "swing", "brief": "what it is and what should move"}`; the artifact is `{"code": "<model.py>"}`.
+The brief is `{"name": "swing", "brief": "what it is and what should move"}`, with an optional `category` and
+`variant`; the artifact is `{"code": "<model.py>"}`. A run that passes hands its model to Etch as a candidate
+(`etch_url`), with the program inside the file.
 The program is the model's own Python, so it only ever runs in a sandbox: **Monty** (a Python interpreter in Rust; the kit
 is offered to it as a host module) or **eryx** (CPython in WebAssembly, with the kit built for it). Both then hand the
 model to `asset_host.py`, which checks, exports and draws it natively. Each run draws one from `model_sandbox` and keeps
 it in its brief as `_sandbox`, so the two can be compared."""
 
+import base64
 import contextlib
 import hashlib
 import importlib
 import json
+import logging
 import os
 import secrets
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
+
+from strata_python import oslib
 
 from strataagent import artifacts, settings
 from strataagent.authoring.kind import Kind, Source, no_hiding, register
 from strataagent.authoring.session import Session
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
+logger = logging.getLogger(__name__)
 TIMEOUT_S = 600  # the kit's checks grow with the square of the shapes, and a busy machine is several times slower
 HOST = Path(__file__).resolve().parent.parent / "asset_host.py"
 HOST_MEMORY = 4 << 30
@@ -90,13 +100,18 @@ How to work.
 )
 
 
+# This checkout: `modelkit/` sits beside `src/`, and its libraries are in the `kit` dependency group. An installed wheel has
+# neither, so it needs `model_kit_dir`.
+CHECKOUT = Path(__file__).resolve().parents[4]
+
+
 def kit_dir() -> Path:
     raw = settings.model_kit_dir()
-    if not raw:
-        raise ValueError("asset_model needs the model kit: set model_kit_dir (docs/asset-models.md).")
-    kit = Path(raw).expanduser().resolve()
+    kit = Path(raw).expanduser().resolve() if raw else CHECKOUT
     if not (kit / "modelkit").is_dir() or _site_packages(kit) is None:
-        raise ValueError(f"{kit} is not a strata-threedee checkout with its .venv (run `uv sync` there).")
+        raise ValueError(
+            f"{kit} has no model kit with its .venv: set model_kit_dir to a checkout after `uv sync` (docs/asset-models.md)."
+        )
     return kit
 
 
@@ -112,8 +127,7 @@ def site_dir() -> Path:
     site = Path(raw).expanduser().resolve() if raw else None
     if site is None or not (site / "modelkit").is_dir():
         raise ValueError(
-            "eryx needs model_site_dir: a folder made by strata-threedee's `wheels/site.py` "
-            "(or set model_sandbox to monty)."
+            "eryx needs model_site_dir: a folder made by `wheels/site.py` (or set model_sandbox to monty)."
         )
     return site
 
@@ -183,16 +197,19 @@ def _run_host(engine: str, kit: Path, work: Path, views: str) -> str:
 
 
 def _kill_group(host: subprocess.Popen[str]) -> None:
-    """Kills the host and whatever it started. Windows has no process groups: there only the host is killed."""
+    """Kills the host and whatever it started. Windows has no process groups, so there the tree is killed: a venv's python
+    is a launcher with the real one as its child, which holds the pipes open, and killing only the launcher would wait
+    for a runaway program for ever."""
     if sys.platform == "win32":
-        host.kill()
+        if host.poll() is None:  # a finished one's number may already be someone else's
+            oslib.kill_tree(host.pid)
         return
     with contextlib.suppress(ProcessLookupError):
         os.killpg(host.pid, signal.SIGKILL)
 
 
 @lru_cache(maxsize=8)
-def _build(engine: str, kit: Path, site: Path | None, code: str, views: str) -> tuple[dict[str, Any], bytes]:
+def _build(engine: str, kit: Path, site: Path | None, code: str, views: str) -> tuple[dict[str, Any], bytes, bytes]:
     with tempfile.TemporaryDirectory(prefix="strata-model-") as scratch:
         work = Path(scratch)
         (work / "model.py").write_text(code, "utf-8")
@@ -201,17 +218,73 @@ def _build(engine: str, kit: Path, site: Path | None, code: str, views: str) -> 
             stopped = _run_host(engine, kit, work, views)
         report = work / "out" / "report.json"
         if not report.is_file() or report.is_symlink():
-            return {"ok": False, "problems": [f"the program could not be run: {stopped}"]}, b""
+            return {"ok": False, "problems": [f"the program could not be run: {stopped}"]}, b"", b""
         picture = work / "out" / "look.png"
         drawn = picture.is_file() and not picture.is_symlink()
-        return json.loads(report.read_text("utf-8")), picture.read_bytes() if drawn else b""
+        glb = work / "out" / "model.glb"
+        made = glb.is_file() and not glb.is_symlink()
+        return (
+            json.loads(report.read_text("utf-8")),
+            picture.read_bytes() if drawn else b"",
+            glb.read_bytes() if made else b"",
+        )
+
+
+def _built(brief: Mapping[str, Any], artifact: Any, views: str) -> tuple[dict[str, Any], bytes, bytes]:
+    engine = engine_of(brief)
+    code = str(cast(dict[str, Any], artifact).get("code", ""))
+    return _build(engine, kit_dir(), site_dir() if engine == "eryx" else None, code, views)
 
 
 def build(brief: Mapping[str, Any], artifact: Any, views: str = "") -> tuple[dict[str, Any], bytes]:
     """The kit's report on the program and the picture it drew (empty when the model could not be built)."""
-    engine = engine_of(brief)
-    code = str(cast(dict[str, Any], artifact).get("code", ""))
-    return _build(engine, kit_dir(), site_dir() if engine == "eryx" else None, code, views)
+    report, picture, _ = _built(brief, artifact, views)
+    return report, picture
+
+
+def with_program(glb: bytes, program: str, run_id: int) -> bytes:
+    """The same GLB with the program that made it in `asset.extras`, so the source goes wherever the model goes."""
+    length = struct.unpack_from("<I", glb, 12)[0]  # the JSON chunk's, after the 12-byte header
+    doc = json.loads(glb[20 : 20 + length])
+    doc["asset"].setdefault("extras", {})["strata"] = {"program": program, "run": run_id}
+    text = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode()
+    text += b" " * (-len(text) % 4)
+    rest = glb[20 + length :]
+    header = struct.pack("<4sIIII", b"glTF", 2, 20 + len(text) + len(rest), len(text), 0x4E4F534A)
+    return header + text + rest
+
+
+def record_result(_s: Any, sess: Session, run: Any, _root: Path | None) -> None:
+    """Files a passing model in Etch as a candidate, keyed by the run so a retry changes nothing. Etch being down
+    raises, which leaves the run `finalizing` for the worker to retry; Etch refusing it is only logged, since the
+    same bytes would be refused every time."""
+    if sess.passed is None:
+        return
+    code = str(cast(dict[str, Any], sess.passed)["code"])
+    _, _, glb = _built(sess.brief, sess.passed, "")
+    if not glb:
+        raise ValueError(f"run {run.id}'s passed program did not build again, so there is no model to file")
+    body = {
+        "name": " ".join(str(sess.brief.get("name") or "").lower().split()),
+        "variant": str(sess.brief.get("variant") or ""),
+        "category": str(sess.brief.get("category") or "object"),
+        "source": f"strata-agent run {run.id}, {sess.models.get('author', '')}; "
+        "program in the file (asset.extras.strata)"[:300],
+        "key": f"run-{run.id}",
+        "glb": base64.b64encode(with_program(glb, code, run.id)).decode(),
+    }
+    request = urllib.request.Request(  # noqa: S310 - the configured Etch service
+        settings.etch_url() + "/api/v1/models",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as reply:  # noqa: S310
+            logger.info("run %s filed in Etch as model %s", run.id, json.load(reply)["id"])
+    except urllib.error.HTTPError as e:
+        if e.code >= 500:
+            raise
+        logger.error("Etch refused run %s's model (%s): %s", run.id, e.code, e.read()[:500])
 
 
 def shape_problems(artifact: Any) -> list[str]:
@@ -265,7 +338,7 @@ def sources(_brief: Mapping[str, Any]) -> list[Source]:
             name,
             why,
             path.read_text("utf-8"),
-            provenance={"repo": "jburnhams/strata-threedee", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()},
+            provenance={"repo": "jburnhams/strata-agent", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()},
         )
         for name, why, path in files
     ]
@@ -358,6 +431,7 @@ KIND = register(
         sources=sources,
         prepare_brief=prepare_brief,
         extra_tools=extra_tools,
+        record_result=record_result,
         default_models=lambda: {"author": "claude-code/sonnet"},
         code_mode="off",  # the program is the work: a second place to run code would only split it
     )
