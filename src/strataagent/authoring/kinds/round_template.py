@@ -388,6 +388,26 @@ def canonical(artifact: Any) -> str:
     return json.dumps(artifact, indent=2, sort_keys=True, ensure_ascii=False)
 
 
+_JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[{}\[\]:,]|[^\s"{}\[\]:,]+')
+
+
+def _found(text: str, before: str) -> list[tuple[int, int]]:
+    """Where `before` stands in `text`: exactly, else with any spacing between its JSON tokens. The canonical text puts
+    one key a line, and authors quote it compactly."""
+    if not before:
+        return []
+    exact = [m.span() for m in re.finditer(re.escape(before), text)]
+    if exact:
+        return exact
+    tokens = _JSON_TOKEN.findall(before)
+    if not tokens:
+        return []
+    # A quote left over means the fragment cuts a string in two: there is nothing safe to match loosely.
+    if _JSON_TOKEN.sub("", before).strip():
+        return []
+    return [m.span() for m in re.finditer(r"\s*".join(map(re.escape, tokens)), text)]
+
+
 def apply_patch(_brief: Mapping[str, Any], artifact: Any, patch: dict[str, Any]) -> tuple[Any, list[str]]:
     text = canonical(artifact)
     changes = cast(list[dict[str, Any]], patch.get("changes") or [])
@@ -396,11 +416,12 @@ def apply_patch(_brief: Mapping[str, Any], artifact: Any, patch: dict[str, Any])
     errs: list[str] = []
     for i, c in enumerate(changes, 1):
         before, after = str(c.get("before", "")), str(c.get("after", ""))
-        n = text.count(before) if before else 0
-        if n != 1:
-            errs.append(f"change {i}: `before` must occur exactly once in the template JSON (found {n})")
+        spans = _found(text, before)
+        if len(spans) != 1:
+            errs.append(f"change {i}: `before` must occur exactly once in the template JSON (found {len(spans)})")
         else:
-            text = text.replace(before, after)
+            start, end = spans[0]
+            text = text[:start] + after + text[end:]
     if errs:
         return artifact, errs
     try:

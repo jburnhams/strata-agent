@@ -1521,3 +1521,14 @@ def test_picture_names_are_a_source_when_flashtap_lists_them() -> None:
     assert (got.name, got.text) == ("pictures", "cat\nkite")
     with _loopback_flashtap({}) as (base, _seen):
         assert rt._picture_names({"flashtap_url": base}) is None
+
+
+def test_an_edit_may_quote_the_json_compactly_but_not_ambiguously() -> None:
+    art = {"id": "t", "steps": [{"choices": 2, "label": "a b"}, {"choices": 3, "label": "c"}]}
+    out, errs = rt.apply_patch(
+        {}, art, {"changes": [{"before": '"choices":2,"label":"a b"', "after": '"choices": 4, "label": "z"'}]}
+    )
+    assert errs == []
+    assert out["steps"][0] == {"choices": 4, "label": "z"}
+    for before in ('"choices"', '"label":"a', '"missing":1', ""):
+        assert rt.apply_patch({}, art, {"changes": [{"before": before, "after": "x"}]})[1]
