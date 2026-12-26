@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-26
 
+**Round review says a marker's code is not shown to the learner.** Reviews of the first MEP rounds reported `(off_by_one)` as learner-facing text, and a badly shaped reviewer answer as a right answer refused.
+- `roundreview/kit.py`: Solve's reply labels the code, and says when the answer was not in the board's shape.
+- `tests/unit/test_round_review.py`: the same.
+
 **Etch drawings record their moving parts.** Jonathan: the drawing agent should tag parts as it draws.
 - `etch/adapter.py`: the brief of an Etch drawing asks for `data-moves`, `data-pivot` and friends on parts that move; Etch (strata-etch PR 77) proposes them for approval.
 - Etch uses `diagram_svg` by default. `diagram_shapes` writes its document from shapes, so it cannot carry the marks yet.
