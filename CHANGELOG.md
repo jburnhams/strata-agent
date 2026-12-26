@@ -4,6 +4,9 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-26
 
+**Tuppence, the robot postie of strata-game's Post Island, as a kit program.** Asked: use Etch's models in the game, and add what it lacks; its only robot was a boxy purple one.
+- **new** `movers/robot-postie.py`: a round teal robot, 0.69 m tall, with two headlamps, a cap, a satchel of letters and wheels that turn. Filed in Etch as a candidate (`robot`, variant `postie`).
+
 **A finished asset_model run files itself in Etch.** Run 20809's letterbox had to be built and imported by hand, and its program was kept nowhere.
 - `authoring/kinds/asset_model.py`: a passing run sends its GLB to Etch (`etch_url`) as a candidate, once per run, with the program in `asset.extras.strata`. The brief may give `category` and `variant`.
 - `tests/unit/test_authoring_asset_model.py`, `docs/asset-models.md`: the same.
