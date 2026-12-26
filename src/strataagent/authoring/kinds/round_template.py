@@ -70,6 +70,7 @@ First call `Read` / `Grep` on the sources listed in your brief:
   error from `check`, rather than guessing.
 - `find_templates` searches the templates Flashtap already holds; `read_template` shows one. Look for the closest skill
   or kind of question before choosing a generator and writing.
+- `pictures`, when present, lists every picture already drawn, by name: `Grep` it rather than guess a name.
 - `generators` lists every generator on one line: pick from it, then `Grep` `capabilities` for that ref only.
 - `capabilities` holds every registered Python generator (`ref`, `version`, `allowed_mechanics`, `allowed_scoring`,
   `params_schema`, `data_schema`, `extensions_schema`, and `placeholders` when provided), the available `input_sources`, and
@@ -486,6 +487,25 @@ def _example_template(brief: Mapping[str, Any]) -> Source | None:
     return None
 
 
+def _picture_names(brief: Mapping[str, Any]) -> Source | None:
+    """The pictures Flashtap holds, so that an author looks a name up instead of guessing at it."""
+    base = _flashtap_url(brief)
+    if base is None:
+        return None
+    url = f"{base}/api/v1/templates/pictures"
+    try:
+        names = cast(list[str], cast(dict[str, Any], _http_json("GET", url)[1])["pictures"])
+    except (RuntimeError, KeyError, TypeError):
+        return None  # an author can still work without it
+    return Source(
+        name="pictures",
+        why="Every picture that is already drawn, one name a line: `Grep` it before naming one.",
+        text="\n".join(names),
+        media_type="text/plain",
+        provenance={"repo": "flashtap", "url": url},
+    )
+
+
 def kind_sources(brief: Mapping[str, Any]) -> list[Source]:
     """Return discovered `capabilities` plus template sources (`--template-file` or DB fallback)."""
     caps, prov = load_capabilities(brief)
@@ -514,6 +534,7 @@ def kind_sources(brief: Mapping[str, Any]) -> list[Source]:
             provenance={"package": "strata-python"},
         )
     )
+    sources.extend(filter(None, [_picture_names(brief)]))
     tid = _template_id(brief)
     base_template = brief.get("base_template")
     if _flashtap_url(brief) is not None and not _flashtap_exe().is_file():

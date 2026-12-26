@@ -1511,3 +1511,13 @@ def test_templates_are_searched_by_meaning_and_read(monkeypatch: pytest.MonkeyPa
     assert "gone" not in first
     assert sum("Count coins" in t for t in embedded) == 1  # cached
     assert json.loads(shown)["title"] == "Find the cat"
+
+
+def test_picture_names_are_a_source_when_flashtap_lists_them() -> None:
+    reply = {("GET", "/api/v1/templates/pictures"): (200, {"pictures": ["cat", "kite"]})}
+    with _loopback_flashtap(reply) as (base, _seen):
+        got = rt._picture_names({"flashtap_url": base})
+    assert got is not None
+    assert (got.name, got.text) == ("pictures", "cat\nkite")
+    with _loopback_flashtap({}) as (base, _seen):
+        assert rt._picture_names({"flashtap_url": base}) is None
