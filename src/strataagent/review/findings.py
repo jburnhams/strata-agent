@@ -108,7 +108,7 @@ def gate(diff: ReviewDiff, args: dict[str, Any], *, max_findings: int | None = M
         if target is None:
             problems.append(f"finding {n}: {f.path!r} is not a changed file (see <changed_files>).")
             continue
-        if target.elided is not None:
+        if target.elided is not None and not target.anchors:
             problems.append(
                 f"finding {n}: {f.path!r} has no hunks in the diff ({target.elided}); it cannot take a comment."
             )

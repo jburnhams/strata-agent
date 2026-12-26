@@ -28,6 +28,7 @@ from strata_python.github import PullRequest
 from strataagent import llm, pipelines
 from strataagent.models import AgentRun, PipelineRun, PrReview
 from strataagent.review import followup, modelshare, policy, queue
+from strataagent.review.diff import counted_size
 from strataagent.review.friction import friction_of
 from strataagent.review.pipeline import (
     HeadMoved,
@@ -83,6 +84,7 @@ def skip_reason(
     pinned: bool = False,
     check_size: bool = True,
     large: bool = False,
+    size: tuple[int, int] | None = None,
 ) -> str | None:
     """Why a PR head is not reviewed, or None. Drafts are work in progress; bot authors (dependency bumps) are noise unless
     asked for; forks are code from outside the repository, and a review runs checks on it."""
@@ -97,7 +99,9 @@ def skip_reason(
     # The PR's totals are the current head's: a cheap early skip for a live initial review. A review pinned to an earlier head or a
     # follow-up review is sized on its own diff (`pipeline.context_stage`: the interdiff, or full diff if rebased). A large PR (`large`: the runtime
     # reviews those) is not skipped here.
-    return None if (pinned or large or not check_size) else size_reason(pr.additions + pr.deletions, pr.changed_files)
+    if pinned or large or not check_size:
+        return None
+    return size_reason(*(size or (pr.additions + pr.deletions, pr.changed_files)))
 
 
 # What a "dependency-only" change touches: the manifests and lockfiles package managers rewrite. A PR whose every file is one of these has
@@ -345,8 +349,9 @@ def review_pr(
         if gated and not rt.auto_large
         else ""
     )
+    size = _size(rt, pr)
     # A large or follow-up review is the expensive kind: one somebody asked for runs on `requested_model`.
-    costly = prior is not None or size_reason(pr.additions + pr.deletions, pr.changed_files) is not None
+    costly = prior is not None or size_reason(*size) is not None
     requested_model = rt.requested_model if requested and costly and not (pinned or allow_closed) else ""
     why = skip_reason(
         pr,
@@ -355,6 +360,7 @@ def review_pr(
         pinned=pinned,
         check_size=prior is None,
         large=rt.large_prs and not split_refused,
+        size=size,
     )
     if why is not None:
         if split_refused and rt.large_prs and why.startswith("too large"):
@@ -380,6 +386,19 @@ def review_pr(
         split_refused=split_refused,
         requested_model=requested_model,
     )
+
+
+def _size(rt: ReviewRuntime, pr: PullRequest) -> tuple[int, int]:
+    """(changed lines, files) towards the size limits (`diff.counted_size`). The file list is read only when the PR's totals are
+    over them: leaving files out can only make it smaller. What is left out is taken off the totals, so a file GitHub does not list
+    (it lists 3,000 at most) still counts."""
+    totals = (pr.additions + pr.deletions, pr.changed_files)
+    if size_reason(*totals) is None:
+        return totals
+    files = rt.gh.files(pr.repo, pr.number)
+    listed = [(f.path, f.additions + f.deletions, len(f.patch or "")) for f in files]
+    lines, count = counted_size(listed)
+    return totals[0] - (sum(n for _, n, _ in listed) - lines), totals[1] - (len(listed) - count)
 
 
 # In the reason of a head skipped only because nobody asked: a later request takes it, and the PR's comment says how to ask.

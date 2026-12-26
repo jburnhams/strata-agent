@@ -3,7 +3,16 @@ from pathlib import Path
 import pytest
 from strata_python.gitrepo import Checkout, checkout
 
-from strataagent.review.diff import build_diff, number_lines
+from strataagent.review.diff import (
+    DEFAULT_GENERATED,
+    ReviewDiff,
+    _parse_section,  # pyright: ignore[reportPrivateUsage]
+    big_data,
+    build_diff,
+    counted_size,
+    number_lines,
+)
+from strataagent.review.findings import gate
 from tests.utils.gitfixtures import Remote, git, make_remote
 
 
@@ -113,3 +122,44 @@ def test_quoted_paths_and_source_lines_that_look_like_headers(tmp_path: Path) ->
     f = diff.file("café x.txt")
     assert f is not None  # the quoted header was understood, not stored whole
     assert f.added == 3  # `++counter` is an added line, not a `+++` header
+
+
+def test_big_json_is_left_out_but_can_be_commented_on_and_does_not_count(tmp_path: Path) -> None:
+    r: Remote = make_remote(tmp_path)
+    co = checkout(r.url, r.head, r.main_tip, tmp_path / "work")
+    diff = build_diff(co)
+    lines, files = diff.counted_size()
+    assert files == len(diff.files) - 1  # the lockfile
+    assert lines == sum(f.added + f.removed for f in diff.files) - 200
+
+
+def test_counted_size_leaves_out_big_data_and_generated_files() -> None:
+    files = [
+        ("games/examples.json", 4939, 0),
+        ("data/min.json", 2, 50_000),
+        ("package-lock.json", 900, 0),
+        ("package.json", 4, 200),
+        ("src/app.py", 900, 90_000),
+    ]
+    assert counted_size(files) == (904, 2)
+    assert big_data("a/b.JSONL", 301, 0)
+    assert not big_data("a/b.json", 300, 20_000)
+
+
+def test_a_left_out_json_file_keeps_its_anchors(co: Checkout) -> None:
+    text = "diff --git a/x.json b/x.json\n--- a/x.json\n+++ b/x.json\n@@ -0,0 +1,400 @@\n" + "+1\n" * 400
+    f = _parse_section(text.rstrip("\n").split("\n"), DEFAULT_GENERATED, 800)
+    assert f.elided is not None
+    assert "left out on purpose" in f.elided
+    assert 400 in f.anchors
+    assert not f.counted
+    finding = {
+        "path": "x.json",
+        "line": 7,
+        "title": "a title",
+        "body": "the body of it",
+        "severity": "minor",
+        "confidence": "high",
+    }
+    finding.update(evidence="read it", category="bug")
+    assert gate(ReviewDiff("a", "b", [f]), {"findings": [finding]}) == []

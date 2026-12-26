@@ -346,7 +346,7 @@ def follow_up_context(
     interdiff = follow_up_interdiff(co, fu, fmt=rt.diff_format)
     scope = followup.scope_of(interdiff, ws.diff, prior.unreviewed)
     size_diff = scope if scope is not None else ws.diff
-    why = size_reason(sum(f.added + f.removed for f in size_diff.files), len(size_diff.files))
+    why = size_reason(*size_diff.counted_size())
     split = why is not None and rt.enforce_size
     refused = str(data.get("split_refused") or "")  # nobody asked for this review, so it is not split (dispatcher)
     if split and (not rt.large_prs or refused):
@@ -535,7 +535,7 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         if prior is not None:
             return follow_up_context(rt, s, data, pr, co, ws, prior, base, workdir, checks_desc, conventions)
 
-        why = size_reason(sum(f.added + f.removed for f in ws.diff.files), len(ws.diff.files))
+        why = size_reason(*ws.diff.counted_size())
         refused = str(data.get("split_refused") or "")  # nobody asked for this review, so it is not split (dispatcher)
         if why is not None and rt.enforce_size and (not rt.large_prs or refused):
             raise TooLarge(f"{why}. Note that {refused}" if refused else why)
