@@ -5,6 +5,7 @@ The tests that run programs use the real kit in this checkout; for eryx, `STRATA
 
 import ast
 import os
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -131,6 +132,21 @@ def test_an_eryx_program_has_no_host(kit: None):
 
 def test_a_program_that_never_ends_is_stopped(kit: None, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(am, "TIMEOUT_S", 15)
+    before = _in_scratch()
     assert "longer than 15 s" in run("monty", "def build():\n    while True: pass\n")[0][0][1]
     with pytest.raises(ValueError, match="no model"):
         am.render({"_sandbox": "monty"}, {"code": "def build(): pass\n"})
+    time.sleep(0.5)  # a killed process takes a moment to go
+    assert not _in_scratch() - before
+
+
+def _in_scratch() -> set[str]:
+    """Processes still working in a model's scratch folder (Linux; elsewhere there is nothing to read)."""
+    found: set[str] = set()
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if "strata-model-" in os.readlink(proc / "cwd"):
+                found.add(proc.name)
+        except OSError:
+            pass
+    return found

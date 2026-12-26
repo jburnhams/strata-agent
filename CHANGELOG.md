@@ -2,6 +2,22 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-26
+
+**Sandbox limits stop runaways, not slow work.** Jonathan: 10 s may be too short.
+- `sandbox.py`: a call now has 10 minutes (was 10 s) and a sandbox 6 hours (was 1 h). Time inside host functions never counted.
+- `tests/unit/test_sandbox.py`: tests keep a 10 s limit so an endless loop in one still ends quickly.
+- `docs/diagrams.md`: the new figure.
+
+**asset_model: an endless model program no longer leaves a process spinning.** Asked from a runaway process alert.
+- `authoring/kinds/asset_model.py`: the host runs in its own process group, which is killed at the time limit; before, only the host was, and Monty's worker kept running.
+- `authoring/asset_host.py`: the Monty session also has the time limit itself (`max_feed_duration_secs`).
+- `tests/unit/test_authoring_asset_model.py`: the endless-program test checks nothing is left running (it fails on the old code).
+- `docs/asset-models.md`: says so.
+- `sandbox.py`: every sandbox now has a time per call and a maximum lifetime (**new** `Limits`, 10 s and 1 h by default), which a job sets for itself on `CodeSession`. A Monty worker is killed at its lifetime, busy or idle; eryx and QuickJS, which run inside our process, are discarded at their next call.
+- `authoring/asset_host.py`: the host also ends itself shortly after its time limit, if nothing else has.
+- `tests/unit/test_sandbox.py`: tests for both limits.
+
 ## 2026-12-25 (errors stay where they happen)
 
 **Model authoring moves here from strata-threedee** (branch `claude/project-thread-fjdgd7`). strata-threedee is being retired into Etch, which only keeps and serves assets; strata-agent owns how they are made.
@@ -20,6 +36,12 @@ Jonathan: apps should not die on one error.
 - `web/src/routes.tsx`: `RouteError` as the root `errorElement`.
 
 ## 2026-12-25
+
+**Template authors get the schema and can search existing templates.** Asked for: a schema and an example, and a smart search of existing templates with embeddings from strata-models.
+
+- `src/strataagent/authoring/templatesearch.py` (**new**): templates ranked by `text-embed` (bge-m3) against a query, vectors cached by version.
+- `src/strataagent/authoring/kinds/round_template.py`: **new** source `schema` and tools `find_templates`, `read_template`.
+- `tests/unit/test_authoring_round_template.py`: covers them.
 
 **Round template authors start from an example and a generator index.** Asked for: find why authoring runs run out of turns. In 36 runs, new templates guessed their layout through repeated schema errors and searched a 30,000-line capabilities source; a Flashtap deploy failed calls in 6.
 

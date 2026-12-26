@@ -37,6 +37,8 @@ There is no unsandboxed fallback.
 | `eryx` | in eryx, with the kit built for WebAssembly; it leaves the model as JSON | natively, from that JSON |
 
 The native part is `asset_host.py`, run with the kit's libraries as its own process (time and, on Linux, memory limited).
+At the time limit its whole process group is killed, and Monty's worker also has the limit itself, so an endless program
+cannot be left running.
 
 Each run draws one sandbox with equal chance and keeps it as `_sandbox` in its brief (a brief may name it). Compare them
 with `select context->'brief'->>'_sandbox', status, count(*) from <runs table> where context->>'kind' = 'asset_model' group by 1, 2`.

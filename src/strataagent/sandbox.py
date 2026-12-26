@@ -45,6 +45,8 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -55,7 +57,9 @@ from strataagent import artifacts
 from strataagent.review import tools as review_tools
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
-TIMEOUT_S = 10
+# The limits are there to stop a runaway, not slow work, so they are far above what real work takes on a busy machine.
+TIMEOUT_S = 600  # the default time for one call into a sandbox (a turn)
+LIFETIME_S = 6 * 3600  # the default time one sandbox may live, busy or idle
 MAX_OUTPUT = 150_000
 MAX_CODE = 20_000
 # The most host-function calls (tool calls from code) one call may make: a loop that calls one per item still ends.
@@ -202,6 +206,20 @@ class Mount:
     virtual_path: str = "/repo"
 
 
+@dataclass(frozen=True)
+class Limits:
+    """How long a sandbox may take; a job that needs other times passes its own. `turn_s` bounds one call (None: `TIMEOUT_S`)
+    and is enforced by the engine itself, so it holds even if the host dies. `lifetime_s` bounds the sandbox from its opening:
+    a worker process is killed at that moment, and an engine inside our process is discarded at its next call."""
+
+    turn_s: float | None = None
+    lifetime_s: float = LIFETIME_S
+
+    @property
+    def turn(self) -> float:
+        return float(self.turn_s if self.turn_s is not None else TIMEOUT_S)
+
+
 class RunnerSession(Protocol):
     def feed(self, code: str, functions: dict[str, Callable[..., Any]] | None = None) -> SandboxResult:
         """Run `code`. `functions` are host functions the code may call by name; a runner that cannot offer them (the
@@ -227,7 +245,7 @@ class Runner(Protocol):
         """Whether code can read mounts and call host functions (`feed(functions=...)`); the subprocess runner cannot."""
         ...
 
-    def open(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> RunnerSession: ...
+    def open(self, prelude: str, mounts: tuple[Mount, ...] = (), limits: Limits = Limits()) -> RunnerSession: ...
 
 
 # --- the subprocess runner ---
@@ -281,8 +299,9 @@ def _clip(text: str) -> str:
 
 
 class _SubprocessSession:
-    def __init__(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> None:
+    def __init__(self, prelude: str, mounts: tuple[Mount, ...] = (), limits: Limits = Limits()) -> None:
         del mounts
+        self.turn = limits.turn
         self.cells: list[str] = [prelude]
 
     def close(self) -> None:
@@ -293,7 +312,7 @@ class _SubprocessSession:
         scratch = Path(tempfile.mkdtemp(prefix="strata-code-"))
         try:
             (scratch / "cells.json").write_text(json.dumps([*self.cells, code]))
-            (scratch / "runner.py").write_text(_RUNNER.format(cpu=TIMEOUT_S, sent=_SENT, value=_VALUE))
+            (scratch / "runner.py").write_text(_RUNNER.format(cpu=max(1, round(self.turn)), sent=_SENT, value=_VALUE))
             argv = sandbox_command(scratch)
             if argv is None:
                 return SandboxResult(False, error="Code cannot be run on this machine: it cannot be sandboxed here.")
@@ -308,11 +327,11 @@ class _SubprocessSession:
                 start_new_session=True,
             )
             try:
-                out, err = popen.communicate(timeout=TIMEOUT_S + 2)
+                out, err = popen.communicate(timeout=self.turn + 2)
             except subprocess.TimeoutExpired:
                 os.killpg(popen.pid, signal.SIGKILL)
                 popen.communicate()
-                return SandboxResult(False, error=f"The code ran longer than {TIMEOUT_S} s and was stopped.")
+                return SandboxResult(False, error=f"The code ran longer than {self.turn:g} s and was stopped.")
             if popen.returncode != 0:
                 lines = [
                     ln
@@ -348,7 +367,10 @@ class _MontySession:
     state is dumped, and a failed call is undone by restoring the dump into a fresh session: a failed call has no effect,
     as with the subprocess runner. It also lets code call host functions (`feed(code, functions)`)."""
 
-    def __init__(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> None:
+    def __init__(self, prelude: str, mounts: tuple[Mount, ...] = (), limits: Limits = Limits()) -> None:
+        self._turn = limits.turn
+        self._deadline = time.monotonic() + limits.lifetime_s
+        self._timer: threading.Timer | None = None
         self._monty: Any = importlib.import_module("pydantic_monty")
         self._stack: contextlib.ExitStack | None = None
         self._session: Any = None
@@ -364,16 +386,26 @@ class _MontySession:
     def _open(self, state: bytes | None) -> None:
         self.close()
         limits = self._monty.ResourceLimits(
-            max_feed_duration_secs=float(TIMEOUT_S), max_memory=256 << 20, max_recursion_depth=200
+            max_feed_duration_secs=self._turn, max_memory=256 << 20, max_recursion_depth=200
         )
         stack = contextlib.ExitStack()
-        pool = stack.enter_context(self._monty.Monty())
+        # `request_timeout` is the backstop for a worker that does not stop itself at the limit.
+        pool = stack.enter_context(self._monty.Monty(request_timeout=self._turn + 5))
         self._session = stack.enter_context(pool.checkout(limits=limits))
         self._stack = stack
+        # The pid is read now because it is None while a call is running.
+        self._timer = threading.Timer(
+            max(0.0, self._deadline - time.monotonic()), _kill_worker, [self._session.worker_pid]
+        )
+        self._timer.daemon = True
+        self._timer.start()
         if state is not None:
             self._session.load_session(state)
 
     def close(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+        self._timer = None
         if self._stack is not None:
             self._stack.close()
         self._stack = None
@@ -391,6 +423,8 @@ class _MontySession:
         try:
             value = self._session.feed_run(code, print_callback=collect, external_lookup=functions or {}, **self._fs)
         except self._monty.MontyError as e:
+            if time.monotonic() >= self._deadline:  # its worker was killed: there is nothing to restore into
+                raise RuntimeError("The sandbox reached its lifetime.") from e
             self._open(self._snap)
             return SandboxResult(False, error=f"The code failed: {_clip(str(e).strip())}")
         if size > MAX_OUTPUT:
@@ -398,6 +432,13 @@ class _MontySession:
             return SandboxResult(False, error=f"The code printed {size} characters; the most is {MAX_OUTPUT}.")
         self._snap = self._session.dump()
         return SandboxResult(True, output="".join(lines), value="" if value is None else repr(value))
+
+
+def _kill_worker(pid: int | None) -> None:
+    """Ends a sandbox at its lifetime, whether it is busy or idle."""
+    if pid is not None:
+        with contextlib.suppress(OSError):
+            os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))  # Windows has no SIGKILL; SIGTERM ends it there
 
 
 def _monty_available() -> bool:
@@ -415,7 +456,7 @@ class _EryxSession:  # pragma: no cover - needs pyeryx
 
     language = "python"
 
-    def __init__(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> None:
+    def __init__(self, prelude: str, mounts: tuple[Mount, ...] = (), limits: Limits = Limits()) -> None:
         eryx: Any = importlib.import_module("eryx")
         self._fns: dict[str, Callable[..., Any]] = {}
         self._named: set[str] = set()
@@ -428,13 +469,13 @@ class _EryxSession:  # pragma: no cover - needs pyeryx
                 raise NameError(f"no host function {name!r}")
             return fn(*args, **kwargs)
 
-        limits = eryx.ResourceLimits(
-            execution_timeout_ms=TIMEOUT_S * 1000, max_memory_bytes=512 << 20, max_callback_invocations=100_000
+        bounds = eryx.ResourceLimits(
+            execution_timeout_ms=int(limits.turn * 1000), max_memory_bytes=512 << 20, max_callback_invocations=100_000
         )
         self._session: Any = eryx.Session(
             volumes=[(m.host_path, m.virtual_path, True) for m in mounts] or None,
             callbacks=registry,
-            resource_limits=limits,
+            resource_limits=bounds,
         )
         first = mounts[0].virtual_path if mounts else None
         self._run((f"import os\nos.chdir({first!r})\n" if first else "") + prelude)
@@ -526,7 +567,8 @@ class _QuickJSSession:
 
     language = "javascript"
 
-    def __init__(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> None:
+    def __init__(self, prelude: str, mounts: tuple[Mount, ...] = (), limits: Limits = Limits()) -> None:
+        self._turn = limits.turn
         self._qjs: Any = importlib.import_module("quickjs_rs")
         self._runtime: Any = self._qjs.Runtime(memory_limit=256 << 20)
         self._prelude = prelude
@@ -538,7 +580,7 @@ class _QuickJSSession:
         self._ctx: Any = self._fresh()
 
     def _fresh(self) -> Any:
-        ctx = self._runtime.new_context(timeout=float(TIMEOUT_S))
+        ctx = self._runtime.new_context(timeout=self._turn)
         ctx.eval(_QJS_PRELUDE)
         if self._prelude:
             ctx.eval(self._prelude)
@@ -611,8 +653,8 @@ class _Runner:
     def available(self) -> bool:
         return self._available()
 
-    def open(self, prelude: str, mounts: tuple[Mount, ...] = ()) -> RunnerSession:
-        return self._open(prelude, mounts)
+    def open(self, prelude: str, mounts: tuple[Mount, ...] = (), limits: Limits = Limits()) -> RunnerSession:
+        return self._open(prelude, mounts, limits)
 
 
 RUNNERS: dict[str, Runner] = {
@@ -824,7 +866,16 @@ class CodeSession:
     """A persistent REPL scoped to one agent task: the prelude, then every call's code in one namespace. Opened on first
     use and closed when the session is dropped, so a task that never runs code costs nothing."""
 
-    def __init__(self, prelude: str = "", mounts: tuple[Mount, ...] = (), hints: Hints = (), engine: str = "") -> None:
+    def __init__(
+        self,
+        prelude: str = "",
+        mounts: tuple[Mount, ...] = (),
+        hints: Hints = (),
+        engine: str = "",
+        limits: Limits = Limits(),
+    ) -> None:
+        self.limits = limits
+        self._opened = 0.0
         self.wanted = engine  # a runner name for this session only ('': the setting)
         self._extra = prelude
         self.hints = hints  # what the task tells its model about the failures it meets
@@ -848,7 +899,8 @@ class CodeSession:
                 raise RuntimeError("Code cannot be run on this machine: no sandbox can run here.")
             self._engine = r.name
             self._python = r.language == "python"
-            self._inner = r.open(self.prelude if r.language == "python" else self._extra, self.mounts)
+            self._opened = time.monotonic()
+            self._inner = r.open(self.prelude if r.language == "python" else self._extra, self.mounts, self.limits)
             self._finalizer = weakref.finalize(self, self._inner.close)
         return self._inner
 
@@ -860,6 +912,17 @@ class CodeSession:
         self.calls = 0
         self.history = []
         self.inputs = []
+
+    def _expired(self) -> bool:
+        return self._inner is not None and time.monotonic() - self._opened >= self.limits.lifetime_s
+
+    def _end_of_life(self) -> SandboxResult:
+        self.reset()
+        return SandboxResult(
+            False,
+            error=f"The sandbox reached its lifetime of {self.limits.lifetime_s:g} s and was closed: variables and "
+            "functions from earlier calls are gone. Define what you need again and repeat the call.",
+        )
 
     def generator_source(self) -> str:
         """One script that rebuilds this session's state: the prelude, then each successful call in order."""
@@ -882,6 +945,8 @@ class CodeSession:
             return SandboxResult(False, error=f"The code is {len(code)} characters; the most is {MAX_CODE}.")
         if reset:
             self.reset()
+        if self._expired():
+            return self._end_of_life()
         used: list[str] = []
         made = 0
 
@@ -909,8 +974,12 @@ class CodeSession:
                 ready = adapt_awaits(code, set(wrapped), self._asyncs, keep=self._engine == "eryx")
             result = inner.feed(ready, wrapped)
         except RuntimeError as e:
+            if self._expired():
+                return self._end_of_life()
             self._asyncs = before
             return SandboxResult(False, error=str(e))
+        if not result.ok and self._expired():  # the worker was killed under this call
+            return self._end_of_life()
         self.calls += 1
         if not result.ok:
             self._asyncs = before  # the engine restores its state after a failed call, so the names go with it
@@ -974,7 +1043,8 @@ def provenance_record(
         "input_artifact_ids": [f"artifact://{i}" for i in session.inputs],
         "execution_parameters": {
             "reset": bool(args.get("reset")),
-            "timeout_s": TIMEOUT_S,
+            "timeout_s": session.limits.turn,
+            "lifetime_s": session.limits.lifetime_s,
             "max_memory_mb": 256,
             "max_recursion_depth": 200,
             "prelude_sha256": hashlib.sha256(session.prelude.encode()).hexdigest(),

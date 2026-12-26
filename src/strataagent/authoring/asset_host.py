@@ -1,7 +1,7 @@
 """Runs outside the sandbox, on the kit's own libraries: finishes a model (checks, export, pictures) from what the sandbox
 produced. A script, run by `kinds/asset_model.py` as its own process so a huge mesh cannot take the worker with it:
 
-    python asset_host.py monty|eryx WORK VIEWS MEMORY
+    python asset_host.py monty|eryx WORK VIEWS MEMORY SECONDS
 
 `monty`: WORK/model.py runs in Monty here, and `modelkit` is offered to it as a host module, so it can reach only what is
 listed below. `eryx`: the program has already run in eryx, which left its parts, joints and test results in
@@ -15,6 +15,7 @@ WORK/model.json; that file is the sandbox's and is read as untrusted data.
 
 import ast
 import json
+import signal
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -38,7 +39,7 @@ class _Tests:
 """ + "".join(f"    def {n}(self, *a, **k): return self.t.{n}(*a, **k)\n" for n in TEST_METHODS)
 
 
-def monty_names(source: str, pool_of: list[Any]) -> dict[str, Callable[..., Any]]:
+def monty_names(source: str, pool_of: list[Any], seconds: float) -> dict[str, Callable[..., Any]]:
     """`build` and `tests` that run the program in Monty and hand back the kit's own objects."""
     import pydantic_monty as pm
     import trimesh
@@ -88,7 +89,13 @@ def monty_names(source: str, pool_of: list[Any]) -> dict[str, Callable[..., Any]
         pool_of.append(pool)
         checkout = pool.__enter__().checkout(
             external_modules={"modelkit": module},
-            limits={"max_memory": 512 << 20, "max_recursion_depth": 200, "max_suspensions": 1_000_000},
+            # The duration limit is the worker's own, so it stops an endless program even if nothing is left to kill it.
+            limits={
+                "max_feed_duration_secs": seconds,
+                "max_memory": 512 << 20,
+                "max_recursion_depth": 200,
+                "max_suspensions": 1_000_000,
+            },
         )
         pool_of.append(checkout)
         session.append(checkout.__enter__())
@@ -149,6 +156,10 @@ def eryx_names(dump: Path) -> dict[str, Callable[..., Any]]:
 
 def main() -> None:
     engine, work, views, memory = sys.argv[1], Path(sys.argv[2]), sys.argv[3], int(sys.argv[4])
+    seconds = float(sys.argv[5])
+    if sys.platform != "win32":
+        # This process's lifetime, held even if the worker that would kill it at the time limit has itself died.
+        signal.alarm(int(seconds) + 30)
     try:
         import resource  # not on Windows
 
@@ -159,7 +170,7 @@ def main() -> None:
     from modelkit.look import views_from
 
     opened: list[Any] = []
-    names = monty_names((work / "model.py").read_text("utf-8"), opened) if engine == "monty" else None
+    names = monty_names((work / "model.py").read_text("utf-8"), opened, seconds) if engine == "monty" else None
     # The kit's own `run` checks, exports, draws and reports; only where `build` and `tests` come from is ours.
     kit.runpy = SimpleNamespace(run_path=lambda _source: names or eryx_names(work / "model.json"))  # ty: ignore[invalid-assignment]
     try:

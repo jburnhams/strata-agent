@@ -10,12 +10,13 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, ClassVar, cast
 
+import numpy as np
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from strataagent import clients, engine, llm, settings
-from strataagent.authoring import runner, saved
+from strataagent.authoring import runner, saved, templatesearch
 from strataagent.authoring.kind import KINDS, ReaderContext, ToolBinding
 from strataagent.authoring.kinds import round_spec as rs
 from strataagent.authoring.kinds import round_template as rt
@@ -226,14 +227,14 @@ def test_kind_sources_injects_capabilities_and_template_sources(
     monkeypatch.setattr(rt, "flashtap_cli", fake)
     # 1. With base_template -> uses --template-file
     got = rt.kind_sources({**BRIEF, "base_template": TEMPLATE})
-    assert [s.name for s in got] == ["generators", "capabilities", "kind-dossier", "word-table"]
+    assert [s.name for s in got] == ["generators", "capabilities", "schema", "kind-dossier", "word-table"]
     assert seen_cmds[1][:3] == ("kinds", "sources", "--template-file")
     assert json.loads(got[1].text)["generators"][0]["placeholders"] == ["word", "label"]
 
     # 2. Without base_template -> DB fallback `flashtap kinds sources <template_id>`
     seen_cmds.clear()
     got2 = rt.kind_sources(BRIEF)
-    assert [s.name for s in got2] == ["generators", "capabilities", "kind-dossier", "word-table"]
+    assert [s.name for s in got2] == ["generators", "capabilities", "schema", "kind-dossier", "word-table"]
     assert seen_cmds[1][:3] == ("kinds", "sources", "matching")
 
     # 3. Brand-new template not in DB yet keeps `capabilities`
@@ -244,7 +245,7 @@ def test_kind_sources_injects_capabilities_and_template_sources(
 
     monkeypatch.setattr(rt, "flashtap_cli", fake_missing)
     got3 = rt.kind_sources(BRIEF)
-    assert [s.name for s in got3] == ["generators", "capabilities"]
+    assert [s.name for s in got3] == ["generators", "capabilities", "schema"]
 
     # 4. Explicit base_template failure raises instead of swallowing
     with pytest.raises(RuntimeError, match="template sources could not be made"):
@@ -254,7 +255,7 @@ def test_kind_sources_injects_capabilities_and_template_sources(
     monkeypatch.setattr(settings, "authoring_flashtap_dir", lambda: str(tmp_path / "absent"))
     with _loopback_flashtap({("GET", "/api/v1/templates/capabilities"): (200, CAPS)}) as (base, _seen):
         got4 = rt.kind_sources({**BRIEF, "_flashtap_url": base})
-    assert [s.name for s in got4] == ["generators", "capabilities"]
+    assert [s.name for s in got4] == ["generators", "capabilities", "schema"]
 
 
 def test_verification_report_formatting_and_gating(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -848,7 +849,7 @@ def test_remaining_edge_cases_for_save_verify_and_render_checks(
         "flashtap_cli",
         lambda *a, **k: _done(json.dumps(CAPS)) if a[:2] == ("templates", "capabilities") else _done(),
     )
-    assert [s.name for s in rt.kind_sources(BRIEF)] == ["generators", "capabilities"]
+    assert [s.name for s in rt.kind_sources(BRIEF)] == ["generators", "capabilities", "schema"]
 
     # _save_to_throwaway_home return variants (note, empty stdout, non-JSON, flat int version, non-dict)
     tpl = tmp_path / "m.json"
@@ -1415,7 +1416,7 @@ def test_a_template_that_draws_from_overlays_gets_them_in_its_throwaway_home(
 
 def test_a_generator_change_request_names_the_generator_and_is_not_filed_twice(db_session: Session) -> None:
     session: Any = type("S", (), {"artifact": None, "sources": {"capabilities": json.dumps(CAPS)}, "state": {}})()
-    _preview, binding = rt.author_tools(session)
+    _preview, binding, *_search = rt.author_tools(session)
     assert isinstance(binding, ToolBinding)
     assert binding.replay_recorded is not None
     assert binding.group == "preview"
@@ -1453,9 +1454,9 @@ def test_a_new_template_gets_a_live_example_and_a_generator_index(monkeypatch: p
     monkeypatch.setattr(rt, "flashtap_cli", lambda *a, **k: _done(code=1))
     with _loopback_flashtap(routes) as (base, _seen):
         got = rt.kind_sources({**BRIEF, "_flashtap_url": base})
-    assert [s.name for s in got] == ["generators", "capabilities", "example"]
+    assert [s.name for s in got] == ["generators", "capabilities", "schema", "example"]
     assert "flashtap.pool_pick@1 |" in got[0].text
-    assert json.loads(got[2].text) == spec
+    assert json.loads(got[3].text) == spec
 
 
 def test_a_flashtap_restart_is_waited_out(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1473,3 +1474,82 @@ def test_a_flashtap_restart_is_waited_out(monkeypatch: pytest.MonkeyPatch) -> No
     with _loopback_flashtap({("GET", "/x"): (200, {"ok": True})}) as (base, _seen):
         assert rt._http_json("GET", f"{base}/x")[1] == {"ok": True}
     assert len(calls) == 3
+
+
+def test_templates_are_searched_by_meaning_and_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    def spec(title: str) -> dict[str, Any]:
+        return {"title": title, "description": "", "curriculum": {"skills": [{"skill": "a.b.c"}]}, "steps": []}
+
+    embedded: list[str] = []
+
+    def embed(texts: list[str]) -> Any:
+        embedded.extend(texts)
+        return np.array([[1.0, 0.0] if "coins" in t else [0.0, 1.0] for t in texts], dtype=np.float32)
+
+    routes = {
+        ("GET", "/api/v1/templates"): (
+            200,
+            [
+                {"id": "money", "status": "live", "latest_version": 1},
+                {"id": "cats", "status": "draft", "latest_version": 2},
+                {"id": "gone", "status": "retired", "latest_version": 1},
+            ],
+        ),
+        ("GET", "/api/v1/templates/money"): (200, {"latest": {"spec": spec("Count coins")}}),
+        ("GET", "/api/v1/templates/cats"): (200, {"latest": {"spec": spec("Find the cat")}}),
+    }
+    monkeypatch.setattr(templatesearch, "embedder", lambda: embed)
+    monkeypatch.setattr(templatesearch, "cache_path", lambda: tmp_path / "vectors.json")
+    with _loopback_flashtap(routes) as (base, _seen):
+        session: Any = type("S", (), {"brief": {**BRIEF, "_flashtap_url": base}})()
+        find, read = rt.template_tools(session)
+        ctx: Any = None
+        first = find.handler(ctx, {"query": "adding coins"}).text
+        find.handler(ctx, {"query": "adding coins"})
+        shown = read.handler(ctx, {"id": "cats"}).text
+    assert first.index("`money`") < first.index("`cats`")
+    assert "gone" not in first
+    assert sum("Count coins" in t for t in embedded) == 1  # cached
+    assert json.loads(shown)["title"] == "Find the cat"
+
+
+def test_picture_names_are_a_source_when_flashtap_lists_them() -> None:
+    reply = {("GET", "/api/v1/templates/pictures"): (200, {"pictures": ["cat", "kite"]})}
+    with _loopback_flashtap(reply) as (base, _seen):
+        got = rt._picture_names({"flashtap_url": base})
+    assert got is not None
+    assert (got.name, got.text) == ("pictures", "cat\nkite")
+    with _loopback_flashtap({}) as (base, _seen):
+        assert rt._picture_names({"flashtap_url": base}) is None
+
+
+def test_an_edit_may_quote_the_json_compactly_but_not_ambiguously() -> None:
+    art = {"id": "t", "steps": [{"choices": 2, "label": "a b"}, {"choices": 3, "label": "c"}]}
+    out, errs = rt.apply_patch(
+        {}, art, {"changes": [{"before": '"choices":2,"label":"a b"', "after": '"choices": 4, "label": "z"'}]}
+    )
+    assert errs == []
+    assert out["steps"][0] == {"choices": 4, "label": "z"}
+    for before in ('"choices"', '"label":"a', '"missing":1', ""):
+        assert rt.apply_patch({}, art, {"changes": [{"before": before, "after": "x"}]})[1]
+
+
+def test_a_failed_edit_shows_where_it_was_aiming() -> None:
+    art = {"id": "t", "steps": [{"choices": 2, "label": "a b"}, {"choices": 2, "label": "c"}]}
+    _, errs = rt.apply_patch({}, art, {"changes": [{"before": '"label":"a b","choices":2', "after": "x"}]})
+    assert "Keys are sorted" in errs[0]
+    assert '"label": "a b"' in errs[0]
+    _, errs = rt.apply_patch({}, art, {"changes": [{"before": '"choices":2', "after": "x"}]})
+    assert "found 2" in errs[0]
+    assert "unique" in errs[0]
+    _, errs = rt.apply_patch({}, art, {"changes": [{"before": '"nothing"', "after": "x"}]})
+    assert "none of its strings" in errs[0]
+
+
+def test_an_edit_never_cuts_a_number_and_hints_quote_the_stored_text() -> None:
+    art = {"id": "t", "choices": 25}
+    for before in ('"choices":2', '"choices": 2', "5"):
+        assert rt.apply_patch({}, art, {"changes": [{"before": before, "after": "x"}]})[1]
+    changes = [{"before": '"t"', "after": '"changed"'}, {"before": '"id":"zz"', "after": "x"}]
+    _, errs = rt.apply_patch({}, art, {"changes": changes})
+    assert "changed" not in errs[0]

@@ -28,8 +28,10 @@ from typing import Any, cast
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
+from strata_python.templates import RoundTemplate
 
 from strataagent import artifacts, clients, settings
+from strataagent.authoring import templatesearch
 from strataagent.authoring.diagnostics import complaints_of
 from strataagent.authoring.kind import (
     REPORT_FAULTS,
@@ -64,6 +66,11 @@ until the programmatic verifier and both readers agree it is done. You do not gr
 
 First call `Read` / `Grep` on the sources listed in your brief:
 - `example`, when present (a new template), is a finished template: read it whole and write yours in the same shape.
+- `schema` is the JSON Schema of a whole template: `Grep` it for any field you are unsure of, and after a `schema`
+  error from `check`, rather than guessing.
+- `find_templates` searches the templates Flashtap already holds; `read_template` shows one. Look for the closest skill
+  or kind of question before choosing a generator and writing.
+- `pictures`, when present, lists every picture already drawn, by name: `Grep` it rather than guess a name.
 - `generators` lists every generator on one line: pick from it, then `Grep` `capabilities` for that ref only.
 - `capabilities` holds every registered Python generator (`ref`, `version`, `allowed_mechanics`, `allowed_scoring`,
   `params_schema`, `data_schema`, `extensions_schema`, and `placeholders` when provided), the available `input_sources`, and
@@ -101,6 +108,14 @@ How to work, with few turns:
    every criterion. Passing drafts are saved to Flashtap as immutable `draft` revisions for a person to promote to `live` on
    `/kinds` — never assume your draft is live. If the brief requires a generator, mechanic, or input source that `capabilities`
    does not provide, file `RequestGeneratorChange`, or try at least three versions or explain what is missing and call `Complete` with status 'blocked'.
+
+Readers reject the same faults again and again, so clear these before the first reading:
+- the answer can be picked without the skill: it is the longest, the only one with a capital, comma or given letter, shares
+  a word with the question, or is said aloud before the tap. An aid that speaks the answer (`read_aloud`, `say_on_hover`)
+  is itself the fault, so turning it off on that step is a fix, not hiding a problem;
+- a wrong tile is also arguably right, or a rule in a hint is stated as absolute when it has exceptions;
+- later steps do not take an aid away or ask anything new;
+- the wrong-tap line does not say what is wrong with the tile tapped, or the line does not suit that step's question.
 
 Never get a pass by hiding a problem. Do not remove or water down wording, a step, an aid, a choice, a trap or a level of
 difficulty only to silence a finding, and do not swap a line that names what was tapped for a vaguer one. A person must be
@@ -373,19 +388,59 @@ def canonical(artifact: Any) -> str:
     return json.dumps(artifact, indent=2, sort_keys=True, ensure_ascii=False)
 
 
+_JSON_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|[{}\[\]:,]|[^\s"{}\[\]:,]+')
+
+
+def _found(text: str, before: str) -> list[tuple[int, int]]:
+    """Where `before` stands in `text`: exactly, else with any spacing between its JSON tokens. The canonical text puts
+    one key a line, and authors quote it compactly."""
+    if not before:
+        return []
+    # A fragment that stops inside a number would leave its other digits behind: `2` is not found in `25`.
+    lead = r"(?<![\d.])" if before[0].isdigit() else ""
+    tail = r"(?![\d.])" if before[-1].isdigit() else ""
+    exact = [m.span() for m in re.finditer(lead + re.escape(before) + tail, text)]
+    if exact:
+        return exact
+    tokens = _JSON_TOKEN.findall(before)
+    if not tokens:
+        return []
+    # A quote left over means the fragment cuts a string in two: there is nothing safe to match loosely.
+    if _JSON_TOKEN.sub("", before).strip():
+        return []
+    return [m.span() for m in re.finditer(lead + r"\s*".join(map(re.escape, tokens)) + tail, text)]
+
+
+def _near(text: str, before: str) -> str:
+    """The lines of `text` around what `before` was after, so that the next edit can quote them."""
+    lines = text.splitlines()
+    # The longest quoted string that the template holds says most about where the author was aiming.
+    held = sorted((t for t in _JSON_TOKEN.findall(before) if t.startswith('"') and t in text), key=len, reverse=True)
+    hits = [i for i, line in enumerate(lines) if held and held[0] in line][:3]
+    if not hits:
+        return "none of its strings are in the template: read the text the last write returned"
+    return " ... ".join("\n" + "\n".join(lines[max(0, i - 2) : i + 3]) for i in hits)
+
+
 def apply_patch(_brief: Mapping[str, Any], artifact: Any, patch: dict[str, Any]) -> tuple[Any, list[str]]:
     text = canonical(artifact)
     changes = cast(list[dict[str, Any]], patch.get("changes") or [])
     if not changes:
         return artifact, ["give at least one change"]
     errs: list[str] = []
+    held_text = text  # what the author holds: a refused batch changes nothing, so hints quote this
     for i, c in enumerate(changes, 1):
         before, after = str(c.get("before", "")), str(c.get("after", ""))
-        n = text.count(before) if before else 0
-        if n != 1:
-            errs.append(f"change {i}: `before` must occur exactly once in the template JSON (found {n})")
+        spans = _found(text, before)
+        if len(spans) != 1:
+            why = "Add a neighbouring line so that it is unique. " if spans else ""
+            errs.append(
+                f"change {i}: `before` must occur exactly once in the template JSON (found {len(spans)}). {why}"
+                f"Keys are sorted, one a line. Closest text: {_near(held_text, before)}"
+            )
         else:
-            text = text.replace(before, after)
+            start, end = spans[0]
+            text = text[:start] + after + text[end:]
     if errs:
         return artifact, errs
     try:
@@ -480,6 +535,25 @@ def _example_template(brief: Mapping[str, Any]) -> Source | None:
     return None
 
 
+def _picture_names(brief: Mapping[str, Any]) -> Source | None:
+    """The pictures Flashtap holds, so that an author looks a name up instead of guessing at it."""
+    base = _flashtap_url(brief)
+    if base is None:
+        return None
+    url = f"{base}/api/v1/templates/pictures"
+    try:
+        names = cast(list[str], cast(dict[str, Any], _http_json("GET", url)[1])["pictures"])
+    except (RuntimeError, KeyError, TypeError):
+        return None  # an author can still work without it
+    return Source(
+        name="pictures",
+        why="Every picture that is already drawn, one name a line: `Grep` it before naming one.",
+        text="\n".join(names),
+        media_type="text/plain",
+        provenance={"repo": "flashtap", "url": url},
+    )
+
+
 def kind_sources(brief: Mapping[str, Any]) -> list[Source]:
     """Return discovered `capabilities` plus template sources (`--template-file` or DB fallback)."""
     caps, prov = load_capabilities(brief)
@@ -499,6 +573,16 @@ def kind_sources(brief: Mapping[str, Any]) -> list[Source]:
             provenance=prov,
         ),
     ]
+    sources.append(
+        Source(
+            name="schema",
+            why="The JSON Schema of a whole template: every field, which are required and what each accepts.",
+            text=json.dumps(RoundTemplate.model_json_schema(), indent=1),
+            media_type="application/json",
+            provenance={"package": "strata-python"},
+        )
+    )
+    sources.extend(filter(None, [_picture_names(brief)]))
     tid = _template_id(brief)
     base_template = brief.get("base_template")
     if _flashtap_url(brief) is not None and not _flashtap_exe().is_file():
@@ -1213,6 +1297,64 @@ def _generator_change(session: Any, args: Mapping[str, Any]) -> dict[str, str] |
     }
 
 
+def template_tools(session: Any) -> list[ToolSpec]:
+    """Looking through the templates Flashtap already holds: how others practise a skill, and in what shape."""
+
+    def base() -> str:
+        url = _flashtap_url(session.brief)
+        if url is None:
+            raise RuntimeError("Templates can only be searched where Flashtap is running.")
+        return url
+
+    def get(url: str) -> Any:
+        return _http_json("GET", url)[1]
+
+    def find(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        query = str(args.get("query") or "").strip()
+        if not query:
+            return ToolResult("Say what to look for in `query`.", is_error=True)
+        try:
+            return ToolResult(
+                templatesearch.search(base(), query, get, templatesearch.embedder(), templatesearch.cache_path())
+            )
+        except Exception as exc:  # a model or Flashtap that is away must not end the run
+            return ToolResult(f"The search failed: {exc}", is_error=True)
+
+    def read(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        tid = str(args.get("id") or "").strip()
+        try:
+            got = cast(dict[str, Any], get(f"{base()}/api/v1/templates/{urllib.parse.quote(tid, safe='')}"))
+            spec = cast(dict[str, Any], got.get("latest") or got.get("live") or {}).get("spec")
+        except RuntimeError as exc:
+            return ToolResult(str(exc), is_error=True)
+        return ToolResult(json.dumps(spec, indent=1, ensure_ascii=False))
+
+    def text(name: str, description: str) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {name: {"type": "string", "description": description}},
+            "required": [name],
+        }
+
+    return [
+        ToolSpec(
+            name="find_templates",
+            description=(
+                "Search Flashtap's existing templates by meaning, such as a skill, what the learner does or a kind of "
+                "question. Shows each match's generator, skills and steps."
+            ),
+            parameters=text("query", "What to look for, in a few words."),
+            handler=find,
+        ),
+        ToolSpec(
+            name="read_template",
+            description="The whole JSON of one template that `find_templates` listed, to copy its shape or step ladder.",
+            parameters=text("id", "The template's id."),
+            handler=read,
+        ),
+    ]
+
+
 def author_tools(session: Any) -> list[ToolSpec | ToolBinding]:
     """`preview`, and the way out when what the brief asks for is in the generator and not the template."""
 
@@ -1272,7 +1414,11 @@ def author_tools(session: Any) -> list[ToolSpec | ToolBinding]:
         read_only=False,
     )
     # The same group as `preview`, so a run that began before this tool existed still rebuilds.
-    return [*preview_tools(session), ToolBinding(spec=spec, group="preview", replay_recorded=restore)]
+    return [
+        *preview_tools(session),
+        ToolBinding(spec=spec, group="preview", replay_recorded=restore),
+        *template_tools(session),
+    ]
 
 
 def sanity_passes(v: Verdict) -> tuple[bool, list[str]]:
