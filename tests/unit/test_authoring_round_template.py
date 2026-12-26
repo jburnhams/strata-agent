@@ -1532,3 +1532,15 @@ def test_an_edit_may_quote_the_json_compactly_but_not_ambiguously() -> None:
     assert out["steps"][0] == {"choices": 4, "label": "z"}
     for before in ('"choices"', '"label":"a', '"missing":1', ""):
         assert rt.apply_patch({}, art, {"changes": [{"before": before, "after": "x"}]})[1]
+
+
+def test_a_failed_edit_shows_where_it_was_aiming() -> None:
+    art = {"id": "t", "steps": [{"choices": 2, "label": "a b"}, {"choices": 2, "label": "c"}]}
+    _, errs = rt.apply_patch({}, art, {"changes": [{"before": '"label":"a b","choices":2', "after": "x"}]})
+    assert "keys are sorted" in errs[0]
+    assert '"label": "a b"' in errs[0]
+    _, errs = rt.apply_patch({}, art, {"changes": [{"before": '"choices":2', "after": "x"}]})
+    assert "found 2" in errs[0]
+    assert "unique" in errs[0]
+    _, errs = rt.apply_patch({}, art, {"changes": [{"before": '"nothing"', "after": "x"}]})
+    assert "none of its strings" in errs[0]

@@ -408,6 +408,17 @@ def _found(text: str, before: str) -> list[tuple[int, int]]:
     return [m.span() for m in re.finditer(r"\s*".join(map(re.escape, tokens)), text)]
 
 
+def _near(text: str, before: str) -> str:
+    """The lines of `text` around what `before` was after, so that the next edit can quote them."""
+    lines = text.splitlines()
+    # The longest quoted string that the template holds says most about where the author was aiming.
+    held = sorted((t for t in _JSON_TOKEN.findall(before) if t.startswith('"') and t in text), key=len, reverse=True)
+    hits = [i for i, line in enumerate(lines) if held and held[0] in line][:3]
+    if not hits:
+        return "none of its strings are in the template: read the text the last write returned"
+    return " ... ".join("\n" + "\n".join(lines[max(0, i - 2) : i + 3]) for i in hits)
+
+
 def apply_patch(_brief: Mapping[str, Any], artifact: Any, patch: dict[str, Any]) -> tuple[Any, list[str]]:
     text = canonical(artifact)
     changes = cast(list[dict[str, Any]], patch.get("changes") or [])
@@ -418,7 +429,11 @@ def apply_patch(_brief: Mapping[str, Any], artifact: Any, patch: dict[str, Any])
         before, after = str(c.get("before", "")), str(c.get("after", ""))
         spans = _found(text, before)
         if len(spans) != 1:
-            errs.append(f"change {i}: `before` must occur exactly once in the template JSON (found {len(spans)})")
+            why = "add a neighbouring line so that it is unique" if spans else "keys are sorted, one a line"
+            errs.append(
+                f"change {i}: `before` must occur exactly once in the template JSON (found {len(spans)}): {why}. "
+                f"Closest text: {_near(text, before)}"
+            )
         else:
             start, end = spans[0]
             text = text[:start] + after + text[end:]
