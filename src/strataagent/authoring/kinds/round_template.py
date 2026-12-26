@@ -111,7 +111,8 @@ How to work, with few turns:
 
 Readers reject the same faults again and again, so clear these before the first reading:
 - the answer can be picked without the skill: it is the longest, the only one with a capital, comma or given letter, shares
-  a word with the question, or is said aloud before the tap (turn off `read_aloud` and `say_on_hover` where that gives it away);
+  a word with the question, or is said aloud before the tap. An aid that speaks the answer (`read_aloud`, `say_on_hover`)
+  is itself the fault, so turning it off on that step is a fix, not hiding a problem;
 - a wrong tile is also arguably right, or a rule in a hint is stated as absolute when it has exceptions;
 - later steps do not take an aid away or ask anything new;
 - the wrong-tap line does not say what is wrong with the tile tapped, or the line does not suit that step's question.
