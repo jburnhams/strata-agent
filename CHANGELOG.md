@@ -5,7 +5,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 ## 2026-12-26
 
 **Round review says a marker's code is not shown to the learner.** Reviews of the first MEP rounds reported `(off_by_one)` as learner-facing text, and a badly shaped reviewer answer as a right answer refused.
-- `roundreview/kit.py`: Solve's reply labels the code, and says when the answer was not in the board's shape.
+- `roundreview/kit.py`: Solve's reply labels the code; an answer the board could not have sent is refused, not marked wrong.
 - `tests/unit/test_round_review.py`: the same.
 
 **Etch drawings record their moving parts.** Jonathan: the drawing agent should tag parts as it draws.

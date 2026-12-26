@@ -228,7 +228,7 @@ Marker = Callable[[str, Mapping[str, Any]], Mapping[str, Any]]
 def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tuple[bool, str]:
     """Whether `answer` is right for the round, and what a learner would hear: an option id for a choose round, a mapping
     of place id to piece ids for a place round, and for any other round the answer as a string (parts joined by `+`,
-    in any order)."""
+    in any order). A marker's code is included, labelled as something the learner is not shown."""
     k = cast(Json, r["key"])
     if k["kind"] == "choose":
         opt = next((o for o in k["options"] if o["id"] == str(answer)), None)
@@ -248,14 +248,12 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
                 return True, str(k.get("done_feedback") or "")
             if verdict["reason"] in UNMARKED:
                 return False, f"Not marked: the game records this answer without judging it ({verdict['reason']})."
-            # Said outright: a reviewer otherwise reports the code as words the learner reads, and a badly shaped
-            # answer of its own as a right answer the game refused.
-            shape = (
-                " The answer was not in the shape the board sends (ShowRound gives it), so this says nothing about it."
-                if verdict["reason"] == "invalid_value"
-                else ""
-            )
-            return False, f"Not yet. [Marker's code, which the learner is never shown: {verdict['reason']}]{shape}"
+            # A shape the board never sends (`invalid_value` from `strata_python` markers) is the reviewer's slip,
+            # not a wrong answer: refused like any other malformed answer, so nothing records it as an attempt.
+            if verdict["reason"] == "invalid_value":
+                raise ValueError("that is not the shape the board sends; answer in the shape ShowRound gives")
+            # Said outright: a reviewer otherwise reports the code as words the learner reads.
+            return False, f"Not yet. [Marker's code, which the learner is never shown: {verdict['reason']}]"
         if k.get("answer") is None:  # a kit from a Flashtap that cannot mark: say so, never call an answer wrong
             return False, "Not marked: this round's kit holds no answer. Judge it from ShowRound and Screenshot."
         given = "+".join(map(str, cast(list[Any], answer))) if isinstance(answer, list) else str(answer)
