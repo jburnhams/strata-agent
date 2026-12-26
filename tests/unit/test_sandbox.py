@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -493,3 +494,40 @@ def test_hints_come_from_the_task_and_cover_every_runner_message(monkeypatch: py
     assert not got.ok
     assert got.error.endswith("do less per call")
     assert "do less per call" not in nothing.error
+
+
+@pytest.mark.skipif(not sandbox.available("monty"), reason="needs Monty")
+def test_a_job_sets_its_own_time_for_a_call():
+    s = sandbox.CodeSession(engine="monty", limits=sandbox.Limits(turn_s=0.5))
+    try:
+        assert "time" in s.run("while True:\n    pass").error.lower()
+        assert s.run("1 + 1").ok
+    finally:
+        s.close()
+
+
+@pytest.mark.skipif(not sandbox.available("monty"), reason="needs Monty")
+def test_an_idle_worker_is_killed_at_its_lifetime_and_the_next_call_starts_fresh():
+    s = sandbox.CodeSession(engine="monty", limits=sandbox.Limits(lifetime_s=1.5))
+    try:
+        assert s.run("x = 41").ok
+        pid = s._inner._session.worker_pid  # pyright: ignore
+        time.sleep(2)
+        if sys.platform == "linux":
+            status = Path(f"/proc/{pid}/status")
+            assert not status.exists() or "State:\tZ" in status.read_text()
+        assert "lifetime" in s.run("x").error
+        assert s.run("2").ok
+    finally:
+        s.close()
+
+
+@pytest.mark.skipif(not sandbox.available("monty"), reason="needs Monty")
+def test_the_lifetime_ends_a_call_that_is_still_running():
+    s = sandbox.CodeSession(engine="monty", limits=sandbox.Limits(turn_s=30, lifetime_s=1))
+    try:
+        started = time.monotonic()
+        assert "lifetime" in s.run("while True:\n    pass").error
+        assert time.monotonic() - started < 10
+    finally:
+        s.close()

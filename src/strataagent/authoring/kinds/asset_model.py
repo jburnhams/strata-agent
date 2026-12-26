@@ -11,11 +11,13 @@ is offered to it as a host module) or **eryx** (CPython in WebAssembly, with the
 model to `asset_host.py`, which checks, exports and draws it natively. Each run draws one from `model_sandbox` and keeps
 it in its brief as `_sandbox`, so the two can be compared."""
 
+import contextlib
 import hashlib
 import importlib
 import json
 import os
 import secrets
+import signal
 import subprocess
 import sys
 import tempfile
@@ -160,19 +162,33 @@ def _run_host(engine: str, kit: Path, work: Path, views: str) -> str:
     path = os.pathsep.join(str(p) for p in (kit, kit / "src", _site_packages(kit)))
     env = {"PYTHONPATH": path, "HOME": str(work), "LC_ALL": "C.UTF-8", "PATH": str(Path(sys.executable).parent)}
     env |= {k: v for k, v in os.environ.items() if k.upper() == "SYSTEMROOT"}  # Windows cannot start without it
-    try:
-        ran = subprocess.run(  # noqa: S603 - fixed argv; only model.py's text is the model's
-            [sys.executable, "-P", str(HOST), engine, str(work), views, str(HOST_MEMORY)],
-            cwd=work,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=TIMEOUT_S,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return f"it ran longer than {TIMEOUT_S} s"
-    return "\n".join(ran.stderr.strip().splitlines()[-4:]) or f"it stopped with exit {ran.returncode}"
+    argv = [sys.executable, "-P", str(HOST), engine, str(work), views, str(HOST_MEMORY), str(TIMEOUT_S)]
+    # Its own process group: the host starts Monty's worker, and killing only the host would leave that running.
+    with subprocess.Popen(  # noqa: S603 - fixed argv; only model.py's text is the model's
+        argv,
+        cwd=work,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    ) as ran:
+        try:
+            _, stderr = ran.communicate(timeout=TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            return f"it ran longer than {TIMEOUT_S} s"
+        finally:
+            _kill_group(ran)
+    return "\n".join(stderr.strip().splitlines()[-4:]) or f"it stopped with exit {ran.returncode}"
+
+
+def _kill_group(host: subprocess.Popen[str]) -> None:
+    """Kills the host and whatever it started. Windows has no process groups: there only the host is killed."""
+    if sys.platform == "win32":
+        host.kill()
+        return
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(host.pid, signal.SIGKILL)
 
 
 @lru_cache(maxsize=8)
