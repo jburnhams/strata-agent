@@ -274,7 +274,7 @@ def sources(_brief: Mapping[str, Any]) -> list[Source]:
             name,
             why,
             path.read_text("utf-8"),
-            provenance={"repo": "jburnhams/strata-threedee", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()},
+            provenance={"repo": "jburnhams/strata-agent", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()},
         )
         for name, why, path in files
     ]

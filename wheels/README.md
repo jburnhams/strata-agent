@@ -13,4 +13,4 @@ python-fcl's source to come from GitHub (it has no sdist on PyPI); the workflow 
 A program that runs the kit, such as strata-agent's `asset_model`, points at such a folder; make it again after the kit
 or the wheels change.
 
-Until the workflow has run on this repository's `main`, pass `--wheels` with a `wheels-*` release of strata-threedee downloaded.
+CI downloads the release `ci.yml` names: move it after publishing a newer one.
