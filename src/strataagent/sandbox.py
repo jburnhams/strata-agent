@@ -57,8 +57,9 @@ from strataagent import artifacts
 from strataagent.review import tools as review_tools
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
-TIMEOUT_S = 10  # the default time for one call into a sandbox (a turn)
-LIFETIME_S = 3600  # the default time one sandbox may live, busy or idle
+# The limits are there to stop a runaway, not slow work, so they are far above what real work takes on a busy machine.
+TIMEOUT_S = 600  # the default time for one call into a sandbox (a turn)
+LIFETIME_S = 6 * 3600  # the default time one sandbox may live, busy or idle
 MAX_OUTPUT = 150_000
 MAX_CODE = 20_000
 # The most host-function calls (tool calls from code) one call may make: a loop that calls one per item still ends.

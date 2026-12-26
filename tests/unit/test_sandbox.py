@@ -16,6 +16,12 @@ from strataagent.tools import ToolContext
 RUNNERS = ["monty", "subprocess"]
 
 
+@pytest.fixture(autouse=True)
+def short_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real time per call is minutes; a test of an endless loop should not wait that long."""
+    monkeypatch.setattr(sandbox, "TIMEOUT_S", 10)
+
+
 def _session(name: str, prelude: str = "") -> sandbox.RunnerSession:
     r = sandbox.RUNNERS[name]
     if not r.available():
