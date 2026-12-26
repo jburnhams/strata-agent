@@ -296,6 +296,7 @@ def test_cancel_stops_a_running_drawing_and_an_unknown_one_is_a_404(api: TestCli
 def test_the_brief_keeps_elements_labels_forbidden_content_and_relations_for_the_judge():
     definition = DrawingDefinition.model_validate(request_body()["definition"])
     kind, brief = compile_brief(definition, authoring_kind="diagram_shapes", look="storybook")
+    assert "data-moves" not in brief["overview"]  # shapes cannot carry the marks
     assert kind.name == "diagram_shapes"
     assert brief["width"] == 256
     assert [e["id"] for e in brief["elements"]] == ["hen"]
@@ -311,6 +312,7 @@ def test_the_brief_keeps_elements_labels_forbidden_content_and_relations_for_the
     body = request_body()["definition"]
     body["picture"]["elements"].append({"id": "barn", "what": "a red barn"})
     _, two = compile_brief(DrawingDefinition.model_validate(body), authoring_kind="diagram_svg")
+    assert 'data-moves="wheel|hinge' in two["overview"]
     assert two["relations"][0]["relation"] == "left_of"
     with pytest.raises(ValueError, match="only diagram_svg or diagram_shapes"):
         compile_brief(definition, authoring_kind="round_spec")

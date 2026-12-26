@@ -4,6 +4,9 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-26
 
+**Etch drawings record their moving parts.** Jonathan: the drawing agent should tag parts as it draws.
+- `etch/adapter.py`: the brief of an Etch drawing asks for `data-moves`, `data-pivot` and friends on parts that move; Etch (strata-etch PR 77) proposes them for approval.
+- Etch uses `diagram_svg` by default. `diagram_shapes` writes its document from shapes, so it cannot carry the marks yet.
 **Tuppence, the robot postie of strata-game's Post Island, as a kit program.** Asked: use Etch's models in the game, and add what it lacks; its only robot was a boxy purple one.
 - **new** `movers/robot-postie.py`: a round teal robot, 0.69 m tall, with two headlamps, a cap, a satchel of letters and wheels that turn. Filed in Etch as a candidate (`robot`, variant `postie`).
 
