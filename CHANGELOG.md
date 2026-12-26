@@ -2,6 +2,17 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-26
+
+**asset_model: an endless model program no longer leaves a process spinning.** Asked from a runaway process alert.
+- `authoring/kinds/asset_model.py`: the host runs in its own process group, which is killed at the time limit; before, only the host was, and Monty's worker kept running.
+- `authoring/asset_host.py`: the Monty session also has the time limit itself (`max_feed_duration_secs`).
+- `tests/unit/test_authoring_asset_model.py`: the endless-program test checks nothing is left running (it fails on the old code).
+- `docs/asset-models.md`: says so.
+- `sandbox.py`: every sandbox now has a time per call and a maximum lifetime (**new** `Limits`, 10 s and 1 h by default), which a job sets for itself on `CodeSession`. A Monty worker is killed at its lifetime, busy or idle; eryx and QuickJS, which run inside our process, are discarded at their next call.
+- `authoring/asset_host.py`: the host also ends itself shortly after its time limit, if nothing else has.
+- `tests/unit/test_sandbox.py`: tests for both limits.
+
 ## 2026-12-25 (errors stay where they happen)
 
 **strata-react 3.11.2 (branch `claude/project-thread-738ib8`)**
