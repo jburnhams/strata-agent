@@ -109,6 +109,13 @@ How to work, with few turns:
    `/kinds` — never assume your draft is live. If the brief requires a generator, mechanic, or input source that `capabilities`
    does not provide, file `RequestGeneratorChange`, or try at least three versions or explain what is missing and call `Complete` with status 'blocked'.
 
+Readers reject the same faults again and again, so clear these before the first reading:
+- the answer can be picked without the skill: it is the longest, the only one with a capital, comma or given letter, shares
+  a word with the question, or is said aloud before the tap (turn off `read_aloud` and `say_on_hover` where that gives it away);
+- a wrong tile is also arguably right, or a rule in a hint is stated as absolute when it has exceptions;
+- later steps do not take an aid away or ask anything new;
+- the wrong-tap line does not say what is wrong with the tile tapped, or the line does not suit that step's question.
+
 Never get a pass by hiding a problem. Do not remove or water down wording, a step, an aid, a choice, a trap or a level of
 difficulty only to silence a finding, and do not swap a line that names what was tapped for a vaguer one. A person must be
 able to see what is wrong. When a finding comes from generator code, drawing or content that a template cannot change,
