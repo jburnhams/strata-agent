@@ -3,7 +3,7 @@
 The approach and the tools are USDCraft's (https://github.com/NVlabs/USDCraft, Apache-2.0): write a program, compile and
 check it, look at renders from any angle and pose, repair, finish. The prompt below is adapted from its generation task
 (`usdcraft/generation/prompt.py`, Copyright (c) 2026 NVIDIA Corporation and affiliates, Apache-2.0) and rewritten for our
-kit and this engine; its SDK is not used. The kit is strata-threedee's `modelkit`, named by the `model_kit_dir` setting.
+kit and this engine; its SDK is not used. The kit is this repository's `modelkit/`; the `model_kit_dir` setting names another checkout that has one.
 
 The brief is `{"name": "swing", "brief": "what it is and what should move"}`; the artifact is `{"code": "<model.py>"}`.
 The program is the model's own Python, so it only ever runs in a sandbox: **Monty** (a Python interpreter in Rust; the kit
@@ -25,6 +25,8 @@ from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
+
+from strata_python import oslib
 
 from strataagent import artifacts, settings
 from strataagent.authoring.kind import Kind, Source, no_hiding, register
@@ -90,13 +92,18 @@ How to work.
 )
 
 
+# This checkout: `modelkit/` sits beside `src/`, and its libraries are in the `kit` dependency group. An installed wheel has
+# neither, so it needs `model_kit_dir`.
+CHECKOUT = Path(__file__).resolve().parents[4]
+
+
 def kit_dir() -> Path:
     raw = settings.model_kit_dir()
-    if not raw:
-        raise ValueError("asset_model needs the model kit: set model_kit_dir (docs/asset-models.md).")
-    kit = Path(raw).expanduser().resolve()
+    kit = Path(raw).expanduser().resolve() if raw else CHECKOUT
     if not (kit / "modelkit").is_dir() or _site_packages(kit) is None:
-        raise ValueError(f"{kit} is not a strata-threedee checkout with its .venv (run `uv sync` there).")
+        raise ValueError(
+            f"{kit} has no model kit with its .venv: set model_kit_dir to a checkout after `uv sync` (docs/asset-models.md)."
+        )
     return kit
 
 
@@ -112,8 +119,7 @@ def site_dir() -> Path:
     site = Path(raw).expanduser().resolve() if raw else None
     if site is None or not (site / "modelkit").is_dir():
         raise ValueError(
-            "eryx needs model_site_dir: a folder made by strata-threedee's `wheels/site.py` "
-            "(or set model_sandbox to monty)."
+            "eryx needs model_site_dir: a folder made by `wheels/site.py` (or set model_sandbox to monty)."
         )
     return site
 
@@ -183,9 +189,12 @@ def _run_host(engine: str, kit: Path, work: Path, views: str) -> str:
 
 
 def _kill_group(host: subprocess.Popen[str]) -> None:
-    """Kills the host and whatever it started. Windows has no process groups: there only the host is killed."""
+    """Kills the host and whatever it started. Windows has no process groups, so there the tree is killed: a venv's python
+    is a launcher with the real one as its child, which holds the pipes open, and killing only the launcher would wait
+    for a runaway program for ever."""
     if sys.platform == "win32":
-        host.kill()
+        if host.poll() is None:  # a finished one's number may already be someone else's
+            oslib.kill_tree(host.pid)
         return
     with contextlib.suppress(ProcessLookupError):
         os.killpg(host.pid, signal.SIGKILL)

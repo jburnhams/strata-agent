@@ -3,7 +3,9 @@
 The `asset_model` authoring kind writes a 3D model, with its joints, as a program. The approach and tools are
 [USDCraft](https://github.com/NVlabs/USDCraft)'s (write, compile and check, render, repair, finish), reimplemented on
 this engine; the prompt is adapted from theirs (Apache-2.0). The program runs on
-[strata-threedee](https://github.com/jburnhams/strata-threedee)'s `modelkit` (its README is what the author reads).
+[`modelkit/`](../modelkit/README.md) (its README is what the author reads). The kit, the other model sources
+([`assets/`](../assets), [`movers/`](../movers), [our own models](../made/README.md)) and the [eryx wheels](../wheels/README.md)
+came from strata-threedee; [Etch](https://github.com/jburnhams/strata-etch) is the library that files and serves what they make.
 
 | USDCraft | here |
 |---|---|
@@ -16,8 +18,8 @@ this engine; the prompt is adapted from theirs (Apache-2.0). The program runs on
 ## Set up
 
 ```bash
-strata-agent set model_kit_dir <strata-threedee checkout, after `uv sync`>
-strata-agent set model_site_dir <folder made there by `python wheels/site.py <folder>`>   # for eryx
+uv sync   # the `kit` group, in the dev dependencies: a checkout needs no other setting
+strata-agent set model_site_dir <folder made by `python wheels/site.py <folder>`>   # for eryx
 strata-agent set model_sandbox 'monty|eryx'   # the default; `monty` or `eryx` alone pins one
 ```
 
@@ -53,4 +55,4 @@ uv run strata-agent submit asset_model swing.json --wait   # the running service
 ```
 
 The author is `claude-code/sonnet` over ACP ([acp.md](acp.md)) unless `--models author=...` says otherwise. The result
-is `{"code": "<model.py>"}`; a person looks at it and adds it to strata-threedee, which builds and files it.
+is `{"code": "<model.py>"}`; a person looks at it, adds it to a pack and builds it, and Etch files it.

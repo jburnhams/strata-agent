@@ -15,7 +15,7 @@ dependencies = [
     # It brings FastAPI, uvicorn and pydantic at the versions it was tested with; [db] adds SQLAlchemy, Alembic and psycopg; [svg] adds the SVG drawing model, guard and renderer (resvg-py, pillow).
     # While 0.x a minor release may break, so cap below the next minor; dependabot moves the lock inside the range.
     "pydantic-monty>=1.7.0",
-    "strata-python[db,svg]>=1.0.30,<2",
+    "strata-python[db,svg]>=1.3.3,<2",
     "tzdata; sys_platform == 'win32'",   # IANA timezone database, needed on Windows for zoneinfo
     "vtracer>=1.0.0",
     "xmlschema>=4.3.2",
@@ -37,6 +37,17 @@ dev = [
     "hypothesis>=6",
     "diff-cover>=9",
     "xgboost-cpu>=3; sys_platform != 'darwin'",   # tests the XGBoost policy of `review-data router` (not on macOS: no CPU wheel, and the plain one needs libomp, absent on the CI runner)
+    { include-group = "kit" },
+]
+# The libraries the model kit, the asset import and our own models are built on (modelkit/, assets/, made/, movers/): not
+# the server's. The `asset_model` authoring kind loads them in its own process.
+kit = [
+    "manifold3d>=3.3",
+    "networkx>=3.6",
+    "python-fcl>=0.7",
+    "strata-python[model3d]>=1.3.3,<2",
+    "trimesh>=4.11",
+    "usd-core>=26.5",
 ]
 
 learn = [
@@ -49,7 +60,7 @@ packages = ["src/strataagent"]
 artifacts = ["src/strataagent/server/static/**"]
 
 [tool.pytest.ini_options]
-pythonpath = ["tests/utils"]
+pythonpath = ["tests/utils", "."]
 strata_env_prefix = "STRATA_AGENT"        # strata-python plugin: STRATA_AGENT_HOME and STRATA_AGENT_DATA point into a tmp dir for every test
 strata_tuning_vars = [
     "STRATA_AGENT_MODELS_URL",
@@ -79,6 +90,10 @@ show_missing = false
 # Measured from the unit suite only (tests/unit). Ratchet this up as coverage improves.
 fail_under = 95
 
+[tool.strata-check]
+# modelkit and assets are linted; their types are not gated (trimesh, fcl and pxr ship none).
+paths = ["src", "tests", "scripts", "modelkit", "assets"]
+
 [tool.ruff]
 line-length = 120
 extend-exclude = ["bench"]  # research driver scripts (bench/README.md): not held to the app's strict style
@@ -95,6 +110,11 @@ ignore = ["E501"]        # the formatter wraps code; long comments and docstring
 "src/strataagent/xmlinspect.py" = ["RUF001", "RUF002"]    # the tree format uses × and box-drawing characters on purpose
 "tests/unit/test_xmlinspect.py" = ["RUF001", "RUF002"]
 "tests/unit/test_diagrams_svg.py" = ["RUF001"]
+# Our own models (made/README.md): seeded `random` scatters leaves and crumbs, names carry the curly apostrophes Etch's do,
+# and flags.py fetches a pinned file (Commons identifies it by SHA-1) and runs rsvg-convert.
+"made/**" = ["S311", "RUF001"]
+"assets/fetch.py" = ["S310"]
+"made/models/flags.py" = ["S310", "S324", "S603", "S607"]
 "tests/**" = ["S101", "S104", "S105", "S106", "S108", "S603", "S607"]    # asserts, fake secrets, tmp paths, subprocess of our own CLI
 
 [tool.pyright]
