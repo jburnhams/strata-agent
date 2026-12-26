@@ -35,13 +35,13 @@ jobs:
     # The code sandbox's subprocess runner uses bubblewrap; Ubuntu 24.04 otherwise refuses the user namespace it needs.
     - name: Let bubblewrap make user namespaces
       run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-    # asset_model's eryx tests need the model kit built for WebAssembly: the folder wheels/site.py makes. The wheels are
-    # strata-threedee's last release until the wheels workflow here has published one.
+    # asset_model's eryx tests need the model kit built for WebAssembly: the folder wheels/site.py makes, from the newest
+    # release of the wheels workflow.
     - name: Model kit for eryx
       env:
         GH_TOKEN: ${{ github.token }}
       run: |-
-        gh release download wheels-6 -R jburnhams/strata-threedee -D "$RUNNER_TEMP/wheels"
+        gh release download wheels-4 -D "$RUNNER_TEMP/wheels"
         python wheels/site.py "$RUNNER_TEMP/model-site" --wheels "$RUNNER_TEMP/wheels"
         echo "STRATA_MODEL_KIT_SITE=$RUNNER_TEMP/model-site" >> "$GITHUB_ENV"
       shell: bash
