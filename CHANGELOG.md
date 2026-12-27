@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-27
 
+**Review tools take brace patterns and say when a filter names nothing.** Asked: fix the reported problems with these tools.
+
+- `repogit.py`, `repotools.py`: `{a,b}` works in `ListFiles`, `ReadFile` and `Grep` (it matched no file); `Grep` names any path or glob that matches no file, which read as "no hits".
+- `review/findings.py`, `followup.py`: a finding refused for its line is told which lines it may use.
+- `tests/unit/test_review_tool_filters.py`.
+
 **The after-run analysis is told what the run had; a preview shows the picture above the question.** Asked: the analysis filed "no diff tool" for reviews that had `FileDiff` and the diff in their first message.
 
 - `engine.py`, `retrospective.py`: a run records the tools offered to it (`tools_offered` in its state), and the analysis is given them; what the run was asked and how it ended are marked where shortened.

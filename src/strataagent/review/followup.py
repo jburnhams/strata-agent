@@ -587,7 +587,8 @@ def gate_followup(
             if inc_file is None or f.line not in inc_file.anchors:
                 problems.append(
                     f"finding {n}: {f.path}:{f.line} is outside <incremental_diff>; on a follow-up review only new "
-                    "delta lines are in scope (except blockers)."
+                    f"delta lines are in scope (except blockers). Its lines there: "
+                    f"{findings_mod.shown_lines(inc_file.anchors if inc_file else frozenset(), f.line)}."
                 )
     expected = set(reconcile_ids)
     updates, u_problems = parse_thread_updates(args.get("thread_updates"))
