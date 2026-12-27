@@ -141,8 +141,16 @@ class ToolSpec:
 
 # The most items one call of a `with_many` tool takes, so one turn cannot run a tool without limit.
 MAX_MANY = 20
+MAX_LABEL = 400  # of each value in a heading
 # Fewer for a tool that shows a picture per item: they all land in the next turn's context.
 MAX_MANY_IMAGES = 8
+
+
+def _labelled(value: Any) -> str:
+    """A value as it heads its answer. A cut is said outright: a reviewer read a silently cut answer back as what it had
+    sent, and reported four coins accepted where it had given six."""
+    text = str(value)
+    return text if len(text) <= MAX_LABEL else f"{text[:MAX_LABEL]}… (cut here)"
 
 
 def with_many(spec: ToolSpec, list_name: str, keys: tuple[str, ...], *, limit: int = MAX_MANY) -> ToolSpec:
@@ -196,7 +204,7 @@ def with_many(spec: ToolSpec, list_name: str, keys: tuple[str, ...], *, limit: i
             one: dict[str, Any] = {keys[0]: item} if scalar else cast(dict[str, Any], item)
             one_args, count = _normalise_args(spec, {**shared, **one})
             normalised += count
-            label = ", ".join(str(one_args[k])[:80] for k in keys[:2] if k in one_args)
+            label = ", ".join(_labelled(one_args[k]) for k in keys[:2] if k in one_args)
             results.append((label, ask(ctx, one_args)))
         return ToolResult(
             text="\n\n".join(f"## {n}. {label}\n{r.text}" for n, (label, r) in enumerate(results, 1)),

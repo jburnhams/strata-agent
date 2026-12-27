@@ -13,6 +13,8 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - Arguments sent as JSON strings are parsed; an over-long finding title is cut, not refused.
 - `run_python` helpers take the tools' own arguments (`glob`, `at`, `match` ...).
 
+**A batched tool call's heading says when it is cut.** Asked: why did a round review report a false finding? The heading echoed the first 80 characters of an answer with no sign of the cut, and the reviewer read it back as what it had sent. The cut is now at 400 characters and says so.
+
 **Code review reports: follow-ups after a merge, `Grep` with paths and globs, false cache alarms.** Asked: fix the faults reported by review runs.
 
 - `review/followup.py`: merging the base branch into a PR put other people's files into the follow-up's scope, and a finding on them was refused as "not a changed file". The scope is now the PR's own files.
