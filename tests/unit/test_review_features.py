@@ -185,7 +185,7 @@ def test_a_registered_method_and_feature_group_join_the_log(db_session: Session)
     try:
         cfg = live.config_of(Rt())
         assert cfg["methods"] == ["repo_guide"]
-        assert live.config_id(cfg).startswith("m/v3s/p1/c15+repo_guide#")
+        assert live.config_id(cfg).startswith("m/v3t/p1/c15+repo_guide#")
         assert live.config_id({**cfg, "diff_format": "unified"}) != live.config_id(
             cfg
         )  # every setting is part of the arm

@@ -21,6 +21,8 @@ v2 text: `SYSTEM_PROMPT` at `6c31cc1`. v1 text: the same variable at `94bae9b`.
 
 `v3s` (2026-12-27): the same prompt as `v3r`; big JSON files are left out of the diff and, with generated files, out of the size limits (`docs/review.md`, "Formats"). Not measured.
 
+`v3t` (2026-12-27): as `v3s`, with the big-change rule extended from JSON to tables, text, HTML, SVG and disassembly. Not measured.
+
 ## Review passes (not a prompt change)
 
 The prompt is unchanged by this entry. `review_passes` (setting; `ReviewRuntime.passes`; `review bench --passes N`) runs the same reviewer N times independently and pools what the passes found (`review/passes.py`: findings in one file within three lines are one point, kept once with the strongest wording; points that more passes saw come first). A pass beyond the first starts only after the first finished and never on a follow-up review; one that fails is recorded and the others still count.

@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-27
 
+**Big changes to more data files are left out of a review.** Jonathan: a big change to certain file types is only mentioned.
+- `review/diff.py`: `DATA_SUFFIXES` adds `.csv`, `.tsv`, `.dat`, `.txt`, `.html`, `.htm`, `.svg`, `.asm`, `.orig`.
+- `reviewdata/live.py`: `v3t`. `docs/review.md`, `docs/review-prompt-changes.md`, tests.
+
 **Big JSON files are left out of a review and do not make a pull request large.** Jonathan: learning-research 125 was called too big over its JSON.
 - `review/diff.py`: a data file over 300 changed lines or 20,000 characters is elided but keeps its anchors; it and generated files are not counted towards the size limits.
 - `review/dispatcher.py`, `review/pipeline.py`: size is the counted lines and files.
