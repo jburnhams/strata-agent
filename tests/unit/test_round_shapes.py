@@ -24,3 +24,13 @@ def test_numbers_sides_and_blanks() -> None:
     assert shapes.fit({"rows": [["2"]]}, {"rows": [[7, 1]]}, bond) == {"rows": [[7, 2]]}
     extra = shapes.fit({"rows": [["1"], ["9"]]}, {"rows": [[7, 1]]}, bond)
     assert extra == {"rows": [[7, 1], [9]]}
+
+
+def test_a_sum_written_without_spaces_and_a_sign_written_as_a_story_word() -> None:
+    example = {"sentences": [["1", "+", "1", "=", "2"]]}
+    assert shapes.fit({"sentences": [["1+1=2"]]}, example, {}) == example
+    step = {"steps": {"s1": {"left": [3, 2], "op": "\u2212", "result": 1}}}
+    said = {"steps": {"s1": {"left": ["3", "2"], "op": "eaten", "result": "1"}}}
+    assert shapes.fit(said, step, {}) == step
+    wrong = {"steps": {"s1": {"left": ["3", "2"], "op": "eaten", "result": "4"}}}
+    assert shapes.fit(wrong, step, {})["steps"]["s1"]["op"] == "eaten"

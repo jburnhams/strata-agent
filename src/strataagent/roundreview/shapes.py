@@ -11,7 +11,21 @@ import re
 from collections.abc import Mapping
 from typing import Any, cast
 
+_SUM = re.compile(r"\s*\d+(\s*[-+=\u2212]\s*\d+)+\s*")
 _WORDS = {"add": "+", "plus": "+", "subtract": "\u2212", "minus": "\u2212", "take": "\u2212", "-": "\u2212"}
+
+
+def _with_sign(step: dict[str, Any]) -> dict[str, Any]:
+    """A step whose sign is written as a story word ("eaten") gets the sign its own numbers name, if only one does."""
+    op, left, result = step.get("op"), step.get("left"), step.get("result")
+    if not isinstance(op, str) or op in ("+", "\u2212") or not isinstance(left, list) or not isinstance(result, int):
+        return step
+    numbers = cast("list[Any]", left)
+    if len(numbers) < 2 or not all(isinstance(n, int) for n in numbers):
+        return step
+    first, rest = cast("int", numbers[0]), sum(cast("list[int]", numbers[1:]))
+    signs = [sign for sign, value in (("+", first + rest), ("\u2212", first - rest)) if value == result]
+    return {**step, "op": signs[0]} if len(signs) == 1 else step
 
 
 def _like(value: Any, example: Any) -> Any:
@@ -28,13 +42,16 @@ def _like(value: Any, example: Any) -> Any:
             and all(isinstance(x, str) for x in want)
             and len(got) == 1
             and isinstance(got[0], str)
-            and " " in got[0]
+            and (" " in got[0] or _SUM.fullmatch(got[0]))
         ):
-            return [_WORDS.get(t, t) for t in got[0].split()]
+            text = got[0]
+            tokens = re.findall(r"\d+|[^\s\d]", text) if _SUM.fullmatch(text) else text.split()
+            return [_WORDS.get(t, t) for t in tokens]
         return [_like(v, want[min(i, len(want) - 1)]) for i, v in enumerate(got)] if want else got
     if isinstance(example, dict) and isinstance(value, dict):
         want_map = cast("dict[str, Any]", example)
-        return {k: _like(v, want_map.get(k)) for k, v in cast("dict[str, Any]", value).items()}
+        out = {k: _like(v, want_map.get(k)) for k, v in cast("dict[str, Any]", value).items()}
+        return _with_sign(out)
     return value
 
 
