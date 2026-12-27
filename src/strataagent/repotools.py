@@ -733,13 +733,12 @@ class _GrepOpts:
 
 
 _EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-MAX_CHECKED_FILTERS = 12
 
 
 def _empty_filters(ws: RepoView, filters: list[tuple[str, list[str]]], rev: str, label: str) -> list[str]:
     """A note for each path or glob that names no file at all, so that it does not read as a search with no hits."""
     empty: list[str] = []
-    for asked, specs in filters[:MAX_CHECKED_FILTERS]:
+    for asked, specs in filters:
         try:
             found = ws.co.git("diff", "--name-only", _EMPTY_TREE, rev, "--", *specs, check=True, timeout=30)
         except CheckoutError:

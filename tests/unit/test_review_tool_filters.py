@@ -58,3 +58,8 @@ def test_shown_lines_are_ranges_nearest_the_asked_line() -> None:
     many = shown_lines(frozenset(range(1, 200, 2)), 199)
     assert many.startswith("161, ")
     assert "nearest line 199" in many
+
+
+def test_grep_checks_every_filter(view: repotools.RepoView, db_session: Session) -> None:
+    out = call(repotools.make_grep(view), db_session, pattern="price", paths=["src"] * 13 + ["gone"])
+    assert "matches 'gone'" in out.text
