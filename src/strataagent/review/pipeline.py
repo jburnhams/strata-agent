@@ -37,6 +37,7 @@ from strataagent.review import (
     context,
     followup,
     interrupt,
+    kindnotes,
     large,
     modelshare,
     passes,
@@ -54,6 +55,7 @@ from strataagent.review.diff import (
     ReviewDiff,
     build_diff,
     build_diff_between,
+    elide_prose,
     ensure_commit_and_is_ancestor,
 )
 from strataagent.review.envelope import SYSTEM_PROMPT, build_envelope, envelope_head, render_existing
@@ -106,6 +108,7 @@ class ReviewRuntime:
     model: str = "claude-haiku-5-5-api"
     post_reviews: bool = False
     diff_format: DiffFormat = "numbered"
+    prose: str = ""  # `diff.parse_prose`: an experiment option the replay arms set; live reviews leave it empty
     numbered_tools: bool = True
     min_confidence: Confidence = "medium"
     post_clean: bool = True
@@ -278,6 +281,7 @@ def _workspace(
     gets the diff restricted to its files, so the completion gate refuses a finding anywhere else."""
     co = _open_checkout(rt, data)
     diff: ReviewDiff = build_diff(co, fmt=rt.diff_format)
+    elide_prose(diff, rt.prose, lambda path: co.git("show", f"{co.head_sha}:{path}", check=False))
     if fit:
         diff.fit(MAX_DIFF_CHARS)
     if paths is not None:
@@ -683,13 +687,15 @@ def review_stage(
             now, data, sandbox_engine
         )  # the notes of the tools this review is offered (run_python, History)
         model = modelshare.pick_for(rt, data)
+        opening = message(data) if message else str(data["envelope"])
+        prompt += kindnotes.text(now, data, opening)
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
             model=model,
             reasoning_effort=effort_for(rt, model, data),
             priority="high",
             system_prompt=prompt,
-            initial_user_message=message(data) if message else str(data["envelope"]),
+            initial_user_message=opening,
             # The back-test (2026-12-06) found the 2048-token default ended a first turn with no tool call, and the
             # 500k input budget stopped a large PR at 20 calls (each turn re-reads the growing history). Spend is
             # bounded by `max_cost_usd` and `max_turns`, so the token limits only need to be out of their way.

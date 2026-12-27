@@ -10,7 +10,9 @@ from strataagent.review.diff import (
     big_data,
     build_diff,
     counted_size,
+    elide_prose,
     number_lines,
+    parse_prose,
 )
 from strataagent.review.findings import gate
 from tests.utils.gitfixtures import Remote, git, make_remote
@@ -171,3 +173,18 @@ def test_big_changes_to_tables_text_and_pages_are_left_out_and_small_ones_and_so
         assert not big_data(name, 3, 500), name
     assert not big_data("a.md", 5000, 500_000)
     assert not big_data("a.py", 5000, 500_000)
+
+
+def test_a_large_prose_change_can_be_left_out_as_a_note_that_keeps_its_anchors(co: Checkout) -> None:
+    text = "diff --git a/d.md b/d.md\n--- a/d.md\n+++ b/d.md\n@@ -1,1 +1,4 @@\n # Title\n+## Part\n+one\n+two"
+    f = _parse_section(text.split("\n"), DEFAULT_GENERATED, 800)
+    diff = ReviewDiff("a", "b", [f])
+    elide_prose(diff, "outline:10", lambda _p: "# Title\n## Part\none\ntwo\n")
+    assert f.hunks is None
+    assert f.elided is not None
+    assert 'lines 2-4 under "Part", starting: ## Part' in f.elided
+    assert 3 in f.anchors
+    assert f.counted
+    with pytest.raises(ValueError, match="style:chars"):
+        parse_prose("nope")
+    assert parse_prose("") is None

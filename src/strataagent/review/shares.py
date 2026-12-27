@@ -24,6 +24,8 @@ log = logging.getLogger(__name__)
 # the pull requests, or `ReportProblem=10|ReportProblem=30` splits them: see review/choice.py); it is kept to a share because every
 # review that has it spends turns on it, and the after-run analysis (`strata-agent retrospective`) covers the rest.
 DEFAULT_SHARES: dict[str, int] = {"run_python": 0, "ReportProblem": 0}
+# Not tools but prompt notes for a kind of file (`review/kindnotes.py`), tested the same way; off without a share.
+PROMPT_NOTES = ("TestsNote", "CiNote")
 # Tools offered and withheld together under one name.
 ALIASES: dict[str, str] = {
     "run_javascript": "run_python",
@@ -109,6 +111,6 @@ def apply(tools: list[ToolSpec], shares: Mapping[str, int], data: Mapping[str, A
     """`tools` without those the draw withholds; a share that names no tool is logged (a typo would otherwise test nothing)."""
     present = {key(t.name) for t in tools}
     for name in shares:
-        if key(name) not in present and name not in DEFAULT_SHARES:
+        if key(name) not in present and name not in DEFAULT_SHARES and name not in PROMPT_NOTES:
             log.warning("review_tool_shares names %r, which is not one of this review's tools", name)
     return [t for t in tools if on(t.name, shares, data)]
