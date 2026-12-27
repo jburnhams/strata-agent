@@ -6,7 +6,7 @@ import { ButtonLink, DataView, EmptyState, format, Metric, MetricStrip, PageHead
 import { api, keys, type RoundReviewDoc, type RoundView } from '../api'
 
 type Finding = RoundReviewDoc['finding_list'][number]
-const tones = { blocker: 'danger', major: 'warning', minor: 'neutral' } as const
+const tones = { blocker: 'danger', major: 'warning', minor: 'neutral', nit: 'neutral' } as const
 
 const raw = (sha: string) => api.url(`/api/artifacts/${sha}/raw`)
 

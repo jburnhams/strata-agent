@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+from strataagent.roundreview import shapes
+
 KIT_VERSIONS = (1,)
 Json = dict[str, Any]
 
@@ -243,7 +245,8 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
                 raise ValueError("this round takes a JSON object, in the shape ShowRound gives")
             if mark is None:
                 return False, "Not marked: Flashtap, which marks this round, is not at hand."
-            verdict = mark(str(r["id"]), response)
+            stimulus = cast(Json, cast(Json, r.get("blind") or {}).get("stimulus") or {})
+            verdict = mark(str(r["id"]), shapes.fit(response, k.get("example"), stimulus))
             if verdict["correct"]:
                 return True, str(k.get("done_feedback") or "")
             if verdict["reason"] in UNMARKED:

@@ -53,6 +53,7 @@ class RoundReviewRow(ApiModel):
     blocker: int
     major: int
     minor: int
+    nit: int = 0
     summary: str
     model: str
     created: str
@@ -128,7 +129,7 @@ def _body(s: Session, a: Artifact, root: Path | None) -> dict[str, Any]:
 def _row(s: Session, a: Artifact, body: dict[str, Any], kit: dict[str, Any]) -> RoundReviewRow:
     run = store.get_run(s, cast(int, a.produced_by_run_id))
     found = cast(list[dict[str, Any]], body["findings"])
-    by = {sev: sum(1 for f in found if f["severity"] == sev) for sev in ("blocker", "major", "minor")}
+    by = {sev: sum(1 for f in found if f["severity"] == sev) for sev in ("blocker", "major", "minor", "nit")}
     return RoundReviewRow(
         run_id=run.id,
         kind=kitlib.kind_id(cast(dict[str, Any], kit["kind"])),

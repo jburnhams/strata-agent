@@ -326,7 +326,7 @@ def is_spotless_pass1(
         and verify_warnings == 0
         and render_defects == 0
         and pass1_completed
-        and len(pass1_findings) == 0
+        and all(f.get("severity") == "nit" for f in pass1_findings)
         and sanity_all_true
         and sanity_problems == 0
     )
@@ -361,7 +361,7 @@ def classify_verdict(
     ):
         if pass2_findings is None:
             return "clean_with_notes", False
-        if pass2_completed and len(pass2_findings) == 0 and len(distinct_families) >= 2:
+        if pass2_completed and all(f.get("severity") == "nit" for f in pass2_findings) and len(distinct_families) >= 2:
             return "perfect_review", True
         # Otherwise pass 2 ran and failed, found issues, or lacked two distinct served families: fall through.
 

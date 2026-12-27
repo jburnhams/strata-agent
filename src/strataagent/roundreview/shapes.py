@@ -1,0 +1,64 @@
+"""Read an answer that says the right thing in the wrong shape.
+
+A solver or reviewer writes "3" for 3, "10 - 2 = 8" for its tiles, the thing's name for its side, or only the blank of a
+bond. The board could send none of those, so the marker calls them wrong and a round looks disputed when it is not. This
+changes the writing only, never what was answered: the key is not read, only the shape of an example and the stimulus.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from typing import Any, cast
+
+_WORDS = {"add": "+", "plus": "+", "subtract": "\u2212", "minus": "\u2212", "take": "\u2212", "-": "\u2212"}
+
+
+def _like(value: Any, example: Any) -> Any:
+    if isinstance(example, bool):
+        return value
+    if isinstance(example, int) and isinstance(value, str) and re.fullmatch(r"\s*-?\d+\s*", value):
+        return int(value)
+    if isinstance(example, str) and isinstance(value, str):
+        return _WORDS.get(value.strip().lower(), value) if example in ("+", "\u2212") else value
+    if isinstance(example, list) and isinstance(value, list):
+        got, want = cast("list[Any]", value), cast("list[Any]", example)
+        if (
+            want
+            and all(isinstance(x, str) for x in want)
+            and len(got) == 1
+            and isinstance(got[0], str)
+            and " " in got[0]
+        ):
+            return [_WORDS.get(t, t) for t in got[0].split()]
+        return [_like(v, want[min(i, len(want) - 1)]) for i, v in enumerate(got)] if want else got
+    if isinstance(example, dict) and isinstance(value, dict):
+        want_map = cast("dict[str, Any]", example)
+        return {k: _like(v, want_map.get(k)) for k, v in cast("dict[str, Any]", value).items()}
+    return value
+
+
+def fit(response: Mapping[str, Any], example: Any, stimulus: Mapping[str, Any]) -> dict[str, Any]:
+    """`response` written the way the board would send it, as far as that can be told."""
+    out: dict[str, Any] = dict(response)
+    if not isinstance(example, Mapping):
+        return out
+    shape = cast("Mapping[str, Any]", example)
+    if set(shape) == {"answer", "events"} and "answer" not in out:
+        out = {"answer": out, "events": []}
+    kind = stimulus.get("kind")
+    if kind == "comparison_count" and isinstance(side := out.get("side"), str) and side not in ("a", "b", "same"):
+        for name, ids in zip("ab", cast("list[list[str]]", stimulus.get("ids") or []), strict=False):
+            if side in ids:
+                out["side"] = name
+    if kind == "part_whole" and isinstance(rows := out.get("rows"), list):
+        filled: list[Any] = []
+        for row, asked in zip(cast("list[Any]", rows), cast("list[Any]", stimulus.get("rows") or []), strict=False):
+            parts = cast("list[Any]", cast("Mapping[str, Any]", asked).get("parts") or [])
+            blanks = parts.count(None)
+            if isinstance(row, list) and len(cast("list[Any]", row)) == blanks < len(parts):
+                given = iter(cast("list[Any]", row))
+                row = [next(given) if p is None else p for p in parts]
+            filled.append(row)
+        out["rows"] = filled or cast("list[Any]", rows)
+    return cast("dict[str, Any]", _like(out, dict(shape)))

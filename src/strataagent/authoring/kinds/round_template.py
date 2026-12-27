@@ -1439,7 +1439,8 @@ def build_review_summary(readings: Mapping[str, Any]) -> dict[str, Any]:
             "completed": bool(rd.get("completed")),
             "summary": str(rd.get("summary") or "")[:600],
             "findings": {
-                sev: sum(1 for f in findings if f.get("severity") == sev) for sev in ("blocker", "major", "minor")
+                sev: sum(1 for f in findings if f.get("severity") == sev)
+                for sev in ("blocker", "major", "minor", "nit")
             },
             "solver_disagreed": list(cast(list[Any], rd.get("solver_disagreed") or [])),
             "render_issues": len(render_issues),
