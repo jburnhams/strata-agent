@@ -166,7 +166,7 @@ def test_a_left_out_json_file_keeps_its_anchors(co: Checkout) -> None:
 
 
 def test_big_changes_to_tables_text_and_pages_are_left_out_and_small_ones_and_source_are_not() -> None:
-    for name in ("a.csv", "a.tsv", "a.txt", "a.html", "a.svg", "a.dat", "a.asm"):
+    for name in ("a.csv", "a.tsv", "a.txt", "a.html", "a.svg", "a.dat", "a.asm", "a.htm", "a.orig"):
         assert big_data(name, 301, 0), name
         assert not big_data(name, 3, 500), name
     assert not big_data("a.md", 5000, 500_000)
