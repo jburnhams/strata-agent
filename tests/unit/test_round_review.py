@@ -542,9 +542,11 @@ def test_audio_is_off_by_default_with_no_listen_tool_gate_or_prompt_text(
 ) -> None:
     sess = _session(kit_dir, audio=False)
     assert sess.more()[0].startswith("Solve")  # no Listen demand
-    assert "Listen" in harness.system_prompt(True)
-    assert "Listen" not in harness.system_prompt(False)
-    assert "not report voice quality" in harness.system_prompt(False)
+    assert "Listen" in harness.system_prompt(True, words=False)
+    assert "Listen" not in harness.system_prompt(False, words=False)
+    assert "not report voice quality" in harness.system_prompt(False, words=False)
+    assert "ShowWords" not in harness.system_prompt(False, words=False)
+    assert harness.system_prompt(False, words=True).count("ShowWords") == 2
     assert _run(sess, "Listen", db_session, tmp_path, round="counting-L0-s11").is_error  # no such tool
     assert not _run(_session(kit_dir), "Listen", db_session, tmp_path, round="counting-L0-s11").is_error
 

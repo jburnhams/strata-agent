@@ -9,6 +9,7 @@ import sys
 import threading
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 # As OpenCode it reads its configuration from the environment; as Antigravity from its workspace and `session/new`.
@@ -45,6 +46,20 @@ def step(tokens: int, finish: str) -> None:
         f.write(json.dumps({"input": tokens, "output": 1, "finish": finish}) + "\n")
 
 
+def log_response(index: int, calls: list[Any]) -> None:
+    folder = Path.home() / ".gemini/antigravity-cli/brain" / f"ses_{os.getpid()}" / ".system_generated/logs"
+    folder.mkdir(parents=True, exist_ok=True)
+    tool_calls = [{"name": "read_file", "args": {"Path": "lookup.json"}}] + [
+        {"name": "call_mcp_tool", "args": {"ServerName": "keel", "ToolName": name, "Arguments": args}}
+        for name, args in calls
+    ]
+    with (folder / "transcript_full.jsonl").open("a", encoding="utf-8") as f:
+        if os.environ["FAKE_AGY_SERIAL"] == "garbled":
+            f.write('{"type": "PLANNER_RESPONSE", "tool_calls": 1}\n')
+        else:
+            f.write(json.dumps({"step_index": index, "type": "PLANNER_RESPONSE", "tool_calls": tool_calls}) + "\n")
+
+
 def run(number: int, content: list[dict[str, Any]]) -> None:
     with open(os.environ["FAKE_ACP_PROMPTS"], "a", encoding="utf-8") as f:
         f.write(json.dumps({"content": content, "system": system}) + "\n")
@@ -61,7 +76,10 @@ def run(number: int, content: list[dict[str, Any]]) -> None:
     names = [t["name"] for t in mcp("tools/list", {})["tools"]]
     said = [f"tools={','.join(names)}"]
     for i, calls in enumerate(json.loads(os.environ.get("FAKE_ACP_STEPS", "[]"))):
-        with ThreadPoolExecutor(8) as pool:
+        serial = os.environ.get("FAKE_AGY_SERIAL")  # as Antigravity: one response's calls, logged, then sent one by one
+        if serial and serial != "unlogged":
+            log_response(i, calls)
+        with ThreadPoolExecutor(1 if serial else 8) as pool:
             results = list(pool.map(lambda c: mcp("tools/call", {"name": c[0], "arguments": c[1]}), calls))
         said += [block.get("text", "image") for r in results for block in r["content"]]
         step(100 * (i + 1), "tool-calls")

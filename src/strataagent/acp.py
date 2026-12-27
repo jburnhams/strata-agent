@@ -83,6 +83,7 @@ class _Call:
     arguments: dict[str, Any]
     answered: threading.Event = field(default_factory=threading.Event)
     content: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    planned: bool = False  # read from the agent's log, not yet sent by it
 
 
 def _blocks(content: object) -> list[dict[str, Any]]:
@@ -129,6 +130,7 @@ def _answer(conversation: "_Conversation", messages: list[dict[str, Any]]) -> bo
     for c in conversation.pending:
         c.content = _blocks(results[c.id].get("content")) + (extra if c is conversation.pending[-1] else [])
         c.answered.set()
+    conversation.early = [c for c in conversation.pending if c.planned]
     conversation.pending, conversation.sent = [], list(messages)
     return True
 
@@ -364,6 +366,7 @@ class _Conversation:
     sent: list[dict[str, Any]]
     pending: list[_Call] = field(default_factory=list[_Call])
     used: float = 0.0
+    early: list[_Call] = field(default_factory=list[_Call])  # calls of this response still to arrive (`_Call.planned`)
 
 
 class AcpClient:
@@ -618,7 +621,12 @@ class AcpClient:
                 agent.cancel()
                 raise llm.LlmInfrastructureError(f"the ACP agent said nothing in {int(self.timeout)} s") from None
             if kind == "call":
+                if self._serve_early(conversation, value):
+                    deadline = time.monotonic() + self.timeout
+                    continue
                 calls.append(value)
+                if conversation.early:
+                    break  # its whole response was read from the agent's log
                 continue
             if "error" in value:
                 message = str(value["error"].get("message"))
@@ -629,6 +637,8 @@ class AcpClient:
                 raise llm.LlmInfrastructureError(f"ACP agent: {message}")
             stop = str(value.get("result", {}).get("stopReason") or "end_turn")
         text, agent.text = "".join(agent.text), []
+        if calls:
+            calls, conversation.early = [*calls, *conversation.early], []
         conversation.pending, conversation.used = calls, time.monotonic()
         replayed: dict[str, Any] = {"role": "assistant", "content": text}
         if calls:
@@ -647,6 +657,24 @@ class AcpClient:
             reasoning_effort=agent.effort,
             usage=usage,
         )
+
+    def _serve_early(self, conversation: _Conversation, call: _Call) -> bool:
+        """Calls that run together are one turn even from an agent that sends them one by one (`Agent.batch`). The first to
+        arrive of a response brings the rest into `early` for this turn; true for a later one, which already has its result."""
+        fresh = conversation.agent.agent.batch(conversation.agent.session_id)
+        if fresh:
+            sent = (call.name.removeprefix(f"{SERVER}_"), call.arguments)
+            at = fresh.index(sent) if sent in fresh else len(fresh)
+            conversation.early = [_Call(f"acp_{uuid.uuid4().hex[:16]}", n, a, planned=True) for n, a in fresh[at + 1 :]]
+            return False
+        for held in conversation.early:
+            if (held.name, held.arguments) == (call.name.removeprefix(f"{SERVER}_"), call.arguments):
+                conversation.early.remove(held)
+                call.content = held.content
+                call.answered.set()
+                return True
+        conversation.early = []
+        return False
 
     def _usage(self, agent: _Process, *, one: bool) -> llm.LlmUsage:
         """The usage not yet reported: one step's (a tool turn, waited for), or all that is left (the answer). An agent that

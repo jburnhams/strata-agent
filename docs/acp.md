@@ -44,7 +44,11 @@ a new agent with the history written out.
 A turn is whatever calls arrive together. Claude Code and Codex run an MCP tool beside others only when it is marked
 `readOnlyHint`; without the mark every call was its own turn. The engine names the tools that are safe side by side
 (`ToolGroup.parallel_names`: read-only, which is `ToolSpec`'s default, or `ToolSpec.parallel` for a write that touches only its own item) and the MCP server marks
-those. Antigravity makes one call a turn whatever the mark says, so the tools a run repeats also take a list (`tools.with_many`):
+those. Antigravity sends one call at a time whatever the mark says, each after the last is answered, though the model asked for them
+together. So on a response's first call the whole response is read from agy's log
+(`~/.gemini/antigravity-cli/brain/<session>/.system_generated/logs/transcript_full.jsonl`), returned as one turn, and each later
+call is answered as it arrives. That format is agy's own: if it cannot be read (a warning is logged) each call is a turn again.
+The tools a run repeats also take a list (`tools.with_many`):
 `Read reads`, `Grep patterns`, `InspectImage images`, `ReportProblem problems`, `Retrospect learnings`, and in a round review
 `ShowRound`, `Screenshot`, `ShowKey`, `Listen`, `Solve` (`rounds`) and `Attempt attempts`.
 

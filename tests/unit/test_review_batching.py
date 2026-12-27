@@ -72,6 +72,15 @@ def test_reads_beside_top_level_paths_answers_the_windows(ws: tools.ReviewWorksp
     assert "out += item.price * item.qty" in out.text
 
 
+def test_reads_take_the_shared_path_and_short_line_names(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    specs = {t.name: t for t in tools.review_tools(ws)}
+    ctx = ToolContext(session=db_session, run_id=1)
+    out = specs["ReadFile"].handler(ctx, {"path": "src/app.py", "reads": [{"start": 4, "end": 5}]})
+    assert "=== src/app.py 4-5" in out.text
+    assert "out += item.price * item.qty" in out.text
+    assert not out.is_error
+
+
 def test_a_batch_is_an_error_when_every_item_that_ran_failed_even_if_some_were_skipped(
     ws: tools.ReviewWorkspace, db_session: Session
 ) -> None:

@@ -55,6 +55,8 @@ def _batched(
         if not isinstance(raw, list) or not raw:
             return spec.handler(ctx, args)
         items = cast(list[Any], raw)
+        if key == "reads":
+            items = [_loose_read(i, args.get("path")) for i in items]
         parts: list[str] = []
         used = 0
         failed = ran = 0
@@ -93,6 +95,19 @@ def _batched(
         handler=handle,
         read_only=spec.read_only,
     )
+
+
+def _loose_read(r: Any, path: Any) -> Any:
+    """A read as agents write it: `start` and `end` for the line numbers, and a `path` beside `reads` for the items with none."""
+    if not isinstance(r, dict):
+        return r
+    d = dict(cast(dict[str, Any], r))
+    for short, full in (("start", "start_line"), ("end", "end_line")):
+        if short in d:
+            d.setdefault(full, d.pop(short))
+    if not d.get("path") and isinstance(path, str):
+        d["path"] = path
+    return d
 
 
 def _read_item(r: Any) -> dict[str, Any]:

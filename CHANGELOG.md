@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-27
 
+**Antigravity's batched tool calls are one turn; no false "cut off" reports.** Asked: find why agy reviews run out of turns, and fix the faults agents report.
+
+- `acp.py`, `acp_agents.py`: Gemini asks for several calls at once, but `agy acp` sends each only after the last is answered, so each was a turn. The whole response is now read from agy's log (`~/.gemini/antigravity-cli/brain/<session>/…/transcript_full.jsonl`, an internal format) and run as one turn; a log that cannot be read gives the old behaviour. **Corrects** the 2026-12-25 entry's "Antigravity takes five either way": five turns, but one model response.
+- `retrospective.py`: the record the after-run analysis reads shortens results without saying so, and it filed them as tools returning partial output. It now marks every cut.
+- `review/batching.py`: `ReadFile reads` items may use `start`/`end` and take the call's `path`.
+- `roundreview/harness.py`: the prompt names `ShowWords` only when the kit has a word list.
+- `tests/`: `test_acp.py`, `test_review_batching.py`, `test_round_review.py`, **new** `test_retrospective_record.py`; `utils/fake_acp.py` can send calls one by one. `docs/acp.md`.
+
 **Round review: nitpicks, and answers in the wrong shape.** Jonathan: fix legitimate findings; nitpicks need a lower level that does not block a trial.
 - Round review: a sum written without spaces, and a step's sign written as a story word, are read for what they say.
 - `roundreview/findings.py`, `harness.py`: a `nit` severity below `minor`, with what each means.
