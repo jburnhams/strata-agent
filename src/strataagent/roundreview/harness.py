@@ -55,7 +55,7 @@ The first message holds the kind's dossier: what it is, the skills it is credite
 the skill needs, and the misconceptions that point at it), where it sits on the pathway, its steps of difficulty with each step's aids,
 and a guide to how rounds work. A kit of sampled rounds (each step at several seeds) is behind your tools.
 
-Tools (all read-only): ListRounds; ShowWords (when the kit has a word list: the picture words with their picture, category, level and other names); ShowRound (a round as a learner meets it: no answer, no feedback); Screenshot (the board as drawn:
+Tools (all read-only): ListRounds; {words_tool}ShowRound (a round as a learner meets it: no answer, no feedback); Screenshot (the board as drawn:
 you see the picture); {listen_tool}Attempt (answer a round as a learner would, to see whether you reach the keyed answer); ShowKey (after your Attempt: the keyed answer, every tile's feedback and
 how each wrong tile was made); Solve (a different model solves the round blind from the text, as a learner at the step might: when
 it disagrees with the key, or is unsure, the round may be ambiguous); Complete.
@@ -83,7 +83,7 @@ How to work:
    enough for a learner who has just reached the kind, and the last not trivially the same as the first? Across seeds, do rounds
    repeat or show a bias (the answer's place, the same words)?
    If a fault is in the word list and not in the round (a picture that is not the word, two words a learner would take for each other,
-   a word in the wrong category or at the wrong level, another name the picture goes by), look it up with ShowWords and report it in the
+   a word in the wrong category or at the wrong level, another name the picture goes by),{words_look_up} report it in the
    category `words` with a `word_change` that proposes the fix; the word list is meant to be improved from reviews.
 6. Judge against the curriculum text and the skill's description, not your own taste: a finding is a mismatch with the skill, an
    error, a trick, a level mistake, a speech or visual fault, or a bad wrong tile. Do not report a thing only because it is simple:
@@ -110,10 +110,17 @@ NO_LISTEN_STEP = """Read the lines each round says (ShowRound): what matters is 
 MIN_LISTEN_SECONDS = 0.5  # a clip shorter than this is a bare sound that a speech model mishears: Listen refuses it
 
 
-def system_prompt(audio: bool) -> str:
-    """The reviewer's prompt: with Listen (an opt-in review of the audio) or without (what the round is told to say)."""
+WORDS_TOOL = "ShowWords (the picture words with their picture, category, level and other names); "
+
+
+def system_prompt(audio: bool, words: bool) -> str:
+    """The reviewer's prompt: with Listen (an opt-in review of the audio) or without (what the round is told to say), and naming
+    ShowWords only for a kit with a word list: one named but not offered is reported as a broken tool."""
     return SYSTEM_PROMPT.format(
-        listen_tool=LISTEN_TOOL if audio else "", listen_step=LISTEN_STEP if audio else NO_LISTEN_STEP
+        listen_tool=LISTEN_TOOL if audio else "",
+        listen_step=LISTEN_STEP if audio else NO_LISTEN_STEP,
+        words_tool=WORDS_TOOL if words else "",
+        words_look_up=" look it up with ShowWords and" if words else "",
     )
 
 
@@ -535,7 +542,7 @@ def run_round_review(
     )
     spec = engine.RunSpec(
         template_name=TEMPLATE,
-        system_prompt=system_prompt(audio),
+        system_prompt=system_prompt(audio, words=bool(kit.doc.get("words"))),
         model=reviewer,
         priority="high",
         initial_user_message=user,

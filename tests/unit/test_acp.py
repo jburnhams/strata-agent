@@ -300,6 +300,31 @@ def test_agy_gets_our_prompt_and_tools_and_reports_usage_as_it_goes(
     assert fake.prompts()[0]["system"] == "be brief"
 
 
+@pytest.mark.parametrize(("log", "turns"), [("logged", [3, 2]), ("unlogged", [1] * 5), ("garbled", [1] * 5)])
+def test_calls_agy_sends_one_by_one_are_one_turn_when_its_log_shows_them_together(
+    fake: Fake, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, log: str, turns: list[int]
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("FAKE_AGY_SERIAL", log)
+    monkeypatch.setattr(acp, "BATCH_QUIET_S", 0.2)
+    words = [["a", "b", "c"], ["a", "d"]]  # "a" again: a new response's call is not given the old result
+    monkeypatch.setenv("FAKE_ACP_STEPS", json.dumps([[["lookup", {"w": w}] for w in step] for step in words]))
+    client = fake(models={"*": "agy/m"})
+    req = request()
+    sizes: list[int] = []
+    said: list[str] = []
+    while (response := client.complete(req)).tool_calls:
+        sizes.append(len(response.tool_calls))
+        results = [f"{c.arguments['w']}{len(sizes)}" for c in response.tool_calls]
+        said += results
+        req = request(messages=answered(req, response, *results))
+        assert client.settle(1, req.messages, over=False) is not None
+    assert sizes == turns
+    assert response.text.split()[1:] == said  # each call got its own result, in the order agy sent them
+    assert len(fake.prompts()) == 1
+
+
 def test_agys_own_tools_are_refused_and_never_let_run(
     fake: Fake, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

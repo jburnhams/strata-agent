@@ -81,6 +81,10 @@ class Agent:
     def update(self, update: Mapping[str, Any]) -> None:
         """A `session/update` of the running prompt."""
 
+    def batch(self, session_id: str) -> list[tuple[str, dict[str, Any]]]:
+        """The calls of the model response being run, for an agent that sends them one at a time; else nothing."""
+        return []
+
     def steps(self, session_id: str) -> list[Usage]:
         """The usage of each step so far, in OpenCode's shape (`input`, `output`, `reasoning`, `cache`)."""
         raise NotImplementedError
@@ -151,6 +155,7 @@ class Antigravity(Agent):
         super().__init__(command)
         # input, output, thought, cache read and write: agy reports running totals
         self._seen: tuple[int, ...] = (0, 0, 0, 0, 0)
+        self._batched = -1  # the log step whose calls `batch` last gave
         self._steps: list[Usage] = []
 
     def argv(self) -> list[str]:
@@ -168,6 +173,37 @@ class Antigravity(Agent):
 
     def permits(self, tool: str) -> bool:
         return tool in ("", "call_mcp_tool", "read_file")
+
+    def batch(self, session_id: str) -> list[tuple[str, dict[str, Any]]]:
+        """Agy sends the calls of one model response over MCP one at a time, each only after the last is answered, so they are
+        read from its own log, where the response is written whole before the first is sent. Each response is given once. The log
+        is agy's internal format: anything unexpected gives nothing, and each call is then a turn of its own as before."""
+        log_file = (
+            Path.home() / ".gemini/antigravity-cli/brain" / session_id / ".system_generated/logs/transcript_full.jsonl"
+        )
+        try:
+            for line in reversed(log_file.read_text(encoding="utf-8").splitlines()):
+                if '"tool_calls"' not in line:
+                    continue
+                step = json.loads(line)
+                if step.get("type") != "PLANNER_RESPONSE":
+                    continue
+                if int(step["step_index"]) <= self._batched:
+                    break
+                calls: list[tuple[str, dict[str, Any]]] = []
+                for call in step["tool_calls"]:
+                    args = call["args"]
+                    if call["name"] != "call_mcp_tool" or args.get("ServerName") != SERVER:
+                        continue  # its schema reads
+                    sent: object = args.get("Arguments") or {}
+                    arguments = cast(dict[str, Any], json.loads(sent) if isinstance(sent, str) else sent)
+                    calls.append((str(args["ToolName"]), dict(arguments)))
+                if calls:
+                    self._batched = int(step["step_index"])
+                return calls
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            log.warning("agy: its log could not be read, so calls are taken one at a time: %s", e)
+        return []
 
     def update(self, update: Mapping[str, Any]) -> None:
         meta = cast(dict[str, Any], update.get("_meta") or {})
