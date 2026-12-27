@@ -93,7 +93,9 @@ def parse_findings(raw: object) -> tuple[list[Finding], list[str]]:
         except ValidationError as e:
             first = e.errors()[0]
             where = ".".join(str(p) for p in first["loc"])
-            problems.append(f"finding {n}: {where}: {first['msg']}")
+            problems.append(
+                f"finding {n}: {where}: {first['msg']}. Send the finding again with this put right; do not drop it."
+            )
     return found, problems
 
 

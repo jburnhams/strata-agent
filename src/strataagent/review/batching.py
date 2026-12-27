@@ -38,6 +38,17 @@ def _from_string(args: dict[str, Any], key: str) -> dict[str, Any]:
     return {**cast(dict[str, Any], more), **args, key: items}
 
 
+def _shares(sizes: list[int], budget: int) -> list[int]:
+    """The budget split so that no item starves another: small answers take what they need, the large ones share the rest."""
+    rooms = [0] * len(sizes)
+    left = max(0, budget)
+    order = sorted(range(len(sizes)), key=sizes.__getitem__)
+    for done, i in enumerate(order):
+        rooms[i] = min(sizes[i], left // (len(order) - done))
+        left -= rooms[i]
+    return rooms
+
+
 def _batched(
     spec: ToolSpec,
     key: str,
@@ -57,31 +68,25 @@ def _batched(
         items = cast(list[Any], raw)
         if key == "reads":
             items = [_loose_read(i, args.get("path")) for i in items]
-        parts: list[str] = []
-        used = 0
-        failed = ran = 0
-        cut = False
-        for n, item in enumerate(items):
-            head = f"=== {label(item)}\n"
-            if n >= MAX_BATCH or used >= MAX_BATCH_CHARS:
-                cut = True
-                parts.append(
-                    f"{head}[not run: at most {MAX_BATCH} per call and {MAX_BATCH_CHARS} characters in all; ask for it on its own]"
-                )
-                continue
+        heads = [f"=== {label(item)}\n" for item in items[:MAX_BATCH]]
+        results: list[ToolResult] = []
+        for item in items[:MAX_BATCH]:
             # The item is answered alone: the other arguments that would take over from it (`paths` beside `reads`) are cleared.
             base = {k: v for k, v in args.items() if k != key and k not in cleared}
-            res = spec.handler(ctx, {**base, **one(item)})
-            ran += 1
-            failed += int(res.is_error)
-            room = max(0, MAX_BATCH_CHARS - used - len(head))
+            results.append(spec.handler(ctx, {**base, **one(item)}))
+        rooms = _shares([len(r.text) for r in results], MAX_BATCH_CHARS - sum(map(len, heads)))
+        parts: list[str] = []
+        cut = len(items) > MAX_BATCH
+        for head, res, room in zip(heads, results, rooms, strict=True):
             text = res.text
             if len(text) > room:
-                text = text[:room] + "\n[cut: the call's size budget is used; ask for the rest on its own]"
+                text = text[:room] + "\n[cut: the call's size budget is shared; ask for this one on its own]"
                 cut = True
-            used += len(head) + len(text)
             parts.append(head + text)
-        return ToolResult(text="\n\n".join(parts), is_error=ran > 0 and failed == ran, truncated=cut)
+        parts += [
+            f"=== {label(i)}\n[not run: at most {MAX_BATCH} per call; ask for it on its own]" for i in items[MAX_BATCH:]
+        ]
+        return ToolResult(text="\n\n".join(parts), is_error=all(r.is_error for r in results), truncated=cut)
 
     props: dict[str, Any] = {
         **cast(dict[str, Any], spec.parameters["properties"]),
@@ -179,6 +184,16 @@ def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
                 ("pattern",),
                 lambda p: {"pattern": str(p)},
                 lambda p: f"grep {p}",
+            )
+        elif t.name == "FileDiff":
+            t = _batched(
+                t,
+                "paths",
+                {"type": "string"},
+                f"`paths`: up to {MAX_BATCH} files in one call (instead of `path`), with the same `context`.",
+                ("path",),
+                lambda p: {"path": str(p)},
+                lambda p: f"diff {p}",
             )
         out.append(t)
     return out
