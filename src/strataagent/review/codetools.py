@@ -175,10 +175,12 @@ def make_run_python(ws: ReviewWorkspace, engine: str = "") -> list[ToolSpec]:
             fixed: bool = False,
             function: bool = False,
             max_matches: int = 200,
+            **more: Any,
         ) -> str:
             return call(
                 "grep",
                 {
+                    **more,  # the tool's other arguments (`glob`, `ignore_case`, `at` ...)
                     "pattern": pattern,
                     "paths": paths,
                     "context": context,
@@ -188,8 +190,8 @@ def make_run_python(ws: ReviewWorkspace, engine: str = "") -> list[ToolSpec]:
                 },
             )
 
-        def read_file(path: str, start_line: int | None = None, end_line: int | None = None) -> str:
-            return call("read_file", {"path": path, "start_line": start_line, "end_line": end_line})
+        def read_file(path: str, start_line: int | None = None, end_line: int | None = None, **more: Any) -> str:
+            return call("read_file", {**more, "path": path, "start_line": start_line, "end_line": end_line})
 
         def definition(name: str) -> str:
             return call("definition", {"name": name})
@@ -197,8 +199,8 @@ def make_run_python(ws: ReviewWorkspace, engine: str = "") -> list[ToolSpec]:
         def outline(path: str) -> str:
             return call("outline", {"path": path})
 
-        def list_files(path: str = "") -> str:
-            return call("list_files", {"path": path})
+        def list_files(path: str = "", **more: Any) -> str:
+            return call("list_files", {**more, "path": path})
 
         def diff(path: str | None = None, context: int = 3) -> str:
             """This PR's change: every file as the review shows it, or one file with `context` lines around each change."""

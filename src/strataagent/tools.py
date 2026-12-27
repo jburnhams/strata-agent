@@ -233,6 +233,14 @@ def _coerce_scalar(value: Any, expected_type: str | None) -> tuple[Any, bool]:
     if not isinstance(value, str) or expected_type is None:
         return value, False
     stripped = value.strip()
+    if (expected_type == "array" and stripped.startswith("[")) or (
+        expected_type == "object" and stripped.startswith("{")
+    ):
+        try:  # a list or object sent as a JSON string
+            parsed: Any = json.loads(stripped)
+        except ValueError:
+            return value, False
+        return parsed, True
     if expected_type == "integer":
         try:
             return int(stripped), True

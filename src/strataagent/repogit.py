@@ -136,7 +136,7 @@ def glob_pathspecs(globs: Any) -> list[str] | str:
     return out
 
 
-_PCRE_ONLY = re.compile(r"\\[dDsSwWhH]|\(\?|\\[pPxuQE]|[*+?}]\+|\\[1-9]|\*\?|\+\?|\{\d+(?:,\d*)?\}\?")
+_PCRE_ONLY = re.compile(r"\\[dDsSwWhHtnr]|\(\?|\\[pPxuQE]|[*+?}]\+|\\[1-9]|\*\?|\+\?|\{\d+(?:,\d*)?\}\?")
 
 
 def needs_pcre(pattern: str) -> bool:
@@ -151,6 +151,7 @@ def to_posix(pattern: str) -> tuple[str, bool]:
     if pattern.startswith("(?i)"):
         pattern, ignore = pattern[4:], True
     for a, b in (
+        (r"\t", "\t"),
         (r"\d", "[0-9]"),
         (r"\D", "[^0-9]"),
         (r"\s", "[[:space:]]"),
@@ -240,6 +241,9 @@ def make_history(ws: Any) -> ToolSpec:
                 )  # fmt: skip
             except CheckoutError as e:
                 return _timed_out(e)
+            if rel and "\ndiff --git " not in out:  # the commit's message alone says nothing about where it did go
+                files = co.git("show", "--stat=120", "--format=", got[0], check=False, timeout=GIT_TIMEOUT_S).strip()
+                out = f"{out.rstrip()}\n\nNo change to {rel} in {got[1]}. This commit changes:\n{files or '(no files)'}".lstrip()
             return _cut(out or f"No change to {rel} in {got[1]}.")
         ref = resolve_ref(co, at)
         if isinstance(ref, str):
@@ -279,6 +283,11 @@ def make_history(ws: Any) -> ToolSpec:
             rev, head_note = co.base_sha, "history before this PR"
         else:
             rev, head_note = sha, f"history from {label}"
+        pr_log = head_note == "commits of this PR"
+        if pr_log:  # few commits, and what each did is the question: their messages and files, not just subjects
+            flags = [f if not f.startswith("--format=") else "--format=%h %ad %an: %s%n%b" for f in flags] + [
+                "--stat=120"
+            ]
         try:
             out = co.git("log", *flags, rev, *(["--", rel] if rel else []), check=True, timeout=GIT_TIMEOUT_S)
         except CheckoutError as e:
@@ -294,6 +303,9 @@ def make_history(ws: Any) -> ToolSpec:
         more = (
             f"\n[showing the newest {n}: raise `limit` or narrow `path`, `since`, `search`]" if len(rows) >= n else ""
         )
+        if pr_log:
+            count = co.git("rev-list", "--count", f"-n{n}", rev, *(["--", rel] if rel else []), check=False).strip()
+            return _cut(f"{what} ({count}):\n" + "\n".join(rows))
         return ToolResult(text=f"{what} ({len(rows)}):\n" + "\n".join(rows) + more, truncated=bool(more))
 
     return ToolSpec(

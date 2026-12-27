@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from strata_python import oslib
 from strata_python.gitrepo import checkout
 
+from strataagent import repotools
 from strataagent.review import batching, tools
 from strataagent.review.config import CheckSpec
 from strataagent.review.diff import build_diff
@@ -84,7 +85,7 @@ def test_a_symlink_out_of_the_checkout_is_refused(
 
 
 def test_a_huge_file_is_refused(ws: tools.ReviewWorkspace, db_session: Session) -> None:
-    (ws.co.path / "big.txt").write_bytes(b"x" * (tools.MAX_FILE_BYTES + 1))
+    (ws.co.path / "big.txt").write_bytes(b"x" * (repotools.MAX_READ_BYTES + 1))
     assert "read limit" in call(tools.make_read_file(ws), db_session, path="big.txt").text
 
 

@@ -4,6 +4,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-27
 
+**The rest of the code review tool reports.** Asked: work through the remaining problems.
+
+- `ReadFile`: several ranges in `lines`; `a.py:10-40` or `a.json, lines 1-20` as the path; files up to 20 MB by window; a plain wrong extension or a package asked for as a module is read, and said so; a file missing at `base` says it is new.
+- `Grep`: `\t`, `\n` work; a long line is cut around its match; a pattern sent as an object is read.
+- `Definition` lists declarations before calls. `Outline` counts lines as `ReadFile` does.
+- `History`: a commit that misses the `path` lists what it changed; the PR's commits come with messages and files.
+- Arguments sent as JSON strings are parsed; an over-long finding title is cut, not refused.
+- `run_python` helpers take the tools' own arguments (`glob`, `at`, `match` ...).
+
 **Code review reports: follow-ups after a merge, `Grep` with paths and globs, false cache alarms.** Asked: fix the faults reported by review runs.
 
 - `review/followup.py`: merging the base branch into a PR put other people's files into the follow-up's scope, and a finding on them was refused as "not a changed file". The scope is now the PR's own files.
