@@ -136,7 +136,7 @@ def glob_pathspecs(globs: Any) -> list[str] | str:
     return out
 
 
-_PCRE_ONLY = re.compile(r"\\[dDsSwWhHtnr]|\(\?|\\[pPxuQE]|[*+?}]\+|\\[1-9]|\*\?|\+\?|\{\d+(?:,\d*)?\}\?")
+_PCRE_ONLY = re.compile(r"\\[dDsSwWhHt]|\(\?|\\[pPxuQE]|[*+?}]\+|\\[1-9]|\*\?|\+\?|\{\d+(?:,\d*)?\}\?")
 
 
 def needs_pcre(pattern: str) -> bool:
@@ -304,8 +304,10 @@ def make_history(ws: Any) -> ToolSpec:
             f"\n[showing the newest {n}: raise `limit` or narrow `path`, `since`, `search`]" if len(rows) >= n else ""
         )
         if pr_log:
-            count = co.git("rev-list", "--count", f"-n{n}", rev, *(["--", rel] if rel else []), check=False).strip()
-            return _cut(f"{what} ({count}):\n" + "\n".join(rows))
+            counted = co.git("rev-list", "--count", rev, *(["--", rel] if rel else []), check=False).strip()
+            total = int(counted) if counted.isdigit() else 0
+            left = f"\n[showing the newest {n} of {total}: raise `limit` or narrow `path`]" if total > n else ""
+            return _cut(f"{what} ({total}):\n" + "\n".join(rows) + left)
         return ToolResult(text=f"{what} ({len(rows)}):\n" + "\n".join(rows) + more, truncated=bool(more))
 
     return ToolSpec(

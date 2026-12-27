@@ -567,7 +567,7 @@ def make_outline(ws: RepoView) -> ToolSpec:
             return err(f"{rel} is a binary file.")
         text = data.decode("utf-8", errors="replace")
         entries = (_py_outline(text) if rel.endswith(".py") else None) or _generic_outline(text)
-        total = text.count("\n") + (not text.endswith("\n"))  # as ReadFile counts
+        total = text.count("\n") + (bool(text) and not text.endswith("\n"))  # as ReadFile counts
         if not entries:
             return ToolResult(text=f"{rel}: {total} lines, no definitions found; use ReadFile.")
         rows = [f"{a:>6}-{b:<6} {'  ' * d}{clip(sig)[:200]}" for a, b, d, sig in entries[:OUTLINE_MAX]]

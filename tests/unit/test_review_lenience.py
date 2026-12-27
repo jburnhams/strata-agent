@@ -57,10 +57,7 @@ def test_grep_shows_the_match_in_a_long_line_and_reads_tabs(view: repotools.Repo
 
 def test_definition_puts_the_declaration_first(view: repotools.RepoView, db_session: Session) -> None:
     (view.co.path / "src" / "app.py").write_text("thing(1)\n\n\ndef thing(x):\n    return x\n")
-    repo = view.co.path
-    view.co.git("add", "-A", check=False)
     out = call(repotools.make_definition(view), db_session, name="thing")
-    assert repo.exists()
     assert out.text.startswith("src/app.py:4")
 
 
@@ -68,8 +65,10 @@ def test_history_says_where_a_commit_went(view: repotools.RepoView, db_session: 
     history = repogit.make_history(view)
     missed = call(history, db_session, sha=view.co.head_sha, path="nowhere.txt")
     assert "No change to nowhere.txt" in missed.text
+    assert "src/app.py" in missed.text
     mine = call(history, db_session, scope="pr")
-    assert "|" in mine.text  # each commit's files
+    assert "src/app.py" in mine.text  # each commit's files
+    assert "showing the newest 1 of" in call(history, db_session, scope="pr", limit=1).text or "(1)" in mine.text
 
 
 def test_arguments_as_json_strings_and_long_titles() -> None:

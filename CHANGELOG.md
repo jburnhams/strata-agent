@@ -7,7 +7,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 **The rest of the code review tool reports.** Asked: work through the remaining problems.
 
 - `ReadFile`: several ranges in `lines`; `a.py:10-40` or `a.json, lines 1-20` as the path; files up to 20 MB by window; a plain wrong extension or a package asked for as a module is read, and said so; a file missing at `base` says it is new.
-- `Grep`: `\t`, `\n` work; a long line is cut around its match; a pattern sent as an object is read.
+- `Grep`: `\t` works; a long line is cut around its match; a pattern sent as an object is read.
 - `Definition` lists declarations before calls. `Outline` counts lines as `ReadFile` does.
 - `History`: a commit that misses the `path` lists what it changed; the PR's commits come with messages and files.
 - Arguments sent as JSON strings are parsed; an over-long finding title is cut, not refused.
