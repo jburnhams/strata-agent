@@ -8,7 +8,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 - `review/followup.py`: merging the base branch into a PR put other people's files into the follow-up's scope, and a finding on them was refused as "not a changed file". The scope is now the PR's own files.
 - `repotools.py`: `Grep` with both `paths` and `glob` searched either; it now searches the globbed files under the paths.
-- `engine.py`: a turn reporting no usage (common over ACP) no longer counts as a cache collapse or an empty context; counts summed over several model steps are measured per step; cache collapses no longer set `high_friction`.
+- `engine.py`: a turn reporting no usage (common over ACP) no longer counts as a cache collapse or an empty context; counts summed over several model steps are averaged over them; cache collapses no longer set `high_friction`.
 - `review/batching.py`: batched answers share the size budget, so the first cannot starve the rest; `FileDiff` takes `paths`.
 - `review/findings.py`: a malformed finding is asked for again, not dropped.
 

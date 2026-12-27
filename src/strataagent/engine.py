@@ -895,7 +895,7 @@ def _count_usage(s: Session, run: AgentRun, state: dict[str, Any], usage: llm.Ll
     run.cost_usd = round(run.cost_usd + usage.cost_usd, 6)
     state["overflow_retried"] = False
     steps = max(1, usage.model_steps)
-    if steps > 1:  # the counts are summed over the model's steps: the context and the cache are one step's
+    if steps > 1:  # the counts are summed over the model's steps: take the average step's
         usage = usage.model_copy(
             update={
                 "tokens_in": usage.tokens_in // steps,
