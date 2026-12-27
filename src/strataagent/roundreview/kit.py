@@ -137,6 +137,8 @@ def render_blind(kit: Kit, r: Mapping[str, Any], *, notes: bool = True) -> str:
         out.append("Said aloud: the heading")
     if b.get("lead"):
         out.append("Premise shown and said in steps before the choices appear: " + " | ".join(map(str, b["lead"])))
+    if b.get("pictures"):
+        out.append(f"Pictures above the question: {', '.join(map(str, b['pictures']))}")
     if b.get("show"):
         out.append(f"Big picture or word above the answer: {b['show']}")
     if b.get("run"):

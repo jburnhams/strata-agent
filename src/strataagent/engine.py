@@ -1538,6 +1538,17 @@ def step_run(
             return run
 
     def build_request() -> llm.LlmRequest:
+        schemas = tools.advertised_schemas()
+        # What the run could call, for the after-run analysis (`retrospective`): the calls alone show only what it did call.
+        state["tools_offered"] = [
+            {
+                "function": {
+                    "name": t["function"]["name"],
+                    "description": str(t["function"].get("description") or "")[:200],
+                }
+            }
+            for t in schemas
+        ]
         return llm.LlmRequest(
             model=llm.preferring(
                 str(state.get("model_now") or spec.model),
@@ -1549,7 +1560,7 @@ def step_run(
             messages=_materialise_messages(s, state["messages"], artifact_root=artifact_root),
             # Keep advertised tool schemas byte-identical across every turn so the prompt cache never collapses on
             # final-turn steer; `endings_only` and `allow_final_turn_bookkeeping` are enforced at execution time.
-            tools=tools.advertised_schemas(),
+            tools=schemas,
             parallel_tools=tools.parallel_names(),
             max_tokens=_turn_max_tokens(spec, state),
             reasoning_effort=spec.reasoning_effort,
