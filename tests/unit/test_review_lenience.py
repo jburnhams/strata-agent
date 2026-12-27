@@ -96,3 +96,16 @@ def test_arguments_as_json_strings_and_long_titles() -> None:
     )
     assert not problems
     assert len(found[0].title) == 140
+
+
+def test_a_batched_match_read_searches_the_whole_file(view: repotools.RepoView, db_session: Session) -> None:
+    (view.co.path / "long.py").write_text("x\n" * 700 + "NEEDLE\n")
+    read = batching.batch_tools([repotools.make_read_file(view)])[0]
+    out = call(read, db_session, reads=[{"path": "long.py", "match": "NEEDLE"}])
+    assert "701: NEEDLE" in out.text
+
+
+def test_list_files_takes_other_names_for_its_arguments(view: repotools.RepoView, db_session: Session) -> None:
+    spec = repotools.make_list_files(view)
+    args, _ = _normalise_args(spec, {"dir": "src", "glob": ["*.py", "*.none"]})
+    assert "src/app.py" in spec.handler(ToolContext(session=db_session, run_id=1), args).text

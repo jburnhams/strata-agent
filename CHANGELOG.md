@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-27
 
+**A batched `match` read searched only the first 400 lines.** Asked: work through the remaining problems.
+
+- `repotools.py`: `ReadFile` with `reads` now searches the whole file, as a single call does; `ListFiles` takes `dir`/`folder` and `glob` (also a list).
+
 **The rest of the code review tool reports.** Asked: work through the remaining problems.
 
 - `ReadFile`: several ranges in `lines`; `a.py:10-40` or `a.json, lines 1-20` as the path; files up to 20 MB by window; a plain wrong extension or a package asked for as a module is read, and said so; a file missing at `base` says it is new.
