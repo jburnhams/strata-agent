@@ -37,6 +37,7 @@ from strataagent.review import (
     context,
     followup,
     interrupt,
+    kindnotes,
     large,
     modelshare,
     passes,
@@ -686,13 +687,15 @@ def review_stage(
             now, data, sandbox_engine
         )  # the notes of the tools this review is offered (run_python, History)
         model = modelshare.pick_for(rt, data)
+        opening = message(data) if message else str(data["envelope"])
+        prompt += kindnotes.text(now, data, opening)
         return engine.RunSpec(
             template_name=TEMPLATE_NAME,
             model=model,
             reasoning_effort=effort_for(rt, model, data),
             priority="high",
             system_prompt=prompt,
-            initial_user_message=message(data) if message else str(data["envelope"]),
+            initial_user_message=opening,
             # The back-test (2026-12-06) found the 2048-token default ended a first turn with no tool call, and the
             # 500k input budget stopped a large PR at 20 calls (each turn re-reads the growing history). Spend is
             # bounded by `max_cost_usd` and `max_turns`, so the token limits only need to be out of their way.

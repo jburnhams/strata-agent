@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-27
 
+**Test and CI notes under A/B test; the large-Markdown experiment.** Jonathan: try notes by file kind; see whether large Markdown can be left out.
+- **new** `review/kindnotes.py`, `tests/unit/test_review_kindnotes.py`; `review/shares.py`, `review/pipeline.py`: `TestsNote`, `CiNote`, off without a share.
+- `review/diff.py`, `review/bench.py`, `reviewdata/replay.py`: `md-*` replay arms. Result: Markdown stays shown in full.
+- `docs/review.md`, tests.
+
 **Big changes to more data files are left out of a review.** Jonathan: a big change to certain file types is only mentioned.
 - `review/diff.py`: `DATA_SUFFIXES` adds `.csv`, `.tsv`, `.dat`, `.txt`, `.html`, `.htm`, `.svg`, `.asm`, `.orig`.
 - `reviewdata/live.py`: `v3t`. `docs/review.md`, `docs/review-prompt-changes.md`, tests.
