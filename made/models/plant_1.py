@@ -230,38 +230,61 @@ def coral():
         )
 
 
+def soft(o):
+    """Shaded round rather than in flat facets."""
+    for p in o.data.polygons:
+        p.use_smooth = True
+    return o
+
+
 @model("deciduous tree")
 def deciduous_tree():
-    tube([(0, 0, 0), (0, 0, 0.3), (0, 0, 1.1), (0, 0, 2.3)], [0.3, 0.2, 0.17, 0.1], BARK, 10)
+    soft(tube([(0, 0, 0), (0, 0, 0.3), (0, 0, 1.1), (0, 0, 2.3)], [0.3, 0.2, 0.17, 0.1], BARK, 18))
     for a, b in [((0, 0, 1.3), (0.75, -0.1, 2.3)), ((0, 0, 1.1), (-0.65, -0.1, 2.0))]:
-        tube([a, b], [0.11, 0.06], BARK, 8)
+        soft(tube([a, b], [0.11, 0.06], BARK, 12))
+    # A cloud of leaves: big soft clumps, with smaller ones breaking up the outline.
     for p, r, col in [
-        ((0, 0.1, 3.2), 0.95, "#8bc34a"),
-        ((-0.85, 0, 2.6), 0.72, "#7cb342"),
-        ((0.9, 0, 2.7), 0.75, "#689f38"),
-        ((-0.4, 0.15, 3.45), 0.65, "#9ccc50"),
-        ((0.45, 0.1, 3.4), 0.7, "#7cb342"),
-        ((0.05, 0.3, 2.45), 0.7, "#558b2f"),
+        ((0, 0.1, 3.15), 0.95, "#7cb342"),
+        ((-0.85, 0, 2.65), 0.7, "#689f38"),
+        ((0.9, 0, 2.72), 0.72, "#689f38"),
+        ((-0.45, 0.1, 3.4), 0.66, "#8bc34a"),
+        ((0.45, 0.05, 3.42), 0.68, "#8bc34a"),
+        ((0.05, 0.3, 2.5), 0.72, "#558b2f"),
+        ((0.05, -0.05, 3.75), 0.5, "#9ccc50"),
+        ((-0.55, -0.45, 2.85), 0.46, "#8bc34a"),
+        ((0.5, -0.5, 2.95), 0.44, "#9ccc50"),
+        ((0.05, -0.55, 2.55), 0.42, "#7cb342"),
+        ((-1.2, -0.05, 2.95), 0.36, "#7cb342"),
+        ((1.25, 0.05, 3.05), 0.38, "#8bc34a"),
     ]:
-        ball(r, p, col, sides=12)
+        soft(ball(r, p, col, sides=24))
 
 
 @model("evergreen tree")
 def evergreen_tree():
-    cyl(0.16, 0.6, (0, 0, 0.3), BARK, sides=10)
-    for i, (z, r, h) in enumerate([(0.45, 1.05, 0.9), (0.95, 0.88, 0.85), (1.45, 0.7, 0.8), (1.95, 0.52, 0.8)]):
-        k = 24
-        verts = [(0, 0, z + h), (0, 0, z + 0.15)]
-        for j in range(k):
-            a = 2 * math.pi * j / k
-            rr = r if j % 2 == 0 else r * 0.76
-            verts.append((rr * math.cos(a), rr * math.sin(a), z + (0 if j % 2 == 0 else 0.14)))
+    soft(cyl(0.16, 0.6, (0, 0, 0.3), BARK, sides=24))
+    # Skirts of branches, each curving down to a scalloped hem.
+    k, rings = 48, 5
+    tiers = [(0.4, 1.08, 0.82), (0.78, 0.94, 0.8), (1.16, 0.8, 0.76), (1.54, 0.65, 0.72), (1.92, 0.5, 0.82)]
+    for i, (z, r, h) in enumerate(tiers):
+        verts = [(0, 0, z + h), (0, 0, z + 0.2)]
+        for ring in range(1, rings + 1):
+            t = ring / rings
+            for j in range(k):
+                a = 2 * math.pi * (j / k + i / 16)
+                point = 0.5 + 0.5 * math.cos(8 * a)
+                reach = r * t * (1 - 0.22 * t * (1 - point))
+                verts.append((reach * math.cos(a), reach * math.sin(a), z + h * (1 - t) ** 1.5 - 0.09 * point * t**3))
+        hem = 2 + (rings - 1) * k
         faces = []
         for j in range(k):
-            x, y = 2 + j, 2 + (j + 1) % k
-            faces += [(0, x, y), (1, y, x)]
-        mesh(verts, faces, "#1b8a3a" if i % 2 else "#14752f")
-
+            n = (j + 1) % k
+            faces.append((0, 2 + j, 2 + n))
+            for ring in range(rings - 1):
+                top, low = 2 + ring * k, 2 + (ring + 1) * k
+                faces.append((top + j, low + j, low + n, top + n))
+            faces.append((1, hem + n, hem + j))
+        soft(mesh(verts, faces, "#1b8a3a" if i % 2 else "#14752f"))
 
 def tree_leaf(base, direction, length, colour, vc, up, lift=0.12, width=0.62, veins=True):
     base, d = V(base), V(direction).normalized()
