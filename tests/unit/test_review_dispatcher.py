@@ -1078,3 +1078,25 @@ def test_post_settlement_diagnostics_cannot_downgrade_completed_usage(
     assert config["usage_complete"] is True
     assert config["pipeline_input"]["review_assignment"] == original["pipeline_input"]["review_assignment"]
     assert config["review_assignment"] == original["review_assignment"]
+
+
+@pytest.mark.parametrize(("path", "status"), [("examples.json", "done"), ("examples.py", "skipped")])
+def test_a_pr_that_is_large_only_for_its_json_is_reviewed(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session, path: str, status: str
+) -> None:
+    http_server.route("GET", f"/repos/{REPO}/pulls/7", pr_json(remote, 7, additions=5000, deletions=0, changed_files=1))
+    http_server.route(
+        "GET",
+        f"/repos/{REPO}/pulls/7/files",
+        [{"filename": path, "status": "added", "additions": 5000, "deletions": 0}],
+    )
+    script_pr(http_server, remote)  # routes above answer first: the size check sees the big PR
+    row = dispatcher.review_pr(
+        db_session,
+        runtime(http_server, remote, tmp_path, large_prs=False),
+        REPO,
+        7,
+        llm_client=FakeLlm(read_then_complete([])),
+    )
+    assert row is not None
+    assert row.status == status, row.detail

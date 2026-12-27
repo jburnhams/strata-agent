@@ -520,7 +520,7 @@ def carried_problems(full_diff: ReviewDiff, carried: Mapping[int, dict[str, Any]
         kept = apply_carried(carried[ref], u)
         target = full_diff.file(str(kept.get("path") or ""))
         # A file the message budget elided has no anchors to check against: its answer is taken as given (the post stage still checks the line).
-        if target is not None and target.elided is not None:
+        if target is not None and target.elided is not None and not target.anchors:
             continue
         if target is None or int(kept.get("line") or 0) not in target.anchors:
             problems.append(

@@ -10,6 +10,10 @@ Rules, each with its reason:
 - Whitespace is kept (no `-w`): it is meaning in Python and YAML.
 - Elisions are visible, never silent: a generated file or a file over the per-file cap keeps its header and gets one
   bracketed line saying why its hunks are missing, so the model does not read absence as "unchanged".
+- A big data file (JSON and its relatives) is left out too, and keeps its anchors: the reviewer reads it with `FileDiff` or
+  `ReadFile` if it matters, and can then comment on it. Neither these nor generated files count towards the size limits
+  (`counted_size`): nobody is asked to read them, so they are not what makes a pull request large. A file cut only for being
+  over the per-file cap or the message budget still counts.
 - Anchors: `FileDiff.anchors` is every new-file line GitHub shows in the diff (added and context lines of a kept hunk).
   A finding on any other line cannot be posted as a line comment, so the completion gate refuses it.
 - Two renderings, so the format can be measured rather than argued: `unified` is git's own text, `numbered` prefixes each
@@ -18,6 +22,7 @@ Rules, each with its reason:
 
 import fnmatch
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -45,6 +50,10 @@ DEFAULT_GENERATED: tuple[str, ...] = (
     "*_pb2.py",
     "*.pb.go",
 )
+DATA_SUFFIXES = (".json", ".jsonl", ".ndjson", ".geojson", ".ipynb")
+# A data file past either is big: hand-written config stays well under both, and minified JSON is caught by the characters.
+BIG_DATA_LINES = 300
+BIG_DATA_CHARS = 20_000
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 HEADER = re.compile(r'^diff --git (?:a/(.*?)|"a/(.*?)") (?:b/(.*)|"b/(.*)")$')
 _ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "f": "\f", "v": "\v", '"': '"', "\\": "\\"}
@@ -74,6 +83,22 @@ def _empty_ints() -> frozenset[int]:
     return frozenset()
 
 
+def generated_pattern(path: str, patterns: tuple[str, ...] = DEFAULT_GENERATED) -> str | None:
+    base = path.rsplit("/", 1)[-1]
+    return next((p for p in patterns if fnmatch.fnmatch(path, p) or fnmatch.fnmatch(base, p)), None)
+
+
+def big_data(path: str, lines: int, chars: int) -> bool:
+    return path.lower().endswith(DATA_SUFFIXES) and (lines > BIG_DATA_LINES or chars > BIG_DATA_CHARS)
+
+
+def counted_size(files: Iterable[tuple[str, int, int]]) -> tuple[int, int]:
+    """(changed lines, files) that count towards the size limits, from each file's path, changed lines and patch characters
+    (0 when GitHub sends no patch)."""
+    kept = [n for path, n, chars in files if generated_pattern(path) is None and not big_data(path, n, chars)]
+    return sum(kept), len(kept)
+
+
 @dataclass
 class FileDiff:
     """One changed file: its header, its hunks (None when elided) and the new-file lines a comment can anchor to."""
@@ -86,6 +111,7 @@ class FileDiff:
     header: str
     hunks: str | None
     elided: str | None = None
+    counted: bool = True  # towards the size limits: not generated, not big data
     anchors: frozenset[int] = field(default_factory=_empty_ints)
     changed: frozenset[int] = field(default_factory=_empty_ints)  # the added lines only
 
@@ -138,6 +164,11 @@ class ReviewDiff:
             biggest.hunks, biggest.anchors, biggest.changed = None, frozenset(), frozenset()
             cut.append(biggest.path)
         return cut
+
+    def counted_size(self) -> tuple[int, int]:
+        """(changed lines, files) towards the size limits."""
+        kept = [f for f in self.files if f.counted]
+        return sum(f.added + f.removed for f in kept), len(kept)
 
     @property
     def size_chars(self) -> int:
@@ -217,12 +248,15 @@ def _parse_section(lines: list[str], generated: tuple[str, ...], per_file_cap: i
             anchors.add(new)
             new += 1
     reason: str | None = None
-    base = path.rsplit("/", 1)[-1]
-    for pattern in generated:
-        if fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(base, pattern):
-            reason = f"{added + removed:,} changed lines, matched generated-file pattern {pattern!r}"
-            break
-    if reason is None and len(body_lines) > per_file_cap:
+    pattern = generated_pattern(path, generated)
+    data = pattern is None and big_data(path, added + removed, sum(len(ln) + 1 for ln in body_lines))
+    if pattern is not None:
+        reason = f"{added + removed:,} changed lines, matched generated-file pattern {pattern!r}"
+    elif data:
+        reason = (
+            f"{added + removed:,} changed lines of data, left out on purpose: FileDiff or ReadFile shows it if needed"
+        )
+    elif len(body_lines) > per_file_cap:
         reason = f"{added + removed:,} changed lines, exceeds the per-file limit of {per_file_cap} lines"
     hunks = "\n".join(body_lines) + "\n"
     return FileDiff(
@@ -234,8 +268,9 @@ def _parse_section(lines: list[str], generated: tuple[str, ...], per_file_cap: i
         header=head,
         hunks=None if reason else hunks,
         elided=reason,
-        anchors=frozenset() if reason else frozenset(anchors),
-        changed=frozenset() if reason else frozenset(changed),
+        counted=pattern is None and not data,
+        anchors=frozenset() if reason and not data else frozenset(anchors),
+        changed=frozenset() if reason and not data else frozenset(changed),
     )
 
 
