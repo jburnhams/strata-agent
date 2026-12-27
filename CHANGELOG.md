@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-27
 
+**The after-run analysis is told what the run had; a preview shows the picture above the question.** Asked: the analysis filed "no diff tool" for reviews that had `FileDiff` and the diff in their first message.
+
+- `engine.py`, `retrospective.py`: a run records the tools offered to it (`tools_offered` in its state), and the analysis is given them; what the run was asked and how it ended are marked where shortened.
+- `roundreview/kit.py`: the text of a round names the `pictures` above its question, which only screenshots showed.
+- `tests/unit/test_retrospective_record.py`, `test_round_review.py`.
+
 **Antigravity's batched tool calls are one turn; no false "cut off" reports.** Asked: find why agy reviews run out of turns, and fix the faults agents report.
 
 - `acp.py`, `acp_agents.py`: Gemini asks for several calls at once, but `agy acp` sends each only after the last is answered, so each was a turn. The whole response is now read from agy's log (`~/.gemini/antigravity-cli/brain/<session>/…/transcript_full.jsonl`, an internal format) and run as one turn; a log that cannot be read gives the old behaviour. **Corrects** the 2026-12-25 entry's "Antigravity takes five either way": five turns, but one model response.

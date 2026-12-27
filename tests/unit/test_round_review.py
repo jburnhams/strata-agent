@@ -349,7 +349,9 @@ def test_a_round_with_pictured_things_a_run_and_a_premise_is_rendered_whole(kit_
         say_on_hover=True, say="Say it differently", clock={"hour": 3}, tries=2,
     )  # fmt: skip
     r["blind"]["options"][0]["clock"] = {"hour": 4}
+    r["blind"]["pictures"] = ["picture:compass"]
     text = kitlib.render_blind(k, r)
+    assert "Pictures above the question: picture:compass" in text
     for want in ("Premise shown", "'?' is the gap", "Tapping the big picture says: 'one'", "900 ms", "read aloud in turn",
                  "hovered", "Said aloud (differs", "Drawn (clock)", "Tries allowed: 2", "clock={"):  # fmt: skip
         assert want in text
