@@ -5,6 +5,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 ## 2026-12-27
 
 **Round review: nitpicks, and answers in the wrong shape.** Jonathan: fix legitimate findings; nitpicks need a lower level that does not block a trial.
+- Round review: a sum written without spaces, and a step's sign written as a story word, are read for what they say.
 - `roundreview/findings.py`, `harness.py`: a `nit` severity below `minor`, with what each means.
 - `roundreview/triage.py`: nits do not stop a clean verdict. `saved.py`, `cli.py`, `round_template.py`, `web/`: nits are counted and shown.
 - **new** `roundreview/shapes.py`: before marking, `"3"` is read as 3, a sentence as its tiles, a side's name as its side and a bond's blank as its row. Right answers written this way were counted as the solver disagreeing.
