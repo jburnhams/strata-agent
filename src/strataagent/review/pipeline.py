@@ -54,6 +54,7 @@ from strataagent.review.diff import (
     ReviewDiff,
     build_diff,
     build_diff_between,
+    elide_prose,
     ensure_commit_and_is_ancestor,
 )
 from strataagent.review.envelope import SYSTEM_PROMPT, build_envelope, envelope_head, render_existing
@@ -106,6 +107,7 @@ class ReviewRuntime:
     model: str = "claude-haiku-5-5-api"
     post_reviews: bool = False
     diff_format: DiffFormat = "numbered"
+    prose: str = ""  # `diff.parse_prose`: an experiment option the replay arms set; live reviews leave it empty
     numbered_tools: bool = True
     min_confidence: Confidence = "medium"
     post_clean: bool = True
@@ -278,6 +280,7 @@ def _workspace(
     gets the diff restricted to its files, so the completion gate refuses a finding anywhere else."""
     co = _open_checkout(rt, data)
     diff: ReviewDiff = build_diff(co, fmt=rt.diff_format)
+    elide_prose(diff, rt.prose, lambda path: co.git("show", f"{co.head_sha}:{path}", check=False))
     if fit:
         diff.fit(MAX_DIFF_CHARS)
     if paths is not None:

@@ -158,6 +158,7 @@ def run_bench_task(
     resume_failed: bool = False,
     split_chars: int = 0,
     conventions: str = "",
+    prose: str = "",
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
@@ -182,6 +183,7 @@ def run_bench_task(
         compaction=compaction,
         max_findings=max_findings,
         split_chars=split_chars,
+        prose=prose,
     )
     # The checkout is fetched by SHA from a local path: git refuses a SHA that is not an advertised ref unless told otherwise.
     os.environ.setdefault("GIT_CONFIG_COUNT", "1")

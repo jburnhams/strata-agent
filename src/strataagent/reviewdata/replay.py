@@ -40,6 +40,7 @@ from sqlalchemy.orm import Session
 from strataagent import llm
 from strataagent.models import RdReplay
 from strataagent.review import findings
+from strataagent.review.diff import PROSE_STYLES
 from strataagent.review.profiles import PROFILES
 from strataagent.reviewdata import archive, hints
 from strataagent.reviewdata.golden import GoldFinding, PrLabels
@@ -66,6 +67,7 @@ class Arm:
     max_tokens: int | None = None  # a carried-on review's output cap per turn, when the arm changes it (`resume.py`)
     uncapped: bool = False  # no cap on a reviewer's findings or on the comments posted: what an eval of how many findings a reviewer makes needs
     hints: str = ""  # a kind of `hints.KINDS`: the pull request's hint file is shown to the reviewer as the repository's conventions
+    prose: str = ""  # `diff.parse_prose`: how large Markdown changes are shown ("" in full)
     tool_shares: tuple[
         tuple[str, int], ...
     ] = ()  # review/shares.py: tools the arm offers to a share of heads (a withheld tool stays withheld on a resume)
@@ -88,6 +90,8 @@ class Arm:
         }
         if self.tool_shares:
             cfg["tool_shares"] = dict(self.tool_shares)  # left out when empty, so earlier arms keep their configuration
+        if self.prose:
+            cfg["prose"] = self.prose
         if self.hints:
             cfg["hints"] = self.hints  # left out when empty: the results of the arms without hints stay as they were
         return cfg
@@ -120,6 +124,15 @@ def arms(model: str) -> dict[str, Arm]:
     ):
         table[arm.name] = arm
     base = table["normal"]
+    table["md-full"] = Arm("md-full", model, base.passes, base.max_comments, base.large_max_comments)
+    for style in (
+        PROSE_STYLES
+    ):  # large Markdown changes replaced by a note (`diff.elide_prose`), over 5,000 or 20,000 characters
+        for k in (5, 20):
+            name = f"md-{style}-{k}k"
+            table[name] = Arm(
+                name, model, base.passes, base.max_comments, base.large_max_comments, prose=f"{style}:{k}000"
+            )
     for kind in (
         "similar",
         "themes",
@@ -388,6 +401,7 @@ def run_one(
                 compaction=arm.compaction,
                 max_findings=None if arm.uncapped else findings.MAX_FINDINGS,
                 conventions=hint,
+                prose=arm.prose,
             )
         row["findings"] = out.get("findings", [])
         row["usage"] = out.get("usage", {})

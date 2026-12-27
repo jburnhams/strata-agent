@@ -22,7 +22,7 @@ Rules, each with its reason:
 
 import fnmatch
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -107,6 +107,64 @@ def generated_pattern(path: str, patterns: tuple[str, ...] = DEFAULT_GENERATED) 
 
 def big_data(path: str, lines: int, chars: int) -> bool:
     return path.lower().endswith(DATA_SUFFIXES) and (lines > BIG_DATA_LINES or chars > BIG_DATA_CHARS)
+
+
+# Prose elision, an experiment option (`ReviewRuntime.prose`, the `md-*` replay arms): a Markdown change over a size is
+# replaced by a note, in one of three forms. "" (the default) shows prose as any other file.
+PROSE_SUFFIXES = (".md", ".mdx", ".rst")
+PROSE_STYLES = ("counts", "ranges", "outline")
+HEADING = re.compile(r"^#{1,6} +(.*)")
+
+
+def parse_prose(spec: str) -> tuple[str, int] | None:
+    """`style:chars` such as `ranges:5000`: leave out a prose file whose diff is over `chars` characters; "" is None."""
+    if not spec:
+        return None
+    style, _, chars = spec.partition(":")
+    if style not in PROSE_STYLES or not chars.isdigit():
+        raise ValueError(f"prose is style:chars with style one of {', '.join(PROSE_STYLES)}, not {spec!r}")
+    return style, int(chars)
+
+
+def _ranges(lines: list[int]) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for n in lines:
+        if out and n == out[-1][1] + 1:
+            out[-1] = (out[-1][0], n)
+        else:
+            out.append((n, n))
+    return out
+
+
+def prose_note(f: "FileDiff", style: str, text: str) -> str:
+    """What the reviewer is told about a prose change it is not shown. `text` is the new file, for the headings."""
+    note = f"+{f.added} -{f.removed} lines of prose, left out on purpose: FileDiff or ReadFile shows it if needed"
+    if style == "counts" or not f.changed:
+        return note
+    spans = _ranges(sorted(f.changed))
+    names = [f"{a}" if a == b else f"{a}-{b}" for a, b in spans]
+    if style == "ranges":
+        return f"{note}. Changed lines of the new file: {', '.join(names)}"
+    rows = text.split("\n")
+    headings = [(i, m.group(1).strip()) for i, ln in enumerate(rows, start=1) if (m := HEADING.match(ln))]
+    listed: list[str] = []
+    for name, (a, _) in zip(names, spans, strict=True):
+        under = next((h for i, h in reversed(headings) if i <= a), "(top of file)")
+        first = rows[a - 1].strip()[:80] if a <= len(rows) else ""
+        listed.append(f'\n  lines {name} under "{under}", starting: {first}')
+    return f"{note}. Changed places in the new file:{''.join(listed)}"
+
+
+def elide_prose(diff: "ReviewDiff", spec: str, read: Callable[[str], str]) -> None:
+    """Replace each large prose change by its note. The lines stay anchors, as for data; size counting is unchanged."""
+    parsed = parse_prose(spec)
+    if parsed is None:
+        return
+    style, over = parsed
+    for f in diff.files:
+        if f.hunks is not None and f.path.lower().endswith(PROSE_SUFFIXES) and len(f.hunks) > over:
+            f.elided = prose_note(f, style, read(f.path) if style == "outline" else "")
+            f.hunks = None
 
 
 def counted_size(files: Iterable[tuple[str, int, int]]) -> tuple[int, int]:
