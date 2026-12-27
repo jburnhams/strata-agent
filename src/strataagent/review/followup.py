@@ -204,9 +204,19 @@ in new lines."""
 
 def scope_of(interdiff: ReviewDiff | None, full: ReviewDiff, unreviewed: Sequence[str]) -> ReviewDiff | None:
     """What a follow-up review reads for new findings: the changes since the last review, and (whole, as the PR first stood) the files that
-    review did not get to. None when there is no interdiff (the whole diff is read)."""
+    review did not get to. None when there is no interdiff (the whole diff is read).
+
+    Only files the PR itself changes: merging the base branch into the PR brings other people's changes into the interdiff, which were
+    reviewed where they were made and could take no finding here (the gate anchors to the PR's diff)."""
     if interdiff is None:
         return None
+    ours = {f.path for f in full.files}
+    interdiff = ReviewDiff(
+        base_sha=interdiff.base_sha,
+        head_sha=interdiff.head_sha,
+        files=[f for f in interdiff.files if f.path in ours],
+        fmt=interdiff.fmt,
+    )
     if not unreviewed:
         return interdiff
     wanted = set(unreviewed)

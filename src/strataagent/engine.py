@@ -278,7 +278,6 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
         (
             tool_errors > 0,
             rollbacks >= 2,
-            cache_collapses > 0,
             context_overflows > 0,
             monitor_notes > 0,
             unread_count > 0,
@@ -895,6 +894,17 @@ def _count_usage(s: Session, run: AgentRun, state: dict[str, Any], usage: llm.Ll
     )  # before cost_usd moves: a run begun before the column counts its earlier turns at what they cost
     run.cost_usd = round(run.cost_usd + usage.cost_usd, 6)
     state["overflow_retried"] = False
+    steps = max(1, usage.model_steps)
+    if steps > 1:  # the counts are summed over the model's steps: take the average step's
+        usage = usage.model_copy(
+            update={
+                "tokens_in": usage.tokens_in // steps,
+                "cache_read": usage.cache_read // steps,
+                "cache_write": usage.cache_write // steps,
+            }
+        )
+    if not context_of(usage):
+        return  # an agent that reports usage only now and then: this turn's is on another one, not a cold cache
     seen = context_of(usage)
     state["ctx_last"] = seen
     state["ctx_peak"] = max(int(state.get("ctx_peak") or 0), seen)

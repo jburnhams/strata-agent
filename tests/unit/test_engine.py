@@ -109,7 +109,7 @@ def test_sync_run_with_multimodal_tool_and_trace_export(db_session: Session, tmp
     assert summary.outcome["status"] == "done"
     assert summary.outcome["summary"] == "All good"
     assert summary.outcome["digest"]["cache_collapses"] == 1
-    assert summary.outcome["digest"]["high_friction"] is True
+    assert summary.outcome["digest"]["high_friction"] is False  # a cache miss is the provider's, not friction
     assert summary.cost_usd == pytest.approx(0.011)
 
     # First request carried initial image; second request carried tool's attached vision artifact.
@@ -952,6 +952,32 @@ def test_a_run_over_its_context_limit_switches_model_and_keeps_the_new_one(db_se
     assert state["limit_now"] == 400_000
     again = engine.continue_run(db_session, db_session.get(AgentRun, run.id))  # type: ignore[arg-type]
     assert json.loads(again.state_json)["model_now"] == "big"  # a continued run keeps the model it moved to
+
+
+def test_cache_and_context_are_measured_per_step_and_a_turn_without_usage_says_nothing(
+    db_session: Session, tmp_path: Path
+) -> None:
+    def work(i: int, usage: llm.LlmUsage) -> llm.LlmResponse:
+        return llm.LlmResponse(
+            text="", usage=usage, tool_calls=[llm.LlmToolCall(id=f"w{i}", name="work", arguments={})]
+        )
+
+    two_steps = llm.LlmUsage(tokens_in=20_000, cache_read=18_000, model_steps=2)
+    one_step = llm.LlmUsage(tokens_in=10_000, cache_read=9_000, model_steps=1)
+    done = llm.LlmResponse(
+        usage=one_step,
+        tool_calls=[llm.LlmToolCall(id="d", name="Complete", arguments={"status": "done", "summary": "ok"})],
+    )
+    run = engine.create_run(db_session, engine.RunSpec(model="m", initial_user_message="go", system_prompt="s"))
+    fake = FakeLlm([work(1, two_steps), work(2, llm.LlmUsage()), done])
+    finished = engine.drive_run(
+        db_session, run.id, llm_client=fake, tools=_work_and_complete_tools(), artifact_root=tmp_path
+    )
+    state = json.loads(finished.state_json)
+    assert state["ctx_peak"] == 10_000  # not the two steps' sum
+    assert state["ctx_last"] == 10_000
+    events = db_session.scalars(select(RunEvent.kind).where(RunEvent.run_id == run.id)).all()
+    assert "cache_collapse" not in events
 
 
 def test_a_settled_turn_gets_its_usage_and_an_answers_now_model_is_not_batched(db_session: Session, tmp_path: Path):

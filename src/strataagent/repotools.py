@@ -631,6 +631,8 @@ def _path_filter(pathspec: list[str]) -> Callable[[str], bool]:
     for spec in pathspec:
         if spec.startswith(":(exclude,glob)"):
             exclude.append(glob_regex(spec.removeprefix(":(exclude,glob)")))
+        elif spec.startswith(":(literal)"):
+            include.append(re.compile(re.escape(spec.removeprefix(":(literal)")) + r"\Z"))
         elif spec.startswith(":(glob)"):
             include.append(glob_regex(spec.removeprefix(":(glob)")))
         else:
@@ -748,6 +750,17 @@ def _empty_filters(ws: RepoView, filters: list[tuple[str, list[str]]], rev: str,
     return [f"[no file at {label} matches {', '.join(empty)}: nothing was searched there]"] if empty else []
 
 
+PATHSPEC_BATCH = 500
+
+
+def _narrowed(ws: RepoView, paths: list[str], includes: list[str], rev: str) -> list[str]:
+    """The files under `paths` that an include glob names, as literal pathspecs. Git takes several pathspecs as "any of these", so passing
+    both would search every `*.py` of the repository as well as all of `paths`."""
+    listed = ws.co.git("diff", "--name-only", "-z", _EMPTY_TREE, rev, "--", *paths, check=True, timeout=30)
+    wanted = _path_filter(includes)
+    return [f":(literal){f}" for f in listed.split("\0") if f and wanted(f)]
+
+
 def make_grep(ws: RepoView) -> ToolSpec:
     def search(_ctx: ToolContext, args: dict[str, Any], notes: list[str]) -> ToolResult:
         pattern = str(args.get("pattern") or "")
@@ -795,6 +808,17 @@ def make_grep(ws: RepoView) -> ToolSpec:
                 return err(ref)
             rev, label = ref
         notes += _empty_filters(ws, filters, ws.co.head_sha if rev == "HEAD" else rev, label)
+        excludes = [x for x in pathspec if x.startswith(":(exclude")]
+        includes = [x for x in pathspec if x.startswith(":(glob)")]
+        paths = [x for x in pathspec if x not in excludes and x not in includes]
+        if paths and includes:
+            try:
+                files = _narrowed(ws, paths, includes, ws.co.head_sha if rev == "HEAD" else rev)
+            except CheckoutError as e:
+                return err(f"paths: {e}")
+            if not files:
+                return ToolResult(text=f"No file under `paths` matches `glob` at {label}: nothing was searched.")
+            pathspec = files + excludes
         limit = max(1, min(int_arg(args, "max_matches", 50), 200))
         ignore = bool(args.get("ignore_case")) or args.get("case_sensitive") is False
         mode_word = str(args.get("output") or args.get("mode") or "lines").strip().lower()
@@ -821,13 +845,26 @@ def make_grep(ws: RepoView) -> ToolSpec:
             base += ["-W"] if whole else [] if only else [f"-B{before}"] * bool(before) + [f"-A{after}"] * bool(after)
             base += ["-o"] if only else []
         base += ["-i"] * ignore + ["-w"] * bool(args.get("word"))
-        tail = [*([rev] if rev != "HEAD" else []), "--", *pathspec]
-        out, problem = _git_grep(ws, [*base, kind, "-e", pat, *tail])
+        named = [x for x in pathspec if x not in excludes]
+        batches = [named[i : i + PATHSPEC_BATCH] + excludes for i in range(0, len(named), PATHSPEC_BATCH)] or [excludes]
+
+        def run(flags: list[str], expression: str) -> tuple[str, str | None]:
+            found: list[str] = []
+            for batch in batches:  # a long list of files is searched in parts: a command line has a limit
+                tail = [*([rev] if rev != "HEAD" else []), "--", *batch]
+                part, problem = _git_grep(ws, [*base, *flags, "-e", expression, *tail])
+                if problem:
+                    return "", problem
+                if part.strip():
+                    found.append(part.rstrip("\n"))
+            return ("\n--\n" if before or after or whole else "\n").join(found), None
+
+        out, problem = run([kind], pat)
         if (
             problem and kind == "-P"
         ):  # git built without PCRE: turn the common escapes into classes and use extended syntax
             posix, ci = repogit.to_posix(pattern)
-            out, problem = _git_grep(ws, [*base, *(["-i"] if ci and not ignore else []), "-E", "-e", posix, *tail])
+            out, problem = run([*(["-i"] if ci and not ignore else []), "-E"], posix)
         if problem:
             return err(f"pattern: {problem}")
         rows = [r for r in out.split("\n") if r]
@@ -871,7 +908,7 @@ def make_grep(ws: RepoView) -> ToolSpec:
         description=(
             "Search the repository at the head commit with a regular expression (`\\d`, `\\w`, `(?i)` and lookahead work; `fixed: true` for "
             "a literal). Returns `path:line:text`. Use it to find callers, definitions and other uses before calling a change wrong. "
-            "Narrow with `glob` (`*.py`, `src/**/*.ts`; `!tests/**` leaves out) or `paths`; `ignore_case`, `word`; `output: files` lists "
+            "Narrow with `glob` (`*.py`, `src/**/*.ts`; `!tests/**` leaves out) and `paths` (both: the globbed files under those paths); `ignore_case`, `word`; `output: files` lists "
             "only the files that match and `output: count` counts per file; `only_matching` prints just the matched text; `multiline: true` "
             "lets a pattern span lines; `before`/`after`/`context` show surrounding lines; `at` searches another revision (`base` is "
             "before this PR, or a commit, tag or branch)."

@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-27
 
+**Code review reports: follow-ups after a merge, `Grep` with paths and globs, false cache alarms.** Asked: fix the faults reported by review runs.
+
+- `review/followup.py`: merging the base branch into a PR put other people's files into the follow-up's scope, and a finding on them was refused as "not a changed file". The scope is now the PR's own files.
+- `repotools.py`: `Grep` with both `paths` and `glob` searched either; it now searches the globbed files under the paths.
+- `engine.py`: a turn reporting no usage (common over ACP) no longer counts as a cache collapse or an empty context; counts summed over several model steps are averaged over them; cache collapses no longer set `high_friction`.
+- `review/batching.py`: batched answers share the size budget, so the first cannot starve the rest; `FileDiff` takes `paths`.
+- `review/findings.py`: a malformed finding is asked for again, not dropped.
+
 **Review tools take brace patterns and say when a filter names nothing.** Asked: fix the reported problems with these tools.
 
 - `repogit.py`, `repotools.py`: `{a,b}` works in `ListFiles`, `ReadFile` and `Grep` (it matched no file); `Grep` names any path or glob that matches no file, which read as "no hits".
