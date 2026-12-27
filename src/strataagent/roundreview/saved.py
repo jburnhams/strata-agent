@@ -53,7 +53,7 @@ class RoundReviewRow(ApiModel):
     blocker: int
     major: int
     minor: int
-    nit: int = 0
+    nit: int
     summary: str
     model: str
     created: str

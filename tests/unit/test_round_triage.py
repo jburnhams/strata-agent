@@ -281,6 +281,23 @@ def test_classify_verdict_covers_every_bucket_and_precedence() -> None:
         model_families=["anthropic", "google"],
     ) == ("perfect_review", True)
 
+    # Nits hold nothing back; a minor finding beside them still does.
+    nit, minor = {"severity": "nit"}, {"severity": "minor"}
+    for found, want in (([nit], ("perfect_review", True)), ([nit, minor], ("clean_with_notes", False))):
+        assert (
+            triage.classify_verdict(
+                verify_report=clean_verify,
+                render_issues=[],
+                pass1_completed=True,
+                pass1_findings=found,
+                pass2_completed=True,
+                pass2_findings=[nit],
+                sanity_result=_sanity_ok(),
+                model_families=["anthropic", "google"],
+            )
+            == want
+        )
+
     # Spotless with only 1 model family (or same family twice, or unknown family) -> clean_with_notes, never perfect_review
     assert triage.classify_verdict(
         verify_report=clean_verify,

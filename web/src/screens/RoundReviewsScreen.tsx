@@ -26,7 +26,7 @@ const columns: Column<RoundReviewRow>[] = [
           {r.blocker > 0 && <Status tone="danger">{`${r.blocker} blocker`}</Status>}
           {r.major > 0 && <Status tone="warning">{`${r.major} major`}</Status>}
           {r.minor > 0 && <Status tone="neutral">{`${r.minor} minor`}</Status>}
-          {(r.nit ?? 0) > 0 && <Status tone="neutral">{`${r.nit} nit`}</Status>}
+          {r.nit > 0 && <Status tone="neutral">{`${r.nit} nit`}</Status>}
         </span>
       ),
   },

@@ -22,3 +22,5 @@ def test_numbers_sides_and_blanks() -> None:
     bond = {"kind": "part_whole", "rows": [{"whole": 8, "parts": [7, None]}]}
     assert shapes.fit({"rows": [["1"]]}, {"rows": [[7, 1]]}, bond) == {"rows": [[7, 1]]}
     assert shapes.fit({"rows": [["2"]]}, {"rows": [[7, 1]]}, bond) == {"rows": [[7, 2]]}
+    extra = shapes.fit({"rows": [["1"], ["9"]]}, {"rows": [[7, 1]]}, bond)
+    assert extra == {"rows": [[7, 1], [9]]}

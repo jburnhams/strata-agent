@@ -10,8 +10,6 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - **new** `roundreview/shapes.py`: before marking, `"3"` is read as 3, a sentence as its tiles, a side's name as its side and a bond's blank as its row. Right answers written this way were counted as the solver disagreeing.
 - **new** `tests/unit/test_round_shapes.py`.
 
-## 2026-12-27
-
 **Test and CI notes under A/B test; the large-Markdown experiment.** Jonathan: try notes by file kind; see whether large Markdown can be left out.
 - **new** `review/kindnotes.py`, `tests/unit/test_review_kindnotes.py`; `review/shares.py`, `review/pipeline.py`: `TestsNote`, `CiNote`, off without a share.
 - `review/diff.py`, `review/bench.py`, `reviewdata/replay.py`: `md-*` replay arms. Result: Markdown stays shown in full.

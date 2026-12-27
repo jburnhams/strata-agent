@@ -2417,10 +2417,7 @@ export interface components {
             model: string;
             /** Name */
             name: string;
-            /**
-             * Nit
-             * @default 0
-             */
+            /** Nit */
             nit: number;
             /** Round List */
             round_list: components["schemas"]["RoundView"][];
@@ -2449,10 +2446,7 @@ export interface components {
             model: string;
             /** Name */
             name: string;
-            /**
-             * Nit
-             * @default 0
-             */
+            /** Nit */
             nit: number;
             /** Rounds */
             rounds: number;

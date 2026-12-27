@@ -60,5 +60,6 @@ def fit(response: Mapping[str, Any], example: Any, stimulus: Mapping[str, Any]) 
                 given = iter(cast("list[Any]", row))
                 row = [next(given) if p is None else p for p in parts]
             filled.append(row)
-        out["rows"] = filled or cast("list[Any]", rows)
+        # A row the board does not have is kept, so the marker still sees it.
+        out["rows"] = [*filled, *cast("list[Any]", rows)[len(filled) :]]
     return cast("dict[str, Any]", _like(out, dict(shape)))
