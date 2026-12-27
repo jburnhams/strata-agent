@@ -90,6 +90,27 @@ def show_blob(co: Checkout, sha: str, rel: str, max_bytes: int) -> bytes:
 # --- Grep options ---------------------------------------------------------------------------------------------------------------------
 
 
+MAX_BRACE_EXPANSIONS = 64
+_BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
+
+
+def expand_braces(pattern: str) -> list[str]:
+    """`{a,b}` as a shell reads it (`src/**/*.{ts,tsx}`, `{uv.lock,app.py}`, nested too). Braces with no comma (`{{name}}`) are part of the
+    name, and a pattern with too many alternatives is left as written."""
+    done: list[str] = []
+    todo = [pattern]
+    while todo:
+        p = todo.pop(0)
+        m = _BRACES.search(p)
+        if m is None:
+            done.append(p)
+            continue
+        todo += [p[: m.start()] + alt + p[m.end() :] for alt in m.group(1).split(",")]
+        if len(todo) + len(done) > MAX_BRACE_EXPANSIONS:
+            return [pattern]
+    return list(dict.fromkeys(done))
+
+
 def glob_pathspecs(globs: Any) -> list[str] | str:
     """git pathspecs for ripgrep-style globs: `*.py` matches at any depth, `src/**/*.ts` as written, `!tests/**` excludes. A sentence when a
     glob is refused."""
@@ -99,8 +120,8 @@ def glob_pathspecs(globs: Any) -> list[str] | str:
     elif isinstance(globs, list):
         items = [g for g in cast(list[Any], globs) if isinstance(g, str)]
     out: list[str] = []
-    for raw in items:
-        g = raw.strip()
+    for raw, expanded in [(i, e) for i in items for e in expand_braces(i)]:
+        g = expanded.strip()
         neg = g.startswith("!")
         g = g.lstrip("!").strip().lstrip("/")
         if not g:

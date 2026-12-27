@@ -97,6 +97,24 @@ def parse_findings(raw: object) -> tuple[list[Finding], list[str]]:
     return found, problems
 
 
+MAX_SHOWN_RANGES = 20
+
+
+def shown_lines(anchors: frozenset[int], near: int) -> str:
+    """The lines a comment may anchor to, as ranges (`4-12, 30`); when there are many, the ones nearest `near`."""
+    ranges: list[tuple[int, int]] = []
+    for n in sorted(anchors):
+        if ranges and n == ranges[-1][1] + 1:
+            ranges[-1] = (ranges[-1][0], n)
+        else:
+            ranges.append((n, n))
+    if not ranges:
+        return "none"
+    nearest = sorted(ranges, key=lambda r: max(r[0] - near, near - r[1], 0))[:MAX_SHOWN_RANGES]
+    text = ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in sorted(nearest))
+    return text + (f" (the {MAX_SHOWN_RANGES} ranges nearest line {near})" if len(ranges) > MAX_SHOWN_RANGES else "")
+
+
 def gate(diff: ReviewDiff, args: dict[str, Any], *, max_findings: int | None = MAX_FINDINGS) -> list[str]:
     """Problems that stop `Complete(done)`: empty means the review may end."""
     found, problems = parse_findings(args.get("findings"))
@@ -116,14 +134,15 @@ def gate(diff: ReviewDiff, args: dict[str, Any], *, max_findings: int | None = M
         if f.line not in target.anchors:
             problems.append(
                 f"finding {n}: line {f.line} of {f.path} is not in the diff; comments anchor to lines of the new file that "
-                "the diff shows. Use a line from a hunk, or drop the finding."
+                f"the diff shows: {shown_lines(target.anchors, f.line)}. Use one of those, or drop the finding."
             )
         if f.end_line is not None and f.end_line < f.line:
             problems.append(f"finding {n}: end_line {f.end_line} is before line {f.line}.")
         elif f.end_line is not None and f.end_line not in target.anchors:
             # A range's last line is posted as an inline anchor too; GitHub refuses one outside the diff.
             problems.append(
-                f"finding {n}: end_line {f.end_line} of {f.path} is not in the diff; end the range on a shown line."
+                f"finding {n}: end_line {f.end_line} of {f.path} is not in the diff; end the range on a shown line "
+                f"({shown_lines(target.anchors, f.end_line)})."
             )
         key = (f.path, f.line, f.title.lower())
         if key in seen:

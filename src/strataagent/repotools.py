@@ -224,7 +224,11 @@ def _expand_globs(ws: RepoView, args: dict[str, Any]) -> dict[str, Any] | ToolRe
     names = [n for n in cast(list[Any], listed) if isinstance(n, str)] if isinstance(listed, list) else []
     if not names:
         names = [str(args.get("path") or args.get("file") or "")]
-    if not any("*" in n or "?" in n for n in names):
+
+    def is_glob(n: str) -> bool:
+        return "*" in n or "?" in n or len(repogit.expand_braces(n)) > 1
+
+    if not any(is_glob(n) for n in names):
         return None
     rev = "HEAD"
     if not repogit.is_head(args.get("at") or args.get("ref")):
@@ -240,7 +244,7 @@ def _expand_globs(ws: RepoView, args: dict[str, Any]) -> dict[str, Any] | ToolRe
         return err(str(e))
     out: list[str] = []
     for n in names:
-        if "*" not in n and "?" not in n:
+        if not is_glob(n) or n in files:
             out.append(n)
             continue
         rx = glob_regex(n.strip().lstrip("/"))
@@ -728,6 +732,22 @@ class _GrepOpts:
     only: bool
 
 
+_EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+
+def _empty_filters(ws: RepoView, filters: list[tuple[str, list[str]]], rev: str, label: str) -> list[str]:
+    """A note for each path or glob that names no file at all, so that it does not read as a search with no hits."""
+    empty: list[str] = []
+    for asked, specs in filters:
+        try:
+            found = ws.co.git("diff", "--name-only", _EMPTY_TREE, rev, "--", *specs, check=True, timeout=30)
+        except CheckoutError:
+            continue  # the search itself reports what git makes of it
+        if not found.strip():
+            empty.append(repr(asked))
+    return [f"[no file at {label} matches {', '.join(empty)}: nothing was searched there]"] if empty else []
+
+
 def make_grep(ws: RepoView) -> ToolSpec:
     def search(_ctx: ToolContext, args: dict[str, Any], notes: list[str]) -> ToolResult:
         pattern = str(args.get("pattern") or "")
@@ -737,6 +757,7 @@ def make_grep(ws: RepoView) -> ToolSpec:
         if isinstance(raw_paths, str):
             raw_paths = [raw_paths]
         pathspec: list[str] = []
+        filters: list[tuple[str, list[str]]] = []  # each path or include glob as asked, with its pathspecs
         skipped: list[str] = []  # one unusable path does not cost the search over the others
         for item in cast(list[Any], raw_paths) if isinstance(raw_paths, list) else []:
             if not isinstance(item, str):
@@ -748,7 +769,9 @@ def make_grep(ws: RepoView) -> ToolSpec:
             if isinstance(bad, str):
                 skipped.append(f"{item!r}: {bad}")
                 continue
-            pathspec.append(item)
+            expanded = repogit.expand_braces(item)
+            filters.append((item, expanded))
+            pathspec += expanded
         if skipped and not pathspec:
             return err(f"paths: {'; '.join(skipped)}")
         if skipped:
@@ -759,12 +782,19 @@ def make_grep(ws: RepoView) -> ToolSpec:
                 if isinstance(more_specs, str):
                     return err(more_specs)
                 pathspec += more_specs
+                if not negate:
+                    value = args[key]
+                    for one in cast(list[Any], value) if isinstance(value, list) else [value]:
+                        includes = [x for x in repogit.glob_pathspecs([one]) if not x.startswith(":(exclude")]
+                        if includes:
+                            filters.append((str(one), list(includes)))
         rev, label = "HEAD", ws.co.head_sha[:8]
         if not repogit.is_head(args.get("at") or args.get("ref")):
             ref = repogit.resolve_ref(ws.co, args.get("at") or args.get("ref"))
             if isinstance(ref, str):
                 return err(ref)
             rev, label = ref
+        notes += _empty_filters(ws, filters, ws.co.head_sha if rev == "HEAD" else rev, label)
         limit = max(1, min(int_arg(args, "max_matches", 50), 200))
         ignore = bool(args.get("ignore_case")) or args.get("case_sensitive") is False
         mode_word = str(args.get("output") or args.get("mode") or "lines").strip().lower()
@@ -939,6 +969,9 @@ MAX_FOUND = 200
 
 def glob_regex(pattern: str) -> re.Pattern[str]:
     """A glob over repository paths: `*` and `?` stay inside one folder, `**` crosses folders (`src/**/*.ts`, `**/test_*.py`)."""
+    alternatives = repogit.expand_braces(pattern)
+    if len(alternatives) > 1:
+        return re.compile("|".join(f"(?:{glob_regex(a).pattern})" for a in alternatives))
     out, i = "", 0
     while i < len(pattern):
         c = pattern[i]
