@@ -2272,7 +2272,8 @@
       "enum": [
        "blocker",
        "major",
-       "minor"
+       "minor",
+       "nit"
       ],
       "title": "Severity",
       "type": "string"
@@ -4038,6 +4039,10 @@
       "title": "Name",
       "type": "string"
      },
+     "nit": {
+      "title": "Nit",
+      "type": "integer"
+     },
      "round_list": {
       "items": {
        "$ref": "#/components/schemas/RoundView"
@@ -4067,6 +4072,7 @@
      "blocker",
      "major",
      "minor",
+     "nit",
      "summary",
      "model",
      "created",
@@ -4112,6 +4118,10 @@
       "title": "Name",
       "type": "string"
      },
+     "nit": {
+      "title": "Nit",
+      "type": "integer"
+     },
      "rounds": {
       "title": "Rounds",
       "type": "integer"
@@ -4134,6 +4144,7 @@
      "blocker",
      "major",
      "minor",
+     "nit",
      "summary",
      "model",
      "created"

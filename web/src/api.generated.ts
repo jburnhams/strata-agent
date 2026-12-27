@@ -1751,7 +1751,7 @@ export interface components {
              * Severity
              * @enum {string}
              */
-            severity: "blocker" | "major" | "minor";
+            severity: "blocker" | "major" | "minor" | "nit";
             /**
              * Suggestion
              * @default
@@ -2417,6 +2417,8 @@ export interface components {
             model: string;
             /** Name */
             name: string;
+            /** Nit */
+            nit: number;
             /** Round List */
             round_list: components["schemas"]["RoundView"][];
             /** Rounds */
@@ -2444,6 +2446,8 @@ export interface components {
             model: string;
             /** Name */
             name: string;
+            /** Nit */
+            nit: number;
             /** Rounds */
             rounds: number;
             /** Run Id */

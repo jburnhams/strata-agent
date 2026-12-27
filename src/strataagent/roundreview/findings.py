@@ -6,7 +6,7 @@ from typing import Any, Literal, cast
 from pydantic import Field, ValidationError
 from strata_python.contracts import ApiModel
 
-Severity = Literal["blocker", "major", "minor"]
+Severity = Literal["blocker", "major", "minor", "nit"]
 Category = Literal[
     "wrong_answer",  # the keyed answer is not right, or a wrong tile is right
     "ambiguous",  # more than one tile is defensible, or the question can be read two ways
@@ -61,7 +61,7 @@ FINDINGS_SCHEMA: dict[str, Any] = {
         "type": "object",
         "properties": {
             "round": {"type": "string", "description": "A round id from ListRounds, or 'kind'."},
-            "severity": {"type": "string", "enum": ["blocker", "major", "minor"]},
+            "severity": {"type": "string", "enum": ["blocker", "major", "minor", "nit"]},
             "category": {"type": "string", "enum": list(Category.__args__)},  # pyright: ignore[reportAttributeAccessIssue]
             "title": {"type": "string", "description": "One line: what is wrong."},
             "body": {"type": "string", "description": "Why it is wrong and what a learner would meet, concretely."},

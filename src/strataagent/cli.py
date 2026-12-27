@@ -677,10 +677,12 @@ def cmd_round_review(a: argparse.Namespace) -> int:
         if a.json:
             print(res.model_dump_json(indent=1))
         else:
-            by = {sev: sum(1 for f in res.findings if f.severity == sev) for sev in ("blocker", "major", "minor")}
+            by = {
+                sev: sum(1 for f in res.findings if f.severity == sev) for sev in ("blocker", "major", "minor", "nit")
+            }
             print(
                 f"  {res.kind}: run #{res.run.id} status={res.run.status} findings={len(res.findings)} "
-                f"(blocker {by['blocker']}, major {by['major']}, minor {by['minor']}) cost=${res.run.cost_usd:.4f}"
+                f"(blocker {by['blocker']}, major {by['major']}, minor {by['minor']}, nit {by['nit']}) cost=${res.run.cost_usd:.4f}"
             )
             for n in res.notes:
                 print(f"    {n}")

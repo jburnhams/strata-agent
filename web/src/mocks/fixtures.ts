@@ -795,6 +795,7 @@ export const roundReviewRow: RoundReviewRow = {
   blocker: 0,
   major: 1,
   minor: 1,
+  nit: 1,
   summary: 'A well-built kind with one speech fault.',
   model: 'claude-haiku',
   created: '2026-12-16T01:00:00Z',
