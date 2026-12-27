@@ -42,7 +42,8 @@ def text(now: Mapping[str, int], data: Mapping[str, Any], message: str) -> str:
     """The notes this review gets, each after a blank line."""
     paths = changed_paths(message)
     out = ""
+    given = {shares.key(n) for n in now}  # a setting may spell a name `testsnote` or `tests_note`
     for name, (kind, note) in NOTES.items():
-        if name in now and shares.on(name, now, data) and any(kind.search(p) for p in paths):
+        if shares.key(name) in given and shares.on(name, now, data) and any(kind.search(p) for p in paths):
             out += "\n\n" + note
     return out

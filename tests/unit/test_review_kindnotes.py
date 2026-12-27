@@ -23,4 +23,5 @@ def test_a_note_needs_its_share_and_a_file_of_its_kind() -> None:
     assert kindnotes.text(off, data, MESSAGE) == ""
     assert "would it fail" in kindnotes.text(on, data, MESSAGE)
     assert "rollback" in kindnotes.text(on, data, MESSAGE)
+    assert "would it fail" in kindnotes.text(shares.effective({"tests_note": 100}), data, MESSAGE)
     assert kindnotes.text(on, data, "<changed_files>\nM src/app.py (+1 -0)\n</changed_files>") == ""
