@@ -380,7 +380,9 @@ def make_read_file(ws: RepoView) -> ToolSpec:
         if isinstance(win, str):
             return err(win)
         start, end_arg = win
-        windowed = "lines" in args or "start_line" in args or "end_line" in args
+        windowed = any(
+            args.get(k) is not None for k in ("lines", "start_line", "end_line")
+        )  # a batched read carries these keys empty: that is no window, and `match` searches the whole file
         note = ""
         starts = args.get("from")
         if (
@@ -1142,7 +1144,11 @@ def find_files(ws: RepoView, pattern: str, raw: str, rev: str = "HEAD") -> ToolR
 
 def make_list_files(ws: RepoView) -> ToolSpec:
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-        pattern = str(args.get("pattern") or "").strip()
+        wanted = args.get("pattern")
+        if isinstance(wanted, list):  # several patterns: any of them
+            globs = [str(g) for g in cast(list[Any], wanted)]
+            wanted = "{" + ",".join(globs) + "}" if len(globs) > 1 else "".join(globs)
+        pattern = str(wanted or "").strip()
         rev, label = "HEAD", ws.co.head_sha[:8]
         if not repogit.is_head(args.get("at") or args.get("ref")):
             ref = repogit.resolve_ref(ws.co, args.get("at") or args.get("ref"))
@@ -1156,6 +1162,7 @@ def make_list_files(ws: RepoView) -> ToolSpec:
 
     return ToolSpec(
         name="ListFiles",
+        aliases={"dir": "path", "folder": "path", "directory": "path", "glob": "pattern"},
         description=(
             "List one folder of the repository at the head commit (not recursive): files with sizes, folders with a slash. "
             "With `pattern` (a glob such as `src/**/*.ts` or `**/test_*.py`) it instead finds every matching file under `path`, in any folder."
