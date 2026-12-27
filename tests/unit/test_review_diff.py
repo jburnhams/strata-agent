@@ -163,3 +163,11 @@ def test_a_left_out_json_file_keeps_its_anchors(co: Checkout) -> None:
     }
     finding.update(evidence="read it", category="bug")
     assert gate(ReviewDiff("a", "b", [f]), {"findings": [finding]}) == []
+
+
+def test_big_changes_to_tables_text_and_pages_are_left_out_and_small_ones_and_source_are_not() -> None:
+    for name in ("a.csv", "a.tsv", "a.txt", "a.html", "a.svg", "a.dat", "a.asm"):
+        assert big_data(name, 301, 0), name
+        assert not big_data(name, 3, 500), name
+    assert not big_data("a.md", 5000, 500_000)
+    assert not big_data("a.py", 5000, 500_000)

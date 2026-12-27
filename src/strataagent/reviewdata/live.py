@@ -19,7 +19,7 @@ from strataagent.reviewdata import collect, enrich, methods
 
 # Bumped by hand whenever the review prompt, its tools or its post rules change in a way that could change results;
 # `docs/review-prompt-changes.md` says what each number was.
-PROMPT_VERSION = "v3s"
+PROMPT_VERSION = "v3t"
 
 
 def config_of(rt: Any, repo: str = "", number: int = 0) -> dict[str, Any]:

@@ -10,7 +10,7 @@ Rules, each with its reason:
 - Whitespace is kept (no `-w`): it is meaning in Python and YAML.
 - Elisions are visible, never silent: a generated file or a file over the per-file cap keeps its header and gets one
   bracketed line saying why its hunks are missing, so the model does not read absence as "unchanged".
-- A big data file (JSON and its relatives) is left out too, and keeps its anchors: the reviewer reads it with `FileDiff` or
+- A big change to a data file (`DATA_SUFFIXES`: JSON, tables, text, HTML, SVG and so on) is left out too, and keeps its anchors: the reviewer reads it with `FileDiff` or
   `ReadFile` if it matters, and can then comment on it. Neither these nor generated files count towards the size limits
   (`counted_size`): nobody is asked to read them, so they are not what makes a pull request large. A file cut only for being
   over the per-file cap or the message budget still counts.
@@ -50,8 +50,25 @@ DEFAULT_GENERATED: tuple[str, ...] = (
     "*_pb2.py",
     "*.pb.go",
 )
-DATA_SUFFIXES = (".json", ".jsonl", ".ndjson", ".geojson", ".ipynb")
-# A data file past either is big: hand-written config stays well under both, and minified JSON is caught by the characters.
+# What is mostly produced or saved rather than written by hand, among the types with large changes in the review data store
+# (2026-12-27): records, tables, text dumps, saved web pages, pictures as markup, disassembly.
+DATA_SUFFIXES = (
+    ".json",
+    ".jsonl",
+    ".ndjson",
+    ".geojson",
+    ".ipynb",
+    ".csv",
+    ".tsv",
+    ".dat",
+    ".txt",
+    ".html",
+    ".htm",
+    ".svg",
+    ".asm",
+    ".orig",
+)
+# Such a file whose change is past either is big: hand-written config stays well under both, and minified JSON is caught by the characters.
 BIG_DATA_LINES = 300
 BIG_DATA_CHARS = 20_000
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
