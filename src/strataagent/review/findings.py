@@ -9,7 +9,7 @@ the second model's job, not the gate's."""
 import copy
 from typing import Any, Literal, cast
 
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, field_validator
 from strata_python.contracts import ApiModel
 
 from strataagent.review.diff import ReviewDiff
@@ -33,6 +33,11 @@ class Finding(ApiModel):
     evidence: str = Field(min_length=5)
     confidence: Confidence = "medium"
     suggestion: str = ""
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def _short_title(cls, value: Any) -> Any:  # too long a title is cut, not refused: the body holds the rest
+        return value[:137].rstrip() + "..." if isinstance(value, str) and len(value) > 140 else value
 
 
 class ReviewReport(ApiModel):

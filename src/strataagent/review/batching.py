@@ -62,6 +62,8 @@ def _batched(
 
     def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         args = _from_string(args, key)
+        if key == "patterns" and isinstance(args.get("pattern"), dict):
+            args = {**args, "pattern": _pattern_of(args["pattern"])}
         raw = args.get(key)
         if not isinstance(raw, list) or not raw:
             return spec.handler(ctx, args)
@@ -137,6 +139,11 @@ def _read_label(r: Any) -> str:
     return f"{d.get('path')} {win}{at}"
 
 
+def _pattern_of(p: Any) -> Any:
+    """A pattern written as `{"pattern": "..."}`."""
+    return cast(dict[str, Any], p).get("pattern", p) if isinstance(p, dict) else p
+
+
 def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
     """`ReadFile` and `Grep` with batch arguments: several line ranges (`reads`) or several patterns (`patterns`) in one call (the use the
     reviewer made of `run_python` most: 3 to 6 greps and reads in one cell)."""
@@ -182,7 +189,7 @@ def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
                 {"type": "string"},
                 f"`patterns`: up to {MAX_BATCH} patterns in one call (instead of `pattern`), each answered under its own heading with the same `paths`, `fixed`, `context`, `max_matches`.",
                 ("pattern",),
-                lambda p: {"pattern": str(p)},
+                lambda p: {"pattern": str(_pattern_of(p))},
                 lambda p: f"grep {p}",
             )
         elif t.name == "FileDiff":
