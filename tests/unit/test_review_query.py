@@ -2,13 +2,14 @@
 
 import json
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from sqlalchemy.orm import Session
 from strata_python.gitrepo import checkout
 
 from strataagent.repotools import RepoView
-from strataagent.review import context, query
+from strataagent.review import context, pipeline, query
 from strataagent.tools import ToolContext, ToolResult
 from tests.utils.gitfixtures import git
 
@@ -103,3 +104,19 @@ def test_long_context_doubles_every_limit_and_never_lowers_one() -> None:
     longer = context.lengthened(limits, "unnamed>free")
     assert dict(longer) == {"a": 200_000, "b": 320_000, "c": 400_000, "unnamed": 300_000}
     assert [t for _, t in longer] == sorted(t for _, t in longer)
+
+
+def test_a_drawn_pull_request_is_held_to_the_longer_limits(tmp_path: Path) -> None:
+    limits = context.parse_limits("m=100000")
+    data = {"repo": "ada/app", "number": 1}
+    for share, limit in ((0, 100_000), (100, 200_000)):
+        rt = pipeline.ReviewRuntime(
+            gh=cast(Any, None),
+            cfg=cast(Any, None),
+            workroot=tmp_path,
+            model="m",
+            context_limits=limits,
+            tool_shares={"LongContext": share},
+        )
+        assert pipeline.limits_for(rt, data, "m") == [("m", limit)]
+        assert pipeline.context_facts(rt, data)["context_limit"] == limit

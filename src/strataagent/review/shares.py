@@ -26,7 +26,6 @@ log = logging.getLogger(__name__)
 # Query asks a data file a question (review/query.py). LongContext is not a tool: the drawn reviews are trusted with twice the context before
 # old results are compacted or the model is switched (review/context.py).
 DEFAULT_SHARES: dict[str, int] = {"run_python": 0, "ReportProblem": 0, "Query": 0, "LongContext": 0}
-SWITCHES = ("LongContext",)  # behaviour under test that offers no tool
 # Not tools but prompt notes for a kind of file (`review/kindnotes.py`), tested the same way; off without a share.
 PROMPT_NOTES = ("TestsNote", "CiNote")
 # Tools offered and withheld together under one name.

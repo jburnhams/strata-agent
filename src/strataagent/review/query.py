@@ -101,7 +101,7 @@ def pick(value: Any, pointer: str) -> Any:
                 raise Unreadable(f"pointer: `*` needs an object or a list at {'.'.join(parts[:n]) or 'the top'}.")
             rest = ".".join(parts[n + 1 :])
             out: list[Any] = []
-            for child in cast(list[Any], children):
+            for child in children:  # pyright: ignore[reportUnknownVariableType]
                 try:
                     out.append(pick(child, rest))
                 except Unreadable:
