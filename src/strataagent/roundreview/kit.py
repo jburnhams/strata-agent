@@ -271,6 +271,10 @@ def _by_ids(r: Mapping[str, Any], answer: str) -> str:
     return "+".join(ids[0] if len(ids := named.get(p.strip().casefold(), [])) == 1 else p for p in answer.split("+"))
 
 
+class MarkFailed(ValueError):
+    """The marker could not be asked: it says nothing about the answer."""
+
+
 def _parts(answer: Any) -> list[str]:
     return sorted(("+".join(map(str, cast(list[Any], answer))) if isinstance(answer, list) else str(answer)).split("+"))
 
@@ -344,16 +348,21 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
         str(t["id"]): str(t.get("word") or "").casefold()
         for t in cast(list[Json], [*(blind.get("options") or []), *(blind.get("pieces") or [])])
     }
+    wanted: dict[str, list[Any]] = {}
     for p in cast(list[Json], k["places"]):
         want: Any = placed.get(p["id"]) or []
-        if isinstance(want, str):  # one piece named by itself ("n0"), not in a list: the intent is clear
-            want = [want]
+        # One piece named by itself ("n0"), not in a list: the intent is clear.
+        wanted[p["id"]] = cast(list[Any], [want] if isinstance(want, str) else want)
+    by_id = {str(v) for vs in wanted.values() for v in vs}  # pieces named outright: no word may take one of these
+    for p in cast(list[Json], k["places"]):
         got: list[str] = []
-        for v in cast(list[Any], want):
+        for v in wanted[p["id"]]:
             x = str(v)
             if x not in words and x not in p["takes"]:  # an id is never read as a word: it names that piece
                 # Its word: any piece of that word still free, as two "l" tiles are one letter to whoever places them.
-                x = next((i for i in p["takes"] if words.get(i) == x.casefold() and i not in used and i not in got), x)
+                said = x.strip().casefold()
+                taken = used | set(got) | by_id
+                x = next((i for i in p["takes"] if words.get(i) == said and i not in taken), x)
             got.append(x)
         if len(got) != p["holds"] or len(set(got)) != len(got) or not set(got) <= set(p["takes"]) or used & set(got):
             return False, "Not yet."
