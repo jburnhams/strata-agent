@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**Advice learned by earlier runs is now in the author and reviewer prompts.** Asked: put the learned advice from the open learnings and reports into the prompts.
+
+- `authoring/kinds/round_template.py`: the author gets advice on choosing a generator, wrong tiles that give the answer away, wording and reading load, and aids; the sanity reader is told a same-letters, other-sound tile is in scope and not to remove an aid the brief keeps.
+- `roundreview/harness.py`: a step listing the checks earlier reviews found worth making.
+- `authoring/kinds/diagram_svg.py`: palette fills, black parts, highlights, fix all flaws in one edit.
+- `authoring/kinds/asset_model.py`: thin rods without `tube`.
+
 **Review models and efforts are drawn by what they have found.** Asked: "use this findings data to add to the probabilistic choice of model and effort levels. add sol into the mix"
 
 - `armodds.py` (**new**): weight of a (model, effort) from the findings of the last 14 days' first reviews, charged for effort; even with no data.
