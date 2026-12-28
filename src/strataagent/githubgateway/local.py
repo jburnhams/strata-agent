@@ -8,6 +8,7 @@
 
 `fresh=1` reads again whatever the age."""
 
+import datetime
 import json
 import re
 import threading
@@ -22,6 +23,7 @@ ALL_PRS_TTL = 120.0  # every repository: several pages, so held longer
 PR_TTL = 15.0
 POLL = 30.0  # how often a waiting request looks again
 MAX_WAIT = 900.0
+NEW_HEAD = 300.0  # a head younger than this with no checks may not have started them yet
 
 # query, variables -> the answer's `data`; raises `Refused` when GitHub or the reserve says no
 Graphql = Callable[[str, dict[str, Any]], dict[str, Any]]
@@ -55,7 +57,7 @@ _PR_FULL = (
     _PR_SUMMARY.replace("commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }", "")
     + """
 body mergeStateStatus merged
-commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
+commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 100) { nodes {
   __typename
   ... on CheckRun { name status conclusion detailsUrl }
   ... on StatusContext { context state targetUrl }
@@ -113,6 +115,8 @@ def full(node: dict[str, Any]) -> dict[str, Any]:
         else:
             checks.append({"name": c.get("context"), "result": c.get("state"), "url": c.get("targetUrl")})
     out["checks"] = checks
+    commits = nodes(node.get("commits"))
+    out["committedDate"] = obj(commits[0].get("commit") if commits else None).get("committedDate")
     out["reviews"] = nodes(out.get("reviews"))
     out["comments"] = nodes(out.get("comments"))
     out["openThreads"] = [t for t in nodes(out.pop("reviewThreads", None)) if not t.get("isResolved")]
@@ -124,6 +128,14 @@ def pending(prs: list[dict[str, Any]]) -> bool:
     return any(
         p.get("state") == "OPEN" and any(c["result"] in ("PENDING", "EXPECTED") for c in p["checks"]) for p in prs
     )
+
+
+def new_head(pr: dict[str, Any], now: float) -> bool:
+    try:
+        at = datetime.datetime.fromisoformat(str(pr.get("committedDate")))
+    except ValueError:
+        return False
+    return now - at.timestamp() < NEW_HEAD
 
 
 class LocalApi:
@@ -146,6 +158,8 @@ class LocalApi:
             value = read()
             if len(self.held) > 2000:
                 self.held.clear()
+                with self.lock:  # one in use stays: its holder is about to store under it
+                    self.locks = {k: v for k, v in self.locks.items() if v.locked()}
             self.held[key] = (now, generation, value)
             return value, 0.0
 
@@ -201,7 +215,7 @@ class LocalApi:
                     one = next((r for r in cast(list[Any], repos) if r["nameWithOwner"].lower() == name), None)
                     return (200, one) if one else (404, {"message": "no such repository of yours (try fresh=1)"})
                 q = args.get("q", [""])[0].lower()
-                found = [r for r in cast(list[Any], repos) if q in f"{r['nameWithOwner']} {r['description']}".lower()]
+                found = [r for r in cast(list[Any], repos) if q in f"{r['nameWithOwner']} {r['description'] or ''}".lower()]
                 return 200, {"age": round(age), "repos": found}
             if parts == ["prs"]:
                 repo = args.get("repo", [""])[0]
@@ -248,7 +262,9 @@ class LocalApi:
         while True:
             prs, age = self.cached(key, PR_TTL, generation(), lambda: self.some_prs(graphql, refs), fresh and first)
             # a head just pushed has no checks yet: give them a moment to appear before calling it done
-            unstarted = first and any(p.get("state") == "OPEN" and not p["checks"] for p in prs)
+            unstarted = first and any(
+                p.get("state") == "OPEN" and not p["checks"] and new_head(p, self.clock()) for p in prs
+            )
             left = timeout - (self.clock() - started)
             if not wait or left <= 0 or not (pending(prs) or unstarted):
                 return 200, {"age": round(age), "pending": pending(prs), "prs": prs}

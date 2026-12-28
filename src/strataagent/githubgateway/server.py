@@ -166,7 +166,10 @@ class Handler(BaseHTTPRequestHandler):
             while self.rfile.readline().strip():
                 pass
             return b"".join(parts)
-        return self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        length = int(self.headers.get("Content-Length") or 0)
+        if length < 0:  # read(-n) would wait for the client to close
+            raise ValueError("negative Content-Length")
+        return self.rfile.read(length)
 
     def upstream_headers(self, host: str) -> dict[str, str]:
         out = {k: v for k, v in self.headers.items() if k.lower() not in HOP | {"host", "content-length"}}

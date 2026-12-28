@@ -24,7 +24,8 @@ MAX_CACHE = 64_000_000
 
 
 def identity(authorization: str) -> str:
-    return hashlib.sha256(authorization.encode()).hexdigest()[:16] if authorization else "anonymous"
+    token = re.sub(r"^\s*(token|bearer)\s+", "", authorization, flags=re.IGNORECASE)  # `gh` and we name it differently
+    return hashlib.sha256(token.encode()).hexdigest()[:16] if token else "anonymous"
 
 
 def resource_of(method: str, path: str) -> str:

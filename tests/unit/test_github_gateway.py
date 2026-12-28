@@ -371,3 +371,30 @@ def test_the_commands_serve_and_report(
     a = parser.parse_args(["github", "usage", "--by", "hour"])
     assert a.fn(a) == 0
     assert "[core]" in capsys.readouterr().out
+
+
+def test_one_token_is_one_identity_and_a_negative_length_is_refused(port: int) -> None:
+    assert policy.identity("token abc") == policy.identity("Bearer abc") != policy.identity("Bearer abd")
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+        s.sendall(b"POST /x HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: -5\r\n\r\n")
+        assert b" 400 " in s.recv(100)
+
+
+def test_waiting_gives_only_a_new_head_time_to_start_its_checks() -> None:
+    now = [datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC).timestamp()]
+    slept: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        now[0] += seconds
+
+    def answer(committed: str) -> local.Graphql:
+        commit = {"commit": {"committedDate": committed, "statusCheckRollup": None}}
+        pr = {"number": 1, "state": "OPEN", "commits": {"nodes": [commit]}}
+        return lambda _q, _v: {"p0": {"pullRequest": pr}}
+
+    for committed, waits in (("2025-01-01T00:00:00Z", 0), ("2025-12-31T23:59:00Z", 1)):
+        slept.clear()
+        api = local.LocalApi(lambda: now[0], sleep)
+        api.handle("/_local/pr?ref=o/r%231&wait=checks", "me", answer(committed), lambda: 0)
+        assert len(slept) == waits
