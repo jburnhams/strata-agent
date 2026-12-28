@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**Round review screenshots show the rounds being reviewed.** Asked: review the word rounds; the reviewer reported that "stick" showed a loaf of bread. The screenshot server's throwaway home had no word lists, so it drew other words for the same seeds.
+
+- `authoring/kinds/round_template.py`: `make_kit` copies the word lists into the throwaway home.
+
 **GitHub requests go through one gateway, and the data store reads only what changed.** Asked: "GitHub's hourly request limit is used up", find the data and route all our requests through strata-agent. The hourly `review-data update` re-read about 2,500 pull requests at about 21 points per 10, more than the 5,000 an hour the account has.
 
 - `src/strataagent/githubgateway/` (**new**): the proxy (`server.py`), its cache and reserve (`policy.py`), usage counts (`usage.py`) and `github gateway|usage` (`cli.py`), `/_local/` bulk cached reads for agents (`local.py`); `docs/github-gateway.md` (**new**).

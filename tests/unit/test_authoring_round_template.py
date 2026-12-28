@@ -1553,3 +1553,20 @@ def test_an_edit_never_cuts_a_number_and_hints_quote_the_stored_text() -> None:
     changes = [{"before": '"t"', "after": '"changed"'}, {"before": '"id":"zz"', "after": "x"}]
     _, errs = rt.apply_patch({}, art, {"changes": changes})
     assert "changed" not in errs[0]
+
+
+def test_a_throwaway_home_gets_the_word_lists_the_kit_was_made_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "source"
+    (source / "wordlists").mkdir(parents=True)
+    (source / "wordlists" / "words.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("FLASHTAP_HOME", str(source))
+
+    rt._copy_wordlists(tmp_path / "home")
+
+    assert (tmp_path / "home" / "wordlists" / "words.json").read_text(encoding="utf-8") == "{}"
+
+    monkeypatch.setenv("FLASHTAP_HOME", str(tmp_path / "none"))
+    rt._copy_wordlists(tmp_path / "other")
+    assert not (tmp_path / "other").exists()

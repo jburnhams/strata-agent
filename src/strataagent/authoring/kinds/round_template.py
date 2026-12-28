@@ -15,6 +15,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -803,6 +804,14 @@ def _copy_overlays(home: Path) -> None:
         raise RuntimeError("Could not load the overlays: " + (done.stderr or done.stdout).strip()[-300:])
 
 
+def _copy_wordlists(home: Path) -> None:
+    """Give a throwaway home the word lists the kit's rounds were made from. Without them its server draws other words
+    for the same seed, and each screenshot shows a different round from the one reviewed."""
+    lists = Path(os.environ.get("FLASHTAP_HOME") or Path.home() / ".flashtap") / "wordlists"
+    if lists.is_dir():
+        shutil.copytree(lists, home / "wordlists", dirs_exist_ok=True)
+
+
 @contextlib.contextmanager
 def _server(home: Path) -> Generator[str]:
     """A throwaway Flashtap server backed by its DB in `home` (no `FLASHTAP_SPEC_FILES`)."""
@@ -1007,6 +1016,7 @@ def make_kit(
         home = out / "home"
         if _uses_overlays(artifact):
             _copy_overlays(home)
+        _copy_wordlists(home)
         saved = _save_to_throwaway_home(path, home, author_run_id=author_run_id, note=str(brief.get("note") or ""))
         if saved is None:
             raise RuntimeError("The throwaway Flashtap save did not say which version it made.")
