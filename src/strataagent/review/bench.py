@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python.github import PullRequest, Review, ReviewComment
 
-from strataagent import llm
+from strataagent import llm, settings
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.review import dispatcher, post
 from strataagent.review import findings as findings_mod
@@ -159,6 +159,7 @@ def run_bench_task(
     split_chars: int = 0,
     conventions: str = "",
     prose: str = "",
+    effort: str = "",
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
@@ -184,6 +185,8 @@ def run_bench_task(
         max_findings=max_findings,
         split_chars=split_chars,
         prose=prose,
+        effort_free=effort,  # one task has one model, so the bench does not tell a free one from a paid one
+        effort_paid=effort,
     )
     # The checkout is fetched by SHA from a local path: git refuses a SHA that is not an advertised ref unless told otherwise.
     os.environ.setdefault("GIT_CONFIG_COUNT", "1")
@@ -254,5 +257,7 @@ def run_bench_task(
         "compaction": list(compaction) if compaction else None,
         "max_findings": max_findings,
         "split_chars": split_chars,
+        "effort": effort,
+        "resend_thinking": settings.resend_thinking(),
         **extras,
     }

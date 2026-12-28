@@ -36,6 +36,7 @@ export const defaultSettings: Settings = {
   models_url: 'http://127.0.0.1:8366',
   default_model: 'claude-haiku',
   default_priority: 'normal',
+  resend_thinking: 'false',
   review_repos: [],
   redraw_model: 'claude-haiku',
   redraw_judge_model: 'gemini-flash',

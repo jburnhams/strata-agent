@@ -108,6 +108,10 @@ sessions; API keys are removed from their environment so nothing is billed per t
 
 Usage per step is read from each one's session log (`~/.claude/projects`, `~/.codex/sessions`).
 
+## Thinking
+
+An agent keeps its thinking while its process lives and loses it when the conversation moves to a new one: `docs/thinking.md`.
+
 ## Groups
 
 `acp-small`, `acp-medium` and `acp-large` (`acp_groups`) are named like a model, by a job, `review_model` or `a|b` alternative,

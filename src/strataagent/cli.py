@@ -248,6 +248,7 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
             if a.tool_reveal is None
             else reveal.parse(a.tool_reveal),
             report_findings=a.report_findings,
+            effort=a.effort or "",
         )
     Path(env["RB_OUT"]).write_text(json.dumps(out, indent=1))
     print(f"  {len(out['findings'])} finding(s) -> {env['RB_OUT']}")
@@ -1576,13 +1577,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     rb.add_argument(
         "--tool-reveal",
-        metavar="NAME=brief|deferred,...",
-        help="show each named tool in stages (review/reveal.py): `brief` is a one-line description until first use, `deferred` loads it on request; default: the review_tool_reveal setting",
+        metavar="NAME=brief,...",
+        help="offer each named tool with a one-line description, the full one coming with its first result (review/reveal.py); default: the review_tool_reveal setting",
     )
     rb.add_argument(
         "--report-findings",
         action="store_true",
         help="give every reviewer `ReportFindings` (findings recorded as they are made, each with a timestamp in the run's events), not only a large pull request's",
+    )
+    rb.add_argument(
+        "--effort",
+        choices=["none", "low", "medium", "high"],
+        help="thinking effort of every reviewer run (none: the least the model offers); default: the model's own, whatever the review_effort_* settings say",
     )
     rb.set_defaults(fn=cmd_review_bench)
     ri = rsub.add_parser("bench-import", help="store a judged ReviewBench run folder in the records")

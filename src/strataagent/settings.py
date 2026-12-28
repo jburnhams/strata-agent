@@ -5,6 +5,8 @@
   models_url        base URL of the local strata-models service (default: `http://127.0.0.1:8366`).
   default_model     default strata-models model key for new runs (default: `claude-haiku-5-5-api`, the `chat` role's model).
   default_priority  default scheduling priority: `high` (sync), `normal` (batched), or `low` (batched evals).
+  resend_thinking   `true` sends a model its own thinking back on the next turns of a run, for the providers that take it (thinking.py,
+                    docs/thinking.md); `false` (default) leaves it out, as before. Off until its cost and quality are measured.
   service_url       where `strata-agent submit` finds the running service (default http://127.0.0.1:8360).
   worker_parallel   agent slots: jobs (queued runs and reviews) the worker has running at once, 1 to 16 (default 1).
   worker_review_command  command that reviews one queued pull request, e.g. `strata-agent review work --post --max 1`; the
@@ -57,9 +59,8 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
                       be A/B tested on live reviews. A tool with no share is always offered; `run_python` (Python in a sandbox over the checkout, read-only) is off
                       until given one. The draw is a hash of the pull request and the tool, so every pass, group and follow-up review of it agrees, a re-run decides
                       the same way, tools are drawn independently and raising a share only adds pull requests. Runs record `tool_draws` in their context (docs/review.md).
-  review_tool_reveal  `name=brief` or `name=deferred` pairs (`run_python=brief,History=deferred`): tools shown in stages. `brief` offers the tool with a one-line
-                      description and gives the full one with its first result; `deferred` hides it until the reviewer asks (`RevealTools`) or calls it. Default none
-                      (review/reveal.py). Runs record `tool_reveal` in their context.
+  review_tool_reveal  `name=brief` pairs (`run_python=brief,History=brief`): tools offered with a one-line description, the full one coming with the tool's
+                      first result. Default none (review/reveal.py). Runs record `tool_reveal` in their context.
   review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default: no limit).
   review_report_findings  `true` gives every reviewer (a single review, each pass, each group of a large one) a `ReportFindings` tool (a few findings per call, each with a ref) so a finding is
                       kept as soon as it is made; `false` (default) ends with all findings in `Complete`. Off until measured (docs/review.md).
@@ -332,7 +333,7 @@ def _code_mode(value: str) -> str:
 
 
 def _tool_reveal(value: str) -> str:
-    """`name=brief|deferred` pairs, as the setting keeps them, or alternatives of them separated by `|` (review/reveal.py, review/choice.py)."""
+    """`name=brief` pairs, as the setting keeps them, or alternatives of them separated by `|` (review/reveal.py, review/choice.py)."""
     from strataagent.review import choice, reveal
 
     return choice.canonical(value, reveal.canonical)
@@ -441,6 +442,7 @@ SETTINGS = Settings(
         Setting("models_url", default="http://127.0.0.1:8366", normalise=non_empty),
         Setting("default_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("default_priority", default="normal", choices=list(PRIORITIES)),
+        Setting("resend_thinking", default="false", normalise=boolean),
         ListSetting("review_repos", sep=","),
         Setting("review_since", default="", normalise=_since),
         Setting("review_details_url", default="", normalise=_base_url),
@@ -579,6 +581,11 @@ def models_url() -> str:
 def default_model() -> str:
     """Default model/role name when a run does not specify one."""
     return SETTINGS.get("default_model")
+
+
+def resend_thinking() -> bool:
+    """Whether a model gets its earlier thinking back on the next turns (thinking.py)."""
+    return SETTINGS.get("resend_thinking") == "true"
 
 
 def default_priority() -> Priority:

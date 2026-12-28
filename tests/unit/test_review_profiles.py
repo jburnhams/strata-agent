@@ -109,4 +109,7 @@ def test_the_bench_command_takes_a_profile(
     assert seen["model"] == "free:muse-ember-1.1-api"
     assert cli.main(["review", "bench", "--model", "claude-haiku-5-5-api", "--allow-paid"]) == 0
     assert seen["model"] == "claude-haiku-5-5-api"  # a paid model only when asked for
+    assert seen["effort"] == ""  # the model's own, whatever the review_effort_* settings say
+    assert cli.main(["review", "bench", "--effort", "none"]) == 0
+    assert seen["effort"] == "none"
     assert json.loads((tmp_path / "out.json").read_text()) == {"findings": []}

@@ -5711,6 +5711,10 @@
       "title": "Redraw Model",
       "type": "string"
      },
+     "resend_thinking": {
+      "title": "Resend Thinking",
+      "type": "string"
+     },
      "retrospective_model": {
       "title": "Retrospective Model",
       "type": "string"
@@ -5922,6 +5926,7 @@
      "models_url",
      "default_model",
      "default_priority",
+     "resend_thinking",
      "review_repos",
      "review_since",
      "review_details_url",

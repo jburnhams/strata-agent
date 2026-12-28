@@ -59,7 +59,7 @@ def test_the_recorded_configuration_is_the_model_the_pull_request_drew() -> None
     assert models == {"small", "glm-5.3-opencode-go-api"}
     assert live.config_of(rt, "o/r", 5)["model"] == modelshare.pick(MIX, {"repo": "o/r", "number": 5})
     assert "tool_reveal" not in live.config_of(rt, "o/r", 5)  # no split of the tools: earlier configuration ids stay
-    rt.tool_reveal_alts = [{}, {"History": "deferred"}]
+    rt.tool_reveal_alts = [{}, {"History": "brief"}]
     assert "tool_reveal" in live.config_of(rt, "o/r", 5)
     assert pipeline.reveal_for(rt, {"repo": "o/r", "number": 5}) == live.config_of(rt, "o/r", 5)["tool_reveal"]
 

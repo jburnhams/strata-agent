@@ -116,7 +116,7 @@ def test_frozen_configuration_and_agent_context_survive_changed_settings_and_res
         profile_weights=(0, 100),
         compaction=(80_000, 4),
         context_limits=(("free", 100_000),),
-        tool_reveal={"History": "deferred"},
+        tool_reveal={"History": "brief"},
         tool_shares={"SearchManager": 75},
     )
     sealed = policy.seal(original, {"repo": "octo/app", "number": 3}, admission="eligible_unsettled")
@@ -144,7 +144,7 @@ def test_frozen_configuration_and_agent_context_survive_changed_settings_and_res
     assert restored.model == "test-model"
     assert restored.compaction == (80_000, 4)
     assert restored.context_limits == [("free", 100_000)]
-    assert restored.tool_reveal == {"History": "deferred"}
+    assert restored.tool_reveal == {"History": "brief"}
     assert restored.tool_shares == {"SearchManager": 75}
     # Who may trigger checks is the operator's current setting, not part of the frozen treatment.
     assert restored.cfg.mention_allow == ["different-owner"]

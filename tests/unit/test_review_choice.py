@@ -65,9 +65,9 @@ def test_the_review_stage_group_applies_the_drawn_staging() -> None:
 
     rt = ReviewRuntime.__new__(ReviewRuntime)
     rt.tool_reveal = {}
-    rt.tool_reveal_alts = [{}, {"History": "deferred"}]
+    rt.tool_reveal_alts = [{}, {"History": "brief"}]
     seen: set[tuple[str, ...]] = set()
     for n in range(100):
         group = pipeline.group_of(rt, [spec("ReadFile"), spec("History")], {"repo": "o/r", "number": n})
-        seen.add(tuple(s["function"]["name"] for s in group.advertised_schemas()))
-    assert seen == {("ReadFile", "History"), ("ReadFile", "RevealTools")}
+        seen.add(tuple(s["function"]["description"] for s in group.advertised_schemas()))
+    assert seen == {("Does a thing. More.", "Does a thing. More."), ("Does a thing. More.", "Does a thing.")}

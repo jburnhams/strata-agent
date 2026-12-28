@@ -1,27 +1,25 @@
-"""Tools shown to the reviewer in stages (`review_tool_reveal`, settings): `name=brief` or `name=deferred` pairs, e.g. `run_python=brief,History=deferred`.
+"""Tools the reviewer is shown briefly (`review_tool_reveal`, settings): `name=brief` pairs, e.g. `run_python=brief,History=brief`.
 
-`brief`: the tool is offered with a one-line description; its first result carries the full description (`ToolSpec.brief`, `tools.ToolGroup`).
-`deferred`: the tool is not shown; `RevealTools` lists it with its one-line entry and loads it when asked (`tools.make_reveal_tool`), and a call to it
-before that loads it and answers with how to call it. Both cost a line of prompt for a tool that is rarely used, at the price of one changed tool list
-(a prompt-cache miss) when a deferred tool is revealed. Which tools to stage is a trial: the runs record `tool_reveal` in their context, and a tool
-can be given a share as well (`review/shares.py`) to stage it for part of the pull requests only.
+`brief`: the tool is offered with a one-line description, on every turn; its first result carries the full description (`ToolSpec.brief`,
+`tools.ToolGroup`). It costs a line of prompt for a tool that is rarely used. Which tools to show briefly is a trial: the runs record `tool_reveal` in
+their context, and a tool can be given a share as well (`review/shares.py`) to do it for part of the pull requests only.
 
-A tool can also be revealed by a condition: a handler returns `ToolResult(reveal=[...])` (`tools.py`), for a tool that only makes sense once
-something exists."""
+The tool list does not change during a run. `deferred`, which hid a tool until it was asked for, did change it (a prompt-cache miss, and thinking that
+can no longer be sent back: `thinking.py`) and is gone since 2026-12-28; a value kept from before reads as `brief`."""
 
 import dataclasses
 import re
 from collections.abc import Mapping
 
 from strataagent.review import shares
-from strataagent.tools import ToolGroup, ToolOverride, ToolSpec, make_reveal_tool
+from strataagent.tools import ToolGroup, ToolSpec
 
-MODES = ("brief", "deferred")
+MODES = ("brief", "deferred")  # `deferred` is read as `brief`
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
 def parse(value: str) -> dict[str, str]:
-    """`run_python=brief, History=deferred` as {"run_python": "brief", "History": "deferred"}; an empty string is none. Raises ValueError for anything else."""
+    """`run_python=brief, History=brief` as {"run_python": "brief", "History": "brief"}; an empty string is none. Raises ValueError for anything else."""
     out: dict[str, str] = {}
     for part in (p.strip() for p in value.replace(";", ",").split(",")):
         if not part:
@@ -30,9 +28,9 @@ def parse(value: str) -> dict[str, str]:
         name, mode = name.strip(), mode.strip().lower()
         if not sep or not _NAME.match(name) or mode not in MODES:
             raise ValueError(
-                f"review_tool_reveal is name=brief or name=deferred pairs such as run_python=brief,History=deferred, not {part!r}"
+                f"review_tool_reveal is name=brief pairs such as run_python=brief,History=brief, not {part!r}"
             )
-        out[name] = mode
+        out[name] = "brief"
     return out
 
 
@@ -49,20 +47,14 @@ def brief_of(spec: ToolSpec) -> str:
 
 
 def apply(tools: list[ToolSpec], modes: Mapping[str, str]) -> ToolGroup:
-    """The tools as a group with the named ones staged. A name that matches no tool is ignored (it may be withheld by its share)."""
-    by_key = {shares.key(n): m for n, m in modes.items()}
-    staged: list[ToolSpec] = []
-    overrides: dict[str, ToolOverride] = {}
-    for spec in tools:
-        mode = by_key.get(shares.key(spec.name))
-        if mode is None or spec.use == "finish":  # `Complete` is never staged
-            staged.append(spec)
-            continue
-        staged.append(dataclasses.replace(spec, brief=spec.brief or brief_of(spec)))
-        if mode == "deferred":
-            overrides[spec.name] = ToolOverride(visibility="deferred")
-    group = ToolGroup(staged, overrides=overrides)
-    ask = make_reveal_tool(group)
-    if ask is not None:
-        group.add(ask)
-    return group
+    """The tools as a group with the named ones brief. A name that matches no tool is ignored (it may be withheld by its share)."""
+    named = {shares.key(n) for n in modes}
+    return ToolGroup(
+        [
+            # `Complete` is always shown in full
+            dataclasses.replace(spec, brief=spec.brief or brief_of(spec))
+            if shares.key(spec.name) in named and spec.use != "finish"
+            else spec
+            for spec in tools
+        ]
+    )

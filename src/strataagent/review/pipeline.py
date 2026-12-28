@@ -146,7 +146,7 @@ class ReviewRuntime:
     sandbox: bool = False
     # The share (0 to 100) of pull request heads that are offered each named tool, drawn once per head and tool (review/shares.py); a tool not named is always offered.
     tool_shares: dict[str, int] = field(default_factory=dict[str, int])
-    # Tools shown in stages (review/reveal.py): `brief` gives a one-line description until first use, `deferred` loads the tool on request; named tools only.
+    # Named tools offered with a one-line description (`brief`), the full one coming with the first result (review/reveal.py).
     tool_reveal: dict[str, str] = field(default_factory=dict[str, str])
     # Alternatives for the two above when a setting gives several (`a|b`, review/choice.py): each pull request uses one, drawn per pull request; empty means `tool_shares` / `tool_reveal` as they are.
     tool_shares_alts: list[dict[str, int]] = field(default_factory=list[dict[str, int]])
@@ -269,7 +269,7 @@ def siblings_for(rt: ReviewRuntime, repo: str) -> siblings.Siblings:
 
 
 def group_of(rt: ReviewRuntime, tools: list[ToolSpec], data: dict[str, Any]) -> ToolGroup:
-    """The reviewer's tools as a group, with the staging this pull request drew (review/reveal.py) applied, if any."""
+    """The reviewer's tools as a group, with the ones this pull request drew to be brief (review/reveal.py), if any."""
     staged = reveal_for(rt, data)
     return reveal.apply(tools, staged) if staged else ToolGroup(tools)
 

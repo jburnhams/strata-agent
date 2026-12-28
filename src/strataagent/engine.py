@@ -24,7 +24,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import artifacts, llm
+from strataagent import artifacts, llm, settings, thinking
 from strataagent.continuations import (
     Continuation,
     SpinoffPolicy,
@@ -615,7 +615,7 @@ def _materialise_messages(
     for idx, msg in enumerate(messages):
         refs = msg.get("image_refs")
         pinned = bool(msg.get("pinned_images", True))
-        clean = {k: v for k, v in msg.items() if k not in ("image_refs", "pinned_images")}
+        clean = {k: v for k, v in msg.items() if k not in ("image_refs", "pinned_images", thinking.PREFIX)}
         if isinstance(refs, list) and refs:
             ref_strs = [str(sha) for sha in cast(list[Any], refs)]
             if pinned or idx > last_assistant:
@@ -976,6 +976,7 @@ def _apply_response(
         )  # the first answer's model: later calls prefer it while its group still has it (llm.preferring)
     _count_usage(s, run, state, resp.usage)
 
+    keep_thinking = bool(resp.reasoning_state and state.get("request_prefix")) and settings.resend_thinking()
     state.pop(
         "empty_retries", None
     )  # the turn was answered: the next one starts with the spec's output cap and a full retry allowance
@@ -994,12 +995,18 @@ def _apply_response(
             "tool_call_count": len(resp.tool_calls),
             "text_chars": len(resp.text),
             "retries": resp.retries,
+            # What sending thinking back is measured by: the turns whose thinking the request carried, and whether this one's is kept.
+            "thinking_sent": int(state.get("thinking_sent") or 0),
+            "thinking_kept": keep_thinking,
         },
     )
 
     assistant_msg: dict[str, Any] = {"role": "assistant", "content": resp.text}
     if resp.tool_calls:
         assistant_msg["tool_calls"] = [_replayed_call(tc) for tc in resp.tool_calls]
+    if keep_thinking:
+        assistant_msg[thinking.FIELD] = resp.reasoning_state
+        assistant_msg[thinking.PREFIX] = state["request_prefix"]
     state["messages"].append(assistant_msg)
 
     if not resp.tool_calls:
@@ -1559,6 +1566,11 @@ def step_run(
             }
             for t in schemas
         ]
+        system = str(state.get("effective_system_prompt") or spec.system_prompt)
+        messages = _materialise_messages(s, state["messages"], artifact_root=artifact_root)
+        state["request_prefix"], state["thinking_sent"] = thinking.refit(
+            state["messages"], messages, system, schemas, on=settings.resend_thinking()
+        )
         return llm.LlmRequest(
             model=llm.preferring(
                 str(state.get("model_now") or spec.model),
@@ -1566,8 +1578,8 @@ def step_run(
                 cast(list[str], state.get("avoid") or []),
             ),
             priority=spec.priority,
-            system=str(state.get("effective_system_prompt") or spec.system_prompt),
-            messages=_materialise_messages(s, state["messages"], artifact_root=artifact_root),
+            system=system,
+            messages=messages,
             # Keep advertised tool schemas byte-identical across every turn so the prompt cache never collapses on
             # final-turn steer; `endings_only` and `allow_final_turn_bookkeeping` are enforced at execution time.
             tools=schemas,

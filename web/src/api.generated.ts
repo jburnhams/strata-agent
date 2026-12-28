@@ -3036,6 +3036,8 @@ export interface components {
             redraw_judge_model: string;
             /** Redraw Model */
             redraw_model: string;
+            /** Resend Thinking */
+            resend_thinking: string;
             /** Retrospective Model */
             retrospective_model: string;
             /** Review Auto Followup */
