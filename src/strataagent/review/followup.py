@@ -30,7 +30,7 @@ from strata_python.github import IssueComment, PullRequest
 from strataagent.models import AgentRun, PipelineRun, PrReview, PrReviewThread, RunEvent
 from strataagent.pipelines import StageStart
 from strataagent.review import findings as findings_mod
-from strataagent.review.diff import ReviewDiff, hunks_overlapping
+from strataagent.review.diff import HEADER, ReviewDiff, hunks_overlapping
 from strataagent.review.envelope import SYSTEM_PROMPT
 from strataagent.review.github import ReviewGitHub, ReviewThread
 from strataagent.review.outbound import Rewrite, rewrite_outbound
@@ -643,8 +643,14 @@ def _read_of(name: str, args: Mapping[str, Any], text: str, path: str) -> bool:
         return path in named and args.get("at") in (None, "", "head")
     if name == "FileDiff":
         return path in named
-    # A directory grep names the file only in its answer, and a diff page only in its headers.
-    return name in ("Grep", "DiffPage") and args.get("at") in (None, "", "head") and path in text
+    # A diff page and a directory grep name the file in their own headers and line prefixes. A mention in another file's
+    # source text is not a look at this one.
+    if name == "DiffPage":
+        headers = (HEADER.match(line) for line in text.split("\n"))
+        return any(m is not None and (m.group(3) or m.group(4)) == path for m in headers)
+    if name == "Grep" and args.get("at") in (None, "", "head"):
+        return re.search(rf"^{re.escape(path)}(?::|[-=]\d|$)", text, re.MULTILINE) is not None
+    return False
 
 
 def unread_claims(s: Session, run_id: int, claims: Mapping[str, str], shown: frozenset[str]) -> list[str]:

@@ -694,6 +694,9 @@ def test_both_review_prompts_say_plain_text_stays_visible_on_later_turns() -> No
         ("FileDiff", {}, "M src/a.py", False),  # the listing of changed files
         ("FileDiff", {"path": "src/a.py"}, "@@", True),
         ("Grep", {"pattern": "x"}, "src/a.py:1:x = 1", True),
+        ("Grep", {"pattern": "x"}, "src/b.py:1:import src/a.py", False),  # only a mention in another file
+        ("DiffPage", {"page": 2}, "diff --git a/src/a.py b/src/a.py\n@@", True),
+        ("DiffPage", {"page": 2}, "diff --git a/src/b.py b/src/b.py\n+# see src/a.py", False),
         ("ListFiles", {"path": "src"}, "src/a.py", False),
     ],
 )
