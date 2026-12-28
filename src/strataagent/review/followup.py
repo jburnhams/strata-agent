@@ -47,7 +47,7 @@ def _external(nonce: str, text: str) -> str:
 
 log = logging.getLogger(__name__)
 
-FOLLOWUP_MAX_TURNS = 10
+FOLLOWUP_MAX_TURNS = 20
 # Where a follow-up review may report new defects: "delta" is the lines of the new commits (blockers anywhere), "anywhere" is any line of the
 # diff, with the new commits first. Anthropic found about 59 % of later-round findings were in code there since the first pass
 # (prompts `code-review-approaches.md`), which argues for "anywhere"; "delta" keeps a second round from re-litigating the first.
@@ -530,7 +530,7 @@ def carried_problems(full_diff: ReviewDiff, carried: Mapping[int, dict[str, Any]
         kept = apply_carried(carried[ref], u)
         target = full_diff.file(str(kept.get("path") or ""))
         # A file the message budget elided has no anchors to check against: its answer is taken as given (the post stage still checks the line).
-        if target is not None and target.elided is not None and not target.anchors:
+        if target is not None and (kept.get("file_level") or (target.elided is not None and not target.anchors)):
             continue
         if target is None or int(kept.get("line") or 0) not in target.anchors:
             problems.append(

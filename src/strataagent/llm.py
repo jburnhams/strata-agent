@@ -285,6 +285,7 @@ class StrataModelsClient:
     # An attempt that failed slower than this was a timeout, not a restart: asking again could pay for the call twice
     # (unless the connection was cut by a restart: see `dropped` below).
     RETRY_ONLY_UNDER_S = 30.0
+    BROKEN_STREAMS = 2
     # What a sequence of retries may use of the engine's lease (3600 s), leaving a margin for the checkpoint around it.
     LEASE_BUDGET_S = 3300.0
     # The longest a call that outlasted the service's own wait is followed before the run gives up on it.
@@ -322,6 +323,7 @@ class StrataModelsClient:
     def _while_unreachable(self, call: Callable[[], _T], *, retry_failed: bool = True) -> _T:
         first = time.monotonic()
         response_retried = False
+        broken = 0
         for n, wait in enumerate(self.RETRY_WAITS_S):
             started = time.monotonic()
             try:
@@ -358,6 +360,16 @@ class StrataModelsClient:
                 # A connect timeout never reached the service, so nothing can be paid twice however long it took: it follows the
                 # standard policy like any other unreachable service.
                 unsent = kind == "connect"
+                # A provider's stream cut with nothing usable in it (a connection reset) says nothing about the request: ask again, but
+                # only `BROKEN_STREAMS` times, since what had been sent may have been billed.
+                reset = "stalled with nothing usable: the stream broke" in str(e) and (
+                    retry_failed or not isinstance(e, sm.JobFailed)
+                )
+                broken += reset
+                if reset and broken <= self.BROKEN_STREAMS and in_lease:
+                    self._retried()
+                    self.sleep(wait)
+                    continue
                 if not (gone or busy) or (slow and not ((dropped or unsent) and in_lease)):
                     raise
                 self._retried()

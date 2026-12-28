@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**Reviews: the rest of the reported tool problems.** Asked: look at the remaining code review problem reports.
+
+- A finding can be `file_level`: a defect in a binary file, a file whose hunks are not shown or unchanged code is posted in the review text instead of being refused.
+- `FileDiff` with no path lists the changed files; `lines` narrows a long diff to some hunks; `since` shows what changed from an earlier commit.
+- `Grep` with no match says where the pattern does match outside `paths`/`glob`, or where its longest name occurs; PDF and PostScript files are left out unless named; a list sent as `pattern` is searched one by one.
+- `History` has `details` (full messages and files) and `patch` (the changes to a path). A missing `at` revision names the head and base. A `from` anchor that matches nothing lists likely lines. An inverted artifact range is read as the lines between.
+- A provider stream cut by a connection reset is asked again twice instead of failing the run. Follow-up reviews may take 20 turns (from 10). `Complete` reports every error in a finding at once.
+
 **Detailed trees and bushes.** Asked: more and higher poly big tree and bush models.
 
 - **new** `made/models/trees_1.py`: oak, birch, willow, poplar, apple and spruce trees and three bushes, lumpy foliage with leaves standing off it.

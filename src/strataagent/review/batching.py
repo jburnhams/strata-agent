@@ -64,6 +64,8 @@ def _batched(
         args = _from_string(args, key)
         if key == "patterns" and isinstance(args.get("pattern"), dict):
             args = {**args, "pattern": _pattern_of(args["pattern"])}
+        if key == "patterns" and isinstance(args.get("pattern"), list):  # several patterns sent as `pattern`
+            args = {**args, "patterns": args["pattern"], "pattern": None}
         raw = args.get(key)
         if not isinstance(raw, list) or not raw:
             return spec.handler(ctx, args)

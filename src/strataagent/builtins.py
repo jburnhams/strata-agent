@@ -90,7 +90,7 @@ def make_read_tool(*, max_chars: int = 16_000) -> ToolSpec:
         if start_line is not None and start_line < 1:
             return ToolResult(text="Error: start_line must be >= 1.", is_error=True)
         if end_line is not None and start_line is not None and end_line < start_line:
-            return ToolResult(text=f"Error: end_line ({end_line}) is before start_line ({start_line}).", is_error=True)
+            start_line, end_line = max(1, end_line), start_line  # an inverted range means the lines between
 
         has_range = parsed.has_selector or start_line is not None or end_line is not None
         # Keel artifacts.md §4a: an unranged read of an oversized artifact returns the stub idempotently

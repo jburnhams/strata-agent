@@ -133,7 +133,10 @@ def test_read_and_grep_over_spilled_artifact(db_session: Session, tmp_path: Path
     assert missing.is_error
     assert group.execute(ctx, "Read", {"ref": "not-a-ref"}).is_error
     assert group.execute(ctx, "Read", {"ref": f"artifact://{sha}", "start_line": 0}).is_error
-    assert group.execute(ctx, "Read", {"ref": f"artifact://{sha}", "start_line": 20, "end_line": 10}).is_error
+    swapped = group.execute(ctx, "Read", {"ref": f"artifact://{sha}", "start_line": 20, "end_line": 10})
+    assert not swapped.is_error
+    assert "10\tline_" in swapped.text
+    assert "21\tline_" not in swapped.text
     beyond = group.execute(ctx, "Read", {"ref": f"artifact://{sha}:999-1000"})
     assert not beyond.is_error
     assert "exceeds total lines" in beyond.text

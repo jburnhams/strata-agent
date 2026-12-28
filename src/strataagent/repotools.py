@@ -213,6 +213,25 @@ def _matching_lines(
     )
 
 
+_NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]{2,}")
+MAX_NEAR = 5
+
+
+def _names(pattern: str) -> list[str]:
+    """The identifiers written in a regular expression (escapes such as `\\b` or `\\s` left out), longest first."""
+    return sorted(set(_NAME.findall(re.sub(r"\\.", " ", pattern))), key=len, reverse=True)
+
+
+def _near(lines: list[str], frm: str) -> str:
+    """The lines that hold the longest name in an anchor that matched nothing, so that the next call can use one."""
+    for name in _names(frm):
+        found = [f"  {n}: {clip(t.strip())}" for n, t in enumerate(lines, 1) if name in t]
+        if found:
+            more = f"\n  [{len(found) - MAX_NEAR} more]" if len(found) > MAX_NEAR else ""
+            return f" Lines holding {name!r}:\n" + "\n".join(found[:MAX_NEAR]) + more
+    return ""
+
+
 def _block(lines: list[str], frm: str, to: Any, start: int, ignore_case: bool) -> tuple[int, int | None, str] | str:
     """(first line, last line or None, note) of the block from the first line at or after `start` that matches `frm` to the next line
     that matches `to` (that line included); a sentence when `frm` matches nothing or a pattern is invalid."""
@@ -221,7 +240,7 @@ def _block(lines: list[str], frm: str, to: Any, start: int, ignore_case: bool) -
     if isinstance(found, str):
         return f"from: {found}"
     if not found:
-        return f"from: no line matches {frm!r} (from line {start})."
+        return f"from: no line matches {frm!r} (from line {start}).{_near(lines, frm)}"
     first = start + found[0] - 1
     if not isinstance(to, str) or not to.strip():
         return first, None, ""
@@ -812,6 +831,37 @@ class _GrepOpts:
 
 
 _EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+# Formats that can pass git's test for a binary file (no NUL near the start) and are noise in a search. A path or glob that names one
+# searches it.
+_DOCUMENTS = ("pdf", "ps", "eps")
+MAX_ELSEWHERE = 8
+
+
+def _elsewhere(ws: RepoView, flags: list[str], pattern: str, rev: str, narrowed: bool) -> str:
+    """What to say beside "no matches": the files outside `paths`/`glob` that do match, and whether the name in the pattern occurs at
+    all, so that a wrong scope or an over-exact expression does not read as "it is not there"."""
+    tail = [*([rev] if rev != "HEAD" else []), "--"]
+
+    def files(extra: list[str]) -> list[str]:
+        out, problem = _git_grep(ws, ["-I", "--no-color", "-l", *extra, *tail])
+        if problem:
+            return []
+        return [r.removeprefix(f"{rev}:") for r in out.split("\n") if r]
+
+    def listed(names: list[str]) -> str:
+        more = f" and {len(names) - MAX_ELSEWHERE} more" if len(names) > MAX_ELSEWHERE else ""
+        return ", ".join(names[:MAX_ELSEWHERE]) + more
+
+    if narrowed:
+        found = files([*flags, "-e", pattern])
+        if found:
+            return f" Outside `paths`/`glob` it does match, in: {listed(found)}."
+    names = _names(pattern)
+    if names and names[0] != pattern:
+        found = files(["-F", "-e", names[0]])
+        if found:
+            return f" The text {names[0]!r} itself occurs in: {listed(found)}; a shorter pattern would show how it is written."
+    return ""
 
 
 def _empty_filters(ws: RepoView, filters: list[tuple[str, list[str]]], rev: str, label: str) -> list[str]:
@@ -923,6 +973,11 @@ def make_grep(ws: RepoView) -> ToolSpec:
             base += ["-o"] if only else []
         base += ["-i"] * ignore + ["-w"] * bool(args.get("word"))
         named = [x for x in pathspec if x not in excludes]
+        excludes += [
+            f":(exclude,glob)**/*.{kind_}"
+            for kind_ in _DOCUMENTS
+            if not any(x.lower().rstrip(")").endswith(f".{kind_}") for x in named)
+        ]
         batches = [named[i : i + PATHSPEC_BATCH] + excludes for i in range(0, len(named), PATHSPEC_BATCH)] or [excludes]
 
         def run(flags: list[str], expression: str) -> tuple[str, str | None]:
@@ -948,7 +1003,9 @@ def make_grep(ws: RepoView) -> ToolSpec:
         if rev != "HEAD":
             rows = [r[len(rev) + 1 :] if r.startswith(rev + ":") else r for r in rows]
         if not rows:
-            return ToolResult(text=f"No matches for {pattern!r} at {label}.")
+            flags = [kind, *(["-i"] * ignore), *(["-w"] * bool(args.get("word")))]
+            hint = _elsewhere(ws, flags, pat, rev, bool(pathspec))
+            return ToolResult(text=f"No matches for {pattern!r} at {label}.{hint}")
         shows: re.Pattern[str] | None = None
         try:  # only to choose which part of a long line to show: a pattern Python reads differently just shows its start
             if not re.search(r"[*+}]\)[*+{]", pattern):  # nested repeats could run for ever here
