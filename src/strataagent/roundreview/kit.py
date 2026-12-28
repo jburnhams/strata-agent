@@ -5,6 +5,7 @@ renders a round as a learner meets it (the `blind` view: nothing that gives the 
 `key`, so the reviewer can try a round before it is shown what is right. It never imports Flashtap."""
 
 import json
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -164,7 +165,8 @@ def render_blind(kit: Kit, r: Mapping[str, Any], *, notes: bool = True) -> str:
         out.append(f"On the board: {json.dumps(stimulus, ensure_ascii=False)[:MAX_STIMULUS]}")
     if b.get("response_shape"):
         out.append(
-            "Answer with Attempt as a JSON object of this shape (the values are yours to work out): "
+            "Answer with Attempt as a JSON object of this shape (the values are yours to work out; a list shows one "
+            "entry, so give as many as the round needs): "
             f"{json.dumps(b['response_shape'], ensure_ascii=False)}"
         )
     if b.get("places") and b.get("pieces"):
@@ -228,7 +230,13 @@ def _as_object(answer: Any) -> dict[str, Any] | None:
 # Reasons a generator gives for not marking an answer at all (`strata_python.templates.verify`).
 UNMARKED = ("answered", "unscored", "review")
 NOT_MARKED = "Not marked:"  # how `judge` begins when it cannot say right or wrong
+# Starts the marker's reason inside what `judge` returns; the reviewer is shown it apart from the learner's words.
+MARKER_CODE = " [Marker's code, which the learner is never shown: "
 Marker = Callable[[str, Mapping[str, Any]], Mapping[str, Any]]
+
+
+class WrongShape(ValueError):
+    """The answer cannot be read as one the board could send: the writer's slip, not a wrong answer or a broken marker."""
 
 
 def _tile_named(r: Mapping[str, Any], k: Mapping[str, Any], name: str) -> Json | None:
@@ -237,6 +245,30 @@ def _tile_named(r: Mapping[str, Any], k: Mapping[str, Any], name: str) -> Json |
     tiles = cast(list[Json], cast(Json, r.get("blind") or {}).get("options") or [])
     ids = [str(t["id"]) for t in tiles if str(t.get("word") or "").strip().casefold() == want and want]
     return next((o for o in cast(list[Json], k["options"]) if len(ids) == 1 and o["id"] == ids[0]), None)
+
+
+def _clock_tile(r: Mapping[str, Any], k: Mapping[str, Any], answer: Any) -> Json | None:
+    """A time written as a learner says it ("8:25", or hours and minutes) names the clock tile `t_0825`."""
+    given: Any = _as_object(answer) or answer
+    if isinstance(given, dict):
+        given = cast("Json", given).get("clock", given)
+    if isinstance(given, dict):
+        time = cast("Json", given)
+        given = f"{time.get('hours', time.get('hour'))}:{time.get('minutes', time.get('minute', 0))}"
+    found = re.fullmatch(r"\s*(\d{1,2})[:.](\d{1,2})\s*", str(given))
+    if not found:
+        return None
+    want = f"t_{int(found[1]):02d}{int(found[2]):02d}"
+    return next((o for o in cast(list[Json], k["options"]) if o["id"] == want), None)
+
+
+def _by_ids(r: Mapping[str, Any], answer: str) -> str:
+    """`answer` with each part that is a tile's or piece's word written as its id, when one id has that word."""
+    blind = cast(Json, r.get("blind") or {})
+    named: dict[str, list[str]] = {}
+    for t in cast(list[Json], [*(blind.get("options") or []), *(blind.get("pieces") or [])]):
+        named.setdefault(str(t.get("word") or "").casefold(), []).append(str(t["id"]))
+    return "+".join(ids[0] if len(ids := named.get(p.strip().casefold(), [])) == 1 else p for p in answer.split("+"))
 
 
 def _parts(answer: Any) -> list[str]:
@@ -256,7 +288,7 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
     if k["kind"] == "choose":
         opt = next((o for o in k["options"] if o["id"] == str(answer)), None)
         if opt is None:  # a tile named by its word is as clear as its id, when only one tile has that word
-            opt = _tile_named(r, k, str(answer))
+            opt = _tile_named(r, k, str(answer)) or _clock_tile(r, k, answer)
         if opt is None:
             ids = ", ".join(o["id"] for o in k["options"])
             raise ValueError(f"{answer!r} is not one of this round's tiles ({ids})")
@@ -272,7 +304,10 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
                 # The blind shape, never the key's example: it can be the answer, and this attempt is not yet recorded.
                 blind_shape = cast(Json, r.get("blind") or {}).get("response_shape")
                 shape = json.dumps(blind_shape, ensure_ascii=False) if blind_shape else "ShowRound describes"
-                raise ValueError(f"this round takes a JSON object, in the shape ShowRound gives ({shape})")
+                raise WrongShape(f"this round takes a JSON object, in the shape ShowRound gives ({shape})")
+            # A game is played turn by turn on its board; nothing here can play it, so no answer is a wrong one.
+            if str(cast(Json, k["generator"]).get("ref")) == "strata.maths.game_engine":
+                return False, "Not marked: a game round is played on its board and cannot be answered from here."
             if mark is None:
                 return False, "Not marked: Flashtap, which marks this round, is not at hand."
             stimulus = cast(Json, cast(Json, r.get("blind") or {}).get("stimulus") or {})
@@ -284,25 +319,42 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
             # A shape the board never sends (`invalid_value` from `strata_python` markers) is the reviewer's slip,
             # not a wrong answer: refused like any other malformed answer, so nothing records it as an attempt.
             if verdict["reason"] == "invalid_value":
-                raise ValueError("that is not the shape the board sends; answer in the shape ShowRound gives")
+                blind_shape = cast(Json, r.get("blind") or {}).get("response_shape")
+                raise WrongShape(
+                    "that is not the shape the board sends; answer in the shape ShowRound gives, with JSON numbers where "
+                    f"it says <number> and as many list entries as the round needs: {json.dumps(blind_shape, ensure_ascii=False)}"
+                )
             # Said outright: a reviewer otherwise reports the code as words the learner reads.
-            return False, f"Not yet. [Marker's code, which the learner is never shown: {verdict['reason']}]"
+            return False, f"Not yet.{MARKER_CODE}{verdict['reason']}]"
         if k.get("answer") is None:  # a kit from a Flashtap that cannot mark: say so, never call an answer wrong
             return False, "Not marked: this round's kit holds no answer. Judge it from ShowRound and Screenshot."
         given = "+".join(map(str, cast(list[Any], answer))) if isinstance(answer, list) else str(answer)
+        if not _says(given, k["answer"]):
+            given = _by_ids(r, given)
         if sorted(given.split("+")) == sorted(str(k["answer"]).split("+")):
             return True, str(k.get("done_feedback") or "")
         slips = cast(Json, cast(Json, k.get("key") or {}).get("distractors") or {})
         return False, f"Not yet. ({slips[given]})" if given in slips else "Not yet."
     if not isinstance(answer, dict):
-        raise ValueError("a place round takes {place id: [piece ids]}")
+        raise WrongShape("a place round takes {place id: [piece ids]}")
     placed = cast(dict[str, Any], answer)
     used: set[str] = set()  # a piece is one thing: it sits in one place, once
+    blind = cast(Json, r.get("blind") or {})
+    words = {
+        str(t["id"]): str(t.get("word") or "").casefold()
+        for t in cast(list[Json], [*(blind.get("options") or []), *(blind.get("pieces") or [])])
+    }
     for p in cast(list[Json], k["places"]):
         want: Any = placed.get(p["id"]) or []
         if isinstance(want, str):  # one piece named by itself ("n0"), not in a list: the intent is clear
             want = [want]
-        got = [str(x) for x in cast(list[Any], want)]
+        got: list[str] = []
+        for v in cast(list[Any], want):
+            x = str(v)
+            if x not in words and x not in p["takes"]:  # an id is never read as a word: it names that piece
+                # Its word: any piece of that word still free, as two "l" tiles are one letter to whoever places them.
+                x = next((i for i in p["takes"] if words.get(i) == x.casefold() and i not in used and i not in got), x)
+            got.append(x)
         if len(got) != p["holds"] or len(set(got)) != len(got) or not set(got) <= set(p["takes"]) or used & set(got):
             return False, "Not yet."
         used.update(got)

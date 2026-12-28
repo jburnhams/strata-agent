@@ -28,6 +28,14 @@ def _with_sign(step: dict[str, Any]) -> dict[str, Any]:
     return {**step, "op": signs[0]} if len(signs) == 1 else step
 
 
+def _numbers(value: Any) -> Any:
+    if isinstance(value, list):
+        return [_numbers(v) for v in cast("list[Any]", value)]
+    if isinstance(value, str) and re.fullmatch(r"\s*-?\d+(\.\d+)?\s*", value):
+        return float(value) if "." in value else int(value)
+    return value
+
+
 def _like(value: Any, example: Any) -> Any:
     if isinstance(example, bool):
         return value
@@ -87,6 +95,13 @@ def fit(response: Mapping[str, Any], example: Any, stimulus: Mapping[str, Any]) 
     if paints := _paint_ids(stimulus):  # a paint said by its name ("Blue") is that paint's id
         out = {key: _renamed(v, paints) for key, v in out.items()}
     kind = stimulus.get("kind")
+    if out.get("kind") == "canvas" and isinstance(events := out.get("events"), list):  # "200" is where 200 is
+        out["events"] = [
+            {key: _numbers(v) if key in ("at", "points") else v for key, v in cast("dict[str, Any]", e).items()}
+            if isinstance(e, dict)
+            else e
+            for e in cast("list[Any]", events)
+        ]
     if kind == "comparison_count" and isinstance(side := out.get("side"), str) and side not in ("a", "b", "same"):
         for name, ids in zip("ab", cast("list[list[str]]", stimulus.get("ids") or []), strict=False):
             if side in ids:
