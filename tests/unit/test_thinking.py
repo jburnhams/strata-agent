@@ -190,6 +190,22 @@ def test_changing_the_setting_changes_no_run_that_has_begun(
     assert Harness(db_session, http_server, tmp_path).run.resend_thinking is False
 
 
+@pytest.mark.usefixtures("on")
+def test_a_run_that_carries_on_one_from_before_the_split_sends_none(
+    db_session: Session, http_server: ScriptedServer, tmp_path: Path
+) -> None:
+    h = Harness(db_session, http_server, tmp_path)
+    h.run.resend_thinking = None
+    h.turn(1)
+    h.run.status = "failed"
+    db_session.commit()
+    h.run = engine.continue_run(db_session, h.run)
+    assert [h.turn(2), h.turn(3)] == [[], []]
+    assert h.run.resend_thinking is None
+    assert followup.resume_start(db_session, h.run.id, "Again.", model="claude-x").resend_thinking is None
+    assert engine.spawn_subagent(db_session, h.run.id, "Look too.", mode="fork").resend_thinking is None
+
+
 def test_by_default_half_of_the_runs_are_on_and_a_run_says_which(db_session: Session) -> None:
     spec = engine.RunSpec(system_prompt="Be careful.", prompt="Go.", model="claude-x")
     runs = [engine.create_run(db_session, spec, commit=False) for _ in range(20)]

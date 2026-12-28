@@ -7,14 +7,15 @@ strata-models' `docs/reasoning.md`. `src/strataagent/thinking.py` is this side o
 - **On for half of the runs (owner, 2026-12-28), to see what it does.** Setting `resend_thinking`: `half` (default) draws each new run's answer from its id,
   `true` is every run, `false` none. The vendors bill replayed thinking as input, and nobody has measured what it does to our work.
 - **A run keeps what it began with**, whatever the setting says later, and so does a run that carries on its conversation: a retry, a continued run, a fork, a
-  follow-up review. To stop it for new runs, `strata-agent set resend_thinking false`.
+  follow-up review. One that carries on a run from before the split sends none and is in neither half. To stop it for new runs, `strata-agent set resend_thinking false`.
 - **What is recorded**, on `runs`: `resend_thinking` (null for a run from before the split, which sends none), `thinking_returned` (turns whose answer came with
   thinking, in both halves) and `thinking_sent` (turns whose request carried any). They are in the API's run too. The `run_started` event has the draw, and each
   `llm_response` event `thinking_sent` (how many earlier turns' thinking the request carried) and `thinking_kept`.
 - **`strata-agent thinking [--days 14] [--json]` compares the halves** for each kind of work and model: runs, how many ended done, turns, tokens, list cost,
   findings. Only models that returned thinking to some run count; on the others, ACP agents among them, the halves are the same. Findings are counted, not
   judged, and with few runs a difference is chance.
-- `review bench` records how many of a review's agent runs sent it (`usage.resend_thinking_runs` of `usage.agent_runs`); set the setting to `true` or `false` to
+- `review bench` records how many of a review's agent runs sent it (`usage.thinking_sent_runs`) and how many were drawn to
+  (`usage.resend_thinking_runs`), of `usage.agent_runs`; set the setting to `true` or `false` to
   compare on fixed pull requests.
 - It needs a strata-models that returns the field; with an older one nothing is sent.
 - **When the history changes, thinking goes.** Claude's newest models refuse thinking whose system prompt, tools or earlier messages are not those it was written

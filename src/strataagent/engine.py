@@ -761,11 +761,12 @@ def create_run(
     stage_name: str | None = None,
     initial_messages: list[dict[str, Any]] | None = None,
     effective_system_prompt: str | None = None,
-    resend_thinking: bool | None = None,
+    resend_thinking: bool | Literal["draw"] | None = "draw",
     commit: bool = True,
 ) -> AgentRun:
-    """Create a new queued `AgentRun` and emit its `run_started` event. `resend_thinking` is what the run this one carries on did; None
-    decides it by the setting (`thinking.draw`). Either way it holds for the whole run."""
+    """Create a new queued `AgentRun` and emit its `run_started` event. `resend_thinking` is what the run this one carries on has on its
+    row (None, from before the column, stays None: none is sent and it is in neither half); by default it is drawn by the setting (`thinking.draw`).
+    Either way it holds for the whole run."""
     now = datetime.datetime.now(datetime.UTC)
     if effective_system_prompt is not None:
         resolved_system_prompt = effective_system_prompt
@@ -810,7 +811,7 @@ def create_run(
     s.add(run)
     s.flush()
     run.resend_thinking = (
-        thinking.draw(run.id, settings.resend_thinking()) if resend_thinking is None else resend_thinking
+        thinking.draw(run.id, settings.resend_thinking()) if resend_thinking == "draw" else resend_thinking
     )
     _emit(
         s,

@@ -104,8 +104,9 @@ def model_usage(s: Session, pipeline_run_id: int) -> dict[str, Any]:
         # A benchmark compares reviewers by what they cost at the list price: a model that is free for now would otherwise score $0.
         "cost_usd": round(sum(r.cost_usd if r.list_cost_usd is None else r.list_cost_usd for r in runs), 6),
         "charged_cost_usd": round(sum(r.cost_usd for r in runs), 6),
-        # How many of the review's agent runs sent the model its thinking back, of how many.
+        # Of the review's agent runs, how many were to send the model its thinking back, and how many had a request that did.
         "resend_thinking_runs": sum(bool(r.resend_thinking) for r in runs),
+        "thinking_sent_runs": sum(r.thinking_sent > 0 for r in runs),
         "agent_runs": len(runs),
     }
 
