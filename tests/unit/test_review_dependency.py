@@ -4,13 +4,17 @@ import base64
 import hashlib
 import io
 import json
+import os
 import tarfile
+import urllib.error
+import urllib.request
 import zipfile
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from sqlalchemy.orm import Session
-from strata_python.gitrepo import checkout
+from strata_python.gitrepo import CheckoutError, checkout
 
 from strataagent.repotools import RepoView
 from strataagent.review import dependency
@@ -157,3 +161,74 @@ def test_a_tarball_cannot_write_outside_its_folder(tmp_path: Path) -> None:
     written = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file())
     assert all(p.startswith("a/b/") for p in written)
     assert "a/b/ok.py" in written
+
+
+def test_a_download_is_bounded_and_follows_no_redirect(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Opener:
+        def __init__(self, body: bytes) -> None:
+            self.body = body
+
+        def open(self, *_a: object, **_k: object) -> io.BytesIO:
+            if not self.body:
+                raise urllib.error.HTTPError(WHEEL, 302, "moved", cast(Any, None), None)
+            return io.BytesIO(self.body)
+
+    for body, why in ((b"ok", ""), (b"x" * 9, "over 8 bytes"), (b"", "could not fetch")):
+        monkeypatch.setattr(urllib.request, "build_opener", lambda *_, body=body: Opener(body))
+        monkeypatch.setattr(dependency, "MAX_DOWNLOAD", 8)
+        if why:
+            with pytest.raises(dependency.Unavailable, match=why):
+                dependency.download(WHEEL)
+        else:
+            assert dependency.download(WHEEL) == b"ok"
+    assert dependency._NoRedirect().redirect_request(None, None, 302, "", {}, "") is None  # pyright: ignore[reportPrivateUsage]
+
+
+def test_arguments_versions_and_broken_archives(
+    ws: RepoView, tmp_path: Path, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deps = deps_for(ws, tmp_path, [])
+    tool = dependency.make_dependency(deps)
+
+    def ask(**args: object) -> str:
+        return tool.handler(ToolContext(session=db_session, run_id=1), dict(args)).text
+
+    assert "name is required" in ask()
+    assert "is pinned at 1.2, not 9" in ask(name="demo", version="9")
+    with pytest.raises(dependency.Unavailable, match="could not be read"):
+        dependency.unpack(TGZ, b"not a tar", tmp_path / "x")
+    monkeypatch.setattr(dependency, "MAX_FILES", 0)
+    with pytest.raises(dependency.Unavailable, match="too large"):
+        dependency.unpack(TGZ, TGZ_BYTES, tmp_path / "y")
+    assert not dependency.from_registry("https://[")
+
+
+def test_a_git_dependency_is_cloned_with_the_token_only_for_a_private_repository(
+    ws: RepoView, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tokens: list[str | None] = []
+
+    def clone(url: str, head: str, base: str, to: Path, *, token: str | None = None) -> None:
+        tokens.append(token)
+        if "gone" in url:
+            raise CheckoutError("not found")
+        git(tmp_path, "init", "-q", str(to))
+        git(to, "commit", "-q", "--allow-empty", "-m", "c")
+
+    monkeypatch.setattr(dependency, "checkout", clone)
+    for private, repo in ((False, "a"), (True, "b")):
+        deps = dependency.Dependencies(ws, tmp_path / "cache", token=lambda: "t", private=lambda p=private: p)
+        pin = dependency.Pin(
+            "python", repo, "1", "uv.lock", git=f"https://github.com/jburnhams/{repo}", commit="a" * 40
+        )
+        deps.view(pin)
+    assert tokens == [None, "t"]
+    with pytest.raises(dependency.Unavailable, match="could not fetch"):
+        deps.view(
+            dependency.Pin("python", "g", "1", "uv.lock", git="https://github.com/jburnhams/gone", commit="b" * 40)
+        )
+    old = tmp_path / "cache" / "old"
+    old.mkdir()
+    os.utime(old, (0, 0))
+    deps.view(dependency.Pin("python", "c", "1", "uv.lock", git="https://github.com/jburnhams/c", commit="c" * 40))
+    assert not old.exists()

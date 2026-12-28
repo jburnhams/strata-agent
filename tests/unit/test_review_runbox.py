@@ -3,6 +3,7 @@
 import os
 import socket
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from strata_python.gitrepo import checkout
@@ -107,3 +108,114 @@ def test_a_command_that_runs_on_is_stopped_and_writes_cannot_leave(ws: RepoView,
 def test_a_lock_file_naming_another_host_is_not_installed(ws: RepoView, tmp_path: Path, lock: str, text: str) -> None:
     (tmp_path / lock).write_text(text)
     assert box_for(ws, tmp_path)._refusal(tmp_path, lock, ".")  # pyright: ignore[reportPrivateUsage]
+
+
+def installer(
+    ws: RepoView, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, fail: str = ""
+) -> tuple[runbox.RunBox, list[tuple[bool, str]]]:
+    """A box whose commands are recorded instead of run: what is installed with the network, and what is built without."""
+    box = box_for(ws, tmp_path)
+    ran: list[tuple[bool, str]] = []
+
+    def boxed(argv: list[str], binds: list[str], folder: str, *, network: bool) -> tuple[int | None, str]:
+        line = " ".join(argv)
+        ran.append((network, line))
+        return (1, "it broke") if fail and fail in line else (0, "")
+
+    monkeypatch.setattr(box, "_boxed", boxed)
+    monkeypatch.setattr(runbox, "toolchains", lambda: runbox.Tools(uv="/t/uv", node="/t/node", rust="/t/rust"))
+    monkeypatch.setattr(box.deps, "view", lambda pin: ws)
+    return box, ran
+
+
+def locked(tmp_path: Path, ws: RepoView) -> None:
+    """Lock files of every kind in the checkout, one of them refused, and files that name programs for a tool to run."""
+    root = ws.co.path
+    git_pin = "https://github.com/jburnhams/lib#" + "a" * 40
+    (root / "uv.lock").write_text('[[package]]\nname = "lib"\nversion = "1"\nsource = { git = "' + git_pin + '" }\n')
+    (root / "pyproject.toml").write_text("[project]\nname = 'p'\n")
+    (root / ".npmrc").write_text("git=./evil\n")
+    (root / ".cargo").mkdir()
+    for folder, name, text in (
+        ("web", "package-lock.json", '{"packages": {}}'),
+        ("native", "Cargo.lock", "version = 4\n"),
+        ("bad", "package-lock.json", '{"packages": {"node_modules/a": {"resolved": "http://127.0.0.1/a"}}}'),
+    ):
+        (root / folder).mkdir()
+        (root / folder / name).write_text(text)
+
+
+def test_dependencies_are_fetched_with_the_network_and_built_without(
+    ws: RepoView, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    locked(tmp_path, ws)
+    box, ran = installer(ws, tmp_path, monkeypatch)
+    (box.root / "state").mkdir(parents=True)
+    said = box.install()
+    assert ".: installed from uv.lock" in said
+    assert "web: installed from package-lock.json" in said
+    assert "native: installed from Cargo.lock" in said
+    assert "bad: not installed" in said
+    online = [line for network, line in ran if network]
+    offline = [line for network, line in ran if not network]
+    assert ran[: len(online)] == [(True, line) for line in online]  # every networked step before any build
+    assert any(
+        "uv sync --frozen" in line and "--no-build" in line and "--no-install-package lib" in line for line in online
+    )
+    assert any("npm ci --ignore-scripts" in line for line in online)
+    assert any("cargo fetch --locked" in line for line in online)
+    assert any("/tmp/g0" in line for line in offline)
+    assert any(line.endswith("-e .") for line in offline)
+    assert not list(box.root.glob("work-*/.npmrc"))
+    assert not list(box.root.glob("work-*/.cargo"))
+    before = len(ran)
+    assert box.install() == said
+    assert len(ran) == before  # once a box
+
+
+@pytest.mark.parametrize(
+    ("fail", "said"),
+    [
+        ("uv sync", "uv sync failed: it broke"),
+        ("pip install -q", "build backends not installed"),
+        ("cp -r", "git dependencies not built"),
+        ("-e .", "the project itself is not installed"),
+        ("npm ci", "npm ci failed"),
+    ],
+)
+def test_a_failed_step_is_said(
+    ws: RepoView, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail: str, said: str
+) -> None:
+    locked(tmp_path, ws)
+    box, _ran = installer(ws, tmp_path, monkeypatch, fail=fail)
+    (box.root / "state").mkdir(parents=True)
+    assert said in box.install()
+
+
+def test_a_git_dependency_that_cannot_be_fetched_is_said(
+    ws: RepoView, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    locked(tmp_path, ws)
+    box, _ran = installer(ws, tmp_path, monkeypatch)
+
+    def refuse(pin: dependency.Pin) -> RepoView:
+        raise dependency.Unavailable("no access")
+
+    monkeypatch.setattr(box.deps, "view", refuse)
+    (box.root / "state").mkdir(parents=True)
+    assert "git dependencies not fetched: lib (no access)" in box.install()
+
+
+@pytest.mark.parametrize(
+    ("args", "why"),
+    [
+        ({}, "command is required"),
+        ({"command": "x", "files": ["a"]}, "files is an object"),
+        ({"command": "x", "files": {"../a": "b"}}, "inside the repository"),
+    ],
+)
+def test_bad_arguments_are_refused(ws: RepoView, tmp_path: Path, args: dict[str, object], why: str) -> None:
+    tool = runbox.make_run_code(box_for(ws, tmp_path))
+    out = tool.handler(cast(Any, None), dict(args))
+    assert out.is_error
+    assert why in out.text

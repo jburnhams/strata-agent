@@ -315,7 +315,7 @@ class RunBox:
         if failed:
             return failed, None
         # The build backends go into the box's cache now, so that what needs building can be built with the network off.
-        failed = online(
+        backends = online(
             "/bin/sh",
             "-c",
             f"{tools.uv} venv -q /tmp/b && {tools.uv} pip install -q --no-config --python /tmp/b {BACKENDS}",
@@ -337,6 +337,8 @@ class RunBox:
             return self._build(work, lock, folder, venv, sources, more)
 
         notes = f"installed from {lock}"
+        if backends:  # carry on: what needs no build is installed, and the reviewer is told why the rest is not
+            notes += f"; build backends not installed ({backends})"
         if unread:
             notes += f"; git dependencies not fetched: {'; '.join(unread)}"
         return notes, build_offline
