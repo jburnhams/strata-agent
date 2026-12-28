@@ -12,6 +12,15 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - `acp_groups.py`: `codex/gpt-6.2-sol` in `acp-small`.
 - `cli.py`: `review odds`.
 
+**Six shared faults the authoring and review agents reported.** Asked: fix the harness problems found in the agents' problem reports, learnings and retrospectives.
+
+- Round review `Attempt`: a bare string is no longer compared with a key only the game can mark (it was recorded as a wrong first try); a tile may be named by its word and a paint by its label; the error and `ShowRound` show the shape (`roundreview/kit.py`, `shapes.py`).
+- Round review `Screenshot` says its artifact ref, takes `pin`, and says it takes at most 8 rounds (`roundreview/harness.py`).
+- Authoring: a reader that will not run lets the run end `blocked`; `passed` is the one verdict of a gate reader; `check` shows the template verifier's counts; readers are told what earlier readings asked (`authoring/`).
+- A follow-up code review cannot call a finding fixed or still there about a file the run never read (`review/followup.py`, `tools.py`, `pipeline.py`). Tests that resolved without reading now read first.
+- From review: only a successful look at the new head counts as reading (`review/followup.py`, `pipeline.py`); a reader that answers without a verdict or does not finish counts as broken, and its verdict is kept for a rebuild (`authoring/tools.py`, `runner.py`, the two round kinds); a wrong-shaped `Attempt` shows the blind shape, never the key's example (`roundreview/kit.py`).
+- `docs/review.md`, `round-review.md`, `authoring.md`; tests in `test_authoring.py`, `test_round_review.py`, `test_round_shapes.py`, `test_review_resume.py`, `test_review_followup.py`.
+
 **GitHub requests go through one gateway, and the data store reads only what changed.** Asked: "GitHub's hourly request limit is used up", find the data and route all our requests through strata-agent. The hourly `review-data update` re-read about 2,500 pull requests at about 21 points per 10, more than the 5,000 an hour the account has.
 
 - `src/strataagent/githubgateway/` (**new**): the proxy (`server.py`), its cache and reserve (`policy.py`), usage counts (`usage.py`) and `github gateway|usage` (`cli.py`), `/_local/` bulk cached reads for agents (`local.py`); `docs/github-gateway.md` (**new**).

@@ -55,6 +55,27 @@ def _like(value: Any, example: Any) -> Any:
     return value
 
 
+def _paint_ids(stimulus: Mapping[str, Any]) -> dict[str, str]:
+    mixer = stimulus.get("mixer")
+    paints = cast("Mapping[str, Any]", mixer).get("paints") if isinstance(mixer, Mapping) else None
+    out: dict[str, str] = {}
+    for p in cast("list[Any]", paints or []):
+        if isinstance(p, Mapping):
+            paint = cast("Mapping[str, Any]", p)
+            name = paint.get("label") or paint.get("name") or paint.get("word")
+            if isinstance(name, str) and isinstance(paint.get("id"), str):
+                out[name.casefold()] = cast("str", paint["id"])
+    return out
+
+
+def _renamed(value: Any, names: Mapping[str, str]) -> Any:
+    if isinstance(value, str):
+        return names.get(value.strip().casefold(), value)
+    if isinstance(value, list):
+        return [_renamed(v, names) for v in cast("list[Any]", value)]
+    return value
+
+
 def fit(response: Mapping[str, Any], example: Any, stimulus: Mapping[str, Any]) -> dict[str, Any]:
     """`response` written the way the board would send it, as far as that can be told."""
     out: dict[str, Any] = dict(response)
@@ -63,6 +84,8 @@ def fit(response: Mapping[str, Any], example: Any, stimulus: Mapping[str, Any]) 
     shape = cast("Mapping[str, Any]", example)
     if set(shape) == {"answer", "events"} and "answer" not in out:
         out = {"answer": out, "events": []}
+    if paints := _paint_ids(stimulus):  # a paint said by its name ("Blue") is that paint's id
+        out = {key: _renamed(v, paints) for key, v in out.items()}
     kind = stimulus.get("kind")
     if kind == "comparison_count" and isinstance(side := out.get("side"), str) and side not in ("a", "b", "same"):
         for name, ids in zip("ab", cast("list[list[str]]", stimulus.get("ids") or []), strict=False):

@@ -1269,3 +1269,37 @@ def test_every_kind_tells_its_author_not_to_hide_a_problem() -> None:
     for kind in real:
         assert "Never get a pass by hiding a problem" in kind.system_prompt, kind.name
         assert "'blocked'" in kind.system_prompt, kind.name
+
+
+def test_a_reader_that_keeps_failing_lets_the_run_end_blocked_and_earlier_findings_reach_the_next_reading(
+    db_session: Session, tmp_path: Path
+):
+    def broken(_b: Any, _a: Any, _m: str, _approved: Any) -> Verdict:
+        raise RuntimeError("no screenshots")
+
+    def session_run(calls: int):
+        return runner.run_authoring(
+            db_session,
+            replace(GATE, min_versions_before_giving_up=3),
+            BRIEF,
+            models=MODELS,
+            llm_client=Author(
+                [[_call(1, "write", artifact={"text": "the cat sat"})]]
+                + [[_call(2 + n, "judge")] for n in range(calls)]
+                + [[_complete(GATE, "blocked")] for _ in range(4)]
+            ),
+            reader_fns={"judge": broken},
+            root=tmp_path,
+            max_turns=3 + calls,
+        )
+
+    assert session_run(2)[0].run.status == "blocked"
+    with pytest.raises(
+        IndexError
+    ):  # one failure may be a passing one: blocked is refused, and the run asks for more turns
+        session_run(1)
+
+    sess = runner.new_session(GATE, BRIEF, MODELS)
+    sess.observe_complaints("judge", ["add a verb"])
+    sess.observe_complaints("judge", ["too long"])
+    assert sess.asked["judge"] == ["add a verb", "too long"]

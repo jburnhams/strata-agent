@@ -19,7 +19,7 @@ Output: `<kind>.json` (summary and findings) and `<kind>.md` per kind, and the f
 | --- | --- |
 | `ListRounds` | every sampled round (a kind's steps at several seeds): id, step, heading, whether tried and its screenshot seen |
 | `ShowRound` | the round as a learner meets it, in words: heading, what is said, the big picture, tiles or pieces and places, drawn things, aids, the step. **No answer, no feedback.** |
-| `Screenshot` | the board as drawn, as an image the reviewer sees |
+| `Screenshot` | the board as drawn, as an image the reviewer sees, with its artifact ref; `pin` keeps it in view; at most 8 rounds a call |
 | `Listen` (only with `--audio`) | what a speech model (strata-models `transcribe`) hears in the clip of each line said before any answer, or one line; a clip that does not say its line shows |
 | `Attempt` | answer a round (a tile id, or place id to piece ids) and be told right or wrong and what that tap says. The first attempt is kept as evidence |
 | `ShowKey` | only after an attempt: the keyed answer, every tile's feedback and the generator that made each wrong tile |

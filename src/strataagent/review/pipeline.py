@@ -803,8 +803,22 @@ def review_stage(
             interdiff = follow_up_scope(ws.co, fu, full, fmt=rt.diff_format, fit=sc is None)
             if interdiff is not None and sc is not None and sc.paths is not None:
                 interdiff = large.subdiff(interdiff, sc.paths)
+        threads: dict[str, str] = {}
+        shown: frozenset[str] = frozenset()
+        if fu is not None:
+            to_reconcile = cast(dict[str, dict[str, Any]], fu.get("reconcile_threads") or {})
+            threads = {str(k): str(v.get("path") or "") for k, v in to_reconcile.items()}
+            # A fresh, not rebased review was shown the new lines in its first message; a resumed or rebased one must read.
+            if interdiff is not None and not fu.get("resume_run_id") and not fu.get("rebased"):
+                # A split review's opening holds only the first page of its diff.
+                first = sc.pages[0] if sc is not None and sc.pages and len(sc.pages) > 1 else None
+                shown = frozenset(
+                    f.path for f in interdiff.files if f.elided is None and (first is None or f.path in first)
+                )
         tools = review_tools(
             ws,
+            threads=threads,
+            shown=shown,
             interdiff=interdiff,
             reconcile_ids=reconcile_ids,
             carried=carried,
