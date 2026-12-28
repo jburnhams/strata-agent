@@ -275,7 +275,7 @@ def test_the_sanity_reader_asks_a_model_about_sample_rounds_and_parses_its_verdi
     assert "BLIND r1" in asked[0]
     assert "KEY r2" in asked[0]
     assert rs.sanity(BRIEF, {"toml": TOML}, "m", None)["problems"] == ["odd"]
-    with pytest.raises(ValueError, match="no verdict"):
+    with pytest.raises(RuntimeError, match="no verdict"):
         rs.sanity(BRIEF, {"toml": TOML}, "m", None)
     # An acp- group is not a strata-models id: the reading goes to the agent
     monkeypatch.setattr(clients, "ask_json", lambda prompt, model, schema: '{"verdict": "pass", "problems": []}')

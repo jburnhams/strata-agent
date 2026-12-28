@@ -95,6 +95,18 @@ class Reader:
         return [one] if one else []
 
 
+def earlier_note(brief: Mapping[str, Any]) -> str:
+    """What earlier readings of this run asked, for the next one (`_earlier`, set by the reader tool); "" for a first reading."""
+    asked = brief.get("_earlier")
+    if not asked:
+        return ""
+    return (
+        "Earlier readings of this work asked: "
+        + " | ".join(str(a) for a in asked)
+        + ". Do not ask for the reverse of one of these; if one was wrong, say so plainly. Still report every real blocker."
+    )
+
+
 def no_hiding(hiding: str) -> str:
     """The paragraph every kind's prompt ends with, in the words of its own artifact (agent-design `spec/keel/tools-and-agents.md` §4j). A problem
     an author reports can be fixed by a person or a code change; one it edited out of sight cannot, and the pass would then be worth nothing."""
@@ -132,6 +144,8 @@ class Kind:
     code_checks: Callable[[Brief, Artifact], list[tuple[str, str]]] = lambda b, a: []
     readers: tuple[Reader, ...] = ()
     score: Callable[[Brief, Artifact, Mapping[str, Verdict]], dict[str, tuple[float, str]]] | None = None
+    # What `check` shows of the code checks' own run (layers, error and warning counts), for a kind with no score.
+    check_summary: Callable[[Brief, Artifact], dict[str, Any]] | None = None
     public: Callable[[Brief], dict[str, Any]] = lambda b: {k: v for k, v in b.items() if not k.startswith("_")}
     default_models: Callable[[], dict[str, str]] = lambda: {}
     sources: Callable[[Brief], list[Source]] = (

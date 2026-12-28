@@ -15,6 +15,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -41,6 +42,7 @@ from strataagent.authoring.kind import (
     Source,
     ToolBinding,
     Verdict,
+    earlier_note,
     register,
 )
 from strataagent.models import (
@@ -705,6 +707,23 @@ def code_checks(brief: Mapping[str, Any], artifact: Any) -> list[tuple[str, str]
     return out
 
 
+def check_summary(brief: Mapping[str, Any], artifact: Any) -> dict[str, Any]:
+    """The verifier's run as numbers: a clean draft otherwise showed nothing at all, as if nothing had been checked."""
+    report = verify_template(brief, artifact, mode="draft")
+    if "_raw_error" in report:
+        return {}
+    severities = [
+        str(cast(dict[str, Any], i).get("severity") or "error")
+        for i in cast(list[Any], report.get("issues") or [])
+        if isinstance(i, dict)
+    ]
+    return {
+        "errors": severities.count("error"),
+        "warnings": severities.count("warning"),
+        "seeds_per_step": _verify_seeds(brief),
+    }
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -801,6 +820,14 @@ def _copy_overlays(home: Path) -> None:
     done = flashtap_cli(*cmd, env=throwaway_env(home), timeout=300)
     if done.returncode != 0:
         raise RuntimeError("Could not load the overlays: " + (done.stderr or done.stdout).strip()[-300:])
+
+
+def _copy_wordlists(home: Path) -> None:
+    """Give a throwaway home the word lists the kit's rounds were made from. Without them its server draws other words
+    for the same seed, and each screenshot shows a different round from the one reviewed."""
+    lists = Path(os.environ.get("FLASHTAP_HOME") or Path.home() / ".flashtap") / "wordlists"
+    if lists.is_dir():
+        shutil.copytree(lists, home / "wordlists", dirs_exist_ok=True)
 
 
 @contextlib.contextmanager
@@ -1007,6 +1034,7 @@ def make_kit(
         home = out / "home"
         if _uses_overlays(artifact):
             _copy_overlays(home)
+        _copy_wordlists(home)
         saved = _save_to_throwaway_home(path, home, author_run_id=author_run_id, note=str(brief.get("note") or ""))
         if saved is None:
             raise RuntimeError("The throwaway Flashtap save did not say which version it made.")
@@ -1085,6 +1113,7 @@ def review(
             solver_model=settings.round_spec_review_solver_model(),
             extra_notes=[
                 *([author_brief_note(str(brief["request"]))] if brief.get("request") else []),
+                *([earlier] if (earlier := earlier_note(brief)) else []),
                 *render_notes,
                 *(
                     f"Source `{n}` (what the template may draw): {t}"
@@ -1177,6 +1206,8 @@ def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
         rounds=rounds,
         sources=_source_text(brief),
     )
+    if earlier := earlier_note(brief):
+        prompt = f"{prompt}\n\n{earlier}"
     raw: Any
     if clients.over_acp(model):
         raw = clients.ask_json(prompt, model, SANITY_SCHEMA)
@@ -1196,7 +1227,7 @@ def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
         start, end = raw.find("{"), raw.rfind("}")
         raw = json.loads(raw[start : end + 1]) if start >= 0 else None
     if not isinstance(raw, dict) or cast(dict[str, Any], raw).get("verdict") not in ("pass", "review", "fail"):
-        raise ValueError("the sanity answer holds no verdict")
+        raise RuntimeError("the sanity answer holds no verdict")  # the reader's fault, not the author's text
     return cast(dict[str, Any], raw)
 
 
@@ -1622,6 +1653,7 @@ ROUND_TEMPLATE = register(
         default_models=default_models,
         min_versions_before_giving_up=3,
         sources=kind_sources,
+        check_summary=check_summary,
         extra_tools=author_tools,
         shape_problems=shape_problems,
         apply_patch=apply_patch,

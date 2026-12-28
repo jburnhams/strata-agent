@@ -27,10 +27,10 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 from strata_python.github import IssueComment, PullRequest
 
-from strataagent.models import AgentRun, PipelineRun, PrReview, PrReviewThread
+from strataagent.models import AgentRun, PipelineRun, PrReview, PrReviewThread, RunEvent
 from strataagent.pipelines import StageStart
 from strataagent.review import findings as findings_mod
-from strataagent.review.diff import ReviewDiff, hunks_overlapping
+from strataagent.review.diff import HEADER, ReviewDiff, hunks_overlapping
 from strataagent.review.envelope import SYSTEM_PROMPT
 from strataagent.review.github import ReviewGitHub, ReviewThread
 from strataagent.review.outbound import Rewrite, rewrite_outbound
@@ -617,6 +617,66 @@ def gate_followup(
     if missing:
         problems.append(f"thread_updates missing entries for: {', '.join(missing)}.")
     return problems
+
+
+def claimed_paths(
+    args: Mapping[str, Any], threads: Mapping[str, str], carried: Mapping[int, Mapping[str, Any]]
+) -> dict[str, str]:
+    """What a follow-up says it has checked on the new head, each with the file it is about: threads resolved as fixed, and
+    carried findings called fixed or still valid."""
+    out: dict[str, str] = {}
+    updates, _ = parse_thread_updates(args.get("thread_updates"))
+    for u in updates:
+        if u.action == "resolve_fixed" and u.thread_id in threads:
+            out[f"thread {u.thread_id}"] = threads[u.thread_id]
+    for c in _carried_updates(args.get("carried_updates")):
+        ref = c.get("ref")
+        if c.get("verdict") in ("fixed", "still_valid") and isinstance(ref, int) and ref in carried:
+            out[f"carried finding {ref}"] = str(apply_carried(dict(carried[ref]), c).get("path") or "")
+    return out
+
+
+def _read_of(name: str, args: Mapping[str, Any], text: str, path: str) -> bool:
+    """Whether a successful call showed this file at the new head: a listing, or a read of the base, does not."""
+    named = json.dumps(args, ensure_ascii=False)
+    if name == "ReadFile":
+        return path in named and args.get("at") in (None, "", "head")
+    if name == "FileDiff":
+        return path in named
+    # A diff page and a directory grep name the file in their own headers and line prefixes. A mention in another file's
+    # source text is not a look at this one.
+    if name == "DiffPage":
+        headers = (HEADER.match(line) for line in text.split("\n"))
+        return any(m is not None and (m.group(3) or m.group(4)) == path for m in headers)
+    if name == "Grep" and args.get("at") in (None, "", "head"):
+        return re.search(rf"^{re.escape(path)}(?::|[-=]\d|$)", text, re.MULTILINE) is not None
+    return False
+
+
+def unread_claims(s: Session, run_id: int, claims: Mapping[str, str], shown: frozenset[str]) -> list[str]:
+    """The claims about a file this run never read. A resumed conversation holds the earlier head's reads, which are not this
+    run's events, so they do not count. `shown`: files whose new lines the run's first message holds."""
+    wanted = {path for path in claims.values() if path and path not in shown}
+    if not wanted:
+        return []
+    asked: dict[str, dict[str, Any]] = {}
+    for ev in s.scalars(
+        select(RunEvent)
+        .where(RunEvent.run_id == run_id, RunEvent.kind.in_(("tool_call", "tool_result")))
+        .order_by(RunEvent.id)
+    ):
+        payload = cast(dict[str, Any], json.loads(ev.payload_json))
+        if ev.kind == "tool_call":
+            asked[str(payload.get("id"))] = cast(dict[str, Any], payload.get("arguments") or {})
+        elif not payload.get("is_error"):
+            name, args = str(payload.get("name")), asked.get(str(payload.get("id")), {})
+            text = str(payload.get("text") or "")
+            wanted = {path for path in wanted if not _read_of(name, args, text, path)}
+    return [
+        f"{what}: you have not read {path} at the new head in this run. Read it (ReadFile or FileDiff), then decide."
+        for what, path in claims.items()
+        if path in wanted
+    ]
 
 
 def build_followup_envelope(

@@ -8,9 +8,22 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 - `src/strataagent/thinking.py`, `docs/thinking.md` (**new**): setting `resend_thinking`, off until its cost and quality are measured. An answer's thinking (strata-models' `reasoning_state`) stays on its message with a hash of what the model had read, and is dropped when that no longer fits. Needs the matching strata-models release; without it nothing changes.
 - `llm.py`: `LlmResponse.reasoning_state`. `engine.py`: keeps and sends it; `llm_response` events record `thinking_sent` and `thinking_kept`. `settings.py`, `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`, `web/tests/integration/SettingsScreen.test.tsx`: the setting.
-- `tools.py`, `review/reveal.py`: a `brief` tool keeps its one-line description on every turn (it grew to the full one after its first use); `deferred`, `RevealTools` and `ToolResult.reveal` are removed, since they changed the tool list during a run. A stored `deferred` reads as `brief`.
+- `tools.py`, `review/reveal.py`: a `brief` tool keeps its one-line description on every turn (it grew to the full one after its first use); `deferred`, `RevealTools` and `ToolResult.reveal` are removed, since they changed the tool list during a run. A stored `deferred` reads as `brief`. Which tools have given their full description is kept in the run's state, so a run that is resumed or carried on does not repeat it.
 - `cli.py`, `review/bench.py`: `review bench --effort none|low|medium|high`; the output records `effort` and `resend_thinking`. The default is still the model's own effort.
 - `docs/review.md`, `docs/overview.md`, `docs/acp.md`, `AGENTS.md`; `tests/unit/test_thinking.py` (**new**), `test_tool_reveal.py`, `test_review_bench.py`, `test_review_choice.py`, `test_review_modelshare.py`, `test_review_policy.py`, `test_review_profiles.py`, `test_server.py`.
+
+**Round review screenshots show the rounds being reviewed.** Asked: review the word rounds; the reviewer reported that "stick" showed a loaf of bread. The screenshot server's throwaway home had no word lists, so it drew other words for the same seeds.
+
+- `authoring/kinds/round_template.py`: `make_kit` copies the word lists into the throwaway home.
+
+**Six shared faults the authoring and review agents reported.** Asked: fix the harness problems found in the agents' problem reports, learnings and retrospectives.
+
+- Round review `Attempt`: a bare string is no longer compared with a key only the game can mark (it was recorded as a wrong first try); a tile may be named by its word and a paint by its label; the error and `ShowRound` show the shape (`roundreview/kit.py`, `shapes.py`).
+- Round review `Screenshot` says its artifact ref, takes `pin`, and says it takes at most 8 rounds (`roundreview/harness.py`).
+- Authoring: a reader that will not run lets the run end `blocked`; `passed` is the one verdict of a gate reader; `check` shows the template verifier's counts; readers are told what earlier readings asked (`authoring/`).
+- A follow-up code review cannot call a finding fixed or still there about a file the run never read (`review/followup.py`, `tools.py`, `pipeline.py`). Tests that resolved without reading now read first.
+- From review: only a successful look at the new head counts as reading (`review/followup.py`, `pipeline.py`); a reader that answers without a verdict or does not finish counts as broken, and its verdict is kept for a rebuild (`authoring/tools.py`, `runner.py`, the two round kinds); a wrong-shaped `Attempt` shows the blind shape, never the key's example (`roundreview/kit.py`).
+- `docs/review.md`, `round-review.md`, `authoring.md`; tests in `test_authoring.py`, `test_round_review.py`, `test_round_shapes.py`, `test_review_resume.py`, `test_review_followup.py`.
 
 **GitHub requests go through one gateway, and the data store reads only what changed.** Asked: "GitHub's hourly request limit is used up", find the data and route all our requests through strata-agent. The hourly `review-data update` re-read about 2,500 pull requests at about 21 points per 10, more than the 5,000 an hour the account has.
 

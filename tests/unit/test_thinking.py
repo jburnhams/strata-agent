@@ -213,3 +213,22 @@ def _walk(x: Any) -> list[tuple[str, Any]]:
     if isinstance(x, dict):
         return [(k, v) for k, v in x.items()] + [p for k, v in x.items() if k != "messages" for p in _walk(v)]
     return []
+
+
+def test_a_brief_tools_full_description_is_given_once_though_its_tools_are_built_again(
+    db_session: Session, http_server: ScriptedServer, tmp_path: Path
+) -> None:
+    def brief() -> ToolGroup:
+        group = look("Look at it closely.")
+        group.get_spec("Look").brief = "Look."
+        return group
+
+    h = Harness(db_session, http_server, tmp_path)
+    h.turn(1, tools=brief())
+    h.turn(2, tools=brief())
+    h.run.status = "failed"
+    db_session.commit()
+    h.run = engine.continue_run(db_session, h.run)
+    h.turn(3, tools=brief())
+    h.turn(4, "Complete", tools=brief())
+    assert json.dumps(h.sent()).count("Look at it closely.") == 1

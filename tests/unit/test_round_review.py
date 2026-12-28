@@ -798,3 +798,15 @@ def test_the_attempt_of_an_unmarked_round_is_neither_right_nor_wrong(
     assert json.loads(got.text)["right"] is None
     assert json.loads(got.text)["first_attempt_right"] is None
     assert sess.tried == {r["id"]: None}
+
+
+def test_an_answer_in_the_wrong_shape_is_refused_and_a_tile_may_be_named_by_its_word() -> None:
+    marked = {"id": "r1", "key": {"kind": "verify", "generator": "g", "answer": "blue+yellow", "example": {"ids": []}}}
+    assert kitlib.judge(marked, "yellow+blue")[0]
+    with pytest.raises(ValueError, match="JSON object"):
+        kitlib.judge(marked, "r3")
+    tiles = {
+        "blind": {"options": [{"id": "a", "word": "Cat"}, {"id": "b", "word": "dog"}]},
+        "key": {"kind": "choose", "options": [{"id": "a", "correct": True, "feedback": "Yes!"}]},
+    }
+    assert kitlib.judge(tiles, "cat") == (True, "Yes!")

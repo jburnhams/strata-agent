@@ -12,6 +12,8 @@ from typing import Any
 from strataagent.authoring.diagnostics import REPEATS_STALL, recount
 from strataagent.authoring.kind import Artifact, Kind, Reader, ReaderFn
 
+EARLIER_KEPT = 8  # complaints of a reader that its next reading is told of
+
 
 @dataclass
 class Reading:
@@ -88,6 +90,9 @@ class Session:
     )  # every live complaint, its repeats
     finding_repeats: dict[str, int] = field(default_factory=_any_dict)  # 0 first time, 1 a repeat, >=2 may stop stalled
 
+    asked: dict[str, list[str]] = field(default_factory=_any_dict)  # everything each reader has asked for, oldest first
+    broken: dict[str, int] = field(default_factory=_any_dict)  # failures in a row of a reader that could not run
+
     def reader(self, name: str) -> Reader:
         return next(r for r in self.kind.readers if r.name == name)
 
@@ -120,6 +125,9 @@ class Session:
         run of repeats, whose complaint becomes the reader's `last_findings`. None (the reading did not finish) leaves what was counted as it is."""
         if complaints is None:
             return 0
+        history = self.asked.setdefault(name, [])
+        history.extend(c for c in complaints if c not in history)
+        del history[:-EARLIER_KEPT]
         counted = recount(self.complaint_counts.get(name, []), complaints)
         worst, repeats = max(counted, key=lambda c: c[1], default=("", 0))
         self.complaint_counts[name] = counted

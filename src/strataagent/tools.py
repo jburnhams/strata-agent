@@ -61,6 +61,9 @@ class ToolContext:
     durable_mcp: bool = False
     mcp_polled: bool = False
     pending_mcp: PendingMcpTask | None = None
+    # Tools with a `brief` that have given their full description in this run. The engine keeps it in the run's state: a `ToolGroup` is built again
+    # whenever a run is resumed, and would give the description again.
+    described: set[str] = field(default_factory=set[str])
 
 
 @dataclass
@@ -295,7 +298,6 @@ class ToolGroup:
         self._overrides: dict[str, ToolOverride] = dict(overrides or {})
         self._by_public_name: dict[str, tuple[ToolSpec, ToolOverride]] = {}
         self.max_result_chars = max_result_chars
-        self._expanded: set[str] = set()  # tools with a `brief` whose full description has been given
         # Keyed by a server's key: polls an acknowledged task on that server by its saved identity, for a run whose
         # new catalog no longer exposes the tool the task was started with.
         self.task_pollers: dict[str, Callable[[ToolContext, dict[str, Any]], ToolResult]] = {}
@@ -468,9 +470,9 @@ class ToolGroup:
             )
             result.artifacts.append(ref)
             result.text = format_stub(ref, preview_text(result.text), total_lines=total_lines)
-        if spec.brief and name not in self._expanded and not result.is_error:
+        if spec.brief and name not in ctx.described and not result.is_error:
             # After the spill above, so a long result's stub still carries the description instead of storing it away with the text.
-            self._expanded.add(name)
+            ctx.described.add(name)
             result.text += f"\n\n[{name}: full description, shown once]\n{spec.description}"
         return result
 

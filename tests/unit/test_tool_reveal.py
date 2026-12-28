@@ -28,10 +28,11 @@ def test_brief_is_shown_on_every_turn_and_the_full_text_comes_once(db_session: S
     g = ToolGroup([_spec("A", "Full text of A.", brief="short A"), _spec("B")])
     offered = g.advertised_schemas()
     assert offered[0]["function"]["description"] == "short A"
-    first = g.execute(_ctx(db_session), "A", {})
+    ctx = _ctx(db_session)
+    first = g.execute(ctx, "A", {})
     assert "A ran" in first.text
     assert "Full text of A." in first.text
-    assert "Full text" not in g.execute(_ctx(db_session), "A", {}).text
+    assert "Full text" not in g.execute(ctx, "A", {}).text
     assert g.advertised_schemas() == offered  # the tool list is the same whatever was called
 
 
