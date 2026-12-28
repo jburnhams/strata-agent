@@ -432,6 +432,7 @@ def resume_run(s: Session, pr: PipelineRun, state: dict[str, Any]) -> AgentRun |
         stage_name=previous.stage_name,
         initial_messages=[_resume_opening(s, spec, previous, rows)],
         effective_system_prompt=json.loads(previous.state_json).get("effective_system_prompt"),
+        resend_thinking=previous.resend_thinking,
         commit=False,
     )
     state["dependency_attempts"] = tries

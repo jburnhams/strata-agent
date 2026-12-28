@@ -77,7 +77,8 @@ def test_the_effort_asked_for_reaches_every_call_and_the_record(
         effort="high",
     )
     assert {r.reasoning_effort for r in fake.requests} == {"high"}
-    assert (out["effort"], out["resend_thinking"]) == ("high", False)
+    assert out["effort"] == "high"
+    assert 0 <= out["usage"]["resend_thinking_runs"] <= out["usage"]["agent_runs"] == 1
 
 
 def test_a_review_with_no_findings_is_an_empty_list_not_a_failure(

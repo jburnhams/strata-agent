@@ -3,9 +3,10 @@
 import json
 from typing import Any
 
-from strataagent import llm, settings
+from strataagent import db, llm, settings
 from strataagent.acp import AcpClient, is_agent_id
 from strataagent.acp_gate import Places
+from strataagent.armodds import Odds
 
 
 def make_client(*args: Any, backend: str | None = None, **kwargs: Any) -> llm.LlmClient:
@@ -24,6 +25,7 @@ def make_client(*args: Any, backend: str | None = None, **kwargs: Any) -> llm.Ll
         reserve=settings.acp_reserve_percent(),
         places=Places(settings.acp_concurrency()),
         timeout=timeout,
+        odds=Odds(db.session),
     )
 
 

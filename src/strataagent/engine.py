@@ -119,6 +119,10 @@ class RunSpec(ApiModel):
     criteria: list[str] = Field(default_factory=list)
     max_tokens: int | None = None
     reasoning_effort: Literal["none", "low", "medium", "high"] | None = None
+    # The efforts an ACP group may choose between for this run (`LlmRequest.effort_choices`); `reasoning_effort` is what a named model gets.
+    effort_choices: list[Literal["none", "low", "medium", "high"]] = Field(
+        default_factory=list[Literal["none", "low", "medium", "high"]]
+    )
     # Compacts the history as it grows (`Compaction`); None keeps it whole, as before.
     compaction: Compaction | None = None
     # Copes with a growing context by measured size: compacts, switches to a larger model, or both (`ContextPolicy`); None leaves it to `compaction`.
@@ -206,6 +210,9 @@ class RunSummary(ApiModel):
     cache_read: int
     cache_write: int
     cost_usd: float
+    resend_thinking: bool | None = None
+    thinking_returned: int = 0
+    thinking_sent: int = 0
     outcome: dict[str, Any] | None
     digest: RunDigest | None = None
     created: datetime.datetime
@@ -377,6 +384,9 @@ def summarize_run(run: AgentRun) -> RunSummary:
         cache_read=run.cache_read,
         cache_write=run.cache_write,
         cost_usd=run.cost_usd,
+        resend_thinking=run.resend_thinking,
+        thinking_returned=run.thinking_returned,
+        thinking_sent=run.thinking_sent,
         outcome=outcome,
         digest=digest,
         created=_utc(run.created),
@@ -751,9 +761,11 @@ def create_run(
     stage_name: str | None = None,
     initial_messages: list[dict[str, Any]] | None = None,
     effective_system_prompt: str | None = None,
+    resend_thinking: bool | None = None,
     commit: bool = True,
 ) -> AgentRun:
-    """Create a new queued `AgentRun` and emit its `run_started` event."""
+    """Create a new queued `AgentRun` and emit its `run_started` event. `resend_thinking` is what the run this one carries on did; None
+    decides it by the setting (`thinking.draw`). Either way it holds for the whole run."""
     now = datetime.datetime.now(datetime.UTC)
     if effective_system_prompt is not None:
         resolved_system_prompt = effective_system_prompt
@@ -797,8 +809,20 @@ def create_run(
     )
     s.add(run)
     s.flush()
+    run.resend_thinking = (
+        thinking.draw(run.id, settings.resend_thinking()) if resend_thinking is None else resend_thinking
+    )
     _emit(
-        s, run, state, "run_started", {"model": spec.model, "priority": spec.priority, "template": spec.template_name}
+        s,
+        run,
+        state,
+        "run_started",
+        {
+            "model": spec.model,
+            "priority": spec.priority,
+            "template": spec.template_name,
+            "resend_thinking": run.resend_thinking,
+        },
     )
     run.state_json = json.dumps(state)
     if commit:
@@ -819,6 +843,7 @@ def continue_run(s: Session, previous: AgentRun, *, commit: bool = True) -> Agen
         stage_name=previous.stage_name,
         initial_messages=list(old.get("messages") or []),
         effective_system_prompt=str(old.get("effective_system_prompt") or spec.system_prompt),
+        resend_thinking=previous.resend_thinking,
         commit=False,
     )
     state: dict[str, Any] = json.loads(run.state_json)
@@ -869,6 +894,7 @@ def spawn_subagent(
             parent_run_id=parent.id,
             initial_messages=messages,
             effective_system_prompt=parent_effective,
+            resend_thinking=parent.resend_thinking,
         )
         if parent_state.get(
             "served_by"
@@ -976,7 +1002,9 @@ def _apply_response(
         )  # the first answer's model: later calls prefer it while its group still has it (llm.preferring)
     _count_usage(s, run, state, resp.usage)
 
-    keep_thinking = bool(resp.reasoning_state and state.get("request_prefix")) and settings.resend_thinking()
+    keep_thinking = bool(resp.reasoning_state and state.get("request_prefix") and run.resend_thinking)
+    run.thinking_returned += bool(resp.reasoning_state)
+    run.thinking_sent += bool(state.get("thinking_sent"))
     state.pop(
         "empty_retries", None
     )  # the turn was answered: the next one starts with the spec's output cap and a full retry allowance
@@ -1577,7 +1605,7 @@ def step_run(
         system = str(state.get("effective_system_prompt") or spec.system_prompt)
         messages = _materialise_messages(s, state["messages"], artifact_root=artifact_root)
         state["request_prefix"], state["thinking_sent"] = thinking.refit(
-            state["messages"], messages, system, schemas, on=settings.resend_thinking()
+            state["messages"], messages, system, schemas, on=bool(run.resend_thinking)
         )
         return llm.LlmRequest(
             model=llm.preferring(
@@ -1594,6 +1622,7 @@ def step_run(
             parallel_tools=tools.parallel_names(),
             max_tokens=_turn_max_tokens(spec, state),
             reasoning_effort=spec.reasoning_effort,
+            effort_choices=list(spec.effort_choices),
             run_id=run.id,
         )
 
@@ -1806,6 +1835,7 @@ def inherit_interrupted_task(s: Session, previous: AgentRun) -> AgentRun:
         stage_name=previous.stage_name,
         initial_messages=messages,
         effective_system_prompt=old.get("effective_system_prompt"),
+        resend_thinking=previous.resend_thinking,
         commit=False,
     )
     state = json.loads(retry.state_json)

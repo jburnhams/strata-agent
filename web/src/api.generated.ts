@@ -2672,6 +2672,8 @@ export interface components {
             pipeline_run_id: number | null;
             /** Priority */
             priority: string;
+            /** Resend Thinking */
+            resend_thinking: boolean | null;
             /** Resolved Model */
             resolved_model: string | null;
             /** Stage Name */
@@ -2682,6 +2684,16 @@ export interface components {
             template_name: string;
             /** Template Version */
             template_version: number;
+            /**
+             * Thinking Returned
+             * @default 0
+             */
+            thinking_returned: number;
+            /**
+             * Thinking Sent
+             * @default 0
+             */
+            thinking_sent: number;
             /** Tokens In */
             tokens_in: number;
             /** Tokens Out */
@@ -2754,6 +2766,8 @@ export interface components {
             pipeline_run_id: number | null;
             /** Priority */
             priority: string;
+            /** Resend Thinking */
+            resend_thinking: boolean | null;
             /** Resolved Model */
             resolved_model: string | null;
             /** Stage Name */
@@ -2764,6 +2778,16 @@ export interface components {
             template_name: string;
             /** Template Version */
             template_version: number;
+            /**
+             * Thinking Returned
+             * @default 0
+             */
+            thinking_returned: number;
+            /**
+             * Thinking Sent
+             * @default 0
+             */
+            thinking_sent: number;
             /** Tokens In */
             tokens_in: number;
             /** Tokens Out */
@@ -3036,8 +3060,11 @@ export interface components {
             redraw_judge_model: string;
             /** Redraw Model */
             redraw_model: string;
-            /** Resend Thinking */
-            resend_thinking: string;
+            /**
+             * Resend Thinking
+             * @enum {string}
+             */
+            resend_thinking: "half" | "true" | "false";
             /** Retrospective Model */
             retrospective_model: string;
             /** Review Auto Followup */

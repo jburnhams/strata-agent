@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python.github import PullRequest, Review, ReviewComment
 
-from strataagent import llm, settings
+from strataagent import llm
 from strataagent.models import AgentRun, PipelineRun
 from strataagent.review import dispatcher, post
 from strataagent.review import findings as findings_mod
@@ -104,6 +104,9 @@ def model_usage(s: Session, pipeline_run_id: int) -> dict[str, Any]:
         # A benchmark compares reviewers by what they cost at the list price: a model that is free for now would otherwise score $0.
         "cost_usd": round(sum(r.cost_usd if r.list_cost_usd is None else r.list_cost_usd for r in runs), 6),
         "charged_cost_usd": round(sum(r.cost_usd for r in runs), 6),
+        # How many of the review's agent runs sent the model its thinking back, of how many.
+        "resend_thinking_runs": sum(bool(r.resend_thinking) for r in runs),
+        "agent_runs": len(runs),
     }
 
 
@@ -258,6 +261,5 @@ def run_bench_task(
         "max_findings": max_findings,
         "split_chars": split_chars,
         "effort": effort,
-        "resend_thinking": settings.resend_thinking(),
         **extras,
     }

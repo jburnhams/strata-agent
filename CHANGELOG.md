@@ -4,13 +4,23 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
-**A model's thinking can be sent back to it, the tool list stays fixed, and the benchmark takes an effort.** Asked: implement all three changes the weekly research called for, and check every model, ACP agent and provider for resending thinking. The provider table is in strata-models' `docs/reasoning.md`; the ACP agents are in `docs/thinking.md`.
+**A model's thinking can be sent back to it, the tool list stays fixed, and the benchmark takes an effort.** Asked: implement all three changes the weekly research called for, and check every model, ACP agent and provider for resending thinking; then have it on for half of the runs, fixed for a whole run and recorded, to monitor its effect. The provider table is in strata-models' `docs/reasoning.md`; the ACP agents are in `docs/thinking.md`.
 
-- `src/strataagent/thinking.py`, `docs/thinking.md` (**new**): setting `resend_thinking`, off until its cost and quality are measured. An answer's thinking (strata-models' `reasoning_state`) stays on its message with a hash of what the model had read, and is dropped when that no longer fits. Needs the matching strata-models release; without it nothing changes.
+- `src/strataagent/thinking.py`, `docs/thinking.md` (**new**): setting `resend_thinking`: `half` (default) of new runs, `true` all, `false` none. A run, and any that carries on its conversation, keeps what it began with. An answer's thinking (strata-models' `reasoning_state`) stays on its message with a hash of what the model had read, and is dropped when that no longer fits. Needs the matching strata-models release; without it nothing changes.
 - `llm.py`: `LlmResponse.reasoning_state`. `engine.py`: keeps and sends it; `llm_response` events record `thinking_sent` and `thinking_kept`. `settings.py`, `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`, `web/tests/integration/SettingsScreen.test.tsx`: the setting.
+- `models.py`, `migrations/20261228_b3c95e17a2d4_runs_resend_thinking.py` (**new**): `runs.resend_thinking`, `thinking_returned`, `thinking_sent`, also in the API's run. `pipelines.py`, `spinoffs.py`, `clarify.py`, `review/followup.py`: a run that carries on another takes its draw.
+- `thinkingreport.py` (**new**), `cli.py`: `strata-agent thinking` compares the two halves by kind of work and model.
 - `tools.py`, `review/reveal.py`: a `brief` tool keeps its one-line description on every turn (it grew to the full one after its first use); `deferred`, `RevealTools` and `ToolResult.reveal` are removed, since they changed the tool list during a run. A stored `deferred` reads as `brief`. Which tools have given their full description is kept in the run's state, so a run that is resumed or carried on does not repeat it.
-- `cli.py`, `review/bench.py`: `review bench --effort none|low|medium|high`; the output records `effort` and `resend_thinking`. The default is still the model's own effort.
+- `cli.py`, `review/bench.py`: `review bench --effort none|low|medium|high`; the output records `effort` and how many of the review's runs sent thinking back. The default is still the model's own effort.
 - `docs/review.md`, `docs/overview.md`, `docs/acp.md`, `AGENTS.md`; `tests/unit/test_thinking.py` (**new**), `test_tool_reveal.py`, `test_review_bench.py`, `test_review_choice.py`, `test_review_modelshare.py`, `test_review_policy.py`, `test_review_profiles.py`, `test_server.py`.
+
+**Review models and efforts are drawn by what they have found.** Asked: "use this findings data to add to the probabilistic choice of model and effort levels. add sol into the mix"
+
+- `armodds.py` (**new**): weight of a (model, effort) from the findings of the last 14 days' first reviews, charged for effort; even with no data.
+- `acp.py`, `clients.py`: a group draws its member and effort by those weights (times what each plan has left), and a run keeps both.
+- `engine.py`, `llm.py`, `review/pipeline.py`, `review/mentions.py`: `effort_choices`.
+- `acp_groups.py`: `codex/gpt-6.2-sol` in `acp-small`.
+- `cli.py`: `review odds`.
 
 **Round review screenshots show the rounds being reviewed.** Asked: review the word rounds; the reviewer reported that "stick" showed a loaf of bread. The screenshot server's throwaway home had no word lists, so it drew other words for the same seeds.
 

@@ -114,6 +114,12 @@ class AgentRun(Base):
     # The claim on a step that is waiting on a model call with no transaction open (engine.step_run): who holds it and until when.
     lease_token: Mapped[str | None] = mapped_column(String(40), nullable=True, default=None)
     lease_until: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    # Whether this run sends the model its own thinking back (thinking.py): decided once, when the run is made, and never changed after. None for a
+    # run from before the column, which sends none.
+    resend_thinking: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
+    # Turns whose answer came with thinking that could be sent back (counted whether or not it is), and turns whose request carried any.
+    thinking_returned: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    thinking_sent: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
 
 
 class RunEvent(Base):

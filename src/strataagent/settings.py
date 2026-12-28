@@ -5,8 +5,8 @@
   models_url        base URL of the local strata-models service (default: `http://127.0.0.1:8366`).
   default_model     default strata-models model key for new runs (default: `claude-haiku-5-5-api`, the `chat` role's model).
   default_priority  default scheduling priority: `high` (sync), `normal` (batched), or `low` (batched evals).
-  resend_thinking   `true` sends a model its own thinking back on the next turns of a run, for the providers that take it (thinking.py,
-                    docs/thinking.md); `false` (default) leaves it out, as before. Off until its cost and quality are measured.
+  resend_thinking   which new runs send a model its own thinking back on their next turns, for the providers that take it (thinking.py,
+                    docs/thinking.md): `half` (default) draws half of them, `true` all, `false` none. A run keeps what it began with.
   service_url       where `strata-agent submit` finds the running service (default http://127.0.0.1:8360).
   worker_parallel   agent slots: jobs (queued runs and reviews) the worker has running at once, 1 to 16 (default 1).
   worker_review_command  command that reviews one queued pull request, e.g. `strata-agent review work --post --max 1`; the
@@ -442,7 +442,7 @@ SETTINGS = Settings(
         Setting("models_url", default="http://127.0.0.1:8366", normalise=non_empty),
         Setting("default_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("default_priority", default="normal", choices=list(PRIORITIES)),
-        Setting("resend_thinking", default="false", normalise=boolean),
+        Setting("resend_thinking", default="half", choices=["half", "true", "false"]),
         ListSetting("review_repos", sep=","),
         Setting("review_since", default="", normalise=_since),
         Setting("review_details_url", default="", normalise=_base_url),
@@ -583,9 +583,9 @@ def default_model() -> str:
     return SETTINGS.get("default_model")
 
 
-def resend_thinking() -> bool:
-    """Whether a model gets its earlier thinking back on the next turns (thinking.py)."""
-    return SETTINGS.get("resend_thinking") == "true"
+def resend_thinking() -> str:
+    """Which new runs send a model its earlier thinking back: `half`, `true` or `false` (thinking.py `draw`)."""
+    return SETTINGS.get("resend_thinking")
 
 
 def default_priority() -> Priority:

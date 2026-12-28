@@ -244,7 +244,10 @@ def resume_start(s: Session, run_id: int, message: str, *, model: str) -> StageS
     if run.model == model and old.get("served_by"):
         state["served_by"] = old["served_by"]
     return StageStart(
-        messages=messages, system_prompt=str(old.get("effective_system_prompt") or "") or None, state=state
+        messages=messages,
+        system_prompt=str(old.get("effective_system_prompt") or "") or None,
+        state=state,
+        resend_thinking=run.resend_thinking,
     )
 
 
