@@ -142,3 +142,18 @@ def test_lock_files_are_read_for_what_they_pin() -> None:
     (pin,) = dependency.pins_of("package-lock.json", npm)
     assert (pin.name, pin.git, pin.commit, pin.top) == ("@s/b", "https://github.com/jburnhams/b", "c" * 40, False)
     assert list(dependency.pins_of("uv.lock", "not toml [")) == []
+
+
+def test_a_tarball_cannot_write_outside_its_folder(tmp_path: Path) -> None:
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as t:
+        for name in ("package/../../up.py", "../../up.py", "/abs/up.py", "package/ok.py"):
+            info = tarfile.TarInfo(name)
+            info.size = 1
+            t.addfile(info, io.BytesIO(b"x"))
+    to = tmp_path / "a" / "b"
+    to.mkdir(parents=True)
+    dependency.unpack(TGZ, out.getvalue(), to)
+    written = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file())
+    assert all(p.startswith("a/b/") for p in written)
+    assert "a/b/ok.py" in written
