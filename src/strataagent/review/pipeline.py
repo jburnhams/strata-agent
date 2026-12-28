@@ -259,13 +259,8 @@ def dependencies_for(rt: ReviewRuntime, ws: RepoView, repo: str) -> Dependencies
     return Dependencies(ws, rt.workroot / "dependencies", token=rt.gh.fresh_token, private=private)
 
 
-def view_images(rt: ReviewRuntime, data: dict[str, Any], diff: ReviewDiff) -> bool:
-    """Whether this review can be offered `ViewImage`: a picture changed and the model that reviews takes pictures."""
-    return bool(images.changed_images(diff)) and images.sees_images(modelshare.pick_for(rt, data))
-
-
 def siblings_for(rt: ReviewRuntime, repo: str) -> siblings.Siblings:
-    """The `OtherRepo` tool's repositories for one review."""
+    """The repositories the reading tools take with `repo` in one review."""
 
     def get(path: str) -> dict[str, Any]:
         return cast(dict[str, Any], rt.gh._get_json(path))  # pyright: ignore[reportPrivateUsage]
@@ -625,7 +620,6 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             )
             return {
                 "workdir": str(workdir),
-                "view_images": view_images(rt, data, big.diff),
                 "pr_base_sha": pr.base_sha,
                 "merge_base": co.base_sha,
                 "title": pr.title,
@@ -651,7 +645,6 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         )
         return {
             "workdir": str(workdir),
-            "view_images": view_images(rt, data, ws.diff),
             "pr_base_sha": pr.base_sha,
             "merge_base": co.base_sha,
             "title": pr.title,
@@ -803,7 +796,13 @@ def review_stage(
             if interdiff is not None and sc is not None and sc.paths is not None:
                 interdiff = large.subdiff(interdiff, sc.paths)
         tools = review_tools(
-            ws, interdiff=interdiff, reconcile_ids=reconcile_ids, carried=carried, max_findings=rt.max_findings
+            ws,
+            interdiff=interdiff,
+            reconcile_ids=reconcile_ids,
+            carried=carried,
+            max_findings=rt.max_findings,
+            pictures=images.sees_images(modelshare.pick_for(rt, data)),
+            others=siblings_for(rt, str(data["repo"])),
         )
         if sc is not None and sc.pages and len(sc.pages) > 1:
             tools.insert(-1, large.make_diff_page(sc.pages))  # before `Complete`, which stays last
@@ -814,9 +813,6 @@ def review_stage(
         now = shares.effective(shares_for(rt, data), force=["run_python"] if rt.sandbox else [])
         deps = dependencies_for(rt, ws, str(data["repo"]))
         tools.insert(-1, make_dependency(deps))  # withheld by its share
-        tools.insert(-1, siblings.make_other_repo(siblings_for(rt, str(data["repo"]))))  # and by its
-        if data.get("view_images"):
-            tools.insert(-1, images.make_view_image(ws))  # and by its
         if runbox.available():
             tools.insert(-1, runbox.make_run_code(runbox.RunBox(ws, runbox.box_of(ws.co.path), deps)))  # and by its
         if codetools.chosen(now, data, engine_for(rt, data)):

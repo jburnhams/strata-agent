@@ -5,7 +5,9 @@ from typing import Any
 
 import pytest
 from sqlalchemy.orm import Session
+from strata_python.gitrepo import Checkout
 
+from strataagent.repotools import RepoView
 from strataagent.review import siblings
 from strataagent.tools import ToolContext, ToolResult
 from tests.utils.gitfixtures import git
@@ -38,17 +40,19 @@ def make(tmp_path: Path, remote: tuple[Path, str], *, private: dict[str, bool]) 
     return siblings.Siblings("me/web", tmp_path / "cache", get=get, url=lambda _slug: repo.as_uri())
 
 
-def call(sources: siblings.Siblings, db_session: Session, **args: object) -> ToolResult:
-    return siblings.make_other_repo(sources).handler(ToolContext(session=db_session, run_id=1), dict(args))
+def call(sources: siblings.Siblings, db_session: Session, tool: str = "ListFiles", **args: object) -> ToolResult:
+    view = RepoView(co=Checkout(path=Path.cwd(), url="", head_sha="a" * 40, base_sha=""))
+    spec = siblings.with_repo(siblings.FACTORIES[tool](view), sources)
+    return spec.handler(ToolContext(session=db_session, run_id=1), dict(args))
 
 
 def test_a_sibling_is_listed_searched_and_read(tmp_path: Path, remote: tuple[Path, str], db_session: Session) -> None:
     sources = make(tmp_path, remote, private={"me/api": False, "me/web": False})
     assert "app.py" in call(sources, db_session, repo="api").text
-    assert "app.py:1:" in call(sources, db_session, repo="me/api", pattern="create_model").text
-    assert "app.py:1" in call(sources, db_session, repo="api", symbol="create_model").text
-    assert "category" in call(sources, db_session, repo="api", path="app.py").text
-    out = call(sources, db_session, repo="api", path="app.py", outline=True)
+    assert "app.py:1:" in call(sources, db_session, "Grep", repo="me/api", pattern="create_model").text
+    assert "app.py:1" in call(sources, db_session, "Definition", repo="api", name="create_model").text
+    assert "category" in call(sources, db_session, "ReadFile", repo="api", path="app.py").text
+    out = call(sources, db_session, "Outline", repo="api", path="app.py")
     assert "not this pull request" in out.text
     # A second review reuses the fetched copy.
     again = make(tmp_path, remote, private={"me/api": False, "me/web": False})
@@ -71,5 +75,7 @@ def test_names_that_are_not_a_sibling_are_refused(
     tmp_path: Path, remote: tuple[Path, str], db_session: Session
 ) -> None:
     sources = make(tmp_path, remote, private={"me/web": False})
-    for name in ("", "other/api", "..", "web", "missing"):
+    for name in ("other/api", "..", "missing"):
         assert call(sources, db_session, repo=name).is_error, name
+    # No `repo`, or the repository under review by name, is the checkout itself.
+    assert not call(sources, db_session, repo="web").is_error

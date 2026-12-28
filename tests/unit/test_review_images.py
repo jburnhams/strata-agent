@@ -10,7 +10,7 @@ from strata_python.gitrepo import checkout
 
 from strataagent import artifacts
 from strataagent.repotools import RepoView
-from strataagent.review import images, shares, toolnotes
+from strataagent.review import images, tools
 from strataagent.review.diff import build_diff
 from strataagent.tools import ToolContext, ToolResult
 from tests.utils.gitfixtures import git
@@ -48,9 +48,11 @@ def view(tmp_path: Path) -> RepoView:
     return RepoView(co=checkout(repo.as_uri(), head, base, tmp_path / "work"))
 
 
-def call(view: RepoView, db_session: Session, root: Path, **args: object) -> ToolResult:
+def call(view: RepoView, db_session: Session, root: Path, tool: str = "FileDiff", **args: object) -> ToolResult:
+    ws = tools.ReviewWorkspace(co=view.co, diff=build_diff(view.co), checks={})
+    spec = next(t for t in tools.review_tools(ws, pictures=True) if t.name == tool)
     ctx = ToolContext(session=db_session, run_id=None, artifact_root=root)  # pyright: ignore[reportArgumentType]
-    return images.make_view_image(view).handler(ctx, dict(args))
+    return spec.handler(ctx, dict(args))
 
 
 def test_a_changed_picture_is_shown_beside_its_base_with_the_differences(
@@ -65,26 +67,31 @@ def test_a_changed_picture_is_shown_beside_its_base_with_the_differences(
     with Image.open(io.BytesIO(data)) as sheet:
         assert sheet.size == (20 * 3 + 2 * images.PANEL_GAP, 10 + images.LABEL_HEIGHT)
     assert "no pixel differs" in call(view, db_session, tmp_path, path="same.png").text
-
-
-def test_one_version_alone_and_pictures_on_one_side_only(view: RepoView, db_session: Session, tmp_path: Path) -> None:
-    assert "shot.png at" in call(view, db_session, tmp_path, path="shot.png", at="base").text
     assert "only version" in call(view, db_session, tmp_path, path="new.png").text
     assert "only version" in call(view, db_session, tmp_path, path="gone.png").text
-    assert call(view, db_session, tmp_path, path="new.png", at="base").is_error
+
+
+def test_read_file_shows_one_version_and_several_at_once(view: RepoView, db_session: Session, tmp_path: Path) -> None:
+    assert "shot.png at" in call(view, db_session, tmp_path, "ReadFile", path="shot.png", at="base").text
+    assert call(view, db_session, tmp_path, "ReadFile", path="new.png", at="base").is_error
+    both = call(view, db_session, tmp_path, "ReadFile", paths=["shot.png", "new.png"])
+    assert len(both.image_refs) == 2
+    batched = call(view, db_session, tmp_path, "FileDiff", paths=["shot.png", "new.png"])
+    assert len(batched.image_refs) == 2
+    many = call(view, db_session, tmp_path, "ReadFile", paths=["shot.png"] * 5)
+    assert "ask for these again" in many.text
 
 
 def test_what_cannot_be_shown_says_why(view: RepoView, db_session: Session, tmp_path: Path) -> None:
-    assert "not a picture" in call(view, db_session, tmp_path, path="a.svg").text
-    assert call(view, db_session, tmp_path, path="../x.png").is_error
-    assert "cannot view broken.png" in call(view, db_session, tmp_path, path="broken.png", at="head").text
+    assert call(view, db_session, tmp_path, "ReadFile", path="../x.png").is_error
+    assert "cannot view broken.png" in call(view, db_session, tmp_path, "ReadFile", path="broken.png").text
 
 
-def test_it_is_offered_only_for_changed_pictures_and_a_model_that_takes_them(view: RepoView) -> None:
-    assert images.changed_images(build_diff(view.co)) == ["gone.png", "new.png", "shot.png"]
+def test_only_a_model_that_takes_pictures_gets_them(view: RepoView, db_session: Session) -> None:
     assert images.sees_images("codex/gpt-6-luna")
     assert not images.sees_images("some/text-model")
-    now = shares.effective({"ViewImage": 100})
-    data = {"repo": "o/r", "number": 1, "head_sha": "a" * 40}
-    assert not toolnotes.is_offered("ViewImage", now, data)
-    assert toolnotes.is_offered("ViewImage", now, {**data, "view_images": True})
+    ws = tools.ReviewWorkspace(co=view.co, diff=build_diff(view.co), checks={})
+    read = next(t for t in tools.review_tools(ws) if t.name == "ReadFile")
+    got = read.handler(ToolContext(session=db_session, run_id=1), {"path": "shot.png"})
+    assert got.is_error
+    assert "binary" in got.text

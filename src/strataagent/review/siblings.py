@@ -1,4 +1,4 @@
-"""`OtherRepo`: read another repository of the same owner, such as the service whose API the pull request calls.
+"""`repo` on the reading tools: read another repository of the same owner, such as the service whose API the pull request calls.
 
 Why: a contract that lives in a sibling repository could only be guessed at from the caller's side, and four reviews ended saying so (problem
 reports, December 2026). The repository's default branch is fetched once per commit and read with the same tools as the checkout.
@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from strata_python.gitrepo import Checkout, CheckoutError, checkout
 
@@ -105,62 +105,49 @@ class Siblings:
                 continue
 
 
-def make_other_repo(siblings: Siblings) -> ToolSpec:
+FACTORIES: dict[str, Callable[[RepoView], ToolSpec]] = {
+    "ReadFile": repotools.make_read_file,
+    "Grep": repotools.make_grep,
+    "Definition": repotools.make_definition,
+    "Outline": repotools.make_outline,
+    "ListFiles": repotools.make_list_files,
+}
+
+SAYS = (
+    "`repo` (a repository name) searches another repository of the same owner at its default branch instead, for a contract this "
+    "one relies on (an API's routes and schemas, a shared library)."
+)
+
+
+def with_repo(spec: ToolSpec, siblings: Siblings) -> ToolSpec:
+    """`spec` (one of `FACTORIES`) with a `repo` argument that answers it from a sibling repository."""
+
     def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         name = str(args.get("repo") or "").strip()
-        if not name:
-            return err("repo is required: the name of another repository of the same owner.")
+        rest = {k: v for k, v in args.items() if k != "repo"}
+        owner, mine = siblings.repo.split("/", 1)
+        if name.removeprefix(f"{owner}/").lower() in ("", mine.lower()):
+            return spec.handler(ctx, rest)
         try:
             view, label = siblings.view(name)
         except Unavailable as e:
             return err(str(e))
         except (CheckoutError, OSError, subprocess.SubprocessError) as e:
             return err(f"could not fetch {name}: {e}")
-        path = str(args.get("path") or "").strip().strip("/")
-        pattern, symbol = str(args.get("pattern") or ""), str(args.get("symbol") or "").strip()
-        if symbol:
-            out = repotools.make_definition(view).handler(ctx, {"name": symbol})
-        elif pattern:
-            call = {k: args[k] for k in ("context", "ignore_case", "fixed", "function", "glob") if k in args}
-            out = repotools.make_grep(view).handler(
-                ctx, {**call, "pattern": pattern, **({"paths": [path]} if path else {})}
-            )
-        elif path and (view.co.path / path).is_file():
-            if args.get("outline"):
-                out = repotools.make_outline(view).handler(ctx, {"path": path})
-            else:
-                window = {k: args[k] for k in ("lines",) if args.get(k)}
-                out = repotools.make_read_file(view).handler(ctx, {"path": path, **window})
-        else:
-            out = repotools.make_list_files(view).handler(ctx, {"path": path})
+        out = FACTORIES[spec.name](view).handler(ctx, rest)
         out.text = f"[{label}, default branch. Another repository, not this pull request: cite no lines of it in a finding.]\n{out.text}"
         return out
 
+    params = dict(spec.parameters)
+    params["properties"] = {
+        **cast(dict[str, Any], params["properties"]),
+        "repo": {"type": "string", "description": "Another repository of the same owner, e.g. `strata-etch`."},
+    }
     return ToolSpec(
-        name="OtherRepo",
-        description=(
-            "Read another repository of the same owner at its default branch, for a contract this repository relies on (an API's "
-            "routes and schemas, a shared library). With only `repo`: the files at its root. `symbol`: where a function or class is "
-            "defined. `pattern`: grep (under `path` or `glob` if given). `path` of a file: read it (`lines`: `10-80`), or its shape "
-            "with `outline: true`."
-        ),
-        parameters={
-            "type": "object",
-            "properties": {
-                "repo": {"type": "string", "description": "Repository name, e.g. `strata-etch`."},
-                "symbol": {"type": "string"},
-                "pattern": {"type": "string"},
-                "path": {"type": "string"},
-                "glob": {"type": "string"},
-                "lines": {"type": "string"},
-                "outline": {"type": "boolean"},
-                "context": {"type": "integer"},
-                "ignore_case": {"type": "boolean"},
-                "fixed": {"type": "boolean"},
-                "function": {"type": "boolean"},
-            },
-            "required": ["repo"],
-        },
+        name=spec.name,
+        aliases=spec.aliases,
+        description=f"{spec.description} {SAYS}",
+        parameters=params,
         handler=handle,
-        read_only=True,
+        read_only=spec.read_only,
     )

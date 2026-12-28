@@ -1,13 +1,13 @@
-"""`ViewImage`: look at a changed picture (a screenshot baseline, an icon, a render), before and after.
+"""Pictures through the reading tools: `ReadFile` on a png, jpeg, gif or webp shows it, and `FileDiff` shows it before and after.
 
 Why: a pull request that changes PNG baselines gave the reviewer nothing to check ("binary file"), and two reviews ended saying so (problem
-reports, December 2026). With `compare` the reviewer gets one picture: the base version, the head version and the pixels that differ.
-Offered only when the pull request changes a raster image and the reviewer's model takes images."""
+reports, December 2026). `FileDiff` gives one picture: the base version, the head version and the pixels that differ. Only for a reviewer whose model takes images;
+otherwise the tools answer as they did."""
 
 import io
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from PIL import Image, ImageChops, ImageDraw, UnidentifiedImageError
 from strata_python.gitrepo import CheckoutError
@@ -15,7 +15,6 @@ from strata_python.gitrepo import CheckoutError
 from strataagent import repogit
 from strataagent.builtins import make_inspect_image_tool
 from strataagent.repotools import RepoView, err, safe_path
-from strataagent.review.diff import ReviewDiff
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
@@ -24,15 +23,12 @@ VISION_MODELS = ("codex/", "claude-code/", "agy/", "claude-", "gemini-")
 MAX_IMAGE_BYTES = 8_000_000
 MAX_PIXELS = 40_000_000
 PANEL_GAP = 16
+MAX_SHOWN = 4
 LABEL_HEIGHT = 16
 
 
 def sees_images(model: str) -> bool:
     return model.startswith(VISION_MODELS)
-
-
-def changed_images(diff: ReviewDiff) -> list[str]:
-    return [f.path for f in diff.files if f.path.lower().endswith(SUFFIXES)]
 
 
 def _bytes_of(ws: RepoView, rel: str, sha: str) -> bytes | None:
@@ -88,71 +84,104 @@ def side_by_side(base: Image.Image, head: Image.Image) -> tuple[Image.Image, str
     return sheet, f"{size}: {changed:,} pixels differ ({share:.2f}%), within x={box[0]}-{box[2]}, y={box[1]}-{box[3]}."
 
 
-def make_view_image(ws: RepoView) -> ToolSpec:
-    inspect = make_inspect_image_tool()
+def is_picture(path: object) -> bool:
+    return isinstance(path, str) and path.strip().lower().endswith(SUFFIXES)
 
-    def shown(ctx: ToolContext, im: bytes, region: Any, note: str) -> ToolResult:
+
+def merged(results: list[tuple[str, ToolResult]]) -> ToolResult:
+    """Several answers as one, each under its name, keeping the pictures of every one."""
+    if len(results) == 1:
+        return results[0][1]
+    return ToolResult(
+        text="\n\n".join(f"=== {name}\n{r.text}" for name, r in results),
+        is_error=all(r.is_error for _, r in results),
+        truncated=any(r.truncated for _, r in results),
+        image_refs=[i for _, r in results for i in r.image_refs],
+        pinned_image_refs=[i for _, r in results for i in r.pinned_image_refs],
+        artifacts=[x for _, r in results for x in r.artifacts],
+    )
+
+
+_INSPECT = make_inspect_image_tool()
+
+
+def show(ctx: ToolContext, ws: RepoView, args: dict[str, Any], *, compare: bool) -> ToolResult:
+    """The picture at `path`: one version (`at`, the head by default), or with `compare` base, head and difference."""
+    found = safe_path(ws.co.path, str(args.get("path") or "").strip())
+    if isinstance(found, str):
+        return err(found)
+    rel = found[1]
+
+    def shown(data: bytes, note: str) -> ToolResult:
         with tempfile.TemporaryDirectory(prefix="strata-image-") as tmp:
             path = Path(tmp) / "picture.png"
-            path.write_bytes(im)
-            got = inspect.handler(ctx, {"id": str(path), **({"region": region} if region else {})})
+            path.write_bytes(data)
+            region = args.get("region")
+            got = _INSPECT.handler(ctx, {"id": str(path), **({"region": region} if region else {})})
         if not got.is_error:
             got.text = f"{note}\n{got.text}"
         return got
 
-    def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-        found = safe_path(ws.co.path, str(args.get("path") or ""))
-        if isinstance(found, str):
-            return err(found)
-        rel = found[1]
-        if not rel.lower().endswith(SUFFIXES):
-            return err(f"{rel} is not a picture ({', '.join(SUFFIXES)}); read SVG and other text files with ReadFile.")
-        at = str(args.get("at") or "").strip()
-        compare = bool(args.get("compare")) if "compare" in args else not at
-        try:
-            if compare:
-                before, after = _bytes_of(ws, rel, ws.co.base_sha), _bytes_of(ws, rel, ws.co.head_sha)
-                if before is not None and after is not None:
-                    sheet, what = side_by_side(_open(before), _open(after))
-                    out = io.BytesIO()
-                    sheet.save(out, "PNG")
-                    return shown(ctx, out.getvalue(), args.get("region"), f"{rel}: {what}")
-                at = "base" if after is None else "head"
-            ref = repogit.resolve_ref(ws.co, at or "head")
-            if isinstance(ref, str):
-                return err(ref)
-            data = _bytes_of(ws, rel, ref[0])
-            if data is None:
-                return err(f"{rel} does not exist at {ref[1]}.")
-            only = " (only version: the pull request adds or removes it)" if compare else ""
-            picture = io.BytesIO()
-            _open(data).save(picture, "PNG")
-            return shown(ctx, picture.getvalue(), args.get("region"), f"{rel} at {ref[1]}{only}")
-        except (ValueError, UnidentifiedImageError, CheckoutError, OSError) as e:
-            # A Git LFS pointer or a damaged file ends here.
-            return err(f"cannot view {rel}: {e}")
+    def png(im: Image.Image) -> bytes:
+        out = io.BytesIO()
+        im.save(out, "PNG")
+        return out.getvalue()
 
-    return ToolSpec(
-        name="ViewImage",
-        description=(
-            "Look at a picture in the repository (png, jpeg, gif, webp). By default a changed picture is shown as one image: the base "
-            "version, the head version and the changed pixels in red, with how much differs. `at` (`base`, `head` or a commit) shows one "
-            "version alone. `region` ({x, y, width, height} in the shown image's pixels) zooms in. The picture is visible for one turn: "
-            "note what you see."
-        ),
-        parameters={
+    try:
+        only = ""
+        at = str(args.get("at") or args.get("ref") or "").strip()
+        if compare:
+            before, after = _bytes_of(ws, rel, ws.co.base_sha), _bytes_of(ws, rel, ws.co.head_sha)
+            if before is not None and after is not None:
+                sheet, what = side_by_side(_open(before), _open(after))
+                return shown(png(sheet), f"{rel}: {what}")
+            at = "base" if after is None else "head"
+            only = " (only version: the pull request adds or removes it)"
+        ref = repogit.resolve_ref(ws.co, at or "head")
+        if isinstance(ref, str):
+            return err(ref)
+        data = _bytes_of(ws, rel, ref[0])
+        if data is None:
+            return err(f"{rel} does not exist at {ref[1]}.")
+        return shown(png(_open(data)), f"{rel} at {ref[1]}{only}")
+    except (ValueError, UnidentifiedImageError, CheckoutError, OSError, KeyError) as e:
+        # A Git LFS pointer or a damaged file ends here.
+        return err(f"cannot view {rel}: {e}")
+
+
+def with_pictures(spec: ToolSpec, ws: RepoView, *, compare: bool, says: str) -> ToolSpec:
+    """`spec` (ReadFile or FileDiff) that shows a picture instead of refusing it, one or several (`paths`) at a time."""
+
+    def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        many = args.get("paths")
+        if isinstance(many, list) and any(is_picture(p) for p in cast(list[Any], many)):
+            items = [str(p) for p in cast(list[Any], many)]
+            results = [(p, handle(ctx, {**args, "paths": None, "path": p})) for p in items[:MAX_SHOWN]]
+            if len(items) > MAX_SHOWN:
+                results.append(("not shown", ToolResult(text=", ".join(items[MAX_SHOWN:]) + ": ask for these again.")))
+            return merged(results)
+        if is_picture(args.get("path")):
+            return show(ctx, ws, args, compare=compare)
+        return spec.handler(ctx, args)
+
+    params = dict(spec.parameters)
+    params["properties"] = {
+        **cast(dict[str, Any], params["properties"]),
+        "region": {
             "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "at": {"type": "string", "description": "One version only: `base`, `head` or a commit."},
-                "compare": {"type": "boolean", "description": "Base, head and difference (default unless `at`)."},
-                "region": {
-                    "type": "object",
-                    "properties": {k: {"type": "integer"} for k in ("x", "y", "width", "height")},
-                },
-            },
-            "required": ["path"],
+            "description": "For a picture: zoom into this part, in the shown image's pixels.",
+            "properties": {k: {"type": "integer"} for k in ("x", "y", "width", "height")},
         },
+    }
+    return ToolSpec(
+        name=spec.name,
+        aliases=spec.aliases,
+        description=f"{spec.description} {says}",
+        parameters=params,
         handler=handle,
-        read_only=True,
+        read_only=spec.read_only,
     )
+
+
+READ_SAYS = "A picture (png, jpeg, gif, webp) is shown to you, visible for one turn: note what you see."
+DIFF_SAYS = "A picture is shown as one image: the base version, the head version and the changed pixels in red, with how much differs."
