@@ -7,7 +7,7 @@ A new tool adds a line to `NOTES`; the always-offered tools need none."""
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from strataagent.review import codetools, shares
+from strataagent.review import codetools, runbox, shares
 
 HISTORY_NOTE = (
     "History gives the commits, blame and earlier versions behind a line: a path's commits, `lines` to blame a range, `sha` for one commit, "
@@ -32,11 +32,17 @@ DEPENDENCY_NOTE = (
     "raises) before reporting or dismissing a problem that depends on it."
 )
 
+RUN_CODE_NOTE = (
+    "RunCode runs the pull request's code in an isolated box: when a finding turns on what the code does (an edge case, an error, whether a "
+    "test passes), try it and report what you saw instead of guessing. Do not spend it on running the whole test suite."
+)
+
 # Tool name -> its note (text, or a function when the text depends on the runner that will serve the tool).
 NOTES: dict[str, str | Callable[[str], str]] = {
     "History": HISTORY_NOTE,
     "Query": QUERY_NOTE,
     "Dependency": DEPENDENCY_NOTE,
+    "RunCode": RUN_CODE_NOTE,
     "ReportProblem": REPORT_PROBLEM_NOTE,
     "run_python": codetools.prompt_note,  # takes the engine
 }
@@ -46,6 +52,8 @@ def is_offered(tool: str, now: Mapping[str, int], data: Mapping[str, Any], engin
     """Whether this review's reviewer is offered `tool`: its share, and for `run_python` also a runner that can reach the checkout."""
     if shares.key(tool) == shares.key("run_python"):
         return codetools.chosen(now, data, engine)
+    if shares.key(tool) == shares.key("RunCode") and not runbox.available():
+        return False  # no bwrap here: not offered, so the runs do not count it as an arm
     return shares.on(tool, now, data)
 
 

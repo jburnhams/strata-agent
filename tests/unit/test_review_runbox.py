@@ -1,0 +1,92 @@
+"""`RunCode`: a real box on a real checkout. What matters is what the box cannot reach."""
+
+import os
+import socket
+from pathlib import Path
+
+import pytest
+from strata_python.gitrepo import checkout
+
+from strataagent.repotools import RepoView
+from strataagent.review import dependency, runbox
+from tests.utils.gitfixtures import git
+
+needs_box = pytest.mark.skipif(not runbox.available(), reason="needs bwrap and user namespaces")
+
+
+@pytest.fixture
+def ws(tmp_path: Path) -> RepoView:
+    repo = tmp_path / "remote"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "uploadpack.allowFilter", "true")
+    git(repo, "config", "uploadpack.allowAnySHA1InWant", "true")
+    (repo / "app.py").write_text("def double(n):\n    return n * 2\n")
+    os.symlink(tmp_path, repo / "outside")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "c")
+    head = git(repo, "rev-parse", "HEAD")
+    return RepoView(co=checkout(repo.as_uri(), head, head, tmp_path / "work"))
+
+
+def box_for(ws: RepoView, tmp_path: Path) -> runbox.RunBox:
+    return runbox.RunBox(ws, runbox.box_of(ws.co.path), dependency.Dependencies(ws, tmp_path / "cache"))
+
+
+@needs_box
+def test_the_code_of_the_pull_request_runs(ws: RepoView, tmp_path: Path) -> None:
+    box = box_for(ws, tmp_path)
+    got = box.run("python3 check.py", {"check.py": "from app import double\nprint(double(21))\n"}, ".", 60)
+    assert got.text.startswith("exit 0"), got.text
+    assert "42" in got.text
+    again = box.run("ls", {}, ".", 60)  # a fresh copy: what the last call wrote is gone
+    assert "check.py" not in again.text
+    assert not (ws.co.path / "check.py").exists()
+
+
+@needs_box
+def test_the_box_reaches_no_network_home_secret_or_host_file(
+    ws: RepoView, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "sekrit-value")
+    (tmp_path / "host.txt").write_text("host-only")
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        port = server.getsockname()[1]
+        script = f"""
+env | grep -c sekrit-value
+cat {tmp_path}/host.txt outside/host.txt
+ls {Path.home()}
+ls /run/postgresql
+python3 -c "import socket; socket.create_connection(('127.0.0.1', {port}), 2); print('connected')"
+echo done
+"""
+        got = box_for(ws, tmp_path).run(script, {}, ".", 60).text
+    assert "done" in got
+    for leaked in ("sekrit-value", "host-only", "connected\n"):
+        assert leaked not in got
+    assert got.count("No such file") >= 3
+    assert "Connection refused" in got
+
+
+@needs_box
+def test_a_command_that_runs_on_is_stopped_and_writes_cannot_leave(ws: RepoView, tmp_path: Path) -> None:
+    box = box_for(ws, tmp_path)
+    assert box.run("sleep 30", {}, ".", 1).text.startswith("stopped after 1 s")
+    refused = box.run("true", {"outside/x.py": "no"}, ".", 30)
+    assert refused.is_error
+    assert not (tmp_path / "x.py").exists()
+
+
+@pytest.mark.parametrize(
+    ("lock", "text"),
+    [
+        ("uv.lock", '[[package]]\nname = "a"\nwheels = [{ url = "https://evil.example/a.whl" }]\n'),
+        ("uv.lock", '[[package]]\nname = "a"\nsource = { git = "https://github.com/someone/a#' + "a" * 40 + '" }\n'),
+        ("uv.lock", '[[package]]\nname = "a"\nsource = { registry = "http://127.0.0.1:8366/simple" }\n'),
+        ("package-lock.json", '{"packages": {"node_modules/a": {"resolved": "http://127.0.0.1/a.tgz"}}}'),
+        ("Cargo.lock", '[[package]]\nname = "a"\nsource = "registry+https://evil.example/index"\n'),
+    ],
+)
+def test_a_lock_file_naming_another_host_is_not_installed(ws: RepoView, tmp_path: Path, lock: str, text: str) -> None:
+    (tmp_path / lock).write_text(text)
+    assert box_for(ws, tmp_path)._refusal(tmp_path, lock, ".")  # pyright: ignore[reportPrivateUsage]

@@ -23,9 +23,17 @@ log = logging.getLogger(__name__)
 # ReportProblem lets the reviewer file a problem with its own tools or harness (`review_tool_shares ReportProblem=10` offers it to a tenth of
 # the pull requests, or `ReportProblem=10|ReportProblem=30` splits them: see review/choice.py); it is kept to a share because every
 # review that has it spends turns on it, and the after-run analysis (`strata-agent retrospective`) covers the rest.
-# Query asks a data file a question (review/query.py); Dependency reads a locked library's source (review/dependency.py). LongContext is not a tool: the drawn reviews are trusted with twice the context before
+# Query asks a data file a question (review/query.py); Dependency reads a locked library's source (review/dependency.py);
+# RunCode runs the pull request's code in a box (review/runbox.py). LongContext is not a tool: the drawn reviews are trusted with twice the context before
 # old results are compacted or the model is switched (review/context.py).
-DEFAULT_SHARES: dict[str, int] = {"run_python": 0, "ReportProblem": 0, "Query": 0, "Dependency": 0, "LongContext": 0}
+DEFAULT_SHARES: dict[str, int] = {
+    "run_python": 0,
+    "ReportProblem": 0,
+    "Query": 0,
+    "Dependency": 0,
+    "RunCode": 0,
+    "LongContext": 0,
+}
 # Not tools but prompt notes for a kind of file (`review/kindnotes.py`), tested the same way; off without a share.
 PROMPT_NOTES = ("TestsNote", "CiNote")
 # Tools offered and withheld together under one name.
