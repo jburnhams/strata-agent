@@ -97,6 +97,7 @@ def cmd_collect(a: argparse.Namespace) -> int:
         sys.exit("Collecting needs a GitHub token: set GITHUB_TOKEN (or GH_TOKEN).")
     repos = repos_for(gh, a.repo)
     total = collect.Counts()
+    reread = [collect.REREAD]
     with db.session() as s:
         for repo in repos:
             if not budget_left(gh, a.spend):
@@ -106,7 +107,14 @@ def cmd_collect(a: argparse.Namespace) -> int:
                 )
                 break
             try:
-                c = collect.collect_repo(s, gh._graphql, repo, full=a.full, ok=lambda: budget_left(gh, a.spend))  # pyright: ignore[reportPrivateUsage]
+                c = collect.collect_repo(
+                    s,
+                    gh._graphql,  # pyright: ignore[reportPrivateUsage]
+                    repo,
+                    full=a.full,
+                    ok=lambda: budget_left(gh, a.spend),
+                    reread=reread,
+                )
             except Exception as e:  # one unreadable repository does not stop the others
                 s.rollback()
                 print(f"  {repo}: failed: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)

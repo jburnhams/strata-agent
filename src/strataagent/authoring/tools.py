@@ -169,7 +169,6 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
                 return ToolResult(
                     text=f"Error: the {r.name} could not run: {e}.{note}", is_error=True, record={"broken": failed}
                 )
-            sess.broken.pop(r.name, None)
             sess.calls[r.name] = used + 1 + extra_calls
             ok, reasons = r.passes(verdict)
             done = bool(r.done(verdict) if r.done else verdict.get("done")) if kind.mode == "keep_revert" else ok
@@ -186,6 +185,13 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
             if kind.mode == "keep_revert":
                 sess.apply_judgement(kept=ok, done=done)
             sess.record_if_passed()
+            # Only now: a result that raised above records nothing, so a rebuild keeps the count. A model outage inside a nested
+            # run comes back as an unfinished verdict: it reads as before, and counts as a failure too.
+            failed = sess.broken.get(r.name, 0) + 1 if verdict.get("completed") is False else 0
+            if failed:
+                sess.broken[r.name] = failed
+            else:
+                sess.broken.pop(r.name, None)
             # The verdict comes first and the text stays short: the ledger keeps a bounded text of each result. What a rebuild must
             # have whole goes in `record`.
             return ToolResult(
@@ -194,6 +200,9 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
                     "done": done,
                     "reader_call_count": detail["reader_call_count"],
                     "complaints": complaints,
+                    # Kept for a rebuild only: the model is told `passed`.
+                    "verdict": verdict.get("verdict"),
+                    "broken": failed,
                 },
                 text=json.dumps(
                     {

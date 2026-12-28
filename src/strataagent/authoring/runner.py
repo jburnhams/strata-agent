@@ -102,11 +102,10 @@ def rebuild_session(
         if (
             name in readers and res is not None
         ):  # a reader that could not run is counted, so a blocked ending rebuilds too
-            if res.get("is_error"):
-                broken = cast(dict[str, Any], res.get("record") or {}).get("broken")
-                if broken:
-                    sess.broken[name] = int(broken)
-            else:
+            broken = cast(dict[str, Any], res.get("record") or {}).get("broken")
+            if broken:
+                sess.broken[name] = int(broken)
+            elif not res.get("is_error"):
                 sess.broken.pop(name, None)
         if (
             res is None
@@ -132,6 +131,8 @@ def rebuild_session(
             detail = _recorded_detail(str(res.get("text") or ""))
             record = cast(dict[str, Any], res.get("record") or {})  # runs started before it was kept have only the text
             ok, done = bool(record.get("passed", ok)), bool(record.get("done", done))
+            if record.get("verdict") is not None:
+                detail = {**detail, "verdict": record["verdict"]}
             calls = record.get("reader_call_count") or detail.get("reader_call_count") or 1
             sess.calls[name] = sess.calls.get(name, 0) + int(calls)
             # What the ledger kept of the verdict (its summary, which is clipped for a long one), not the whole verdict.

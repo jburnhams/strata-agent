@@ -632,26 +632,40 @@ def claimed_paths(
     for c in _carried_updates(args.get("carried_updates")):
         ref = c.get("ref")
         if c.get("verdict") in ("fixed", "still_valid") and isinstance(ref, int) and ref in carried:
-            out[f"carried finding {ref}"] = str(carried[ref].get("path") or "")
+            out[f"carried finding {ref}"] = str(apply_carried(dict(carried[ref]), c).get("path") or "")
     return out
+
+
+def _read_of(name: str, args: Mapping[str, Any], text: str, path: str) -> bool:
+    """Whether a successful call showed this file at the new head: a listing, or a read of the base, does not."""
+    named = json.dumps(args, ensure_ascii=False)
+    if name == "ReadFile":
+        return path in named and args.get("at") in (None, "", "head")
+    if name == "FileDiff":
+        return path in named
+    # A directory grep names the file only in its answer, and a diff page only in its headers.
+    return name in ("Grep", "DiffPage") and args.get("at") in (None, "", "head") and path in text
 
 
 def unread_claims(s: Session, run_id: int, claims: Mapping[str, str], shown: frozenset[str]) -> list[str]:
     """The claims about a file this run never read. A resumed conversation holds the earlier head's reads, which are not this
-    run's events, so they do not count. `shown`: files whose new lines the run's first message holds. Any mention of the path in
-    a tool call or its result counts (a directory grep names the file only in its answer): this catches a run that read
-    nothing, without arguing about how it read."""
+    run's events, so they do not count. `shown`: files whose new lines the run's first message holds."""
     wanted = {path for path in claims.values() if path and path not in shown}
     if not wanted:
         return []
+    asked: dict[str, dict[str, Any]] = {}
     for ev in s.scalars(
-        select(RunEvent).where(RunEvent.run_id == run_id, RunEvent.kind.in_(("tool_call", "tool_result")))
+        select(RunEvent)
+        .where(RunEvent.run_id == run_id, RunEvent.kind.in_(("tool_call", "tool_result")))
+        .order_by(RunEvent.id)
     ):
         payload = cast(dict[str, Any], json.loads(ev.payload_json))
-        if payload.get("name") in ("Complete", "ReportFindings"):
-            continue
-        text = json.dumps(payload.get("arguments"), ensure_ascii=False) + str(payload.get("text") or "")
-        wanted = {path for path in wanted if path not in text}
+        if ev.kind == "tool_call":
+            asked[str(payload.get("id"))] = cast(dict[str, Any], payload.get("arguments") or {})
+        elif not payload.get("is_error"):
+            name, args = str(payload.get("name")), asked.get(str(payload.get("id")), {})
+            text = str(payload.get("text") or "")
+            wanted = {path for path in wanted if not _read_of(name, args, text, path)}
     return [
         f"{what}: you have not read {path} at the new head in this run. Read it (ReadFile or FileDiff), then decide."
         for what, path in claims.items()

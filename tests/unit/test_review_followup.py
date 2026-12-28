@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python.http_server import ScriptedServer
@@ -683,3 +684,18 @@ def test_both_review_prompts_say_plain_text_stays_visible_on_later_turns() -> No
     """v7 (docs/review-prompt-changes.md): notes belong in plain text; without the line the model wrote them as comments in tool calls."""
     for prompt in (envelope.SYSTEM_PROMPT, followup.FOLLOWUP_SYSTEM_PROMPT):
         assert "Anything you write as plain text stays in the conversation" in prompt
+
+
+@pytest.mark.parametrize(
+    ("name", "args", "text", "read"),
+    [
+        ("ReadFile", {"path": "src/a.py"}, "x = 1", True),
+        ("ReadFile", {"path": "src/a.py", "at": "base"}, "x = 1", False),
+        ("FileDiff", {}, "M src/a.py", False),  # the listing of changed files
+        ("FileDiff", {"path": "src/a.py"}, "@@", True),
+        ("Grep", {"pattern": "x"}, "src/a.py:1:x = 1", True),
+        ("ListFiles", {"path": "src"}, "src/a.py", False),
+    ],
+)
+def test_only_a_look_at_the_new_head_counts_as_reading(name: str, args: dict[str, str], text: str, read: bool) -> None:
+    assert followup._read_of(name, args, text, "src/a.py") is read

@@ -58,6 +58,7 @@ For hot-reload frontend development, run `./strata-agent serve` in one terminal 
 | [docs/implementation-plan.md](docs/implementation-plan.md) | Milestones (M0–M3) and what to build next, in order. |
 | [agentic-vectorisation-research-spec.md](agentic-vectorisation-research-spec.md) | First workload research review and experimental specification. |
 | [docs/review.md](docs/review.md) | Reviewing GitHub pull requests: the pipeline, the tools, the formats, posting, ReviewBench, what is not built. |
+| [docs/github-gateway.md](docs/github-gateway.md) | The shared gateway to GitHub: caching, the reserve for interactive work, who spends the allowance. |
 | [docs/review-eval.md](docs/review-eval.md) | Review evaluation protocol: hypotheses, multi-provider labelling, blind scoring, dev/test split. |
 | [docs/review-prompt-changes.md](docs/review-prompt-changes.md) | Reviewer prompt version log, measured precision/recall, caveats, and open work. |
 | [docs/lessons.md](docs/lessons.md) | Writing a lesson from the curriculum: the spec, the three checks and the gate. |

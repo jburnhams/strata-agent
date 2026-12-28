@@ -269,8 +269,10 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
             if (
                 response is None
             ):  # never compare other text with the key: that records a wrong attempt for a wrong shape
-                shape = json.dumps(k.get("example"), ensure_ascii=False)
-                raise ValueError(f"this round takes a JSON object, in the shape ShowRound gives: {shape}")
+                # The blind shape, never the key's example: it can be the answer, and this attempt is not yet recorded.
+                blind_shape = cast(Json, r.get("blind") or {}).get("response_shape")
+                shape = json.dumps(blind_shape, ensure_ascii=False) if blind_shape else "ShowRound describes"
+                raise ValueError(f"this round takes a JSON object, in the shape ShowRound gives ({shape})")
             if mark is None:
                 return False, "Not marked: Flashtap, which marks this round, is not at hand."
             stimulus = cast(Json, cast(Json, r.get("blind") or {}).get("stimulus") or {})

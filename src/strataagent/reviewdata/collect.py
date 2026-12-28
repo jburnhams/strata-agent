@@ -81,24 +81,7 @@ comments(first: 100) {
 }
 """
 
-# Two queries over the same fields: a page of a repository's pull requests (newest-updated first), and one pull request.
-_QUERY = (
-    """
-query($owner: String!, $name: String!, $cursor: String) {
-  repository(owner: $owner, name: $name) {
-    pullRequests(first: PAGE, after: $cursor, orderBy: {field: UPDATED_AT, direction: DESC}) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
-"""
-    + _PR_FIELDS
-    + """
-      }
-    }
-  }
-}
-"""
-).replace("PAGE", str(PAGE))
-
+# One pull request by number.
 _QUERY_ONE = (
     """
 query($owner: String!, $name: String!, $number: Int!) {
@@ -335,6 +318,33 @@ def store_pr(s: Session, repo: str, node: dict[str, Any], *, compute: bool = Tru
     return pr, n
 
 
+# A thread can be resolved and a check can finish without the pull request's `updatedAt` moving, so one read more than this long
+# ago is read again while it is inside the `REFRESH` window, at most `REREAD` of them a run.
+STALE = datetime.timedelta(hours=24)
+REREAD = 150
+
+# What has changed is asked first, for 1 point a hundred pull requests; the full fields cost about 2 points a pull request.
+_LIST = """
+query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 100, after: $cursor, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number updatedAt }
+    }
+  }
+}
+"""
+
+
+def _query_some(numbers: list[int]) -> str:
+    aliases = "\n".join(f"p{n}: pullRequest(number: {n}) {{ {_PR_FIELDS} }}" for n in numbers)
+    return (
+        "query($owner: String!, $name: String!) {\n  repository(owner: $owner, name: $name) {\n"
+        + aliases
+        + "\n  }\n}\n"
+    )
+
+
 def collect_repo(
     s: Session,
     graphql: Callable[[str, dict[str, Any]], dict[str, Any]],
@@ -343,41 +353,66 @@ def collect_repo(
     full: bool = False,
     max_pages: int = 400,
     ok: Callable[[], bool] | None = None,
+    reread: list[int] | None = None,
 ) -> Counts:
-    """Read `repo`'s pull requests, newest-updated first, until one already read (or all of them with `full`)."""
+    """Read the pull requests of `repo` that are new or have changed since they were stored (all of them with `full`).
+
+    `reread` is the run's remaining allowance of unchanged ones to read again (`STALE`), shared between repositories."""
     owner, _, name = repo.partition("/")
+    reread = [REREAD] if reread is None else reread
     sync = s.scalars(select(RdSync).where(RdSync.repo == repo)).one_or_none()
     through = None if full or sync is None else _aware(sync.through) - REFRESH
+    stored = {
+        number: (_aware(updated), _aware(collected))
+        for number, updated, collected in s.execute(
+            select(RdPr.number, RdPr.github_updated, RdPr.collected).where(RdPr.repo == repo)
+        )
+    }
     out = Counts(repos=1)
     cursor: str | None = None
     newest: datetime.datetime | None = None
     done = False
-    touched: list[RdPr] = []
+    wanted: list[int] = []
     for _ in range(max_pages):
-        if ok is not None and not ok():  # out of allowance: keep what was read, no watermark, the next run walks again
+        if ok is not None and not ok():  # out of allowance: no watermark, the next run walks again
             break
-        data = graphql(_QUERY, {"owner": owner, "name": name, "cursor": cursor})
+        data = graphql(_LIST, {"owner": owner, "name": name, "cursor": cursor})
         if not data.get(
             "repository"
         ):  # not readable (renamed, deleted, no access): no watermark, the caller reports it
             raise RuntimeError(f"{repo} is not readable with this token")
         conn = as_dict(as_dict(data.get("repository")).get("pullRequests"))
         for node in _nodes(conn):
-            updated = cast(datetime.datetime, _ts(node["updatedAt"]))
+            number, updated = int(node["number"]), cast(datetime.datetime, _ts(node["updatedAt"]))
             if through is not None and updated < through:
                 done = True
                 break
-            pr, n = store_pr(s, repo, node, compute=False)
-            touched.append(pr)
-            out.prs += 1
-            out.items += n
             newest = max(newest, updated) if newest else updated
-        s.commit()  # a page at a time: an interrupted walk keeps what it read, and `through` only moves at the end
+            have = stored.get(number)
+            if full or have is None or have[0] != updated:
+                wanted.append(number)
+            elif reread[0] > 0 and _now() - have[1] > STALE:
+                reread[0] -= 1
+                wanted.append(number)
         info = cast(dict[str, Any], conn.get("pageInfo") or {})
         if done or not info.get("hasNextPage"):
             done = True
             break
         cursor = str(info["endCursor"])
+    touched: list[RdPr] = []
+    for i in range(0, len(wanted), PAGE):
+        if ok is not None and not ok():
+            done = False
+            break
+        data = graphql(_query_some(wanted[i : i + PAGE]), {"owner": owner, "name": name})
+        found = as_dict(data.get("repository"))
+        for number in wanted[i : i + PAGE]:
+            if node := as_dict(found.get(f"p{number}")):
+                pr, n = store_pr(s, repo, node, compute=False)
+                touched.append(pr)
+                out.prs += 1
+                out.items += n
+        s.commit()  # a page at a time: an interrupted run keeps what it read, and `through` only moves at the end
     for pr in touched:  # newest-first means a pull request was stored before the older ones its history counts
         enrich.recompute(s, pr)
     s.commit()

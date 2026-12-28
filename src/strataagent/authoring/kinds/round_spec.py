@@ -334,7 +334,7 @@ def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
         start, end = raw.find("{"), raw.rfind("}")
         raw = json.loads(raw[start : end + 1]) if start >= 0 else None
     if not isinstance(raw, dict) or cast(dict[str, Any], raw).get("verdict") not in ("pass", "review", "fail"):
-        raise ValueError("the sanity answer holds no verdict")
+        raise RuntimeError("the sanity answer holds no verdict")  # the reader's fault, not the author's text
     return cast(dict[str, Any], raw)
 
 

@@ -97,6 +97,7 @@ describe('Settings', () => {
       review_context_route: 'false',
       review_split_chars: '0',
       review_data_model: 'small',
+      github_gateway_url: '',
       review_workers: '12',
       review_auto_large: 'false',
       review_auto_followup: 'false',
