@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**Reviews can read the libraries a repository depends on.** Asked: introduce the proposed abilities to a proportion of reviews.
+
+- A `Dependency` tool: the source of a library at the version the lock file pins, fetched from PyPI, npm, crates.io or a `jburnhams` repository, hash checked and never run. Off without a share in `review_tool_shares`.
+
 **Five more birds for Post Island.** Asked: a few different birds, with shades varied through Etch's repainting.
 
 - **new** `made/models/birds_1.py`: puffin, tern, goose, pelican and parrot, each a body and a wing.
