@@ -10,6 +10,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - `LongContext`: the drawn reviews are held to twice the context before compacting or switching model.
 - Both are off without a share in `review_tool_shares`. `strata-agent review-data impact` compares the reviews that got a share with those that did not.
 
+**Ground, sea and sky models for game boards.** Asked: far more varied little flowers and grass, with all assets fetched from Etch.
+
+- **new** `made/models/ground_1.py`: grasses, flower clumps, mushrooms, pebbles, cliff stones, toy sailing boats, seagull and butterfly parts.
+
 ## 2026-12-27
 
 **A batched `match` read searched only the first 400 lines.** Asked: work through the remaining problems.
