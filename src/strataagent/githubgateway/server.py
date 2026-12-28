@@ -14,6 +14,8 @@ import socket
 import socketserver
 import struct
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -72,7 +74,10 @@ def https(host: str) -> http.client.HTTPConnection:
 
 
 def default_socket() -> str:
-    return str(Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "strata-github.sock")
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    if not base:
+        base = f"/run/user/{os.getuid()}" if sys.platform != "win32" else tempfile.gettempdir()
+    return str(Path(base) / "strata-github.sock")
 
 
 def peer_caller(sock: socket.socket, agent: str) -> tuple[str, str]:
@@ -357,18 +362,20 @@ class TcpServer(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), Handler)
 
 
-class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    daemon_threads = True
-    request_queue_size = 64
+if sys.platform != "win32":  # Windows has no unix sockets here: it gets the loopback port alone
 
-    def __init__(self, path: str, gateway: Gateway) -> None:
-        self.gateway = gateway
-        Path(path).unlink(missing_ok=True)
-        old = os.umask(0o177)  # the socket carries tokens in the clear: its owner only, from the moment it exists
-        try:
-            super().__init__(path, UnixHandler)
-        finally:
-            os.umask(old)
+    class UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+        daemon_threads = True
+        request_queue_size = 64
+
+        def __init__(self, path: str, gateway: Gateway) -> None:
+            self.gateway = gateway
+            Path(path).unlink(missing_ok=True)
+            old = os.umask(0o177)  # the socket carries tokens in the clear: its owner only, from the moment it exists
+            try:
+                super().__init__(path, UnixHandler)
+            finally:
+                os.umask(old)
 
 
 def serve(
@@ -380,7 +387,9 @@ def serve(
     stop: threading.Event | None = None,
 ) -> None:
     gateway = Gateway()
-    servers: list[socketserver.BaseServer] = [UnixServer(socket_path, gateway), TcpServer(port, gateway)]
+    servers: list[socketserver.BaseServer] = [TcpServer(port, gateway)]
+    if sys.platform != "win32":
+        servers.append(UnixServer(socket_path, gateway))
     for server in servers:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     log.info("GitHub gateway on %s and 127.0.0.1:%d", socket_path, port)

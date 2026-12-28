@@ -7,6 +7,8 @@ import gzip
 import http.client
 import json
 import socket
+import sys
+import tempfile
 import threading
 import time
 from collections.abc import Generator, Iterator
@@ -51,6 +53,13 @@ class GitHubStub(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     do_GET = do_POST = do_PATCH = reply
+
+
+@pytest.fixture
+def short_dir() -> Generator[Path]:
+    """A unix socket's path has a limit of about 100 bytes, which `tmp_path` passes on macOS."""
+    with tempfile.TemporaryDirectory(dir=None if sys.platform == "win32" else "/tmp") as d:
+        yield Path(d)
 
 
 @pytest.fixture
@@ -131,9 +140,11 @@ def test_a_web_page_cannot_reach_it_by_another_name(port: int) -> None:
 
 
 def test_the_unix_socket_forwards_by_host_and_refuses_strangers(
-    stub: Any, gateway: server.Gateway, tmp_path: Path
+    stub: Any, gateway: server.Gateway, short_dir: Path
 ) -> None:
-    path = str(tmp_path / "s")
+    if sys.platform == "win32":
+        return pytest.skip("Windows has no unix sockets: the gateway serves its loopback port only")
+    path = str(short_dir / "s")
     srv = server.UnixServer(path, gateway)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
@@ -338,7 +349,7 @@ def test_a_secondary_limit_holds_the_token_and_the_cache_is_bounded() -> None:
 
 
 def test_the_commands_serve_and_report(
-    db_session: Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    db_session: Session, monkeypatch: pytest.MonkeyPatch, short_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     @contextlib.contextmanager
     def session() -> Generator[Session]:
@@ -362,9 +373,9 @@ def test_the_commands_serve_and_report(
     monkeypatch.setattr(cli.server, "serve", serve)
     parser = argparse.ArgumentParser()
     cli.add_parser(parser.add_subparsers())
-    a = parser.parse_args(["github", "gateway", "--socket", str(tmp_path / "g"), "--port", "1"])
+    a = parser.parse_args(["github", "gateway", "--socket", str(short_dir / "g"), "--port", "1"])
     assert a.fn(a) == 0
-    assert served == [(str(tmp_path / "g"), 1)]
+    assert served == [(str(short_dir / "g"), 1)]
     u = usage.Usage()
     u.record("x.service", "core", "GET /a", cost=1)
     u.flush(session)
