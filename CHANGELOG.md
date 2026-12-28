@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**A review is no longer rejected over where a finding points.** Asked: fix the rejected `Complete` submissions and the missing check runner in the problem reports
+
+- `review/findings.py`: a line the diff does not show moves to the nearest within 5, else the finding goes on the file; a bad range end is dropped.
+- `review/followup.py`: a follow-up's non-blocker outside the delta is set aside (`out_of_scope`), and the update names the files to read before calling something fixed.
+- `review/envelope.py`: `RunCheck` is only mentioned when the repository has checks.
+
 **Advice learned by earlier runs is now in the author and reviewer prompts.** Asked: put the learned advice from the open learnings and reports into the prompts.
 
 - `authoring/kinds/round_template.py`: the author gets advice on choosing a generator, wrong tiles that give the answer away, wording and reading load, and aids; the sanity reader is told a same-letters, other-sound tile is in scope and not to remove an aid the brief keeps.

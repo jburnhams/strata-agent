@@ -438,7 +438,7 @@ def test_gate_followup_rejects_out_of_scope_and_missing_thread_updates(tmp_path:
     full = build_diff(co, fmt="numbered")
     inc = build_diff_between(co, remote.head, head2, fmt="numbered")
 
-    # Non-blocker on line 4 (changed in PR round 1, untouched in round 2 interdiff) is rejected.
+    # Non-blocker on line 4 (changed in PR round 1, untouched in round 2 interdiff) is set aside, not rejected.
     old_line_finding = {
         "path": "src/app.py",
         "line": 4,
@@ -448,8 +448,10 @@ def test_gate_followup_rejects_out_of_scope_and_missing_thread_updates(tmp_path:
         "body": "something on line 4 that was untouched in round 2.",
         "evidence": "ReadFile src/app.py",
     }
-    problems = followup.gate_followup(full, inc, ["PRRT_1"], {"findings": [old_line_finding], "thread_updates": []})
-    assert any("outside <incremental_diff>" in p for p in problems)
+    args = {"findings": [{**old_line_finding}, "junk"], "thread_updates": []}
+    problems = followup.gate_followup(full, inc, ["PRRT_1"], args)
+    assert args["findings"] == ["junk"]  # a malformed one stays, for the gate to say what is wrong with it
+    assert args["out_of_scope"] == [old_line_finding]
     assert any("missing entries for: PRRT_1" in p for p in problems)
 
     # Blocker on an older PR line IS allowed; resolve_fixed with empty reply is rejected.
@@ -460,7 +462,6 @@ def test_gate_followup_rejects_out_of_scope_and_missing_thread_updates(tmp_path:
         ["PRRT_1"],
         {"findings": [blocker], "thread_updates": [{"thread_id": "PRRT_1", "action": "resolve_fixed", "reply": ""}]},
     )
-    assert not any("outside <incremental_diff>" in p for p in problems2)
     assert any("requires a brief `reply`" in p for p in problems2)
 
     # Unknown and duplicate thread_ids, plus non-list / malformed thread_updates.

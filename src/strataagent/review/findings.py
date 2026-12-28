@@ -128,8 +128,38 @@ def shown_lines(anchors: frozenset[int], near: int) -> str:
     return text + (f" (the {MAX_SHOWN_RANGES} ranges nearest line {near})" if len(ranges) > MAX_SHOWN_RANGES else "")
 
 
+# A line this close to one the diff shows is taken to mean it, so the comment still opens a thread.
+SNAP_LINES = 5
+
+
+def place(diff: ReviewDiff, raw: object) -> None:
+    """Put each raw finding of a changed file where a comment can go, in place: a line the diff does not show moves to the nearest
+    one it does when that is within `SNAP_LINES` (the body keeps the real line), else the finding is about the file (`file_level`); a
+    range that cannot be posted loses its end. Rejecting the whole submission for this cost a turn each time, and sometimes the finding."""
+    for item in cast(list[Any], raw) if isinstance(raw, list) else []:
+        try:
+            f = Finding.model_validate(item)
+        except ValidationError:
+            continue  # `gate` says what is wrong with it
+        target = diff.file(f.path)
+        if target is None or f.file_level:
+            continue
+        entry = cast(dict[str, Any], item)
+        if f.line not in target.anchors:
+            near = min(target.anchors, key=lambda n: (abs(n - f.line), n), default=None)
+            entry.pop("end_line", None)
+            if near is None or abs(near - f.line) > SNAP_LINES:
+                entry["file_level"] = True
+            else:
+                entry["line"] = near
+                entry["body"] = f"(Line {f.line}.) {f.body}"
+        elif f.end_line is not None and (f.end_line < f.line or f.end_line not in target.anchors):
+            entry.pop("end_line", None)
+
+
 def gate(diff: ReviewDiff, args: dict[str, Any], *, max_findings: int | None = MAX_FINDINGS) -> list[str]:
     """Problems that stop `Complete(done)`: empty means the review may end."""
+    place(diff, args.get("findings"))
     found, problems = parse_findings(args.get("findings"))
     if max_findings is not None and len(found) > max_findings:
         problems.append(f"{len(found)} findings: report the {max_findings} strongest, not all of them.")
@@ -145,25 +175,6 @@ def gate(diff: ReviewDiff, args: dict[str, Any], *, max_findings: int | None = M
                 problems.append(f"finding {n}: repeats an earlier finding at {f.path}:{f.line}.")
             seen.add(key)
             continue
-        if not target.anchors:
-            why = target.elided or ("a binary file" if target.status == "B" else "no lines of the new file are shown")
-            problems.append(
-                f"finding {n}: {f.path!r} has no lines in the diff to comment on ({why}): send it with `file_level: true`."
-            )
-            continue
-        if f.line not in target.anchors:
-            problems.append(
-                f"finding {n}: line {f.line} of {f.path} is not in the diff; comments anchor to lines of the new file that "
-                f"the diff shows: {shown_lines(target.anchors, f.line)}. Use one of those; if the defect is in code the diff does not show, send `file_level: true`."
-            )
-        if f.end_line is not None and f.end_line < f.line:
-            problems.append(f"finding {n}: end_line {f.end_line} is before line {f.line}.")
-        elif f.end_line is not None and f.end_line not in target.anchors:
-            # A range's last line is posted as an inline anchor too; GitHub refuses one outside the diff.
-            problems.append(
-                f"finding {n}: end_line {f.end_line} of {f.path} is not in the diff; end the range on a shown line "
-                f"({shown_lines(target.anchors, f.end_line)})."
-            )
         key = (f.path, f.line, f.title.lower())
         if key in seen:
             problems.append(f"finding {n}: repeats an earlier finding at {f.path}:{f.line}.")

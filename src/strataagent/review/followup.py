@@ -576,6 +576,31 @@ def kept_carried(carried: Mapping[int, dict[str, Any]], raw: object) -> list[dic
     return kept
 
 
+def _scope(full_diff: ReviewDiff, interdiff: ReviewDiff, args: dict[str, Any]) -> None:
+    """Hold a follow-up's new findings, other than blockers, to the delta's lines, in place: one outside them goes to
+    `out_of_scope`, kept in the record and not posted."""
+    raw = args.get("findings")
+    if not isinstance(raw, list):
+        return
+    kept: list[Any] = []
+    outside: list[Any] = []
+    for item in cast(list[Any], raw):
+        found, problems = findings_mod.parse_findings([item])
+        if problems or found[0].severity == "blocker" or full_diff.file(found[0].path) is None:
+            kept.append(item)  # `gate` judges it against the whole diff
+            continue
+        findings_mod.place(full_diff, [item])
+        placed = findings_mod.parse_findings([item])[0][0]
+        inc = interdiff.file(placed.path)
+        if inc is None or placed.file_level or placed.line not in inc.anchors:
+            outside.append(item)
+        else:
+            kept.append(item)
+    args["findings"] = kept
+    if outside:
+        args["out_of_scope"] = outside
+
+
 def gate_followup(
     full_diff: ReviewDiff,
     interdiff: ReviewDiff | None,
@@ -586,20 +611,10 @@ def gate_followup(
     max_findings: int | None = findings_mod.MAX_FINDINGS,
 ) -> list[str]:
     """Completion gate for a follow-up review: validates new findings, thread reconciliation and the answers about carried findings."""
+    if interdiff is not None and NEW_FINDINGS_SCOPE == "delta":
+        _scope(full_diff, interdiff, args)
     problems = findings_mod.gate(full_diff, args, max_findings=max_findings)
     problems += carried_problems(full_diff, carried or {}, args.get("carried_updates"))
-    found, _ = findings_mod.parse_findings(args.get("findings"))
-    if interdiff is not None and NEW_FINDINGS_SCOPE == "delta":
-        for n, f in enumerate(found, start=1):
-            if f.severity == "blocker":
-                continue
-            inc_file = interdiff.file(f.path)
-            if inc_file is None or f.line not in inc_file.anchors:
-                problems.append(
-                    f"finding {n}: {f.path}:{f.line} is outside <incremental_diff>; on a follow-up review only new "
-                    f"delta lines are in scope (except blockers). Its lines there: "
-                    f"{findings_mod.shown_lines(inc_file.anchors if inc_file else frozenset(), f.line)}."
-                )
     expected = set(reconcile_ids)
     updates, u_problems = parse_thread_updates(args.get("thread_updates"))
     problems += u_problems
@@ -848,6 +863,14 @@ def build_followup_envelope(
             _external(n, "\n\n".join(blocks)),
             "</threads_to_reconcile>",
         ]
+    anchored = dict.fromkeys(
+        [c.path for c in to_reconcile] + [str(c.get("path")) for c in carried.values() if c.get("path")]
+    )
+    if anchored:
+        parts.append(
+            "Before you call a thread or an earlier finding fixed (or a finding still valid), read its file at this head in this run "
+            f"(ReadFile or FileDiff), unless this message shows its new lines; Complete refuses otherwise. Files: {', '.join(anchored)}."
+        )
 
     if issue_comments:
         recent_ic = "\n".join(f"{ic.author or 'unknown'}: {_clip(ic.body, 300)}" for ic in issue_comments[-5:])
