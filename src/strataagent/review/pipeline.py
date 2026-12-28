@@ -31,6 +31,7 @@ from strataagent import engine, pipelines, settings
 from strataagent.acp_agents import is_agent_id, reviewer_label
 from strataagent.builtins import make_read_tool, make_report_problem_tool
 from strataagent.models import AgentRun
+from strataagent.repotools import RepoView
 from strataagent.review import (
     choice,
     codetools,
@@ -50,6 +51,7 @@ from strataagent.review import (
 )
 from strataagent.review import findings as findings_mod
 from strataagent.review.config import ReviewConfig
+from strataagent.review.dependency import Dependencies, make_dependency
 from strataagent.review.diff import (
     DiffFormat,
     ReviewDiff,
@@ -238,6 +240,20 @@ def context_facts(rt: ReviewRuntime, data: dict[str, Any]) -> dict[str, Any]:
     if size is not None:
         facts["predicted_peak"] = round(math.exp(context.predict(size, model)))
     return facts
+
+
+def dependencies_for(rt: ReviewRuntime, ws: RepoView, repo: str) -> Dependencies:
+    """The `Dependency` tool's sources for one review. The token goes with a git dependency only when `repo` is private."""
+
+    def private() -> bool:
+        try:
+            got = cast(dict[str, Any], rt.gh._get_json(f"/repos/{repo}"))  # pyright: ignore[reportPrivateUsage]
+        except Exception:  # not knowing is public: the fetch goes without the token
+            log.warning("could not read whether %s is private", repo, exc_info=True)
+            return False
+        return got.get("private") is True
+
+    return Dependencies(ws, rt.workroot / "dependencies", token=rt.gh.fresh_token, private=private)
 
 
 def group_of(rt: ReviewRuntime, tools: list[ToolSpec], data: dict[str, Any]) -> ToolGroup:
@@ -775,6 +791,7 @@ def review_stage(
         if rt.report_findings:
             tools.insert(-1, make_report_findings(ws.diff, max_findings=rt.max_findings))
         now = shares.effective(shares_for(rt, data), force=["run_python"] if rt.sandbox else [])
+        tools.insert(-1, make_dependency(dependencies_for(rt, ws, str(data["repo"]))))  # withheld by its share
         if codetools.chosen(now, data, engine_for(rt, data)):
             for spec in reversed(codetools.make_run_python(ws, engine_for(rt, data))):
                 tools.insert(-1, spec)  # before `Complete`, which stays last

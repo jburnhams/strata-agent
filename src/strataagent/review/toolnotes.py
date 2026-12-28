@@ -27,10 +27,16 @@ QUERY_NOTE = (
     "the whole file."
 )
 
+DEPENDENCY_NOTE = (
+    "Dependency reads the source of a library at the version the lock file pins: check how it really behaves (a signature, a default, what it "
+    "raises) before reporting or dismissing a problem that depends on it."
+)
+
 # Tool name -> its note (text, or a function when the text depends on the runner that will serve the tool).
 NOTES: dict[str, str | Callable[[str], str]] = {
     "History": HISTORY_NOTE,
     "Query": QUERY_NOTE,
+    "Dependency": DEPENDENCY_NOTE,
     "ReportProblem": REPORT_PROBLEM_NOTE,
     "run_python": codetools.prompt_note,  # takes the engine
 }
