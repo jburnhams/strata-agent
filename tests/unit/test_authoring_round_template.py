@@ -799,7 +799,7 @@ def test_http_and_server_and_sanity_error_paths(monkeypatch: pytest.MonkeyPatch,
     answers = [{"text": 'Result: {"verdict": "review", "problems": ["check"]}'}, {"text": "no json"}]
     monkeypatch.setattr(models, "ask", lambda prompt, app, **k: answers.pop(0))
     assert rt.sanity(BRIEF, TEMPLATE, "m", None)["problems"] == ["check"]
-    with pytest.raises(ValueError, match="no verdict"):
+    with pytest.raises(RuntimeError, match="no verdict"):
         rt.sanity(BRIEF, TEMPLATE, "m", None)
 
     # An acp- group is not a strata-models id: the reading goes to the agent

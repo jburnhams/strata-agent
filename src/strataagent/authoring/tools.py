@@ -12,6 +12,7 @@ from strataagent.builtins import keel_builtin_tools
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
 REPLAYED_TOOLS = ("write", "edit", "run_python")
+BROKEN_AFTER = 2  # failures in a row of one reader before a run may end blocked on it
 
 
 def _err(text: str) -> ToolResult:
@@ -93,6 +94,8 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
         scores: dict[str, Any] = {}
         if kind.score is not None:
             scores = {k: round(v, 3) for k, (v, _src) in kind.score(sess.brief, sess.artifact, _readings(sess)).items()}
+        if kind.check_summary is not None:
+            scores.update(kind.check_summary(sess.brief, sess.artifact))
         return _answer({"computed": scores})
 
     def _reader_tool(r: Reader) -> ToolSpec:
@@ -133,7 +136,11 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
             extra_calls = 0
             try:
                 brief = {**sess.brief, "_sources": {n: sess.sources[n] for n in r.sources if n in sess.sources}}
-                use = brief if r.sources else sess.brief
+                # Each reading is a fresh run: told what was asked before, it does not ask for the opposite.
+                earlier = sess.asked.get(r.name, [])
+                if earlier:
+                    brief["_earlier"] = list(earlier)
+                use = brief if r.sources or earlier else sess.brief
                 verdict = read()
                 complaint = r.complaint(verdict)
                 repeats = (
@@ -149,8 +156,19 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
                         pass  # preserve the first verdict when the optional re-ask fails
                     else:
                         extra_calls = 1
-            except (ValueError, RuntimeError, llm.LlmError) as e:
+            except ValueError as e:  # the author's text, or an answer the reader got wrong: not a broken tool
                 return _err(f"the {r.name} could not run: {e}")
+            except (RuntimeError, llm.LlmError) as e:
+                failed = sess.broken.get(r.name, 0) + 1
+                sess.broken[r.name] = failed
+                note = (
+                    f" It has failed {failed} times in a row: you may end with Complete(status='blocked') saying so."
+                    if failed >= BROKEN_AFTER
+                    else ""
+                )
+                return ToolResult(
+                    text=f"Error: the {r.name} could not run: {e}.{note}", is_error=True, record={"broken": failed}
+                )
             sess.calls[r.name] = used + 1 + extra_calls
             ok, reasons = r.passes(verdict)
             done = bool(r.done(verdict) if r.done else verdict.get("done")) if kind.mode == "keep_revert" else ok
@@ -167,6 +185,13 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
             if kind.mode == "keep_revert":
                 sess.apply_judgement(kept=ok, done=done)
             sess.record_if_passed()
+            # Only now: a result that raised above records nothing, so a rebuild keeps the count. A model outage inside a nested
+            # run comes back as an unfinished verdict: it reads as before, and counts as a failure too.
+            failed = sess.broken.get(r.name, 0) + 1 if verdict.get("completed") is False else 0
+            if failed:
+                sess.broken[r.name] = failed
+            else:
+                sess.broken.pop(r.name, None)
             # The verdict comes first and the text stays short: the ledger keeps a bounded text of each result. What a rebuild must
             # have whole goes in `record`.
             return ToolResult(
@@ -175,13 +200,22 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
                     "done": done,
                     "reader_call_count": detail["reader_call_count"],
                     "complaints": complaints,
+                    # Kept for a rebuild only: the model is told `passed`.
+                    "verdict": verdict.get("verdict"),
+                    "broken": failed,
                 },
                 text=json.dumps(
                     {
                         "passed": ok,
                         "done": done,
                         "reader_call_count": detail["reader_call_count"],
-                        "verdict": verdict.get("verdict"),
+                        # One answer, `passed`: a reader's own verdict beside it read as a second, contradicting one.
+                        **({"verdict": verdict.get("verdict")} if kind.mode == "keep_revert" else {}),
+                        **(
+                            {"advisories": shown([str(p) for p in cast(list[Any], verdict.get("problems") or [])])}
+                            if ok and verdict.get("problems")
+                            else {}
+                        ),
                         "problems": shown(reasons),
                         "calls_left": max(0, r.max_calls - sess.calls[r.name]),
                         "finding_repeats": repeats,
@@ -220,6 +254,8 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
             return sess.gate()
         if str(args.get("status")) == "blocked" and sess.state.get("give_up_early"):
             return []  # a kind's tool has filed why no version can pass, so more versions would only cost turns
+        if str(args.get("status")) == "blocked" and any(n >= BROKEN_AFTER for n in sess.broken.values()):
+            return []  # a reader that will not run: more versions cannot be judged
         tried = len({c.version for c in sess.candidates})
         if str(args.get("status")) in ("failed", "blocked") and tried < kind.min_versions_before_giving_up:
             return [

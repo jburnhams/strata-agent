@@ -34,3 +34,8 @@ def test_a_sum_written_without_spaces_and_a_sign_written_as_a_story_word() -> No
     assert shapes.fit(said, step, {}) == step
     wrong = {"steps": {"s1": {"left": ["3", "2"], "op": "eaten", "result": "4"}}}
     assert shapes.fit(wrong, step, {})["steps"]["s1"]["op"] == "eaten"
+
+
+def test_a_paint_named_by_its_label_is_that_paint() -> None:
+    board = {"mixer": {"paints": [{"id": "p1", "label": "Blue"}, {"id": "p2", "label": "Yellow"}]}}
+    assert shapes.fit({"paints": ["blue", " Yellow "]}, {"paints": ["p1", "p2"]}, board) == {"paints": ["p1", "p2"]}
