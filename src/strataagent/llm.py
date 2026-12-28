@@ -286,6 +286,7 @@ class StrataModelsClient:
     # (unless the connection was cut by a restart: see `dropped` below).
     RETRY_ONLY_UNDER_S = 30.0
     BROKEN_STREAMS = 2
+    BROKEN_STREAM_UNDER_S = 600.0
     # What a sequence of retries may use of the engine's lease (3600 s), leaving a margin for the checkpoint around it.
     LEASE_BUDGET_S = 3300.0
     # The longest a call that outlasted the service's own wait is followed before the run gives up on it.
@@ -361,10 +362,13 @@ class StrataModelsClient:
                 # standard policy like any other unreachable service.
                 unsent = kind == "connect"
                 # A provider's stream cut with nothing usable in it (a connection reset) says nothing about the request: ask again, but
-                # only `BROKEN_STREAMS` times, since what had been sent may have been billed.
+                # only `BROKEN_STREAMS` times and only when the attempt failed within `BROKEN_STREAM_UNDER_S`, since what had been sent
+                # may have been billed. The words are strata-models' own (`runtimes/claude.py`: "stalled with nothing usable: the stream
+                # broke: ..."); the resets that failed two reviews came about two minutes in, so the slow-call limit below is too short.
                 reset = "stalled with nothing usable: the stream broke" in str(e) and (
                     retry_failed or not isinstance(e, sm.JobFailed)
                 )
+                reset = reset and time.monotonic() - started <= self.BROKEN_STREAM_UNDER_S
                 broken += reset
                 if reset and broken <= self.BROKEN_STREAMS and in_lease:
                     self._retried()

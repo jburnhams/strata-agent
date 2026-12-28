@@ -707,3 +707,18 @@ def test_a_broken_provider_stream_is_asked_again_twice(monkeypatch: pytest.Monke
     with pytest.raises(llm.LlmError):
         client.complete(request)
     assert len(calls) == 3
+
+    # A stream that breaks after a very long attempt is not sent again.
+    calls.clear()
+    clock = [0.0]
+    monkeypatch.setattr(llm.time, "monotonic", lambda: clock[0])
+
+    def late(*_a: object, **_k: object) -> None:
+        clock[0] += 700.0
+        calls.append(1)
+        raise sm.JobFailed(broke)
+
+    monkeypatch.setattr(sm, "chat", late)
+    with pytest.raises(llm.LlmError):
+        client.complete(request)
+    assert len(calls) == 1
