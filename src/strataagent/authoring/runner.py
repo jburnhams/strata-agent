@@ -100,6 +100,15 @@ def rebuild_session(
         name = str(call.get("name"))
         res = results.get(str(call.get("id")))
         if (
+            name in readers and res is not None
+        ):  # a reader that could not run is counted, so a blocked ending rebuilds too
+            if res.get("is_error"):
+                broken = cast(dict[str, Any], res.get("record") or {}).get("broken")
+                if broken:
+                    sess.broken[name] = int(broken)
+            else:
+                sess.broken.pop(name, None)
+        if (
             res is None
             or res.get("is_error")
             or (

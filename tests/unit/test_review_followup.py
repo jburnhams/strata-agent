@@ -188,6 +188,7 @@ def test_followup_resolves_fixed_thread_and_reviews_new_work_with_interdiff_only
     }
     fake = FakeLlm(
         [
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="r1", name="ReadFile", arguments={"path": "src/app.py"})]),
             llm.LlmResponse(
                 tool_calls=[
                     llm.LlmToolCall(
@@ -207,7 +208,7 @@ def test_followup_resolves_fixed_thread_and_reviews_new_work_with_interdiff_only
                         },
                     )
                 ]
-            )
+            ),
         ]
     )
 

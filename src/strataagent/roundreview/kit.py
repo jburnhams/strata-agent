@@ -167,6 +167,8 @@ def render_blind(kit: Kit, r: Mapping[str, Any], *, notes: bool = True) -> str:
             "Answer with Attempt as a JSON object of this shape (the values are yours to work out): "
             f"{json.dumps(b['response_shape'], ensure_ascii=False)}"
         )
+    if b.get("places") and b.get("pieces"):
+        out.append('Answer with Attempt as {"<place id>": ["<piece id>", ...], ...}: one list for each place.')
     if b.get("pieces"):
         out.append("Pieces to place:")
         out.extend(f"  {p['id']}: picture={p['picture']!r} word={p['word']!r}" for p in b["pieces"])
@@ -229,6 +231,23 @@ NOT_MARKED = "Not marked:"  # how `judge` begins when it cannot say right or wro
 Marker = Callable[[str, Mapping[str, Any]], Mapping[str, Any]]
 
 
+def _tile_named(r: Mapping[str, Any], k: Mapping[str, Any], name: str) -> Json | None:
+    """The one keyed tile whose word, as ShowRound prints it, is `name` (any case)."""
+    want = name.strip().casefold()
+    tiles = cast(list[Json], cast(Json, r.get("blind") or {}).get("options") or [])
+    ids = [str(t["id"]) for t in tiles if str(t.get("word") or "").strip().casefold() == want and want]
+    return next((o for o in cast(list[Json], k["options"]) if len(ids) == 1 and o["id"] == ids[0]), None)
+
+
+def _parts(answer: Any) -> list[str]:
+    return sorted(("+".join(map(str, cast(list[Any], answer))) if isinstance(answer, list) else str(answer)).split("+"))
+
+
+def _says(answer: Any, keyed: Any) -> bool:
+    """Whether a bare answer is the keyed one in another order. An object key is never matched as text."""
+    return isinstance(keyed, str | int) and _parts(answer) == _parts(keyed)
+
+
 def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tuple[bool, str]:
     """Whether `answer` is right for the round, and what a learner would hear: an option id for a choose round, a mapping
     of place id to piece ids for a place round, and for any other round the answer as a string (parts joined by `+`,
@@ -236,15 +255,22 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
     k = cast(Json, r["key"])
     if k["kind"] == "choose":
         opt = next((o for o in k["options"] if o["id"] == str(answer)), None)
+        if opt is None:  # a tile named by its word is as clear as its id, when only one tile has that word
+            opt = _tile_named(r, k, str(answer))
         if opt is None:
             ids = ", ".join(o["id"] for o in k["options"])
             raise ValueError(f"{answer!r} is not one of this round's tiles ({ids})")
         return bool(opt["correct"]), str(opt["feedback"])
     if k["kind"] != "place":
         response = _as_object(answer)
-        if "generator" in k and (response is not None or k.get("answer") is None):  # only the generator can mark it
-            if response is None:
-                raise ValueError("this round takes a JSON object, in the shape ShowRound gives")
+        if "generator" in k and (
+            response is not None or not _says(answer, k.get("answer"))
+        ):  # only the generator can mark it
+            if (
+                response is None
+            ):  # never compare other text with the key: that records a wrong attempt for a wrong shape
+                shape = json.dumps(k.get("example"), ensure_ascii=False)
+                raise ValueError(f"this round takes a JSON object, in the shape ShowRound gives: {shape}")
             if mark is None:
                 return False, "Not marked: Flashtap, which marks this round, is not at hand."
             stimulus = cast(Json, cast(Json, r.get("blind") or {}).get("stimulus") or {})

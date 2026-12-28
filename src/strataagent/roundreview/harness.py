@@ -302,7 +302,14 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
             produced_by_run_id=ctx.run_id, root=ctx.artifact_root,
         )  # fmt: skip
         sess.seen.add(str(r["id"]))
-        return ToolResult(text=f"Screenshot of {r['id']}.", artifacts=[ref], image_refs=[ref.sha256])
+        pin = args.get("pin") is True
+        # The ref is said in the text: a picture is shown for one turn, and without it a board cannot be looked at again or compared.
+        return ToolResult(
+            text=f"Screenshot of {r['id']}: artifact://{ref.sha256}",
+            artifacts=[ref],
+            image_refs=[] if pin else [ref.sha256],
+            pinned_image_refs=[ref.sha256] if pin else [],
+        )
 
     def listen(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         r = pick(args)
@@ -457,8 +464,8 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                  {"type": "object", "properties": {"contains": {"type": "string"}}}, show_words, read_only=True),
         ToolSpec("ShowRound", "A round as a learner meets it: heading, what is said, the big picture, the tiles or pieces, aids. No answer, no feedback.",
                  {"type": "object", "properties": rid_param, "required": ["round"]}, show_round, read_only=True),
-        ToolSpec("Screenshot", "The board of a round as drawn, as an image you can see.",
-                 {"type": "object", "properties": rid_param, "required": ["round"]}, screenshot, read_only=True),
+        ToolSpec("Screenshot", f"The board of a round as drawn, as an image you can see, with its artifact ref. At most {MAX_MANY_IMAGES} rounds in one call. A picture is shown for one turn unless `pin` is true.",
+                 {"type": "object", "properties": {**rid_param, "pin": {"type": "boolean", "description": "Keep the picture in view."}}, "required": ["round"]}, screenshot, read_only=True),
         ToolSpec("Listen", "What a speech model hears in the audio clip of a line the round says before any answer (all of them, or one `line`).",
                  {"type": "object", "properties": {**rid_param, "line": {"type": "string"}}, "required": ["round"]}, listen, read_only=True),
         ToolSpec("Attempt", "Answer a round as a learner would: `answer` is a tile id, for a place round an object of place id to a list of piece ids, or for a round ShowRound gives an answer shape a JSON object of that shape, and for another board the answer as a string, parts joined by `+`. Your first answer is recorded.",

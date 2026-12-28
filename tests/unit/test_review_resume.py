@@ -35,6 +35,11 @@ def _complete(**args: Any) -> llm.LlmResponse:
     )
 
 
+def _read_app() -> llm.LlmResponse:
+    """A read of the new head, which a resumed follow-up must make before it calls a finding fixed or still there."""
+    return llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="r1", name="ReadFile", arguments={"path": "src/app.py"})])
+
+
 def _stale_review(server: ScriptedServer, remote: Remote, remote2: Remote, tmp_path: Path, db: Session) -> Any:
     """A review of `remote.head` that finds FINDING and ends stale: the PR was pushed to (`remote2.head`) while it ran."""
     for _ in range(2):  # the dispatcher and the context stage see the head
@@ -73,10 +78,11 @@ def test_a_review_cut_short_by_a_push_is_continued_and_told_it_was_not_finished(
     _next_round(http_server, remote2)
     fake = FakeLlm(
         [
+            _read_app(),
             _complete(
                 findings=[],
                 carried_updates=[{"ref": 1, "verdict": "fixed", "note": "average() now guards the zero case"}],
-            )
+            ),
         ]
     )
     row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
@@ -132,9 +138,10 @@ def test_an_unposted_review_is_checked_against_the_new_head_and_its_conversation
     # The earlier review put its finding on line 13; the reviewer finds it moved to line 19 and still holds.
     fake = FakeLlm(
         [
+            _read_app(),
             _complete(
                 findings=[], carried_updates=[{"ref": 1, "verdict": "still_valid", "line": 19, "note": "read ratio()"}]
-            )
+            ),
         ]
     )
     row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
@@ -166,7 +173,10 @@ def test_a_carried_finding_that_the_new_commits_fixed_is_dropped(
     rt = _stale_review(http_server, remote, remote2, tmp_path, db_session)
     _next_round(http_server, remote2)
     fake = FakeLlm(
-        [_complete(findings=[], carried_updates=[{"ref": 1, "verdict": "fixed", "note": "average() now guards"}])]
+        [
+            _read_app(),
+            _complete(findings=[], carried_updates=[{"ref": 1, "verdict": "fixed", "note": "average() now guards"}]),
+        ]
     )
     row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
     assert row is not None
@@ -181,11 +191,11 @@ def test_the_gate_sends_back_a_review_that_leaves_a_carried_finding_unanswered(
     rt = _stale_review(http_server, remote, remote2, tmp_path, db_session)
     _next_round(http_server, remote2)
     answered = _complete(findings=[], carried_updates=[{"ref": 1, "verdict": "fixed", "note": "guarded now"}])
-    fake = FakeLlm([_complete(findings=[]), answered])
+    fake = FakeLlm([_read_app(), _complete(findings=[]), answered])
     row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
     assert row is not None
     assert row.status == "done"
-    refusal = [m for m in fake.requests[1].messages if m["role"] == "tool"][-1]["content"]
+    refusal = [m for m in fake.requests[2].messages if m["role"] == "tool"][-1]["content"]
     assert "carried_updates missing entries for refs: 1" in refusal
 
 
@@ -291,3 +301,17 @@ def test_a_carried_finding_can_move_file_and_range() -> None:
     assert followup.apply_carried(f, {"path": "b.py"}) == {"path": "b.py", "line": 5, "end_line": 9}
     assert followup.apply_carried(f, {"end_line": 12})["end_line"] == 12  # a range stated on its own is applied
     assert followup.apply_carried(f, {"line": 7})["end_line"] is None  # a moved start drops the old end
+
+
+def test_a_resumed_follow_up_cannot_call_a_finding_fixed_without_reading_the_file(
+    http_server: ScriptedServer, tmp_path: Path, db_session: Session
+) -> None:
+    remote, remote2 = _two_heads(tmp_path)
+    rt = _stale_review(http_server, remote, remote2, tmp_path, db_session)
+    _next_round(http_server, remote2)
+    answer = _complete(findings=[], carried_updates=[{"ref": 1, "verdict": "fixed", "note": "guarded now"}])
+    fake = FakeLlm([answer, _read_app(), answer])
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
+    assert row is not None
+    assert row.status == "done"
+    assert "you have not read src/app.py" in str(fake.requests[1].messages[-1]["content"])
