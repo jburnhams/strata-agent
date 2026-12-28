@@ -235,6 +235,10 @@ MARKER_CODE = " [Marker's code, which the learner is never shown: "
 Marker = Callable[[str, Mapping[str, Any]], Mapping[str, Any]]
 
 
+class WrongShape(ValueError):
+    """The answer cannot be read as one the board could send: the writer's slip, not a wrong answer or a broken marker."""
+
+
 def _tile_named(r: Mapping[str, Any], k: Mapping[str, Any], name: str) -> Json | None:
     """The one keyed tile whose word, as ShowRound prints it, is `name` (any case)."""
     want = name.strip().casefold()
@@ -300,7 +304,7 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
                 # The blind shape, never the key's example: it can be the answer, and this attempt is not yet recorded.
                 blind_shape = cast(Json, r.get("blind") or {}).get("response_shape")
                 shape = json.dumps(blind_shape, ensure_ascii=False) if blind_shape else "ShowRound describes"
-                raise ValueError(f"this round takes a JSON object, in the shape ShowRound gives ({shape})")
+                raise WrongShape(f"this round takes a JSON object, in the shape ShowRound gives ({shape})")
             # A game is played turn by turn on its board; nothing here can play it, so no answer is a wrong one.
             if str(cast(Json, k["generator"]).get("ref")) == "strata.maths.game_engine":
                 return False, "Not marked: a game round is played on its board and cannot be answered from here."
@@ -316,7 +320,7 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
             # not a wrong answer: refused like any other malformed answer, so nothing records it as an attempt.
             if verdict["reason"] == "invalid_value":
                 blind_shape = cast(Json, r.get("blind") or {}).get("response_shape")
-                raise ValueError(
+                raise WrongShape(
                     "that is not the shape the board sends; answer in the shape ShowRound gives, with JSON numbers where "
                     f"it says <number> and as many list entries as the round needs: {json.dumps(blind_shape, ensure_ascii=False)}"
                 )
@@ -325,21 +329,21 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
         if k.get("answer") is None:  # a kit from a Flashtap that cannot mark: say so, never call an answer wrong
             return False, "Not marked: this round's kit holds no answer. Judge it from ShowRound and Screenshot."
         given = "+".join(map(str, cast(list[Any], answer))) if isinstance(answer, list) else str(answer)
-        if str(k["answer"]) not in given and _by_ids(r, given) != given:
+        if not _says(given, k["answer"]):
             given = _by_ids(r, given)
         if sorted(given.split("+")) == sorted(str(k["answer"]).split("+")):
             return True, str(k.get("done_feedback") or "")
         slips = cast(Json, cast(Json, k.get("key") or {}).get("distractors") or {})
         return False, f"Not yet. ({slips[given]})" if given in slips else "Not yet."
     if not isinstance(answer, dict):
-        raise ValueError("a place round takes {place id: [piece ids]}")
+        raise WrongShape("a place round takes {place id: [piece ids]}")
     placed = cast(dict[str, Any], answer)
     used: set[str] = set()  # a piece is one thing: it sits in one place, once
     for p in cast(list[Json], k["places"]):
         want: Any = placed.get(p["id"]) or []
         if isinstance(want, str):  # one piece named by itself ("n0"), not in a list: the intent is clear
             want = [want]
-        got = [str(x) for x in cast(list[Any], want)]
+        got = [x if (x := str(v)) in p["takes"] else _by_ids(r, x) for v in cast(list[Any], want)]  # or its word
         if len(got) != p["holds"] or len(set(got)) != len(got) or not set(got) <= set(p["takes"]) or used & set(got):
             return False, "Not yet."
         used.update(got)

@@ -394,9 +394,11 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
             return r
         try:
             ok, said = kitlib.judge(r, args.get("answer"), marker)
-        except ValueError as e:
+        except kitlib.WrongShape as e:
             rid = str(r["id"])
             sess.refused[rid] = sess.refused.get(rid, 0) + 1
+            return _err(str(e))
+        except ValueError as e:
             return _err(str(e))
         right = None if said.startswith(kitlib.NOT_MARKED) else ok
         sess.tried.setdefault(str(r["id"]), right)  # the first attempt is the evidence: later ones are learning the key
@@ -436,9 +438,10 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                 return _err(f"the solver could not run: {e}")
             try:
                 ok, said = kitlib.judge(r, got.get("answer"), marker)
-            except ValueError:
-                # A tile that is not there disagrees; an answer in an unreadable shape says nothing about the key.
-                ok, said = False, "" if r["key"]["kind"] in ("choose", "place") else kitlib.NOT_MARKED
+            except kitlib.WrongShape:  # an answer in an unreadable shape says nothing about the key
+                ok, said = False, kitlib.NOT_MARKED
+            except ValueError:  # a tile that is not there disagrees
+                ok, said = False, ""
             got["agrees_with_key"] = None if said.startswith(kitlib.NOT_MARKED) else ok
             sess.solves[rid] = got
         return ToolResult(text=json.dumps(sess.solves[rid], ensure_ascii=False))

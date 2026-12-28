@@ -31,8 +31,8 @@ def _with_sign(step: dict[str, Any]) -> dict[str, Any]:
 def _numbers(value: Any) -> Any:
     if isinstance(value, list):
         return [_numbers(v) for v in cast("list[Any]", value)]
-    if isinstance(value, str) and re.fullmatch(r"\s*-?\d+\s*", value):
-        return int(value)
+    if isinstance(value, str) and re.fullmatch(r"\s*-?\d+(\.\d+)?\s*", value):
+        return float(value) if "." in value else int(value)
     return value
 
 

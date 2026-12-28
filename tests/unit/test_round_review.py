@@ -822,6 +822,46 @@ def test_answers_written_another_way_are_read() -> None:
     }
     assert kitlib.judge(order, "di+gg")[0]
     game = {"key": {"kind": "sort", "generator": {"ref": "strata.maths.game_engine"}}}
-    assert kitlib.judge(game, {"events": []})[1].startswith(kitlib.NOT_MARKED)
+    marked = lambda rid, response: {"correct": False, "reason": "tampered"}  # noqa: E731
+    assert "played on its board" in kitlib.judge({"id": "g", **game}, {"events": []}, marked)[1]
+    placed = {
+        "blind": {"pieces": [{"id": "p1", "word": "one"}, {"id": "apple", "word": "pear"}]},
+        "key": {"kind": "place", "places": [{"id": "a", "holds": 1, "takes": ["p1"]}]},
+    }
+    assert kitlib.judge(placed, {"a": ["one"]})[0]
+    sort = {"blind": {"options": [{"id": "a", "word": "apple"}]}, "key": {"kind": "sort", "answer": "a"}}
+    assert kitlib.judge(sort, "apple")[0]
+    with pytest.raises(kitlib.WrongShape):
+        kitlib.judge(placed, "one")
     canvas = {"kind": "canvas", "events": [{"type": "stroke", "points": [["200", "300"]]}]}
     assert shapes.fit(canvas, canvas, {})["events"][0]["points"] == [[200, 300]]
+    exact = {"kind": "canvas", "events": [{"at": ["200.5", "300"]}]}
+    assert shapes.fit(exact, exact, {})["events"][0]["at"] == [200.5, 300]
+
+
+def test_two_refused_shapes_unlock_the_key_and_say_nothing_of_it(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    answer = {"answer": "p1", "sure": True, "also_possible": [], "reason": "?"}
+    sess = _session(kit_dir, solve=lambda p, m: dict(answer))
+    said = _run(sess, "Solve", db_session, tmp_path, round="order-x-s1").text
+    assert json.loads(said)["agrees_with_key"] is None  # not an arrangement, so no disagreement
+    for _ in range(2):
+        assert "Attempt the round first" in _run(sess, "ShowKey", db_session, tmp_path, round="order-x-s1").text
+        assert "place id" in _run(sess, "Attempt", db_session, tmp_path, round="order-x-s1", answer="p1").text
+    assert "Right arrangement" in _run(sess, "ShowKey", db_session, tmp_path, round="order-x-s1").text
+    assert sess.tried["order-x-s1"] is None
+    # an unknown tile is a slip of another kind and unlocks nothing
+    for _ in range(2):
+        _run(sess, "Attempt", db_session, tmp_path, round="counting-L0-s11", answer="zz")
+    assert "Attempt the round first" in _run(sess, "ShowKey", db_session, tmp_path, round="counting-L0-s11").text
+
+
+def test_the_markers_code_is_kept_apart_from_what_a_learner_hears(
+    kit_dir: Path, db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sess = _session(kit_dir)
+    monkeypatch.setattr(kitlib, "judge", lambda r, a, m=None: (False, f"Not yet.{kitlib.MARKER_CODE}extra]"))
+    got = json.loads(_run(sess, "Attempt", db_session, tmp_path, round="counting-L0-s11", answer="n3").text)
+    assert got["said"] == "Not yet."
+    assert got["marker_code_not_shown_to_learners"] == "extra"
