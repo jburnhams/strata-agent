@@ -116,8 +116,32 @@ Readers reject the same faults again and again, so clear these before the first 
   a word with the question, or is said aloud before the tap. An aid that speaks the answer (`read_aloud`, `say_on_hover`)
   is itself the fault, so turning it off on that step is a fix, not hiding a problem;
 - a wrong tile is also arguably right, or a rule in a hint is stated as absolute when it has exceptions;
-- later steps do not take an aid away or ask anything new;
+- later steps do not climb: nothing new is asked, and they take no aid away, add no tiles or decoys and use no harder
+  words (if the brief says never to remove an aid, climb the other ways);
 - the wrong-tap line does not say what is wrong with the tile tapped, or the line does not suit that step's question.
+
+Learned from earlier drafts:
+- Choose the generator by what it can ask, not by its name (in `capabilities`, a ref's `params_schema` is printed before
+  its ref line). If the skill asks to count, say, build, draw, place or order, or needs a sound, number range or method,
+  check early that a generator's answer can do that; if none can, file `RequestGeneratorChange` and block, or narrow only
+  as far as the brief allows. Do not swap to a generator that asks something else.
+- Wrong tiles must not be ruled out by length, a letter or a word match: vary longer and shorter, give a spelling or sound
+  step wrong tiles with the same letters saying a different sound and the same number of syllables, and do not print in the
+  question the word or letters that pick the answer. With only two tiles, check the premise of one does not name the other's
+  place. `check` does not find these: look for them yourself.
+- Ages 4 to 7: words a learner knows when heard, plain short tiles, no grammar terms such as "root word", a picture on every
+  tile where one fits, the answer in varied positions and each wrong tile its own hint. Test every rule you state against
+  the words used; no absolute rule that is false for one of them. One spelling feature per step, with words that break a
+  "always write this" habit. A spelling rule with a choice (double a letter or not) needs the other case in every step.
+- A build step offers a real choice each time, with no non-word decoys, and hints true of every word in the step.
+- If `read_aloud` speaks the tiles and the skill is reading them, turn it off from the first step, not partway.
+- `strata.maths` steps with fixed rows give the same round on every seed: give each step a pool of three or more.
+- Wording: use only the placeholders the capability declares, and do not override a line the generator writes per tapped
+  tile with one that names no tile. A replaced line must be true in every round. Before saying wording is ignored, fill the
+  field and look at `preview`. For a dictation spelling, show the picture, say the word (or "more than one ..." for a
+  plural) and say so in your summary.
+- A dossier's `unaided` step is one with `read_aloud` and `say_on_hover` both off; `heard` is one that hides the shown cue.
+- The readers may each be called only a few times, so check every step for all of the above before the first reading.
 
 Never get a pass by hiding a problem. Do not remove or water down wording, a step, an aid, a choice, a trap or a level of
 difficulty only to silence a finding, and do not swap a line that names what was tapped for a vaguer one. A person must be
@@ -1162,7 +1186,9 @@ SANITY_PROMPT = """You are the last check on a universal round template for a le
 England. Below are sample rounds exactly as the game draws them, then what each tap says. Be strict but fair; a trivial style
 preference is not a problem. {words} The prompt and feedback lines are
 templates shared by every word, so a grammar slip that only some words cause (a plural such as "scissors", "a"/"an") cannot be
-cured in the template wording: mention it in problems but do not fail for it. Answer: wording_clear (every printed and said
+cured in the template wording: mention it in problems but do not fail for it. A wrong tile with the same letters saying
+another sound is a deliberate contrast and in scope for the skill. Do not ask for an aid to be removed where the brief says
+later steps keep it. Answer: wording_clear (every printed and said
 line is clear and natural for that age; British English), nothing_given_away (the printed prompt does not hand over the
 answer; the wrong-tap lines do not mislead), feedback_teaches (a wrong tap says something true and kind that helps),
 safe_and_true (nothing frightening; any fact is true), problems (each in a few words), verdict (pass, review for a real doubt,
