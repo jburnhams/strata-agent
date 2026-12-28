@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**Round review screenshots show the rounds being reviewed.** Asked: review the word rounds; the reviewer reported that "stick" showed a loaf of bread. The screenshot server's throwaway home had no word lists, so it drew other words for the same seeds.
+
+- `authoring/kinds/round_template.py`: `make_kit` copies the word lists into the throwaway home.
+
 **Six shared faults the authoring and review agents reported.** Asked: fix the harness problems found in the agents' problem reports, learnings and retrospectives.
 
 - Round review `Attempt`: a bare string is no longer compared with a key only the game can mark (it was recorded as a wrong first try); a tile may be named by its word and a paint by its label; the error and `ShowRound` show the shape (`roundreview/kit.py`, `shapes.py`).
