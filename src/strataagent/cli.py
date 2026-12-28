@@ -292,9 +292,7 @@ def cmd_review_odds(a: argparse.Namespace) -> int:
     if not members:
         print(f"{group!r} is not an acp group", file=sys.stderr)
         return 2
-    efforts = list(
-        dict.fromkeys(e if e not in ("", "none") else "low" for e in settings.review_effort_paid().split("|"))
-    )
+    efforts = armodds.agent_efforts(settings.review_effort_paid().split("|"))
     with db.session() as s:
         seen = armodds.history(s)
     print(f"{group}: first reviews of the last {armodds.WINDOW_DAYS} days, plans taken as equally unused")

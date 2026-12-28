@@ -34,7 +34,7 @@ from strataagent import acp_gate, llm
 from strataagent.acp_agents import HOLD_S, OPENCODE_PREFIXES, SERVER, Agent, Usage, UsageReader, agent_for, is_agent_id
 from strataagent.acp_gate import Gate, Places
 from strataagent.acp_groups import Limits, Member
-from strataagent.armodds import Arm
+from strataagent.armodds import Arm, agent_efforts
 
 log = logging.getLogger(__name__)
 
@@ -461,10 +461,7 @@ class AcpClient:
 
     def _efforts(self, member: Member, req: llm.LlmRequest) -> dict[str, float]:
         """The efforts this member may be set to, with their weights. `none` and the model's own are the agents' least, `low`."""
-        choices = (
-            [member.effort] if member.effort else [c if c not in ("", "none") else "low" for c in req.effort_choices]
-        )
-        efforts = list(dict.fromkeys(choices))
+        efforts = [member.effort] if member.effort else agent_efforts(req.effort_choices)
         arms = [(member.model, e) for e in efforts]
         return dict(zip(efforts, self.odds(arms) if self.odds else [1.0] * len(arms), strict=True))
 
