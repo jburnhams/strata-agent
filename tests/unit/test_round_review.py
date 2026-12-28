@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from strata_python.clients import models as sm
 
 from strataagent import artifacts, llm
-from strataagent.roundreview import findings, harness, saved
+from strataagent.roundreview import findings, harness, saved, shapes
 from strataagent.roundreview import kit as kitlib
 
 PNG = base64.b64decode(
@@ -810,3 +810,18 @@ def test_an_answer_in_the_wrong_shape_is_refused_and_a_tile_may_be_named_by_its_
         "key": {"kind": "choose", "options": [{"id": "a", "correct": True, "feedback": "Yes!"}]},
     }
     assert kitlib.judge(tiles, "cat") == (True, "Yes!")
+
+
+def test_answers_written_another_way_are_read() -> None:
+    clock = {"key": {"kind": "choose", "options": [{"id": "t_0825", "correct": True, "feedback": "Yes."}]}}
+    for said in ("8:25", {"hours": 8, "minutes": 25}, {"clock": {"hours": 8, "minutes": 25}}):
+        assert kitlib.judge(clock, said) == (True, "Yes.")
+    order = {
+        "blind": {"pieces": [{"id": "t0", "word": "di"}, {"id": "t1", "word": "gg"}]},
+        "key": {"kind": "order", "answer": "t0+t1"},
+    }
+    assert kitlib.judge(order, "di+gg")[0]
+    game = {"key": {"kind": "sort", "generator": {"ref": "strata.maths.game_engine"}}}
+    assert kitlib.judge(game, {"events": []})[1].startswith(kitlib.NOT_MARKED)
+    canvas = {"kind": "canvas", "events": [{"type": "stroke", "points": [["200", "300"]]}]}
+    assert shapes.fit(canvas, canvas, {})["events"][0]["points"] == [[200, 300]]

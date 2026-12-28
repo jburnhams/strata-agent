@@ -191,6 +191,7 @@ class ReviewSession:
     listen_fn: ListenFn = models_listen
     solve_fn: SolveFn = models_solve
     tried: dict[str, bool | None] = field(default_factory=lambda: {})  # round id -> first attempt right; None: unmarked
+    refused: dict[str, int] = field(default_factory=lambda: {})  # round id -> answers refused for their shape
     keyed: set[str] = field(default_factory=lambda: set())
     seen: set[str] = field(default_factory=lambda: set())
     solves: dict[str, dict[str, Any]] = field(default_factory=lambda: {})
@@ -394,24 +395,24 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
         try:
             ok, said = kitlib.judge(r, args.get("answer"), marker)
         except ValueError as e:
+            rid = str(r["id"])
+            sess.refused[rid] = sess.refused.get(rid, 0) + 1
             return _err(str(e))
         right = None if said.startswith(kitlib.NOT_MARKED) else ok
         sess.tried.setdefault(str(r["id"]), right)  # the first attempt is the evidence: later ones are learning the key
-        return ToolResult(
-            text=json.dumps(
-                {
-                    "right": right,
-                    "said": said,
-                    "first_attempt_right": sess.tried[str(r["id"])],
-                },
-                ensure_ascii=False,
-            )
-        )
+        said, coded, code = said.partition(kitlib.MARKER_CODE)
+        out = {"right": right, "said": said, "first_attempt_right": sess.tried[str(r["id"])]}
+        if coded:
+            out["marker_code_not_shown_to_learners"] = code.removesuffix("]")
+        return ToolResult(text=json.dumps(out, ensure_ascii=False))
 
     def show_key(_c: ToolContext, args: dict[str, Any]) -> ToolResult:
         r = pick(args)
         if isinstance(r, ToolResult):
             return r
+        # Two refused shapes: the board cannot be answered from here, and the round would otherwise stay locked for good.
+        if sess.refused.get(str(r["id"]), 0) >= 2:
+            sess.tried.setdefault(str(r["id"]), None)
         if str(r["id"]) not in sess.tried:
             return _err("Attempt the round first: your own answer, before the key, is the evidence.")
         sess.keyed.add(str(r["id"]))
@@ -436,7 +437,8 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
             try:
                 ok, said = kitlib.judge(r, got.get("answer"), marker)
             except ValueError:
-                ok, said = False, ""
+                # A tile that is not there disagrees; an answer in an unreadable shape says nothing about the key.
+                ok, said = False, "" if r["key"]["kind"] in ("choose", "place") else kitlib.NOT_MARKED
             got["agrees_with_key"] = None if said.startswith(kitlib.NOT_MARKED) else ok
             sess.solves[rid] = got
         return ToolResult(text=json.dumps(sess.solves[rid], ensure_ascii=False))

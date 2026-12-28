@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**The round reviewer reads answers written another way.** Asked: fix the reports of the answer format shown differing from what is marked.
+
+- `roundreview/kit.py`: a clock tile answers to "8:25", pieces answer to their words, game rounds are not marked, and a refused shape is shown again.
+- `roundreview/shapes.py`: canvas coordinates written as strings are numbers.
+- `roundreview/harness.py`: the marker's code is kept apart from the learner's words, two refused shapes unlock the key, and an unreadable solver answer is not a disagreement.
+
 **Advice learned by earlier runs is now in the author and reviewer prompts.** Asked: put the learned advice from the open learnings and reports into the prompts.
 
 - `authoring/kinds/round_template.py`: the author gets advice on choosing a generator, wrong tiles that give the answer away, wording and reading load, and aids; the sanity reader is told a same-letters, other-sound tile is in scope and not to remove an aid the brief keeps.
