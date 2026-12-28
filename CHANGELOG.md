@@ -8,6 +8,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 - **new** `made/models/trees_1.py`: oak, birch, willow, poplar, apple and spruce trees and three bushes, lumpy foliage with leaves standing off it.
 
+**Reviews can run a pull request's tests and code, in a box.** Asked: introduce the proposed abilities to a proportion of reviews.
+
+- A `RunCode` tool: a shell command under `bwrap` with no network, no home folder and no tokens, dependencies installed from the lock files without running the pull request's code. Off without a share in `review_tool_shares`.
+
 **Reviews can read the libraries a repository depends on.** Asked: introduce the proposed abilities to a proportion of reviews.
 
 - A `Dependency` tool: the source of a library at the version the lock file pins, fetched from PyPI, npm, crates.io or a `jburnhams` repository, hash checked and never run. Off without a share in `review_tool_shares`.

@@ -120,3 +120,29 @@ def test_a_drawn_pull_request_is_held_to_the_longer_limits(tmp_path: Path) -> No
         )
         assert pipeline.limits_for(rt, data, "m") == [("m", limit)]
         assert pipeline.context_facts(rt, data)["context_limit"] == limit
+
+
+def test_formats_nodes_and_differences(ws: RepoView, db_session: Session) -> None:
+    assert query.parse("a.jsonl", b'{"a": 1}\n\n{"a": 2}\n') == [{"a": 1}, {"a": 2}]
+    assert query.parse("a.tsv", b"x\ty\n1\t2\n") == [{"x": "1", "y": "2"}]
+    assert query.pick({"a": {"b": {"c": 1}, "d": {}}}, "a.*.c") == [1]
+    with pytest.raises(query.Unreadable, match="needs an object or a list"):
+        query.pick({"a": 1}, "a.*")
+    columns, rows = query.rows_of({"k": {"n": 2**70, "o": {"p": 1}}, "j": 3})
+    assert columns == ["key", "n", "o", "value"]
+    assert rows[0][1:3] == [str(2**70), '{"p": 1}']
+    assert query.changes("a.json", {"a": 1, "b": 2}, {"a": 3, "c": 4}).splitlines() == [
+        "3 keys differ",
+        "added    c: 4",
+        "removed  b: 2",
+        "changed  a: 1 -> 3",
+    ]
+    npm = {"packages": {"": {}, "node_modules/a": {"version": "1"}}}
+    assert query.changes("package-lock.json", npm, {"packages": {}}) == "1 packages differ\nremoved  a 1"
+    moved = {"package": [{"name": "g", "version": "1", "source": {"git": "u#" + "b" * 40}}]}
+    assert "added    g 1 @bbbbbbbbbb" in query.changes("uv.lock", {"package": []}, moved)
+    many = query.changes("a.json", [], list(range(query.MAX_CHANGES + 5)))
+    assert many.endswith("[5 more: narrow with `pointer`]")
+    wide = ask(ws, db_session, path="words.json", pointer="words", sql="SELECT printf('%.*c', 900, 'x') FROM t")
+    assert "[cut]" in wide.text
+    assert "there: list of 3" in ask(ws, db_session, path="words.json", pointer="words.9").text

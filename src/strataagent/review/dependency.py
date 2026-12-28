@@ -70,6 +70,7 @@ class Pin:
     git: str = ""  # `https://github.com/owner/repo`
     commit: str = ""
     top: bool = True  # npm: installed at the top of node_modules
+    subdirectory: str = ""  # a git dependency's package below the repository root
 
     def label(self) -> str:
         return f"{self.name} {self.version}" + (f" @{self.commit[:10]}" if self.commit else "")
@@ -103,6 +104,7 @@ def _python_pin(lock: str, e: dict[str, Any]) -> Pin:
         digest=str(chosen.get("hash") or ""),
         git=git,
         commit=commit,
+        subdirectory=m[1] if (m := re.search(r"[?&]subdirectory=([\w./-]+)", str(source.get("git") or ""))) else "",
     )
 
 
@@ -143,6 +145,26 @@ def pins_of(lock: str, text: str) -> Iterator[Pin]:
             yield Pin("rust", name, version, lock, url=url, digest=digest, git=git, commit=commit)
     except (ValueError, AttributeError, TypeError, KeyError):
         log.info("%s does not parse as a lock file", lock)
+
+
+def from_registry(url: str) -> bool:
+    """Whether `url` is https on one of the public registries' file hosts, with nothing that would send it elsewhere."""
+    try:
+        got = urllib.parse.urlsplit(url)
+        return got.scheme == "https" and got.hostname in HOSTS and not got.username and not got.port
+    except ValueError:
+        return False
+
+
+def lock_urls(text: str) -> Iterator[str]:
+    """Every `url` in a uv lock file: each wheel and sdist, not only the one `pins_of` would read, and direct URL sources."""
+    for m in re.finditer(r'\b(?:url|registry) = "([^"]*)"', text):
+        url = m[1]
+        yield url.replace("https://pypi.org/simple", "https://files.pythonhosted.org/simple")
+
+
+def subdirectory(pin: Pin) -> str:
+    return f"#subdirectory={pin.subdirectory}" if pin.subdirectory else ""
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -300,8 +322,7 @@ class Dependencies:
         return RepoView(co=Checkout(path=folder, url="", head_sha=head, base_sha=head), numbered=self.ws.numbered)
 
     def _unpacked(self, pin: Pin, to: Path) -> None:
-        url = urllib.parse.urlsplit(pin.url)
-        if url.scheme != "https" or url.hostname not in HOSTS or url.username or url.port:
+        if not from_registry(pin.url):
             raise Unavailable(
                 f"{pin.label()} is not from a public registry this tool reads ({pin.url or 'no file in ' + pin.lock})."
             )

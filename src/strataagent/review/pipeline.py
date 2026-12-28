@@ -46,6 +46,7 @@ from strataagent.review import (
     post,
     reported,
     reveal,
+    runbox,
     shares,
     toolnotes,
 )
@@ -274,7 +275,9 @@ def workdir_for(rt: ReviewRuntime, repo: str, number: int, head_sha: str, attemp
 
 
 def remove_tree(path: Path) -> None:
-    """Delete a checkout; git writes read-only pack files, which on Windows `rmtree` will not remove by itself."""
+    """Delete a checkout; git writes read-only pack files, which on Windows `rmtree` will not remove by itself. The checkout's `RunCode` box beside it goes too."""
+    if (box := runbox.box_of(path)).is_dir():
+        remove_tree(box)
     for root, dirs, files in os.walk(path):
         for name in (*dirs, *files):
             # follow_symlinks=False: never chmod what a link points at (a checkout is untrusted content).
@@ -791,7 +794,10 @@ def review_stage(
         if rt.report_findings:
             tools.insert(-1, make_report_findings(ws.diff, max_findings=rt.max_findings))
         now = shares.effective(shares_for(rt, data), force=["run_python"] if rt.sandbox else [])
-        tools.insert(-1, make_dependency(dependencies_for(rt, ws, str(data["repo"]))))  # withheld by its share
+        deps = dependencies_for(rt, ws, str(data["repo"]))
+        tools.insert(-1, make_dependency(deps))  # withheld by its share
+        if runbox.available():
+            tools.insert(-1, runbox.make_run_code(runbox.RunBox(ws, runbox.box_of(ws.co.path), deps)))  # and by its
         if codetools.chosen(now, data, engine_for(rt, data)):
             for spec in reversed(codetools.make_run_python(ws, engine_for(rt, data))):
                 tools.insert(-1, spec)  # before `Complete`, which stays last
