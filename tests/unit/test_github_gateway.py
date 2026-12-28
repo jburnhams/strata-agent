@@ -1,7 +1,9 @@
 """The GitHub gateway over real sockets, with a real local server standing in for GitHub."""
 
+import argparse
 import contextlib
 import datetime
+import gzip
 import http.client
 import json
 import socket
@@ -16,7 +18,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from strataagent import settings
-from strataagent.githubgateway import local, policy, server, usage
+from strataagent.githubgateway import cli, local, policy, server, usage
 from strataagent.review.github import ReviewGitHub
 
 QUERY = json.dumps({"query": "query { viewer { login } }"}).encode()
@@ -251,3 +253,121 @@ def test_repositories_are_listed_once_an_hour_and_searched(stub: Any, gateway: s
     assert len(calls) == 1
     status, _, data = call(port, "GET", "/_local/nothing")
     assert (status, "message" in json.loads(data)) == (404, True)
+
+
+def test_local_answers_through_the_gateway_with_the_callers_or_gh_login(
+    stub: Any, gateway: server.Gateway, port: int
+) -> None:
+    status, _, data = call(port, "GET", "/_local/pr?ref=o/r%231")
+    assert status == 502  # the stub's answer has no `data`
+    assert "message" in json.loads(data)
+    assert call(port, "GET", "/_local/repos", headers={"Authorization": ""})[0] == 401
+    tokens = iter(["abc"])
+    gateway.token_source = lambda: next(tokens)
+    assert gateway.token() == gateway.token() == "abc"
+    stub.remaining = 0
+    call(port, "GET", "/repos/o/r/x")
+    stub.used = 0
+    gateway.state.allowances[(policy.identity("Bearer one"), "graphql")] = policy.Allowance(
+        5000, 0, 5000, time.time() + 60
+    )
+    assert call(port, "GET", "/_local/prs")[0] == 403
+    assert call(port, "POST", "/graphql", QUERY)[0] == 403
+    assert call(port, "POST", "/graphql", MUTATION)[0] == 403
+
+
+def test_open_pull_requests_are_read_page_by_page() -> None:
+    pages = [{"hasNextPage": True, "endCursor": "1"}, {"hasNextPage": False}]
+    asked: list[str] = []
+
+    def graphql(_query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        asked.append(variables["q"])
+        return {"search": {"nodes": [node(len(asked))], "pageInfo": pages[len(asked) - 1]}}
+
+    api = local.LocalApi()
+    status, out = api.handle("/_local/prs?repo=o/r", "me", graphql, lambda: 0)
+    assert status == 200
+    assert [p["number"] for p in cast(list[dict[str, Any]], out["prs"])] == [1, 2]
+    assert "repo:o/r" in asked[0]
+    assert api.handle("/_local/prs?repo=bad", "me", graphql, lambda: 0)[0] == 400
+    assert api.handle("/_local/pr", "me", graphql, lambda: 0)[0] == 400
+    assert api.handle("/_local/pr?ref=o/r%231&timeout=x", "me", graphql, lambda: 0)[0] == 400
+    assert api.handle("/_local/repos/o/none", "me", _no_repos, lambda: 0)[0] == 404
+
+
+def _no_repos(_query: str, _variables: dict[str, Any]) -> dict[str, Any]:
+    return {"viewer": {"repositories": {"nodes": [], "pageInfo": {"hasNextPage": False}}}}
+
+
+def test_downloads_stream_through_and_an_unreachable_host_is_a_502(stub: Any, port: int) -> None:
+    status, _, data = call(port, "GET", "/rate_limit")
+    assert (status, json.loads(data)) == (200, {"n": 1})
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request("POST", "/repos/o/r/x", body=iter([b"ab", b"cd"]), headers={"Authorization": "a"}, encode_chunked=True)
+    assert conn.getresponse().status == 200
+    assert stub.seen[-1][3] == b"abcd"
+    down = server.Gateway(lambda _host: http.client.HTTPConnection("127.0.0.1", 1))
+    srv = server.TcpServer(0, down)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert call(srv.server_address[1], "GET", "/repos/o/r")[0] == 502
+        assert call(srv.server_address[1], "GET", "http://elsewhere/x", headers={"Host": "127.0.0.1"})[0] == 400
+    finally:
+        srv.shutdown()
+
+
+def test_a_secondary_limit_holds_the_token_and_the_cache_is_bounded() -> None:
+    state = policy.State(clock=lambda: 100.0)
+    state.observe("a", 403, {"Retry-After": "30"})
+    refused = state.refusal("a", "core", background=False)
+    assert refused
+    assert refused[1] == 130.0
+    big = b"x" * policy.MAX_ENTRY
+    for i in range(policy.MAX_CACHE // policy.MAX_ENTRY + 3):
+        state.put(str(i), policy.Entry(200, [], big, 0.0), state.generation)
+    assert state.size <= policy.MAX_CACHE
+    assert state.get("0") is None
+    state.put("late", policy.Entry(200, [], b"", 0.0), state.generation - 1)
+    assert state.get("late") is None
+    state.put("kept", policy.Entry(200, [], b"", 5.0, etag="e"), state.generation)
+    state.wrote()
+    assert [e.stored for e in state.cache.values()] == [0.0]
+    assert server.has_errors(b"not json")
+    assert not server.has_errors(gzip.compress(b'{"data": 1}'))
+    assert server.default_socket().endswith("strata-github.sock")
+
+
+def test_the_commands_serve_and_report(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    @contextlib.contextmanager
+    def session() -> Generator[Session]:
+        yield db_session
+
+    @contextlib.contextmanager
+    def sessions() -> Generator[Any]:
+        yield session
+
+    monkeypatch.setattr(cli.db, "session", session)
+    monkeypatch.setattr(cli.db, "sessions", sessions)
+    served: list[tuple[str, int]] = []
+
+    def serve(path: str, port: int, _sessions: Any) -> None:
+        stop = threading.Event()
+        threading.Timer(0.3, stop.set).start()
+        real(path, 0, session, flush_every=0.1, stop=stop)
+        served.append((path, port))
+
+    real = server.serve
+    monkeypatch.setattr(cli.server, "serve", serve)
+    parser = argparse.ArgumentParser()
+    cli.add_parser(parser.add_subparsers())
+    a = parser.parse_args(["github", "gateway", "--socket", str(tmp_path / "g"), "--port", "1"])
+    assert a.fn(a) == 0
+    assert served == [(str(tmp_path / "g"), 1)]
+    u = usage.Usage()
+    u.record("x.service", "core", "GET /a", cost=1)
+    u.flush(session)
+    a = parser.parse_args(["github", "usage", "--by", "hour"])
+    assert a.fn(a) == 0
+    assert "[core]" in capsys.readouterr().out
