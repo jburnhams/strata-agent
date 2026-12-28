@@ -11,7 +11,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,7 +20,7 @@ from strata_python.gitrepo import Checkout, CheckoutError, checkout
 
 from strataagent import repotools
 from strataagent.repotools import RepoView, err
-from strataagent.review.dependency import Unavailable
+from strataagent.review.dependency import Unavailable, prune
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 log = logging.getLogger(__name__)
@@ -72,7 +71,7 @@ class Siblings:
             sha = str(self.get(f"/repos/{slug}/commits/{branch}")["sha"])
         except Exception as e:
             raise Unavailable(f"the head of {slug}'s {branch} cannot be read.") from e
-        self._prune()
+        prune(self.cache, KEEP_S)
         dest = self.cache / f"{owner}-{name}-{sha[:16]}"
         if not (dest / ".git").is_dir():
             self.cache.mkdir(parents=True, exist_ok=True)
@@ -93,16 +92,6 @@ class Siblings:
         got = (RepoView(co=co), f"{slug}@{sha[:8]}")
         self._views[name] = got
         return got
-
-    def _prune(self) -> None:
-        if not self.cache.is_dir():
-            return
-        for old in self.cache.iterdir():
-            try:
-                if time.time() - old.stat().st_mtime > KEEP_S:
-                    shutil.rmtree(old, ignore_errors=True)
-            except OSError:
-                continue
 
 
 FACTORIES: dict[str, Callable[[RepoView], ToolSpec]] = {
