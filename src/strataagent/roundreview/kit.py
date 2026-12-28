@@ -339,11 +339,22 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
         raise WrongShape("a place round takes {place id: [piece ids]}")
     placed = cast(dict[str, Any], answer)
     used: set[str] = set()  # a piece is one thing: it sits in one place, once
+    blind = cast(Json, r.get("blind") or {})
+    words = {
+        str(t["id"]): str(t.get("word") or "").casefold()
+        for t in cast(list[Json], [*(blind.get("options") or []), *(blind.get("pieces") or [])])
+    }
     for p in cast(list[Json], k["places"]):
         want: Any = placed.get(p["id"]) or []
         if isinstance(want, str):  # one piece named by itself ("n0"), not in a list: the intent is clear
             want = [want]
-        got = [x if (x := str(v)) in p["takes"] else _by_ids(r, x) for v in cast(list[Any], want)]  # or its word
+        got: list[str] = []
+        for v in cast(list[Any], want):
+            x = str(v)
+            if x not in words and x not in p["takes"]:  # an id is never read as a word: it names that piece
+                # Its word: any piece of that word still free, as two "l" tiles are one letter to whoever places them.
+                x = next((i for i in p["takes"] if words.get(i) == x.casefold() and i not in used and i not in got), x)
+            got.append(x)
         if len(got) != p["holds"] or len(set(got)) != len(got) or not set(got) <= set(p["takes"]) or used & set(got):
             return False, "Not yet."
         used.update(got)

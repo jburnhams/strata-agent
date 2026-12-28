@@ -829,6 +829,15 @@ def test_answers_written_another_way_are_read() -> None:
         "key": {"kind": "place", "places": [{"id": "a", "holds": 1, "takes": ["p1"]}]},
     }
     assert kitlib.judge(placed, {"a": ["one"]})[0]
+    spelt = {
+        "blind": {"pieces": [{"id": "l1", "word": "l"}, {"id": "l2", "word": "l"}, {"id": "x0", "word": "z"},
+                             {"id": "t0", "word": "x0"}]},
+        "key": {"kind": "place", "places": [{"id": "a", "holds": 1, "takes": ["l1", "l2"]},
+                                            {"id": "b", "holds": 1, "takes": ["l1", "l2"]},
+                                            {"id": "c", "holds": 1, "takes": ["t0"]}]},
+    }  # fmt: skip
+    assert kitlib.judge(spelt, {"a": ["l"], "b": ["l"], "c": ["t0"]})[0]
+    assert not kitlib.judge(spelt, {"a": ["l"], "b": ["l"], "c": ["x0"]})[0]  # the piece x0, not the word
     sort = {"blind": {"options": [{"id": "a", "word": "apple"}]}, "key": {"kind": "sort", "answer": "a"}}
     assert kitlib.judge(sort, "apple")[0]
     with pytest.raises(kitlib.WrongShape):
@@ -854,6 +863,21 @@ def test_two_refused_shapes_unlock_the_key_and_say_nothing_of_it(
     # an unknown tile is a slip of another kind and unlocks nothing
     for _ in range(2):
         _run(sess, "Attempt", db_session, tmp_path, round="counting-L0-s11", answer="zz")
+    assert "Attempt the round first" in _run(sess, "ShowKey", db_session, tmp_path, round="counting-L0-s11").text
+
+
+def test_a_marker_that_fails_unlocks_nothing(
+    kit_dir: Path, db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(r: Any, a: Any, m: Any = None) -> tuple[bool, str]:
+        raise ValueError("Flashtap could not mark it")
+
+    monkeypatch.setattr(kitlib, "judge", broken)
+    sess = _session(kit_dir)
+    for _ in range(3):
+        assert (
+            "could not mark" in _run(sess, "Attempt", db_session, tmp_path, round="counting-L0-s11", answer="n3").text
+        )
     assert "Attempt the round first" in _run(sess, "ShowKey", db_session, tmp_path, round="counting-L0-s11").text
 
 
