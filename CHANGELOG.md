@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**Late review findings on the answer formats.** Asked: fix the answer format reports; these arrived as #313 merged.
+
+- `roundreview/kit.py`: a piece named by id is never also taken for another piece's word, spaces round a word are ignored, and a marker that cannot be asked raises `MarkFailed`.
+- `roundreview/harness.py`: a failed marker is not a solver disagreement.
+
 **The round reviewer reads answers written another way.** Asked: fix the reports of the answer format shown differing from what is marked.
 
 - `roundreview/kit.py`: a clock tile answers to "8:25", pieces answer to their words, game rounds are not marked, and a refused shape is shown again.

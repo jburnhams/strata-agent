@@ -838,6 +838,7 @@ def test_answers_written_another_way_are_read() -> None:
     }  # fmt: skip
     assert kitlib.judge(spelt, {"a": ["l"], "b": ["l"], "c": ["t0"]})[0]
     assert not kitlib.judge(spelt, {"a": ["l"], "b": ["l"], "c": ["x0"]})[0]  # the piece x0, not the word
+    assert kitlib.judge(spelt, {"a": [" L "], "b": ["l1"], "c": ["t0"]})[0]  # l1 is kept for where it was named
     sort = {"blind": {"options": [{"id": "a", "word": "apple"}]}, "key": {"kind": "sort", "answer": "a"}}
     assert kitlib.judge(sort, "apple")[0]
     with pytest.raises(kitlib.WrongShape):
@@ -866,19 +867,23 @@ def test_two_refused_shapes_unlock_the_key_and_say_nothing_of_it(
     assert "Attempt the round first" in _run(sess, "ShowKey", db_session, tmp_path, round="counting-L0-s11").text
 
 
-def test_a_marker_that_fails_unlocks_nothing(
+def test_a_marker_that_fails_unlocks_nothing_and_disagrees_with_nothing(
     kit_dir: Path, db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(r: Any, a: Any, m: Any = None) -> tuple[bool, str]:
-        raise ValueError("Flashtap could not mark it")
+    def missing(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("No Flashtap checkout")
 
-    monkeypatch.setattr(kitlib, "judge", broken)
-    sess = _session(kit_dir)
+    monkeypatch.setattr("strataagent.authoring.kinds.round_template.flashtap_cli", missing)
+    solved = {"answer": {"count": 1}, "sure": True, "also_possible": [], "reason": "?"}
+    sess = _session(kit_dir, solve=lambda p, m: dict(solved))
+    r = sess.kit.rounds[0]
+    r["key"] = {"kind": "verifier_check", "answer": None, "key": {}, "generator": {"ref": "g", "version": 1}}
+    r["blind"]["response_shape"] = {"count": "<number>"}
     for _ in range(3):
-        assert (
-            "could not mark" in _run(sess, "Attempt", db_session, tmp_path, round="counting-L0-s11", answer="n3").text
-        )
-    assert "Attempt the round first" in _run(sess, "ShowKey", db_session, tmp_path, round="counting-L0-s11").text
+        got = _run(sess, "Attempt", db_session, tmp_path, round=r["id"], answer={"count": 1})
+        assert "could not mark" in got.text
+    assert "Attempt the round first" in _run(sess, "ShowKey", db_session, tmp_path, round=r["id"]).text
+    assert json.loads(_run(sess, "Solve", db_session, tmp_path, round=r["id"]).text)["agrees_with_key"] is None
 
 
 def test_the_markers_code_is_kept_apart_from_what_a_learner_hears(

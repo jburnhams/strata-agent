@@ -235,7 +235,7 @@ def flashtap_mark(kit_dir: Path, rid: str, response: Mapping[str, Any]) -> Mappi
             raise ValueError((done.stderr or done.stdout).strip()[-300:])
         return cast("dict[str, Any]", json.loads(done.stdout.strip().splitlines()[-1]))
     except (RuntimeError, OSError, subprocess.SubprocessError, IndexError, ValueError) as e:
-        raise ValueError(f"Flashtap could not mark it: {e}") from e
+        raise kitlib.MarkFailed(f"Flashtap could not mark it: {e}") from e
 
 
 def _listenable(s: Mapping[str, Any]) -> bool:
@@ -438,7 +438,7 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                 return _err(f"the solver could not run: {e}")
             try:
                 ok, said = kitlib.judge(r, got.get("answer"), marker)
-            except kitlib.WrongShape:  # an answer in an unreadable shape says nothing about the key
+            except (kitlib.WrongShape, kitlib.MarkFailed):  # unreadable, or not markable: nothing about the key
                 ok, said = False, kitlib.NOT_MARKED
             except ValueError:  # a tile that is not there disagrees
                 ok, said = False, ""
