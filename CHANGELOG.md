@@ -8,6 +8,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 - A `Dependency` tool: the source of a library at the version the lock file pins, fetched from PyPI, npm, crates.io or a `jburnhams` repository, hash checked and never run. Off without a share in `review_tool_shares`.
 
+**Five more birds for Post Island.** Asked: a few different birds, with shades varied through Etch's repainting.
+
+- **new** `made/models/birds_1.py`: puffin, tern, goose, pelican and parrot, each a body and a wing.
+
 **Two abilities on trial on a share of reviews: data queries and longer context.** Asked: introduce the proposed abilities to a proportion of reviews and monitor the impact.
 
 - A `Query` tool for JSON, CSV, TOML and lock files: SQL over the file, its shape, or what the pull request changed in it.
