@@ -2,6 +2,7 @@
 
 import os
 import socket
+import sys
 from pathlib import Path
 from typing import Any, cast
 
@@ -12,6 +13,7 @@ from strataagent.repotools import RepoView
 from strataagent.review import dependency, runbox
 from tests.utils.gitfixtures import git
 
+pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the box is Linux only")
 needs_box = pytest.mark.skipif(not runbox.available(), reason="needs bwrap and user namespaces")
 
 

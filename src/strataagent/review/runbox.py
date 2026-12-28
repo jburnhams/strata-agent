@@ -19,7 +19,6 @@ Why: reviewers could say what code looks like it does, not what it does; problem
 """
 
 import contextlib
-import fcntl
 import functools
 import logging
 import os
@@ -170,8 +169,9 @@ class RunBox:
     @contextlib.contextmanager
     def _locked(self) -> Generator[None]:
         """One command at a time in a box: the reviewers of one pull request share it."""
+        import fcntl  # Linux only, as the box is: the module is imported everywhere
+
         (self.root / "state").mkdir(parents=True, exist_ok=True)
-        self.root.mkdir(parents=True, exist_ok=True)
         with (self.root / "lock").open("w") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             yield
