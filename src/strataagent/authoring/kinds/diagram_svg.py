@@ -44,8 +44,10 @@ How to work. Turns are limited, so write early and do several things in one turn
    defs use clipPath and gradients. No style element, no images, no scripts. Coordinates are pixels, origin top-left; the
    picture's size, background and font are already set. Draw the sizes and places the brief asks for, with clear space between
    things. Labels are `<text>` with `x`, `y` (the baseline), `font-size` and `text-anchor` and only the listed words. Colours are
-   hex, from the palette if it has one.
-2. Look at the picture each change returns, and read `code_problems`: code measures the drawing against the brief (every element
+   hex, from the palette if it has one (gradient stops and every child of a `clipPath` too:
+   give each a palette fill). The palette has no darker shade than it lists: for something black use its ink colour. Keep
+   highlights on the lit side and clip or shrink them to stay inside their shape.
+2. Look at the picture each change returns, fix every flaw you see in one go (the render is attached for one turn only), and read `code_problems`: code measures the drawing against the brief (every element
    and label present, positions, palette, text layout) and says exactly what is wrong. Fix what it lists.
 3. Change what is wrong with `edit` (exact replacements of text found once; each change is checked, and one that drops a brief
    element or breaks the rules above is refused).

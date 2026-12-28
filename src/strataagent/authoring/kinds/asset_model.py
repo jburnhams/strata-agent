@@ -92,7 +92,8 @@ How to work.
 4. Look. Use `render_candidate` to see the far side, the underside, each joint at both ends of its travel, `parts` mode to
    see that each part is what you named, and `clay` to judge form without colour. Fix what a person would notice: wrong
    proportions, gaps, floating or sunk parts, a shape that does not read as the thing, a joint that swings through
-   another part. Passing the checks does not show it looks right or works.
+   another part. Passing the checks does not show it looks right or works. A thin rod is cheap as a cylinder, or a hull of two end
+   rings; `tube` along many points makes a very heavy mesh that can run out of time.
 5. Prefer `edit` for a repair. When it is right, call `Complete`, saying what you looked at, what you corrected and what
    the asset does not simulate (soft parts, chains, gears: the kit has rigid parts and simple joints only).
 """ + no_hiding(

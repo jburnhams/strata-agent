@@ -89,7 +89,14 @@ How to work:
    error, a trick, a level mistake, a speech or visual fault, or a bad wrong tile. Do not report a thing only because it is simple:
    these are for young or beginning learners. Do not report what you cannot show; say what you saw or heard in `evidence`. A kind with
    no real problems gets an empty list, which is a good result.
-7. Call Complete with status 'done', a summary of the kind's overall quality in a few sentences, the findings strongest first
+7. Checks that earlier reviews found worth making: across seeds, whether the answer's place or a statement's truth leans one
+   way; internal ids printed as text on the board; wrong-tap lines that simply state the answer; times shown on one half of
+   the day only, or a distractor that stands out by shape (a leading zero, the middle tile); crowded labels on the highest
+   step; and whether the answer asked for can show the skill at all (a skill that names counting or speaking, say). A wrong
+   tile with the same letters saying another sound is a deliberate contrast, not outside the skill. A step climbs by aids,
+   tiles, decoys or harder words, so do not require that an aid be removed. `unaided` means `read_aloud` and `say_on_hover`
+   are both off; `heard` means the shown cue is hidden.
+8. Call Complete with status 'done', a summary of the kind's overall quality in a few sentences, the findings strongest first
    (severity: blocker = a learner is taught something false or cannot answer; major = a real fault most learners meet;
    minor = a smaller real fault: some learner is misled, held up, marked wrongly or not taught what the step says; nit = polish
    or preference that no learner is harmed by, such as spacing, wording taste, a spare tile that is easy to rule out, seeds you

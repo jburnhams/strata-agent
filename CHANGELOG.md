@@ -4,6 +4,13 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**Advice learned by earlier runs is now in the author and reviewer prompts.** Asked: put the learned advice from the open learnings and reports into the prompts.
+
+- `authoring/kinds/round_template.py`: the author gets advice on choosing a generator, wrong tiles that give the answer away, wording and reading load, and aids; the sanity reader is told a same-letters, other-sound tile is in scope and not to remove an aid the brief keeps.
+- `roundreview/harness.py`: a step listing the checks earlier reviews found worth making.
+- `authoring/kinds/diagram_svg.py`: palette fills, black parts, highlights, fix all flaws in one edit.
+- `authoring/kinds/asset_model.py`: thin rods without `tube`.
+
 **A model's thinking can be sent back to it, the tool list stays fixed, and the benchmark takes an effort.** Asked: implement all three changes the weekly research called for, and check every model, ACP agent and provider for resending thinking; then have it on for half of the runs, fixed for a whole run and recorded, to monitor its effect. The provider table is in strata-models' `docs/reasoning.md`; the ACP agents are in `docs/thinking.md`.
 
 - `src/strataagent/thinking.py`, `docs/thinking.md` (**new**): setting `resend_thinking`: `half` (default) of new runs, `true` all, `false` none. A run, and any that carries on its conversation, keeps what it began with. An answer's thinking (strata-models' `reasoning_state`) stays on its message with a hash of what the model had read, and is dropped when that no longer fits. Needs the matching strata-models release; without it nothing changes.
