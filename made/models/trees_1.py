@@ -7,7 +7,7 @@ import random
 
 import bmesh
 from kit import _add, ball, model, tube
-from mathutils import Vector, noise
+from mathutils import Quaternion, Vector, noise
 from plant_1 import BARK, blade, soft
 
 GREENS = ("#5a9e2f", "#6cae2c", "#82c03c")
@@ -159,7 +159,7 @@ def bush_body(seed, per=20, greens=GREENS):
     return clumps
 
 
-def dots(clumps, colour, r, per, seed, scale=(1, 1, 1)):
+def dots(clumps, colour, r, per, seed):
     """Berries or flower heads set over the top and sides of a bush."""
     rng = random.Random(seed)
     for (x, y, z), big in clumps:
@@ -167,7 +167,7 @@ def dots(clumps, colour, r, per, seed, scale=(1, 1, 1)):
             a, up = rng.uniform(0, 2 * math.pi), rng.uniform(0.0, 0.9)
             flat = math.sqrt(1 - up * up)
             at = (x + math.cos(a) * flat * big * 1.02, y + math.sin(a) * flat * big * 1.02, z + up * big * 0.9)
-            soft(ball(r, at, colour, scale=scale, sides=8))
+            soft(ball(r, at, colour, sides=8))
 
 
 @model("bush")
@@ -192,6 +192,6 @@ def flowering_bush():
             side = out.orthogonal().normalized()
             for k in range(5):  # five petals round a yellow middle
                 d = side.copy()
-                d.rotate(__import__("mathutils").Quaternion(out, k * 2 * math.pi / 5))
+                d.rotate(Quaternion(out, k * 2 * math.pi / 5))
                 blade(at, d + out * 0.25, 0.085, 0.07, "#ffffff", up=out, shape="petal", n=3)
             soft(ball(0.028, at + out * 0.015, "#ffc61a", sides=8))
