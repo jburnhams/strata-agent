@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**Five more birds for Post Island.** Asked: a few different birds, with shades varied through Etch's repainting.
+
+- **new** `made/models/birds_1.py`: puffin, tern, goose, pelican and parrot, each a body and a wing.
+
 **Ground, sea and sky models for game boards.** Asked: far more varied little flowers and grass, with all assets fetched from Etch.
 
 - **new** `made/models/ground_1.py`: grasses, flower clumps, mushrooms, pebbles, cliff stones, toy sailing boats, seagull and butterfly parts.
