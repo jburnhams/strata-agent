@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-28
+
+**Two abilities on trial on a share of reviews: data queries and longer context.** Asked: introduce the proposed abilities to a proportion of reviews and monitor the impact.
+
+- A `Query` tool for JSON, CSV, TOML and lock files: SQL over the file, its shape, or what the pull request changed in it.
+- `LongContext`: the drawn reviews are held to twice the context before compacting or switching model.
+- Both are off without a share in `review_tool_shares`. `strata-agent review-data impact` compares the reviews that got a share with those that did not.
+
 ## 2026-12-27
 
 **A batched `match` read searched only the first 400 lines.** Asked: work through the remaining problems.

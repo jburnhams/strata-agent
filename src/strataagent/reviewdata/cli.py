@@ -28,6 +28,7 @@ from strataagent.reviewdata import (
     evaluation,
     golden,
     hints,
+    impact,
     replay,
     resume,
     router,
@@ -333,6 +334,20 @@ def cmd_compare(a: argparse.Namespace) -> int:
         print(json.dumps(report if report is not None else table, indent=1))
     else:
         print(compare.render(table))
+    return 0
+
+
+def cmd_impact(a: argparse.Namespace) -> int:
+    """What each ability tried on a share of reviews changed, on against off (`impact.py`)."""
+    since = compare.parse_since(a.since) if a.since else compare.since_default()
+    with db.session() as s:
+        table = impact.rows(s, since=since, by_size=a.by_size, only=a.name or "")
+    if a.json:
+        print(json.dumps(table, indent=1))
+    elif table:
+        print(impact.render(table))
+    else:
+        print("  no finished review since then had a share to compare (review_tool_shares)")
     return 0
 
 
@@ -1039,6 +1054,14 @@ def add_parser(sub: Any) -> None:
     )
     pf.add_argument("--json", action="store_true")
     pf.set_defaults(fn=cmd_peak_fit)
+    ip = rsub.add_parser("impact", help="what each ability tried on a share of reviews changed: on against off")
+    ip.add_argument(
+        "--since", help="ISO date or time (UTC) to start from; default the day the review_model split went live"
+    )
+    ip.add_argument("--name", help="one share only, e.g. Query")
+    ip.add_argument("--by-size", action="store_true", help="split each side by the pull request's changed lines")
+    ip.add_argument("--json", action="store_true")
+    ip.set_defaults(fn=cmd_impact)
     st = rsub.add_parser("stats", help="what the store holds")
     st.add_argument("--top", type=int, default=25)
     st.add_argument("--json", action="store_true")

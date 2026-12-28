@@ -35,6 +35,7 @@ strata-agent review-data features [--limit N] [--offline] [--recompute]  # fetch
 strata-agent review-data update  ...                                 # collect, fetch, judge, recompute: what the timer runs
 strata-agent review-data stats   [--top 25] [--json]
 strata-agent review-data compare [--since 2026-12-16] [--by-size] [--third coderabbitai] [--json]   # our arms on real PRs
+strata-agent review-data impact [--since DATE] [--name Query] [--by-size] [--json]                 # what each share changed, on against off
 strata-agent review-data compare [--since DATE] [--by-size] --sampled --json                            # weighted live cohorts
 ```
 

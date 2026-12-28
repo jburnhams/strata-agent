@@ -72,7 +72,9 @@ def test_a_spelling_of_a_default_tool_replaces_the_default() -> None:
     assert shares.on("run_python", shares.effective({"run_javascript": 100}), _head(1))
     assert shares.on("run_python", shares.effective({"RunPython": 100}), _head(1))
     assert not shares.on("run_python", shares.effective({}), _head(1))
-    assert len(shares.effective({"RunPython": 100, "run_python": 0})) == 2  # run_python and ReportProblem
+    assert len(shares.effective({"RunPython": 100, "run_python": 0})) == len(
+        shares.DEFAULT_SHARES
+    )  # one entry for `run_python`, however it was spelt
 
 
 def test_the_run_records_run_python_as_offered_only_when_a_runner_can_reach_the_checkout(
@@ -83,9 +85,10 @@ def test_the_run_records_run_python_as_offered_only_when_a_runner_can_reach_the_
 
     now = shares.effective({"run_python": 100, "History": 100})
     monkeypatch.setattr(sandbox, "hosted", lambda *_: False)
-    assert pipeline.offered(now, _head(1)) == {"History": True, "ReportProblem": False, "run_python": False}
+    off = dict.fromkeys(shares.DEFAULT_SHARES, False)
+    assert pipeline.offered(now, _head(1)) == {**off, "History": True, "run_python": False}
     monkeypatch.setattr(sandbox, "hosted", lambda *_: True)
-    assert pipeline.offered(now, _head(1)) == {"History": True, "ReportProblem": False, "run_python": True}
+    assert pipeline.offered(now, _head(1)) == {**off, "History": True, "run_python": True}
 
 
 def test_replay_arms_carry_their_tool_shares() -> None:
