@@ -11,6 +11,7 @@ to avoid. The need behind the ask ("read other files, run a build") is met by tw
 Result formats are decisions the back-test measures, so they are options (`numbered` on `ReadFile`/`FileDiff`): every
 line prefixed with its line number, which is what a finding must cite, or git's own text."""
 
+import dataclasses
 import functools
 import os
 import re
@@ -263,6 +264,8 @@ def make_review_complete(
     reconcile_ids: tuple[str, ...] = (),
     max_findings: int | None = findings.MAX_FINDINGS,
     carried: Mapping[int, dict[str, Any]] | None = None,
+    threads: Mapping[str, str] | None = None,
+    shown: frozenset[str] = frozenset(),
 ) -> ToolSpec:
     """Keel's `Complete` ending with the review's findings and the completion gate (`findings.gate` / `followup.gate_followup`)."""
     from strataagent.review import followup
@@ -277,6 +280,18 @@ def make_review_complete(
         return findings.gate(diff, args, max_findings=max_findings)
 
     spec = make_complete_tool(check=check)
+    if is_followup:
+        inner = spec.handler
+
+        def read_first(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+            claims = followup.claimed_paths(args, threads or {}, carried or {})
+            if str(args.get("status")) == "done" and (
+                unread := followup.unread_claims(ctx.session, ctx.run_id, claims, shown)
+            ):
+                return ToolResult(text="Error: " + "\n- ".join(unread), is_error=True)
+            return inner(ctx, args)
+
+        spec = dataclasses.replace(spec, handler=read_first)
     spec.parameters["properties"]["findings"] = findings.findings_schema(max_findings)
     spec.parameters["required"] = [*spec.parameters["required"], "findings"]
     if reconcile_ids or carried:
@@ -343,6 +358,8 @@ def review_tools(
     carried: Mapping[int, dict[str, Any]] | None = None,
     pictures: bool = False,
     others: siblings.Siblings | None = None,
+    threads: Mapping[str, str] | None = None,
+    shown: frozenset[str] = frozenset(),
 ) -> list[ToolSpec]:
     """`pictures`: the reviewer's model takes images, so ReadFile and FileDiff show them. `others`: the owner's other repositories,
     which the reading tools take with `repo`."""
@@ -359,7 +376,13 @@ def review_tools(
         tools.append(make_run_check(ws))
     tools.append(
         make_review_complete(
-            ws.diff, interdiff=interdiff, reconcile_ids=reconcile_ids, carried=carried, max_findings=max_findings
+            ws.diff,
+            interdiff=interdiff,
+            reconcile_ids=reconcile_ids,
+            carried=carried,
+            max_findings=max_findings,
+            threads=threads,
+            shown=shown,
         )
     )
     return tools

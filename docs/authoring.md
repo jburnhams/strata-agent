@@ -185,3 +185,9 @@ take one, as a process of their own, reviews first. A slot is a lock on a file i
 the worker does not lose count of jobs that carry on (the unit needs `KillMode=process` for them to).
 
 Free slots go to reviews first, then queued runs by priority (`submit --priority high|normal|low`), oldest first within one. Submit bulk loads as `low`.
+
+## When a reader cannot run, and what readers are told
+
+- A reader that fails for a reason that is not the artifact's (the model or review run did not answer) twice in a row lets the run end `blocked`, without the usual minimum number of versions. A success resets the count.
+- Each reading of `round_template` and `round_spec` is told what earlier readings of the run asked for, so it does not ask for the opposite.
+- A passing reading answers `passed` alone; what the reader still doubts is in `advisories`. `check` shows the verifier's error and warning counts for a round template.

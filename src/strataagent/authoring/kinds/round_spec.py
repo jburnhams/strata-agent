@@ -24,7 +24,7 @@ from typing import Any, cast
 
 from strataagent import clients, settings
 from strataagent.authoring.diagnostics import complaints_of
-from strataagent.authoring.kind import REPORT_FAULTS, Kind, Reader, Source, Verdict, no_hiding, register
+from strataagent.authoring.kind import REPORT_FAULTS, Kind, Reader, Source, Verdict, earlier_note, no_hiding, register
 from strataagent.authoring.kinds.round_template import throwaway_env
 
 SWEEP_SEEDS = 300
@@ -237,6 +237,7 @@ def review(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
             solver_model=settings.round_spec_review_solver_model(),
             extra_notes=[
                 *([author_brief_note(str(brief["request"]))] if brief.get("request") else []),
+                *([earlier] if (earlier := earlier_note(brief)) else []),
                 *(
                     f"Source `{n}` (what the kind may draw): {t}"
                     for n, t in cast(dict[str, str], brief.get("_sources") or {}).items()
@@ -312,6 +313,8 @@ def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
             kitlib.render_blind(kit, r, notes=False) + "\n" + kitlib.render_key(r) for r in kit.rounds[:8]
         )
     prompt = SANITY_PROMPT.format(spec=canonical(artifact), rounds=rounds, sources=_source_text(brief))
+    if earlier := earlier_note(brief):
+        prompt = f"{prompt}\n\n{earlier}"
     raw: Any
     if clients.over_acp(model):
         raw = clients.ask_json(prompt, model, SANITY_SCHEMA)
@@ -331,7 +334,7 @@ def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
         start, end = raw.find("{"), raw.rfind("}")
         raw = json.loads(raw[start : end + 1]) if start >= 0 else None
     if not isinstance(raw, dict) or cast(dict[str, Any], raw).get("verdict") not in ("pass", "review", "fail"):
-        raise ValueError("the sanity answer holds no verdict")
+        raise RuntimeError("the sanity answer holds no verdict")  # the reader's fault, not the author's text
     return cast(dict[str, Any], raw)
 
 
