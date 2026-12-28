@@ -80,6 +80,7 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
 
 Review data store (`strata-agent review-data`, see docs/review-data.md):
 
+  github_gateway_url  the GitHub gateway to send our requests through (docs/github-gateway.md); empty calls GitHub directly
   review_data_model   model that screens and judges reviewer comments (default: the `small` group, so it follows whichever small model
                       strata-models currently puts first, Muse Ember at the time of writing; a model that reads a comment and its diff hunk and answers in a fixed JSON shape is enough).
 
@@ -470,6 +471,7 @@ SETTINGS = Settings(
         Setting("review_post", default="false", normalise=boolean),
         Setting("review_diff_format", default="numbered", choices=["unified", "numbered"]),
         Setting("review_data_model", default="small", normalise=non_empty),
+        Setting("github_gateway_url", default=""),
         Setting("redraw_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("redraw_judge_model", default="gemini-3.8-flash-api", normalise=non_empty),
         Setting("diagram_model", default="free:muse-ember-1.1-api", normalise=non_empty),
@@ -714,6 +716,11 @@ def review_passes() -> int:
 def review_workers() -> int:
     """How many heads `review poll` reviews at once."""
     return int(SETTINGS.get("review_workers"))
+
+
+def github_gateway_url() -> str:
+    """The GitHub gateway our own requests go through (`http://127.0.0.1:8384`); empty to call GitHub directly."""
+    return SETTINGS.get("github_gateway_url")
 
 
 def review_data_model() -> str:

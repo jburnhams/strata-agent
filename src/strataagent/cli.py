@@ -19,6 +19,7 @@ from strata_python.tasks import Ticker
 from strataagent import __version__, clients, db, engine, llm, service, settings, store, worker
 from strataagent import slots as slots_module
 from strataagent.authoring import submit as authoring_submit
+from strataagent.githubgateway import cli as github_cli
 from strataagent.models import ProblemReport, ReportCluster
 from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, TeamRule
 from strataagent.review import dispatcher as review_dispatcher
@@ -1459,6 +1460,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     lr.set_defaults(fn=cmd_learnings)
 
     review_data_cli.add_parser(sub)
+    github_cli.add_parser(sub)
     rv = sub.add_parser("review", help="review GitHub pull requests (run one, poll the configured repositories, list)")
     rsub = rv.add_subparsers(dest="review_cmd", required=True)
     for name, text in (

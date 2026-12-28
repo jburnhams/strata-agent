@@ -3014,6 +3014,8 @@ export interface components {
             etch_one_reply_author: string;
             /** Etch Url */
             etch_url: string;
+            /** Github Gateway Url */
+            github_gateway_url: string;
             /** Lesson Judge Model */
             lesson_judge_model: string;
             /** Lesson Model */

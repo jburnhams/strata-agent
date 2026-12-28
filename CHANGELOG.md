@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**GitHub requests go through one gateway, and the data store reads only what changed.** Asked: "GitHub's hourly request limit is used up", find the data and route all our requests through strata-agent. The hourly `review-data update` re-read about 2,500 pull requests at about 21 points per 10, more than the 5,000 an hour the account has.
+
+- `src/strataagent/githubgateway/` (**new**): the proxy (`server.py`), its cache and reserve (`policy.py`), usage counts (`usage.py`) and `github gateway|usage` (`cli.py`), `/_local/` bulk cached reads for agents (`local.py`); `docs/github-gateway.md` (**new**).
+- `models.py`, `migrations/20261228_458f0bf6033d_github_gateway_usage.py` (**new**): `github_usage`.
+- `reviewdata/collect.py`, `reviewdata/cli.py`: list first (1 point per 100), read in full only new or changed pull requests, plus at most 150 a run not read for 24 hours.
+- `review/github.py`, `settings.py`: `github_gateway_url`; `cli.py`: the `github` command.
+- `tests/unit/test_github_gateway.py` (**new**), `test_review_data.py`.
+
 **Reviews can look at pictures and read your other repositories.** Asked: of the access the remaining problem reports wanted, build image viewing and other-repo reading, inside the existing tools if possible.
 
 - `ReadFile` shows a png, jpeg, gif or webp; `FileDiff` shows it as base, head and the changed pixels in red. Only where the reviewer's model takes pictures.

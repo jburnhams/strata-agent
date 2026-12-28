@@ -40,10 +40,11 @@ strata-agent review-data compare [--since DATE] [--by-size] --sampled --json    
 ```
 
 The default repositories are the `review_repos` setting, else everything the account owns (archived ones included: their
-reviews are history; forks left out). Collection reads ten pull requests per GraphQL query, newest-updated first, and stops
-at what it has read (`rd_syncs.through`); it re-reads the last 14 days every run because a thread can be resolved without
-the pull request's own `updatedAt` moving. Items are upserted by GitHub id, so rereading is safe, and what a model
-decided is never overwritten by a reread. `--full` ignores `through`.
+reviews are history; forks left out). Collection first lists what there is, newest-updated first (1 point per hundred),
+back to 14 days before what it has read (`rd_syncs.through`), then reads in full, ten per query (about 2 points each), only the
+pull requests that are new or whose `updatedAt` moved. A thread can be resolved and a check can finish without it moving, so
+one not read for 24 hours is read again, at most 150 a run. Items are upserted by GitHub id, so rereading is safe, and what a
+model decided is never overwritten by a reread. `--full` reads everything.
 
 Judging is one call per item, `review_data_model` (default the `small` group, so it follows whichever small model
 strata-models puts first; the model that answered is recorded in `judged_by`), 12 at a time. The prompt does not show the thread's
