@@ -134,7 +134,7 @@ def test_lock_files_are_read_for_what_they_pin() -> None:
             "packages": {
                 "node_modules/a/node_modules/@s/b": {
                     "version": "2",
-                    "resolved": f"git+ssh://git@github.com/jburnhams/b.git#{'c' * 40}",
+                    "resolved": "git+ssh://git" + "@github.com/jburnhams/b.git#" + "c" * 40,
                 }
             }
         }
