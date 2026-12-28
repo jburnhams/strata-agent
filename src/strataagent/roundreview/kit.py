@@ -257,7 +257,7 @@ def _says(answer: Any, keyed: Any) -> bool:
 def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tuple[bool, str]:
     """Whether `answer` is right for the round, and what a learner would hear: an option id for a choose round, a mapping
     of place id to piece ids for a place round, and for any other round the answer as a string (parts joined by `+`,
-    in any order). A marker's code is included, labelled as something the learner is not shown."""
+    in any order). A marked round that is wrong says "Not yet." and the words its board shows."""
     k = cast(Json, r["key"])
     if k["kind"] == "choose":
         opt = next((o for o in k["options"] if o["id"] == str(answer)), None)

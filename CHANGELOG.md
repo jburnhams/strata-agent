@@ -6,7 +6,7 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 **The round reviewer is told what the board says after a wrong answer.** Asked: fix what round reviews find. It saw the marker's private code and reported it as words the learner reads.
 
-- `roundreview/kit.py`: the verdict is "Not yet." plus the board's own sentences from Flashtap; `tests/unit/test_round_review.py`.
+- `roundreview/kit.py`: the verdict is "Not yet." plus the board's own sentences where the Flashtap checkout's marker sends them (flashtap #357); `tests/unit/test_round_review.py`.
 
 **Advice learned by earlier runs is now in the author and reviewer prompts.** Asked: put the learned advice from the open learnings and reports into the prompts.
 

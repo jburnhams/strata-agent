@@ -762,6 +762,9 @@ def test_a_round_its_generator_marks_is_marked_by_it_and_never_called_wrong_with
         "Not yet. Count them again. One too many.",
     )
     assert seen[0] == ("r1", {"count": 11})
+    # An older Flashtap sends no board words: the reason code is still not shown.
+    older = lambda rid, response: {"correct": False, "reason": "miscount"}  # noqa: E731
+    assert kitlib.judge(r, {"count": 12}, older) == (False, "Not yet.")
     # A right answer written as text reaches the marker in the board's shape.
     assert kitlib.judge(r, {"count": "11"}, mark) == (True, "Yes!")
     with pytest.raises(ValueError, match="shape the board sends"):
