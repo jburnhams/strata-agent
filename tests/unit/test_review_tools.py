@@ -8,6 +8,7 @@ from strata_python import oslib
 from strata_python.gitrepo import checkout
 
 from strataagent import repotools
+from strataagent.repogit import make_history
 from strataagent.review import batching, tools
 from strataagent.review.config import CheckSpec
 from strataagent.review.diff import build_diff
@@ -134,7 +135,7 @@ def test_file_diff_gives_more_context_and_numbers_it(
     monkeypatch.setattr(tools, "MAX_RESULT_CHARS", 200)
     cut = call(tools.make_file_diff(ws), db_session, path="uv.lock", context=60)
     assert cut.truncated
-    assert "[cut: lower `context`]" in cut.text
+    assert "pass `lines`" in cut.text
 
 
 def test_run_check_runs_in_a_scratch_copy(ws: tools.ReviewWorkspace, db_session: Session) -> None:
@@ -249,3 +250,38 @@ def test_grep_leaves_out_one_bad_path(ws: tools.ReviewWorkspace, db_session: Ses
     assert "paths left out" in mixed.text
     assert "src/app.py" in mixed.text
     assert call(tools.make_grep(ws), db_session, pattern="def", paths=["../x"]).is_error
+
+
+def test_file_diff_lists_the_changed_files_and_narrows_to_lines(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    spec = tools.make_file_diff(ws)
+    listed = call(spec, db_session).text
+    assert "changed files" in listed
+    assert "src/app.py" in listed
+    near = call(spec, db_session, path="src/app.py", lines="4", context=0).text
+    assert "@@" in near
+    assert "no hunk touches" in call(spec, db_session, path="src/app.py", lines="900-950").text
+    assert "has no changes since" in call(spec, db_session, path="src/app.py", since="head").text
+    assert "@@" in call(spec, db_session, path="src/app.py", since="base").text
+    miss = call(spec, db_session, path="src/app.py", since="0123456789")
+    assert miss.is_error
+    assert ws.co.head_sha[:12] in miss.text
+
+
+def test_grep_says_where_else_a_scoped_pattern_matches(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    grep = tools.make_grep(ws)
+    assert "it does match, in: src/app.py" in call(grep, db_session, pattern="item", paths=["uv.lock"]).text
+    near = call(grep, db_session, pattern=r"item\s*=\s*nothing_like_it|qty_total\b").text
+    assert near.startswith("No matches")
+    exact = call(grep, db_session, pattern=r"price\s*==\s*0").text
+    assert "'price' itself occurs in: src/app.py" in exact
+
+
+def test_an_anchor_that_matches_nothing_suggests_lines(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    out = call(tools.make_read_file(ws), db_session, path="src/app.py", **{"from": r"item:\s+Nothing"})
+    assert "Lines holding" in out.text
+
+
+def test_history_gives_messages_and_patches(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    spec = make_history(ws)
+    assert "file" in call(spec, db_session, details=True).text
+    assert "diff --git" in call(spec, db_session, path="src/app.py", patch=True, limit=1).text

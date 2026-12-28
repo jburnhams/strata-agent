@@ -26,6 +26,7 @@ class Finding(ApiModel):
     path: str
     line: int = Field(ge=1)
     end_line: int | None = Field(default=None, ge=1)
+    file_level: bool = False  # no line of the diff can carry it: posted in the review body
     severity: Severity
     category: Category
     title: str = Field(min_length=3, max_length=140)
@@ -68,6 +69,14 @@ FINDINGS_SCHEMA: dict[str, Any] = {
             "path": {"type": "string"},
             "line": {"type": "integer", "description": "Line in the new file at the head SHA."},
             "end_line": {"type": "integer", "description": "Last line when the finding spans lines (optional)."},
+            "file_level": {
+                "type": "boolean",
+                "description": (
+                    "True for a real defect in a changed file that no line of the diff can carry (a binary file, a file whose hunks are "
+                    "not shown, or unchanged code the change breaks): it is posted in the review's text with `path` and `line`. "
+                    "Otherwise leave it out and anchor to a shown line."
+                ),
+            },
             "severity": {"type": "string", "enum": ["blocker", "major", "minor"]},
             "category": {"type": "string", "enum": ["bug", "security", "tests", "design", "docs", "performance"]},
             "title": {"type": "string", "description": "One line: what is wrong."},
@@ -96,11 +105,8 @@ def parse_findings(raw: object) -> tuple[list[Finding], list[str]]:
         try:
             found.append(Finding.model_validate(item))
         except ValidationError as e:
-            first = e.errors()[0]
-            where = ".".join(str(p) for p in first["loc"])
-            problems.append(
-                f"finding {n}: {where}: {first['msg']}. Send the finding again with this put right; do not drop it."
-            )
+            wrong = "; ".join(f"{'.'.join(str(p) for p in x['loc'])}: {x['msg']}" for x in e.errors())
+            problems.append(f"finding {n}: {wrong}. Send the finding again with this put right; do not drop it.")
     return found, problems
 
 
@@ -133,15 +139,22 @@ def gate(diff: ReviewDiff, args: dict[str, Any], *, max_findings: int | None = M
         if target is None:
             problems.append(f"finding {n}: {f.path!r} is not a changed file (see <changed_files>).")
             continue
-        if target.elided is not None and not target.anchors:
+        if f.file_level:
+            key = (f.path, f.line, f.title.lower())
+            if key in seen:
+                problems.append(f"finding {n}: repeats an earlier finding at {f.path}:{f.line}.")
+            seen.add(key)
+            continue
+        if not target.anchors:
+            why = target.elided or ("a binary file" if target.status == "B" else "no lines of the new file are shown")
             problems.append(
-                f"finding {n}: {f.path!r} has no hunks in the diff ({target.elided}); it cannot take a comment."
+                f"finding {n}: {f.path!r} has no lines in the diff to comment on ({why}): send it with `file_level: true`."
             )
             continue
         if f.line not in target.anchors:
             problems.append(
                 f"finding {n}: line {f.line} of {f.path} is not in the diff; comments anchor to lines of the new file that "
-                f"the diff shows: {shown_lines(target.anchors, f.line)}. Use one of those, or drop the finding."
+                f"the diff shows: {shown_lines(target.anchors, f.line)}. Use one of those; if the defect is in code the diff does not show, send `file_level: true`."
             )
         if f.end_line is not None and f.end_line < f.line:
             problems.append(f"finding {n}: end_line {f.end_line} is before line {f.line}.")

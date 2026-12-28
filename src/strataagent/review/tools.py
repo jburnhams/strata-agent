@@ -13,6 +13,7 @@ line prefixed with its line number, which is what a finding must cite, or git's 
 
 import functools
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -66,33 +67,87 @@ class ReviewWorkspace(RepoView):
     require_isolation: bool = True
 
 
+_HUNK_NEW = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def hunks_within(diff: str, first: int, last: int) -> str:
+    """A file's diff with only the hunks that touch lines `first..last` of the new file (the header lines stay)."""
+    header, *hunks = re.split(r"(?m)^(?=@@ )", diff)
+    kept: list[str] = []
+    for hunk in hunks:
+        m = _HUNK_NEW.match(hunk)
+        if m is None:
+            continue
+        start, size = int(m.group(1)), int(m.group(2)) if m.group(2) else 1
+        if start <= last and first <= start + max(size, 1) - 1:
+            kept.append(hunk)
+    if not kept:
+        return f"{header}[no hunk touches lines {first}-{last}; the file has {len(hunks)}]\n"
+    return header + "".join(kept)
+
+
 def make_file_diff(ws: ReviewWorkspace) -> ToolSpec:
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        if not str(args.get("path") or "").strip():
+            if not ws.diff.files:
+                return ToolResult(text="This PR changes no files.")
+            listed = ws.diff.changed_files_block()
+            return ToolResult(
+                text=f"{len(ws.diff.files)} changed files (pass `path` or `paths` for a file's diff):\n{listed}"[
+                    :MAX_RESULT_CHARS
+                ]
+            )
         got = safe_path(ws.co.path, str(args.get("path") or ""))
         if isinstance(got, str):
             return err(got)
         context = max(0, min(int_arg(args, "context", 20), 60))
+        since, label = ws.co.base_sha, "in this PR"
+        if args.get("since"):
+            ref = repogit.resolve_ref(ws.co, args["since"])
+            if isinstance(ref, str):
+                return err(ref.replace("`at`", "`since`"))
+            since, label = ref[0], f"since {ref[1]}"
+        window = repogit.parse_window(args.get("lines"))
+        entry = ws.diff.file(got[1])
+        # A renamed file is diffed with its old name, or git shows it as wholly new.
+        paths = [p for p in (entry.old_path if entry and not args.get("since") else None, got[1]) if p]
         out = ws.co.git(
-            "diff", f"-U{context}", "-M", "--no-color", "--no-ext-diff", ws.co.base_sha, ws.co.head_sha, "--", got[1]
+            "diff", f"-U{context}", "-M", "--no-color", "--no-ext-diff", since, ws.co.head_sha, "--", *paths
         )
         if not out.strip():
-            return ToolResult(text=f"{got[1]} has no changes in this PR.")
+            return ToolResult(text=f"{got[1]} has no changes {label}.")
+        if window is not None:
+            out = hunks_within(out, window[0], window[1] if window[1] is not None else window[0])
         if ws.numbered:
             out = number_lines(out)
         if len(out) > MAX_RESULT_CHARS:
-            return ToolResult(text=out[:MAX_RESULT_CHARS] + "\n[cut: lower `context`]", truncated=True)
+            shown = out[:MAX_RESULT_CHARS]
+            return ToolResult(
+                text=f"{shown}\n[cut: {len(out) - len(shown):,} more characters; pass `lines` (e.g. `200-320`) for the hunks "
+                "there, or lower `context`]",
+                truncated=True,
+            )
         return ToolResult(text=out)
 
     return ToolSpec(
         name="FileDiff",
         description=(
             "The PR's change to one file with more surrounding lines than the diff in your first message (default 20). "
-            "Use it to see a changed function whole."
+            "Use it to see a changed function whole. With no `path` it lists the changed files. `lines` keeps only the hunks "
+            "that touch those lines of the new file; `since` (a commit, such as the one reviewed before) shows what changed since then."
         ),
         parameters={
             "type": "object",
-            "properties": {"path": {"type": "string"}, "context": {"type": "integer", "description": "0 to 60."}},
-            "required": ["path"],
+            "properties": {
+                "path": {"type": "string"},
+                "context": {"type": "integer", "description": "0 to 60."},
+                "lines": {"type": "string", "description": "Only the hunks touching these lines, e.g. `200-320`."},
+                "since": {
+                    "type": "string",
+                    "description": "Diff from this commit to the head instead of from the base.",
+                },
+            },
+            "required": [],
         },
         handler=handle,
         read_only=True,

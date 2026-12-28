@@ -676,3 +676,49 @@ def test_a_named_model_that_is_out_of_service_is_asked_again_as_its_fallback(mon
     client = llm.StrataModelsClient(sleep=lambda _s: None)
     assert client.complete(llm.LlmRequest(model="glm>free", messages=[{"role": "user", "content": "x"}])).text == "ok"
     assert asked == ["glm", "free"]
+
+
+def test_a_broken_provider_stream_is_asked_again_twice(monkeypatch: pytest.MonkeyPatch):
+    broke = "the Claude API stalled with nothing usable: the stream broke: [Errno 104] Connection reset by peer"
+    calls: list[int] = []
+
+    def cut(*_a: object, **_k: object) -> dict[str, object]:
+        calls.append(1)
+        if len(calls) < 3:
+            raise sm.JobFailed(broke)
+        return {
+            "model": "m",
+            "choices": [{"message": {"role": "assistant", "content": "back"}, "finish_reason": "stop"}],
+        }
+
+    monkeypatch.setattr(sm, "chat", cut)
+    client = llm.StrataModelsClient(sleep=lambda _s: None)
+    request = llm.LlmRequest(model="m", messages=[{"role": "user", "content": "x"}])
+    assert client.complete(request).text == "back"
+    assert len(calls) == 3
+
+    calls.clear()
+
+    def always(*_a: object, **_k: object) -> None:
+        calls.append(1)
+        raise sm.JobFailed(broke)
+
+    monkeypatch.setattr(sm, "chat", always)
+    with pytest.raises(llm.LlmError):
+        client.complete(request)
+    assert len(calls) == 3
+
+    # A stream that breaks after a very long attempt is not sent again.
+    calls.clear()
+    clock = [0.0]
+    monkeypatch.setattr(llm.time, "monotonic", lambda: clock[0])
+
+    def late(*_a: object, **_k: object) -> None:
+        clock[0] += 700.0
+        calls.append(1)
+        raise sm.JobFailed(broke)
+
+    monkeypatch.setattr(sm, "chat", late)
+    with pytest.raises(llm.LlmError):
+        client.complete(request)
+    assert len(calls) == 1

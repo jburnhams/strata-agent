@@ -4,7 +4,7 @@ from typing import Any
 import pytest
 from strata_python.gitrepo import checkout
 
-from strataagent.review import findings
+from strataagent.review import findings, post
 from strataagent.review.diff import ReviewDiff, build_diff
 from tests.utils.gitfixtures import make_remote
 
@@ -42,7 +42,20 @@ def test_a_line_outside_the_diff_is_refused_with_the_reason(diff: ReviewDiff) ->
 
 def test_an_unchanged_or_elided_file_cannot_take_a_comment(diff: ReviewDiff) -> None:
     assert "not a changed file" in findings.gate(diff, {"findings": [finding(path="other.txt")]})[0]
-    assert "no hunks in the diff" in findings.gate(diff, {"findings": [finding(path="uv.lock", line=1)]})[0]
+    assert "file_level" in findings.gate(diff, {"findings": [finding(path="uv.lock", line=1)]})[0]
+
+
+def test_a_file_level_finding_goes_in_the_review_body(diff: ReviewDiff) -> None:
+    args = {"findings": [finding(path="uv.lock", line=1, file_level=True)]}
+    assert findings.gate(diff, args) == []
+    assert "repeats" in findings.gate(diff, {"findings": args["findings"] * 2})[0]
+    assert findings.gate(diff, {"findings": [finding(path="other.txt", file_level=True)]})
+    found, _ = findings.parse_findings(args["findings"])
+    plan = post.plan_post(findings.ReviewReport(summary="Fine.", findings=found), [], head_sha="a" * 40, model="m")
+    assert plan.comments == []
+    assert plan.worth_posting
+    assert "**uv.lock:1**" in plan.body
+    assert "1 finding below." in plan.body
 
 
 def test_malformed_findings_are_problems_not_crashes(diff: ReviewDiff) -> None:

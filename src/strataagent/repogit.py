@@ -63,7 +63,11 @@ def resolve_ref(co: Checkout, at: Any) -> tuple[str, str] | str:
     except CheckoutError as e:
         return str(e)
     if not re.fullmatch(r"[0-9a-f]{40,64}", out):
-        return f"`at` {word!r} is not a commit, tag or branch of this checkout (only the PR's own history and its base are fetched)."
+        return (
+            f"`at` {word!r} is not a commit, tag or branch of this checkout (only the PR's own history and its base are fetched). "
+            f'The PR\'s head is {co.head_sha[:12]} (`head`) and its base {co.base_sha[:12]} (`base`); History with `scope: "pr"` '
+            "lists its commits."
+        )
     return out, f"{out[:8]} ({word})"
 
 
@@ -284,7 +288,16 @@ def make_history(ws: Any) -> ToolSpec:
         else:
             rev, head_note = sha, f"history from {label}"
         pr_log = head_note == "commits of this PR"
-        if pr_log:  # few commits, and what each did is the question: their messages and files, not just subjects
+        if args.get("patch") and rel:  # `git log -p -- path`: what each commit did to it
+            flags = [f if not f.startswith("--format=") else "--format=commit %h %ad %an: %s%n%b" for f in flags]
+            flags.append("--patch")
+        elif args.get("details") or args.get("patch"):
+            flags = [f if not f.startswith("--format=") else "--format=%h %ad %an: %s%n%b" for f in flags] + [
+                "--stat=120"
+            ]
+        if pr_log and not (
+            args.get("details") or args.get("patch")
+        ):  # few commits, and what each did is the question: their messages and files, not just subjects
             flags = [f if not f.startswith("--format=") else "--format=%h %ad %an: %s%n%b" for f in flags] + [
                 "--stat=120"
             ]
@@ -303,6 +316,10 @@ def make_history(ws: Any) -> ToolSpec:
         more = (
             f"\n[showing the newest {n}: raise `limit` or narrow `path`, `since`, `search`]" if len(rows) >= n else ""
         )
+        if (args.get("details") or args.get("patch")) and not pr_log:  # rows are not commits here: count them
+            counted = co.git("rev-list", "--count", rev, *(["--", rel] if rel else []), check=False).strip()
+            more = f"\n[showing the newest {n} of {counted}]" if counted.isdigit() and int(counted) > n else ""
+            return _cut(f"{what}:\n{out.strip()}{more}")
         if pr_log:
             counted = co.git("rev-list", "--count", rev, *(["--", rel] if rel else []), check=False).strip()
             total = int(counted) if counted.isdigit() else 0
@@ -353,6 +370,8 @@ def make_history(ws: Any) -> ToolSpec:
                 "until": {"type": "string"},
                 "author": {"type": "string"},
                 "limit": {"type": "integer", "description": f"Commits to list, 1 to {MAX_LOG} (default 15)."},
+                "details": {"type": "boolean", "description": "Each commit's full message and the files it changed."},
+                "patch": {"type": "boolean", "description": "With `path`: each commit's change to it (`git log -p`)."},
             },
             "required": [],
         },

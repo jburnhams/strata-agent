@@ -48,6 +48,7 @@ class PostPlan:
     body: str
     comments: list[ReviewLineComment] = field(default_factory=_empty_line_comments)
     posted: list[Finding] = field(default_factory=lambda: [])
+    file_level: list[str] = field(default_factory=lambda: [])  # rendered findings that go in the body
     held: list[tuple[Finding, str]] = field(default_factory=_empty_pairs)
     rewrites: list[Rewrite] = field(default_factory=_empty_rewrites)
 
@@ -122,6 +123,10 @@ def plan_post(
             text, changes = rewrite_outbound(render_finding(f), mention_allow=mention_allow)
             plan.rewrites += changes
             plan.posted.append(f)
+            if f.file_level:
+                where = rewrite_outbound(f"{f.path}:{f.line}", mention_allow=mention_allow)[0]
+                plan.file_level.append(f"**{where}**\n\n{text}")
+                continue
             # GitHub's `line` is the last line of a range and `start_line` the first.
             last = f.end_line if f.end_line is not None and f.end_line > f.line else f.line
             plan.comments.append(ReviewLineComment(f.path, last, text, start_line=f.line if last != f.line else None))
@@ -132,7 +137,7 @@ def plan_post(
     summary = f"{report.summary.strip()}\n\n{count}{tail}"
     body, changes = rewrite_outbound(summary, mention_allow=mention_allow, disclosure=disclosure_line(model, head_sha))
     plan.rewrites += changes
-    plan.body = body
+    plan.body = "\n\n---\n\n".join([body, *plan.file_level])  # each already passed the outbound check
     return plan
 
 
