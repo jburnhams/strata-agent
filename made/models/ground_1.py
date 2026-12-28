@@ -29,7 +29,7 @@ def blades(n, length, width, lift, colour, seed, spread=0.015, rise=(0.8, 2.6)):
         blade(base, d, length * rng.uniform(0.7, 1.15), width, colour, lift=lift, shape="grass", n=4)
 
 
-@model("grass tuft", "short")
+@model("grass tuft")
 def short_grass():
     foot()
     blades(9, 0.085, 0.018, -0.25, GREENS[0], 1)
@@ -210,7 +210,7 @@ def button_clump():
     cap(-0.024, -0.02, 0.018, 0.013, "#dca86b", 0)
 
 
-@model("pebble cluster", "grey")
+@model("pebble cluster")
 def grey_pebbles():
     for x, y, r, c in ((0.0, 0.0, 0.04, "#b9b2a3"), (0.048, 0.022, 0.022, "#97928a"), (-0.03, -0.035, 0.017, "#d5cfc2")):
         ball(r, (x, y, r * 0.4), c, scale=(1.15, 0.9, 0.55), sides=9, rot=(0, 0, x * 900))
@@ -233,7 +233,7 @@ def lump(name, variant, colour, seed):
             ball(rng.uniform(0.028, 0.045), at, colour, sides=7)
 
 
-lump("cliff stone", "dark", "#5b3a22", 16)
+lump("cliff stone", "", "#5b3a22", 16)
 lump("cliff stone", "light", "#c9a06a", 17)
 
 
@@ -248,7 +248,7 @@ def boat(variant, sail):
         extrude([(0, 0.89), (-0.14, 0.85), (0, 0.81)], 0.01, "#e8332a")
 
 
-boat("white sail", "#ffffff")
+boat("", "#ffffff")
 boat("yellow sail", "#ffd95c")
 
 
@@ -277,7 +277,7 @@ def wing(variant, colour, spot):
         ball(0.011, (0.018, -0.032, 0), spot, scale=(1, 1, 0.3), sides=8)
 
 
-wing("pink", "#ff8fb1", "#ffffff")
+wing("", "#ff8fb1", "#ffffff")
 wing("yellow", "#ffd23d", "#e8552a")
 wing("blue", "#5fb4f0", "#22357a")
 
