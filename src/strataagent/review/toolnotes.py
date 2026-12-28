@@ -21,9 +21,16 @@ REPORT_PROBLEM_NOTE = (
     "findings. Report only what happened, with the exact call or error in `evidence`; two or three reports at most."
 )
 
+QUERY_NOTE = (
+    "Query answers questions about JSON, CSV, TSV, TOML and lock files in one call (SQL over the file, or `changes: true` for what the pull "
+    "request changed in it): use it to count, find duplicates, check that ids exist and see which versions moved, instead of reading or grepping "
+    "the whole file."
+)
+
 # Tool name -> its note (text, or a function when the text depends on the runner that will serve the tool).
 NOTES: dict[str, str | Callable[[str], str]] = {
     "History": HISTORY_NOTE,
+    "Query": QUERY_NOTE,
     "ReportProblem": REPORT_PROBLEM_NOTE,
     "run_python": codetools.prompt_note,  # takes the engine
 }

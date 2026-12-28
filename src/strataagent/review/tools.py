@@ -51,6 +51,7 @@ from strataagent.repotools import (
 from strataagent.review import batching, findings
 from strataagent.review.config import CheckSpec
 from strataagent.review.diff import ReviewDiff, number_lines
+from strataagent.review.query import make_query
 from strataagent.tools import ToolContext, ToolResult, ToolSpec, make_complete_tool
 
 CHECK_TAIL_CHARS = 8_000
@@ -297,6 +298,7 @@ def review_tools(
             make_file_diff(ws),
         ]
     )
+    tools.append(make_query(ws))  # offered to the share of reviews that draws it (review/shares.py)
     if ws.checks:
         tools.append(make_run_check(ws))
     tools.append(

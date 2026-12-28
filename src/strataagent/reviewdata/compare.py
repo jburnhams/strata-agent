@@ -11,7 +11,7 @@ import json
 import re
 import statistics
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -81,6 +81,9 @@ class Arm:
     ours_known: int = 0  # of ours, on merged pull requests: whether the code changed is known (acted.py)
     ours_acted: int = 0
     ours_claimed: int = 0  # resolved, yet the code did not change
+    pipelines: list[int] = field(
+        default_factory=lambda: []
+    )  # the pipeline runs of these reviews (`impact.py` reads their events)
 
 
 def _mean(xs: Iterable[float]) -> float | None:
@@ -120,10 +123,17 @@ def size_band(lines: int) -> str:
 
 
 def build(
-    s: Session, *, since: datetime, ours: str = OURS, third: set[str] | None = None, by_size: bool = False
+    s: Session,
+    *,
+    since: datetime,
+    ours: str = OURS,
+    third: set[str] | None = None,
+    by_size: bool = False,
+    keys: Callable[[RdReviewRun], list[tuple[str, str, str]]] | None = None,
 ) -> list[Arm]:
     """The arms of the reviews created since `since`, ordered by number of reviews. `by_size` splits each arm by the pull request's changed
-    lines (pull requests differ in size by orders of magnitude, and the largest are reviewed in several runs, so a plain mean mixes them)."""
+    lines (pull requests differ in size by orders of magnitude, and the largest are reviewed in several runs, so a plain mean mixes them).
+    `keys` replaces the arms a review belongs to (several, or none): `impact.py` uses it to split by what each pull request drew."""
     runs = list(s.scalars(select(RdReviewRun).where(RdReviewRun.created >= since).order_by(RdReviewRun.id)))
     prs = {(p.repo, p.number): p for p in s.scalars(select(RdPr))}
     pr_ids = {p.id: key for key, p in prs.items()}
@@ -146,42 +156,46 @@ def build(
     arms: dict[tuple[str, str, str, str], Arm] = {}
     for r in runs:
         pr = prs.get((r.repo, r.number))
-        key = (*arm_of(r.config_json), (size_band(pr.additions + pr.deletions) if pr else "?") if by_size else "")
-        arm = arms.setdefault(key, Arm(key))
-        arm.runs += 1
-        arm.prs.add((r.repo, r.number))
-        for kind in broken.get(pipeline_of.get(r.pr_review_id, -1), []):
-            arm.errors += 1
-            arm.error_kinds[kind] = arm.error_kinds.get(kind, 0) + 1
-            if r.status == "done":
-                arm.retried += 1
-        if r.status != "done":
-            if r.status == "stale":
-                arm.stale += 1
-            else:
-                arm.failed += 1
-            continue
-        if r.seconds is not None:
-            arm.seconds.append(float(r.seconds))
-        arm.turns.append(r.turns)
-        if r.peak_context is not None:
-            arm.peaks.append(r.peak_context)
-            arm.compactions.append(r.compactions or 0)
-            arm.switches.append(r.switches or 0)
-        arm.list_usd.append(float(r.list_cost_usd))
-        arm.posted.append(r.findings_posted)
-        arm.found.append(r.findings_total)
-        if pr is not None:
-            arm.lines.append(pr.additions + pr.deletions)
-        here = items.get((r.repo, r.number, r.head_sha), [])
-        arm.third.append(sum(1 for i in here if i.reviewer != ours and (third is None or i.reviewer in third)))
-        mine = [i for i in here if i.reviewer == ours]
-        arm.ours_items += len(mine)
-        arm.ours_resolved += sum(1 for i in mine if i.resolved)
-        known = [i for i in mine if acted_on(i) is not None]
-        arm.ours_known += len(known)
-        arm.ours_acted += sum(1 for i in known if acted_on(i))
-        arm.ours_claimed += sum(1 for i in known if not acted_on(i) and i.resolved)
+        band = (size_band(pr.additions + pr.deletions) if pr else "?") if by_size else ""
+        for named in keys(r) if keys is not None else [arm_of(r.config_json)]:
+            key = (*named, band)
+            arm = arms.setdefault(key, Arm(key))
+            if r.pr_review_id in pipeline_of:
+                arm.pipelines.append(pipeline_of[r.pr_review_id])
+            arm.runs += 1
+            arm.prs.add((r.repo, r.number))
+            for kind in broken.get(pipeline_of.get(r.pr_review_id, -1), []):
+                arm.errors += 1
+                arm.error_kinds[kind] = arm.error_kinds.get(kind, 0) + 1
+                if r.status == "done":
+                    arm.retried += 1
+            if r.status != "done":
+                if r.status == "stale":
+                    arm.stale += 1
+                else:
+                    arm.failed += 1
+                continue
+            if r.seconds is not None:
+                arm.seconds.append(float(r.seconds))
+            arm.turns.append(r.turns)
+            if r.peak_context is not None:
+                arm.peaks.append(r.peak_context)
+                arm.compactions.append(r.compactions or 0)
+                arm.switches.append(r.switches or 0)
+            arm.list_usd.append(float(r.list_cost_usd))
+            arm.posted.append(r.findings_posted)
+            arm.found.append(r.findings_total)
+            if pr is not None:
+                arm.lines.append(pr.additions + pr.deletions)
+            here = items.get((r.repo, r.number, r.head_sha), [])
+            arm.third.append(sum(1 for i in here if i.reviewer != ours and (third is None or i.reviewer in third)))
+            mine = [i for i in here if i.reviewer == ours]
+            arm.ours_items += len(mine)
+            arm.ours_resolved += sum(1 for i in mine if i.resolved)
+            known = [i for i in mine if acted_on(i) is not None]
+            arm.ours_known += len(known)
+            arm.ours_acted += sum(1 for i in known if acted_on(i))
+            arm.ours_claimed += sum(1 for i in known if not acted_on(i) and i.resolved)
     return sorted(arms.values(), key=lambda a: (a.key[3], -a.runs))
 
 
