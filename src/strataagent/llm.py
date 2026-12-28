@@ -96,6 +96,9 @@ class LlmRequest(ApiModel):
     app: str = "strata-agent"
     # Names of the tools that may be called side by side. Only an ACP agent needs telling (`acp.py`); strata-models is not sent it.
     parallel_tools: list[str] = Field(default_factory=_empty_strs)
+    # The efforts an ACP group may set the member it picks to; with them the group also weighs its members by what earlier reviews found
+    # (`armodds.py`). Empty keeps `reasoning_effort` and the plain draw. Not sent to strata-models.
+    effort_choices: list[str] = Field(default_factory=_empty_strs)
 
 
 class LlmResponse(ApiModel):

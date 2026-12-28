@@ -249,7 +249,7 @@ def test_a_lower_priority_comes_after_the_whole_of_the_one_above() -> None:
     client.limits = acp_groups.Limits()
     client.limits.readers = {}
     client.random = iter([0.1, 0.9, 0.5, 0.5, 0.5]).__next__
-    drawn = [m.model for m in client._draw(members)]
+    drawn = [m.model for m in client._draw(members, llm.LlmRequest(model="acp-g"))]
     assert drawn[0] == "agy/c"
     assert set(drawn[1:3]) == {"agy/a", "codex/b"}
     assert drawn[3] == "google-ai-plan/x"

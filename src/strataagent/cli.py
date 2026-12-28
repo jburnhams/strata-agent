@@ -16,7 +16,7 @@ from sqlalchemy import select
 from strata_python import cli as shared
 from strata_python.tasks import Ticker
 
-from strataagent import __version__, clients, db, engine, llm, service, settings, store, worker
+from strataagent import __version__, armodds, clients, db, engine, llm, service, settings, store, worker
 from strataagent import slots as slots_module
 from strataagent.authoring import submit as authoring_submit
 from strataagent.githubgateway import cli as github_cli
@@ -283,6 +283,22 @@ def cmd_review_bench_import(a: argparse.Namespace) -> int:
         )
     )
     print(f"  #{run.id} {run.name}: {run.pr_count} PR(s), {ratios}")
+    return 0
+
+
+def cmd_review_odds(a: argparse.Namespace) -> int:
+    group = a.group or settings.review_model()
+    members = settings.acp_groups().get(group)
+    if not members:
+        print(f"{group!r} is not an acp group", file=sys.stderr)
+        return 2
+    efforts = armodds.agent_efforts(settings.review_effort_paid().split("|"))
+    with db.session() as s:
+        seen = armodds.history(s)
+    print(f"{group}: first reviews of the last {armodds.WINDOW_DAYS} days, plans taken as equally unused")
+    print(f"{'model':32} {'effort':7} {'reviews':>7} {'findings':>8} {'chance':>7}")
+    for model, effort, runs, mean, chance in armodds.table([(m.model, m.effort) for m in members], efforts, seen):
+        print(f"{model:32} {effort:7} {runs:7d} {mean:8.2f} {chance:7.1%}")
     return 0
 
 
@@ -1517,6 +1533,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         sp.add_argument("--bots", action="store_true", help="also review PRs authored by bots")
         sp.add_argument("--json", action="store_true")
         sp.set_defaults(fn=cmd_review)
+    ro = rsub.add_parser(
+        "odds", help="how likely each model and effort of a review group is, from what earlier reviews found"
+    )
+    ro.add_argument("group", nargs="?", help="an acp group (default: the review_model setting)")
+    ro.set_defaults(fn=cmd_review_odds)
     rb = rsub.add_parser(
         "bench", help="review one ReviewBench task (RB_* variables, AGENT_CONTRACT.md) and write its findings file"
     )

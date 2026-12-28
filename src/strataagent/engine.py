@@ -119,6 +119,10 @@ class RunSpec(ApiModel):
     criteria: list[str] = Field(default_factory=list)
     max_tokens: int | None = None
     reasoning_effort: Literal["none", "low", "medium", "high"] | None = None
+    # The efforts an ACP group may choose between for this run (`LlmRequest.effort_choices`); `reasoning_effort` is what a named model gets.
+    effort_choices: list[Literal["none", "low", "medium", "high"]] = Field(
+        default_factory=list[Literal["none", "low", "medium", "high"]]
+    )
     # Compacts the history as it grows (`Compaction`); None keeps it whole, as before.
     compaction: Compaction | None = None
     # Copes with a growing context by measured size: compacts, switches to a larger model, or both (`ContextPolicy`); None leaves it to `compaction`.
@@ -1574,6 +1578,7 @@ def step_run(
             parallel_tools=tools.parallel_names(),
             max_tokens=_turn_max_tokens(spec, state),
             reasoning_effort=spec.reasoning_effort,
+            effort_choices=list(spec.effort_choices),
             run_id=run.id,
         )
 

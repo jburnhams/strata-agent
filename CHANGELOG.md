@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**Review models and efforts are drawn by what they have found.** Asked: "use this findings data to add to the probabilistic choice of model and effort levels. add sol into the mix"
+
+- `armodds.py` (**new**): weight of a (model, effort) from the findings of the last 14 days' first reviews, charged for effort; even with no data.
+- `acp.py`, `clients.py`: a group draws its member and effort by those weights (times what each plan has left), and a run keeps both.
+- `engine.py`, `llm.py`, `review/pipeline.py`, `review/mentions.py`: `effort_choices`.
+- `acp_groups.py`: `codex/gpt-6.2-sol` in `acp-small`.
+- `cli.py`: `review odds`.
+
 **Round review screenshots show the rounds being reviewed.** Asked: review the word rounds; the reviewer reported that "stick" showed a loaf of bread. The screenshot server's throwaway home had no word lists, so it drew other words for the same seeds.
 
 - `authoring/kinds/round_template.py`: `make_kit` copies the word lists into the throwaway home.
