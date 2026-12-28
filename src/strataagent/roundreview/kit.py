@@ -37,6 +37,12 @@ PICTURED = (
 )
 
 
+def _board_words(feedback: Json) -> list[str]:
+    """The sentences a maths board shows after a wrong answer (Flashtap's `board_feedback`)."""
+    said = [feedback.get("message"), *cast(list[Any], feedback.get("item_messages") or [])]
+    return [str(x) for x in said if x]
+
+
 @dataclass
 class Kit:
     root: Path
@@ -285,8 +291,8 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
             # not a wrong answer: refused like any other malformed answer, so nothing records it as an attempt.
             if verdict["reason"] == "invalid_value":
                 raise ValueError("that is not the shape the board sends; answer in the shape ShowRound gives")
-            # Said outright: a reviewer otherwise reports the code as words the learner reads.
-            return False, f"Not yet. [Marker's code, which the learner is never shown: {verdict['reason']}]"
+            # Only what the board shows: the marker's reason is a code, and reviewers reported it as words.
+            return False, " ".join(["Not yet.", *_board_words(cast(Json, verdict.get("feedback") or {}))])
         if k.get("answer") is None:  # a kit from a Flashtap that cannot mark: say so, never call an answer wrong
             return False, "Not marked: this round's kit holds no answer. Judge it from ShowRound and Screenshot."
         given = "+".join(map(str, cast(list[Any], answer))) if isinstance(answer, list) else str(answer)

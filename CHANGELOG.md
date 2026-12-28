@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**The round reviewer is told what the board says after a wrong answer.** Asked: fix what round reviews find. It saw the marker's private code and reported it as words the learner reads.
+
+- `roundreview/kit.py`: the verdict is "Not yet." plus the board's own sentences from Flashtap; `tests/unit/test_round_review.py`.
+
 **Advice learned by earlier runs is now in the author and reviewer prompts.** Asked: put the learned advice from the open learnings and reports into the prompts.
 
 - `authoring/kinds/round_template.py`: the author gets advice on choosing a generator, wrong tiles that give the answer away, wording and reading load, and aids; the sanity reader is told a same-letters, other-sound tile is in scope and not to remove an aid the brief keeps.
