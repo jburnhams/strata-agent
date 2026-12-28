@@ -45,6 +45,11 @@ class Seen:
         return self.findings / self.runs if self.runs else 0.0
 
 
+def agent_efforts(choices: Iterable[str]) -> list[str]:
+    """Effort settings as the agents are set: `none` and the model's own (empty) are their least, `low`; each once, in order."""
+    return list(dict.fromkeys("low" if c in ("", "none") else c for c in choices))
+
+
 def cost(effort: str) -> float:
     return EFFORT_COST.get(effort, 1.0)
 
