@@ -1570,3 +1570,27 @@ def test_a_throwaway_home_gets_the_word_lists_the_kit_was_made_from(
     monkeypatch.setenv("FLASHTAP_HOME", str(tmp_path / "none"))
     rt._copy_wordlists(tmp_path / "other")
     assert not (tmp_path / "other").exists()
+
+
+def test_make_kit_gives_the_screenshot_home_the_word_lists_before_it_saves(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source = tmp_path / "source"
+    (source / "wordlists").mkdir(parents=True)
+    (source / "wordlists" / "words.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("FLASHTAP_HOME", str(source))
+    held: list[bool] = []
+
+    def save(path: Path, home: Path, **kw: Any) -> int:
+        held.append((home / "wordlists" / "words.json").is_file())
+        return 1
+
+    monkeypatch.setattr(
+        rt, "flashtap_cli", lambda *a, **k: type("Done", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+    )
+    monkeypatch.setattr(rt, "_save_to_throwaway_home", save)
+    monkeypatch.setattr(rt, "_capture_shots", lambda home, kit_dir: [])
+
+    rt.make_kit({"template_id": "shapes"}, TEMPLATE, tmp_path / "out", shots=True)
+
+    assert held == [True]
