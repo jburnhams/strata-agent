@@ -4,7 +4,7 @@ from contextlib import nullcontext
 
 import pytest
 
-from strataagent import armodds, llm
+from strataagent import armodds, cli, llm
 from strataagent.acp import AcpClient
 from strataagent.acp_groups import Member
 from strataagent.armodds import Arm, Seen
@@ -118,3 +118,10 @@ def test_a_members_own_effort_wins_and_without_choices_the_jobs_is_used() -> Non
     client = _client([Member(B)], {}, asked)
     client.complete(llm.LlmRequest(model="acp-x", reasoning_effort="low"))
     assert asked == [(A, "medium"), (B, "low")]
+
+
+def test_review_odds_prints_each_arm_of_the_group(isolated_env, capsys: pytest.CaptureFixture[str]) -> None:  # type: ignore[no-untyped-def]
+    assert cli.main(["review", "odds", "acp-small"]) == 0
+    out = capsys.readouterr().out
+    assert "codex/gpt-6.2-sol" in out
+    assert cli.main(["review", "odds", "nope"]) == 2
