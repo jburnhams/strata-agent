@@ -37,6 +37,7 @@ from strataagent.review import (
     codetools,
     context,
     followup,
+    images,
     interrupt,
     kindnotes,
     large,
@@ -48,6 +49,7 @@ from strataagent.review import (
     reveal,
     runbox,
     shares,
+    siblings,
     toolnotes,
 )
 from strataagent.review import findings as findings_mod
@@ -255,6 +257,15 @@ def dependencies_for(rt: ReviewRuntime, ws: RepoView, repo: str) -> Dependencies
         return got.get("private") is True
 
     return Dependencies(ws, rt.workroot / "dependencies", token=rt.gh.fresh_token, private=private)
+
+
+def siblings_for(rt: ReviewRuntime, repo: str) -> siblings.Siblings:
+    """The repositories the reading tools take with `repo` in one review."""
+
+    def get(path: str) -> dict[str, Any]:
+        return cast(dict[str, Any], rt.gh._get_json(path))  # pyright: ignore[reportPrivateUsage]
+
+    return siblings.Siblings(repo, rt.workroot / "siblings", get=get, token=rt.gh.fresh_token)
 
 
 def group_of(rt: ReviewRuntime, tools: list[ToolSpec], data: dict[str, Any]) -> ToolGroup:
@@ -785,7 +796,13 @@ def review_stage(
             if interdiff is not None and sc is not None and sc.paths is not None:
                 interdiff = large.subdiff(interdiff, sc.paths)
         tools = review_tools(
-            ws, interdiff=interdiff, reconcile_ids=reconcile_ids, carried=carried, max_findings=rt.max_findings
+            ws,
+            interdiff=interdiff,
+            reconcile_ids=reconcile_ids,
+            carried=carried,
+            max_findings=rt.max_findings,
+            pictures=images.sees_images(modelshare.pick_for(rt, data)),
+            others=siblings_for(rt, str(data["repo"])),
         )
         if sc is not None and sc.pages and len(sc.pages) > 1:
             tools.insert(-1, large.make_diff_page(sc.pages))  # before `Complete`, which stays last

@@ -9,6 +9,9 @@ listing is cheap and a blame or a pickaxe search may fetch blobs: each call has 
 Every function here reads and never writes; `Checkout.git` is the only way in and it refuses what is not a read."""
 
 import re
+import tempfile
+import zipfile
+from pathlib import Path
 from typing import Any, cast
 
 from strata_python.gitrepo import Checkout, CheckoutError
@@ -83,6 +86,28 @@ def tree_entry(co: Checkout, sha: str, rel: str) -> tuple[str, int] | None:
         if len(parts) >= 4 and name == rel:
             return parts[1], int(parts[3]) if parts[3].isdigit() else 0
     return None
+
+
+def binary_blob(co: Checkout, sha: str, rel: str) -> bytes:
+    """The exact bytes of the file `rel` at commit `sha`, for a picture: `Checkout.git` decodes its output as text, so the file goes
+    through `git archive` into a zip on disk instead."""
+    with tempfile.TemporaryDirectory(prefix="strata-blob-") as tmp:
+        out = Path(tmp) / "one.zip"
+        co.git("archive", "--format=zip", f"--output={out}", sha, "--", f":(literal){rel}", timeout=GIT_TIMEOUT_S)
+        with zipfile.ZipFile(out) as z:
+            return z.read(rel)
+
+
+def renamed_from(co: Checkout, sha: str, rel: str) -> str | None:
+    """What the head's file `rel` was called at commit `sha`, when git sees a rename between them."""
+    try:
+        out = co.git(
+            "diff", "--name-status", "-z", "-M", "--diff-filter=R", sha, co.head_sha, check=False, timeout=GIT_TIMEOUT_S
+        )
+    except CheckoutError:
+        return None
+    fields = out.split("\0")
+    return next((old for old, new in zip(fields[1::3], fields[2::3], strict=False) if new == rel), None)
 
 
 def show_blob(co: Checkout, sha: str, rel: str, max_bytes: int) -> bytes:

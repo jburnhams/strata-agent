@@ -251,6 +251,18 @@ def _git(cwd: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
+def prune(cache: Path, keep_s: float) -> None:
+    """Delete the folders of a fetch cache not used for `keep_s` seconds (their mtime is touched on each use)."""
+    if not cache.is_dir():
+        return
+    for old in cache.iterdir():
+        try:
+            if time.time() - old.stat().st_mtime > keep_s:
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            continue
+
+
 @dataclass
 class Dependencies:
     """The lock files of one checkout and the packages already fetched for it."""
@@ -300,7 +312,7 @@ class Dependencies:
         folder = self.cache / hashlib.sha256(source.encode()).hexdigest()[:24]
         if not (folder / ".git").is_dir():
             self.cache.mkdir(parents=True, exist_ok=True)
-            self._prune()
+            prune(self.cache, KEEP_S)
             tmp = Path(tempfile.mkdtemp(prefix="new-", dir=self.cache))
             try:
                 if pin.git:
@@ -342,15 +354,6 @@ class Dependencies:
             checkout(pin.git + ".git", pin.commit, pin.commit, to, token=token or None)
         except CheckoutError as e:
             raise Unavailable(f"could not fetch {pin.git}: {e}") from None
-
-    def _prune(self) -> None:
-        old = time.time() - KEEP_S
-        for child in self.cache.iterdir():
-            try:
-                if child.is_dir() and child.stat().st_mtime < old:
-                    shutil.rmtree(child, ignore_errors=True)
-            except OSError:
-                continue
 
 
 def make_dependency(deps: Dependencies) -> ToolSpec:

@@ -215,7 +215,9 @@ class LocalApi:
                     one = next((r for r in cast(list[Any], repos) if r["nameWithOwner"].lower() == name), None)
                     return (200, one) if one else (404, {"message": "no such repository of yours (try fresh=1)"})
                 q = args.get("q", [""])[0].lower()
-                found = [r for r in cast(list[Any], repos) if q in f"{r['nameWithOwner']} {r['description'] or ''}".lower()]
+                found = [
+                    r for r in cast(list[Any], repos) if q in f"{r['nameWithOwner']} {r['description'] or ''}".lower()
+                ]
                 return 200, {"age": round(age), "repos": found}
             if parts == ["prs"]:
                 repo = args.get("repo", [""])[0]

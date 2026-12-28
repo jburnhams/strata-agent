@@ -49,7 +49,7 @@ from strataagent.repotools import (
 from strataagent.repotools import (
     safe_path as safe_path,
 )
-from strataagent.review import batching, findings
+from strataagent.review import batching, findings, images, siblings
 from strataagent.review.config import CheckSpec
 from strataagent.review.diff import ReviewDiff, number_lines
 from strataagent.review.query import make_query
@@ -341,18 +341,19 @@ def review_tools(
     reconcile_ids: tuple[str, ...] = (),
     max_findings: int | None = findings.MAX_FINDINGS,
     carried: Mapping[int, dict[str, Any]] | None = None,
+    pictures: bool = False,
+    others: siblings.Siblings | None = None,
 ) -> list[ToolSpec]:
-    tools = batching.batch_tools(
-        [
-            make_read_file(ws),
-            make_grep(ws),
-            make_definition(ws),
-            make_outline(ws),
-            make_list_files(ws),
-            repogit.make_history(ws),
-            make_file_diff(ws),
-        ]
-    )
+    """`pictures`: the reviewer's model takes images, so ReadFile and FileDiff show them. `others`: the owner's other repositories,
+    which the reading tools take with `repo`."""
+    read, diff = make_read_file(ws), make_file_diff(ws)
+    if pictures:
+        read = images.with_pictures(read, ws, compare=False, says=images.READ_SAYS)
+        diff = images.with_pictures(diff, ws, compare=True, says=images.DIFF_SAYS)
+    reading = [read, make_grep(ws), make_definition(ws), make_outline(ws), make_list_files(ws)]
+    if others is not None:
+        reading = [siblings.with_repo(t, others) for t in reading]
+    tools = batching.batch_tools([*reading, repogit.make_history(ws), diff])
     tools.append(make_query(ws))  # offered to the share of reviews that draws it (review/shares.py)
     if ws.checks:
         tools.append(make_run_check(ws))
