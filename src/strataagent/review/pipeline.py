@@ -37,6 +37,7 @@ from strataagent.review import (
     codetools,
     context,
     followup,
+    images,
     interrupt,
     kindnotes,
     large,
@@ -48,6 +49,7 @@ from strataagent.review import (
     reveal,
     runbox,
     shares,
+    siblings,
     toolnotes,
 )
 from strataagent.review import findings as findings_mod
@@ -255,6 +257,20 @@ def dependencies_for(rt: ReviewRuntime, ws: RepoView, repo: str) -> Dependencies
         return got.get("private") is True
 
     return Dependencies(ws, rt.workroot / "dependencies", token=rt.gh.fresh_token, private=private)
+
+
+def view_images(rt: ReviewRuntime, data: dict[str, Any], diff: ReviewDiff) -> bool:
+    """Whether this review can be offered `ViewImage`: a picture changed and the model that reviews takes pictures."""
+    return bool(images.changed_images(diff)) and images.sees_images(modelshare.pick_for(rt, data))
+
+
+def siblings_for(rt: ReviewRuntime, repo: str) -> siblings.Siblings:
+    """The `OtherRepo` tool's repositories for one review."""
+
+    def get(path: str) -> dict[str, Any]:
+        return cast(dict[str, Any], rt.gh._get_json(path))  # pyright: ignore[reportPrivateUsage]
+
+    return siblings.Siblings(repo, rt.workroot / "siblings", get=get, token=rt.gh.fresh_token)
 
 
 def group_of(rt: ReviewRuntime, tools: list[ToolSpec], data: dict[str, Any]) -> ToolGroup:
@@ -609,6 +625,7 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             )
             return {
                 "workdir": str(workdir),
+                "view_images": view_images(rt, data, big.diff),
                 "pr_base_sha": pr.base_sha,
                 "merge_base": co.base_sha,
                 "title": pr.title,
@@ -634,6 +651,7 @@ def context_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
         )
         return {
             "workdir": str(workdir),
+            "view_images": view_images(rt, data, ws.diff),
             "pr_base_sha": pr.base_sha,
             "merge_base": co.base_sha,
             "title": pr.title,
@@ -796,6 +814,9 @@ def review_stage(
         now = shares.effective(shares_for(rt, data), force=["run_python"] if rt.sandbox else [])
         deps = dependencies_for(rt, ws, str(data["repo"]))
         tools.insert(-1, make_dependency(deps))  # withheld by its share
+        tools.insert(-1, siblings.make_other_repo(siblings_for(rt, str(data["repo"]))))  # and by its
+        if data.get("view_images"):
+            tools.insert(-1, images.make_view_image(ws))  # and by its
         if runbox.available():
             tools.insert(-1, runbox.make_run_code(runbox.RunBox(ws, runbox.box_of(ws.co.path), deps)))  # and by its
         if codetools.chosen(now, data, engine_for(rt, data)):

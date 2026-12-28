@@ -37,12 +37,24 @@ RUN_CODE_NOTE = (
     "test passes), try it and report what you saw instead of guessing. Do not spend it on running the whole test suite."
 )
 
+OTHER_REPO_NOTE = (
+    "OtherRepo reads another repository of the same owner: when a finding turns on what a service or shared library there accepts or "
+    "returns, read it instead of inferring it from the caller or a test fake."
+)
+
+VIEW_IMAGE_NOTE = (
+    "This pull request changes pictures. ViewImage shows the base, the head and the changed pixels: check that what changed is what the "
+    "description says, and look for clipped, missing or unreadable content."
+)
+
 # Tool name -> its note (text, or a function when the text depends on the runner that will serve the tool).
 NOTES: dict[str, str | Callable[[str], str]] = {
     "History": HISTORY_NOTE,
     "Query": QUERY_NOTE,
     "Dependency": DEPENDENCY_NOTE,
     "RunCode": RUN_CODE_NOTE,
+    "OtherRepo": OTHER_REPO_NOTE,
+    "ViewImage": VIEW_IMAGE_NOTE,
     "ReportProblem": REPORT_PROBLEM_NOTE,
     "run_python": codetools.prompt_note,  # takes the engine
 }
@@ -54,6 +66,8 @@ def is_offered(tool: str, now: Mapping[str, int], data: Mapping[str, Any], engin
         return codetools.chosen(now, data, engine)
     if shares.key(tool) == shares.key("RunCode") and not runbox.available():
         return False  # no bwrap here: not offered, so the runs do not count it as an arm
+    if shares.key(tool) == shares.key("ViewImage") and not data.get("view_images"):
+        return False  # nothing to look at, or a model that takes no pictures: not an arm
     return shares.on(tool, now, data)
 
 

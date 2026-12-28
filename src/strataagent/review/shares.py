@@ -24,7 +24,8 @@ log = logging.getLogger(__name__)
 # the pull requests, or `ReportProblem=10|ReportProblem=30` splits them: see review/choice.py); it is kept to a share because every
 # review that has it spends turns on it, and the after-run analysis (`strata-agent retrospective`) covers the rest.
 # Query asks a data file a question (review/query.py); Dependency reads a locked library's source (review/dependency.py);
-# RunCode runs the pull request's code in a box (review/runbox.py). LongContext is not a tool: the drawn reviews are trusted with twice the context before
+# RunCode runs the pull request's code in a box (review/runbox.py). OtherRepo reads a sibling repository (review/siblings.py) and
+# ViewImage looks at a changed picture (review/images.py). LongContext is not a tool: the drawn reviews are trusted with twice the context before
 # old results are compacted or the model is switched (review/context.py).
 DEFAULT_SHARES: dict[str, int] = {
     "run_python": 0,
@@ -32,6 +33,8 @@ DEFAULT_SHARES: dict[str, int] = {
     "Query": 0,
     "Dependency": 0,
     "RunCode": 0,
+    "OtherRepo": 0,
+    "ViewImage": 0,
     "LongContext": 0,
 }
 # Not tools but prompt notes for a kind of file (`review/kindnotes.py`), tested the same way; off without a share.

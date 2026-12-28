@@ -4,6 +4,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**Reviews can look at changed pictures and read your other repositories.** Asked: of the access the remaining problem reports wanted, build image viewing and other-repo reading.
+
+- **new** `ViewImage`: a changed picture as base, head and the changed pixels in red, or one version alone. Offered only when a picture changed and the reviewer's model takes pictures.
+- **new** `OtherRepo`: list, search, outline and read another repository of the same owner at its default branch. A private repository is read only into the review of a private one.
+- Both are off without a share in `review_tool_shares` (`ViewImage`, `OtherRepo`), and `review-data impact` compares them.
+
 **Reviews: reading a renamed file at the base.** Asked: look at the remaining code review problem reports.
 
 - `ReadFile` with `at` on a file renamed since then reads it under its old name and says so.
