@@ -4,6 +4,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**Review models and efforts are drawn by what they have found.** Asked: "use this findings data to add to the probabilistic choice of model and effort levels. add sol into the mix"
+
+- `armodds.py` (**new**): weight of a (model, effort) from the findings of the last 14 days' first reviews, charged for effort; even with no data.
+- `acp.py`, `clients.py`: a group draws its member and effort by those weights (times what each plan has left), and a run keeps both.
+- `engine.py`, `llm.py`, `review/pipeline.py`, `review/mentions.py`: `effort_choices`.
+- `acp_groups.py`: `codex/gpt-6.2-sol` in `acp-small`.
+- `cli.py`: `review odds`.
+
 **GitHub requests go through one gateway, and the data store reads only what changed.** Asked: "GitHub's hourly request limit is used up", find the data and route all our requests through strata-agent. The hourly `review-data update` re-read about 2,500 pull requests at about 21 points per 10, more than the 5,000 an hour the account has.
 
 - `src/strataagent/githubgateway/` (**new**): the proxy (`server.py`), its cache and reserve (`policy.py`), usage counts (`usage.py`) and `github gateway|usage` (`cli.py`), `/_local/` bulk cached reads for agents (`local.py`); `docs/github-gateway.md` (**new**).

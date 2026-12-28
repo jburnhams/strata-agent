@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 
 PREFIX = "acp-"
 DEFAULT_GROUPS = (
-    "acp-small=google-ai-plan/gemini-helium,agy/gemini-helium,codex/gpt-6-luna,claude-code/haiku;"
+    "acp-small=google-ai-plan/gemini-helium,agy/gemini-helium,codex/gpt-6-luna,codex/gpt-6.2-sol,claude-code/haiku;"
     "acp-medium=google-ai-plan/gemini-4-hydrogen,agy/gemini-4-hydrogen,claude-code/sonnet,codex/gpt-6.2-sol;"
     "acp-large=claude-code/opus,codex/gpt-6.3-astra,agy/gemini-4-neon"
 )

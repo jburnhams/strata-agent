@@ -24,7 +24,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -34,6 +34,7 @@ from strataagent import acp_gate, llm
 from strataagent.acp_agents import HOLD_S, OPENCODE_PREFIXES, SERVER, Agent, Usage, UsageReader, agent_for, is_agent_id
 from strataagent.acp_gate import Gate, Places
 from strataagent.acp_groups import Limits, Member
+from strataagent.armodds import Arm
 
 log = logging.getLogger(__name__)
 
@@ -389,7 +390,9 @@ class AcpClient:
         limits: Limits | None = None,
         gate: Gate | None = None,
         places: Places | None = None,
+        odds: Callable[[Sequence[Arm]], list[float]] | None = None,
     ) -> None:
+        self.odds = odds
         self.models = dict(models)
         self.groups = dict(groups or {})
         self.reserve = reserve
@@ -398,7 +401,7 @@ class AcpClient:
         self.gate = gate or Gate()
         self.places = places or Places({})
         self.sleep: Callable[[float], None] = time.sleep
-        self._member: dict[tuple[str, int], str] = {}  # (group, run) to the member it is on
+        self._member: dict[tuple[str, int], tuple[str, str | None]] = {}  # (group, run) to its member and effort
         self.fallback = fallback
         self.command = command
         self.agy_command = agy_command
@@ -456,13 +459,36 @@ class AcpClient:
         log.warning("acp: no allowance for %s, trying again in %d s", what, int(seconds))
         self.sleep(seconds)
 
-    def _draw(self, members: list[Member]) -> list[Member]:
+    def _efforts(self, member: Member, req: llm.LlmRequest) -> dict[str, float]:
+        """The efforts this member may be set to, with their weights. `none` and the model's own are the agents' least, `low`."""
+        choices = (
+            [member.effort] if member.effort else [c if c not in ("", "none") else "low" for c in req.effort_choices]
+        )
+        efforts = list(dict.fromkeys(choices))
+        arms = [(member.model, e) for e in efforts]
+        return dict(zip(efforts, self.odds(arms) if self.odds else [1.0] * len(arms), strict=True))
+
+    def _effort(self, member: Member, req: llm.LlmRequest) -> str | None:
+        """One of them, in proportion to its weight; the job's own when it gave no choices."""
+        if member.effort or not req.effort_choices:
+            return member.effort or req.reasoning_effort
+        weight = self._efforts(member, req)
+        at = self.random() * sum(weight.values())
+        for effort, w in weight.items():
+            at -= w
+            if at < 0:
+                return effort
+        return list(weight)[-1]  # a rounding remainder
+
+    def _draw(self, members: list[Member], req: llm.LlmRequest) -> list[Member]:
         """Tier by tier, each ordered as `_draw_tier` says."""
         return [
-            m for t in sorted({m.tier for m in members}) for m in self._draw_tier([m for m in members if m.tier == t])
+            m
+            for t in sorted({m.tier for m in members})
+            for m in self._draw_tier([m for m in members if m.tier == t], req)
         ]
 
-    def _draw_tier(self, members: list[Member]) -> list[Member]:
+    def _draw_tier(self, members: list[Member], req: llm.LlmRequest) -> list[Member]:
         """OpenCode's members first, as listed: its plan has an allowance of its own. Then the other agents in a random order, one with
         more of its plan left the likelier to come sooner. A plan that does not say what it
         has left is weighted as the average of those that do."""
@@ -472,6 +498,10 @@ class AcpClient:
         known = [v for v in left.values() if v is not None]
         unknown = sum(known) / len(known) if known else 100.0
         weight = {m: max(unknown if v is None else v, 0.01) for m, v in left.items()}
+        if req.effort_choices:  # and by what it has found: the mean over the efforts it may be set to
+            for m in agents:
+                efforts = self._efforts(m, req)
+                weight[m.model] *= sum(efforts.values()) / len(efforts)
         drawn = sorted(agents, key=lambda m: self.random() ** (1.0 / weight[m.model]), reverse=True)
         return first + drawn
 
@@ -482,9 +512,9 @@ class AcpClient:
         key = (name, req.run_id if req.run_id is not None else -1)
         members = self.groups[name]
         while True:
-            held = self._member.get(key) if req.run_id is not None else None
+            held, held_effort = self._member.get(key, (None, None)) if req.run_id is not None else (None, None)
             order = sorted(
-                self._draw(members),
+                self._draw(members, req),
                 key=lambda m: (time.monotonic() < self._failed.get(m.model, 0.0), m.model != held),
             )
             failure: llm.LlmError | None = None
@@ -494,9 +524,8 @@ class AcpClient:
                 if self._low(member, held):
                     short = True
                     continue
-                asked = req.model_copy(
-                    update={"model": member.model, "reasoning_effort": member.effort or req.reasoning_effort}
-                )
+                effort = held_effort if member.model == held else self._effort(member, req)
+                asked = req.model_copy(update={"model": member.model, "reasoning_effort": effort})
                 try:
                     response = self._ask(member.model, asked)
                 except _Busy:
@@ -515,7 +544,7 @@ class AcpClient:
                     short = True
                     continue
                 if req.run_id is not None:
-                    self._member[key] = member.model
+                    self._member[key] = (member.model, effort)
                 return response
             if busy:
                 self.sleep(BUSY_S)

@@ -222,6 +222,13 @@ def effort_for(
     return cast(Literal["none", "low", "medium", "high"], effort) if effort else None
 
 
+def effort_choices_for(rt: ReviewRuntime, model: str) -> list[Literal["none", "low", "medium", "high"]]:
+    """The efforts an ACP group may choose between for a review run that asks for `model`, weighed by what each model and effort has found
+    (`armodds.py`). `effort_for` is what a model named outright gets."""
+    spec = rt.effort_free if settings.is_free_group(model) else rt.effort_paid
+    return cast(list[Literal["none", "low", "medium", "high"]], [e or "low" for e in choice.split(spec)])
+
+
 def context_policy_for(rt: ReviewRuntime, data: dict[str, Any]) -> engine.ContextPolicy | None:
     """The context policy of this pull request's reviews: its drawn model's limit, the models above it, and the way it copes (None for `off`)."""
     model = modelshare.pick_for(rt, data)
@@ -731,6 +738,7 @@ def review_stage(
             template_name=TEMPLATE_NAME,
             model=model,
             reasoning_effort=effort_for(rt, model, data),
+            effort_choices=effort_choices_for(rt, model) if name == "review" else [],
             priority="high",
             system_prompt=prompt,
             initial_user_message=opening,
