@@ -4,14 +4,18 @@ import logging
 import os
 import re
 import shlex
+import socket
 import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, cast
+from urllib.parse import urlsplit
 
-from strata_python.github import GitHub
+from strata_python.github import DEFAULT_API_URL, GitHub
 from strata_python.http import HttpError
+
+from strataagent import settings
 
 log = logging.getLogger(__name__)
 
@@ -87,17 +91,41 @@ _TOKEN = re.compile(
 )  # what a GitHub token looks like: ghs_... / github_pat_... (an installation token has dots in it since December 2026, 380+ characters), or one plain word
 
 
+def listening(url: str) -> bool:
+    parts = urlsplit(url)
+    try:
+        with socket.create_connection((parts.hostname or "", parts.port or 80), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
 class ReviewGitHub(GitHub):
     """strata-python's GitHub client plus the two reads polling many repositories needs (candidates to move upstream).
 
     With `STRATA_AGENT_GITHUB_TOKEN_COMMAND` set (a command that prints `<token> <login>`, the app-token script), the token is renewed
-    when it is older than `TOKEN_MAX_AGE_S`, before the request that would have used it, so a long review never posts with an expired one."""
+    when it is older than `TOKEN_MAX_AGE_S`, before the request that would have used it, so a long review never posts with an expired one.
+
+    With the `github_gateway_url` setting, API requests go through the gateway while it is listening (git still goes to GitHub)."""
 
     def __init__(self, *args: Any, **kw: Any) -> None:
         super().__init__(*args, **kw)
+        self._direct_url = self.api_url
+        gateway = settings.github_gateway_url()
+        if gateway and self.api_url == DEFAULT_API_URL:
+            if listening(gateway):
+                self.api_url = gateway.rstrip("/")
+            else:
+                log.warning("the GitHub gateway at %s is not listening: calling GitHub directly", gateway)
         self._token_command = os.environ.get("STRATA_AGENT_GITHUB_TOKEN_COMMAND", "")
         self._token_born = time.monotonic()
         self._token_lock = threading.Lock()
+
+    def clone_url(self, repo: str) -> str:
+        """git talks to GitHub itself: it costs no API allowance, and the gateway only speaks the API."""
+        if self.api_url != self._direct_url and self._direct_url == DEFAULT_API_URL:
+            return f"https://github.com/{repo}.git"
+        return super().clone_url(repo)
 
     def _headers(self) -> dict[str, str]:
         self.fresh_token()

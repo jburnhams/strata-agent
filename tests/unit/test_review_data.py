@@ -3,6 +3,7 @@ live review log. GitHub and the model are the externals, so they are answered by
 
 import datetime
 import json
+import re
 from typing import Any
 
 import pytest
@@ -123,22 +124,27 @@ def node(number: int, *, updated: str = "2026-12-01T10:00:00Z", **over: Any) -> 
 
 
 class FakeGraphQL:
-    """Answers the pull-request query from a list of nodes, a page at a time, newest first."""
+    """Answers the collector's two queries from a list of nodes, newest first: the list of what there is (a page of 100)
+    and the full fields of the pull requests asked for by number."""
 
     def __init__(self, nodes: list[dict[str, Any]]) -> None:
         self.nodes = nodes
         self.calls: list[dict[str, Any]] = []
+        self.read: list[int] = []  # the pull requests whose full fields were asked for
 
-    def __call__(self, _query: str, variables: dict[str, Any]) -> dict[str, Any]:
+    def __call__(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
         self.calls.append(variables)
+        if asked := [int(n) for n in re.findall(r"pullRequest\(number: (\d+)\)", query)]:
+            self.read += asked
+            return {"repository": {f"p{n['number']}": n for n in self.nodes if n["number"] in asked}}
         start = int(variables["cursor"] or 0)
-        page = self.nodes[start : start + collect.PAGE]
-        more = start + collect.PAGE < len(self.nodes)
         return {
             "repository": {
                 "pullRequests": {
-                    "pageInfo": {"hasNextPage": more, "endCursor": str(start + collect.PAGE)},
-                    "nodes": page,
+                    "pageInfo": {"hasNextPage": start + 100 < len(self.nodes), "endCursor": str(start + 100)},
+                    "nodes": [
+                        {"number": n["number"], "updatedAt": n["updatedAt"]} for n in self.nodes[start : start + 100]
+                    ],
                 }
             }
         }
@@ -220,19 +226,34 @@ def test_a_finding_whose_anchor_is_read_again_differently_is_looked_at_again(db_
     assert (it.original_line, it.acted, it.acted_head) == (12, "", "")
 
 
-def test_collect_stops_at_what_it_has_read_but_refreshes_recent_ones(db_session: Session) -> None:
+def test_collect_reads_only_what_is_new_or_changed(db_session: Session) -> None:
     nodes = [node(i, updated=f"2026-12-{20 - i:02d}T10:00:00Z") for i in range(1, 16)]  # 12-19 down to 12-05
     gql = FakeGraphQL(nodes)
     collect.collect_repo(db_session, gql, "ada/app")
     assert len(db_session.scalars(select(RdPr)).all()) == 15
-    assert len(gql.calls) == 2
+    assert len(gql.calls) == 3  # one list, then the fifteen in two batches
     sync = db_session.scalars(select(RdSync)).one()
     assert sync.through.isoformat().startswith("2026-12-19")
-    # a new walk reads the top page, finds everything within the refresh window, and stops at the page whose end is older
+    # nothing changed: the list alone, and nothing older than the refresh window is taken for new
     gql2 = FakeGraphQL([*nodes, node(99, updated="2026-10-01T10:00:00Z")])
-    out = collect.collect_repo(db_session, gql2, "ada/app")
-    assert out.prs == 15
-    assert not db_session.scalars(select(RdPr).where(RdPr.number == 99)).all()
+    assert collect.collect_repo(db_session, gql2, "ada/app").prs == 0
+    assert gql2.read == []
+    assert len(gql2.calls) == 1
+    gql3 = FakeGraphQL([node(3, updated="2026-12-21T10:00:00Z"), *nodes[:2], *nodes[3:]])
+    assert collect.collect_repo(db_session, gql3, "ada/app").prs == 1
+    assert gql3.read == [3]
+
+
+def test_collect_reads_stale_ones_again_within_the_runs_allowance(db_session: Session) -> None:
+    nodes = [node(i, updated=f"2026-12-{20 - i:02d}T10:00:00Z") for i in range(1, 6)]
+    collect.collect_repo(db_session, FakeGraphQL(nodes), "ada/app")
+    for pr in db_session.scalars(select(RdPr)):
+        pr.collected -= collect.STALE * 2
+    db_session.commit()
+    left = [3]
+    gql = FakeGraphQL(nodes)
+    assert collect.collect_repo(db_session, gql, "ada/app", reread=left).prs == 3
+    assert (gql.read, left) == ([1, 2, 3], [0])
 
 
 def test_collect_marks_a_cut_connection_truncated(db_session: Session) -> None:

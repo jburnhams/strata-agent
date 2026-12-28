@@ -1053,3 +1053,20 @@ class RoundTriageVerdict(Base):
     updated: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
     )
+
+
+class GithubUsage(Base):
+    """What went through the GitHub gateway, by hour, caller and route (`githubgateway/usage.py`)."""
+
+    __tablename__ = "github_usage"
+    __table_args__ = (UniqueConstraint("hour", "caller", "resource", "route"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    hour: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    caller: Mapped[str] = mapped_column(String(200))
+    resource: Mapped[str] = mapped_column(String(40))
+    route: Mapped[str] = mapped_column(String(200))
+    requests: Mapped[int] = mapped_column(Integer)
+    cached: Mapped[int] = mapped_column(Integer)
+    refused: Mapped[int] = mapped_column(Integer)
+    cost: Mapped[int] = mapped_column(Integer)

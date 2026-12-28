@@ -5667,6 +5667,10 @@
       "title": "Etch Url",
       "type": "string"
      },
+     "github_gateway_url": {
+      "title": "Github Gateway Url",
+      "type": "string"
+     },
      "lesson_judge_model": {
       "title": "Lesson Judge Model",
       "type": "string"
@@ -5948,6 +5952,7 @@
      "review_post",
      "review_diff_format",
      "review_data_model",
+     "github_gateway_url",
      "redraw_model",
      "redraw_judge_model",
      "diagram_model",
