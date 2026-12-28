@@ -90,7 +90,14 @@ def _batched(
         parts += [
             f"=== {label(i)}\n[not run: at most {MAX_BATCH} per call; ask for it on its own]" for i in items[MAX_BATCH:]
         ]
-        return ToolResult(text="\n\n".join(parts), is_error=all(r.is_error for r in results), truncated=cut)
+        return ToolResult(
+            text="\n\n".join(parts),
+            is_error=all(r.is_error for r in results),
+            truncated=cut,
+            image_refs=[i for r in results for i in r.image_refs],
+            pinned_image_refs=[i for r in results for i in r.pinned_image_refs],
+            artifacts=[x for r in results for x in r.artifacts],
+        )
 
     props: dict[str, Any] = {
         **cast(dict[str, Any], spec.parameters["properties"]),

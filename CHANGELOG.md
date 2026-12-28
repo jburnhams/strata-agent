@@ -4,6 +4,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**Reviews can look at pictures and read your other repositories.** Asked: of the access the remaining problem reports wanted, build image viewing and other-repo reading, inside the existing tools if possible.
+
+- `ReadFile` shows a png, jpeg, gif or webp; `FileDiff` shows it as base, head and the changed pixels in red. Only where the reviewer's model takes pictures.
+- `ReadFile`, `Grep`, `Definition`, `Outline` and `ListFiles` take `repo`: another repository of the same owner at its default branch. A private repository is read only into the review of a private one.
+
 **Reviews: reading a renamed file at the base.** Asked: look at the remaining code review problem reports.
 
 - `ReadFile` with `at` on a file renamed since then reads it under its old name and says so.

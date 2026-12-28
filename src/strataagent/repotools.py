@@ -213,18 +213,6 @@ def _matching_lines(
     )
 
 
-def _name_at(ws: RepoView, sha: str, rel: str) -> str | None:
-    """What the head's file `rel` was called at commit `sha`, when git sees a rename between them."""
-    try:
-        out = ws.co.git(
-            "diff", "--name-status", "-z", "-M", "--diff-filter=R", sha, ws.co.head_sha, check=False, timeout=30
-        )
-    except CheckoutError:
-        return None
-    fields = out.split("\0")
-    return next((old for old, new in zip(fields[1::3], fields[2::3], strict=False) if new == rel), None)
-
-
 _NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]{2,}")
 MAX_NEAR = 5
 
@@ -368,7 +356,7 @@ def make_read_file(ws: RepoView) -> ToolSpec:
                 return err(ref)
             sha, label = ref
             entry = repogit.tree_entry(ws.co, sha, rel)
-            before = _name_at(ws, sha, rel) if entry is None else None
+            before = repogit.renamed_from(ws.co, sha, rel) if entry is None else None
             if before is not None:  # renamed since: the older version is what was asked for
                 res = handle(_ctx, {**args, "path": before, "file": None})
                 res.text = f"[{rel} was {before} at {label}]\n{res.text}"
