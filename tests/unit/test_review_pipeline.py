@@ -153,7 +153,7 @@ def test_the_gate_sends_a_badly_anchored_finding_back_to_the_model(
     http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
 ) -> None:
     script_pr(http_server, remote)
-    off_diff = {**FINDING, "line": 99}
+    off_diff = {**FINDING, "path": "other.txt"}
     responses = read_then_complete([off_diff])
     responses.append(read_then_complete([FINDING])[1])
     fake = FakeLlm(responses)
@@ -163,7 +163,7 @@ def test_the_gate_sends_a_badly_anchored_finding_back_to_the_model(
     assert row.status == "done"
     assert row.findings_total == 1
     refusal = json.dumps(fake.requests[2].messages)
-    assert "line 99 of src/app.py is not in the diff" in refusal
+    assert "is not a changed file" in refusal
 
 
 def test_checks_come_from_the_config_and_run_on_a_scratch_copy(

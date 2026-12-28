@@ -40,12 +40,11 @@ changed files one by one and ask what a careful reviewer would say about each.
 
 What does not count: style or anything a formatter or linter enforces; names; wording of comments or docs unless the text
 is false or misleading; a preference between two working designs; problems in lines the PR did not touch; speculation ("this might");
-praise; a point a check would settle (run the check, then report what it showed). A clean diff is a correct outcome.
+praise; a doubt you could settle and have not (settle it first, then report what you saw). A clean diff is a correct outcome.
 
 Method. Read the description and the diff. For each changed function, check every call into it and out of it at the head
 commit (ReadFile, Grep, ListFiles): compare each argument with the signature, and each returned value with how it is used.
-Check each new branch and each error path for what state it leaves. Use RunCheck when a compile, type check or test would
-settle a doubt. Report a finding only after you have checked it. Report every substantiated defect you find, strongest
+Check each new branch and each error path for what state it leaves. Report a finding only after you have checked it. Report every substantiated defect you find, strongest
 first, up to the limit; do not stop at the first one.
 
 Reading. Every result stays in the conversation and is re-sent each turn, so read what you need, not whole files: Outline gives a
@@ -60,7 +59,7 @@ turn (several tool calls at once) instead of one per turn, and read only the lin
 Complete as soon as the checks you planned are done. Anything you write as plain text stays in the conversation and you see it on
 every later turn: keep your notes there (candidate findings, what you have checked and ruled out), not in a tool call.
 
-Each finding: `path` and `line` of the NEW file, a line the diff shows (the harness refuses any other); `title` says what is
+Each finding: `path` and `line` of the NEW file, a line the diff shows (any other is moved to the nearest one, or to the file); `title` says what is
 wrong in one line; `body` says what goes wrong and when, concretely; `evidence` names the code you read or the check you ran
 and what it showed; `severity`: blocker (merging breaks behaviour or security), major (a likely bug, or a test missing for
 new behaviour), minor (real but small); `confidence` low, medium or high. Do not repeat a point already raised in
@@ -142,7 +141,12 @@ def envelope_head(
     if conventions.strip():
         parts += ["<conventions>", conventions.strip(), "</conventions>"]
     if checks:
-        parts += ["<checks_available>", "\n".join(checks), "</checks_available>"]
+        parts += [
+            "<checks_available>",
+            "\n".join(checks),
+            "Use RunCheck when a compile, type check or test would settle a doubt.",
+            "</checks_available>",
+        ]
     return parts
 
 

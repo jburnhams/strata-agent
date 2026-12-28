@@ -69,7 +69,7 @@ def test_findings_are_recorded_with_refs_and_listed_back(db_session: Session, di
 
 def test_a_bad_finding_is_refused_alone_and_a_repeat_is_not_recorded(db_session: Session, diff: ReviewDiff) -> None:
     run = new_run(db_session)
-    text, refused = reported.report(db_session, run.id, diff, {"findings": [finding(line=999), finding()]})
+    text, refused = reported.report(db_session, run.id, diff, {"findings": [finding(path="other.txt"), finding()]})
     assert not refused
     assert "finding 1 not recorded" in text
     assert "recorded F1" in text
@@ -136,7 +136,7 @@ def test_the_tool_answers_through_the_handler(db_session: Session, diff: ReviewD
     ok = spec.handler(ToolContext(session=db_session, run_id=run.id), {"findings": [finding()]})
     assert not ok.is_error
     assert "recorded F1" in ok.text
-    bad = spec.handler(ToolContext(session=db_session, run_id=run.id), {"findings": [finding(line=999)]})
+    bad = spec.handler(ToolContext(session=db_session, run_id=run.id), {"findings": [finding(path="other.txt")]})
     assert bad.is_error
 
 
