@@ -46,7 +46,9 @@ def test_read_file_at_base_finds_a_file_the_pr_moved_away(view: repotools.RepoVi
     old = call(read, db_session, path="docs/old.md", at="base")
     assert not old.is_error
     assert "Some words about the app." in old.text
-    missing = call(read, db_session, path="docs/new.md", at="base")
+    renamed = call(read, db_session, path="docs/new.md", at="base")  # by its new name: the old file, and it says so
+    assert "[docs/new.md was docs/old.md at" in renamed.text
+    missing = call(read, db_session, path="tests/test_app.py", at="base")  # added by the PR
     assert missing.is_error
     assert "does not exist at" in missing.text
 
