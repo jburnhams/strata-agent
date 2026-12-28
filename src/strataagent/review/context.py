@@ -20,7 +20,10 @@ from strataagent.review import choice
 COPES = ("off", "compact", "switch", "compact+switch")
 DEFAULT_LIMITS = "small-fast=100000,claude-haiku-5-5-api=100000,glm-5.3-opencode-go-api=150000,small=200000"  # small-fast is Haiku for now
 DEFAULT_LIMIT = 150_000  # a model the table does not name
+LONG_FACTOR = 2  # `LongContext`: how much more a drawn review is trusted with, up to
+LONG_MAX = 320_000
 FLOOR = 0.05  # no model is ever drawn with less than this share of its equal chance
+
 
 # Predicted ln(peak context tokens) of a review, fitted on 441 finished reviews (2026-12-11 to 12-17) of the pull request's lines and files
 # changed; `SHIFT` adds a model's own habit (GLM reads about 1.5 times as much as the others). Version it when refitted.
@@ -62,6 +65,12 @@ def parse_cope(spec: str) -> list[str]:
 
 def canonical_cope(spec: str) -> str:
     return choice.SEP.join(parse_cope(spec))
+
+
+def lengthened(limits: list[tuple[str, int]], model: str) -> list[tuple[str, int]]:
+    """`limits` for a review that drew `LongContext`: every model's doubled (never lowered), so it compacts or switches later."""
+    named = {**dict(limits), base_of(model): limit_of(model, limits)}
+    return sorted(((n, max(t, min(t * LONG_FACTOR, LONG_MAX))) for n, t in named.items()), key=lambda p: p[1])
 
 
 def base_of(model: str) -> str:

@@ -8,6 +8,12 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 - **new** `made/models/birds_1.py`: puffin, tern, goose, pelican and parrot, each a body and a wing.
 
+**Two abilities on trial on a share of reviews: data queries and longer context.** Asked: introduce the proposed abilities to a proportion of reviews and monitor the impact.
+
+- A `Query` tool for JSON, CSV, TOML and lock files: SQL over the file, its shape, or what the pull request changed in it.
+- `LongContext`: the drawn reviews are held to twice the context before compacting or switching model.
+- Both are off without a share in `review_tool_shares`. `strata-agent review-data impact` compares the reviews that got a share with those that did not.
+
 **Ground, sea and sky models for game boards.** Asked: far more varied little flowers and grass, with all assets fetched from Etch.
 
 - **new** `made/models/ground_1.py`: grasses, flower clumps, mushrooms, pebbles, cliff stones, toy sailing boats, seagull and butterfly parts.

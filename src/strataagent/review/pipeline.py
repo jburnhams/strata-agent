@@ -219,13 +219,21 @@ def effort_for(
 
 def context_policy_for(rt: ReviewRuntime, data: dict[str, Any]) -> engine.ContextPolicy | None:
     """The context policy of this pull request's reviews: its drawn model's limit, the models above it, and the way it copes (None for `off`)."""
-    return context.policy_for(modelshare.pick_for(rt, data), cope_for(rt, data), context_limits(rt))
+    model = modelshare.pick_for(rt, data)
+    return context.policy_for(model, cope_for(rt, data), limits_for(rt, data, model))
+
+
+def limits_for(rt: ReviewRuntime, data: dict[str, Any], model: str) -> list[tuple[str, int]]:
+    """The context limits this pull request's review is held to (longer for the share that draws `LongContext`)."""
+    limits = context_limits(rt)
+    long = shares.on("LongContext", shares.effective(shares_for(rt, data)), data)
+    return context.lengthened(limits, model) if long else limits
 
 
 def context_facts(rt: ReviewRuntime, data: dict[str, Any]) -> dict[str, Any]:
     """What the run records about its context routing: the limit it was held to and the peak the pull request's size predicted for its model."""
     model = modelshare.pick_for(rt, data)
-    facts: dict[str, Any] = {"context_limit": context.limit_of(model, context_limits(rt))}
+    facts: dict[str, Any] = {"context_limit": context.limit_of(model, limits_for(rt, data, model))}
     size = context.size_of(data)
     if size is not None:
         facts["predicted_peak"] = round(math.exp(context.predict(size, model)))
