@@ -7,7 +7,9 @@ Why: reviewers could say what code looks like it does, not what it does; problem
   cleared environment (no tokens), the system and the toolchains read-only, and only the box's own folders writable. The host's services,
   the live database's socket included, are not there.
 - Memory, processes and CPU are capped with a systemd scope where there is one; each file and the whole call have a size and time limit.
-- Each call gets a fresh copy of the checkout, and the host never runs anything in that copy (no git: a `.git/config` the code wrote would
+- Nothing a command could write is read back by the host, or used by it as a mount source: each of the box's folders is bound on its own, so
+  from inside it is a mount point that cannot be swapped for a link, and bwrap itself starts with an empty environment (`/proc/1/environ`).
+- Each call gets a new copy of the checkout, and the host never runs anything in that copy (no git: a `.git/config` the code wrote would
   make it run programs).
 - Installing dependencies needs the network, so it runs apart and runs no code of the pull request: lock files are refused if they name
   any host but the public registries or a `jburnhams` repository, `.npmrc` and `.cargo` folders are taken out of the copy (both can name
@@ -27,7 +29,7 @@ import shutil
 import subprocess
 import tempfile
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
@@ -74,6 +76,11 @@ def _scope() -> list[str]:
     prefix = [run, "--user", "--scope", "--quiet", "--collect", "-p", f"MemoryMax={MEMORY}", "-p", "MemorySwapMax=0"]
     prefix += ["-p", f"TasksMax={TASKS}", "-p", "CPUQuota=400%", "--"]
     return prefix if _probe([*prefix, "true"]) else []
+
+
+def _host_env() -> dict[str, str]:
+    """All that bwrap and systemd-run are started with: no token is in the environment of any process in the box."""
+    return {k: os.environ[k] for k in ("PATH", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS") if k in os.environ}
 
 
 def _where(argv: list[str]) -> str:
@@ -170,11 +177,12 @@ class RunBox:
             yield
 
     def _fresh_copy(self) -> Path:
-        work = self.root / "work"
-        shutil.rmtree(work, ignore_errors=True)
-        shutil.copytree(
-            self.ws.co.path, work, symlinks=True, ignore=shutil.ignore_patterns(".git", "node_modules", ".venv")
-        )
+        """A new copy of the checkout in a new folder: nothing an earlier command left can be in it."""
+        for old in self.root.glob("work-*"):
+            shutil.rmtree(old, ignore_errors=True)
+        work = Path(tempfile.mkdtemp(prefix="work-", dir=self.root))
+        ignore = shutil.ignore_patterns(".git", "node_modules", ".venv")
+        shutil.copytree(self.ws.co.path, work, symlinks=True, ignore=ignore, dirs_exist_ok=True)
         return work
 
     def _run(self, argv: list[str], timeout: float) -> tuple[int | None, str]:
@@ -185,7 +193,12 @@ class RunBox:
             prefix = [*prefix, limit, f"--fsize={FILE_LIMIT}", "--core=0", "--"]
         with tempfile.TemporaryFile() as out:
             proc = subprocess.Popen(  # noqa: S603 - the command runs inside bwrap
-                [*prefix, *argv], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True
+                [*prefix, *argv],
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+                env=_host_env(),
             )
             try:
                 code: int | None = proc.wait(timeout)
@@ -238,7 +251,10 @@ class RunBox:
     def _mounts(self, work: Path, projects: list[tuple[str, str]], *, offline: bool) -> tuple[list[str], str]:
         """The binds of the box's state over the copy and the environment that points the tools at it; the first venv ('' without)."""
         state = self.root / "state"
-        binds = ["--bind", str(work), "/work", "--bind", str(state), "/box"]
+        binds = ["--bind", str(work), "/work"]
+        for name in ("python", "uv-cache", "cargo", "npm-cache"):
+            (state / name).mkdir(exist_ok=True)
+            binds += ["--bind", str(state / name), f"/box/{name}"]
         env = {
             "UV_PYTHON_INSTALL_DIR": "/box/python",
             "UV_CACHE_DIR": "/box/uv-cache",
@@ -255,8 +271,10 @@ class RunBox:
             if lock == "package-lock.json":
                 (state / f"node-{slot}").mkdir(exist_ok=True)
                 binds += ["--bind", str(state / f"node-{slot}"), str(PurePosixPath("/work", folder, "node_modules"))]
-            elif lock == "uv.lock" and not venv:
-                venv = f"/box/venv-{slot}"
+            elif lock == "uv.lock":
+                (state / f"venv-{slot}").mkdir(exist_ok=True)
+                binds += ["--bind", str(state / f"venv-{slot}"), f"/box/venv-{slot}"]
+                venv = venv or f"/box/venv-{slot}"
         if venv:
             env.update(VIRTUAL_ENV=venv, UV_PROJECT_ENVIRONMENT=venv)
         for key, value in env.items():
@@ -268,12 +286,12 @@ class RunBox:
         box = self._bwrap(argv, network=network, cwd=cwd, extra=binds, tools=toolchains())
         return self._run(box, INSTALL_TIMEOUT_S)
 
-    def _install_one(self, work: Path, lock: str, folder: str) -> str:
-        """Install one lock file's dependencies; what happened."""
+    def _install_one(self, work: Path, lock: str, folder: str) -> tuple[str, Callable[[], list[str]] | None]:
+        """Install one lock file's dependencies with the network on; what happened, and what is left to build with it off."""
         tools = toolchains()
         why = self._refusal(work, lock, folder)
         if why:
-            return f"not installed: {why} (only public registries and {dependency.GIT_OWNER} repositories)"
+            return f"not installed: {why} (only public registries and {dependency.GIT_OWNER} repositories)", None
         binds, _ = self._mounts(work, [(lock, folder)], offline=False)
 
         def online(*argv: str) -> str:
@@ -284,9 +302,9 @@ class RunBox:
             failed = online(
                 f"{tools.node}/bin/npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--git=/usr/bin/git"
             )
-            return failed or f"installed from {lock}"
+            return failed or f"installed from {lock}", None
         if lock == "Cargo.lock":
-            return online(f"{tools.rust}/bin/cargo", "fetch", "--locked") or f"installed from {lock}"
+            return online(f"{tools.rust}/bin/cargo", "fetch", "--locked") or f"installed from {lock}", None
         text = (work / folder / lock).read_text(encoding="utf-8", errors="replace")
         git = [p for p in dependency.pins_of(lock, text) if p.git]
         venv = f"/box/venv-{_slot(folder)}"
@@ -295,7 +313,7 @@ class RunBox:
         sync += [word for p in git for word in ("--no-install-package", p.name)]
         failed = online(*sync)
         if failed:
-            return failed
+            return failed, None
         # The build backends go into the box's cache now, so that what needs building can be built with the network off.
         failed = online(
             "/bin/sh",
@@ -314,9 +332,21 @@ class RunBox:
             at = f"/gitdeps/{_slot(folder)}-{n}"
             more += ["--ro-bind", str(view.co.path), at]
             sources.append(at + (f"/{pin.subdirectory}" if pin.subdirectory else ""))
+
+        def build_offline() -> list[str]:
+            return self._build(work, lock, folder, venv, sources, more)
+
+        notes = f"installed from {lock}"
+        if unread:
+            notes += f"; git dependencies not fetched: {'; '.join(unread)}"
+        return notes, build_offline
+
+    def _build(self, work: Path, lock: str, folder: str, venv: str, sources: list[str], more: list[str]) -> list[str]:
+        """Build the git dependencies and the project with the network off; what could not be."""
+        tools = toolchains()
         offline, _ = self._mounts(work, [(lock, folder)], offline=True)
         build = [tools.uv, "pip", "install", "--no-config", "--no-deps", "--offline", "--python", f"{venv}/bin/python"]
-        notes = [f"installed from {lock}"]
+        notes: list[str] = []
         if sources:  # copied first: the checkouts are read-only and a build writes beside its sources
             copies = " && ".join(f"cp -r /gitdeps/{_slot(folder)}-{n} /tmp/g{n}" for n in range(len(sources)))
             paths = " ".join(shlex.quote(s.replace(f"/gitdeps/{_slot(folder)}-", "/tmp/g")) for s in sources)  # noqa: S108
@@ -325,17 +355,15 @@ class RunBox:
             )
             if code != 0:
                 notes.append(f"git dependencies not built: {out.strip()[-500:]}")
-        if unread:
-            notes.append(f"git dependencies not fetched: {'; '.join(unread)}")
         if (work / folder / "pyproject.toml").is_file():
             code, out = self._boxed([*build, "-e", "."], offline, folder, network=False)
             if code != 0:
                 notes.append("the project itself is not installed (it is on PYTHONPATH)")
-        return "; ".join(notes)
+        return notes
 
     def install(self) -> str:
         """Install the lock files' dependencies once per box; what happened, a line each."""
-        done = self.root / "state" / "installed"
+        done = self.root / "installed"  # outside every folder a command can write
         if done.is_file():
             return done.read_text()
         work = self._fresh_copy()
@@ -344,7 +372,9 @@ class RunBox:
                 shutil.rmtree(path)
             else:
                 path.unlink(missing_ok=True)
-        said = [f"{folder}: {self._install_one(work, lock, folder)}" for lock, folder in self._projects(work)]
+        # Every step with the network first: the builds run the pull request's code, which could rewrite a lock file not yet read.
+        fetched = [(folder, *self._install_one(work, lock, folder)) for lock, folder in self._projects(work)]
+        said = ["; ".join([f"{folder}: {note}", *(build() if build else [])]) for folder, note, build in fetched]
         text = "\n".join(said) or "no lock file (uv.lock, package-lock.json, Cargo.lock): nothing installed"
         done.write_text(text)
         return text
@@ -354,7 +384,7 @@ class RunBox:
     def run(self, command: str, files: dict[str, str], folder: str, timeout: float) -> ToolResult:
         with self._locked():
             installed = self.install()
-            work = self._fresh_copy()
+            work = self._fresh_copy()  # after the install: its builds could have written to theirs
             projects = self._projects(work)
             for rel, content in files.items():
                 path = work / rel

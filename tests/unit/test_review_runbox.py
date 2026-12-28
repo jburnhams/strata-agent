@@ -54,6 +54,7 @@ def test_the_box_reaches_no_network_home_secret_or_host_file(
         port = server.getsockname()[1]
         script = f"""
 env | grep -c sekrit-value
+cat /proc/[0-9]*/environ | tr "\\0" "\\n" | grep sekrit
 cat {tmp_path}/host.txt outside/host.txt
 ls {Path.home()}
 ls /run/postgresql
@@ -66,6 +67,22 @@ echo done
         assert leaked not in got
     assert got.count("No such file") >= 3
     assert "Connection refused" in got
+
+
+@needs_box
+def test_a_command_cannot_redirect_what_the_host_reads_or_mounts(ws: RepoView, tmp_path: Path) -> None:
+    """The box's folders are mount points from inside: not to be swapped for links to the host's, and the marker is out of reach."""
+    (tmp_path / "host.txt").write_text("host-only")
+    box = box_for(ws, tmp_path)
+    for name in ("uv-cache", "python", "cargo", "npm-cache"):
+        out = box.run(f"rmdir /box/{name}; ln -sfn {tmp_path} /box/{name}; ls /box/{name}/", {}, ".", 30).text
+        assert "Device or resource busy" in out
+    out = box.run(
+        f"ln -sf {tmp_path}/host.txt /box/installed; ln -sf {tmp_path}/host.txt ../installed", {}, ".", 30
+    ).text
+    assert "host-only" not in out
+    assert "host-only" not in box.run("true", {}, ".", 30).text
+    assert not (box.root / "installed").is_symlink()
 
 
 @needs_box
