@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**Reviews: reading a renamed file at the base.** Asked: look at the remaining code review problem reports.
+
+- `ReadFile` with `at` on a file renamed since then reads it under its old name and says so.
+
 **Reviews: the rest of the reported tool problems.** Asked: look at the remaining code review problem reports.
 
 - A finding can be `file_level`: a defect in a binary file, a file whose hunks are not shown or unchanged code is posted in the review text instead of being refused.

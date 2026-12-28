@@ -285,3 +285,9 @@ def test_history_gives_messages_and_patches(ws: tools.ReviewWorkspace, db_sessio
     spec = make_history(ws)
     assert "file" in call(spec, db_session, details=True).text
     assert "diff --git" in call(spec, db_session, path="src/app.py", patch=True, limit=1).text
+
+
+def test_read_file_at_base_follows_a_rename(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    out = call(tools.make_read_file(ws), db_session, path="docs/new.md", at="base")
+    assert not out.is_error
+    assert "[docs/new.md was docs/old.md at" in out.text
