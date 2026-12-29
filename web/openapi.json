@@ -2383,6 +2383,7 @@
      "category": {
       "enum": [
        "wrong_answer",
+       "not_tap_only",
        "ambiguous",
        "gives_away",
        "level",
@@ -3085,6 +3086,7 @@
      },
      "kind": {
       "enum": [
+       "event",
        "warning",
        "error",
        "rejection",
@@ -8071,6 +8073,33 @@
        "minimum": 1,
        "title": "Limit",
        "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "kind",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "event",
+          "warning",
+          "error",
+          "rejection",
+          "reported",
+          "http",
+          "network",
+          "slow",
+          "stalled"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Kind"
       }
      }
     ],

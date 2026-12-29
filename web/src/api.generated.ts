@@ -1832,7 +1832,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "wrong_answer" | "ambiguous" | "gives_away" | "level" | "skill" | "aids" | "speech" | "visual" | "content" | "feedback" | "distractors" | "variety" | "words" | "other";
+            category: "wrong_answer" | "not_tap_only" | "ambiguous" | "gives_away" | "level" | "skill" | "aids" | "speech" | "visual" | "content" | "feedback" | "distractors" | "variety" | "words" | "other";
             /**
              * Confidence
              * @default medium
@@ -2097,7 +2097,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "warning" | "error" | "rejection" | "reported" | "http" | "network" | "slow" | "stalled";
+            kind: "event" | "warning" | "error" | "rejection" | "reported" | "http" | "network" | "slow" | "stalled";
             /**
              * Last
              * Format: date-time
@@ -4133,6 +4133,7 @@ export interface operations {
             query?: {
                 app?: string | null;
                 limit?: number;
+                kind?: ("event" | "warning" | "error" | "rejection" | "reported" | "http" | "network" | "slow" | "stalled") | null;
             };
             header?: never;
             path?: never;
