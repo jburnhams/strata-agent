@@ -4931,6 +4931,17 @@
       "title": "Priority",
       "type": "string"
      },
+     "resend_thinking": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resend Thinking"
+     },
      "resolved_model": {
       "anyOf": [
        {
@@ -4963,6 +4974,16 @@
      },
      "template_version": {
       "title": "Template Version",
+      "type": "integer"
+     },
+     "thinking_returned": {
+      "default": 0,
+      "title": "Thinking Returned",
+      "type": "integer"
+     },
+     "thinking_sent": {
+      "default": 0,
+      "title": "Thinking Sent",
       "type": "integer"
      },
      "tokens_in": {
@@ -5001,6 +5022,9 @@
      "cache_read",
      "cache_write",
      "cost_usd",
+     "resend_thinking",
+     "thinking_returned",
+     "thinking_sent",
      "outcome",
      "digest",
      "created",
@@ -5159,6 +5183,17 @@
       "title": "Priority",
       "type": "string"
      },
+     "resend_thinking": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resend Thinking"
+     },
      "resolved_model": {
       "anyOf": [
        {
@@ -5191,6 +5226,16 @@
      },
      "template_version": {
       "title": "Template Version",
+      "type": "integer"
+     },
+     "thinking_returned": {
+      "default": 0,
+      "title": "Thinking Returned",
+      "type": "integer"
+     },
+     "thinking_sent": {
+      "default": 0,
+      "title": "Thinking Sent",
       "type": "integer"
      },
      "tokens_in": {
@@ -5229,6 +5274,9 @@
      "cache_read",
      "cache_write",
      "cost_usd",
+     "resend_thinking",
+     "thinking_returned",
+     "thinking_sent",
      "outcome",
      "digest",
      "created",
@@ -6041,6 +6089,15 @@
       "title": "Redraw Model",
       "type": "string"
      },
+     "resend_thinking": {
+      "enum": [
+       "half",
+       "true",
+       "false"
+      ],
+      "title": "Resend Thinking",
+      "type": "string"
+     },
      "retrospective_model": {
       "title": "Retrospective Model",
       "type": "string"
@@ -6252,6 +6309,7 @@
      "models_url",
      "default_model",
      "default_priority",
+     "resend_thinking",
      "review_repos",
      "review_since",
      "review_details_url",

@@ -18,6 +18,8 @@ from strata_python.clients import models as sm
 from strata_python.clients.models import encode_image_block as encode_image_block
 from strata_python.contracts import ApiModel
 
+from strataagent import thinking
+
 Priority = Literal["high", "normal", "low"]
 
 
@@ -112,6 +114,8 @@ class LlmResponse(ApiModel):
     served_by: str = ""
     usage: LlmUsage = Field(default_factory=LlmUsage)
     batch_id: str | None = None
+    # The thinking behind this answer, as strata-models gives it: opaque, for the next request to send back as it is (`thinking.py`).
+    reasoning_state: dict[str, Any] | None = None
     reasoning_effort: str | None = None  # the effort an agent was set to, when the client chose it
     retries: int = 0  # waits and resends the client made before this answer (a restart, an overloaded provider, a lost job, a fallback)
 
@@ -242,6 +246,16 @@ def _served_by(raw: object) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _reasoning_state(raw: object) -> dict[str, Any] | None:
+    """The thinking in an answer (strata_python's ChatAnswer does not carry it): on the message of a chat answer, beside the text in a job's result
+    (a batch, or a call that was followed)."""
+    at: Any = cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
+    if at.get("choices"):
+        at = at["choices"][0].get("message") or {}
+    state = at.get(thinking.FIELD)
+    return cast(dict[str, Any], state) if isinstance(state, dict) else None
+
+
 def _from_chat_answer(ans: sm.ChatAnswer, raw: object = None) -> LlmResponse:
     return LlmResponse(
         text=ans.text,
@@ -261,6 +275,7 @@ def _from_chat_answer(ans: sm.ChatAnswer, raw: object = None) -> LlmResponse:
             list_cost_usd=_list_cost(raw),
         ),
         batch_id=ans.batch_id,
+        reasoning_state=_reasoning_state(raw),
     )
 
 

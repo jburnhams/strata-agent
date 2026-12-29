@@ -63,6 +63,25 @@ def test_a_task_is_reviewed_by_the_production_pipeline_and_exported_in_the_contr
     assert out["files"] >= 1
 
 
+@pytest.mark.parametrize("model", ["test-model", "free"])
+def test_the_effort_asked_for_reaches_every_call_and_the_record(
+    model: str, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    fake = FakeLlm(read_then_complete([FINDING]))
+    out = bench.run_bench_task(
+        db_session,
+        env=env_for(remote, tmp_path),
+        model=model,
+        llm_client=fake,
+        workdir=tmp_path / "work",
+        effort="high",
+    )
+    assert {r.reasoning_effort for r in fake.requests} == {"high"}
+    assert out["effort"] == "high"
+    assert 0 <= out["usage"]["resend_thinking_runs"] <= out["usage"]["agent_runs"] == 1
+    assert out["usage"]["thinking_sent_runs"] == 0  # the fake returns no thinking, whatever the draw
+
+
 def test_a_review_with_no_findings_is_an_empty_list_not_a_failure(
     remote: Remote, tmp_path: Path, db_session: Session
 ) -> None:

@@ -554,6 +554,7 @@ def _start_execute_run(s: Session, asking: AgentRun, gate: ClarifyGate, action: 
         parent_run_id=asking.id,
         pipeline_run_id=asking.pipeline_run_id,
         stage_name=asking.stage_name,
+        resend_thinking=asking.resend_thinking,
         commit=False,
     )
     if asking.pipeline_run_id is not None:

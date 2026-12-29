@@ -18,6 +18,7 @@ from strata_python.tasks import Ticker
 
 from strataagent import __version__, armodds, clients, db, engine, llm, service, settings, store, worker
 from strataagent import slots as slots_module
+from strataagent import thinkingreport as thinking_report
 from strataagent.authoring import submit as authoring_submit
 from strataagent.githubgateway import cli as github_cli
 from strataagent.models import ProblemReport, ReportCluster
@@ -151,6 +152,13 @@ def cmd_runs(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_thinking(args: argparse.Namespace) -> int:
+    with db.session() as s:
+        report = thinking_report.report(s, days=args.days)
+    print(json.dumps(report.model_dump(mode="json"), indent=1) if args.json else thinking_report.text(report))
+    return 0
+
+
 def cmd_trace(args: argparse.Namespace) -> int:
     try:
         with db.session() as s:
@@ -248,6 +256,7 @@ def cmd_review_bench(a: argparse.Namespace) -> int:
             if a.tool_reveal is None
             else reveal.parse(a.tool_reveal),
             report_findings=a.report_findings,
+            effort=a.effort or "",
         )
     Path(env["RB_OUT"]).write_text(json.dumps(out, indent=1))
     print(f"  {len(out['findings'])} finding(s) -> {env['RB_OUT']}")
@@ -1433,6 +1442,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     rs.add_argument("--json", action="store_true")
     rs.set_defaults(fn=cmd_runs)
 
+    th = sub.add_parser("thinking", help="compare the runs that send a model its thinking back with those that do not")
+    th.add_argument("--days", type=int, default=14, help="runs made in the last this many days (default 14)")
+    th.add_argument("--json", action="store_true")
+    th.set_defaults(fn=cmd_thinking)
+
     tr = sub.add_parser("trace", help="export a run's events as traces.jsonl")
     tr.add_argument("run_id", type=int)
     tr.set_defaults(fn=cmd_trace)
@@ -1597,13 +1611,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     rb.add_argument(
         "--tool-reveal",
-        metavar="NAME=brief|deferred,...",
-        help="show each named tool in stages (review/reveal.py): `brief` is a one-line description until first use, `deferred` loads it on request; default: the review_tool_reveal setting",
+        metavar="NAME=brief,...",
+        help="offer each named tool with a one-line description, the full one coming with its first result (review/reveal.py); default: the review_tool_reveal setting",
     )
     rb.add_argument(
         "--report-findings",
         action="store_true",
         help="give every reviewer `ReportFindings` (findings recorded as they are made, each with a timestamp in the run's events), not only a large pull request's",
+    )
+    rb.add_argument(
+        "--effort",
+        choices=["none", "low", "medium", "high"],
+        help="thinking effort of every reviewer run (none: the least the model offers); default: the model's own, whatever the review_effort_* settings say",
     )
     rb.set_defaults(fn=cmd_review_bench)
     ri = rsub.add_parser("bench-import", help="store a judged ReviewBench run folder in the records")

@@ -104,6 +104,10 @@ def model_usage(s: Session, pipeline_run_id: int) -> dict[str, Any]:
         # A benchmark compares reviewers by what they cost at the list price: a model that is free for now would otherwise score $0.
         "cost_usd": round(sum(r.cost_usd if r.list_cost_usd is None else r.list_cost_usd for r in runs), 6),
         "charged_cost_usd": round(sum(r.cost_usd for r in runs), 6),
+        # Of the review's agent runs, how many were to send the model its thinking back, and how many had a request that did.
+        "resend_thinking_runs": sum(bool(r.resend_thinking) for r in runs),
+        "thinking_sent_runs": sum(r.thinking_sent > 0 for r in runs),
+        "agent_runs": len(runs),
     }
 
 
@@ -159,6 +163,7 @@ def run_bench_task(
     split_chars: int = 0,
     conventions: str = "",
     prose: str = "",
+    effort: str = "",
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Review the task the `RB_*` variables describe and return the findings file's content."""
@@ -184,6 +189,8 @@ def run_bench_task(
         max_findings=max_findings,
         split_chars=split_chars,
         prose=prose,
+        effort_free=effort,  # one task has one model, so the bench does not tell a free one from a paid one
+        effort_paid=effort,
     )
     # The checkout is fetched by SHA from a local path: git refuses a SHA that is not an advertised ref unless told otherwise.
     os.environ.setdefault("GIT_CONFIG_COUNT", "1")
@@ -254,5 +261,6 @@ def run_bench_task(
         "compaction": list(compaction) if compaction else None,
         "max_findings": max_findings,
         "split_chars": split_chars,
+        "effort": effort,
         **extras,
     }

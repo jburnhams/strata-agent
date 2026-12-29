@@ -50,6 +50,8 @@ class StageStart:
     messages: list[dict[str, Any]] | None = None
     system_prompt: str | None = None
     state: dict[str, Any] = field(default_factory=lambda: dict[str, Any]())
+    # What the earlier run has on its row, when its conversation is carried on (`engine.create_run`).
+    resend_thinking: bool | Literal["draw"] | None = "draw"
 
 
 @dataclass
@@ -407,6 +409,7 @@ def _schedule_retry(
             stage_name=stage.name,
             initial_messages=messages,
             effective_system_prompt=old.get("effective_system_prompt"),
+            resend_thinking=run.resend_thinking,
             commit=False,
         )
         retry_state = json.loads(retry.state_json)
@@ -556,6 +559,7 @@ def advance_pipeline(
                 stage_name=stage.name,
                 initial_messages=begin.messages if begin is not None else None,
                 effective_system_prompt=begin.system_prompt if begin is not None else None,
+                resend_thinking=begin.resend_thinking if begin is not None else "draw",
                 commit=False,
             )
             if begin is not None and begin.state:

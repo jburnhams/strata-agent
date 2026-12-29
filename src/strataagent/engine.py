@@ -24,7 +24,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import artifacts, llm
+from strataagent import artifacts, llm, settings, thinking
 from strataagent.continuations import (
     Continuation,
     SpinoffPolicy,
@@ -210,6 +210,9 @@ class RunSummary(ApiModel):
     cache_read: int
     cache_write: int
     cost_usd: float
+    resend_thinking: bool | None = None
+    thinking_returned: int = 0
+    thinking_sent: int = 0
     outcome: dict[str, Any] | None
     digest: RunDigest | None = None
     created: datetime.datetime
@@ -381,6 +384,9 @@ def summarize_run(run: AgentRun) -> RunSummary:
         cache_read=run.cache_read,
         cache_write=run.cache_write,
         cost_usd=run.cost_usd,
+        resend_thinking=run.resend_thinking,
+        thinking_returned=run.thinking_returned,
+        thinking_sent=run.thinking_sent,
         outcome=outcome,
         digest=digest,
         created=_utc(run.created),
@@ -619,7 +625,7 @@ def _materialise_messages(
     for idx, msg in enumerate(messages):
         refs = msg.get("image_refs")
         pinned = bool(msg.get("pinned_images", True))
-        clean = {k: v for k, v in msg.items() if k not in ("image_refs", "pinned_images")}
+        clean = {k: v for k, v in msg.items() if k not in ("image_refs", "pinned_images", thinking.PREFIX)}
         if isinstance(refs, list) and refs:
             ref_strs = [str(sha) for sha in cast(list[Any], refs)]
             if pinned or idx > last_assistant:
@@ -755,9 +761,12 @@ def create_run(
     stage_name: str | None = None,
     initial_messages: list[dict[str, Any]] | None = None,
     effective_system_prompt: str | None = None,
+    resend_thinking: bool | Literal["draw"] | None = "draw",
     commit: bool = True,
 ) -> AgentRun:
-    """Create a new queued `AgentRun` and emit its `run_started` event."""
+    """Create a new queued `AgentRun` and emit its `run_started` event. `resend_thinking` is what the run this one carries on has on its
+    row (None, from before the column, stays None: none is sent and it is in neither half); by default it is drawn by the setting (`thinking.draw`).
+    Either way it holds for the whole run."""
     now = datetime.datetime.now(datetime.UTC)
     if effective_system_prompt is not None:
         resolved_system_prompt = effective_system_prompt
@@ -801,8 +810,20 @@ def create_run(
     )
     s.add(run)
     s.flush()
+    run.resend_thinking = (
+        thinking.draw(run.id, settings.resend_thinking()) if resend_thinking == "draw" else resend_thinking
+    )
     _emit(
-        s, run, state, "run_started", {"model": spec.model, "priority": spec.priority, "template": spec.template_name}
+        s,
+        run,
+        state,
+        "run_started",
+        {
+            "model": spec.model,
+            "priority": spec.priority,
+            "template": spec.template_name,
+            "resend_thinking": run.resend_thinking,
+        },
     )
     run.state_json = json.dumps(state)
     if commit:
@@ -823,10 +844,11 @@ def continue_run(s: Session, previous: AgentRun, *, commit: bool = True) -> Agen
         stage_name=previous.stage_name,
         initial_messages=list(old.get("messages") or []),
         effective_system_prompt=str(old.get("effective_system_prompt") or spec.system_prompt),
+        resend_thinking=previous.resend_thinking,
         commit=False,
     )
     state: dict[str, Any] = json.loads(run.state_json)
-    for key in ("final_turn_steered", "unread", "served_by"):
+    for key in ("final_turn_steered", "unread", "served_by", "described_tools"):
         if key in old:
             state[key] = old[key]
     carry_context(old, state)
@@ -873,6 +895,7 @@ def spawn_subagent(
             parent_run_id=parent.id,
             initial_messages=messages,
             effective_system_prompt=parent_effective,
+            resend_thinking=parent.resend_thinking,
         )
         if parent_state.get(
             "served_by"
@@ -980,6 +1003,9 @@ def _apply_response(
         )  # the first answer's model: later calls prefer it while its group still has it (llm.preferring)
     _count_usage(s, run, state, resp.usage)
 
+    keep_thinking = bool(resp.reasoning_state and state.get("request_prefix") and run.resend_thinking)
+    run.thinking_returned += bool(resp.reasoning_state)
+    run.thinking_sent += bool(state.get("thinking_sent"))
     state.pop(
         "empty_retries", None
     )  # the turn was answered: the next one starts with the spec's output cap and a full retry allowance
@@ -998,12 +1024,18 @@ def _apply_response(
             "tool_call_count": len(resp.tool_calls),
             "text_chars": len(resp.text),
             "retries": resp.retries,
+            # What sending thinking back is measured by: the turns whose thinking the request carried, and whether this one's is kept.
+            "thinking_sent": int(state.get("thinking_sent") or 0),
+            "thinking_kept": keep_thinking,
         },
     )
 
     assistant_msg: dict[str, Any] = {"role": "assistant", "content": resp.text}
     if resp.tool_calls:
         assistant_msg["tool_calls"] = [_replayed_call(tc) for tc in resp.tool_calls]
+    if keep_thinking:
+        assistant_msg[thinking.FIELD] = resp.reasoning_state
+        assistant_msg[thinking.PREFIX] = state["request_prefix"]
     state["messages"].append(assistant_msg)
 
     if not resp.tool_calls:
@@ -1057,7 +1089,13 @@ def _apply_tool_calls(
 ) -> None:
     continuation: dict[str, Any] = state.pop("mcp_turn", {})
     pending = PendingMcpTask.model_validate(continuation["task"]) if continuation.get("task") else None
-    ctx = ToolContext(session=s, run_id=run.id, artifact_root=artifact_root, durable_mcp=True)
+    ctx = ToolContext(
+        session=s,
+        run_id=run.id,
+        artifact_root=artifact_root,
+        durable_mcp=True,
+        described=set(cast(list[str], state.get("described_tools") or [])),
+    )
     pending_images: list[str] = continuation.get("images", [])
     pinned_images: list[str] = continuation.get("pinned", [])
     unread: list[dict[str, Any]] = state.setdefault("unread", [])
@@ -1130,6 +1168,8 @@ def _apply_tool_calls(
                     endings_only=endings_only,
                     allow_final_turn_bookkeeping=allow_bookkeeping,
                 )
+        if ctx.described:
+            state["described_tools"] = sorted(ctx.described)
         if res.pending_mcp is not None:
             task = res.pending_mcp.model_dump()
             if not following:
@@ -1563,6 +1603,11 @@ def step_run(
             }
             for t in schemas
         ]
+        system = str(state.get("effective_system_prompt") or spec.system_prompt)
+        messages = _materialise_messages(s, state["messages"], artifact_root=artifact_root)
+        state["request_prefix"], state["thinking_sent"] = thinking.refit(
+            state["messages"], messages, system, schemas, on=bool(run.resend_thinking)
+        )
         return llm.LlmRequest(
             model=llm.preferring(
                 str(state.get("model_now") or spec.model),
@@ -1570,8 +1615,8 @@ def step_run(
                 cast(list[str], state.get("avoid") or []),
             ),
             priority=spec.priority,
-            system=str(state.get("effective_system_prompt") or spec.system_prompt),
-            messages=_materialise_messages(s, state["messages"], artifact_root=artifact_root),
+            system=system,
+            messages=messages,
             # Keep advertised tool schemas byte-identical across every turn so the prompt cache never collapses on
             # final-turn steer; `endings_only` and `allow_final_turn_bookkeeping` are enforced at execution time.
             tools=schemas,
@@ -1791,6 +1836,7 @@ def inherit_interrupted_task(s: Session, previous: AgentRun) -> AgentRun:
         stage_name=previous.stage_name,
         initial_messages=messages,
         effective_system_prompt=old.get("effective_system_prompt"),
+        resend_thinking=previous.resend_thinking,
         commit=False,
     )
     state = json.loads(retry.state_json)
