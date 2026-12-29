@@ -54,7 +54,7 @@ from strataagent.models import (
     AuthoringRun,
     ProblemReport,
 )
-from strataagent.tap_only import TAP_ONLY
+from strataagent.tap_only import WRITER
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 VERIFY_SEEDS = 200
@@ -63,7 +63,8 @@ SUBMISSION_ARTIFACT_KIND = "round_template_submission"
 MAX_NOTE_LEN = 300
 HTTP_TIMEOUT = 120
 
-SYSTEM_PROMPT = """You write one universal Flashtap round template (`schema_version = 1`) as JSON, and you keep improving it
+SYSTEM_PROMPT = (
+    """You write one universal Flashtap round template (`schema_version = 1`) as JSON, and you keep improving it
 until the programmatic verifier and both readers agree it is done. You do not grade your own work: `check`, `review` and
 `sanity` do, and `Complete` refuses until each has passed on the exact JSON you have now.
 
@@ -148,9 +149,8 @@ Never get a pass by hiding a problem. Do not remove or water down wording, a ste
 difficulty only to silence a finding, and do not swap a line that names what was tapped for a vaguer one. A person must be
 able to see what is wrong. When a finding comes from generator code, drawing or content that a template cannot change,
 leave that part as it was, fix what the template can, and call `Complete` with status 'blocked', listing every stuck
-problem with the rounds that show it.""" + (
-    f"\n\n{TAP_ONLY} Never write a round that needs one of those: if the brief asks for it, call `Complete` with status "
-    "'blocked' and say so."
+problem with the rounds that show it."""
+    + f"\n\n{WRITER}"
 )
 
 CRITERIA = [

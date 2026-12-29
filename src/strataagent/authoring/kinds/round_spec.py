@@ -26,10 +26,11 @@ from strataagent import clients, settings
 from strataagent.authoring.diagnostics import complaints_of
 from strataagent.authoring.kind import REPORT_FAULTS, Kind, Reader, Source, Verdict, earlier_note, no_hiding, register
 from strataagent.authoring.kinds.round_template import throwaway_env
-from strataagent.tap_only import TAP_ONLY
+from strataagent.tap_only import WRITER
 
 SWEEP_SEEDS = 300
-SYSTEM_PROMPT = """You write one kind of round for a learning game for children of about 4 to 7 in England, as a spec file
+SYSTEM_PROMPT = (
+    """You write one kind of round for a learning game for children of about 4 to 7 in England, as a spec file
 (TOML), and you keep improving it until the checks agree it is done. You do not grade your own work: `check`, `review` and
 `sanity` do, and `Complete` refuses until each has passed on the exact text you have now.
 
@@ -54,9 +55,8 @@ What cures the usual findings (an edit of the spec, never the pool):
 - "wrong-tap feedback names the tile the learner tapped" or teaches by elimination: write `wrong` without {label} or {a}, for example "Not quite. Listen again and have another look."
 - A plural or article slip that only some words cause, a loose picture label, a close distractor: not curable here; do not chase it.
 A reader's finding is yours to try to cure with an edit before you give up: `Complete` with status 'blocked' or 'failed' is refused before three versions have been tried.
-4. Call `Complete` with status 'done' only when all passed on the current text; account for every criterion.""" + (
-    f"\n\n{TAP_ONLY} Never write a round that needs one of those: if the brief asks for it, call `Complete` with status "
-    "'blocked' and say so."
+4. Call `Complete` with status 'done' only when all passed on the current text; account for every criterion."""
+    + f"\n\n{WRITER}"
 )
 
 CRITERIA = [

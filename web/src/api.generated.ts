@@ -1832,7 +1832,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "wrong_answer" | "ambiguous" | "gives_away" | "level" | "skill" | "aids" | "speech" | "visual" | "content" | "feedback" | "distractors" | "variety" | "words" | "other";
+            category: "wrong_answer" | "not_tap_only" | "ambiguous" | "gives_away" | "level" | "skill" | "aids" | "speech" | "visual" | "content" | "feedback" | "distractors" | "variety" | "words" | "other";
             /**
              * Confidence
              * @default medium
