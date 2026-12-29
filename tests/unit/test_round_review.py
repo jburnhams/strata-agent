@@ -722,7 +722,7 @@ def test_a_checked_round_is_judged_and_shown_without_places() -> None:
     }
     assert kitlib.judge(r, ["yellow", "blue"]) == (True, "")
     assert kitlib.judge(r, "blue+red") == (False, "Not yet. (one_paint_right)")
-        assert kitlib.judge(r, "red+yellow") == (False, "Not yet.")
+    assert kitlib.judge(r, "red+yellow") == (False, "Not yet.")
     assert kitlib.render_key(r).startswith("Right answer: blue+yellow")
 
 
