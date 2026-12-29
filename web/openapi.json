@@ -914,6 +914,66 @@
     "title": "BackendInfo",
     "type": "object"
    },
+   "BatchIn": {
+    "properties": {
+     "agent": {
+      "maxLength": 1000,
+      "title": "Agent",
+      "type": "string"
+     },
+     "app": {
+      "maxLength": 60,
+      "minLength": 1,
+      "title": "App",
+      "type": "string"
+     },
+     "dropped": {
+      "default": 0,
+      "title": "Dropped",
+      "type": "integer"
+     },
+     "events": {
+      "items": {
+       "$ref": "#/components/schemas/GroupIn"
+      },
+      "maxItems": 60,
+      "title": "Events",
+      "type": "array"
+     },
+     "id": {
+      "maxLength": 32,
+      "minLength": 8,
+      "title": "Id",
+      "type": "string"
+     },
+     "sentAt": {
+      "format": "date-time",
+      "title": "Sentat",
+      "type": "string"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "maxLength": 60,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
+     }
+    },
+    "required": [
+     "id",
+     "app",
+     "agent",
+     "sentAt",
+     "events"
+    ],
+    "title": "BatchIn",
+    "type": "object"
+   },
    "BenchFinding": {
     "description": "One finding the reviewer raised, with the judge's verdict on it.",
     "properties": {
@@ -1719,6 +1779,98 @@
      "created"
     ],
     "title": "ClarifyReplyRecord",
+    "type": "object"
+   },
+   "ClientEventOut": {
+    "properties": {
+     "agent": {
+      "title": "Agent",
+      "type": "string"
+     },
+     "app": {
+      "title": "App",
+      "type": "string"
+     },
+     "count": {
+      "title": "Count",
+      "type": "integer"
+     },
+     "first_seen": {
+      "format": "date-time",
+      "title": "First Seen",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "last_seen": {
+      "format": "date-time",
+      "title": "Last Seen",
+      "type": "string"
+     },
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "sample": {
+      "$ref": "#/components/schemas/SampleIn-Output"
+     },
+     "status": {
+      "enum": [
+       "open",
+       "resolved"
+      ],
+      "title": "Status",
+      "type": "string"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
+     }
+    },
+    "required": [
+     "id",
+     "app",
+     "kind",
+     "message",
+     "count",
+     "first_seen",
+     "last_seen",
+     "version",
+     "agent",
+     "sample",
+     "status"
+    ],
+    "title": "ClientEventOut",
+    "type": "object"
+   },
+   "ClientEventUpdateIn": {
+    "properties": {
+     "status": {
+      "enum": [
+       "open",
+       "resolved"
+      ],
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "status"
+    ],
+    "title": "ClientEventUpdateIn",
     "type": "object"
    },
    "ClusterOut": {
@@ -2910,6 +3062,65 @@
      "edge_id"
     ],
     "title": "GateView",
+    "type": "object"
+   },
+   "GroupIn": {
+    "properties": {
+     "count": {
+      "maximum": 100000.0,
+      "minimum": 1.0,
+      "title": "Count",
+      "type": "integer"
+     },
+     "fingerprint": {
+      "maxLength": 700,
+      "minLength": 1,
+      "title": "Fingerprint",
+      "type": "string"
+     },
+     "first": {
+      "format": "date-time",
+      "title": "First",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "warning",
+       "error",
+       "rejection",
+       "reported",
+       "http",
+       "network",
+       "slow",
+       "stalled"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "last": {
+      "format": "date-time",
+      "title": "Last",
+      "type": "string"
+     },
+     "message": {
+      "maxLength": 600,
+      "title": "Message",
+      "type": "string"
+     },
+     "sample": {
+      "$ref": "#/components/schemas/SampleIn-Input"
+     }
+    },
+    "required": [
+     "fingerprint",
+     "kind",
+     "message",
+     "count",
+     "first",
+     "last",
+     "sample"
+    ],
+    "title": "GroupIn",
     "type": "object"
    },
    "HTTPValidationError": {
@@ -5074,6 +5285,122 @@
     "title": "SaidView",
     "type": "object"
    },
+   "SampleIn-Input": {
+    "properties": {
+     "ms": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ms"
+     },
+     "page": {
+      "maxLength": 600,
+      "title": "Page",
+      "type": "string"
+     },
+     "stack": {
+      "anyOf": [
+       {
+        "maxLength": 2500,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stack"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status"
+     },
+     "trail": {
+      "items": {
+       "$ref": "#/components/schemas/TrailIn-Input"
+      },
+      "maxItems": 20,
+      "title": "Trail",
+      "type": "array"
+     }
+    },
+    "required": [
+     "page"
+    ],
+    "title": "SampleIn",
+    "type": "object"
+   },
+   "SampleIn-Output": {
+    "properties": {
+     "ms": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ms"
+     },
+     "page": {
+      "maxLength": 600,
+      "title": "Page",
+      "type": "string"
+     },
+     "stack": {
+      "anyOf": [
+       {
+        "maxLength": 2500,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stack"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status"
+     },
+     "trail": {
+      "items": {
+       "$ref": "#/components/schemas/TrailIn-Output"
+      },
+      "maxItems": 20,
+      "title": "Trail",
+      "type": "array"
+     }
+    },
+    "required": [
+     "page",
+     "stack",
+     "status",
+     "ms",
+     "trail"
+    ],
+    "title": "SampleIn",
+    "type": "object"
+   },
    "ServiceStatus": {
     "description": "Another strata service this app calls, as its health endpoint answered just now.",
     "properties": {
@@ -6484,6 +6811,79 @@
     "title": "TracerPreset",
     "type": "object"
    },
+   "TrailIn-Input": {
+    "properties": {
+     "at": {
+      "maxLength": 40,
+      "title": "At",
+      "type": "string"
+     },
+     "ms": {
+      "title": "Ms",
+      "type": "number"
+     },
+     "request": {
+      "maxLength": 600,
+      "title": "Request",
+      "type": "string"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status"
+     }
+    },
+    "required": [
+     "at",
+     "request",
+     "ms"
+    ],
+    "title": "TrailIn",
+    "type": "object"
+   },
+   "TrailIn-Output": {
+    "properties": {
+     "at": {
+      "maxLength": 40,
+      "title": "At",
+      "type": "string"
+     },
+     "ms": {
+      "title": "Ms",
+      "type": "number"
+     },
+     "request": {
+      "maxLength": 600,
+      "title": "Request",
+      "type": "string"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status"
+     }
+    },
+    "required": [
+     "at",
+     "request",
+     "status",
+     "ms"
+    ],
+    "title": "TrailIn",
+    "type": "object"
+   },
    "TriageBatchIn": {
     "description": "Parameters for running a batch Stage 2 triage sweep against Flashtap.",
     "properties": {
@@ -7638,6 +8038,146 @@
      }
     },
     "summary": "Get Bench Run"
+   }
+  },
+  "/api/client-events": {
+   "get": {
+    "operationId": "get_client_events_api_client_events_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "app",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "App"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 200,
+       "maximum": 1000,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ClientEventOut"
+         },
+         "title": "Response Get Client Events Api Client Events Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Client Events"
+   },
+   "post": {
+    "operationId": "post_client_events_api_client_events_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BatchIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Client Events"
+   }
+  },
+  "/api/client-events/{event_id}": {
+   "patch": {
+    "operationId": "patch_client_event_api_client_events__event_id__patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "event_id",
+      "required": true,
+      "schema": {
+       "title": "Event Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ClientEventUpdateIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ClientEventOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Patch Client Event"
    }
   },
   "/api/clusters": {
