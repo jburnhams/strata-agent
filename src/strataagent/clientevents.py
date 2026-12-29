@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
@@ -25,15 +26,15 @@ class TrailIn(ApiModel):
     at: str = Field(max_length=40)
     request: str = Field(max_length=600)
     status: int | None = None
-    ms: float
+    ms: float = Field(allow_inf_nan=False)
 
 
 class SampleIn(ApiModel):
     page: str = Field(max_length=600)
     stack: str | None = Field(default=None, max_length=2500)
     status: int | None = None
-    ms: float | None = None
-    trail: Annotated[list[TrailIn], Field(max_length=20)] = Field(default_factory=list[TrailIn])
+    ms: float | None = Field(default=None, allow_inf_nan=False)
+    trail: Annotated[list[TrailIn], Field(max_length=20)]  # required, so the schema is one for in and out
 
 
 class GroupIn(ApiModel):
@@ -95,6 +96,22 @@ def _out(row: ClientEvent) -> ClientEventOut:
 
 
 def record(s: Session, batch: BatchIn, now: datetime.datetime | None = None) -> None:
+    """`_record`, once more if another request inserted the same batch or fault between the look and the write."""
+    try:
+        _record(s, batch, now)
+    except IntegrityError:
+        s.rollback()
+        _record(s, batch, now)
+
+
+def _make_room(s: Session) -> None:
+    """Drops the longest-unseen row, a resolved one if there is one: a full table must still hear new faults."""
+    oldest = s.scalar(select(ClientEvent).order_by((ClientEvent.status != "resolved"), ClientEvent.last_seen).limit(1))
+    if oldest is not None:
+        s.delete(oldest)
+
+
+def _record(s: Session, batch: BatchIn, now: datetime.datetime | None) -> None:
     """Counts a batch once. A device's clock may be wrong, so its times are moved by how far `sent_at` is from ours."""
     now = now or datetime.datetime.now(datetime.UTC)
     if s.get(ClientEventBatch, batch.id) is not None:
@@ -111,8 +128,9 @@ def record(s: Session, batch: BatchIn, now: datetime.datetime | None = None) -> 
         sample = group.sample.model_dump_json()
         if row is None:
             if rows >= MAX_ROWS:
-                continue
-            rows += 1
+                _make_room(s)
+            else:
+                rows += 1
             s.add(
                 ClientEvent(
                     app=batch.app,
@@ -130,9 +148,11 @@ def record(s: Session, batch: BatchIn, now: datetime.datetime | None = None) -> 
             continue
         row.count += group.count
         row.first_seen = min(_utc(row.first_seen), first)
-        row.last_seen = max(_utc(row.last_seen), last)
-        row.version, row.agent, row.sample_json = batch.version, batch.agent[:300], sample
-        row.status = "open"  # seen again: resolved was wrong, or the old build is still out there
+        # A batch kept offline may be older than what is here: only something newer changes the sample or reopens.
+        if last > _utc(row.last_seen):
+            row.last_seen = last
+            row.version, row.agent, row.sample_json = batch.version, batch.agent[:300], sample
+            row.status = "open"  # seen again: resolved was wrong, or the old build is still out there
     s.commit()
 
 

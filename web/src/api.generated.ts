@@ -2924,7 +2924,7 @@ export interface components {
             /** Status */
             status?: number | null;
             /** Trail */
-            trail?: components["schemas"]["TrailIn-Input"][];
+            trail: components["schemas"]["TrailIn-Input"][];
         };
         /** SampleIn */
         "SampleIn-Output": {
