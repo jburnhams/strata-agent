@@ -449,9 +449,12 @@ def create_app() -> FastAPI:
 
     @app.get("/api/client-events")
     def get_client_events(
-        s: DbSession, app: str | None = None, limit: Annotated[int, Query(ge=1, le=1000)] = 200
+        s: DbSession,
+        app: str | None = None,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 200,
+        kind: clientevents.Kind | None = None,
     ) -> list[clientevents.ClientEventOut]:
-        return clientevents.recent(s, app, limit)
+        return clientevents.recent(s, app, limit, kind)
 
     @app.patch("/api/client-events/{event_id}")
     def patch_client_event(

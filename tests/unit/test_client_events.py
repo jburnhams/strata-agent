@@ -54,3 +54,11 @@ def test_a_full_table_drops_a_resolved_fault_for_a_new_one(client: TestClient, m
         if i == 1:
             client.patch("/api/client-events/2", json={"status": "resolved"})  # the newer of the two
     assert sorted(r["id"] for r in client.get("/api/client-events").json()) == [1, 3]
+
+
+def test_plain_events_are_taken_and_can_be_listed_alone(client: TestClient):
+    body = batch("e" * 32, fingerprint="event|start|")
+    body["events"][0]["kind"] = "event"
+    assert client.post("/api/client-events", json=body).status_code == 204
+    assert len(client.get("/api/client-events?kind=event").json()) == 1
+    assert client.get("/api/client-events?kind=slow").json() == []
