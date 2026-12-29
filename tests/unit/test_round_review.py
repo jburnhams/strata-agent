@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from strata_python.clients import models as sm
 
 from strataagent import artifacts, llm
-from strataagent.roundreview import findings, harness, saved
+from strataagent.roundreview import findings, harness, saved, shapes
 from strataagent.roundreview import kit as kitlib
 
 PNG = base64.b64decode(
@@ -753,14 +753,18 @@ def test_a_round_its_generator_marks_is_marked_by_it_and_never_called_wrong_with
     def mark(rid: str, response: Any) -> dict[str, Any]:
         seen.append((rid, response))
         ok = response == {"count": 11}
-        return {"correct": ok, "score": float(ok), "reason": "" if ok else "miscount"}
+        board = {} if ok else {"message": "Count them again.", "item_messages": [None, "One too many."]}
+        return {"correct": ok, "score": float(ok), "reason": "" if ok else "miscount", "feedback": board}
 
     assert kitlib.judge(r, {"count": 11}, mark) == (True, "Yes!")
     assert kitlib.judge(r, '{"count": 12}', mark) == (
         False,
-        "Not yet. [Marker's code, which the learner is never shown: miscount]",
+        f"Not yet. Count them again. One too many.{kitlib.MARKER_CODE}miscount]",
     )
     assert seen[0] == ("r1", {"count": 11})
+    # An older Flashtap sends no board words: the reason code is still not shown.
+    older = lambda rid, response: {"correct": False, "reason": "miscount"}  # noqa: E731
+    assert kitlib.judge(r, {"count": 12}, older) == (False, f"Not yet.{kitlib.MARKER_CODE}miscount]")
     # A right answer written as text reaches the marker in the board's shape.
     assert kitlib.judge(r, {"count": "11"}, mark) == (True, "Yes!")
     with pytest.raises(ValueError, match="shape the board sends"):
@@ -810,3 +814,87 @@ def test_an_answer_in_the_wrong_shape_is_refused_and_a_tile_may_be_named_by_its_
         "key": {"kind": "choose", "options": [{"id": "a", "correct": True, "feedback": "Yes!"}]},
     }
     assert kitlib.judge(tiles, "cat") == (True, "Yes!")
+
+
+def test_answers_written_another_way_are_read() -> None:
+    clock = {"key": {"kind": "choose", "options": [{"id": "t_0825", "correct": True, "feedback": "Yes."}]}}
+    for said in ("8:25", {"hours": 8, "minutes": 25}, {"clock": {"hours": 8, "minutes": 25}}):
+        assert kitlib.judge(clock, said) == (True, "Yes.")
+    order = {
+        "blind": {"pieces": [{"id": "t0", "word": "di"}, {"id": "t1", "word": "gg"}]},
+        "key": {"kind": "order", "answer": "t0+t1"},
+    }
+    assert kitlib.judge(order, "di+gg")[0]
+    game = {"key": {"kind": "sort", "generator": {"ref": "strata.maths.game_engine"}}}
+    marked = lambda rid, response: {"correct": False, "reason": "tampered"}  # noqa: E731
+    assert "played on its board" in kitlib.judge({"id": "g", **game}, {"events": []}, marked)[1]
+    placed = {
+        "blind": {"pieces": [{"id": "p1", "word": "one"}, {"id": "apple", "word": "pear"}]},
+        "key": {"kind": "place", "places": [{"id": "a", "holds": 1, "takes": ["p1"]}]},
+    }
+    assert kitlib.judge(placed, {"a": ["one"]})[0]
+    spelt = {
+        "blind": {"pieces": [{"id": "l1", "word": "l"}, {"id": "l2", "word": "l"}, {"id": "x0", "word": "z"},
+                             {"id": "t0", "word": "x0"}]},
+        "key": {"kind": "place", "places": [{"id": "a", "holds": 1, "takes": ["l1", "l2"]},
+                                            {"id": "b", "holds": 1, "takes": ["l1", "l2"]},
+                                            {"id": "c", "holds": 1, "takes": ["t0"]}]},
+    }  # fmt: skip
+    assert kitlib.judge(spelt, {"a": ["l"], "b": ["l"], "c": ["t0"]})[0]
+    assert not kitlib.judge(spelt, {"a": ["l"], "b": ["l"], "c": ["x0"]})[0]  # the piece x0, not the word
+    assert kitlib.judge(spelt, {"a": [" L "], "b": ["l1"], "c": ["t0"]})[0]  # l1 is kept for where it was named
+    sort = {"blind": {"options": [{"id": "a", "word": "apple"}]}, "key": {"kind": "sort", "answer": "a"}}
+    assert kitlib.judge(sort, "apple")[0]
+    with pytest.raises(kitlib.WrongShape):
+        kitlib.judge(placed, "one")
+    canvas = {"kind": "canvas", "events": [{"type": "stroke", "points": [["200", "300"]]}]}
+    assert shapes.fit(canvas, canvas, {})["events"][0]["points"] == [[200, 300]]
+    exact = {"kind": "canvas", "events": [{"at": ["200.5", "300"]}]}
+    assert shapes.fit(exact, exact, {})["events"][0]["at"] == [200.5, 300]
+
+
+def test_two_refused_shapes_unlock_the_key_and_say_nothing_of_it(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    answer = {"answer": "p1", "sure": True, "also_possible": [], "reason": "?"}
+    sess = _session(kit_dir, solve=lambda p, m: dict(answer))
+    said = _run(sess, "Solve", db_session, tmp_path, round="order-x-s1").text
+    assert json.loads(said)["agrees_with_key"] is None  # not an arrangement, so no disagreement
+    for _ in range(2):
+        assert "Attempt the round first" in _run(sess, "ShowKey", db_session, tmp_path, round="order-x-s1").text
+        assert "place id" in _run(sess, "Attempt", db_session, tmp_path, round="order-x-s1", answer="p1").text
+    assert "Right arrangement" in _run(sess, "ShowKey", db_session, tmp_path, round="order-x-s1").text
+    assert sess.tried["order-x-s1"] is None
+    # an unknown tile is a slip of another kind and unlocks nothing
+    for _ in range(2):
+        _run(sess, "Attempt", db_session, tmp_path, round="counting-L0-s11", answer="zz")
+    assert "Attempt the round first" in _run(sess, "ShowKey", db_session, tmp_path, round="counting-L0-s11").text
+
+
+def test_a_marker_that_fails_unlocks_nothing_and_disagrees_with_nothing(
+    kit_dir: Path, db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("No Flashtap checkout")
+
+    monkeypatch.setattr("strataagent.authoring.kinds.round_template.flashtap_cli", missing)
+    solved = {"answer": {"count": 1}, "sure": True, "also_possible": [], "reason": "?"}
+    sess = _session(kit_dir, solve=lambda p, m: dict(solved))
+    r = sess.kit.rounds[0]
+    r["key"] = {"kind": "verifier_check", "answer": None, "key": {}, "generator": {"ref": "g", "version": 1}}
+    r["blind"]["response_shape"] = {"count": "<number>"}
+    for _ in range(3):
+        got = _run(sess, "Attempt", db_session, tmp_path, round=r["id"], answer={"count": 1})
+        assert "could not mark" in got.text
+    assert "Attempt the round first" in _run(sess, "ShowKey", db_session, tmp_path, round=r["id"]).text
+    assert json.loads(_run(sess, "Solve", db_session, tmp_path, round=r["id"]).text)["agrees_with_key"] is None
+
+
+def test_the_markers_code_is_kept_apart_from_what_a_learner_hears(
+    kit_dir: Path, db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sess = _session(kit_dir)
+    monkeypatch.setattr(kitlib, "judge", lambda r, a, m=None: (False, f"Not yet.{kitlib.MARKER_CODE}extra]"))
+    got = json.loads(_run(sess, "Attempt", db_session, tmp_path, round="counting-L0-s11", answer="n3").text)
+    assert got["said"] == "Not yet."
+    assert got["marker_code_not_shown_to_learners"] == "extra"

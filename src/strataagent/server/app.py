@@ -57,6 +57,7 @@ from strataagent import (
     __version__,
     artifacts,
     clarify,
+    clientevents,
     db,
     engine,
     gate_api,
@@ -440,6 +441,29 @@ def create_app() -> FastAPI:
         s: DbSession,
     ) -> store.ProblemReportOut:
         return store.update_problem_status(s, problem_id, b.status)
+
+    # Browsers' faults from every app (`clientevents`); the proxy sends a site's `/_events` to the first.
+    @app.post("/api/client-events", status_code=204)
+    def post_client_events(batch: clientevents.BatchIn, s: DbSession) -> None:
+        clientevents.record(s, batch)
+
+    @app.get("/api/client-events")
+    def get_client_events(
+        s: DbSession,
+        app: str | None = None,
+        limit: Annotated[int, Query(ge=1, le=1000)] = 200,
+        kind: clientevents.Kind | None = None,
+    ) -> list[clientevents.ClientEventOut]:
+        return clientevents.recent(s, app, limit, kind)
+
+    @app.patch("/api/client-events/{event_id}")
+    def patch_client_event(
+        event_id: int, b: clientevents.ClientEventUpdateIn, s: DbSession
+    ) -> clientevents.ClientEventOut:
+        out = clientevents.set_status(s, event_id, b.status)
+        if out is None:
+            raise HTTPException(404, f"no client event {event_id}")
+        return out
 
     @app.get("/api/clusters")
     def get_clusters(

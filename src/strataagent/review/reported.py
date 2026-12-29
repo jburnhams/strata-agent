@@ -123,8 +123,10 @@ def report(
             )
             refused += 1
             continue
-        found, problems = findings.parse_findings([item])
-        problems = problems or findings.gate(diff, {"findings": [item]})
+        problems = findings.gate(
+            diff, {"findings": [item]}
+        )  # which also puts it where a comment can go (`findings.place`)
+        found, _ = findings.parse_findings([item])
         if problems:
             refused += 1
             lines.extend(

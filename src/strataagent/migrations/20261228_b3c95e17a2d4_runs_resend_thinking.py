@@ -1,7 +1,7 @@
 """runs: whether a run sends the model its thinking back, and how often that happened
 
 Revision ID: b3c95e17a2d4
-Revises: 458f0bf6033d
+Revises: d1915eb6841d
 Create Date: 2026-12-28 16:30:00.000000
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "b3c95e17a2d4"
-down_revision: str | Sequence[str] | None = "458f0bf6033d"
+down_revision: str | Sequence[str] | None = "d1915eb6841d"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

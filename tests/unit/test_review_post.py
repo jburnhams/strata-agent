@@ -134,7 +134,7 @@ def test_the_envelope_wraps_what_strangers_wrote_in_a_nonce_block() -> None:
     assert "src/app.py:10 by unknown: Looks wrong" in text
     assert "a reply" not in text  # replies ride on their thread's first comment
     assert "<conventions>\nBe brief.\n</conventions>" in text
-    assert "<checks_available>\ncompile: make\n</checks_available>" in text
+    assert "<checks_available>\ncompile: make\nUse RunCheck when" in text
     assert render_existing("n", [], [], []).endswith("(none)\n</existing_comments>")
 
 

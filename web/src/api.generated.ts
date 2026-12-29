@@ -123,6 +123,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/client-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Client Events */
+        get: operations["get_client_events_api_client_events_get"];
+        put?: never;
+        /** Post Client Events */
+        post: operations["post_client_events_api_client_events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/client-events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Client Event */
+        patch: operations["patch_client_event_api_client_events__event_id__patch"];
+        trace?: never;
+    };
     "/api/clusters": {
         parameters: {
             query?: never;
@@ -1266,6 +1301,29 @@ export interface components {
             /** Version */
             version: string | null;
         };
+        /** BatchIn */
+        BatchIn: {
+            /** Agent */
+            agent: string;
+            /** App */
+            app: string;
+            /**
+             * Dropped
+             * @default 0
+             */
+            dropped: number;
+            /** Events */
+            events: components["schemas"]["GroupIn"][];
+            /** Id */
+            id: string;
+            /**
+             * Sentat
+             * Format: date-time
+             */
+            sentAt: string;
+            /** Version */
+            version?: string | null;
+        };
         /**
          * BenchFinding
          * @description One finding the reviewer raised, with the judge's verdict on it.
@@ -1553,6 +1611,47 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** ClientEventOut */
+        ClientEventOut: {
+            /** Agent */
+            agent: string;
+            /** App */
+            app: string;
+            /** Count */
+            count: number;
+            /**
+             * First Seen
+             * Format: date-time
+             */
+            first_seen: string;
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /**
+             * Last Seen
+             * Format: date-time
+             */
+            last_seen: string;
+            /** Message */
+            message: string;
+            sample: components["schemas"]["SampleIn-Output"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "resolved";
+            /** Version */
+            version: string | null;
+        };
+        /** ClientEventUpdateIn */
+        ClientEventUpdateIn: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "resolved";
+        };
         /**
          * ClusterOut
          * @description One group of reports, for the list.
@@ -1733,7 +1832,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "wrong_answer" | "ambiguous" | "gives_away" | "level" | "skill" | "aids" | "speech" | "visual" | "content" | "feedback" | "distractors" | "variety" | "words" | "other";
+            category: "wrong_answer" | "not_tap_only" | "ambiguous" | "gives_away" | "level" | "skill" | "aids" | "speech" | "visual" | "content" | "feedback" | "distractors" | "variety" | "words" | "other";
             /**
              * Confidence
              * @default medium
@@ -1982,6 +2081,31 @@ export interface components {
              * @enum {string}
              */
             state: "open" | "resolved" | "expired" | "superseded" | "cancelled";
+        };
+        /** GroupIn */
+        GroupIn: {
+            /** Count */
+            count: number;
+            /** Fingerprint */
+            fingerprint: string;
+            /**
+             * First
+             * Format: date-time
+             */
+            first: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "event" | "warning" | "error" | "rejection" | "reported" | "http" | "network" | "slow" | "stalled";
+            /**
+             * Last
+             * Format: date-time
+             */
+            last: string;
+            /** Message */
+            message: string;
+            sample: components["schemas"]["SampleIn-Input"];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2813,6 +2937,32 @@ export interface components {
             /** Seconds */
             seconds: number | null;
         };
+        /** SampleIn */
+        "SampleIn-Input": {
+            /** Ms */
+            ms?: number | null;
+            /** Page */
+            page: string;
+            /** Stack */
+            stack?: string | null;
+            /** Status */
+            status?: number | null;
+            /** Trail */
+            trail: components["schemas"]["TrailIn-Input"][];
+        };
+        /** SampleIn */
+        "SampleIn-Output": {
+            /** Ms */
+            ms: number | null;
+            /** Page */
+            page: string;
+            /** Stack */
+            stack: string | null;
+            /** Status */
+            status: number | null;
+            /** Trail */
+            trail: components["schemas"]["TrailIn-Output"][];
+        };
         /**
          * ServiceStatus
          * @description Another strata service this app calls, as its health endpoint answered just now.
@@ -3381,6 +3531,28 @@ export interface components {
             params: {
                 [key: string]: unknown;
             };
+        };
+        /** TrailIn */
+        "TrailIn-Input": {
+            /** At */
+            at: string;
+            /** Ms */
+            ms: number;
+            /** Request */
+            request: string;
+            /** Status */
+            status?: number | null;
+        };
+        /** TrailIn */
+        "TrailIn-Output": {
+            /** At */
+            at: string;
+            /** Ms */
+            ms: number;
+            /** Request */
+            request: string;
+            /** Status */
+            status: number | null;
         };
         /**
          * TriageBatchIn
@@ -3972,6 +4144,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BenchRunDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_client_events_api_client_events_get: {
+        parameters: {
+            query?: {
+                app?: string | null;
+                limit?: number;
+                kind?: ("event" | "warning" | "error" | "rejection" | "reported" | "http" | "network" | "slow" | "stalled") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientEventOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_client_events_api_client_events_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_client_event_api_client_events__event_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientEventUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientEventOut"];
                 };
             };
             /** @description Validation Error */
