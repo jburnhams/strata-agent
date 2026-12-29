@@ -18,7 +18,7 @@ from strataagent.models import ClientEvent, ClientEventBatch
 MAX_ROWS = 5000
 BATCH_KEPT = datetime.timedelta(days=14)
 
-Kind = Literal["warning", "error", "rejection", "reported", "http", "network", "slow", "stalled"]
+Kind = Literal["event", "warning", "error", "rejection", "reported", "http", "network", "slow", "stalled"]
 Status = Literal["open", "resolved"]
 
 
@@ -160,10 +160,12 @@ def _record(s: Session, batch: BatchIn, now: datetime.datetime | None) -> None:
     s.commit()
 
 
-def recent(s: Session, app: str | None = None, limit: int = 200) -> list[ClientEventOut]:
+def recent(s: Session, app: str | None = None, limit: int = 200, kind: str | None = None) -> list[ClientEventOut]:
     query = select(ClientEvent).order_by(ClientEvent.last_seen.desc()).limit(limit)
     if app:
         query = query.where(ClientEvent.app == app)
+    if kind:
+        query = query.where(ClientEvent.kind == kind)
     return [_out(row) for row in s.scalars(query)]
 
 
