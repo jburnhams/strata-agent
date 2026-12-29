@@ -9,6 +9,7 @@ from strata_python.contracts import ApiModel
 Severity = Literal["blocker", "major", "minor", "nit"]
 Category = Literal[
     "wrong_answer",  # the keyed answer is not right, or a wrong tile is right
+    "not_tap_only",  # needs timing, drawing, a ruler, precise dragging, speaking or typing words
     "ambiguous",  # more than one tile is defensible, or the question can be read two ways
     "gives_away",  # a trick gets the answer without the skill: picture, speech, position, a pattern in the options
     "level",  # too hard or too easy for its step, or steps that do not climb

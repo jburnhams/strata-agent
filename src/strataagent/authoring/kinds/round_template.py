@@ -54,6 +54,7 @@ from strataagent.models import (
     AuthoringRun,
     ProblemReport,
 )
+from strataagent.tap_only import TAP_ONLY
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 VERIFY_SEEDS = 200
@@ -147,7 +148,10 @@ Never get a pass by hiding a problem. Do not remove or water down wording, a ste
 difficulty only to silence a finding, and do not swap a line that names what was tapped for a vaguer one. A person must be
 able to see what is wrong. When a finding comes from generator code, drawing or content that a template cannot change,
 leave that part as it was, fix what the template can, and call `Complete` with status 'blocked', listing every stuck
-problem with the rounds that show it."""
+problem with the rounds that show it.""" + (
+    f"\n\n{TAP_ONLY} Never write a round that needs one of those: if the brief asks for it, call `Complete` with status "
+    "'blocked' and say so."
+)
 
 CRITERIA = [
     "Flashtap's programmatic verifier (`draft` mode) reports zero error issues on the final JSON.",
