@@ -5,7 +5,7 @@ Flashtap states the same rule in its AGENTS.md and refuses the known breaks itse
 
 TAP_ONLY = """Flashtap is tap only. A round asks a learner to show or learn knowledge and intelligence by tapping, picking and simple
 placing. It never needs exact timing (tapping to a beat), drawing, tracing or colouring by hand, a ruler or cutting tool, precise
-dragging or other dexterity, speaking, or typing words. A countdown to remember or count is fine."""
+dragging or other dexterity, or speaking. Typing is fine while nothing times it. A countdown to remember or count is fine."""
 
 WRITER = (
     f"{TAP_ONLY} Never write a round that needs one of those: if the brief asks for it, call `Complete` with status "
