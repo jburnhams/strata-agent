@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-29
 
+**Untimed typing is allowed in a Flashtap round.** Asked: typing is not dexterity, so it stays while nothing times it.
+
+- `tap_only.py`, `roundreview/findings.py`: typing words is no longer a breach.
+
 **Flashtap round writers and the reviewer are told rounds are tap only.** Asked: stop rounds that need drawing, a ruler, timing, speaking or typing words being written.
 
 - `tap_only.py` (**new**): the rule. `authoring/kinds/round_template.py` and `round_spec.py` put it in the writer's instructions.
