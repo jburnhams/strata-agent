@@ -38,8 +38,10 @@ def test_a_resolved_fault_seen_again_reopens(client: TestClient):
     [row] = client.get("/api/client-events").json()
     done = client.patch(f"/api/client-events/{row['id']}", json={"status": "resolved"})
     assert done.json()["status"] == "resolved"
-    client.post("/api/client-events", json=batch("d" * 32, sent="2026-12-29T08:00:00Z", age=3600))
-    assert client.get("/api/client-events").json()[0]["status"] == "resolved"  # older than what resolved it
+    older = client.post("/api/client-events", json=batch("d" * 32, age=3600))
+    [row] = client.get("/api/client-events").json()
+    # Counted, but older than what was resolved, so it stays resolved.
+    assert (older.status_code, row["count"], row["status"]) == (204, 4, "resolved")
     client.post("/api/client-events", json=batch("c" * 32))
     assert client.get("/api/client-events").json()[0]["status"] == "open"
     assert client.patch("/api/client-events/999", json={"status": "resolved"}).status_code == 404
@@ -50,6 +52,5 @@ def test_a_full_table_drops_a_resolved_fault_for_a_new_one(client: TestClient, m
     for i, name in enumerate("abc"):
         client.post("/api/client-events", json=batch(name * 32, fingerprint=name))
         if i == 1:
-            [first] = [r for r in client.get("/api/client-events").json() if r["id"] == 1]
-            client.patch(f"/api/client-events/{first['id']}", json={"status": "resolved"})
-    assert sorted(r["id"] for r in client.get("/api/client-events").json()) == [2, 3]
+            client.patch("/api/client-events/2", json={"status": "resolved"})  # the newer of the two
+    assert sorted(r["id"] for r in client.get("/api/client-events").json()) == [1, 3]

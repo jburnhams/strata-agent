@@ -104,11 +104,16 @@ def record(s: Session, batch: BatchIn, now: datetime.datetime | None = None) -> 
         _record(s, batch, now)
 
 
-def _make_room(s: Session) -> None:
-    """Drops the longest-unseen row, a resolved one if there is one: a full table must still hear new faults."""
-    oldest = s.scalar(select(ClientEvent).order_by((ClientEvent.status != "resolved"), ClientEvent.last_seen).limit(1))
-    if oldest is not None:
-        s.delete(oldest)
+def _trim(s: Session, keep: list[int]) -> None:
+    """Back to the cap, dropping the longest-unseen rows, resolved ones first: a full table must still hear new faults.
+    Done after the batch is merged, so it never drops a row the batch adds to, and whatever a race left over goes too."""
+    s.flush()
+    over = (s.scalar(select(func.count()).select_from(ClientEvent)) or 0) - MAX_ROWS
+    if over > 0:
+        oldest = select(ClientEvent).where(ClientEvent.id.not_in(keep))
+        order = ((ClientEvent.status != "resolved"), ClientEvent.last_seen, ClientEvent.id)
+        for row in s.scalars(oldest.order_by(*order).limit(over)):
+            s.delete(row)
 
 
 def _record(s: Session, batch: BatchIn, now: datetime.datetime | None) -> None:
@@ -119,7 +124,7 @@ def _record(s: Session, batch: BatchIn, now: datetime.datetime | None) -> None:
     s.add(ClientEventBatch(id=batch.id, received=now))
     s.execute(delete(ClientEventBatch).where(ClientEventBatch.received < now - BATCH_KEPT))
     skew = now - _utc(batch.sent_at)
-    rows = s.scalar(select(func.count()).select_from(ClientEvent)) or 0
+    touched: list[ClientEvent] = []
     for group in batch.events:
         row = s.scalar(
             select(ClientEvent).where(ClientEvent.app == batch.app, ClientEvent.fingerprint == group.fingerprint)
@@ -127,25 +132,22 @@ def _record(s: Session, batch: BatchIn, now: datetime.datetime | None) -> None:
         first, last = min(_utc(group.first) + skew, now), min(_utc(group.last) + skew, now)
         sample = group.sample.model_dump_json()
         if row is None:
-            if rows >= MAX_ROWS:
-                _make_room(s)
-            else:
-                rows += 1
-            s.add(
-                ClientEvent(
-                    app=batch.app,
-                    fingerprint=group.fingerprint,
-                    kind=group.kind,
-                    message=group.message,
-                    count=group.count,
-                    first_seen=first,
-                    last_seen=last,
-                    version=batch.version,
-                    agent=batch.agent[:300],
-                    sample_json=sample,
-                )
+            row = ClientEvent(
+                app=batch.app,
+                fingerprint=group.fingerprint,
+                kind=group.kind,
+                message=group.message,
+                count=group.count,
+                first_seen=first,
+                last_seen=last,
+                version=batch.version,
+                agent=batch.agent[:300],
+                sample_json=sample,
             )
+            s.add(row)
+            touched.append(row)
             continue
+        touched.append(row)
         row.count += group.count
         row.first_seen = min(_utc(row.first_seen), first)
         # A batch kept offline may be older than what is here: only something newer changes the sample or reopens.
@@ -153,6 +155,8 @@ def _record(s: Session, batch: BatchIn, now: datetime.datetime | None) -> None:
             row.last_seen = last
             row.version, row.agent, row.sample_json = batch.version, batch.agent[:300], sample
             row.status = "open"  # seen again: resolved was wrong, or the old build is still out there
+    s.flush()
+    _trim(s, [row.id for row in touched])
     s.commit()
 
 
