@@ -309,7 +309,7 @@ def make_review_complete(
     else:
         spec.description = (
             "End the review. status='done' with `summary` (what the PR does and your overall read, two or three sentences) and "
-            "`findings`. The harness refuses a finding that is not anchored to a line of the diff; fix it or drop it."
+            "`findings`, each anchored to a line of the diff (one that is not is moved to the nearest line, or to the file)."
         )
     return spec
 

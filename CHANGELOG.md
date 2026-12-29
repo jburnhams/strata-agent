@@ -4,9 +4,26 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
-**The round reviewer is told what the board says after a wrong answer.** Asked: fix what round reviews find. It saw the marker's private code and reported it as words the learner reads.
+**The round reviewer is told what the board says after a wrong answer.** Asked: fix what round reviews find.
 
 - `roundreview/kit.py`: the verdict is "Not yet." plus the board's own sentences where the Flashtap checkout's marker sends them (flashtap #357); `tests/unit/test_round_review.py`.
+
+**Late review findings on the answer formats.** Asked: fix the answer format reports; these arrived as #313 merged.
+
+- `roundreview/kit.py`: a piece named by id is never also taken for another piece's word, spaces round a word are ignored, and a marker that cannot be asked raises `MarkFailed`.
+- `roundreview/harness.py`: a failed marker is not a solver disagreement.
+
+**The round reviewer reads answers written another way.** Asked: fix the reports of the answer format shown differing from what is marked.
+
+- `roundreview/kit.py`: a clock tile answers to "8:25", pieces answer to their words, game rounds are not marked, and a refused shape is shown again.
+- `roundreview/shapes.py`: canvas coordinates written as strings are numbers.
+- `roundreview/harness.py`: the marker's code is kept apart from the learner's words, two refused shapes unlock the key, and an unreadable solver answer is not a disagreement.
+
+**A review is no longer rejected over where a finding points.** Asked: fix the rejected `Complete` submissions and the missing check runner in the problem reports
+
+- `review/findings.py`: a line the diff does not show moves to the nearest within 5, else the finding goes on the file; a bad range end is dropped.
+- `review/followup.py`: a follow-up's non-blocker outside the delta is set aside (`out_of_scope`), and the update names the files to read before calling something fixed.
+- `review/envelope.py`: `RunCheck` is only mentioned when the repository has checks.
 
 **Advice learned by earlier runs is now in the author and reviewer prompts.** Asked: put the learned advice from the open learnings and reports into the prompts.
 
@@ -203,7 +220,6 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - `modelkit/README.md`: name a material for each thing someone might recolour, because Etch repaints by material name; `test_modelkit.py` checks it against `strata_python.colours`.
 - `authoring/kinds/asset_model.py`: a program that never ends is stopped on Windows too (its whole process tree is killed; the run hung before).
 
-
 **strata-react 3.11.2 (branch `claude/project-thread-738ib8`)**
 Jonathan: apps should not die on one error.
 
@@ -279,5 +295,4 @@ Jonathan: apps should not die on one error.
 
 **Authoring names missing artwork instead of blocking.** Asked: build templates that reference pictures not made yet.
 - `authoring/kinds/round_template.py`: the author is told the `picture:`, `diagram:` and `scene:` names and `extensions.assets`.
-
 
