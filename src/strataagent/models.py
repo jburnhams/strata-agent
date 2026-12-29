@@ -1070,3 +1070,32 @@ class GithubUsage(Base):
     cached: Mapped[int] = mapped_column(Integer)
     refused: Mapped[int] = mapped_column(Integer)
     cost: Mapped[int] = mapped_column(Integer)
+
+
+class ClientEvent(Base):
+    """One fault browsers report (`clientevents`): a row per app and fingerprint, counted across devices and days."""
+
+    __tablename__ = "client_events"
+    __table_args__ = (UniqueConstraint("app", "fingerprint"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    app: Mapped[str] = mapped_column(String(60))
+    fingerprint: Mapped[str] = mapped_column(String(700))
+    kind: Mapped[str] = mapped_column(String(16))
+    message: Mapped[str] = mapped_column(String(600))
+    count: Mapped[int] = mapped_column(Integer)
+    first_seen: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
+    last_seen: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), index=True)
+    version: Mapped[str | None] = mapped_column(String(60))
+    agent: Mapped[str] = mapped_column(String(300))
+    sample_json: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), default="open")
+
+
+class ClientEventBatch(Base):
+    """A batch already counted: a browser sends one again until it is told it was taken."""
+
+    __tablename__ = "client_event_batches"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    received: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), index=True)
