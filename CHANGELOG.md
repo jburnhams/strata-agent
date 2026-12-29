@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-29
+
+**Round authors and reviewers are told a Flashtap round is tap-style.** Asked: stop new rounds that need timing, drawing, speaking or typing.
+
+- **new** `flashtap_rounds.py`: `WHAT_A_ROUND_MAY_ASK`, one text for both authors, both sanity readers and the round reviewer (which reports a breach as a blocker).
+- `authoring/kinds/round_template.py`, `authoring/kinds/round_spec.py`, `roundreview/harness.py`, `docs/round-review.md`; **new** `tests/unit/test_flashtap_rounds.py`.
+
 ## 2026-12-28
 
 **The round reviewer is told what the board says after a wrong answer.** Asked: fix what round reviews find.
