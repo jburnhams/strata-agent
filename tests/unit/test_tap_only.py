@@ -13,3 +13,9 @@ def test_a_not_tap_only_blocker_fails_the_review() -> None:
     for kind in (round_template, round_spec):
         passed, _ = kind.review_passes({"completed": True, "findings": [finding]})
         assert not passed
+
+
+def test_untimed_typing_is_allowed_and_timing_is_not() -> None:
+    assert "Typing is fine while nothing times it." in TAP_ONLY
+    assert "typing words" not in TAP_ONLY
+    assert "never needs exact timing" in TAP_ONLY

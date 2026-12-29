@@ -8,6 +8,6 @@ placing. It never needs exact timing (tapping to a beat), drawing, tracing or co
 dragging or other dexterity, or speaking. Typing is fine while nothing times it. A countdown to remember or count is fine."""
 
 WRITER = (
-    f"{TAP_ONLY} Never write a round that needs one of those: if the brief asks for it, call `Complete` with status "
+    f"{TAP_ONLY} Never write a round that needs one of the ruled-out things (untimed typing is not one): if the brief asks for it, call `Complete` with status "
     "'blocked' and say so."
 )
