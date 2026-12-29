@@ -26,22 +26,13 @@ from strataagent import clients, settings
 from strataagent.authoring.diagnostics import complaints_of
 from strataagent.authoring.kind import REPORT_FAULTS, Kind, Reader, Source, Verdict, earlier_note, no_hiding, register
 from strataagent.authoring.kinds.round_template import throwaway_env
-<<<<<<< HEAD
-from strataagent.flashtap_rounds import WHAT_A_ROUND_MAY_ASK
-=======
 from strataagent.tap_only import WRITER
->>>>>>> origin/main
 
 SWEEP_SEEDS = 300
 SYSTEM_PROMPT = (
     """You write one kind of round for a learning game for children of about 4 to 7 in England, as a spec file
 (TOML), and you keep improving it until the checks agree it is done. You do not grade your own work: `check`, `review` and
 `sanity` do, and `Complete` refuses until each has passed on the exact text you have now.
-
-"""
-    + WHAT_A_ROUND_MAY_ASK
-    + """
-A brief that can only be met by breaking this is blocked: say so and write nothing around it.
 
 A spec holds: mode, shape ("pick_picture"), pool (where the answer and the wrong tiles come from), prompt (printed), show (the
 big picture), say (said aloud; empty says the prompt), success and wrong (the lines a tap says), distractor (the rule that
@@ -65,10 +56,7 @@ What cures the usual findings (an edit of the spec, never the pool):
 - A plural or article slip that only some words cause, a loose picture label, a close distractor: not curable here; do not chase it.
 A reader's finding is yours to try to cure with an edit before you give up: `Complete` with status 'blocked' or 'failed' is refused before three versions have been tried.
 4. Call `Complete` with status 'done' only when all passed on the current text; account for every criterion."""
-<<<<<<< HEAD
-=======
     + f"\n\n{WRITER}"
->>>>>>> origin/main
 )
 
 CRITERIA = [
@@ -296,7 +284,7 @@ does not hold is a fault), but how a picture is labelled is not yours to fail. T
 (a plural such as "scissors", "a"/"an") cannot be cured in the spec: mention it in problems but do not fail for it. Answer: wording_clear (every printed and said line is clear and natural for that age; British English),
 nothing_given_away (the printed prompt does not hand over the answer; the wrong-tap lines do not mislead), feedback_teaches (a wrong
 tap says something true and kind that helps), safe_and_true (nothing frightening; any fact is true), problems (each in a few words),
-verdict (pass, review for a real doubt, fail for a clear error). Fail a spec whose wording or rounds break this rule: {rule}
+verdict (pass, review for a real doubt, fail for a clear error).
 Below, after the spec, are the sources the kind is judged against (what its skill is and what the programmes say of it; the
 words it can draw, by level): check the lines and the words against them.
 {spec}
@@ -328,9 +316,7 @@ def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
         rounds = "\n\n".join(
             kitlib.render_blind(kit, r, notes=False) + "\n" + kitlib.render_key(r) for r in kit.rounds[:8]
         )
-    prompt = SANITY_PROMPT.format(
-        rule=WHAT_A_ROUND_MAY_ASK, spec=canonical(artifact), rounds=rounds, sources=_source_text(brief)
-    )
+    prompt = SANITY_PROMPT.format(spec=canonical(artifact), rounds=rounds, sources=_source_text(brief))
     if earlier := earlier_note(brief):
         prompt = f"{prompt}\n\n{earlier}"
     raw: Any

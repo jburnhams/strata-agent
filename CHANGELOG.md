@@ -4,11 +4,6 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-29
 
-**Round authors and reviewers are told a Flashtap round is tap-style.** Asked: stop new rounds that need timing, drawing, speaking or typing.
-
-- **new** `flashtap_rounds.py`: `WHAT_A_ROUND_MAY_ASK`, one text for both authors, both sanity readers and the round reviewer (which reports a breach as a blocker).
-- `authoring/kinds/round_template.py`, `authoring/kinds/round_spec.py`, `roundreview/harness.py`, `docs/round-review.md`; **new** `tests/unit/test_flashtap_rounds.py`.
-
 **Flashtap round writers and the reviewer are told rounds are tap only.** Asked: stop rounds that need drawing, a ruler, timing, speaking or typing words being written.
 
 - `tap_only.py` (**new**): the rule. `authoring/kinds/round_template.py` and `round_spec.py` put it in the writer's instructions.

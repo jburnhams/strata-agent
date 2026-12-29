@@ -45,7 +45,6 @@ from strataagent.authoring.kind import (
     earlier_note,
     register,
 )
-from strataagent.flashtap_rounds import WHAT_A_ROUND_MAY_ASK
 from strataagent.models import (
     AgentRun,
     Artifact,
@@ -68,11 +67,6 @@ SYSTEM_PROMPT = (
     """You write one universal Flashtap round template (`schema_version = 1`) as JSON, and you keep improving it
 until the programmatic verifier and both readers agree it is done. You do not grade your own work: `check`, `review` and
 `sanity` do, and `Complete` refuses until each has passed on the exact JSON you have now.
-
-"""
-    + WHAT_A_ROUND_MAY_ASK
-    + """
-A brief that can only be met by breaking this is blocked: say so and write nothing around it.
 
 First call `Read` / `Grep` on the sources listed in your brief:
 - `example`, when present (a new template), is a finished template: read it whole and write yours in the same shape.
@@ -156,10 +150,7 @@ difficulty only to silence a finding, and do not swap a line that names what was
 able to see what is wrong. When a finding comes from generator code, drawing or content that a template cannot change,
 leave that part as it was, fix what the template can, and call `Complete` with status 'blocked', listing every stuck
 problem with the rounds that show it."""
-<<<<<<< HEAD
-=======
     + f"\n\n{WRITER}"
->>>>>>> origin/main
 )
 
 CRITERIA = [
@@ -1201,7 +1192,7 @@ preference is not a problem. {words} The prompt and feedback lines are
 templates shared by every word, so a grammar slip that only some words cause (a plural such as "scissors", "a"/"an") cannot be
 cured in the template wording: mention it in problems but do not fail for it. A wrong tile with the same letters saying
 another sound is a deliberate contrast and in scope for the skill. Do not ask for an aid to be removed where the brief says
-later steps keep it. Fail a template whose rounds break this rule: {rule} Answer: wording_clear (every printed and said
+later steps keep it. Answer: wording_clear (every printed and said
 line is clear and natural for that age; British English), nothing_given_away (the printed prompt does not hand over the
 answer; the wrong-tap lines do not mislead), feedback_teaches (a wrong tap says something true and kind that helps),
 safe_and_true (nothing frightening; any fact is true), problems (each in a few words), verdict (pass, review for a real doubt,
@@ -1240,7 +1231,6 @@ def sanity(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
         )
     table = "word-table" in cast(dict[str, str], brief.get("_sources") or {})
     prompt = SANITY_PROMPT.format(
-        rule=WHAT_A_ROUND_MAY_ASK,
         words=WORDS_FIXED if table else NO_WORD_TABLE,
         template=canonical(artifact),
         rounds=rounds,
