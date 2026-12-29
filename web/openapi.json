@@ -2383,6 +2383,7 @@
      "category": {
       "enum": [
        "wrong_answer",
+       "not_tap_only",
        "ambiguous",
        "gives_away",
        "level",
