@@ -753,14 +753,18 @@ def test_a_round_its_generator_marks_is_marked_by_it_and_never_called_wrong_with
     def mark(rid: str, response: Any) -> dict[str, Any]:
         seen.append((rid, response))
         ok = response == {"count": 11}
-        return {"correct": ok, "score": float(ok), "reason": "" if ok else "miscount"}
+        board = {} if ok else {"message": "Count them again.", "item_messages": [None, "One too many."]}
+        return {"correct": ok, "score": float(ok), "reason": "" if ok else "miscount", "feedback": board}
 
     assert kitlib.judge(r, {"count": 11}, mark) == (True, "Yes!")
     assert kitlib.judge(r, '{"count": 12}', mark) == (
         False,
-        "Not yet. [Marker's code, which the learner is never shown: miscount]",
+        f"Not yet. Count them again. One too many.{kitlib.MARKER_CODE}miscount]",
     )
     assert seen[0] == ("r1", {"count": 11})
+    # An older Flashtap sends no board words: the reason code is still not shown.
+    older = lambda rid, response: {"correct": False, "reason": "miscount"}  # noqa: E731
+    assert kitlib.judge(r, {"count": 12}, older) == (False, f"Not yet.{kitlib.MARKER_CODE}miscount]")
     # A right answer written as text reaches the marker in the board's shape.
     assert kitlib.judge(r, {"count": "11"}, mark) == (True, "Yes!")
     with pytest.raises(ValueError, match="shape the board sends"):

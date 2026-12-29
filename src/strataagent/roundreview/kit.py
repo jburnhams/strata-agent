@@ -38,6 +38,12 @@ PICTURED = (
 )
 
 
+def _board_words(feedback: Json) -> list[str]:
+    """The sentences a maths board shows after a wrong answer (Flashtap's `board_feedback`)."""
+    said = [feedback.get("message"), *cast(list[Any], feedback.get("item_messages") or [])]
+    return [str(x) for x in said if x]
+
+
 @dataclass
 class Kit:
     root: Path
@@ -287,7 +293,7 @@ def _says(answer: Any, keyed: Any) -> bool:
 def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tuple[bool, str]:
     """Whether `answer` is right for the round, and what a learner would hear: an option id for a choose round, a mapping
     of place id to piece ids for a place round, and for any other round the answer as a string (parts joined by `+`,
-    in any order). A marker's code is included, labelled as something the learner is not shown."""
+    in any order). A marked round that is wrong says "Not yet." and the words its board shows."""
     k = cast(Json, r["key"])
     if k["kind"] == "choose":
         opt = next((o for o in k["options"] if o["id"] == str(answer)), None)
@@ -328,8 +334,9 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
                     "that is not the shape the board sends; answer in the shape ShowRound gives, with JSON numbers where "
                     f"it says <number> and as many list entries as the round needs: {json.dumps(blind_shape, ensure_ascii=False)}"
                 )
-            # Said outright: a reviewer otherwise reports the code as words the learner reads.
-            return False, f"Not yet.{MARKER_CODE}{verdict['reason']}]"
+            # What the board shows, then the marker's reason, which the harness keeps apart from the learner's words.
+            shown = " ".join(["Not yet.", *_board_words(cast(Json, verdict.get("feedback") or {}))])
+            return False, f"{shown}{MARKER_CODE}{verdict['reason']}]"
         if k.get("answer") is None:  # a kit from a Flashtap that cannot mark: say so, never call an answer wrong
             return False, "Not marked: this round's kit holds no answer. Judge it from ShowRound and Screenshot."
         given = "+".join(map(str, cast(list[Any], answer))) if isinstance(answer, list) else str(answer)

@@ -4,6 +4,10 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 ## 2026-12-28
 
+**The round reviewer is told what the board says after a wrong answer.** Asked: fix what round reviews find.
+
+- `roundreview/kit.py`: the verdict is "Not yet." plus the board's own sentences where the Flashtap checkout's marker sends them (flashtap #357); `tests/unit/test_round_review.py`.
+
 **Late review findings on the answer formats.** Asked: fix the answer format reports; these arrived as #313 merged.
 
 - `roundreview/kit.py`: a piece named by id is never also taken for another piece's word, spaces round a word are ignored, and a marker that cannot be asked raises `MarkFailed`.
