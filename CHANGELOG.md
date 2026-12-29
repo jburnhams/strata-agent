@@ -9,6 +9,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 - **new** `flashtap_rounds.py`: `WHAT_A_ROUND_MAY_ASK`, one text for both authors, both sanity readers and the round reviewer (which reports a breach as a blocker).
 - `authoring/kinds/round_template.py`, `authoring/kinds/round_spec.py`, `roundreview/harness.py`, `docs/round-review.md`; **new** `tests/unit/test_flashtap_rounds.py`.
 
+**Flashtap round writers and the reviewer are told rounds are tap only.** Asked: stop rounds that need drawing, a ruler, timing, speaking or typing words being written.
+
+- `tap_only.py` (**new**): the rule. `authoring/kinds/round_template.py` and `round_spec.py` put it in the writer's instructions.
+- `roundreview/harness.py`, `findings.py`: a round that breaks it is a blocker in the new category `not_tap_only`.
+
 **One collector for browsers' faults.** Asked: after a hung request that nothing on the server showed, one endpoint and table for every app.
 
 - `clientevents.py` (**new**): merges batches from strata-react's `startClientLog` by app and fingerprint, each batch counted once; `POST`/`GET`/`PATCH /api/client-events`.

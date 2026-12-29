@@ -55,6 +55,7 @@ from strataagent.models import (
     AuthoringRun,
     ProblemReport,
 )
+from strataagent.tap_only import WRITER
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 VERIFY_SEEDS = 200
@@ -155,6 +156,10 @@ difficulty only to silence a finding, and do not swap a line that names what was
 able to see what is wrong. When a finding comes from generator code, drawing or content that a template cannot change,
 leave that part as it was, fix what the template can, and call `Complete` with status 'blocked', listing every stuck
 problem with the rounds that show it."""
+<<<<<<< HEAD
+=======
+    + f"\n\n{WRITER}"
+>>>>>>> origin/main
 )
 
 CRITERIA = [

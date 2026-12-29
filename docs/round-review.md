@@ -73,6 +73,10 @@ Instructions to the reviewer can be given at every level: `--note TEXT` / `--not
 
 A fault in a round is often a fault in the word list (a picture that is not the word, ship beside boat, a word at the wrong level). A kit of picture words carries `words` in `kit.json`: `table` (every word the kind can draw, with its picture, category, level and other names, as Flashtap's authoring sources give it) and `how` (what a reviewer may propose). The `ShowWords` tool (only when the kit has `words`; `contains` filters rows) shows it. A word-list fault is reported in the category `words` with a `word_change`: `word`, `change` (picture, alias, category, level, remove, add, pair) and `detail`. The markdown shows it as "Word change: ...". Findings are files; a person adopts a change in Flashtap's `packs/words.toml` (its docs/words.md).
 
+<<<<<<< HEAD
 ## What a round may ask
 
 Authors, sanity readers and the reviewer are all given `flashtap_rounds.WHAT_A_ROUND_MAY_ASK`; a kind that breaks it is a blocker. Change the rule there.
+=======
+**Tap only.** A kind that needs timing, drawing, a ruler, precise dragging, speaking or typing words is a blocker (`not_tap_only`): Flashtap rounds only ask a learner to tap, pick and place (`tap_only.py`).
+>>>>>>> origin/main
