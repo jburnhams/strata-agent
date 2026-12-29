@@ -6,6 +6,14 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 - Takes strata-react 3.24.4 and starts its client log in the web app's `main.tsx`, so errors and slow or failed requests reach the site's collector.
 
+## 2026-12-29
+
+**One collector for browsers' faults.** Asked: after a hung request that nothing on the server showed, one endpoint and table for every app.
+
+- `clientevents.py` (**new**): merges batches from strata-react's `startClientLog` by app and fingerprint, each batch counted once; `POST`/`GET`/`PATCH /api/client-events`.
+- `models.py`, `migrations/20261229_d1915eb6841d_client_events.py` (**new**): `client_events`, `client_event_batches`.
+- `server/app.py`, `web/openapi.json`, `web/src/api.generated.ts`, `tests/unit/test_client_events.py` (**new**).
+
 ## 2026-12-28
 
 **The round reviewer is told what the board says after a wrong answer.** Asked: fix what round reviews find.
