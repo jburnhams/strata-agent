@@ -247,6 +247,22 @@ def test_kind_sources_injects_capabilities_and_template_sources(
     got3 = rt.kind_sources(BRIEF)
     assert [s.name for s in got3] == ["generators", "capabilities", "schema"]
 
+    # 3b. A new template whose brief names its skills gets their dossier too
+    def fake_skills(*args: str, **_k: Any) -> subprocess.CompletedProcess[str]:
+        if "--skill" in args:
+            seen_cmds.append(args)
+            row = {"name": "kind-dossier", "why": "skills", "media_type": "application/json", "text": "{}"}
+            (Path(args[args.index("--out") + 1]) / "sources.json").write_text(json.dumps([row]), encoding="utf-8")
+            return _done()
+        return fake_missing(*args)
+
+    monkeypatch.setattr(rt, "flashtap_cli", fake_skills)
+    seen_cmds.clear()
+    got3b = rt.kind_sources({**BRIEF, "skills": ["english.a", {"id": "english.b"}]})
+    assert [s.name for s in got3b] == ["generators", "capabilities", "schema", "kind-dossier"]
+    assert seen_cmds[-1][:6] == ("kinds", "sources", "--skill", "english.a", "--skill", "english.b")
+    monkeypatch.setattr(rt, "flashtap_cli", fake_missing)
+
     # 4. Explicit base_template failure raises instead of swallowing
     with pytest.raises(RuntimeError, match="template sources could not be made"):
         rt.kind_sources({**BRIEF, "base_template": TEMPLATE})

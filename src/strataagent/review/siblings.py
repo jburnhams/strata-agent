@@ -6,6 +6,7 @@ reports, December 2026). The repository's default branch is fetched once per com
 A private repository is read only when the repository under review is itself private, so that nothing private can be quoted into a public
 review. Only the reviewed repository's owner is read."""
 
+import contextlib
 import logging
 import re
 import shutil
@@ -26,6 +27,7 @@ from strataagent.tools import ToolContext, ToolResult, ToolSpec
 log = logging.getLogger(__name__)
 
 KEEP_S = 3 * 24 * 3600
+_REF = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./@+-]{0,199}\Z")
 _NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\Z")
 
 # `get(path)` is the GitHub REST API: the JSON at that path.
@@ -39,7 +41,9 @@ class Siblings:
     get: Get
     token: Callable[[], str] = lambda: ""
     url: Callable[[str], str] = lambda slug: f"https://github.com/{slug}.git"
-    _views: dict[str, tuple[RepoView, str]] = field(default_factory=dict[str, tuple[RepoView, str]], init=False)
+    _views: dict[tuple[str, str], tuple[RepoView, str]] = field(
+        default_factory=dict[tuple[str, str], tuple[RepoView, str]], init=False
+    )
 
     def _info(self, slug: str) -> dict[str, Any]:
         try:
@@ -47,16 +51,32 @@ class Siblings:
         except Exception as e:
             raise Unavailable(f"{slug} cannot be read: no such repository, or no access to it.") from e
 
-    def view(self, name: str) -> tuple[RepoView, str]:
-        """The sibling's default branch as a checkout, and `owner/name@sha`."""
+    def _sha(self, slug: str, branch: str, ref: str) -> str:
+        """The commit `ref` names (a commit, tag or branch, a version with or without its `v`), else the default branch's head."""
+        if not ref:
+            try:
+                return str(self.get(f"/repos/{slug}/commits/{branch}")["sha"])
+            except Exception as e:
+                raise Unavailable(f"the head of {slug}'s {branch} cannot be read.") from e
+        if _REF.match(ref) and ".." not in ref:
+            for word in (ref, ref.removeprefix("v") if ref.startswith("v") else f"v{ref}"):
+                with contextlib.suppress(Exception):
+                    return str(self.get(f"/repos/{slug}/commits/{word}")["sha"])
+        raise Unavailable(
+            f"{slug} has no commit, tag or branch {ref!r}: omit `at` for its default branch, or use Dependency (if offered) for "
+            "the version this repository's lock file pins."
+        )
+
+    def view(self, name: str, ref: str = "") -> tuple[RepoView, str]:
+        """The sibling at `ref` (its default branch when empty) as a checkout, and `owner/name@sha` with what was asked for."""
         owner, mine = self.repo.split("/", 1)
         name = name.removeprefix(f"{owner}/")
         if not _NAME.match(name) or name in (".", ".."):
             raise Unavailable(f"`repo` is the name of a repository of {owner}, such as {mine!r}, not {name!r}.")
         if name.lower() == mine.lower():
             raise Unavailable("that is the repository under review: use ReadFile and Grep.")
-        if name in self._views:
-            return self._views[name]
+        if (name, ref) in self._views:
+            return self._views[name, ref]
         slug = f"{owner}/{name}"
         info = self._info(slug)
         private = info.get("private") is not False
@@ -67,10 +87,7 @@ class Siblings:
                     f"{slug} is private and {self.repo} is public: its contents are not read into a public review."
                 )
         branch = str(info.get("default_branch") or "main")
-        try:
-            sha = str(self.get(f"/repos/{slug}/commits/{branch}")["sha"])
-        except Exception as e:
-            raise Unavailable(f"the head of {slug}'s {branch} cannot be read.") from e
+        sha = self._sha(slug, branch, ref)
         prune(self.cache, KEEP_S)
         dest = self.cache / f"{owner}-{name}-{sha[:16]}"
         if not (dest / ".git").is_dir():
@@ -89,8 +106,8 @@ class Siblings:
         co = Checkout(
             path=dest, url=self.url(slug), head_sha=sha, base_sha=sha, token=self.token() if private else None
         )
-        got = (RepoView(co=co), f"{slug}@{sha[:8]}")
-        self._views[name] = got
+        got = (RepoView(co=co), f"{slug}@{sha[:8]}, {ref or 'default branch'}")
+        self._views[name, ref] = got
         return got
 
 
@@ -117,20 +134,33 @@ def with_repo(spec: ToolSpec, siblings: Siblings) -> ToolSpec:
         owner, mine = siblings.repo.split("/", 1)
         if name.removeprefix(f"{owner}/").lower() in ("", mine.lower()):
             return spec.handler(ctx, rest)
+        ref = str(rest.pop("at", None) or rest.pop("ref", None) or "").strip()
+        rest.pop("ref", None)
+        if ref.lower() in ("head", "latest"):
+            ref = ""
+        if ref.lower() == "base":
+            return err(
+                f"`base` is a revision of the pull request, not of {name}: omit `at`, or give a tag or commit of {name}."
+            )
         try:
-            view, label = siblings.view(name)
+            view, label = siblings.view(name, ref)
         except Unavailable as e:
             return err(str(e))
         except (CheckoutError, OSError, subprocess.SubprocessError) as e:
             return err(f"could not fetch {name}: {e}")
         out = FACTORIES[spec.name](view).handler(ctx, rest)
-        out.text = f"[{label}, default branch. Another repository, not this pull request: cite no lines of it in a finding.]\n{out.text}"
+        out.text = (
+            f"[{label}. Another repository, not this pull request: cite no lines of it in a finding.]\n{out.text}"
+        )
         return out
 
     params = dict(spec.parameters)
     params["properties"] = {
         **cast(dict[str, Any], params["properties"]),
-        "repo": {"type": "string", "description": "Another repository of the same owner, e.g. `strata-etch`."},
+        "repo": {
+            "type": "string",
+            "description": "Another repository of the same owner, e.g. `strata-etch` (a private one only when the repository under review is private); `at` then takes its tags and commits.",
+        },
     }
     return ToolSpec(
         name=spec.name,

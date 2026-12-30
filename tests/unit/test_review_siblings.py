@@ -79,3 +79,29 @@ def test_names_that_are_not_a_sibling_are_refused(
         assert call(sources, db_session, repo=name).is_error, name
     # No `repo`, or the repository under review by name, is the checkout itself.
     assert not call(sources, db_session, repo="web").is_error
+
+
+def test_a_tag_or_version_reads_the_sibling_there_and_says_so(
+    tmp_path: Path, remote: tuple[Path, str], db_session: Session
+) -> None:
+    repo, sha = remote
+    git(repo, "tag", "v1.2.0")
+    asked: list[str] = []
+
+    def get(path: str) -> dict[str, Any]:
+        asked.append(path)
+        if "/commits/" not in path:
+            return {"private": False, "default_branch": "main"}
+        if path.endswith(("/main", "/v1.2.0")):
+            return {"sha": sha}
+        raise RuntimeError("404")
+
+    sources = siblings.Siblings("me/web", tmp_path / "cache", get=get, url=lambda _slug: repo.as_uri())
+    out = call(sources, db_session, "ReadFile", repo="api", at="1.2.0", path="app.py")
+    assert not out.is_error
+    assert f"me/api@{sha[:8]}, 1.2.0" in out.text
+    assert "/repos/me/api/commits/v1.2.0" in asked
+    missing = call(sources, db_session, "ReadFile", repo="api", at="9.9", path="app.py")
+    assert missing.is_error
+    assert "no commit, tag or branch '9.9'" in missing.text
+    assert "revision of the pull request" in call(sources, db_session, repo="api", at="base").text

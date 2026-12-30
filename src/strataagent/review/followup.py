@@ -194,7 +194,7 @@ CUT_NOTE = (
 RESUME_INTRO = """<update>
 This is the pull request you reviewed above, now at a newer state. What you read earlier may no longer be true: the files, the line
 numbers and the diff you were shown are from the earlier head. Read again before you rely on any of it. Your tools now read the
-current head."""
+current head. `FileDiff` with `since` set to the earlier head's sha lists what changed since."""
 
 RETRIGGER_INTRO = """<update>
 The review above was asked for again on the same head, with nothing pushed since. Look again with fresh eyes: whatever was said
@@ -444,6 +444,27 @@ def classify_threads(
     return out
 
 
+_THREAD_ALIASES = {"id": "thread_id", "note": "reply"}
+_CARRIED_ALIASES = {"status": "verdict", "state": "verdict"}
+_ACTION_ALIASES = {"fixed": "resolve_fixed", "resolve": "resolve_fixed", "resolved": "resolve_fixed"}
+
+
+def _thread_entry(item: object) -> object:
+    """A thread answer as reviewers write it: `id`, `note`, and `status: fixed` or `action: resolve` for `resolve_fixed`."""
+    if not isinstance(item, dict):
+        return item
+    d = dict(cast(dict[str, Any], item))
+    for short, full in _THREAD_ALIASES.items():
+        if short in d:
+            d.setdefault(full, d.pop(short))
+    if "action" not in d and "status" in d:
+        d["action"] = d.pop("status")
+    d["action"] = _ACTION_ALIASES.get(str(d.get("action")), d.get("action"))
+    if d["action"] is None:
+        del d["action"]
+    return d
+
+
 def parse_thread_updates(raw: object) -> tuple[list[ThreadUpdate], list[str]]:
     if raw is None:
         return [], []
@@ -453,11 +474,11 @@ def parse_thread_updates(raw: object) -> tuple[list[ThreadUpdate], list[str]]:
     problems: list[str] = []
     for n, item in enumerate(cast(list[Any], raw), start=1):
         try:
-            updates.append(ThreadUpdate.model_validate(item))
+            updates.append(ThreadUpdate.model_validate(_thread_entry(item)))
         except ValidationError as e:
-            first = e.errors()[0]
-            where = ".".join(str(p) for p in first["loc"])
-            problems.append(f"thread_update {n}: {where}: {first['msg']}")
+            # Every fault at once: one per refusal costs a turn for each.
+            faults = "; ".join(f"{'.'.join(str(p) for p in f['loc'])}: {f['msg']}" for f in e.errors())
+            problems.append(f"thread_update {n}: {faults}")
     return updates, problems
 
 
@@ -500,9 +521,22 @@ def numbered(carried: Sequence[dict[str, Any]]) -> dict[int, dict[str, Any]]:
     return dict(enumerate(carried, start=1))
 
 
+def _carried_entry(item: dict[str, Any]) -> dict[str, Any]:
+    d = dict(item)
+    for short, full in _CARRIED_ALIASES.items():
+        if short in d:
+            d.setdefault(full, d.pop(short))
+    ref = d.get("ref")
+    if isinstance(ref, str) and ref.strip().isascii() and ref.strip().isdigit():
+        d["ref"] = int(ref)
+    return d
+
+
 def _carried_updates(raw: object) -> list[dict[str, Any]]:
     return (
-        [cast(dict[str, Any], x) for x in cast(list[Any], raw) if isinstance(x, dict)] if isinstance(raw, list) else []
+        [_carried_entry(cast(dict[str, Any], x)) for x in cast(list[Any], raw) if isinstance(x, dict)]
+        if isinstance(raw, list)
+        else []
     )
 
 
@@ -525,10 +559,9 @@ def carried_problems(full_diff: ReviewDiff, carried: Mapping[int, dict[str, Any]
         seen.add(ref)
         if u.get("verdict") not in CARRIED_VERDICTS:
             problems.append(f"carried_update {n}: verdict must be one of {', '.join(CARRIED_VERDICTS)}.")
-            continue
         if len(str(u.get("note") or "").strip()) < 5:
             problems.append(f"carried_update {n}: `note` says what you read that decided it.")
-        if u["verdict"] != "still_valid":
+        if u.get("verdict") != "still_valid":
             continue
         kept = apply_carried(carried[ref], u)
         target = full_diff.file(str(kept.get("path") or ""))
@@ -612,6 +645,7 @@ def gate_followup(
     carried: Mapping[int, dict[str, Any]] | None = None,
     *,
     max_findings: int | None = findings_mod.MAX_FINDINGS,
+    threads: Mapping[str, str] | None = None,
 ) -> list[str]:
     """Completion gate for a follow-up review: validates new findings, thread reconciliation and the answers about carried findings."""
     if interdiff is not None and NEW_FINDINGS_SCOPE == "delta":
@@ -622,9 +656,12 @@ def gate_followup(
     updates, u_problems = parse_thread_updates(args.get("thread_updates"))
     problems += u_problems
     seen: set[str] = set()
+    valid = ", ".join(f"{i} ({threads[i]})" if threads and i in threads else i for i in reconcile_ids) or "none"
     for n, u in enumerate(updates, start=1):
         if u.thread_id not in expected:
-            problems.append(f"thread_update {n}: unknown thread_id {u.thread_id!r} (not in <threads_to_reconcile>).")
+            problems.append(
+                f"thread_update {n}: unknown thread_id {u.thread_id!r} (not in <threads_to_reconcile>). Valid ids: {valid}."
+            )
             continue
         if u.thread_id in seen:
             problems.append(f"thread_update {n}: duplicate entry for thread {u.thread_id!r}.")
@@ -751,6 +788,7 @@ def build_followup_envelope(
         if checks:
             parts += ["<checks_available>", "\n".join(checks), "</checks_available>"]
 
+    mark = len(parts)  # the findings and threads to answer go here, ahead of the diff: a prompt cut short loses its end
     scope_text = [
         "<scope>",
         *(
@@ -805,6 +843,7 @@ def build_followup_envelope(
             "</diff>",
         ]
 
+    diffs = len(parts)
     if carried:
         rows = [
             "\n".join(
@@ -866,6 +905,7 @@ def build_followup_envelope(
             _external(n, "\n\n".join(blocks)),
             "</threads_to_reconcile>",
         ]
+    parts[mark:] = parts[diffs:] + parts[mark:diffs]
     anchored = dict.fromkeys(
         [c.path for c in to_reconcile] + [str(c.get("path")) for c in carried.values() if c.get("path")]
     )

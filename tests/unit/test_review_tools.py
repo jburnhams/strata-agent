@@ -12,7 +12,7 @@ from strataagent.repogit import make_history
 from strataagent.review import batching, tools
 from strataagent.review.config import CheckSpec
 from strataagent.review.diff import build_diff
-from strataagent.tools import ToolContext, ToolResult, ToolSpec
+from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec
 from tests.utils.gitfixtures import make_remote
 
 
@@ -291,3 +291,50 @@ def test_read_file_at_base_follows_a_rename(ws: tools.ReviewWorkspace, db_sessio
     out = call(tools.make_read_file(ws), db_session, path="docs/new.md", at="base")
     assert not out.is_error
     assert "[docs/new.md was docs/old.md at" in out.text
+
+
+def test_file_diff_since_with_no_path_lists_only_what_changed_since(
+    ws: tools.ReviewWorkspace, db_session: Session
+) -> None:
+    spec = tools.make_file_diff(ws)
+    assert "None of this PR's files changed since" in call(spec, db_session, since=ws.co.head_sha).text
+    listed = call(spec, db_session, since=ws.co.base_sha).text
+    assert "of this PR's files changed since" in listed
+    assert all(f.path in listed for f in ws.diff.files)
+    bad = call(spec, db_session, since="no-such-ref")
+    assert bad.is_error
+    assert "`since`" in bad.text
+
+
+def test_grep_and_read_file_take_the_names_reviewers_send(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    group = ToolGroup(batching.batch_tools([repotools.make_grep(ws), repotools.make_read_file(ws)]))
+    path = ws.diff.files[0].path
+    ctx = ToolContext(session=db_session, run_id=1)
+    found = group.execute(ctx, "Grep", {"match": ".", "path": path, "max_matches": 1})
+    assert not found.is_error
+    assert f"{path}:1:" in found.text
+    read = group.execute(ctx, "ReadFile", {"Path": path, "StartLine": 1, "EndLine": 1})
+    assert not read.is_error
+    assert f"{path} @ " in read.text
+    assert "you sent caps" in group.execute(ctx, "Grep", {"caps": "x"}).text
+
+
+def test_a_refusal_for_an_unread_file_carries_the_other_faults_too(
+    ws: tools.ReviewWorkspace, db_session: Session
+) -> None:
+    path = ws.diff.files[0].path
+    spec = tools.make_review_complete(ws.diff, reconcile_ids=("T1", "T2"), threads={"T1": path, "T2": path})
+    out = spec.handler(
+        ToolContext(session=db_session, run_id=1),
+        {
+            "status": "done",
+            "summary": "checked",
+            "findings": [],
+            "thread_updates": [{"thread_id": "T1", "action": "resolve_fixed", "reply": "it is fixed"}],
+        },
+    )
+    assert out.is_error
+    assert "you have not read" in out.text
+    assert "missing entries for: T2" in out.text
+    bad = call(tools.make_file_diff(ws), db_session, since="..head")
+    assert bad.is_error

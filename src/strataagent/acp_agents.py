@@ -59,6 +59,8 @@ class Agent:
     reports_usage = False
     # The configuration option that sets the reasoning effort.
     effort_option = "effort"
+    # The longest prompt the agent reads, in bytes of text; None when we know of no limit. A longer one loses its end, which is the newest.
+    prompt_limit: int | None = None
 
     def __init__(self, command: str) -> None:
         self.command = command
@@ -150,6 +152,8 @@ class Antigravity(Agent):
 
     reports_usage = True
     effort_option = "thought_level"
+    # agy keeps about 191,000 bytes and cuts the tail (seen on three rebuilt review transcripts); this leaves it room.
+    prompt_limit = 180_000
 
     def __init__(self, command: str = "agy") -> None:
         super().__init__(command)

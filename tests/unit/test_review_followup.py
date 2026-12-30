@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python.http_server import ScriptedServer
 
-from strataagent import llm
+from strataagent import llm, repogit
 from strataagent.models import PipelineRun, PrReviewThread
 from strataagent.review import dispatcher, envelope, followup, post
 from strataagent.review.findings import Finding, ReviewReport
@@ -703,3 +703,51 @@ def test_both_review_prompts_say_plain_text_stays_visible_on_later_turns() -> No
 )
 def test_only_a_look_at_the_new_head_counts_as_reading(name: str, args: dict[str, str], text: str, read: bool) -> None:
     assert followup._read_of(name, args, text, "src/a.py") is read
+
+
+def test_every_fault_in_the_answers_is_reported_at_once_and_usual_spellings_are_taken(tmp_path: Path) -> None:
+    remote = make_remote(tmp_path)
+    from strata_python.gitrepo import checkout
+
+    from strataagent.review.diff import build_diff
+
+    full = build_diff(checkout(remote.url, remote.head, remote.main_tip, tmp_path / "co"), fmt="numbered")
+    carried = {1: {"path": "src/app.py", "line": 4}}
+    args: dict[str, Any] = {
+        "findings": [],
+        "thread_updates": [{"id": "PRRT_1", "status": "fixed", "note": "it checks now"}, {"thread_id": "PRRT_9"}],
+        "carried_updates": [{"ref": "1", "status": "gone"}],
+    }
+    problems = followup.gate_followup(full, None, ["PRRT_1"], args, carried, threads={"PRRT_1": "src/app.py"})
+    text = "\n".join(problems)
+    assert "PRRT_1" not in "".join(p for p in problems if "missing entries" in p)
+    assert "thread_update 2: action: Field required" in text
+    assert "verdict must be one of" in text
+    assert "`note` says what you read" in text
+    unknown = followup.gate_followup(
+        full,
+        None,
+        ["PRRT_1"],
+        {"findings": [], "thread_updates": [{"thread_id": "PRRT_9", "action": "leave_open"}]},
+        threads={"PRRT_1": "src/app.py"},
+    )
+    assert any("Valid ids: PRRT_1 (src/app.py)" in p for p in unknown)
+    bare = followup.gate_followup(full, None, [], {"findings": [], "carried_updates": [{"ref": "1"}]}, carried)
+    assert any("verdict must be one of" in p for p in bare)
+
+
+def test_a_file_renamed_since_is_named_as_it_is_now(tmp_path: Path) -> None:
+    from strata_python.gitrepo import checkout
+
+    remote = make_remote(tmp_path)
+    head2 = _push_commit(remote, APP_ROUND2)
+    co = checkout(remote.url, head2, remote.main_tip, tmp_path / "co")
+    assert repogit.renamed_to(co, remote.head, "src/app.py") == "src/app.py"
+    git(remote.path, "checkout", "-q", "pr")
+    git(remote.path, "mv", "src/app.py", "src/main.py")
+    git(remote.path, "commit", "-q", "-m", "move")
+    moved = git(remote.path, "rev-parse", "HEAD")
+    git(remote.path, "checkout", "-q", "main")
+    after = checkout(remote.url, moved, remote.main_tip, tmp_path / "after")
+    assert repogit.renamed_to(after, head2, "src/app.py") == "src/main.py"
+    assert repogit.renamed_to(co, "", "gone.py") == "gone.py"

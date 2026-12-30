@@ -10,6 +10,7 @@ so a stage never depends on a directory only a dead process knew about. Everythi
 pipeline run's state, which is also the record of what the review saw."""
 
 import contextlib
+import dataclasses
 import json
 import logging
 import math
@@ -27,7 +28,7 @@ from sqlalchemy.orm import Session
 from strata_python.gitrepo import Checkout, checkout
 from strata_python.http import HttpError
 
-from strataagent import engine, pipelines, settings
+from strataagent import engine, pipelines, repogit, settings
 from strataagent.acp_agents import is_agent_id, reviewer_label
 from strataagent.builtins import make_read_tool, make_report_problem_tool
 from strataagent.models import AgentRun
@@ -422,6 +423,18 @@ def follow_up_context(
         else:
             thread_diff, threads_rebased = None, True
     candidates = followup.classify_threads(threads, thread_diff, bot_logins, db_threads, rebased=threads_rebased)
+    # A thread or an earlier finding keeps the path it was made on. A file renamed since is named as it is now, or the reviewer is
+    # asked to read a file that is not there.
+    candidates = [
+        dataclasses.replace(c, path=repogit.renamed_to(co, thread_base or prior.last_head_sha, c.path))
+        for c in candidates
+    ]
+    prior = dataclasses.replace(
+        prior,
+        carried=tuple(
+            {**c, "path": repogit.renamed_to(co, prior.last_head_sha, str(c.get("path") or ""))} for c in prior.carried
+        ),
+    )
     to_reconcile = [c for c in candidates if c.kind in ("code_changed", "replied")]
     unchanged = scope is not None and not scope.files
     if unchanged and not to_reconcile and not prior.carried:

@@ -584,6 +584,35 @@ def _picture_names(brief: Mapping[str, Any]) -> Source | None:
     )
 
 
+def _skill_sources(brief: Mapping[str, Any], folder: str) -> list[Source]:
+    """The dossier of the brief's `skills` (curriculum skill ids, or `{"id": ...}` records): without it an author of a new
+    template has no curriculum text and no misconception ids, and reviews report the invented ones."""
+    given = brief.get("skills")
+    raw = cast(list[Any], given) if isinstance(given, list) else [given]
+    ids = [str(cast(dict[str, Any], x).get("id") or "") if isinstance(x, dict) else str(x or "") for x in raw]
+    ids = [i for i in ids if i]
+    if not ids:
+        return []
+    args = [a for i in ids for a in ("--skill", i)]
+    done = flashtap_cli("kinds", "sources", *args, "--out", folder, timeout=300)
+    if done.returncode != 0:
+        raise RuntimeError("The skills' sources could not be made: " + (done.stderr or done.stdout).strip()[-300:])
+    written = Path(folder) / "sources.json"
+    if not written.is_file():
+        raise RuntimeError("The skills' sources could not be made: flashtap wrote no sources.json.")
+    got = cast(list[dict[str, Any]], json.loads(written.read_text(encoding="utf-8")))
+    return [
+        Source(
+            name=str(g["name"]),
+            why=str(g["why"]),
+            text=str(g["text"]),
+            media_type=str(g["media_type"]),
+            provenance={"repo": "flashtap", "command": f"flashtap kinds sources {' '.join(args)}"},
+        )
+        for g in got
+    ]
+
+
 def kind_sources(brief: Mapping[str, Any]) -> list[Source]:
     """Return discovered `capabilities` plus template sources (`--template-file` or DB fallback)."""
     caps, prov = load_capabilities(brief)
@@ -632,8 +661,9 @@ def kind_sources(brief: Mapping[str, Any]) -> list[Source]:
             cmd = ("kinds", "sources", tid, "--out", d)
             done = flashtap_cli(*cmd, timeout=300)
             if done.returncode != 0:
-                # A brand-new template id may not exist in Flashtap's DB yet: give it a finished one to start from.
-                return [*sources, *filter(None, [_example_template(brief)])]
+                # A brand-new template id may not exist in Flashtap's DB yet: give it what the curriculum says of its
+                # skills, and a finished template to start from.
+                return [*sources, *_skill_sources(brief, d), *filter(None, [_example_template(brief)])]
             src_cmd = f"flashtap kinds sources {tid}"
         sources_file = Path(d) / "sources.json"
         if not sources_file.is_file():
